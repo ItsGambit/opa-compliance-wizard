@@ -58,6 +58,11 @@ class _NoNetwork:
     def __init__(self, *a, **k):
         pass
 
+    team_name = "t"
+
+    def list_all_active_directory_accounts(self):
+        return []  # the refresh also reads the AD account list (5.55.0); an empty team is a valid answer
+
     def __getattr__(self, name):
         def call(*a, **k):
             raise engine.OpaApiError(599, name, "no network in tests")
@@ -139,7 +144,7 @@ def test_a_full_refresh_runs_three_parts_stores_the_scan_and_reports_each(rig, t
     assert view["summary"] == "all three parts completed."
     assert audit_store.opa_model_cache_info(rig.env)["built_at"]
     assert {k: v["state"] for k, v in view["parts"]["okta"]["sub"].items()} == {
-        "admins": "ok", "principal_status": "ok", "inventory": "ok", "mfa_aggregates": "ok"}
+        "admins": "ok", "principal_status": "ok", "inventory": "ok", "mfa_aggregates": "ok", "ad_accounts": "ok"}
     assert audit_store.list_config_snapshots(rig.env, kind="opa_principal_status")  # principal status is part of every refresh
     actions = [r["action"] for r in rig.audit(tmp_audit_log)]
     assert "refresh.started" in actions and "refresh.completed" in actions and "access_scan.completed" in actions
@@ -961,3 +966,79 @@ def test_a_manual_refresh_straight_after_a_stop_is_allowed_the_back_off_is_the_s
     assert again["started"] is True  # nothing holds a person back
     rig.wait()
     assert audit_store.get_sync_state(rig.env)["last_sync_status"] == "success"
+
+
+# ---- 5.54.0: "every N hours" schedule ---------------------------------------------------------------------------------
+
+def _tick_started(rig, monkeypatch, schedule, completed_minutes_ago, now=None):
+    started = []
+    monkeypatch.setattr(rig.serve, "_start_refresh_job", lambda *a, **k: started.append((a, k)))
+    audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_sync_completed_at=_ts(completed_minutes_ago),
+                                   last_sync_status="success")
+    monkeypatch.setattr(engine, "get_sync_schedule_by_id", lambda env_id: schedule)
+    rig.serve._scheduler_tick(now or datetime.now(timezone.utc))
+    return started
+
+
+def test_an_hourly_schedule_runs_again_once_an_hour_has_passed_not_once_a_day(rig, monkeypatch):
+    sched = {"enabled": True, "run_time": "23:59", "interval_hours": 1}
+    assert len(_tick_started(rig, monkeypatch, sched, 61)) == 1       # 61 minutes ago: due (and run_time is ignored)
+    assert _tick_started(rig, monkeypatch, sched, 59) == []           # 59 minutes ago: not yet
+
+
+def test_every_n_hours_waits_n_hours(rig, monkeypatch):
+    sched = {"enabled": True, "run_time": "02:00", "interval_hours": 6}
+    assert _tick_started(rig, monkeypatch, sched, 5 * 60 + 30) == []
+    started = _tick_started(rig, monkeypatch, sched, 6 * 60 + 5)
+    assert len(started) == 1 and started[0][1]["trigger"] == "scheduled" and started[0][1]["minutes_late"] is None
+
+
+def test_an_interval_schedule_with_no_sync_yet_runs_at_once(rig, monkeypatch):
+    started = []
+    monkeypatch.setattr(rig.serve, "_start_refresh_job", lambda *a, **k: started.append(a))
+    monkeypatch.setattr(engine, "get_sync_schedule_by_id", lambda env_id: {"enabled": True, "run_time": "23:59", "interval_hours": 1})
+    audit_store._get_connection().execute("DELETE FROM sync_state WHERE environment_id = ?", (rig.env,))
+    audit_store._get_connection().commit()
+    rig.serve._scheduler_tick(datetime.now(timezone.utc))
+    assert len(started) == 1
+
+
+def test_no_interval_keeps_the_once_a_day_behaviour(rig, monkeypatch):
+    # a sync that finished 90 minutes ago, today: the daily schedule must NOT run again
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0)
+    done = (now - timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    started = []
+    monkeypatch.setattr(rig.serve, "_start_refresh_job", lambda *a, **k: started.append(a))
+    audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_sync_completed_at=done, last_sync_status="success")
+    for interval in (None, 0, 169, True, "6", -1):  # an unreadable stored value means the daily run, never "never" and never hourly
+        monkeypatch.setattr(engine, "get_sync_schedule_by_id", lambda env_id, i=interval: {"enabled": True, "run_time": "00:00", "interval_hours": i})
+        rig.serve._scheduler_tick(now)
+    assert started == []
+
+
+def test_a_failed_interval_run_is_held_back_by_the_same_back_off(rig, monkeypatch):
+    started = []
+    monkeypatch.setattr(rig.serve, "_start_refresh_job", lambda *a, **k: started.append(a))
+    audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_sync_completed_at=_ts(5 * 60),
+                                   last_sync_attempt_at=_ts(5), last_sync_status="error")
+    monkeypatch.setattr(engine, "get_sync_schedule_by_id", lambda env_id: {"enabled": True, "run_time": "00:00", "interval_hours": 1})
+    rig.serve._scheduler_tick(datetime.now(timezone.utc))
+    assert started == []
+    rig.serve._scheduler_tick(datetime.now(timezone.utc) + timedelta(seconds=rig.serve.SCHEDULER_RETRY_BACKOFF_SECS + 60))
+    assert len(started) == 1
+
+
+def test_interval_hours_is_validated_saved_and_read_back(tmp_audit_store, fake_keyring):
+    clean = engine.validate_sync_schedule_config({"interval_hours": 4})
+    assert clean == {"interval_hours": 4}
+    assert engine.validate_sync_schedule_config({"interval_hours": None}) == {"interval_hours": None}
+    for bad in (0, -1, 169, True, "6", 1.5):
+        with pytest.raises(ValueError, match="interval_hours"):
+            engine.validate_sync_schedule_config({"interval_hours": bad})
+    assert engine.SYNC_SCHEDULE_DEFAULTS["interval_hours"] is None
+    audit_store.run_migrations()
+    engine.upsert_environment("dev", {"base_domain": "x.example.com", "team_name": "t", "key_id": "k", "key_secret": "s"})
+    saved = engine.set_sync_schedule("dev", {"enabled": True, "interval_hours": 1})
+    assert saved["interval_hours"] == 1
+    assert engine.get_sync_schedule("dev")["interval_hours"] == 1
+    assert engine.set_sync_schedule("dev", {"interval_hours": None})["interval_hours"] is None

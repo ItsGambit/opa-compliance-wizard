@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 
 PARTS = ("opa", "okta", "log")  # display order; "opa" and "log"/"okta" run in two lanes
 PART_LABELS = {"opa": "OPA scan", "okta": "Okta scan", "log": "System Log"}
-OKTA_SUBS = ("admins", "principal_status", "inventory", "mfa_aggregates")
+OKTA_SUBS = ("admins", "principal_status", "inventory", "mfa_aggregates", "ad_accounts")
 OKTA_SUB_LABELS = {
     "admins": "Okta admin roles", "principal_status": "Okta status of OPA users", "inventory": "Inventory counts",
-    "mfa_aggregates": "Sign-in and MFA figures",
+    "mfa_aggregates": "Sign-in and MFA figures", "ad_accounts": "Active Directory accounts in OPA",
 }
 TRIGGERS = ("manual", "scheduled", "explorer")
 

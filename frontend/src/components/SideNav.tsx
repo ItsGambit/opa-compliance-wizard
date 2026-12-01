@@ -9,6 +9,7 @@ import {
   Info,
   KeyRound,
   ListChecks,
+  UserX,
   Megaphone,
   Menu,
   Moon,
@@ -79,6 +80,7 @@ export const REPORTS_SUB_TABS = [
   { value: 'secrets_access', label: 'Secrets Access' },
   { value: 'service_accounts', label: 'Service Accounts' },
   { value: 'okta_admins', label: 'Okta Admins' },
+  { value: 'ad_changes', label: 'AD account changes' },
   { value: 'cross_checks', label: 'Cross-checks' },
   { value: 'evidence_package', label: 'Evidence package' },
 ]
@@ -352,7 +354,7 @@ export function SideNav({
                   key={sub.value}
                   active={reportsSubTab === sub.value}
                   label={sub.label}
-                  icon={sub.value === 'secrets_access' ? KeyRound : sub.value === 'service_accounts' ? UserCog : sub.value === 'okta_admins' ? ShieldCheck : sub.value === 'cross_checks' ? ListChecks : sub.value === 'evidence_package' ? PackageCheck : undefined}
+                  icon={sub.value === 'secrets_access' ? KeyRound : sub.value === 'service_accounts' ? UserCog : sub.value === 'okta_admins' ? ShieldCheck : sub.value === 'cross_checks' ? ListChecks : sub.value === 'evidence_package' ? PackageCheck : sub.value === 'ad_changes' ? UserX : undefined}
                   onClick={() => { onReportsSubTabChange(sub.value); closeDrawer() }}
                 />
               ))}

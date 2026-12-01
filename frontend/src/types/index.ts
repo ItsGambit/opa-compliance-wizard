@@ -2,7 +2,8 @@ export type IngestionScope = 'curated' | 'all'
 
 export interface SyncSchedule {
   enabled: boolean
-  run_time: string // "HH:MM", UTC
+  run_time: string // "HH:MM", UTC (used when interval_hours is null)
+  interval_hours?: number | null // null/absent = one run a day at run_time; 1..168 = a full refresh every N hours
   ingestion_scope: IngestionScope
   retention_days: number | null
   retention_max_size_mb: number | null
@@ -1902,4 +1903,31 @@ export interface EvidenceJobStarted {
   status: 'running'
   environment: string
   period: EvidencePeriod
+}
+
+// 5.55.0: Active Directory accounts OPA dropped, re-created or un-matched, derived from two stored snapshots of OPA's list.
+export type AdChangeType = 'removed' | 'recreated' | 'added' | 'match_lost' | 'rotation_failing' | 'changed'
+export interface AdAccountBrief {
+  id: string | null; upn: string | null; sam_account_name: string | null; sid: string | null; distinguished_name: string | null
+  match_status: string | null; account_status_detail: string | null; brought_under_management_at: string | null
+  matched_user: { id?: string; name?: string; type?: string } | null
+  project: { id?: string; name?: string } | null; domain: { id?: string; name?: string } | null
+}
+export interface AdSeenBetween { from: string; to: string; older_snapshot: number; newer_snapshot: number }
+export interface AdAccountChange {
+  type: AdChangeType; label: string; severity: 'high' | 'info'; account: string; detail: string
+  old: AdAccountBrief | null; new: AdAccountBrief | null; fields?: string[]
+  sid_changed?: boolean; match_lost?: boolean; seen_between: AdSeenBetween; removal_seen_between?: AdSeenBetween
+}
+export interface AdAccountChangesReport {
+  state: 'ok' | 'never_captured'
+  message: string | null
+  snapshots: number; readable?: number
+  unreadable?: { snapshot_id: number; captured_at: string; status: string; error_code: number | null }[]
+  changes: AdAccountChange[]
+  summary: Record<AdChangeType | 'total', number>
+  coverage: { first: string; last: string; longest_gap_hours: number | null } | null
+  latest: { snapshot_id: number; captured_at: string; accounts: number } | null
+  still_missing?: string[]
+  capture?: CaptureJobState
 }

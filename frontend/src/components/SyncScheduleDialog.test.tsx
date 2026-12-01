@@ -2,7 +2,7 @@
  * evidence-chain check is offered (deep only to admins). */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami } from '../api/client'
+import { fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami, saveSyncSchedule } from '../api/client'
 import { renderWithClient } from '../test/renderWithClient'
 import type { SettingsEnvironment } from '../types'
 import { SyncScheduleDialog } from './SyncScheduleDialog'
@@ -44,5 +44,24 @@ describe('SyncScheduleDialog', () => {
     expect(screen.queryByRole('button', { name: 'Deep check' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
     expect(await screen.findByText(/Intact: 4 ingestion record/)).toBeTruthy()
+  })
+
+  it('saves a refresh interval in hours, and null (once a day) when it is left empty; refuses a bad value', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
+    vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
+    renderWithClient(<SyncScheduleDialog env={env} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    const hours = await screen.findByLabelText('Refresh every (hours)')
+    fireEvent.change(hours, { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(saveSyncSchedule).toHaveBeenCalledWith('dev', expect.objectContaining({ interval_hours: 1 })))
+    vi.mocked(saveSyncSchedule).mockClear()
+    fireEvent.change(hours, { target: { value: '999' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await new Promise(r => setTimeout(r, 20))
+    expect(saveSyncSchedule).not.toHaveBeenCalled()
+    fireEvent.change(hours, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(saveSyncSchedule).toHaveBeenCalledWith('dev', expect.objectContaining({ interval_hours: null })))
   })
 })

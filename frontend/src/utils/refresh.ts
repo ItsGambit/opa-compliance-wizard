@@ -17,6 +17,7 @@ export const OKTA_SUB_LABELS: Record<string, string> = {
   principal_status: 'Okta status of each OPA principal',
   inventory: 'Inventory counts',
   mfa_aggregates: 'Sign-in and MFA figures from the archive',
+  ad_accounts: 'Active Directory accounts in OPA (to report changes)',
 }
 
 export const OPA_SCAN_STALE_HOURS = 24

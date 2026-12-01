@@ -24,6 +24,7 @@ import {
   fetchConfigSnapshots,
   fetchCrossChecks,
   fetchOktaAdminsReport,
+  fetchAdAccountChanges,
   fetchOverview,
   fetchPeopleList,
   fetchUpgradeNotice,
@@ -380,6 +381,17 @@ export function useRunAudit(correlationId: string | null | undefined, enabled = 
 // the server, so these poll while one is running and stop when it finishes.
 const POLL_WHILE_CAPTURING = (query: { state: { data?: { capture?: { status?: string } } } }) =>
   query.state.data?.capture?.status === 'running' ? 2000 : false
+
+export function useAdAccountChanges(environment: string | undefined, asOf?: string) {
+  return useQuery({
+    queryKey: ['ad_account_changes', environment, asOf ?? null],
+    queryFn: () => fetchAdAccountChanges(environment!, asOf),
+    enabled: !!environment,
+    retry: false,
+    refetchInterval: POLL_WHILE_CAPTURING,
+    refetchOnWindowFocus: false,
+  })
+}
 
 export function useOktaAdminsReport(environment: string | undefined, asOf?: string) {
   return useQuery({

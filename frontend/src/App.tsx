@@ -22,6 +22,7 @@ import { OrphanedArchivesDialog } from './components/OrphanedArchivesDialog'
 import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
 import { ServiceAccountsDashboard } from './components/ServiceAccountsDashboard'
 import { OktaAdminsReport } from './components/OktaAdminsReport'
+import { AdAccountChangesReport } from './components/AdAccountChangesReport'
 import { OverviewPage } from './components/Overview'
 import { CrossChecks } from './components/CrossChecks'
 import { EvidencePackage, type EvidenceResume } from './components/EvidencePackage'
@@ -380,6 +381,7 @@ export default function App() {
                 {activeTab === 'reports' && reportsSubTab === 'secrets_access' && 'Secrets Access Dashboard'}
                 {activeTab === 'reports' && reportsSubTab === 'service_accounts' && 'Service Accounts Dashboard'}
                 {activeTab === 'reports' && reportsSubTab === 'okta_admins' && 'Okta Admins'}
+                {activeTab === 'reports' && reportsSubTab === 'ad_changes' && 'Active Directory account changes'}
                 {activeTab === 'reports' && reportsSubTab === 'cross_checks' && 'Cross-checks'}
                 {activeTab === 'reports' && reportsSubTab === 'evidence_package' && 'Evidence package'}
                 {activeTab === 'access' && 'Access Explorer'}
@@ -399,6 +401,8 @@ export default function App() {
                   'Every SaaS app and Okta service account across the tenant — including ones since deleted — with who created, assigned, revealed, checked out or rotated it, and when.'}
                 {activeTab === 'reports' && reportsSubTab === 'okta_admins' &&
                   'Who holds an administrator role in Okta, as of any date there is a snapshot for, and which of them also hold an OPA admin role.'}
+                {activeTab === 'reports' && reportsSubTab === 'ad_changes' &&
+                  "Active Directory accounts that OPA dropped, re-created or un-matched. Okta logs none of this, so it is derived from OPA's own account list, recorded at each refresh."}
                 {activeTab === 'reports' && reportsSubTab === 'cross_checks' &&
                   'Questions only a tool that sees both Okta and OPA can answer. Candidates for review, not findings.'}
                 {activeTab === 'reports' && reportsSubTab === 'evidence_package' &&
@@ -444,6 +448,7 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'secrets_access' && <SecretsAccessDashboard />}
           {activeTab === 'reports' && reportsSubTab === 'service_accounts' && <ServiceAccountsDashboard />}
           {activeTab === 'reports' && reportsSubTab === 'okta_admins' && <OktaAdminsReport />}
+          {activeTab === 'reports' && reportsSubTab === 'ad_changes' && <AdAccountChangesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
           {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onOpenEnvironments={() => setEnvironmentsOpen(true)} canAdmin={canAdmin} />}
           {activeTab === 'builder' && <FolderBuilder />}

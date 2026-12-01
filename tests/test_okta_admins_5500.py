@@ -585,7 +585,7 @@ def test_after_a_refused_automatic_capture_the_next_one_waits_24_hours_but_manua
         probe = FakeOkta(fail={"assignees": REFUSED})
         assert oa.capture_if_due(ENV, probe, now=t0 + timedelta(hours=hours)) is None and probe.calls == []
     assert len(audit_store.list_config_snapshots(ENV, kind=oa.KIND_ADMINS)) == 1
-    manual = oa.capture_and_store(ENV, FakeOkta(fail={"assignees": REFUSED}))  # never held back
+    manual = oa.capture_and_store(ENV, FakeOkta(fail={"assignees": REFUSED}), captured_at="2026-10-21T20:00:00.000Z")  # never held back (stamped explicitly: the real clock must not decide the later six-hour check)
     assert manual["status"] == "refused" and len(audit_store.list_config_snapshots(ENV, kind=oa.KIND_ADMINS)) == 2
     # a successful capture keeps the ordinary six-hour interval
     ok_t = datetime(2026, 12, 1, 2, 0, tzinfo=timezone.utc)

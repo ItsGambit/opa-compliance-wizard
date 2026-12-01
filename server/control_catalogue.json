@@ -64,6 +64,8 @@
       "known_limits": [
         "The outcome column is the real result (SUCCESS, FAILURE or DEFERRED); failures are shown, not filtered out.",
         "Per-account rotation totals are in the Service Accounts dashboard, not here.",
+        "The Active Directory agent directory-command rows (system.agent.ad.invoke_dir) are generic: they record that the agent ran a directory command and whether it failed, not which command or which account, so match them to a nearby rotation row by time.",
+        "The password push rows (application.provision.user.push_okta_password) cover every app Okta pushes a password to, not only rotated service accounts.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: The service-account password rotation lifecycle, scheduled and manual. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers protecting credentials; scheduled and manual password rotation is part of credential lifecycle management."
@@ -235,10 +237,10 @@
         }
       ],
       "known_limits": [
-        "Shows that an account was created or deactivated; it does not show that the request was approved or that the right access was given.",
+        "Shows that an account was created, changed, suspended or removed; it does not show that the request was approved or that the right access was given. A profile-change row names the user and who made the change; the changed attribute names are in the raw event.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: User lifecycle create and deactivate events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.2 covers registering and authorizing new users before access is issued and CC6.3 covers removing access when it is no longer needed; user create and deactivate events are the lifecycle record."
+      "methodology": "What it shows: User lifecycle events (create, activate, suspend, unsuspend, deactivate, delete) user profile changes such as a name edit, password expiry, MFA factor reset, realm change, session clear, and the per-user create, update and profile-source events of an Active Directory or app import. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.2 covers registering and authorizing new users before access is issued and CC6.3 covers removing access when it is no longer needed; user lifecycle and profile-change events are the record of who had an account and how it changed."
     },
     "role_group_changes": {
       "controls": [

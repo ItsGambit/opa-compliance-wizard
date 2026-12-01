@@ -53,6 +53,26 @@ COMPLIANCE_EVENT_TYPES = {
     "pam.auth_token.issue": "session_activity",  # confirmed live 2026-09-30: "Issue an authentication token for a web session"
     "user.lifecycle.create": "provisioning",
     "user.lifecycle.deactivate": "provisioning",
+    # confirmed live 2026-11-30 (a throwaway test user, created, changed and deleted in a test tenant): a
+    # name/profile attribute edit (changedAttributes is in debugContext.debugData) and the other
+    # user lifecycle transitions. A user change that never reached a report was a compliance gap.
+    "user.account.update_profile": "provisioning",
+    "user.lifecycle.activate": "provisioning",
+    "user.lifecycle.suspend": "provisioning",
+    "user.lifecycle.unsuspend": "provisioning",
+    "user.lifecycle.delete.initiated": "provisioning",
+    "user.lifecycle.delete.completed": "provisioning",
+    # 5.54.0, all seen live in a test tenant: other changes to a user's account state, and the per-user
+    # events of an Active Directory / app import (not the import run-phase events, which only say
+    # that a job ran).
+    "user.account.expire_password": "provisioning",
+    "user.mfa.factor.reset_all": "provisioning",
+    "user.realm.update": "provisioning",
+    "user.session.clear": "provisioning",
+    "system.import.user.create": "provisioning",
+    "system.import.user.update": "provisioning",
+    "system.import.profile.source_type.update": "provisioning",
+
     "group.user_membership.add": "role_group_changes",
     "group.user_membership.remove": "role_group_changes",
     "user.account.privilege.grant": "admin_privilege_grants",
@@ -103,6 +123,11 @@ COMPLIANCE_EVENT_TYPES = {
     # covered by any report.
     "pam.service_account.password_rotation.start": "credential_rotation",
     "pam.service_account.password_rotation.end": "credential_rotation",
+    # 5.54.0, seen live in a test tenant (an AD disable/recreate test): the AD agent's own
+    # directory command (the only log record of WHERE a rotation failed: 568 of 587 are FAILURE)
+    # and the password push to the target app. invoke_dir is generic, not password-only.
+    "system.agent.ad.invoke_dir": "credential_rotation",
+    "application.provision.user.push_okta_password": "credential_rotation",
     "pam.security_policy.create": "pam_policy_modifications",
     "pam.security_policy.update": "pam_policy_modifications",
     # confirmed real (90-day CSV export, a real tenant): a human's local OPA
@@ -151,7 +176,7 @@ COMPLIANCE_REPORTS = {
     },
     "provisioning": {
         "label": "Provisioning & De-provisioning",
-        "description": "User lifecycle create/deactivate events.",
+        "description": "User lifecycle events (create, activate, suspend, unsuspend, deactivate, delete), profile/name changes, password expiry, MFA factor reset, realm change, session clear, and the per-user events of an Active Directory or app import.",
     },
     "role_group_changes": {
         "label": "Role/Group Changes",
@@ -218,7 +243,7 @@ COMPLIANCE_REPORTS = {
     },
     "credential_rotation": {
         "label": "Credential Rotation",
-        "description": "Service-account password rotation lifecycle (scheduled and manual). The resource column names the account family (SaaS app, Okta, Database, Active Directory); the outcome column is the real result (SUCCESS / FAILURE / DEFERRED). For per-account rotation totals on SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Service-account password rotation lifecycle (scheduled and manual), the Active Directory agent's directory commands (including failed ones) and the password push to the target app. The resource column names the account family (SaaS app, Okta, Database, Active Directory); the outcome column is the real result (SUCCESS / FAILURE / DEFERRED). For per-account rotation totals on SaaS/Okta service accounts, see the Service Accounts dashboard.",
     },
 }
 
@@ -1057,6 +1082,14 @@ def _record_prune(environment_id, cutoff, rows_pruned, scope):
                      (environment_id, _now_iso(), cutoff, rows_pruned, scope))
 
 
+def _migration_014_sync_schedule_interval_hours(conn):
+    """5.54.0: an optional "every N hours" refresh schedule. interval_hours NULL keeps the daily run at run_time (every
+    existing schedule). Additive and nullable, so the previous release (which names its columns in every INSERT/SELECT it
+    makes on sync_schedules) keeps working on the migrated database; it simply ignores the new column."""
+    if "interval_hours" not in _table_columns(conn, "sync_schedules"):
+        conn.execute("ALTER TABLE sync_schedules ADD COLUMN interval_hours INTEGER")
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1071,6 +1104,7 @@ MIGRATIONS = {
     11: _migration_011_opa_model_cache,
     12: _migration_012_settings_unlocks,
     13: _migration_013_sync_runs_and_prune_history,
+    14: _migration_014_sync_schedule_interval_hours,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,

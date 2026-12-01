@@ -58,7 +58,7 @@
 #               environment is active in the dashboard. No secrets are ever
 #               written to disk in plaintext by this script.
 #
-# Version     : 5.53.1
+# Version     : 5.55.0
 # =============================================================================
 
 import argparse
@@ -84,7 +84,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-SCRIPT_VERSION = "5.53.1"
+SCRIPT_VERSION = "5.55.0"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 # ENG2-12: OPA's spec documents no pattern or length for a secret-folder
 # name (SecretFolderCreateRequest.name is a bare string); 255 is the limit
@@ -184,6 +184,7 @@ RELATIONSHIPS_PATH = "/v1/teams/{team}/relationships"
 # real 404 on the analogous path) -- this is AD-only.
 AD_CONNECTION_RULES_PATH = "/v1/teams/{team}/resource_assignment/active_directory/{ad_connection_id}/rules"
 AD_CONNECTION_RULE_SETTINGS_PATH = "/v1/teams/{team}/resource_assignment/active_directory/{ad_connection_id}/rule_settings"
+ALL_ACTIVE_DIRECTORY_ACCOUNTS_PATH = "/v1/teams/{team}/all_active_directory_accounts"  # confirmed live 2026-11-24 (test tenant): every AD account OPA manages, with match_status / matched_user
 
 FIELD_TYPE = "type"
 TYPE_FOLDER = "folder"
@@ -770,6 +771,7 @@ def _row_to_environment_meta(row):
         meta["sync_schedule"] = {
             "enabled": bool(schedule_row["enabled"]),
             "run_time": schedule_row["run_time"],
+            "interval_hours": schedule_row["interval_hours"] if "interval_hours" in schedule_row.keys() else None,
             "ingestion_scope": schedule_row["ingestion_scope"],
             "retention_days": schedule_row["retention_days"],
             "retention_max_size_mb": schedule_row["retention_max_size_mb"],
@@ -3099,6 +3101,15 @@ class OpaClient:
         )
         return self._list(path)
 
+    def list_all_active_directory_accounts(self):
+        """Every Active Directory account OPA manages, across all projects and connections (needs the security_admin role).
+        Confirmed live 2026-11-24 against a test tenant: the list item carries id, account_name, account_type, match_status
+        (and matched_user when matched), sid, upn, sam_account_name, distinguished_name, account_status_detail,
+        brought_under_management_at, last_rotation_at and resource_group / project / domain references. An account that
+        is disabled, outside every assignment rule's OU scope or deleted in AD is ABSENT from this list, and one that
+        returns is a new object with a new id (see ad_account_changes.py)."""
+        return self._list(ALL_ACTIVE_DIRECTORY_ACCOUNTS_PATH.format(team=self.team_name))
+
     def list_project_active_directory_accounts(self, resource_group_id, project_id):
         """Confirmed live 2026-09-30 against a real tenant (project
         Test_User_A_Project) -- real shape includes account_name,
@@ -5313,6 +5324,7 @@ def _access_report_target(event, target_type):
 SYNC_SCHEDULE_DEFAULTS = {
     "enabled": False,
     "run_time": "02:00",  # 24h HH:MM in UTC (the scheduler and the UI both treat it as UTC)
+    "interval_hours": None,  # None = one run a day at run_time; 1..168 = a full refresh every N hours (run_time then unused)
     "ingestion_scope": "curated",  # "curated" or "all" -- see audit_store.py
     "retention_days": None,  # None = no time-based prune
     "retention_max_size_mb": None,  # None = no size-based prune
@@ -5355,6 +5367,10 @@ def _merged_sync_schedule(meta):
     # means "cutoff = now" -- every non-curated event deleted on each
     # sync. Read tolerantly as "no limit" and say so; the write path
     # rejects such values outright now.
+    hours = merged.get("interval_hours")
+    if hours is not None and (isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= 168):
+        log("WARN", f"sync schedule for '{meta.get('name')}' has an invalid stored interval_hours={hours!r}; using the daily run")
+        merged["interval_hours"] = None
     for field in ("retention_days", "retention_max_size_mb"):
         value = merged.get(field)
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1):
@@ -5393,6 +5409,11 @@ def validate_sync_schedule_config(config):
         if not isinstance(run_time, str) or not _RUN_TIME_PATTERN.match(run_time):
             raise ValueError('run_time must be "HH:MM" (24-hour, UTC)')
         clean["run_time"] = run_time
+    if "interval_hours" in config:
+        value = config["interval_hours"]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 168):
+            raise ValueError("interval_hours must be a whole number of hours from 1 to 168, or null for one run a day")
+        clean["interval_hours"] = value
     if "ingestion_scope" in config:
         if config["ingestion_scope"] not in ("curated", "all"):
             raise ValueError('ingestion_scope must be "curated" or "all"')
@@ -5443,14 +5464,14 @@ def _write_sync_schedule(conn, target_id, meta, config):
     with audit_store._db_lock:
         conn.execute(
             """INSERT INTO sync_schedules
-               (environment_id, enabled, run_time, ingestion_scope, retention_days, retention_max_size_mb)
-               VALUES (?, ?, ?, ?, ?, ?)
+               (environment_id, enabled, run_time, ingestion_scope, retention_days, retention_max_size_mb, interval_hours)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(environment_id) DO UPDATE SET
                    enabled=excluded.enabled, run_time=excluded.run_time,
                    ingestion_scope=excluded.ingestion_scope, retention_days=excluded.retention_days,
-                   retention_max_size_mb=excluded.retention_max_size_mb""",
+                   retention_max_size_mb=excluded.retention_max_size_mb, interval_hours=excluded.interval_hours""",
             (target_id, int(bool(merged["enabled"])), merged["run_time"], merged["ingestion_scope"],
-             merged["retention_days"], merged["retention_max_size_mb"]),
+             merged["retention_days"], merged["retention_max_size_mb"], merged.get("interval_hours")),
         )
         conn.commit()
     return merged

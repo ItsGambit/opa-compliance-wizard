@@ -11,6 +11,7 @@ import type {
   CrossChecksResponse,
   NamedPeopleList,
   OktaAdminsReport,
+  AdAccountChangesReport,
   Overview,
   PrivilegedPerson,
   ComplianceReportResponse,
@@ -700,6 +701,10 @@ function envPath(environment: string, tail: string): string {
 }
 
 /** Read from the stored snapshot (no Okta call). `asOf` is a date or timestamp. */
+export function fetchAdAccountChanges(environment: string, asOf?: string): Promise<AdAccountChangesReport> {
+  return apiFetch(envPath(environment, `ad_account_changes${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`))
+}
+
 export function fetchOktaAdminsReport(environment: string, asOf?: string): Promise<OktaAdminsReport> {
   return apiFetch(envPath(environment, `okta_admins${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`))
 }
@@ -721,7 +726,7 @@ export function fetchConfigSnapshotExport(environment: string, snapshotId: numbe
 }
 
 /** Starts a background capture (Okta admins, or the Okta status of every OPA principal). */
-export function startOktaCapture(environment: string, kind: 'okta_admins' | 'opa_principal_status' | 'inventory_counts' | 'mfa_aggregates'): Promise<{ started: boolean; already_running: boolean; started_at?: string | null }> {
+export function startOktaCapture(environment: string, kind: 'okta_admins' | 'opa_principal_status' | 'inventory_counts' | 'mfa_aggregates' | 'ad_accounts'): Promise<{ started: boolean; already_running: boolean; started_at?: string | null }> {
   return apiFetch(envPath(environment, 'okta_snapshots/capture'), { method: 'POST', body: JSON.stringify({ kind }) })
 }
 

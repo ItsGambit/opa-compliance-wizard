@@ -98,6 +98,8 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   const initial = restoreDraft ?? env.sync_schedule
   const [enabled, setEnabled] = useState(initial.enabled)
   const [runTime, setRunTime] = useState(initial.run_time)
+  // 5.54.0: '' = once a day at the run time; otherwise a whole number of hours (1 to 168) between full refreshes.
+  const [intervalHours, setIntervalHours] = useState<string>(initial.interval_hours != null ? String(initial.interval_hours) : '')
   const [ingestionScope, setIngestionScope] = useState<IngestionScope>(initial.ingestion_scope)
   const [retentionDays, setRetentionDays] = useState<string>(
     initial.retention_days != null ? String(initial.retention_days) : ''
@@ -111,7 +113,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   useRegisterSettingsDraft('sync_schedule', () => ({
     syncDraft: {
       environmentId: env.id,
-      schedule: { enabled, run_time: runTime, ingestion_scope: ingestionScope, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
+      schedule: { enabled, run_time: runTime, interval_hours: wholeOrNull(intervalHours), ingestion_scope: ingestionScope, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
     },
   }))
 
@@ -124,6 +126,10 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   // made the next sync's prune delete every non-curated event.
   const validationError = (): string | null => {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(runTime)) return 'Run time must be a 24-hour HH:MM time (UTC).'
+    if (intervalHours.trim()) {
+      const h = Number(intervalHours)
+      if (!Number.isInteger(h) || h < 1 || h > 168) return 'Hours between refreshes must be a whole number from 1 to 168, or empty for once a day.'
+    }
     for (const [label, raw] of [['Retention (days)', retentionDays], ['Max size (MB)', retentionMaxSizeMb]] as const) {
       if (!raw.trim()) continue
       const n = Number(raw)
@@ -135,6 +141,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   const buildConfig = (): SyncSchedule => ({
     enabled,
     run_time: runTime,
+    interval_hours: intervalHours.trim() ? Number(intervalHours) : null,
     ingestion_scope: ingestionScope,
     retention_days: retentionDays.trim() ? Number(retentionDays) : null,
     retention_max_size_mb: retentionMaxSizeMb.trim() ? Number(retentionMaxSizeMb) : null,
@@ -159,7 +166,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
         return false
       }
       queryClient.invalidateQueries({ queryKey: ['environments'] })
-      toast({ title: config.enabled ? 'Daily refresh enabled' : 'Daily refresh disabled', variant: 'success' })
+      toast({ title: config.enabled ? (config.interval_hours ? `Refresh every ${config.interval_hours} hour${config.interval_hours === 1 ? '' : 's'} enabled` : 'Daily refresh enabled') : 'Scheduled refresh disabled', variant: 'success' })
       return true
     } catch (err) {
       toast({ title: 'Could not save sync settings', description: err instanceof Error ? err.message : String(err), variant: 'error' })
@@ -245,9 +252,9 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                 <fieldset disabled={!canEditSettings} className="flex flex-col gap-3 disabled:opacity-70">
                 <label className="flex items-center gap-2 text-sm text-text cursor-pointer">
                   <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} className="accent-accent" />
-                  Enable daily refresh
+                  Enable scheduled refresh
                 </label>
-                <p className="text-[0.6875rem] text-text-dim -mt-2">The daily refresh reads the OPA scan, the Okta scan and the System Log in one job. The settings below govern the System Log part.</p>
+                <p className="text-[0.6875rem] text-text-dim -mt-2">Each scheduled refresh reads the OPA scan, the Okta scan and the System Log in one job. The settings below govern the System Log part.</p>
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>
@@ -269,7 +276,13 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   </div>
                 </fieldset>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="field">
+                    <label htmlFor={`${env.id}-interval`} className="section-label block mb-1">Refresh every (hours)</label>
+                    <input id={`${env.id}-interval`} type="number" min="1" max="168" step="1" placeholder="Once a day" className="text-input w-full"
+                      value={intervalHours} onChange={e => setIntervalHours(e.target.value)} />
+                    <p className="text-[0.6875rem] text-text-faint mt-1">Empty = once a day at the run time. A full refresh includes the OPA scan, which can take a long time on a large team.</p>
+                  </div>
                   <div className="field">
                     <label htmlFor={`${env.id}-run-time`} className="section-label block mb-1">Run time (UTC)</label>
                     <input id={`${env.id}-run-time`} type="time" className="text-input w-full" value={runTime} onChange={e => setRunTime(e.target.value)} />

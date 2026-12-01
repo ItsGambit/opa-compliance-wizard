@@ -138,9 +138,9 @@ def test_people_counts_and_lists_for_the_privileged_cohort(db):
     p = o["signins_mfa"]["people"]
     assert p["everyone_sms_voice_30d"] == 2 and p["privileged_sms_voice_30d"] == 1 and p["privileged_non_pr"] == 2
     assert p["privileged_by_class"]["fastpass"] == 1 and p["privileged_by_class"]["sms"] == 1 and p["privileged_total"] == 2
-    nonpr = oa.people_list(ENV, "mfa_nonpr", access_model=_model())
+    nonpr = oa.people_list(ENV, "mfa_nonpr", access_model=_model(), as_of="2026-10-21")
     assert {x["login"] for x in nonpr["people"]} == {"alex@example.com", "sam@example.com"}
-    sms = oa.people_list(ENV, "mfa_smsvoice", access_model=_model())
+    sms = oa.people_list(ENV, "mfa_smsvoice", access_model=_model(), as_of="2026-10-21")  # pinned: the seeded events are dated, the real clock moves on
     assert [x["login"] for x in sms["people"]] == ["sam@example.com"]
 
 

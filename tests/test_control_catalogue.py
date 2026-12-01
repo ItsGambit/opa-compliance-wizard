@@ -114,3 +114,22 @@ def test_catalogue_ships_in_the_release():
     if os.path.isfile(attrs):
         with open(attrs, encoding="utf-8") as fh:
             assert "export-ignore" not in fh.read()
+
+
+def test_user_profile_and_lifecycle_changes_reach_the_provisioning_report():
+    # 5.54.0: a name/profile edit and the activate/suspend/unsuspend/delete steps were never archived.
+    types = set(audit_store._event_types_for_report("provisioning"))
+    for t in ("user.account.update_profile", "user.lifecycle.create", "user.lifecycle.activate",
+              "user.lifecycle.suspend", "user.lifecycle.unsuspend", "user.lifecycle.deactivate",
+              "user.lifecycle.delete.initiated", "user.lifecycle.delete.completed",
+              "user.account.expire_password", "user.mfa.factor.reset_all", "user.realm.update", "user.session.clear",
+              "system.import.user.create", "system.import.user.update", "system.import.profile.source_type.update"):
+        assert t in types, t
+        assert t in audit_store.COMPLIANCE_EVENT_TYPES
+
+
+def test_ad_agent_rotation_steps_reach_the_credential_rotation_report():
+    types = set(audit_store._event_types_for_report("credential_rotation"))
+    for e in ("system.agent.ad.invoke_dir", "application.provision.user.push_okta_password"):
+        assert e in types, e
+    assert "system.agent.ad.read_ldap" not in audit_store.COMPLIANCE_EVENT_TYPES

@@ -1352,7 +1352,7 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
 # the report routes poll `capture` below. One capture per environment at a time; nothing is retried.
 _capture_jobs_lock = threading.Lock()
 _capture_jobs = {}  # environment_id -> {"status": idle|running|done|error, "kind", "error", "finished_at"}
-CAPTURE_KINDS = ("okta_admins", "opa_principal_status", "inventory_counts", "mfa_aggregates")
+CAPTURE_KINDS = ("okta_admins", "opa_principal_status", "inventory_counts", "mfa_aggregates", "ad_accounts")
 
 
 def _capture_state(environment_id):
@@ -1451,7 +1451,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     engine.CORRELATION_ID.set(correlation_id)
     try:
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
-        if kind != "mfa_aggregates" and (not creds.get("okta_url") or not creds.get("okta_api_token")):
+        if kind not in ("mfa_aggregates", "ad_accounts") and (not creds.get("okta_url") or not creds.get("okta_api_token")):
             raise ValueError("No Okta URL/API token configured for this environment.")
         okta_client = engine.OktaClient(creds["okta_url"], creds["okta_api_token"]) if creds.get("okta_api_token") else None
         if kind == "mfa_aggregates":
@@ -1463,7 +1463,11 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
                 "name": env_name, "kind": kind, "events_scanned": result["events_scanned"], "trigger": "manual"},
                 client_ip=client_ip, user_agent=user_agent)
             return
-        if kind == okta_admins.KIND_ADMINS:
+        if kind == "ad_accounts":
+            import ad_account_changes
+            opa_client = engine.OpaClient(creds["base_domain"], creds["team_name"], creds["key_id"], creds["key_secret"])
+            snap = ad_account_changes.capture_and_store(env_id, opa_client)
+        elif kind == okta_admins.KIND_ADMINS:
             snap = okta_admins.capture_and_store(env_id, okta_client)
         elif kind == "inventory_counts":
             import inventory_counts
@@ -1527,7 +1531,7 @@ REFRESH_ADOPT_POLL_SECS = 2.0
 REFRESH_SUPERVISE_POLL_SECS = 1.0
 REFRESH_CANCEL_WAIT_SECS = 30.0
 OKTA_SUB_KINDS = {"admins": "okta_admins", "principal_status": "opa_principal_status", "inventory": "inventory_counts",
-                  "mfa_aggregates": "mfa_aggregates"}
+                  "mfa_aggregates": "mfa_aggregates", "ad_accounts": "ad_accounts"}
 
 
 def _refresh_running(environment_id):
@@ -2077,6 +2081,27 @@ def _refresh_part_okta(job, ctx):
         snapshot_audit(snap, snap["kind"])
         return snapshot_result(snap, f"{snap['item_count']} item(s) recorded.")
 
+    def do_ad_accounts():
+        """5.55.0: the list of Active Directory accounts OPA manages, stored as a chained snapshot so the changes between two
+        refreshes can be reported. Reads OPA (not Okta), so it builds its own client and a refused or failed read is recorded
+        as such, never as an empty list."""
+        import ad_account_changes
+        creds = engine.get_environment_credentials_by_id(env_id, owner=ctx["owner"])
+        try:
+            opa_client = engine.OpaClient(creds["base_domain"], creds["team_name"], creds["key_id"], creds["key_secret"])
+        except engine.OpaApiError:
+            # The key exchange failed: the OPA scan reports why. Nothing could be read, so nothing is stored as if it were a list.
+            return "skipped", "OPA did not accept the service key, so the Active Directory accounts were not read this time. The OPA scan says why.", {}
+        snap = ad_account_changes.capture_and_store(env_id, opa_client) if forced else ad_account_changes.capture_if_due(env_id, opa_client)
+        if snap is None:
+            return "skipped", "The Active Directory accounts were recorded in the last 50 minutes; they are read again after that.", {}
+        snapshot_audit(snap, snap["kind"])
+        if snap["status"] == "ok":
+            return "ok", f"{snap['item_count']} Active Directory account(s) recorded.", {"snapshot_id": snap["snapshot_id"], "items": snap["item_count"]}
+        if snap["status"] == "refused":
+            return "refused", "OPA refused the read of the Active Directory accounts (the service user needs the security_admin role). The refusal was recorded.", {"snapshot_id": snap["snapshot_id"]}
+        return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
+
     def do_mfa():
         import signin_mfa
         result = signin_mfa.refresh(env_id)
@@ -2124,6 +2149,8 @@ def _refresh_part_okta(job, ctx):
             sub_runner("admins", do_admins)
         if "mfa_aggregates" in wanted:
             sub_runner("mfa_aggregates", do_mfa)
+        if "ad_accounts" in wanted:
+            sub_runner("ad_accounts", do_ad_accounts)
         if "principal_status" in wanted or "inventory" in wanted:
             for sub in ("principal_status", "inventory"):
                 if sub in wanted:
@@ -2137,8 +2164,11 @@ def _refresh_part_okta(job, ctx):
         _finish_cancelled(job, part)
         return
     subs = {s: job.sub_data[s] for s in wanted}
-    refused = [s for s in wanted if subs[s]["state"] == "refused"]
-    failed = [s for s in wanted if subs[s]["state"] == "error"]
+    # The Active Directory account capture reads OPA, not Okta: an OPA problem is shown on its own line but never makes the
+    # Okta scan look refused or failed (the Okta part must not depend on OPA accepting the key).
+    decisive = [s for s in wanted if s != "ad_accounts"]
+    refused = [s for s in decisive if subs[s]["state"] == "refused"]
+    failed = [s for s in decisive if subs[s]["state"] == "error"]
     if refused:
         job.finish(part, "refused", subs[refused[0]].get("message"))
     elif failed:
@@ -2249,12 +2279,15 @@ def _scheduler_tick(now_utc):
         if not schedule.get("enabled"):
             continue
 
+        interval_hours = schedule.get("interval_hours")
+        if not isinstance(interval_hours, int) or isinstance(interval_hours, bool) or not 1 <= interval_hours <= 168:
+            interval_hours = None  # an unreadable stored value means the daily run, never "never"
         run_time_str = schedule.get("run_time") or "02:00"
         try:
             run_hour, run_minute = (int(x) for x in run_time_str.split(":"))
         except (ValueError, AttributeError):
             run_hour, run_minute = 2, 0
-        if (now_utc.hour, now_utc.minute) < (run_hour, run_minute):
+        if interval_hours is None and (now_utc.hour, now_utc.minute) < (run_hour, run_minute):
             continue  # not time yet today (UTC)
 
         # audit_store's archive is keyed by environment_id (Phase 2
@@ -2263,7 +2296,18 @@ def _scheduler_tick(now_utc):
         # environments share a display name.
         state = audit_store.get_sync_state(environment_id)
         last_completed = state.get("last_sync_completed_at") if state else None
-        if last_completed:
+        if last_completed and interval_hours is not None:
+            # 5.54.0 "every N hours": due once N hours have passed since the last COMPLETED sync (a failed or stopped
+            # one is held back by the back-off below, exactly like the daily run).
+            try:
+                done_dt = datetime.fromisoformat(last_completed.replace("Z", "+00:00"))
+                if done_dt.tzinfo is None:
+                    done_dt = done_dt.replace(tzinfo=timezone.utc)
+                if now_utc - done_dt < timedelta(hours=interval_hours):
+                    continue
+            except ValueError:
+                pass  # an unreadable completion time must not stop the schedule
+        elif last_completed:
             last_completed_date = last_completed[:10]  # "YYYY-MM-DD" prefix of the ISO (UTC) timestamp
             if last_completed_date == now_utc.strftime("%Y-%m-%d"):
                 continue  # already ran today (UTC)
@@ -2278,7 +2322,7 @@ def _scheduler_tick(now_utc):
             except ValueError:
                 pass  # unparseable attempt timestamp -- don't let it block the retry
 
-        minutes_late = (now_utc.hour * 60 + now_utc.minute) - (run_hour * 60 + run_minute)
+        minutes_late = 0 if interval_hours is not None else (now_utc.hour * 60 + now_utc.minute) - (run_hour * 60 + run_minute)
         # 5.51.0: the daily run is the same job as the Overview's Refresh (OPA scan, Okta scan, System Log), on a timer. The
         # back-off above is keyed off the log part's sync_state; a failed OPA part alone never delays tomorrow's run.
         _start_refresh_job(
@@ -4339,6 +4383,29 @@ class Handler(SimpleHTTPRequestHandler):
                 self._log_audit_event(actor_email, actor_sub, "okta_admins.report_read", {
                     "name": name, "as_of": as_of, "state": report["state"], "admins": report["summary"].get("admins"),
                     "snapshot_id": (report.get("as_of_snapshot") or {}).get("snapshot_id")})
+                return self._send_json(200, report)
+
+            if path.startswith("/api/environments/") and path.endswith("/ad_account_changes"):
+                # 5.55.0: Active Directory accounts OPA dropped, re-created or un-matched, derived from two consecutive stored
+                # snapshots of OPA's list (Okta logs none of it). Stored data only; no live call.
+                found = self._environment_from_tail(path, "/ad_account_changes", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                import ad_account_changes
+                import audit_store
+                as_of = (qs.get("as_of") or [None])[0] or None
+                try:
+                    audit_store.normalize_window(None, as_of)
+                    report = ad_account_changes.build_report(meta["environment_id"], as_of=as_of)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                report["capture"] = _capture_state(meta["environment_id"])
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "ad_account_changes.report_read", {
+                    "name": name, "as_of": as_of, "state": report["state"], "changes": report["summary"]["total"]})
                 return self._send_json(200, report)
 
             if path.startswith("/api/environments/") and path.endswith("/cross_checks"):
