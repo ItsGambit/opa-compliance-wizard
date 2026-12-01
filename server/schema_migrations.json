@@ -68,7 +68,7 @@
       "description": "Adds the record of each sync, import and retention prune, so evidence coverage rests on records"
     },
     "14": {
-      "since": "5.54.0",
+      "since": "5.55.0",
       "rollback_safe": true,
       "description": "Adds an optional refresh interval in hours to the sync schedule"
     }

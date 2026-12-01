@@ -117,7 +117,7 @@ def test_catalogue_ships_in_the_release():
 
 
 def test_user_profile_and_lifecycle_changes_reach_the_provisioning_report():
-    # 5.54.0: a name/profile edit and the activate/suspend/unsuspend/delete steps were never archived.
+    # 5.55.0: a name/profile edit and the activate/suspend/unsuspend/delete steps were never archived.
     types = set(audit_store._event_types_for_report("provisioning"))
     for t in ("user.account.update_profile", "user.lifecycle.create", "user.lifecycle.activate",
               "user.lifecycle.suspend", "user.lifecycle.unsuspend", "user.lifecycle.deactivate",

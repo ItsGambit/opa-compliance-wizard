@@ -98,7 +98,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   const initial = restoreDraft ?? env.sync_schedule
   const [enabled, setEnabled] = useState(initial.enabled)
   const [runTime, setRunTime] = useState(initial.run_time)
-  // 5.54.0: '' = once a day at the run time; otherwise a whole number of hours (1 to 168) between full refreshes.
+  // 5.55.0: '' = once a day at the run time; otherwise a whole number of hours (1 to 168) between full refreshes.
   const [intervalHours, setIntervalHours] = useState<string>(initial.interval_hours != null ? String(initial.interval_hours) : '')
   const [ingestionScope, setIngestionScope] = useState<IngestionScope>(initial.ingestion_scope)
   const [retentionDays, setRetentionDays] = useState<string>(

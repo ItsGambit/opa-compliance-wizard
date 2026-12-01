@@ -62,7 +62,7 @@ COMPLIANCE_EVENT_TYPES = {
     "user.lifecycle.unsuspend": "provisioning",
     "user.lifecycle.delete.initiated": "provisioning",
     "user.lifecycle.delete.completed": "provisioning",
-    # 5.54.0, all seen live in a test tenant: other changes to a user's account state, and the per-user
+    # 5.55.0, all seen live in a test tenant: other changes to a user's account state, and the per-user
     # events of an Active Directory / app import (not the import run-phase events, which only say
     # that a job ran).
     "user.account.expire_password": "provisioning",
@@ -123,7 +123,7 @@ COMPLIANCE_EVENT_TYPES = {
     # covered by any report.
     "pam.service_account.password_rotation.start": "credential_rotation",
     "pam.service_account.password_rotation.end": "credential_rotation",
-    # 5.54.0, seen live in a test tenant (an AD disable/recreate test): the AD agent's own
+    # 5.55.0, seen live in a test tenant (an AD disable/recreate test): the AD agent's own
     # directory command (the only log record of WHERE a rotation failed: 568 of 587 are FAILURE)
     # and the password push to the target app. invoke_dir is generic, not password-only.
     "system.agent.ad.invoke_dir": "credential_rotation",
@@ -1083,7 +1083,7 @@ def _record_prune(environment_id, cutoff, rows_pruned, scope):
 
 
 def _migration_014_sync_schedule_interval_hours(conn):
-    """5.54.0: an optional "every N hours" refresh schedule. interval_hours NULL keeps the daily run at run_time (every
+    """5.55.0: an optional "every N hours" refresh schedule. interval_hours NULL keeps the daily run at run_time (every
     existing schedule). Additive and nullable, so the previous release (which names its columns in every INSERT/SELECT it
     makes on sync_schedules) keeps working on the migrated database; it simply ignores the new column."""
     if "interval_hours" not in _table_columns(conn, "sync_schedules"):

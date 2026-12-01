@@ -13,7 +13,7 @@ import audit_store
 import create_secret_folders as engine
 import okta_admins as oa
 import server.refresh_jobs as rj
-from test_http_authz_matrix import (ADMIN, OWNER_A, OWNER_B, _call, _seed_owner_a_with_session, _who, matrix_server)  # noqa: F401,E402
+from test_http_authz_matrix import (ADMIN, OWNER_A, OWNER_B, REAL_JOB_BODIES, _call, _seed_owner_a_with_session, _who, matrix_server)  # noqa: F401,E402
 from test_okta_admins_5500 import FakeOkta, REFUSED, _err, _model  # noqa: E402
 
 FIXTURE_NAME = "Alexandra Example"
@@ -787,6 +787,7 @@ def test_the_trigger_is_what_the_caller_says_not_a_guess_from_the_parts(matrix_s
 # -- review M2: the finish record is written before the job reads as done, and never for a deleted environment -------------------------
 def test_the_real_supervisor_leaves_no_sync_state_row_behind_when_the_environment_is_deleted_mid_refresh(matrix_server, monkeypatch):  # noqa: F811
     base_url, serve = matrix_server
+    monkeypatch.setattr(serve, "_run_refresh_job", REAL_JOB_BODIES["refresh"])  # this test IS the real supervisor; the fixture stubs the body
     env_id = _seed_owner_a_with_session(serve)
 
     def part(job, ctx):  # a part that notices the stop at its next checkpoint, then takes a moment to wind down
@@ -968,7 +969,7 @@ def test_a_manual_refresh_straight_after_a_stop_is_allowed_the_back_off_is_the_s
     assert audit_store.get_sync_state(rig.env)["last_sync_status"] == "success"
 
 
-# ---- 5.54.0: "every N hours" schedule ---------------------------------------------------------------------------------
+# ---- 5.55.0: "every N hours" schedule ---------------------------------------------------------------------------------
 
 def _tick_started(rig, monkeypatch, schedule, completed_minutes_ago, now=None):
     started = []

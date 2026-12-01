@@ -349,10 +349,14 @@ def matrix_server(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audi
     # could otherwise write to whatever database the restored path points
     # at); the routes' own start/guard logic still runs in full.
     started = []
-    REAL_JOB_BODIES.update(sync=serve._run_sync_job, access=serve._run_access_job, capture=serve._run_capture_job)
+    REAL_JOB_BODIES.update(sync=serve._run_sync_job, access=serve._run_access_job, capture=serve._run_capture_job, refresh=serve._run_refresh_job)
     monkeypatch.setattr(serve, "_run_sync_job", lambda *a, **k: started.append(("sync", a)))
     monkeypatch.setattr(serve, "_run_access_job", lambda *a, **k: started.append(("access", a)))
     monkeypatch.setattr(serve, "_run_capture_job", lambda *a, **k: started.append(("capture", a)))  # 5.50.0
+    # 5.55.0: the refresh job is a conductor thread; POST /refresh used to start a real one that outlived its test (30 s+, also on
+    # 5.53) and wrote `refresh.completed` into the audit log of whichever later test was running (seen as a Python 3.12 CI failure).
+    # The route's own guards still run; only the job body is replaced.
+    monkeypatch.setattr(serve, "_run_refresh_job", lambda *a, **k: started.append(("refresh", a)))
     # 5.53.0: an evidence build's worker never runs here (the routes' own checks and the job table do); packages go to a temp folder.
     monkeypatch.setattr(serve, "_run_evidence_build", lambda *a, **k: started.append(("evidence", a)))
     monkeypatch.setattr(serve._evidence, "_dir_fn", lambda: str(tmp_path / "packages"))

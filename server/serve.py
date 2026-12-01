@@ -2297,7 +2297,7 @@ def _scheduler_tick(now_utc):
         state = audit_store.get_sync_state(environment_id)
         last_completed = state.get("last_sync_completed_at") if state else None
         if last_completed and interval_hours is not None:
-            # 5.54.0 "every N hours": due once N hours have passed since the last COMPLETED sync (a failed or stopped
+            # 5.55.0 "every N hours": due once N hours have passed since the last COMPLETED sync (a failed or stopped
             # one is held back by the back-off below, exactly like the daily run).
             try:
                 done_dt = datetime.fromisoformat(last_completed.replace("Z", "+00:00"))
