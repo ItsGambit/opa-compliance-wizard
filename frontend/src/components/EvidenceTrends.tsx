@@ -3,6 +3,7 @@ import { checkEvidencePackage } from '../api/client'
 import type { Environment, Overview as OverviewData } from '../types'
 import { can } from '../utils/environmentRows'
 import { last90Days } from '../utils/evidencePackage'
+import { HeatMap } from './HeatMap'
 import { RefreshHistory } from './RefreshHistory'
 import { coverageSegments } from '../utils/coverageRing'
 import { Ring } from './ui/Ring'
@@ -32,7 +33,8 @@ export function EvidenceTrends({ o, environment, row, canAdmin }: { o: OverviewD
   })
   const history = o.trends.refresh_history
   const ring = allowed && coverage.data ? coverageSegments(coverage.data) : null
-  if (!ring && !history) return null
+  const heat = o.trends.heat_map
+  if (!ring && !history && !heat) return null
   return (
     <section aria-labelledby="ov-evtrends" className="flex flex-col gap-2.5">
       <h2 id="ov-evtrends" className="text-sm font-semibold text-text">Evidence over time</h2>
@@ -52,6 +54,18 @@ export function EvidenceTrends({ o, environment, row, canAdmin }: { o: OverviewD
           </Card>
         )}
       </div>
+      {heat && (
+        <div className="card p-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-[0.8125rem] font-semibold text-text">Archived events by weekday and hour</h3>
+            <span className="text-xs text-muted">last {heat.weeks} weeks · {heat.timezone === 'UTC' ? 'UTC' : `${heat.timezone} (local time)`} · curated events</span>
+          </div>
+          <p className="mb-2 text-xs text-muted">Counted by this server as events are imported into the archive.</p>
+          <HeatMap map={heat} />
+          <details className="mt-2"><summary className="cursor-pointer text-xs text-muted">How this is calculated</summary>
+            <p className="mt-1.5 text-xs text-muted">Each cell is the number of evidence events (the kinds the compliance reports use) published in that weekday and hour over the last {heat.weeks} weeks, in the time zone named above, so daylight-saving changes fall in the right local hour. The counts are kept by this server as it imports events, and built from the existing archive in the background after an upgrade. Only counts are stored, never names.</p></details>
+        </div>
+      )}
     </section>
   )
 }

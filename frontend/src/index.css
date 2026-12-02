@@ -40,6 +40,11 @@
   --color-s3:             #199E70;
   --color-grid:           #DCE0E6;
   --color-axis:           #646A7C;
+  /* Heat map (5.58.0): four steps, each at least 3:1 on the card and 1.3:1 from the next (tokens.test.ts). */
+  --color-heat-1:               #6896DC;
+  --color-heat-2:               #417BD3;
+  --color-heat-3:               #295FB1;
+  --color-heat-4:               #1E457F;
   /* Logo B (ledger shield): shield and tick, per theme. */
   --color-brand-shield:   #1E293B;
   --color-brand-tick:     #B45309;
@@ -85,6 +90,11 @@ html[data-theme="dark"] {
   --color-s3:             #3BBF8B;
   --color-grid:           #2A2F38;
   --color-axis:           #8E929C;
+  /* Heat map (5.58.0): four steps, each at least 3:1 on the card and 1.3:1 from the next (tokens.test.ts). */
+  --color-heat-1:               #2B64B8;
+  --color-heat-2:               #417BD3;
+  --color-heat-3:               #6896DC;
+  --color-heat-4:               #94B4E6;
   --color-brand-shield:   #E2E8F0;
   --color-brand-tick:     #F59E0B;
 
@@ -129,6 +139,11 @@ html[data-theme="bold"] {
   --color-s3:             #4CD6A3;
   --color-grid:           #273349;
   --color-axis:           #9AA7BE;
+  /* Heat map (5.58.0): four steps, each at least 3:1 on the card and 1.3:1 from the next (tokens.test.ts). */
+  --color-heat-1:               #2D67BE;
+  --color-heat-2:               #467ED4;
+  --color-heat-3:               #6B99DC;
+  --color-heat-4:               #97B6E6;
   --color-brand-shield:   #E2E8F0;
   --color-brand-tick:     #F59E0B;
 

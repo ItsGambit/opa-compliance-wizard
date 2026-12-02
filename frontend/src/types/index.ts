@@ -295,6 +295,21 @@ export interface RefreshHistoryRun {
   trigger: 'manual' | 'scheduled' | 'other'
 }
 
+/** 5.58.0: the events heat map, read from the server's precomputed rollup (counts only). cells[day][hour], Monday first, in `timezone`. */
+export interface HeatMapData {
+  state: 'none' | 'building' | 'ready'
+  progress: number
+  timezone: string
+  weeks: number
+  from: string
+  to: string
+  days: string[]
+  cells: number[][] | null
+  total: number
+  max: number
+  busiest: { day: number; hour: number; events: number } | null
+}
+
 export interface AuditLogEntry {
   timestamp: string
   actor_email: string | null
@@ -1787,6 +1802,8 @@ export interface Overview {
     access_requests: { week: string; created: number; resolved: number; expired: number }[]
     /** 5.57.0: the last 30 refresh runs of this environment, oldest first (time, length, outcome, trigger; nothing else). Absent on an older server. */
     refresh_history?: RefreshHistoryRun[]
+    /** 5.58.0: archived events by weekday and hour for the last 13 weeks. Absent on an older server. */
+    heat_map?: HeatMapData
   }
   cross_checks: OverviewCrossCheck[]
   evidence_readiness: { group: string; reports: string[]; built_from: string; current_through: string | null }[]

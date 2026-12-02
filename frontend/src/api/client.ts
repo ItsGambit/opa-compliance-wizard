@@ -59,6 +59,7 @@ import type {
   EvidenceJobStarted,
   EvidencePeriod,
 } from '../types'
+import { browserZone } from '../utils/upgradeFlow'
 
 /** Thrown for any non-2xx answer from the API. `status` lets callers (and
  * the QueryClient's retry policy, see queryClient.ts) tell a request that
@@ -740,6 +741,7 @@ export function fetchOverview(environment: string, asOf?: string, weeks?: number
   const params = new URLSearchParams({ environment })
   if (asOf) params.set('as_of', asOf)
   if (weeks) params.set('weeks', String(weeks))
+  params.set('tz', browserZone())  // 5.58.0: the heat map is bucketed in the viewer's own time zone
   return apiFetch(`/api/overview?${params.toString()}`)
 }
 

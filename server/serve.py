@@ -1450,6 +1450,12 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     import okta_admins
     engine.CORRELATION_ID.set(correlation_id)
     try:
+        if kind == "heat_map":  # 5.58.0: the one-time heat-map build, a local job that reads only the archive (no credentials)
+            import heat_rollup
+            result = heat_rollup.build_job(env_id, env_name, trigger="after upgrade", actor_email=actor_email, actor_sub=actor_sub)
+            with _capture_jobs_lock:
+                _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
+            return
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
         if kind not in ("mfa_aggregates", "ad_accounts") and (not creds.get("okta_url") or not creds.get("okta_api_token")):
             raise ValueError("No Okta URL/API token configured for this environment.")
@@ -2103,8 +2109,10 @@ def _refresh_part_okta(job, ctx):
         return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
 
     def do_mfa():
+        import heat_rollup
         import signin_mfa
         result = signin_mfa.refresh(env_id)
+        heat_rollup.refresh(env_id)  # 5.58.0: finishes the heat-map rollup too if it is still being built (a no-op once built)
         _audit_for(audit, "okta_snapshot.captured", {"kind": "mfa_aggregates", "events_scanned": result["events_scanned"], "trigger": trigger})
         return "ok", f"{result['events_scanned']} archived event(s) folded in.", {"events_scanned": result["events_scanned"]}
 
@@ -2246,12 +2254,35 @@ def _scheduler_loop():
         except Exception as exc:
             engine.log("ERROR", f"[scheduler] Unexpected error in scheduler loop: {exc}")
             engine.log_audit_event(None, None, "sync.scheduler_error", {"error": str(exc)})
+        try:
+            _heat_map_tick()
+        except Exception as exc:  # never lets the heat map stop the scheduler
+            engine.log("ERROR", f"[scheduler] Heat-map build check failed: {type(exc).__name__}")
         # 5.46.0: the opt-in update check (own thread; a failure here never
         # affects syncs, and update_service.maybe_start never raises).
         update_service.maybe_start(engine.SCRIPT_VERSION)
         # 5.48.0: a scheduled upgrade that has come due is handed to the updater here (or marked missed).
         upgrade_service.tick(engine.SCRIPT_VERSION, _upgrade_context)
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
+
+
+def _heat_map_tick():
+    """5.58.0: starts the one-time heat-map build (or its catch-up) for every environment that has events but no finished rollup,
+    through the existing capture-job runner: one job at a time per environment, and not while that environment's refresh or System
+    Log sync is running (the refresh finishes the rollup itself in its sign-in figures step)."""
+    import heat_rollup
+    todo = heat_rollup.environments_to_build()
+    if not todo:
+        return
+    names = {k: m.get("name") for k, m in engine.list_all_environments().items()}
+    for env_id in todo:
+        with _refresh_jobs_lock:
+            job = _refresh_jobs.get(env_id)
+            busy = job is not None and job.status == "running"
+        with _sync_jobs_lock:
+            busy = busy or (_sync_jobs.get(env_id) or {}).get("status") == "running"
+        if not busy:
+            _start_capture_job(env_id, names.get(env_id), None, "heat_map", None, None, None, None, None)
 
 
 def _scheduler_tick(now_utc):
@@ -2943,6 +2974,7 @@ class Handler(SimpleHTTPRequestHandler):
             if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
                 return
         as_of = (qs.get("as_of") or [None])[0] or None
+        tz = (qs.get("tz") or [None])[0] or None  # 5.58.0: the viewer's time zone for the heat map (an unknown name falls back to UTC)
         try:
             weeks = int((qs.get("weeks") or [26])[0])
         except ValueError:
@@ -2967,7 +2999,7 @@ class Handler(SimpleHTTPRequestHandler):
             chain = audit_store.verify_ingestion_chain(env_id)
             overview = okta_admins.build_overview(
                 env_id, as_of=as_of, access_model=model, service_accounts_total=accounts, weeks=weeks,
-                model_time=_access_model_time(env_id), okta_host=_okta_host(env_id, meta),
+                model_time=_access_model_time(env_id), okta_host=_okta_host(env_id, meta), tz=tz,
                 scan=_scan_overview_block(env_id), schedule=_sync_schedule_or_none(env_id),
                 integrity={k: chain.get(k) for k in ("valid", "manifest_count", "reason", "head_hash")})
         except ValueError as exc:

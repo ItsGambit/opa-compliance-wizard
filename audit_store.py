@@ -1090,6 +1090,31 @@ def _migration_014_sync_schedule_interval_hours(conn):
         conn.execute("ALTER TABLE sync_schedules ADD COLUMN interval_hours INTEGER")
 
 
+def _migration_015_heat_map_rollup(conn):
+    """5.58.0: the Overview's events heat map. heat_hour_counts holds, per environment and UTC hour, how many curated events the
+    archive holds (counts only, no names); heat_rollup_state records how far the rollup has read (a rowid watermark) and whether the
+    one-time build from the existing archive has finished. Derived data, rebuildable from the events at any time; new tables only,
+    so the previous release ignores them and a rollback is safe."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS heat_hour_counts (
+            environment_id TEXT NOT NULL,
+            hour_utc       TEXT NOT NULL,
+            events         INTEGER NOT NULL,
+            PRIMARY KEY (environment_id, hour_utc)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS heat_rollup_state (
+            environment_id TEXT PRIMARY KEY,
+            status         TEXT NOT NULL,
+            last_rowid     INTEGER NOT NULL DEFAULT 0,
+            target_rowid   INTEGER NOT NULL DEFAULT 0,
+            events_counted INTEGER NOT NULL DEFAULT 0,
+            started_at     TEXT,
+            completed_at   TEXT,
+            updated_at     TEXT NOT NULL
+        );
+    """)
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1105,6 +1130,7 @@ MIGRATIONS = {
     12: _migration_012_settings_unlocks,
     13: _migration_013_sync_runs_and_prune_history,
     14: _migration_014_sync_schedule_interval_hours,
+    15: _migration_015_heat_map_rollup,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -1183,6 +1209,8 @@ def init_db():
     canonicalize_stored_timestamps()
     reflag_curated_rows()
     backfill_correlation_columns()
+    import heat_rollup
+    heat_rollup.verify_watermarks()  # 5.58.0: a built heat-map rollup left behind by an older release goes back to catching up
     _cleanup_expired_pending_admin_actions()
     _cleanup_expired_settings_unlocks()
     _cleanup_retired_secrets_log_cache()
@@ -1210,6 +1238,8 @@ def reflag_curated_rows():
     with _db_lock:
         try:
             for environment_id in environment_ids:
+                import heat_rollup
+                heat_rollup.reflag_adjust(conn, environment_id, types)  # 5.58.0: rows already in the heat-map rollup move with the flag
                 cur = conn.execute(
                     f"UPDATE events SET is_curated = 1 WHERE environment_id = ? AND is_curated = 0 "
                     f"AND event_type IN ({placeholders})",
@@ -1474,6 +1504,7 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
     max_published = None
     inserted = 0
     new_entries = []
+    heat_rows, heat_top = [], 0  # 5.58.0: (UTC hour, rowid) of each new curated event, folded into the heat-map rollup in this same transaction
     with _db_lock:
         try:
             for (uuid, event_type, published, actor_id, actor_name, actor_alt, outcome, raw_json,
@@ -1505,6 +1536,9 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
                 # every re-run would duplicate rows with nothing to dedupe on.
                 if cur.rowcount:
                     new_entries.append((uuid, is_curated, _content_sha256(raw_json)))
+                    heat_top = max(heat_top, cur.lastrowid or 0)
+                    if is_curated and _heat_hour(published):
+                        heat_rows.append((_heat_hour(published), cur.lastrowid))
                     if targets:
                         conn.executemany(
                             """INSERT INTO event_targets
@@ -1515,11 +1549,22 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
                                 for t in targets
                             ],
                         )
+            if inserted:
+                import heat_rollup
+                heat_rollup.record_ingest(conn, environment_id, heat_rows, heat_top)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
     return inserted, max_published, new_entries
+
+
+_HEAT_HOUR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}")
+
+
+def _heat_hour(published):
+    """'YYYY-MM-DDTHH' (the UTC hour) of a canonical timestamp, else None."""
+    return published[:13] if isinstance(published, str) and _HEAT_HOUR_RE.match(published) else None
 
 
 def _correlation_fields(raw):
@@ -3495,7 +3540,7 @@ def list_orphaned_archives():
 
 
 # Every table holding one environment's archive, in purge order (children first).
-ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history")
+ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history")
 
 
 def archive_has_rows(environment_id):

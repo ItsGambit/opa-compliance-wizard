@@ -71,6 +71,11 @@
       "since": "5.55.0",
       "rollback_safe": true,
       "description": "Adds an optional refresh interval in hours to the sync schedule"
+    },
+    "15": {
+      "since": "5.58.0",
+      "rollback_safe": true,
+      "description": "Adds the hour-by-hour event counts behind the Overview heat map (built in the background after the upgrade)"
     }
   }
 }

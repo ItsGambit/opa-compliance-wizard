@@ -132,3 +132,23 @@ describe('command menu and setup checklist pairs', () => {
     })
   }
 })
+
+// 5.58.0: the heat-map ramp. Every filled step is a graphic that carries meaning, so each must be 3:1 on the card, and neighbouring steps
+// must be told apart (1.3:1) in all three themes; the focus outline on a cell must read against every step.
+describe('heat map ramp', () => {
+  for (const [name, t] of THEMES) {
+    describe(name, () => {
+      const steps = ['heat-1', 'heat-2', 'heat-3', 'heat-4']
+      for (const s of steps) it(`${s} is at least 3:1 on the card`, () => { expect(ratio(t[s], t['bg-card'])).toBeGreaterThanOrEqual(3) })
+      it('neighbouring steps differ by at least 1.3:1', () => {
+        for (let i = 0; i < steps.length - 1; i++) expect(ratio(t[steps[i]], t[steps[i + 1]]), `${steps[i]} / ${steps[i + 1]}`).toBeGreaterThanOrEqual(1.3)
+      })
+      it('the first step differs from an empty cell (neutral-soft) by at least 2:1', () => { expect(ratio(t['heat-1'], t['neutral-soft'])).toBeGreaterThanOrEqual(2) })
+      // The active-cell outline (the text colour) sits in the 3px gap between cells (offset 1px, width 2px), so it is read against the card, not the cell.
+      it('the active-cell outline (text colour) reads against the card and an empty cell (at least 3:1)', () => {
+        expect(ratio(t['text'], t['bg-card'])).toBeGreaterThanOrEqual(3)
+        expect(ratio(t['text'], t['neutral-soft'])).toBeGreaterThanOrEqual(3)
+      })
+    })
+  }
+})

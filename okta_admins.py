@@ -854,7 +854,7 @@ def privileged_identity_sets(environment_id, access_model=None, as_of=None):
     return ids, logins, sources
 
 
-def build_overview(environment_id, as_of=None, access_model=None, service_accounts_total=None, now=None, integrity=None, weeks=26, model_time=None, okta_host=None, scan=None, schedule=None):
+def build_overview(environment_id, as_of=None, access_model=None, service_accounts_total=None, now=None, integrity=None, weeks=26, model_time=None, okta_host=None, scan=None, schedule=None, tz=None):
     """Counts for the executive dashboard, one cheap aggregate. Every Okta-derived
     block carries its own state ("ok" | "refused" | "never_captured" | "error" |
     "not_loaded") so a block whose Okta read was refused says so instead of
@@ -939,6 +939,7 @@ def build_overview(environment_id, as_of=None, access_model=None, service_accoun
             "admin_holders": {"okta": ox.admin_holder_points(environment_id, as_of), "opa": opa_pts},
             "privilege_events": [{"week": w, "granted": weekly_priv[w].get("user.account.privilege.grant", 0), "revoked": weekly_priv[w].get("user.account.privilege.revoke", 0)} for w in weekly_priv],
             "revokes_archived": coverage.get("ingestion_scope") == "all",
+            "heat_map": __import__("heat_rollup").heat_map(environment_id, tz, end),  # 5.58.0: read from the precomputed rollup; counts only
             "access_requests": [{"week": w, "created": weekly_req[w].get("access.request.create", 0), "resolved": weekly_req[w].get("access.request.resolve", 0),
                                  "expired": weekly_req[w].get("access.request.expire", 0)} for w in weekly_req],
         },

@@ -473,3 +473,27 @@ describe('Overview trends: ring and refresh history (5.57.0)', () => {
     expect(within(region).queryByText(/Refresh history/)).toBeNull()
   })
 })
+
+describe('Overview trends: events heat map (5.58.0)', () => {
+  const cells = Array.from({ length: 7 }, () => Array(24).fill(0)); cells[1][10] = 7
+  const heat = (over: object = {}) => ({ state: 'ready' as const, progress: 1, timezone: 'UTC', weeks: 13, from: '', to: '', days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], cells, total: 7, max: 7, busiest: { day: 1, hour: 10, events: 7 }, ...over })
+
+  it('draws the heat map under the ring and refresh history, and asks the server for the browser time zone', async () => {
+    vi.mocked(fetchOverview).mockResolvedValue(overview({ trends: { ...overview().trends, heat_map: heat() } }))
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    expect(await within(region).findByRole('img', { name: /7 archived events in the last 13 weeks/ })).toBeTruthy()
+    expect(within(region).getByText('Archived events by weekday and hour')).toBeTruthy()
+  })
+
+  it('shows the building state, then nothing extra for an older server without the field', async () => {
+    vi.mocked(fetchOverview).mockResolvedValue(overview({ trends: { ...overview().trends, heat_map: heat({ state: 'building', progress: 0.5, cells: null }) } }))
+    const { unmount } = renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    expect(await screen.findByText(/Building history… 50%/)).toBeTruthy()
+    unmount()
+    vi.mocked(fetchOverview).mockResolvedValue(overview())
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    expect(within(region).queryByText('Archived events by weekday and hour')).toBeNull()
+  })
+})

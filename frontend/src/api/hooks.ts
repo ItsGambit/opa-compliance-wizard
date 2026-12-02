@@ -439,7 +439,8 @@ export function useOverview(environment: string | undefined, asOf?: string, enab
   return useQuery({
     queryKey: ['overview', environment, asOf ?? null, weeks ?? null],
     queryFn: () => fetchOverview(environment!, asOf, weeks),
-    refetchInterval: (query: { state: { data?: { capture?: { status?: string } } } }) => (query.state.data?.capture?.status === 'running' ? 2000 : false),
+    refetchInterval: (query: { state: { data?: { capture?: { status?: string }; trends?: { heat_map?: { state?: string } } } } }) =>
+      (query.state.data?.capture?.status === 'running' ? 2000 : (query.state.data?.trends?.heat_map?.state ?? 'ready') !== 'ready' ? 10_000 : false),
     enabled: !!environment && enabled,
     retry: false,
     refetchOnWindowFocus: false,

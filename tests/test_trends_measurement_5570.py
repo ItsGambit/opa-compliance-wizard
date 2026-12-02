@@ -1,4 +1,4 @@
-"""5.57.0 measurement gate (not shipped in the runtime path): can the heat map and the AD-per-recording views be served live?
+"""5.57.0 measurement gate (5.58.0: also times the precomputed rollup that now serves the heat map and the one-time build): can the heat map and the AD-per-recording views be served live?
 
 Budget (decision made with the proposal): p95 <= 300 ms for each query on a large synthetic tenant, cold start, Python 3.9 and 3.14.
   heat map      COUNT of events grouped by weekday x hour of `published` over a 365-day window, on the 1,000,000-event archive the
@@ -101,6 +101,27 @@ def _time(fn, runs=RUNS):
     return out, _stats(samples)
 
 
+def measure_rollup(path):
+    """5.58.0: the heat map as served now (read from the rollup) and the one-time build from the archive, on the same synthetic tenant."""
+    os.environ["OPA_AUDIT_DB_PATH"] = path
+    sys.path.insert(0, ROOT)
+    import audit_store
+    import heat_rollup
+    audit_store.run_migrations()
+    conn = audit_store._get_connection()
+    conn.execute("DELETE FROM heat_hour_counts"); conn.execute("DELETE FROM heat_rollup_state"); conn.commit()
+    t = time.perf_counter()
+    built = heat_rollup.refresh(ENV)
+    build_s = time.perf_counter() - t
+    now = datetime.now(timezone.utc)
+    grid, grid_t = _time(lambda: heat_rollup.heat_map(ENV, "America/Los_Angeles", now))
+    truth = {r[0]: r[1] for r in conn.execute("SELECT substr(published, 1, 13), COUNT(*) FROM events WHERE environment_id = ? AND is_curated = 1 GROUP BY 1", (ENV,))}
+    rolled = {r[0]: r[1] for r in conn.execute("SELECT hour_utc, events FROM heat_hour_counts WHERE environment_id = ?", (ENV,))}
+    return {"build_seconds": round(build_s, 2), "build_chunks": built["chunks"], "events_counted": built["events_counted"], "ready": built["ready"],
+            "rollup_rows": len(rolled), "rollup_matches_archive": truth == rolled, "heat_map_from_rollup": grid_t, "grid_total": grid["total"],
+            "verdict": {"heat_map_from_rollup": grid_t["p95_ms"] <= BUDGET_MS}}
+
+
 def measure(path):
     os.environ["OPA_AUDIT_DB_PATH"] = path
     sys.path.insert(0, ROOT)
@@ -134,8 +155,13 @@ def test_measure_the_heat_map_and_ad_per_recording_queries(tmp_path):
     result = json.loads(proc.stdout.strip().splitlines()[-1])
     print("\nMEASUREMENT " + json.dumps(result, indent=1))
     assert result["heat_events"] > 0 and result["recordings_paired"] == recordings - 1
+    proc = subprocess.run([sys.executable, os.path.abspath(__file__), "rollup", db], capture_output=True, text=True, timeout=3000)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    rollup = json.loads(proc.stdout.strip().splitlines()[-1])
+    print("\nROLLUP " + json.dumps(rollup, indent=1))
+    assert rollup["ready"] and rollup["rollup_matches_archive"]
     if (events, recordings, accounts) == (1_000_000, 365, 2000):  # only the full size is a verdict
-        assert result["verdict"]["heat_map"], "heat map query is over budget"
+        assert rollup["verdict"]["heat_map_from_rollup"], "the heat map (read from the rollup) is over budget"
 
 
 if __name__ == "__main__":
@@ -143,8 +169,11 @@ if __name__ == "__main__":
         generate(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5]))
     elif sys.argv[1] == "measure":
         print(json.dumps(measure(sys.argv[2])))
+    elif sys.argv[1] == "rollup":
+        print(json.dumps(measure_rollup(sys.argv[2])))
     elif sys.argv[1] == "run":
         d = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp()
         db = os.path.join(d, "archive.db")
         generate(db, int(os.environ.get("OPA_PERF_EVENTS", 1_000_000)), int(os.environ.get("OPA_PERF_RECORDINGS", 365)), int(os.environ.get("OPA_PERF_ACCOUNTS", 2000)))
         print(json.dumps(measure(db), indent=1))
+        print(json.dumps(measure_rollup(db), indent=1))
