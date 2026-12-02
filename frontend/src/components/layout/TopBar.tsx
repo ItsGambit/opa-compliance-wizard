@@ -31,14 +31,11 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
         <kbd className="shrink-0 rounded border border-border-input px-1.5 text-xs">{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
       <div className="flex-1" />
-<<<<<<< HEAD
       <button type="button" onClick={openCommandMenu} aria-haspopup="dialog" aria-label="Search" title="Search"
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover min-[760px]:hidden">
         <Search size={18} aria-hidden="true" />
       </button>
-=======
       <NotificationsBell />
->>>>>>> feat/5.57.0-notif
       <button type="button" onClick={() => setChoice(toDark ? 'dark' : 'light')} aria-label={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         title={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover">
