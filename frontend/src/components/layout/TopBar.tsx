@@ -8,7 +8,8 @@ import { EnvironmentPicker } from './EnvironmentPicker'
 import { NotificationsBell } from './NotificationsBell'
 
 /** The bar across the top: menu button (under 760 px, opens the drawer), brand, the environment picker, the theme button and the account
- * menu. 56 px high (52 under 760 px). The notifications bell (5.57.0) shows for administrators only; search is a later proposal. */
+ * menu. 56 px high (52 under 760 px). The search field (an icon button under 760 px) opens the command menu; the notifications bell (5.57.0)
+ * shows for administrators only. */
 export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; onManageEnvironments: () => void }) {
   const { resolved, setChoice } = useTheme()
   const toDark = resolved === 'light'

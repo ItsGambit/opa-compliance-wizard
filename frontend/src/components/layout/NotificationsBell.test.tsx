@@ -1,11 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchAuditLog, fetchWhoami } from '../../api/client'
+import { activateEnvironment, fetchAuditLog, fetchEnvironments, fetchWhoami } from '../../api/client'
 import { READ_MARKER_KEY } from '../../utils/notifications'
 import { renderWithClient } from '../../test/renderWithClient'
 import { NotificationsBell } from './NotificationsBell'
 
-vi.mock('../../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/client')>()), fetchAuditLog: vi.fn(), fetchWhoami: vi.fn() }))
+vi.mock('../../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../../api/client')>()), fetchAuditLog: vi.fn(), fetchWhoami: vi.fn(), fetchEnvironments: vi.fn(), activateEnvironment: vi.fn() }))
 
 const entries = [
   { action: 'refresh.completed', timestamp: '2026-12-01T10:00:00.000Z', actor_email: null, actor_sub: null, details: { name: 'prod-example', outcome: { opa: 'ok', okta: 'refused', log: 'ok' } } },
@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks(); localStorage.clear()
   vi.mocked(fetchWhoami).mockResolvedValue({ email: 'me@example.com', is_local: false, is_admin: true, can_admin: true })
   vi.mocked(fetchAuditLog).mockResolvedValue({ entries } as never)
+  vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [], active: 'prod-example', active_id: 'e1' } as never)
 })
 
 describe('NotificationsBell', () => {
@@ -60,6 +61,28 @@ describe('NotificationsBell', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Open Updates' }))
     expect(window.location.hash).toBe('#/updates')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+  it('Open the Overview switches to the environment the notification names (by id), not the active one', async () => {
+    const env = (id: string, name: string) => ({ id, name, is_own: true, shared: false, addressable: true })
+    vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [env('e1', 'prod-example'), env('e2', 'dev-example'), env('e3', 'dev-example')], active: 'prod-example', active_id: 'e1' } as never)
+    vi.mocked(activateEnvironment).mockResolvedValue({ activated: true, active: 'dev-example', active_id: 'e3' })
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [{ ...entries[0], details: { ...entries[0].details, name: 'dev-example', environment_id: 'e3' } }] } as never)
+    renderWithClient(<NotificationsBell />)
+    fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1 unread/ }))
+    await waitFor(() => expect(vi.mocked(fetchEnvironments)).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('link', { name: 'Open the Overview' }))
+    await waitFor(() => expect(activateEnvironment).toHaveBeenCalledWith('dev-example', 'e3'))
+    await waitFor(() => expect(window.location.hash).toBe('#/overview'))
+  })
+  it('an older entry whose name is shared by two environments is not guessed at', async () => {
+    const env = (id: string, name: string) => ({ id, name, is_own: true, shared: false, addressable: true })
+    vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [env('e1', 'prod-example'), env('e2', 'dev-example'), env('e3', 'dev-example')], active: 'prod-example', active_id: 'e1' } as never)
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [{ ...entries[0], details: { ...entries[0].details, name: 'dev-example' } }] } as never)
+    renderWithClient(<NotificationsBell />)
+    fireEvent.click(await screen.findByRole('button', { name: /Notifications, 1 unread/ }))
+    await waitFor(() => expect(vi.mocked(fetchEnvironments)).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('link', { name: 'Open the Overview' }))
+    expect(activateEnvironment).not.toHaveBeenCalled()
   })
   it('an empty list says what appears here and where to look', async () => {
     vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [] } as never)

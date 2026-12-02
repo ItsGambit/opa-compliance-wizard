@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, CircleAlert, Download, LockOpen, X } from 'lucide-react'
-import { fetchAuditLog } from '../../api/client'
-import { useWhoami } from '../../api/hooks'
+import { activateEnvironment, fetchAuditLog } from '../../api/client'
+import { useEnvironments, useWhoami } from '../../api/hooks'
+import { toast } from '../../hooks/useToast'
 import { countText, deriveNotifications, groupByDay, isUnread, readMarker, writeMarker, type NotificationItem } from '../../utils/notifications'
 import { canAdminFrom } from '../../utils/whoami'
 import { formatDateTimeZone } from '../../utils/format'
@@ -17,6 +18,8 @@ const ICON_TONE = { bad: 'bg-loss-soft text-loss', info: 'bg-accent-dim text-acc
 export function NotificationsBell() {
   const { data: whoami } = useWhoami()
   const canAdmin = canAdminFrom(whoami)
+  const queryClient = useQueryClient()
+  const { data: envs } = useEnvironments()
   const [open, setOpen] = useState(false)
   const [marker, setMarker] = useState<string | null>(readMarker)
   const { data: entries, isError, refetch, isFetching } = useQuery({
@@ -51,6 +54,22 @@ export function NotificationsBell() {
   }
   const go = (item: NotificationItem) => {
     setOpen(false)
+    // A refresh notification opens the environment it names: switch to it first when it is not the active one. A name that matches more than
+    // one environment (and no recorded id) is not guessed at; the Overview then opens on the active environment.
+    const list = envs?.environments ?? []
+    const target = item.environmentId ? list.find(e => e.id === item.environmentId)
+      : item.environmentName ? (list.filter(e => e.name === item.environmentName).length === 1 ? list.find(e => e.name === item.environmentName) : undefined) : undefined
+    if (target && target.id !== envs?.active_id) {
+      activateEnvironment(target.name, target.id).then(
+        resp => {
+          toast({ title: `Switched to '${resp.active}'`, variant: 'success' })
+          void queryClient.invalidateQueries({ queryKey: ['environments'] })
+          void queryClient.invalidateQueries({ queryKey: ['settings_environments'] })
+          window.location.hash = item.href
+        },
+        (err: Error) => { toast({ title: 'Could not switch', description: err.message, variant: 'error' }); window.location.hash = item.href })
+      return
+    }
     window.location.hash = item.href
   }
   const groups = groupByDay(items)

@@ -16,6 +16,9 @@ export interface NotificationItem {
   actionLabel: string
   /** A hash route for the action; only these fixed values are ever produced. */
   href: '#/overview' | '#/updates' | '#/audit_log'
+  /** For a refresh notification: the environment it names (the id when the entry recorded one), so Open can switch to it first. */
+  environmentName?: string
+  environmentId?: string
 }
 
 /** Which refresh part states count as a failed part. A part the person stopped ("cancelled") is not a failure. */
@@ -49,6 +52,7 @@ export function deriveNotifications(entries: readonly AuditLogEntry[], myEmail: 
         id: `refresh_failed:${e.timestamp}`, kind: 'refresh_failed', tone: 'bad', at: e.timestamp,
         title: `Refresh on ${str(d.name) || 'an environment'} finished with a failed part`,
         detail: `${failed.join('; ')}.`, actionLabel: 'Open the Overview', href: '#/overview',
+        environmentName: str(d.name) || undefined, environmentId: str(d.environment_id) || undefined,
       })
     } else if (e.action === 'upgrade.check' && !sawUpdateCheck) {
       sawUpdateCheck = true
