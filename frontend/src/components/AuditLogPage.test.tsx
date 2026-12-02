@@ -30,6 +30,15 @@ describe('AuditLogPage', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull() // last page was short
   })
 
+  it('a raw action code can wrap after a dot or an underscore, keeps its full text and has the code as its title', async () => {
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [{ ...entry(1), action: 'upgrade.bundle_created' } as AuditLogEntry] })
+    renderWithClient(<AuditLogPage />)
+    const code = await screen.findByText('upgrade.bundle_created')
+    expect(code.getAttribute('title')).toBe('upgrade.bundle_created')
+    expect(code.querySelectorAll('wbr')).toHaveLength(2)   // after "upgrade." and after "bundle_"
+    expect(code.className).not.toMatch(/break-all/)
+  })
+
   it('Refresh runs one backfill at a time', async () => {
     vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [entry(1)] })
     let release!: (v: { updated_count: number }) => void

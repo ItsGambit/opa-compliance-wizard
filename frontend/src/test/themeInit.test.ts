@@ -15,6 +15,13 @@ describe('theme-init.js', () => {
   })
   it('defaults to light', () => { run(); expect(document.documentElement.dataset.theme).toBe('light') })
   it('applies a stored dark choice', () => { localStorage.setItem('ocw-theme', 'dark'); run(); expect(document.documentElement.dataset.theme).toBe('dark') })
+  it('applies a stored Bold choice, and "system" never picks Bold', () => {
+    localStorage.setItem('ocw-theme', 'bold'); run(); expect(document.documentElement.dataset.theme).toBe('bold')
+    localStorage.setItem('ocw-theme', 'system'); run(); expect(document.documentElement.dataset.theme).toBe('dark')
+  })
+  it('an unknown stored value (a future or tampered theme name) falls back to light', () => {
+    localStorage.setItem('ocw-theme', 'neon'); run(); expect(document.documentElement.dataset.theme).toBe('light')
+  })
   it('"system" uses the operating system setting', () => { localStorage.setItem('ocw-theme', 'system'); run(); expect(document.documentElement.dataset.theme).toBe('dark') })
   it('treats the 5.55.0 automatic "dark" as unset and keeps its "light"', () => {
     localStorage.setItem('opa-compliance-wizard-theme', 'dark'); run()

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
-export type ThemeChoice = 'light' | 'dark' | 'system'
-export type ResolvedTheme = 'light' | 'dark'
+export type ThemeChoice = 'light' | 'dark' | 'bold' | 'system'
+/** What is on screen. 'Match system' resolves to light or dark only; Bold is never picked by the system. */
+export type ResolvedTheme = 'light' | 'dark' | 'bold'
 
 /** The key written when the person chooses. Never written on mount (5.55.0 wrote its key on every load, so its stored value
  * could not be told from the default). */
@@ -21,7 +22,7 @@ function safeGet(key: string): string | null {
  * treated as unset because 5.55.0 wrote it automatically. Anything else (garbage) is ignored. */
 export function readChoice(): ThemeChoice {
   const stored = safeGet(THEME_KEY)
-  if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
+  if (stored === 'light' || stored === 'dark' || stored === 'bold' || stored === 'system') return stored
   return safeGet(LEGACY_THEME_KEY) === 'light' ? 'light' : DEFAULT_CHOICE
 }
 
@@ -44,7 +45,7 @@ function getChoice(): ThemeChoice {
 /** Test helper: forget the cached choice so the next read goes to storage again. */
 export function resetThemeForTests(): void { current = null; listeners.forEach(l => l()) }
 
-/** Light / Dark / Match system. `resolved` is what is on screen. It writes `ocw-theme` only from `setChoice`. */
+/** Light / Dark / Bold / Match system. `resolved` is what is on screen. It writes `ocw-theme` only from `setChoice`. */
 export function useTheme(): { choice: ThemeChoice; resolved: ResolvedTheme; setChoice: (c: ThemeChoice) => void } {
   const choice = useSyncExternalStore(
     cb => { listeners.add(cb); return () => { listeners.delete(cb) } },

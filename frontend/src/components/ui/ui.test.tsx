@@ -75,6 +75,22 @@ describe('EvidenceStrip', () => {
   })
 })
 
+describe('EvidenceStrip layout (5.57.0)', () => {
+  it('is one band at 1040 px of its own width and up: one column per cell, no row rule, and a wider intro column', () => {
+    render(<EvidenceStrip aria-label="Band" intro={{ title: 'T', body: 'b' }} cells={[1, 2, 3, 4, 5, 6].map(n => ({ key: `k${n}`, label: `L${n}`, value: n }))} />)
+    const grid = screen.getByRole('region', { name: 'Band' }).firstElementChild as HTMLElement
+    expect(grid.className).toContain('@min-[1040px]:grid-cols-[var(--strip-cols)]')
+    expect((screen.getByRole('region', { name: 'Band' }) as HTMLElement).style.getPropertyValue('--strip-cols')).toBe('minmax(0,1.25fr) repeat(6,minmax(0,1fr))')
+    for (const cell of Array.from(grid.children)) expect((cell as HTMLElement).className).toContain('@min-[1040px]:border-b-0')
+  })
+  it('a lead cell takes a whole row below the band width, so the rest lay out evenly and none is left alone', () => {
+    render(<EvidenceStrip aria-label="Lead" cells={[{ key: 'now', label: 'Now', value: 9, lead: true }, ...[1, 2, 3, 4, 5, 6].map(n => ({ key: `k${n}`, label: `L${n}`, value: n }))]} />)
+    const cells = Array.from((screen.getByRole('region', { name: 'Lead' }).firstElementChild as HTMLElement).children) as HTMLElement[]
+    expect(cells[0].className).toContain('col-span-2')
+    expect(cells.slice(1).some(c => c.className.includes('col-span-2') || c.className.includes('@min-[760px]:col-span-3'))).toBe(false)
+  })
+})
+
 describe('Table', () => {
   afterEach(() => vi.restoreAllMocks())
   it('names the table and gives header cells their scope', () => {

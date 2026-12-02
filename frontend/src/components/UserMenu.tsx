@@ -12,6 +12,7 @@ function initials(email: string | null | undefined): string {
 const CHOICES: { value: ThemeChoice; label: string }[] = [
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+  { value: 'bold', label: 'Bold' },
   { value: 'system', label: 'Match system' },
 ]
 
