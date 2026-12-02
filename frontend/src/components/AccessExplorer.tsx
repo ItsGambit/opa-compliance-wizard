@@ -124,7 +124,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
         subtitle={meta_.subtitle}
         actions={<ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase="opa-access-explorer-all" verbose />}
         primary={
-          <button type="button" className="btn-secondary shrink-0" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
+          <button type="button" className="btn-secondary shrink-0 max-[560px]:w-full max-[560px]:justify-center" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
             {isRefreshing ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={14} aria-hidden="true" />}
             {isRefreshing ? 'Refreshing…' : 'Refresh OPA scan'}
           </button>

@@ -72,8 +72,7 @@ describe('SyncSettingsSection', () => {
   it('5.55.1: Run time is disabled and described while an interval is typed, kept and re-enabled when cleared, and still saved', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
     vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
-    renderWithClient(<SyncScheduleDialog env={{ ...env, sync_schedule: { ...env.sync_schedule, run_time: '04:30' } }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    renderWithClient(<SyncSettingsSection env={{ ...env, sync_schedule: { ...env.sync_schedule, run_time: '04:30' } }} onClose={() => {}} />)
     const hours = await screen.findByLabelText('Refresh every (hours)')
     const run = screen.getByLabelText('Run time (UTC)') as HTMLInputElement
     expect(run.disabled).toBe(false)
