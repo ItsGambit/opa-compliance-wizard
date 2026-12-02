@@ -10,13 +10,24 @@ const LEVEL_BG = ['bg-neutral-soft', 'bg-heat-1', 'bg-heat-2', 'bg-heat-3', 'bg-
 export function HeatMap({ map }: { map: HeatMapData }) {
   const id = useId()
   const [active, setActive] = useState<{ d: number; h: number } | null>(null)
+  if (map.state === 'none') return <p role="status" className="m-0 text-sm text-text">No events archived yet. The heat map appears after the first sync.</p>
+  if (map.state === 'failed') {
+    const retry = map.error?.retry_at ? new Date(map.error.retry_at) : null
+    const at = retry && !Number.isNaN(retry.getTime()) ? retry.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : null
+    return (
+      <div role="status" className="flex flex-col gap-1">
+        <p className="m-0 text-sm text-text">History couldn&apos;t be built: {map.error?.message ?? 'an unexpected error occurred'}.{at ? ` It will retry at ${at}.` : ' It will retry.'}</p>
+        <p className="m-0 text-xs text-muted">Nothing else on this page depends on it. An administrator can run the support command described in the upgrade notes to rebuild it by hand.</p>
+      </div>
+    )
+  }
   if (map.state !== 'ready' || !map.cells) {
     const pct = Math.round((map.progress || 0) * 100)
     return (
       <div role="status" className="flex flex-col gap-1.5">
-        <p className="m-0 text-sm text-text">{map.state === 'building' ? `Building history… ${pct}%` : 'Building history…'}</p>
+        <p className="m-0 text-sm text-text">{`Building history… ${pct}%`}</p>
         <p className="m-0 text-xs text-muted">This server is counting the events already in its archive, in the background. The heat map appears here when that is done; nothing else waits for it.</p>
-        {map.state === 'building' && <div aria-hidden="true" className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-neutral-soft"><div className="h-full rounded-full bg-heat-2" style={{ width: `${pct}%` }} /></div>}
+        <div aria-hidden="true" className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-neutral-soft"><div className="h-full rounded-full bg-heat-2" style={{ width: `${pct}%` }} /></div>
       </div>
     )
   }
@@ -34,7 +45,7 @@ export function HeatMap({ map }: { map: HeatMapData }) {
       <p className="mb-2 text-sm text-text">{sentence}</p>
       <div role="img" tabIndex={0} aria-label={`${sentence} Use the arrow keys to read each hour.`} aria-describedby={`${id}-r`}
         onKeyDown={onKey} onBlur={() => setActive(null)} onMouseLeave={() => setActive(null)}
-        className="grid gap-[3px] rounded-md text-xs text-text-dim" style={{ gridTemplateColumns: 'max-content repeat(24, minmax(0, 1fr))' }}>
+        className="grid gap-[3px] rounded-md text-xs text-text-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" style={{ gridTemplateColumns: 'max-content repeat(24, minmax(0, 1fr))' }}>
         <span aria-hidden="true" />
         {Array.from({ length: 24 }, (_, h) => <span key={h} aria-hidden="true" className="overflow-visible whitespace-nowrap text-center">{h % 3 === 0 ? h : ''}</span>)}
         {cells.map((row, d) => (

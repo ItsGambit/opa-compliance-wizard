@@ -435,12 +435,20 @@ export function useConfigSnapshotDiff(environment: string | undefined, older: nu
   })
 }
 
+export interface OverviewPollData { capture?: { status?: string }; trends?: { heat_map?: { state?: string } } }
+
+/** How soon to read the Overview again: every 2 s while a capture runs, every 10 s while the heat map is being built (and only then: "none",
+ * "failed" and "ready" are not waiting for anything the page can speed up), otherwise never. */
+export function overviewRefetchInterval(data?: OverviewPollData): number | false {
+  if (data?.capture?.status === 'running') return 2000
+  return data?.trends?.heat_map?.state === 'building' ? 10_000 : false
+}
+
 export function useOverview(environment: string | undefined, asOf?: string, enabled = true, weeks?: number) {
   return useQuery({
     queryKey: ['overview', environment, asOf ?? null, weeks ?? null],
     queryFn: () => fetchOverview(environment!, asOf, weeks),
-    refetchInterval: (query: { state: { data?: { capture?: { status?: string }; trends?: { heat_map?: { state?: string } } } } }) =>
-      (query.state.data?.capture?.status === 'running' ? 2000 : (query.state.data?.trends?.heat_map?.state ?? 'ready') !== 'ready' ? 10_000 : false),
+    refetchInterval: (query: { state: { data?: OverviewPollData } }) => overviewRefetchInterval(query.state.data),
     enabled: !!environment && enabled,
     retry: false,
     refetchOnWindowFocus: false,

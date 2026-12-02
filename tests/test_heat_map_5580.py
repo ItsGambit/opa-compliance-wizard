@@ -276,13 +276,13 @@ def test_the_support_command_rebuilds_one_environment_and_logs_it(db, tmp_audit_
     assert hr.main(["heat_rollup.py", "status"]) == 0
 
 
-def test_the_scheduler_hands_an_unbuilt_environment_to_the_capture_runner(db, monkeypatch):
+def test_the_scheduler_hands_an_unbuilt_environment_to_the_heat_build_runner(db, monkeypatch):
     from server import serve
     _put(ENV, _random_events(1, 30, START, 2))
     started = []
-    monkeypatch.setattr(serve, "_start_capture_job", lambda *a, **k: started.append(a[:4]) or True)
+    monkeypatch.setattr(serve, "_start_heat_build", lambda *a, **k: started.append(a[:1]) or True)
     serve._heat_map_tick()
-    assert started and started[0][0] == ENV and started[0][3] == "heat_map"
+    assert started == [(ENV,)]
     hr.refresh(ENV)
     started.clear()
     serve._heat_map_tick()
@@ -293,18 +293,173 @@ def test_the_scheduler_waits_while_that_environments_refresh_is_running(db, monk
     from server import serve
     _put(ENV, _random_events(1, 30, START, 2))
     started = []
-    monkeypatch.setattr(serve, "_start_capture_job", lambda *a, **k: started.append(a) or True)
+    monkeypatch.setattr(serve, "_start_heat_build", lambda *a, **k: started.append(a) or True)
     monkeypatch.setitem(serve._sync_jobs, ENV, {"status": "running"})
     serve._heat_map_tick()
     assert started == []
 
 
-def test_the_capture_runner_runs_the_build_without_credentials(db, tmp_audit_log):
+def test_the_heat_build_runner_builds_without_credentials_and_frees_its_slot(db, tmp_audit_log):
     from server import serve
     _put(ENV, _random_events(1, 60, START, 2))
+    serve._run_heat_build(ENV, "dev", "cid")
+    assert hr.status(ENV)["state"] == "ready" and ENV not in serve._heat_builds
+
+
+def test_a_running_heat_build_does_not_make_capture_now_say_a_capture_is_running(db, monkeypatch):
+    from server import serve
     serve._capture_jobs.clear()
-    serve._run_capture_job(ENV, "dev", None, "heat_map", None, "cid", None, None, None, None)
-    assert serve._capture_jobs[ENV]["status"] == "done" and hr.status(ENV)["state"] == "ready"
+    monkeypatch.setattr(serve.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
+    with serve._heat_builds_lock:
+        serve._heat_builds.add(ENV)
+    try:
+        assert serve._start_heat_build(ENV, "dev") is False                      # one heat build per environment
+        assert serve._start_capture_job(ENV, "dev", None, "mfa_aggregates", None, None, None, None, None) is True   # but a capture starts
+    finally:
+        with serve._heat_builds_lock:
+            serve._heat_builds.discard(ENV)
+        serve._capture_jobs.clear()
+
+
+# ---- review fixes ----
+def test_an_environment_with_no_events_says_none_and_never_builds_or_polls(db):
+    m = hr.heat_map(ENV, "UTC")
+    assert m["state"] == "none" and m["cells"] is None
+    assert hr.environments_to_build() == []
+    _put(OTHER, _random_events(1, 10, START, 2))
+    assert hr.heat_map(OTHER, "UTC")["state"] == "building"          # events but no rollup yet is a build that is about to start
+    assert hr.environments_to_build() == [OTHER]
+
+
+def test_the_chunk_query_reads_the_rowid_range_not_the_environment_index(db):
+    _put(ENV, _random_events(1, 200, START, 5))
+    plan = " ".join(r[3] for r in audit_store._get_connection().execute("EXPLAIN QUERY PLAN " + hr.CHUNK_SQL, (0, 100, ENV)))
+    assert "INTEGER PRIMARY KEY" in plan and "rowid>" in plan and "idx_events_env" not in plan, plan
+
+
+def test_the_build_reports_how_long_it_held_the_archive_lock(db):
+    _put(ENV, _random_events(1, 200, START, 5))
+    r = hr.refresh(ENV)
+    assert r["ready"] and isinstance(r["max_lock_ms"], float) and r["max_lock_ms"] >= 0
+
+
+def test_a_rollback_that_deleted_and_re_imported_the_archive_is_rebuilt_at_the_next_start(db, monkeypatch):
+    _put(ENV, _random_events(1, 300, START, 10))
+    hr.refresh(ENV)
+    conn = audit_store._get_connection()
+    with monkeypatch.context() as m:       # the previous release: events and the chain are written, the counts are not kept
+        m.setattr(hr, "record_ingest", lambda *a: None)
+        m.setattr(hr, "note_chain_head", lambda *a: None)
+        for t in ("event_targets", "events", "manifest_entries", "chain_heads", "ingestion_manifests"):
+            conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (ENV,))
+        conn.commit()
+        rows = [audit_store._normalize_live_event({"uuid": f"n-{i}", "eventType": CURATED, "published": _iso(START + timedelta(days=40, minutes=i * 7)),
+                                                   "actor": {"id": "a", "alternateId": "a@example.com", "displayName": "A"}, "outcome": {"result": "SUCCESS"}, "target": []}) for i in range(120)]
+        _put(ENV, rows)
+        audit_store._record_ingestion_manifest(conn, ENV, "live_sync", None, None, [(r[0], 1, "x") for r in rows])
+    assert _rolled(ENV) != _brute(ENV)                  # the drift is real: old counts, new events, row numbers reused
+    assert hr.verify_watermarks() == [ENV]              # the new release starts, sees a different chain head
+    assert hr.status(ENV)["state"] == "building" and hr.environments_to_build() == [ENV]
+    assert hr.refresh(ENV)["ready"] and _rolled(ENV) == _brute(ENV)
+
+
+def test_normal_imports_and_restarts_do_not_trigger_a_rebuild(db):
+    _put(ENV, _random_events(1, 100, START, 5))
+    hr.refresh(ENV)
+    conn = audit_store._get_connection()
+    rows = _random_events(2, 50, START, 5, first=900)
+    _put(ENV, rows)
+    audit_store._record_ingestion_manifest(conn, ENV, "live_sync", None, None, [(r[0], 1, "x") for r in rows])
+    assert hr.verify_watermarks() == [] and hr.status(ENV)["state"] == "ready" and _rolled(ENV) == _brute(ENV)
+
+
+def test_a_failing_build_is_remembered_backs_off_and_shows_why(db, tmp_audit_log, monkeypatch):
+    _put(ENV, _random_events(1, 50, START, 2))
+
+    def boom(*a, **k):
+        raise OSError("secret path /var/x")
+    monkeypatch.setattr(hr, "_refresh_locked", boom)
+    r = hr.build_job(ENV, "dev")
+    assert r["failed"] and r["error"] == "the disk could not be read"
+    st = hr.status(ENV)
+    assert st["state"] == "failed" and st["error"] == "the disk could not be read" and st["retry_at"]
+    m = hr.heat_map(ENV, "UTC")
+    assert m["state"] == "failed" and m["error"]["message"] == "the disk could not be read" and "secret" not in json.dumps(m)
+    assert hr.environments_to_build() == []                                # waiting for its retry time
+    first = datetime.strptime(st["retry_at"], "%Y-%m-%dT%H:%M:%S.000Z")
+    assert hr.environments_to_build(now=datetime(2099, 1, 1)) == [ENV]     # after that time it is tried again
+    hr.build_job(ENV, "dev"); hr.build_job(ENV, "dev")
+    assert hr._state(audit_store._get_connection(), ENV)["fail_count"] == 3
+    delays = []
+    for n in (1, 2, 3, 4, 10):
+        now = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        conn = audit_store._get_connection(); conn.execute("UPDATE heat_rollup_state SET fail_count = ?", (n - 1,)); conn.commit()
+        delays.append((datetime.strptime(hr.record_failure(ENV, OSError(), now=now), "%Y-%m-%dT%H:%M:%S.000Z") - datetime(2030, 1, 1)).total_seconds())
+    assert delays == [300, 600, 1200, 2400, 21600] and first
+    actions = [e["action"] for e in engine.read_audit_log(limit=50)]
+    assert actions.count("heat_map.build_failed") == 3 and "okta_snapshot.failed" not in actions
+
+
+def test_the_failed_state_clears_when_a_later_build_succeeds(db, tmp_audit_log, monkeypatch):
+    _put(ENV, _random_events(1, 50, START, 2))
+    with monkeypatch.context() as m:
+        m.setattr(hr, "_refresh_locked", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+        hr.build_job(ENV, "dev")
+    assert hr.status(ENV)["state"] == "failed"
+    assert hr.build_job(ENV, "dev")["ready"] and hr.status(ENV)["state"] == "ready" and _rolled(ENV) == _brute(ENV)
+
+
+def test_a_busy_build_logs_nothing_and_a_stop_is_logged_as_stopped(db, tmp_audit_log, monkeypatch):
+    _put(ENV, _random_events(1, 50, START, 2))
+    lock = hr._lock_for(ENV)
+    lock.acquire()
+    try:
+        assert hr.build_job(ENV, "dev")["busy"] is True
+    finally:
+        lock.release()
+    assert [e["action"] for e in engine.read_audit_log(limit=50) if e["action"].startswith("heat_map")] == []
+    monkeypatch.setattr(hr, "_refresh_locked", lambda *a, **k: (_ for _ in ()).throw(engine.JobCancelled("cancelled")))
+    assert hr.build_job(ENV, "dev")["stopped"] is True
+    assert [e["action"] for e in engine.read_audit_log(limit=50) if e["action"].startswith("heat_map")] == ["heat_map.build_stopped", "heat_map.build_started"]
+    assert hr.status(ENV)["state"] == "building"          # a stop is not a failure: no retry delay
+
+
+def test_the_support_command_refuses_a_missing_database(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(audit_store, "_audit_db_path", lambda: str(tmp_path / "nowhere" / "audit_store.db"))
+    assert hr.main(["heat_rollup.py", "rebuild", ENV]) == 2
+    assert "No archive database was found" in capsys.readouterr().err and not (tmp_path / "nowhere").exists()
+
+
+def test_the_support_commands_audit_entries_carry_the_environment_name(db, tmp_audit_log, monkeypatch, capsys):
+    _put(ENV, _random_events(1, 40, START, 2))
+    monkeypatch.setattr(engine, "list_all_environments", lambda: {ENV: {"name": "example-org"}})
+    assert hr.main(["heat_rollup.py", "rebuild", ENV]) == 0
+    entries = [e for e in engine.read_audit_log(limit=50) if e["action"].startswith("heat_map.")]
+    assert {e["action"] for e in entries} == {"heat_map.build_started", "heat_map.build_finished"}
+    assert all(e["details"]["name"] == "example-org" and e["details"]["trigger"] == "support command" for e in entries)
+
+
+def test_an_oversized_request_line_gets_a_414_not_a_dropped_connection(matrix_server):  # noqa: F811
+    import socket
+    from urllib.parse import urlparse
+    base_url, _serve = matrix_server
+    u = urlparse(base_url)
+    with socket.create_connection((u.hostname, u.port), timeout=10) as s:
+        s.sendall(b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+        reply = b""
+        while b"\r\n" not in reply:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.") and b" 414 " in reply.split(b"\r\n")[0]
+
+
+def test_the_support_command_refuses_an_environment_id_with_no_events(db, capsys):
+    _put(OTHER, _random_events(1, 10, START, 2))
+    assert hr.main(["heat_rollup.py", "rebuild", ENV]) == 2
+    assert "No archived events carry that environment id" in capsys.readouterr().err
+    assert hr.main(["heat_rollup.py", "status"]) == 0 and OTHER in capsys.readouterr().out
 
 
 # ---- the route: same gates as the other Overview figures; counts only ----

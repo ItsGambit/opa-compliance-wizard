@@ -556,8 +556,10 @@ and CSV imports). After upgrading, the server fills the counts in from the exist
 runner (the scheduler starts it; a refresh also finishes it): chunks of rows, each its own transaction, resumable, one build per
 environment at a time, with `heat_map.build_*` entries in the Audit Log; until then the card says "Building history…" with a percentage.
 Support: `python heat_rollup.py status | build <environment-id> | rebuild <environment-id>`. `GET /api/overview?tz=<IANA name>` carries
-`trends.heat_map` (counts only; same permissions as the rest of the Overview). Only curated events are counted: they are never pruned by
-retention or the size cap, so the counts stay equal to the archive. Active Directory changes per recording are not built yet.
+`trends.heat_map` (counts only; same permissions as the rest of the Overview). Only evidence events (the kinds the compliance reports use) are counted: retention and the size cap never prune those, so pruning does not change
+the counts. Each count set remembers the evidence-chain head it last saw; a start-up that finds a different head (a rollback to an older
+version wrote to the archive) rebuilds it in the background. A failed build shows its reason and retry time on the card and backs off
+(5 minutes, doubling, at most 6 hours). Active Directory changes per recording are not built yet.
 
 ### Command menu, notifications and saved views (5.57.0)
 

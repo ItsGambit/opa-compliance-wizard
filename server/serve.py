@@ -1450,12 +1450,6 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     import okta_admins
     engine.CORRELATION_ID.set(correlation_id)
     try:
-        if kind == "heat_map":  # 5.58.0: the one-time heat-map build, a local job that reads only the archive (no credentials)
-            import heat_rollup
-            result = heat_rollup.build_job(env_id, env_name, trigger="after upgrade", actor_email=actor_email, actor_sub=actor_sub)
-            with _capture_jobs_lock:
-                _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
-            return
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
         if kind not in ("mfa_aggregates", "ad_accounts") and (not creds.get("okta_url") or not creds.get("okta_api_token")):
             raise ValueError("No Okta URL/API token configured for this environment.")
@@ -2112,7 +2106,8 @@ def _refresh_part_okta(job, ctx):
         import heat_rollup
         import signin_mfa
         result = signin_mfa.refresh(env_id)
-        heat_rollup.refresh(env_id)  # 5.58.0: finishes the heat-map rollup too if it is still being built (a no-op once built)
+        if heat_rollup.status(env_id)["state"] in ("building", "failed"):  # 5.58.0: finishes the heat-map build too (audited; a failure is remembered, never fails this step)
+            heat_rollup.build_job(env_id, None, trigger="refresh")
         _audit_for(audit, "okta_snapshot.captured", {"kind": "mfa_aggregates", "events_scanned": result["events_scanned"], "trigger": trigger})
         return "ok", f"{result['events_scanned']} archived event(s) folded in.", {"events_scanned": result["events_scanned"]}
 
@@ -2266,9 +2261,42 @@ def _scheduler_loop():
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
 
 
+_heat_builds_lock = threading.Lock()
+_heat_builds = set()  # environment ids whose heat-map build is running in this process
+
+
+def _run_heat_build(env_id, env_name, correlation_id):
+    import heat_rollup
+    engine.CORRELATION_ID.set(correlation_id)
+    try:
+        heat_rollup.build_job(env_id, env_name, trigger="after upgrade")  # logs its own start, finish, stop or failure; never raises for a failed build
+    except Exception as exc:  # only something outside the build itself (a full disk while logging)
+        engine.log("ERROR", f"[heat map] The history build could not run: {type(exc).__name__}")
+    finally:
+        with _heat_builds_lock:
+            _heat_builds.discard(env_id)
+
+
+def _start_heat_build(env_id, env_name):
+    """5.58.0: the one-time heat-map build (and its catch-up) as a local background job of this process: one per environment, started
+    by the scheduler, with the same audit log, correlation ids and stop flag as the other jobs. It has its own slot, so it never makes
+    a manual "Capture now" say a capture is already running."""
+    with _heat_builds_lock:
+        if env_id in _heat_builds:
+            return False
+        _heat_builds.add(env_id)
+    try:
+        threading.Thread(target=_run_heat_build, args=(env_id, env_name, engine.CORRELATION_ID.get()), daemon=True).start()
+    except BaseException:
+        with _heat_builds_lock:
+            _heat_builds.discard(env_id)
+        raise
+    return True
+
+
 def _heat_map_tick():
-    """5.58.0: starts the one-time heat-map build (or its catch-up) for every environment that has events but no finished rollup,
-    through the existing capture-job runner: one job at a time per environment, and not while that environment's refresh or System
+    """5.58.0: starts the heat-map build (or its catch-up) for every environment that has events but no finished rollup and is not
+    waiting for a retry (a failed build backs off 5 minutes, doubling, at most 6 hours), unless that environment's refresh or System
     Log sync is running (the refresh finishes the rollup itself in its sign-in figures step)."""
     import heat_rollup
     todo = heat_rollup.environments_to_build()
@@ -2282,7 +2310,7 @@ def _heat_map_tick():
         with _sync_jobs_lock:
             busy = busy or (_sync_jobs.get(env_id) or {}).get("status") == "running"
         if not busy:
-            _start_capture_job(env_id, names.get(env_id), None, "heat_map", None, None, None, None, None)
+            _start_heat_build(env_id, names.get(env_id))
 
 
 def _scheduler_tick(now_utc):
@@ -2687,7 +2715,10 @@ class Handler(SimpleHTTPRequestHandler):
         )
 
     def end_headers(self):
-        origin = self.headers.get("Origin")
+        # self.headers does not exist yet when the request line itself was refused (for example one over 64 KB: the 414 is sent before
+        # any header is read), so the error answer must not need it.
+        headers = getattr(self, "headers", None)
+        origin = headers.get("Origin") if headers is not None else None
         # Echo back the real request Origin if it's one this app actually
         # allows (see _allowed_origins) -- hardcoding the dev server's
         # origin here meant every response claimed to be for

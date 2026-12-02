@@ -63,10 +63,29 @@ describe('HeatMap', () => {
     expect(screen.queryByRole('img')).toBeNull()
   })
 
-  it('the not-started state also says it is building, without a percentage', () => {
-    render(<HeatMap map={ready({ state: 'none', progress: 0, cells: null })} />)
-    expect(screen.getByRole('status').textContent).toContain('Building history…')
-    expect(screen.getByRole('status').textContent).not.toContain('%')
+  it('an environment with no archived events says so, with no progress bar and no "building"', () => {
+    const { container } = render(<HeatMap map={ready({ state: 'none', progress: 0, cells: null, total: 0, max: 0, busiest: null })} />)
+    expect(screen.getByRole('status').textContent).toBe('No events archived yet. The heat map appears after the first sync.')
+    expect(container.querySelectorAll('.ocw-heat-cell')).toHaveLength(0)
+    expect(screen.queryByText(/Building/)).toBeNull()
+  })
+
+  it('a failed build says why and when it will retry, in the viewer local time', () => {
+    const retry = '2026-12-01T20:35:00.000Z'
+    render(<HeatMap map={ready({ state: 'failed', progress: 0.3, cells: null, total: 0, max: 0, busiest: null, error: { message: 'the disk could not be read', retry_at: retry } })} />)
+    const expected = new Date(retry).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+    expect(screen.getByRole('status').textContent).toContain(`History couldn't be built: the disk could not be read. It will retry at ${expected}.`)
+    expect(screen.queryByText(/Building history/)).toBeNull()
+  })
+
+  it('a failed build with no retry time still says it will retry', () => {
+    render(<HeatMap map={ready({ state: 'failed', cells: null, total: 0, max: 0, busiest: null, error: { message: 'an unexpected error occurred', retry_at: null } })} />)
+    expect(screen.getByRole('status').textContent).toContain("History couldn't be built: an unexpected error occurred. It will retry.")
+  })
+
+  it('the grid carries the app focus ring colour when focused by keyboard', () => {
+    render(<HeatMap map={ready()} />)
+    expect(screen.getByRole('img', { name: /archived events/ }).className).toContain('focus-visible:outline-focus')
   })
 
   it('an archive with no events says so instead of an all-empty grid', () => {

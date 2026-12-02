@@ -1110,7 +1110,11 @@ def _migration_015_heat_map_rollup(conn):
             events_counted INTEGER NOT NULL DEFAULT 0,
             started_at     TEXT,
             completed_at   TEXT,
-            updated_at     TEXT NOT NULL
+            updated_at     TEXT NOT NULL,
+            chain_seen     TEXT,
+            fail_count     INTEGER NOT NULL DEFAULT 0,
+            last_error     TEXT,
+            retry_at       TEXT
         );
     """)
 
@@ -1765,6 +1769,11 @@ def _record_ingestion_manifest(conn, environment_id, source, since, until, new_e
             conn.rollback()
             raise
     _anchor_chain_head(environment_id, source, len(entries), entry_hash)
+    try:
+        import heat_rollup
+        heat_rollup.note_chain_head(environment_id)  # 5.58.0: the rollup remembers the chain head it has seen (rollback detection)
+    except Exception:
+        pass  # never allowed to break an ingestion; the next start-up check would rebuild the counts
     return entry_hash
 
 

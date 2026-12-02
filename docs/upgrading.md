@@ -113,8 +113,17 @@ schedule yet will show the setup card on the Overview (it asks for the schedule)
 Nothing needs to be run first. New: the events heat map on the Overview. The heat map is built on your server from the events it imports;
 after upgrading, it fills in from your existing archive in the background (a few seconds to a few minutes, depending on the archive's
 size), and the card says "Building history…" until it is done. One small database change adds two tables; rolling back to 5.57.0 is safe
-(the older version ignores them). If the counts ever look wrong, `python heat_rollup.py rebuild <environment-id>` on the server redoes them
-from the archive.
+(the older version ignores them). If the counts ever look wrong, redo them from the archive on the server, as the account that runs the app and with the same data folder
+(the support command refuses, and changes nothing, when it cannot find the database or the environment id):
+
+```
+sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard <venv>/bin/python heat_rollup.py status
+sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard <venv>/bin/python heat_rollup.py rebuild <environment-id>
+```
+
+`status` lists the environment ids that have archived events (the same ids the Audit Log's `heat_map.*` entries and the archive use); the
+environment's name is written to the Audit Log. On a personal computer run `python heat_rollup.py status` from the app folder. If you rolled
+back to 5.57.0 and upgraded again, the counts are rebuilt automatically at the next start.
 
 ### Roll back, or restore data
 

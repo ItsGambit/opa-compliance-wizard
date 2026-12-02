@@ -12,7 +12,10 @@ How it stays current:
     transaction (bounded memory, safe to stop, resumes from the watermark, idempotent). The server's scheduler thread starts it
     through the existing capture-job runner when an environment is not built yet, and every refresh also calls refresh().
   * Support. `python heat_rollup.py rebuild <environment-id>` rebuilds one environment from the archive and logs the start and the
-    finish in the audit log.
+    finish in the audit log (see docs/upgrading.md for the exact command on a server).
+  * Rollback. A previous release cannot keep the counts, and cannot record its version, so each rollup remembers the evidence-chain
+    head it last saw (chain_seen). At start-up a rollup whose environment's head differs (events were written, or the archive was
+    deleted and imported again, by something that did not update the counts) is thrown away and built again.
 
 Only curated events are counted. Curated events are never pruned by retention or the size cap (audit_store.prune_events), so the
 counts stay consistent with the archive; a row re-flagged as curated at start-up moves into the rollup in the same transaction
@@ -22,19 +25,27 @@ Reading: heat_map() reads at most 13 weeks of hourly rows (about 2,200) and grou
 time zone, so daylight-saving changes land in the right local hour.
 """
 import json
+import os
 import re
 import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import audit_store
 
-CHUNK_ROWIDS = 250_000
+CHUNK_ROWIDS = 100_000
 WINDOW_WEEKS = 13
 BUILDING, READY = "building", "ready"
 _build_locks_guard = threading.Lock()
 _build_locks = {}
+# `+environment_id` stops SQLite choosing the environment index (which walks every row of the environment on each chunk, so the build
+# would be quadratic): the rowid range is read directly. tests/test_heat_map_5580.py asserts the plan.
 _PUBLISHED_OK = "published GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]*'"
+
+
+CHUNK_SQL = ("SELECT substr(published, 1, 13), COUNT(*) FROM events WHERE rowid > ? AND rowid <= ? AND +environment_id = ? AND is_curated = 1 "
+             "AND " + _PUBLISHED_OK + " GROUP BY 1")
 
 
 def _now_iso():
@@ -95,34 +106,53 @@ def reflag_adjust(conn, environment_id, types):
                      (sum(counts.values()), environment_id))
 
 
+def _chain_head(conn, environment_id):
+    row = conn.execute("SELECT head_hash FROM chain_heads WHERE environment_id = ?", (environment_id,)).fetchone()
+    return row[0] if row else ""
+
+
+def note_chain_head(environment_id):
+    """Remembers the evidence-chain head as it is now (called after every manifest this release writes)."""
+    conn = audit_store._get_connection()
+    with audit_store._db_lock:
+        conn.execute("UPDATE heat_rollup_state SET chain_seen = ? WHERE environment_id = ?", (_chain_head(conn, environment_id), environment_id))
+        conn.commit()
+
+
 def verify_watermarks():
-    """Start-up check (audit_store.init_db): a built rollup that finds events of its environment above its watermark was left behind
-    by something that wrote the archive without it (an older release after a rollback); it goes back to 'building' and resumes from
-    the watermark. Returns the environment ids sent back."""
+    """Start-up check (audit_store.init_db). A rollup is discarded and built again from the archive when
+      * its environment's chain head is not the one it last saw (something that does not keep the counts wrote to the archive: a
+        previous release after a rollback, including an archive delete followed by a new import that reuses row numbers), or
+      * events of its environment sit above its watermark.
+    Returns the environment ids sent back to be built."""
     conn = audit_store._get_connection()
     sent_back = []
-    for st in conn.execute("SELECT environment_id, last_rowid FROM heat_rollup_state WHERE status = ?", (READY,)).fetchall():
-        top = conn.execute("SELECT MAX(rowid) FROM events WHERE environment_id = ? AND rowid > ?", (st["environment_id"], st["last_rowid"])).fetchone()[0]
-        if top:
-            with audit_store._db_lock:
-                conn.execute("UPDATE heat_rollup_state SET status = ?, target_rowid = ?, completed_at = NULL, updated_at = ? WHERE environment_id = ?",
-                             (BUILDING, top, _now_iso(), st["environment_id"]))
-                conn.commit()
-            sent_back.append(st["environment_id"])
+    for st in conn.execute("SELECT environment_id, last_rowid, chain_seen, status FROM heat_rollup_state").fetchall():
+        env = st["environment_id"]
+        above = conn.execute("SELECT MAX(rowid) FROM events WHERE rowid > ? AND +environment_id = ?", (st["last_rowid"], env)).fetchone()[0]
+        drift = st["chain_seen"] is None or st["chain_seen"] != _chain_head(conn, env)
+        if not (above or drift):
+            continue
+        with audit_store._db_lock:
+            for t in ("heat_hour_counts", "heat_rollup_state"):
+                conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (env,))
+            conn.commit()
+        sent_back.append(env)
     return sent_back
 
 
-def environments_to_build():
-    """Environment ids that hold events but whose rollup is missing or not finished."""
+def environments_to_build(now=None):
+    """Environment ids that hold events but whose rollup is missing or not finished, leaving out those waiting for a retry."""
     conn = audit_store._get_connection()
-    done = {r[0] for r in conn.execute("SELECT environment_id FROM heat_rollup_state WHERE status = ?", (READY,))}
+    now_iso = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    skip = {r[0] for r in conn.execute("SELECT environment_id FROM heat_rollup_state WHERE status = ? OR (retry_at IS NOT NULL AND retry_at > ?)", (READY, now_iso))}
     out, last = [], ""
     while True:  # one index probe per environment (a plain DISTINCT would walk every event on each scheduler poll)
         row = conn.execute("SELECT environment_id FROM events WHERE environment_id > ? ORDER BY environment_id LIMIT 1", (last,)).fetchone()
         if row is None:
             return out
         last = row[0]
-        if last not in done:
+        if last not in skip:
             out.append(last)
 
 
@@ -135,75 +165,118 @@ def refresh(environment_id, max_chunks=None, chunk_rowids=None, progress=None):
     """Builds or resumes this environment's rollup from the stored events. One chunk of rows is one transaction under the archive
     write lock (so an import can never slip between reading a chunk and moving the watermark); between chunks the job's stop flag is
     honoured and the lock is released. Idempotent: re-running adds nothing already counted. Returns
-    {"events_counted", "chunks", "ready"}; a second caller while one build runs returns immediately with "busy": True."""
-    chunk = chunk_rowids or CHUNK_ROWIDS
+    {"events_counted", "chunks", "ready", "max_lock_ms"}; a second caller while one build runs returns at once with "busy": True."""
     lock = _lock_for(environment_id)
     if not lock.acquire(blocking=False):
         return {"events_counted": 0, "chunks": 0, "ready": False, "busy": True}
     try:
-        conn = audit_store._get_connection()
-        from create_secret_folders import checkpoint
-        counted = chunks = 0
-        while max_chunks is None or chunks < max_chunks:
-            checkpoint()
-            with audit_store._db_lock:
-                try:
-                    conn.execute("BEGIN IMMEDIATE")
-                    st = _state(conn, environment_id)
-                    top = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()[0]
-                    now = _now_iso()
-                    if st is None:
-                        conn.execute("INSERT INTO heat_rollup_state (environment_id, status, last_rowid, target_rowid, started_at, updated_at) "
-                                     "VALUES (?, ?, 0, ?, ?, ?)", (environment_id, BUILDING, top, now, now))
-                        st = _state(conn, environment_id)
-                    if st["status"] == READY:
-                        conn.rollback()
-                        return {"events_counted": counted, "chunks": chunks, "ready": True}
-                    end = min(st["last_rowid"] + chunk, top)
-                    counts = {r[0]: r[1] for r in conn.execute(
-                        f"SELECT substr(published, 1, 13), COUNT(*) FROM events WHERE environment_id = ? AND is_curated = 1 "
-                        f"AND rowid > ? AND rowid <= ? AND {_PUBLISHED_OK} GROUP BY 1", (environment_id, st["last_rowid"], end))}
-                    _add_counts(conn, environment_id, counts)
-                    n = sum(counts.values())
-                    done = end >= top
-                    conn.execute(
-                        "UPDATE heat_rollup_state SET last_rowid = ?, target_rowid = MAX(target_rowid, ?), events_counted = events_counted + ?, "
-                        "status = ?, completed_at = ?, updated_at = ? WHERE environment_id = ?",
-                        (max(end, st["last_rowid"]), top, n, READY if done else BUILDING, now if done else None, now, environment_id))
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-                    raise
-            counted += n
-            chunks += 1
-            if progress:
-                progress(status(environment_id))
-            if done:
-                return {"events_counted": counted, "chunks": chunks, "ready": True}
-        return {"events_counted": counted, "chunks": chunks, "ready": False}
+        return _refresh_locked(environment_id, max_chunks, chunk_rowids, progress)
     finally:
         lock.release()
 
 
+def _refresh_locked(environment_id, max_chunks=None, chunk_rowids=None, progress=None):
+    chunk = chunk_rowids or CHUNK_ROWIDS
+    conn = audit_store._get_connection()
+    from create_secret_folders import checkpoint
+    counted = chunks = 0
+    max_hold = 0.0
+    while max_chunks is None or chunks < max_chunks:
+        checkpoint()
+        with audit_store._db_lock:
+            held = time.perf_counter()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                st = _state(conn, environment_id)
+                top = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()[0]
+                now = _now_iso()
+                if st is None:
+                    conn.execute("INSERT INTO heat_rollup_state (environment_id, status, last_rowid, target_rowid, started_at, updated_at, chain_seen) "
+                                 "VALUES (?, ?, 0, ?, ?, ?, ?)", (environment_id, BUILDING, top, now, now, _chain_head(conn, environment_id)))
+                    st = _state(conn, environment_id)
+                if st["status"] == READY:
+                    conn.rollback()
+                    return {"events_counted": counted, "chunks": chunks, "ready": True, "max_lock_ms": round(max_hold * 1000, 1)}
+                end = min(st["last_rowid"] + chunk, top)
+                counts = {r[0]: r[1] for r in conn.execute(CHUNK_SQL, (st["last_rowid"], end, environment_id))}
+                _add_counts(conn, environment_id, counts)
+                n = sum(counts.values())
+                done = end >= top
+                conn.execute(
+                    "UPDATE heat_rollup_state SET last_rowid = ?, target_rowid = MAX(target_rowid, ?), events_counted = events_counted + ?, "
+                    "status = ?, completed_at = ?, updated_at = ?, fail_count = ?, last_error = ?, retry_at = ? WHERE environment_id = ?",
+                    (max(end, st["last_rowid"]), top, n, READY if done else BUILDING, now if done else None, now,
+                     0 if done else st["fail_count"], None if done else st["last_error"], None if done else st["retry_at"], environment_id))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                max_hold = max(max_hold, time.perf_counter() - held)
+        counted += n
+        chunks += 1
+        if progress:
+            progress(status(environment_id))
+        if done:
+            return {"events_counted": counted, "chunks": chunks, "ready": True, "max_lock_ms": round(max_hold * 1000, 1)}
+    return {"events_counted": counted, "chunks": chunks, "ready": False, "max_lock_ms": round(max_hold * 1000, 1)}
+
+
 def rebuild(environment_id, **kw):
     """Throws this environment's rollup away and builds it again from the archive."""
-    conn = audit_store._get_connection()
-    with audit_store._db_lock:
-        for t in ("heat_hour_counts", "heat_rollup_state"):
-            conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (environment_id,))
-        conn.commit()
+    _wipe(environment_id)
     return refresh(environment_id, **kw)
 
 
+def _has_events(conn, environment_id):
+    return conn.execute("SELECT 1 FROM events WHERE environment_id = ? LIMIT 1", (environment_id,)).fetchone() is not None
+
+
 def status(environment_id):
-    """{"state": "none"|"building"|"ready", "progress": 0..1, "events_counted"}."""
-    st = _state(audit_store._get_connection(), environment_id)
+    """{"state": "none" | "building" | "failed" | "ready", "progress": 0..1, "events_counted", and for "failed" "error" and "retry_at"}.
+    "none" means this environment has archived no events at all (there is nothing to build, and nothing to wait for);
+    events with no rollup yet are "building" (the scheduler is about to start it)."""
+    conn = audit_store._get_connection()
+    st = _state(conn, environment_id)
     if st is None:
-        return {"state": "none", "progress": 0.0, "events_counted": 0}
+        return {"state": BUILDING if _has_events(conn, environment_id) else "none", "progress": 0.0, "events_counted": 0}
     if st["status"] == READY:
         return {"state": READY, "progress": 1.0, "events_counted": st["events_counted"]}
     span = max(st["target_rowid"], 1)
-    return {"state": BUILDING, "progress": round(min(st["last_rowid"] / span, 0.99), 2), "events_counted": st["events_counted"]}
+    out = {"state": BUILDING, "progress": round(min(st["last_rowid"] / span, 0.99), 2), "events_counted": st["events_counted"]}
+    if st["last_error"]:
+        out.update(state="failed", error=st["last_error"], retry_at=st["retry_at"])
+    return out
+
+
+RETRY_FIRST_SECS, RETRY_CAP_SECS = 300, 6 * 3600
+
+
+def _reason(exc):
+    import sqlite3
+    if isinstance(exc, sqlite3.Error):
+        return "the archive database could not be read"
+    if isinstance(exc, OSError):
+        return "the disk could not be read"
+    return "an unexpected error occurred"
+
+
+def record_failure(environment_id, exc, now=None):
+    """Remembers that a build failed and when it will be tried again: 5 minutes, doubling each time, at most 6 hours."""
+    now = now or datetime.now(timezone.utc)
+    conn = audit_store._get_connection()
+    with audit_store._db_lock:
+        st = _state(conn, environment_id)
+        fails = (st["fail_count"] if st else 0) + 1
+        retry = (now + timedelta(seconds=min(RETRY_FIRST_SECS * 2 ** (fails - 1), RETRY_CAP_SECS))).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        if st is None:
+            conn.execute("INSERT INTO heat_rollup_state (environment_id, status, last_rowid, target_rowid, started_at, updated_at, chain_seen, fail_count, last_error, retry_at) "
+                         "VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?, ?)", (environment_id, BUILDING, _now_iso(), _now_iso(), _chain_head(conn, environment_id), fails, _reason(exc), retry))
+        else:
+            conn.execute("UPDATE heat_rollup_state SET fail_count = ?, last_error = ?, retry_at = ?, updated_at = ? WHERE environment_id = ?",
+                         (fails, _reason(exc), retry, _now_iso(), environment_id))
+        conn.commit()
+    return retry
 
 
 def _zone(name):
@@ -231,6 +304,8 @@ def heat_map(environment_id, tz_name=None, end=None, weeks=WINDOW_WEEKS):
     out = {"state": st["state"], "progress": st["progress"], "timezone": zone_name, "weeks": weeks,
            "from": start.strftime("%Y-%m-%dT%H:00:00Z"), "to": end.strftime("%Y-%m-%dT%H:%M:%SZ"), "days": list(DAY_NAMES),
            "cells": None, "total": 0, "max": 0, "busiest": None}
+    if st["state"] == "failed":
+        out["error"] = {"message": st["error"], "retry_at": st["retry_at"]}
     if st["state"] != READY:
         return out
     cells = [[0] * 24 for _ in range(7)]
@@ -249,41 +324,84 @@ def heat_map(environment_id, tz_name=None, end=None, weeks=WINDOW_WEEKS):
 
 
 def build_job(environment_id, environment_name=None, trigger="scheduled", actor_email=None, actor_sub=None):
-    """The audited run behind the scheduler tick, the capture job and the support command: start and finish are logged."""
+    """The audited run behind the scheduler tick, the capture-job runner and the support command. Start and finish are logged only once
+    the build has the environment's build lock (a second caller returns {"busy": True} and logs nothing). A stop (the job's cancel
+    flag) is logged as stopped. A failure is logged once as heat_map.build_failed and remembered with a retry time that backs off
+    (record_failure); it is returned, not raised, so the caller does not log it a second time."""
     import create_secret_folders as engine
-    before = status(environment_id)
-    engine.log_audit_event(actor_email, actor_sub, "heat_map.build_started", {"name": environment_name, "trigger": trigger, "from_progress": before["progress"]})
+    lock = _lock_for(environment_id)
+    if not lock.acquire(blocking=False):
+        return {"events_counted": 0, "chunks": 0, "ready": False, "busy": True}
     try:
-        result = refresh(environment_id)
-    except Exception as exc:
-        engine.log_audit_event(actor_email, actor_sub, "heat_map.build_failed", {"name": environment_name, "trigger": trigger, "error": type(exc).__name__})
-        raise
-    if result.get("busy"):
+        detail = {"name": environment_name, "trigger": trigger}
+        engine.log_audit_event(actor_email, actor_sub, "heat_map.build_started", {**detail, "from_progress": status(environment_id)["progress"]})
+        try:
+            result = _refresh_locked(environment_id)
+        except engine.JobCancelled:
+            engine.log_audit_event(actor_email, actor_sub, "heat_map.build_stopped", detail)
+            return {"events_counted": 0, "chunks": 0, "ready": False, "stopped": True}
+        except Exception as exc:
+            retry = record_failure(environment_id, exc)
+            engine.log_audit_event(actor_email, actor_sub, "heat_map.build_failed", {**detail, "error": type(exc).__name__, "retry_at": retry})
+            return {"events_counted": 0, "chunks": 0, "ready": False, "failed": True, "error": _reason(exc), "retry_at": retry}
+        engine.log_audit_event(actor_email, actor_sub, "heat_map.build_finished",
+                               {**detail, "events_counted": result["events_counted"], "chunks": result["chunks"], "max_lock_ms": result["max_lock_ms"]})
         return result
-    engine.log_audit_event(actor_email, actor_sub, "heat_map.build_stopped" if not result["ready"] else "heat_map.build_finished",
-                           {"name": environment_name, "trigger": trigger, "events_counted": result["events_counted"], "chunks": result["chunks"]})
-    return result
+    finally:
+        lock.release()
+
+
+def _wipe(environment_id):
+    conn = audit_store._get_connection()
+    with audit_store._db_lock:
+        for t in ("heat_hour_counts", "heat_rollup_state"):
+            conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (environment_id,))
+        conn.commit()
 
 
 def main(argv):
-    """python heat_rollup.py status | rebuild <environment-id> | build <environment-id>"""
+    """python heat_rollup.py status | build <environment-id> | rebuild <environment-id>
+
+    Run it as the account that runs the server, with the same data folder (on a server: sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard
+    <venv>/bin/python heat_rollup.py status). `status` lists the environment ids that have archived events."""
     if len(argv) < 2 or argv[1] not in ("status", "rebuild", "build") or (argv[1] != "status" and len(argv) < 3):
         print(main.__doc__)
         return 2
+    path = audit_store._audit_db_path()
+    if not os.path.exists(path):
+        print(f"No archive database was found at {path}. Nothing was changed. Set OPA_DATA_DIR (or OPA_AUDIT_DB_PATH) to the server's "
+              "data folder and run this as the account that runs the server.", file=sys.stderr)
+        return 2
     audit_store.init_db()
+    conn = audit_store._get_connection()
     if argv[1] == "status":
-        envs = {r[0] for r in audit_store._get_connection().execute("SELECT DISTINCT environment_id FROM events")}
-        for e in sorted(envs):
+        envs, last = [], ""
+        while True:
+            row = conn.execute("SELECT environment_id FROM events WHERE environment_id > ? ORDER BY environment_id LIMIT 1", (last,)).fetchone()
+            if row is None:
+                break
+            last = row[0]
+            envs.append(last)
+        for e in envs:
             print(json.dumps({"environment_id": e, **status(e)}))
+        if not envs:
+            print("This archive holds no events yet.")
         return 0
     env = argv[2]
+    if not _has_events(conn, env):
+        print("No archived events carry that environment id. Nothing was changed. Run `status` to list the environment ids.", file=sys.stderr)
+        return 2
     if argv[1] == "rebuild":
-        conn = audit_store._get_connection()
-        with audit_store._db_lock:
-            for t in ("heat_hour_counts", "heat_rollup_state"):
-                conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (env,))
-            conn.commit()
-    result = build_job(env, trigger="support command", actor_email="support command")
+        _wipe(env)
+    try:
+        import create_secret_folders as engine
+        name = (engine.list_all_environments().get(env) or {}).get("name")
+    except Exception:
+        name = None  # the environment list is only for the audit entry's label
+    result = build_job(env, name, trigger="support command", actor_email="support command")
+    if result.get("busy"):
+        print("A build of this environment is already running on this computer; try again when it finishes.", file=sys.stderr)
+        return 1
     print(json.dumps({**result, **status(env)}))
     return 0 if result.get("ready") else 1
 

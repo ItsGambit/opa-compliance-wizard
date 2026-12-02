@@ -58,7 +58,7 @@ export function EvidenceTrends({ o, environment, row, canAdmin }: { o: OverviewD
         <div className="card p-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-[0.8125rem] font-semibold text-text">Archived events by weekday and hour</h3>
-            <span className="text-xs text-muted">last {heat.weeks} weeks · {heat.timezone === 'UTC' ? 'UTC' : `${heat.timezone} (local time)`} · curated events</span>
+            <span className="text-xs text-muted">last {heat.weeks} weeks · {heat.timezone === 'UTC' ? 'UTC' : `${heat.timezone} (local time)`} · evidence events</span>
           </div>
           <p className="mb-2 text-xs text-muted">Counted by this server as events are imported into the archive.</p>
           <HeatMap map={heat} />

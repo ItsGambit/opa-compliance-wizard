@@ -297,8 +297,10 @@ export interface RefreshHistoryRun {
 
 /** 5.58.0: the events heat map, read from the server's precomputed rollup (counts only). cells[day][hour], Monday first, in `timezone`. */
 export interface HeatMapData {
-  state: 'none' | 'building' | 'ready'
+  state: 'none' | 'building' | 'failed' | 'ready'
   progress: number
+  /** Only when state is 'failed': a short reason and when the server will try again (UTC). */
+  error?: { message: string; retry_at: string | null }
   timezone: string
   weeks: number
   from: string
