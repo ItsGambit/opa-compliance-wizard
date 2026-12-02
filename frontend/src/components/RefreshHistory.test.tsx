@@ -34,4 +34,20 @@ describe('RefreshHistory', () => {
     expect(screen.getByText('No refresh has finished yet.')).toBeTruthy()
     expect(screen.queryByRole('img')).toBeNull()
   })
+  it('5.58.1: one run is one slim bar in a chart no wider than it needs, never a slab that fills the card', () => {
+    const { container } = render(<RefreshHistory runs={[R('ok', 40, 0)]} />)
+    const svg = container.querySelector('svg')!
+    expect(svg.style.maxWidth).toBe('100%')
+    expect(parseInt(svg.style.width, 10)).toBeLessThanOrEqual(200)
+    const bar = container.querySelector('svg rect')!
+    expect(Number(bar.getAttribute('width'))).toBeLessThanOrEqual(12)
+    expect(Number(svg.getAttribute('viewBox')!.split(' ')[3])).toBeLessThanOrEqual(80)
+  })
+  it('5.58.1: 30 runs get 14 px each and still shrink to a narrow card', () => {
+    const many = Array.from({ length: 30 }, (_, i) => R('ok', 30 + i, i))
+    const { container } = render(<RefreshHistory runs={many} />)
+    const svg = container.querySelector('svg')!
+    expect(svg.style.width).toBe('420px')
+    expect(svg.style.maxWidth).toBe('100%')
+  })
 })

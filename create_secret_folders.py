@@ -58,7 +58,7 @@
 #               environment is active in the dashboard. No secrets are ever
 #               written to disk in plaintext by this script.
 #
-# Version     : 5.58.0
+# Version     : 5.58.1
 # =============================================================================
 
 import argparse
@@ -84,7 +84,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-SCRIPT_VERSION = "5.58.0"
+SCRIPT_VERSION = "5.58.1"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 # ENG2-12: OPA's spec documents no pattern or length for a secret-folder
 # name (SecretFolderCreateRequest.name is a bare string); 255 is the limit
@@ -4993,15 +4993,22 @@ def _finalize_resolutions(policies_out, assignments, indexes):
             r["child_secrets"] = children[r["id"]]
 
 
-def _extract_request_id(event):
+def _extract_request_id(event, fallback_uuid=True):
     """Per Okta support's own guidance (how-to-find-x-okta-request-id):
     the x-okta-request-id header value is looked up in System Log as
     debugContext.debugData.requestId OR transaction.id -- both are treated
     as equally valid "the request ID" for a given event, and either can
-    be used to search for the other. Falls back to the event's own uuid
-    (always present) only if neither of those is."""
+    be used to search for the other. Okta writes the literal "unknown" when
+    an event has no request (system jobs and imports); that placeholder is
+    not an id (5.58.1) and is skipped. Falls back to the event's own uuid
+    (always present) only if neither is real, unless fallback_uuid is False
+    (the report rows show Okta's own id or nothing)."""
+    def real(value):
+        return value if isinstance(value, str) and value.strip() and value.strip().lower() != "unknown" else None
+
     debug_data = (event.get("debugContext") or {}).get("debugData") or {}
-    return debug_data.get("requestId") or (event.get("transaction") or {}).get("id") or event.get("uuid")
+    found = real(debug_data.get("requestId")) or real((event.get("transaction") or {}).get("id"))
+    return found or (event.get("uuid") if fallback_uuid else None)
 
 
 def resolve_okta_actor_id(okta_client, email):

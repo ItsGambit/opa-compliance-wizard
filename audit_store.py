@@ -4017,6 +4017,53 @@ def _primary_target(event_type, targets):
     return targets[0] if targets else None
 
 
+# 5.58.1: events whose report row needs a SECOND target next to the affected resource, as (target type, label shown).
+# The stored, indexed resource_* columns keep their meaning (the one target _primary_target picks); this second
+# target is read from the stored raw event at display time, so no column and no migration is needed.
+#   user.account.privilege.grant: the affected resource is the role; the User target is who RECEIVED it.
+#   group.user_membership.add/remove: the affected resource is the user; the UserGroup target is the group.
+#   pam.server_account.password_change.update: the affected resource is the Server Account; the Server is the host.
+_RELATED_TARGET_BY_EVENT = {
+    "user.account.privilege.grant": ("User", "Granted to"),
+    "group.user_membership.add": ("UserGroup", "Added to group"),
+    "group.user_membership.remove": ("UserGroup", "Removed from group"),
+    "pam.server_account.password_change.update": ("Server", "On server"),
+}
+
+# Target types whose displayName names the role on a privilege grant, in order of preference.
+_ROLE_TARGET_TYPES = ("ROLE", "ROLE_ASSIGNED")
+
+
+def _clean_target(target):
+    """A target's (name, alternate id, id) as strings, with Okta's placeholder "unknown" treated as absent."""
+    def clean(value):
+        value = value if isinstance(value, str) else ""
+        return "" if value.strip().lower() == "unknown" else value
+    return clean(target.get("displayName")), clean(target.get("alternateId")), clean(target.get("id"))
+
+
+def _grant_role_target(targets):
+    """The target that names the role on a user.account.privilege.grant event: ROLE, else ROLE_ASSIGNED, and only
+    when it carries a name. None when the event names no role at all (never the User, which is the grantee)."""
+    for wanted in _ROLE_TARGET_TYPES:
+        for t in targets:
+            if t.get("type") == wanted and _clean_target(t)[0]:
+                return t
+    return None
+
+
+def _related_target(event_type, targets):
+    """(label, target) for the second target this event type's report row shows, or (None, None)."""
+    rule = _RELATED_TARGET_BY_EVENT.get(event_type)
+    if not rule:
+        return None, None
+    wanted_type, label = rule
+    for t in targets:
+        if t.get("type") == wanted_type:
+            return label, t
+    return None, None
+
+
 def _resource_fields(event_type, raw):
     """Computes (resource_id, resource_alternate_id, resource_type_detail)
     for one raw event -- shared by _four_field_row (read-time display) AND
@@ -4246,6 +4293,17 @@ def _four_field_row(event_row):
     resource = primary.get("displayName") if primary else None
     resource_type = primary.get("type") if primary else None
     event_type = event_row["event_type"] or ""
+    resource_id = event_row.get("resource_id") or ""
+    resource_alternate_id = event_row.get("resource_alternate_id") or ""
+    related_label, related = _related_target(event_type, targets)
+    if event_type == "user.account.privilege.grant":
+        # The role is the affected resource; the User target is the grantee and is never shown as the role. An older
+        # or differently shaped event with no ROLE target names the role on ROLE_ASSIGNED (or has none).
+        role = _grant_role_target(targets)
+        resource = role.get("displayName") if role else None
+        resource_type = role.get("type") if role else None
+        resource_id = _clean_target(role)[2] if role else ""
+        resource_alternate_id = _clean_target(role)[1] if role else ""
     if event_type.startswith("access.request."):
         subject = (raw.get("debugContext") or {}).get("debugData", {}).get("accessRequestSubject")
         resource = subject or resource
@@ -4269,13 +4327,17 @@ def _four_field_row(event_row):
         "resource": resource or "",
         "resource_type": resource_type or "",
         "resource_type_detail": resource_type_detail or "",
-        "resource_id": event_row.get("resource_id") or "",
-        "resource_alternate_id": event_row.get("resource_alternate_id") or "",
+        "resource_id": resource_id,
+        "resource_alternate_id": resource_alternate_id,
+        "related_label": related_label or "",
+        "related_resource": _clean_target(related)[0] if related else "",
+        "related_alternate_id": _clean_target(related)[1] if related else "",
+        "related_id": _clean_target(related)[2] if related else "",
         "outcome": event_row["outcome_result"] or "",
         "outcome_reason": outcome.get("reason") or "",
         "client_ip": client.get("ipAddress") or "",
         "client_geo": client_geo,
-        "request_id": create_secret_folders._extract_request_id(raw),
+        "request_id": create_secret_folders._extract_request_id(raw, fallback_uuid=False) or "",
         "targets": targets,  # full target list -- some reports need target1/2 too, e.g. PAM's Team/Server
     }
 

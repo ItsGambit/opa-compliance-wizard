@@ -368,6 +368,22 @@ describe('OverviewPage', () => {
   })
 })
 
+describe('Overview admin-holders line (5.58.1)', () => {
+  it('draws the whole range when the Okta and OPA snapshots were taken moments apart', async () => {
+    const base = overview()
+    const days = Array.from({ length: 20 }, (_, i) => `2026-10-${String(i + 1).padStart(2, '0')}`)
+    vi.mocked(fetchOverview).mockResolvedValue({ ...base, trends: { ...base.trends, admin_holders: {
+      okta: days.map((d, i) => ({ t: `${d}T09:05:03.000Z`, count: 10 + (i % 3) })), opa: days.map((d, i) => ({ t: `${d}T09:05:41.000Z`, count: 5 + (i % 2) })) } } })
+    const { container } = renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const chart = await screen.findByRole('img', { name: /People holding admin roles, per daily snapshot/ })
+    expect(screen.getByText(/20 daily snapshots/)).toBeTruthy()
+    const paths = [...chart.querySelectorAll('path')].filter(p => p.getAttribute('stroke')?.startsWith('var(--color-s'))
+    expect(paths).toHaveLength(2)
+    for (const p of paths) expect((p.getAttribute('d')!.match(/L/g) ?? []).length).toBe(19)
+    expect(container).toBeTruthy()
+  })
+})
+
 describe('OverviewPage strip and sources table (5.56.0)', () => {
   it('only the two admin-count cells carry a trend line, and the intro says so', async () => {
     const base = overview()
@@ -453,6 +469,16 @@ describe('Overview trends: ring and refresh history (5.57.0)', () => {
     expect(within(region).getByText('84 of 90')).toBeTruthy()
     expect(within(region).getByText('Last 3 refreshes: 2 completed, 1 with a failed part')).toBeTruthy()
     expect(checkEvidencePackage).toHaveBeenCalledWith('prod-example', expect.objectContaining({ start: expect.any(String), end: expect.any(String) }), undefined)
+  })
+
+  it('5.58.1: the coverage card and the refresh history share one row, the coverage card compact and neither stretched to the other', async () => {
+    vi.mocked(fetchOverview).mockResolvedValue(overview({ trends: { ...overview().trends, refresh_history: history } }))
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    await within(region).findByRole('img', { name: /Audit coverage/ })
+    const row = within(region).getByTestId('trends-row')
+    expect(row.className).toContain('items-start')
+    expect(row.className).toContain('lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]')
   })
 
   it('leaves the ring out, and never runs the check, for a shared viewer who may not build evidence packages', async () => {

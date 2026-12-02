@@ -2,6 +2,9 @@ import { useId, useState, type KeyboardEvent } from 'react'
 import type { HeatMapData } from '../types'
 import { cellText, dayLong, heatLevel, heatMapSentence, moveCell } from '../utils/heatMap'
 
+/** Widest a cell may be (5.58.1). Without a cap the 24 columns shared the whole card, so on a wide screen each cell grew to 50 px
+ * or more and the grid ran 400 px tall for seven rows. Cells still shrink to fit a phone. */
+export const HEAT_CELL_MAX = '1.75rem'
 const LEVEL_BG = ['bg-neutral-soft', 'bg-heat-1', 'bg-heat-2', 'bg-heat-3', 'bg-heat-4'] as const
 
 /** Archived events by weekday and hour (5.58.0; the Overview's "trends" row). The figures come from the server's precomputed rollup; this only
@@ -45,7 +48,7 @@ export function HeatMap({ map }: { map: HeatMapData }) {
       <p className="mb-2 text-sm text-text">{sentence}</p>
       <div role="img" tabIndex={0} aria-label={`${sentence} Use the arrow keys to read each hour.`} aria-describedby={`${id}-r`}
         onKeyDown={onKey} onBlur={() => setActive(null)} onMouseLeave={() => setActive(null)}
-        className="grid gap-[3px] rounded-md text-xs text-text-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" style={{ gridTemplateColumns: 'max-content repeat(24, minmax(0, 1fr))' }}>
+        className="grid gap-[3px] rounded-md text-xs text-text-dim focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" style={{ gridTemplateColumns: `max-content repeat(24, minmax(0, ${HEAT_CELL_MAX}))` }}>
         <span aria-hidden="true" />
         {Array.from({ length: 24 }, (_, h) => <span key={h} aria-hidden="true" className="overflow-visible whitespace-nowrap text-center">{h % 3 === 0 ? h : ''}</span>)}
         {cells.map((row, d) => (

@@ -6,8 +6,12 @@ import { OUTCOME_WORDS, durationText, refreshHistorySentence } from '../utils/re
 
 const FILL = { ok: 'var(--color-win)', failed_part: 'var(--color-loss)', stopped: 'var(--color-warn)' } as const
 const ICON = { ok: Check, failed_part: CircleAlert, stopped: Square } as const
-const W = 300
-const H = 80
+// Drawn at its own pixel scale (5.58.1): one slot per run, a bar never wider than BAR_MAX, and a chart as wide as its runs need
+// (never below MIN_W, never past its card), so one run is one slim bar and not a slab that grows with the card.
+const SLOT = 14
+const BAR_MAX = 12
+const MIN_W = 160
+const H = 72
 const PAD_B = 2
 
 /** The last refresh runs as bars (5.57.0): height is duration from a zero baseline, colour is the outcome, and the readout names the outcome
@@ -17,8 +21,9 @@ export function RefreshHistory({ runs }: { runs: readonly RefreshHistoryRun[] })
   const [active, setActive] = useState<number | null>(null)
   const n = runs.length
   const max = Math.max(...runs.map(r => r.seconds ?? 0), 1)
-  const slot = n > 0 ? W / n : W
-  const bw = Math.max(Math.min(slot - 2, 14), 2)
+  const W = Math.max(n * SLOT, MIN_W)
+  const slot = SLOT
+  const bw = Math.max(Math.min(slot - 2, BAR_MAX), 2)
   const sentence = refreshHistorySentence(runs)
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
     if (n === 0) return
@@ -33,9 +38,9 @@ export function RefreshHistory({ runs }: { runs: readonly RefreshHistoryRun[] })
       <p className="mb-1.5 text-sm text-text">{sentence}</p>
       {n > 0 && (
         <>
-          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" tabIndex={0} aria-label={`${sentence}. Bar height is how long each run took. Use the left and right arrow keys to read each run.`}
+          <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto" style={{ width: W, maxWidth: '100%' }} role="img" tabIndex={0} aria-label={`${sentence}. Bar height is how long each run took. Use the left and right arrow keys to read each run.`}
             aria-describedby={`${id}-r`} onKeyDown={onKey} onBlur={() => setActive(null)}
-            onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.floor(((e.clientX - r.left) / r.width) * n); setActive(i >= 0 && i < n ? i : null) }}
+            onMouseMove={e => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.floor((((e.clientX - r.left) / r.width) * W) / slot); setActive(i >= 0 && i < n ? i : null) }}
             onMouseLeave={() => setActive(null)}>
             <line x1="0" x2={W} y1={H - PAD_B} y2={H - PAD_B} stroke="var(--color-axis)" strokeWidth="1" />
             {runs.map((r, i) => {

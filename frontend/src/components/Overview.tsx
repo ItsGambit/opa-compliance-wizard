@@ -8,6 +8,7 @@ import { useIntegrityCheck } from '../hooks/useIntegrityCheck'
 import { useRefreshActions, useRefreshStatus } from '../hooks/useRefresh'
 import { toast } from '../hooks/useToast'
 import type { CrossCheckRow, InventorySeries, MfaWeek, Overview as OverviewData, SodOverlap } from '../types'
+import { alignDailyPoints } from '../utils/adminHolders'
 import { exportSections } from '../utils/export'
 import { formatDateTime, formatDateTimeZone } from '../utils/format'
 import { activeRow, can, refreshReason } from '../utils/environmentRows'
@@ -295,8 +296,9 @@ function SourcesTable({ o, chain, canAdmin }: { o: OverviewData; canAdmin: boole
 function Trends({ o }: { o: OverviewData }) {
   const okta = o.trends.admin_holders.okta
   const opa = o.trends.admin_holders.opa
-  const labels = Array.from(new Set([...okta.map(p => p.t), ...opa.map(p => p.t)])).sort()
-  const at = (pts: { t: string; count: number }[]) => labels.map(t => pts.find(p => p.t === t)?.count ?? null)
+  // 5.58.1: the two series are snapshots taken moments apart, so they are lined up by day, not by exact timestamp.
+  const aligned = alignDailyPoints(okta, opa)
+  const labels = aligned.labels
   const weeks = o.trends.privilege_events.map(w => w.week)
   const req = o.trends.access_requests
   return (
@@ -305,8 +307,8 @@ function Trends({ o }: { o: OverviewData }) {
         how="One point per daily Okta configuration snapshot: people with at least one Okta admin role assignment (from the sealed snapshot) and people in an OPA group that carries an admin role (from the access model read at the same time). The line begins when snapshots began; earlier counts are not reconstructed from events.">
         {labels.length === 0 ? <p className="text-xs text-text-faint">No snapshots yet.</p> : (<>
           <Legend items={[{ name: 'Okta admin roles', color: 'var(--color-s1)' }, { name: 'OPA privileged roles', color: 'var(--color-s2)', dashed: true }]} />
-          <TimeChart title="People holding admin roles, per daily snapshot" kind="line" labels={labels} axisLabel={dayLabel} readoutLabel={l => formatDateTime(l)}
-            series={[{ name: 'Okta admin roles', color: 'var(--color-s1)', values: at(okta) }, { name: 'OPA privileged roles', color: 'var(--color-s2)', values: at(opa), dashed: true }]} />
+          <TimeChart title="People holding admin roles, per daily snapshot" kind="line" connectGaps labels={labels} axisLabel={dayLabel} readoutLabel={l => formatDateTime(l)}
+            series={[{ name: 'Okta admin roles', color: 'var(--color-s1)', values: aligned.okta }, { name: 'OPA privileged roles', color: 'var(--color-s2)', values: aligned.opa, dashed: true }]} />
         </>)}
       </ChartCard>
       <ChartCard title="Okta admin privilege grants and revokes" subtitle="Per week, last 13 weeks, from the archive"
@@ -413,17 +415,17 @@ function SignIns({ o, environment, onOpen }: { o: OverviewData; environment: str
         </ChartCard>
         <ChartCard title="Phishing-resistant share of MFA sign-ins per week" subtitle="FastPass, passkey or security key, smart card ÷ all successful MFA sign-ins that named a factor" how="For each week, successful multi-factor sign-ins (user.authentication.auth_via_mfa) whose factor was FastPass, a passkey or security key, or a smart card, divided by all successful multi-factor sign-ins that named a factor. Sign-ins with no factor named are left out of both numbers.">
           <Legend items={[{ name: 'Everyone', color: 'var(--color-s1)' }, { name: 'Privileged people', color: 'var(--color-s2)', dashed: true }]} />
-          <TimeChart title="Phishing-resistant share per week" kind="line" labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout} yMax={100} format={v => `${Math.round(v)}%`}
+          <TimeChart title="Phishing-resistant share per week" kind="line" connectGaps labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout} yMax={100} format={v => `${Math.round(v)}%`}
             series={[{ name: 'Everyone', color: 'var(--color-s1)', values: series(every, w => w.phishing_resistant_share, 100) }, ...(priv.length ? [{ name: 'Privileged people', color: 'var(--color-s2)', dashed: true, values: series(priv, w => w.phishing_resistant_share, 100) }] : [])]} />
         </ChartCard>
         <ChartCard title="SMS and voice sign-ins per week" subtitle="Successful MFA sign-ins that named SMS or a voice call" how="Successful multi-factor sign-ins that named SMS or a voice call. Voice is matched on the factor name (CALL or VOICE), which Okta does not document, so it is an estimate.">
           <Legend items={[{ name: 'SMS', color: 'var(--color-s1)' }, { name: 'Voice (estimate)', color: 'var(--color-s2)', dashed: true }]} />
-          <TimeChart title="SMS and voice sign-ins per week" kind="line" labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout}
+          <TimeChart title="SMS and voice sign-ins per week" kind="line" connectGaps labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout}
             series={[{ name: 'SMS', color: 'var(--color-s1)', values: every.map(w => w.by_class.sms ?? 0) }, { name: 'Voice (estimate)', color: 'var(--color-s2)', dashed: true, values: every.map(w => w.by_class.voice ?? 0) }]} />
         </ChartCard>
         <ChartCard title="MFA failure rate per week" subtitle="FAILURE, ABANDONED, UNANSWERED or DENY ÷ those plus successes" how="Attempts whose outcome was FAILURE, ABANDONED, UNANSWERED or DENY, divided by those plus the successful ones, per week. The reason for a failure is never shown.">
           <Legend items={[{ name: 'Everyone', color: 'var(--color-s1)' }, { name: 'Privileged people', color: 'var(--color-s2)', dashed: true }]} />
-          <TimeChart title="MFA failure rate per week" kind="line" labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout} format={v => `${Math.round(v)}%`}
+          <TimeChart title="MFA failure rate per week" kind="line" connectGaps labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout} format={v => `${Math.round(v)}%`}
             series={[{ name: 'Everyone', color: 'var(--color-s1)', values: series(every, w => w.mfa_failure_rate, 100) }, ...(priv.length ? [{ name: 'Privileged people', color: 'var(--color-s2)', dashed: true, values: series(priv, w => w.mfa_failure_rate, 100) }] : [])]} />
         </ChartCard>
       </div>

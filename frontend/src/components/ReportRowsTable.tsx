@@ -40,6 +40,15 @@ function resourceIdentifierLine(row: { resource: string; resource_id: string; re
   return parts.join(' · ')
 }
 
+/** Login (email) and Okta id of a row's second target, shown under its name. "unknown" is a placeholder, not an id. */
+function relatedIdentifierLine(row: { related_resource?: string; related_alternate_id?: string; related_id?: string }): string {
+  const parts: string[] = []
+  const alt = row.related_alternate_id
+  if (alt && alt !== 'unknown' && alt !== row.related_resource) parts.push(alt)
+  if (row.related_id && row.related_id !== 'unknown' && row.related_id !== alt) parts.push(row.related_id)
+  return parts.join(' · ')
+}
+
 // "Who did this and from where" together -- client IP/location from
 // Okta's own client.ipAddress/geographicalContext (see audit_store.py's
 // _four_field_row). Empty for most non-auth event types (e.g. a
@@ -124,7 +133,7 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
   // useFuzzyFilter), so an unused filter box is a true no-op here.
   const userResults = useFuzzyFilter(rows, userFilter, ['user', 'actor_alternate_id'])
   const actionResults = useFuzzyFilter(rows, actionFilter, ['action'])
-  const resourceResults = useFuzzyFilter(rows, resourceFilter, ['resource', 'resource_alternate_id', 'resource_id'])
+  const resourceResults = useFuzzyFilter(rows, resourceFilter, ['resource', 'resource_alternate_id', 'resource_id', 'related_resource', 'related_alternate_id'])
 
   const userMatchByUuid = useMemo(() => new Map(userResults.map(r => [r.item.uuid, r.matches])), [userResults])
   const actionMatchByUuid = useMemo(() => new Map(actionResults.map(r => [r.item.uuid, r.matches])), [actionResults])
@@ -297,6 +306,17 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                     {(resourceIdentifierLine(row)) && (
                       <div className="text-text-faint text-xs" title="Email / Okta resource ID">
                         {resourceIdentifierLine(row)}
+                      </div>
+                    )}
+                    {/* 5.58.1: the second target some events carry -- who received an admin role, which group a
+                        person joined, which server hosts the account. Name plus login, as the User column does. */}
+                    {row.related_label && row.related_resource && (
+                      <div className="mt-1 text-text-dim text-xs" data-testid="related-target">
+                        <span className="text-text-faint">{row.related_label}: </span>
+                        {row.related_resource}
+                        {relatedIdentifierLine(row) && (
+                          <div className="text-text-faint text-xs" title="Email / Okta ID">{relatedIdentifierLine(row)}</div>
+                        )}
                       </div>
                     )}
                   </td>

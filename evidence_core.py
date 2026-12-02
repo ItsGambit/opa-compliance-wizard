@@ -139,7 +139,8 @@ _FORMULA_START_RE = re.compile(r"^[=+\-@\t\r]")
 
 REPORT_CSV_COLUMNS = (
     "User", "User Email/ID", "Client IP", "Client Location", "Action", "Timestamp", "Request ID",
-    "Affected Resource", "Resource Email/ID", "Resource Type", "Outcome", "Outcome Reason", "Event Type",
+    "Affected Resource", "Resource Email/ID", "Resource Type", "Relation", "Related Resource",
+    "Related Email/ID", "Outcome", "Outcome Reason", "Event Type",
     EVENT_UUID_COLUMN,
 )
 
@@ -205,6 +206,7 @@ def report_csv_cells(row):
     detail = row.get("resource_type_detail") or ""
     resource_type = RESOURCE_TYPE_DETAIL_LABEL.get(detail, detail) if detail else (row.get("resource_type") or "")
     ids = [v for v in (row.get("resource_alternate_id"), row.get("resource_id")) if v and v != "unknown"]
+    related_ids = [v for v in (row.get("related_alternate_id"), row.get("related_id")) if v and v != "unknown"]
     return [
         row.get("user") or "",
         row.get("actor_alternate_id") or "",
@@ -216,6 +218,9 @@ def report_csv_cells(row):
         row.get("resource") or "—",
         " / ".join(ids),
         resource_type,
+        row.get("related_label") or "",
+        row.get("related_resource") or "",
+        " / ".join(related_ids),
         row.get("outcome") or "",
         row.get("outcome_reason") or "",
         row.get("event_type") or "",

@@ -38,7 +38,7 @@ export function EvidenceTrends({ o, environment, row, canAdmin }: { o: OverviewD
   return (
     <section aria-labelledby="ov-evtrends" className="flex flex-col gap-2.5">
       <h2 id="ov-evtrends" className="text-sm font-semibold text-text">Evidence over time</h2>
-      <div className="grid gap-3 lg:grid-cols-2">
+      <div className={`grid items-start gap-3 ${ring && history ? 'lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]' : ring ? 'lg:grid-cols-[minmax(0,24rem)]' : ''}`} data-testid="trends-row">
         {ring && (
           <Card title="Audit period coverage" subtitle={`The last ${coverage.data!.days} days, ${coverage.data!.period.start} to ${coverage.data!.period.end} (UTC)`}>
             <Ring {...ring} center={<><span className="text-lg font-semibold text-text">{ring.segments[0].value}</span><span className="text-xs text-text-dim">of {ring.total} days</span></>} />

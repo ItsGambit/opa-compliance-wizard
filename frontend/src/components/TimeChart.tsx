@@ -19,6 +19,9 @@ interface Props {
   series: ChartSeries[]
   kind: 'line' | 'bar'
   stacked?: boolean
+  /** Line charts: draw across a gap where a series has no value for a label (5.58.1), instead of breaking the line.
+   * For samples taken on different days per series; the readout still says "no data" for the gap. */
+  connectGaps?: boolean
   /** How a y value reads in ticks and in the readout (counts by default). */
   format?: (v: number) => string
   /** Fixed top of the axis (e.g. 1 for a share); otherwise a rounded maximum of the data. */
@@ -43,7 +46,7 @@ function niceMax(v: number): number {
 
 const defaultFormat = (v: number) => v.toLocaleString()
 
-export function TimeChart({ title, labels, series, kind, stacked, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
+export function TimeChart({ title, labels, series, kind, stacked, connectGaps, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
   const W = width
   const id = useId()
   const [active, setActive] = useState<number | null>(null)
@@ -106,12 +109,12 @@ export function TimeChart({ title, labels, series, kind, stacked, format = defau
           const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)] as const))
           const segments: string[] = []
           let cur = ''
-          pts.forEach(p => { if (p) cur += `${cur ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`; else if (cur) { segments.push(cur); cur = '' } })
+          pts.forEach(p => { if (p) cur += `${cur ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`; else if (cur && !connectGaps) { segments.push(cur); cur = '' } })
           if (cur) segments.push(cur)
           return (
             <g key={s.name}>
               {segments.map((d, k) => <path key={k} d={d} fill="none" stroke={s.color} strokeWidth={2} strokeDasharray={s.dashed ? '5 3' : undefined} strokeLinejoin="round" />)}
-              {n <= 2 && pts.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r={3} fill={s.color} />)}
+              {(n <= 2 || pts.filter(Boolean).length === 1) && pts.map((p, i) => p && <circle key={i} cx={p[0]} cy={p[1]} r={3} fill={s.color} />)}
               {active != null && pts[active] && <circle cx={pts[active]![0]} cy={pts[active]![1]} r={4} fill={s.color} stroke="var(--color-bg-card)" strokeWidth={1.5} />}
             </g>
           )

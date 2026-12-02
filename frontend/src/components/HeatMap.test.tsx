@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { HeatMapData } from '../types'
-import { HeatMap } from './HeatMap'
+import { HeatMap, HEAT_CELL_MAX } from './HeatMap'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 function ready(over: Partial<HeatMapData> = {}): HeatMapData {
@@ -92,5 +92,13 @@ describe('HeatMap', () => {
     const { container } = render(<HeatMap map={ready({ total: 0, max: 0, busiest: null, cells: Array.from({ length: 7 }, () => Array(24).fill(0)) })} />)
     expect(screen.getByText('No archived events in the last 13 weeks.')).toBeTruthy()
     expect(container.querySelectorAll('.ocw-heat-cell')).toHaveLength(0)
+  })
+
+  it('5.58.1: cells have a width cap so the grid is not oversized on a wide screen', () => {
+    render(<HeatMap map={ready()} />)
+    const grid = screen.getByRole('img', { name: /51 archived events/ })
+    expect(grid.getAttribute('style')).toContain(`minmax(0, ${HEAT_CELL_MAX})`)
+    expect(HEAT_CELL_MAX).toBe('1.75rem')
+    expect(screen.getByText(/Busiest cell: 40 events/)).toBeTruthy()
   })
 })

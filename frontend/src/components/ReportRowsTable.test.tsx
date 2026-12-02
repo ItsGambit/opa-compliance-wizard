@@ -39,4 +39,30 @@ describe('ReportRowsTable', () => {
     render(<ReportRowsTable rows={[row('1', 'SUCCESS')]} isLoading={false} emptyMessage="none" />)
     for (const l of ['Filter by user', 'Filter by action', 'Filter by affected resource', 'Filter by outcome']) expect(screen.getByLabelText(l)).toBeTruthy()
   })
+
+  it('5.58.1: an admin grant shows the role and who received it, with name and login', () => {
+    const grant = {
+      ...row('g1', 'SUCCESS'), resource: 'Example Organization Administrator', related_label: 'Granted to',
+      related_resource: 'Example Person', related_alternate_id: 'person@example.com', related_id: '00uEXAMPLE1',
+    } as ComplianceReportRow
+    render(<ReportRowsTable rows={[grant]} isLoading={false} emptyMessage="none" />)
+    expect(screen.getByText('Example Organization Administrator')).toBeTruthy()
+    const related = screen.getByTestId('related-target')
+    expect(related.textContent).toContain('Granted to: Example Person')
+    expect(related.textContent).toContain('person@example.com')
+  })
+
+  it('5.58.1: a row without a second target shows no related line, and an empty request id shows no second timestamp line', () => {
+    render(<ReportRowsTable rows={[row('1', 'SUCCESS')]} isLoading={false} emptyMessage="none" />)
+    expect(screen.queryByTestId('related-target')).toBeNull()
+    expect(screen.queryByTitle('Okta request/transaction ID')).toBeNull()
+  })
+
+  it('5.58.1: the affected-resource filter also finds the person who received a role', () => {
+    const grant = { ...row('g1', 'SUCCESS'), related_label: 'Granted to', related_resource: 'Example Person' } as ComplianceReportRow
+    render(<ReportRowsTable rows={[grant, row('2', 'SUCCESS')]} isLoading={false} emptyMessage="none" />)
+    fireEvent.change(screen.getByLabelText('Filter by affected resource'), { target: { value: 'Example Person' } })
+    expect(screen.getAllByRole('row').filter(r => r.textContent?.includes('Granted to')).length).toBe(1)
+    expect(screen.queryByText('No rows match the current filters.')).toBeNull()
+  })
 })

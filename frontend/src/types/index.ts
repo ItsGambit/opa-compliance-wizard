@@ -369,6 +369,13 @@ export interface ComplianceReportRow {
   resource_type_detail: string
   resource_id: string
   resource_alternate_id: string
+  /** 5.58.1: a second target a row needs next to the affected resource -- "Granted to" (admin privilege grants: the
+   * person who received the role), "Added to group" / "Removed from group", "On server". Empty when the event has none.
+   * Optional so an older server's rows still type-check. */
+  related_label?: string
+  related_resource?: string
+  related_alternate_id?: string
+  related_id?: string
   outcome: string
   /** Why the outcome was what it was -- empty on most success rows, a
    * real string on a denial/failure (e.g. "Authenticator method
