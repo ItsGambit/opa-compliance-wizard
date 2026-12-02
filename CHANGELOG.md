@@ -2,7 +2,7 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-5.56.0 — **A new look: a top bar with the environment picker, a grouped menu, Settings as a page, the Audit Log as one-line rows that expand, light theme by default, and every colour pair checked against WCAG AA.**
+5.56.0 — **A new look: a top bar with the environment picker, a grouped menu, Settings as a page, the Audit Log as one-line rows that expand, light theme by default, and its colour pairs checked against WCAG AA by a test.**
 A minor release. No upgrade note: nothing to run first, no database migration and no new server route. The same data and the same actions as 5.55.1, in a new layout. Rolling back to 5.55.1 restores the old look exactly.
 - **Changed.** **The light theme is now the default.** Switch with the button in the top bar, or choose Light, Dark or Match system in the account menu. A light theme you chose in 5.55.1 is kept. 5.55.1 wrote its theme setting on every load, so a stored "dark" cannot be told from never having chosen: it now shows light until you pick dark again. The new choice is stored under a new name; the old one is only read, never changed, so a rollback shows what you had.
 - **Changed.** **Text is never smaller than 12 px, labels are no longer in capitals, and every token pair the contrast test lists meets WCAG AA in both themes.** The light theme's solid red buttons were below it (dark text on red, about 3.1:1); they now use white text (6.3:1). Input and switch outlines now reach 3:1. A test recomputes every pair it lists from the stylesheet (including status colours on hovered and selected rows), so a colour that fails the standard fails the build.
