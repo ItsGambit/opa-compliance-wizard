@@ -3804,9 +3804,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     @staticmethod
     def _upgrade_sync_hint():
-        """For the schedule dialog's maintenance-window hint: when the last sync finished and when the daily syncs run (UTC)."""
+        """For the schedule dialog's maintenance-window hint: when the last sync finished and when the daily syncs run (UTC); 5.55.1: the 'every N hours' schedules are listed apart."""
         import audit_store
-        last, times = None, set()
+        last, times, intervals = None, set(), set()
         try:
             for environment_id in engine.list_all_environments():
                 try:
@@ -3814,14 +3814,19 @@ class Handler(SimpleHTTPRequestHandler):
                 except KeyError:
                     continue
                 if schedule.get("enabled"):
-                    times.add(str(schedule.get("run_time") or "02:00")[:5])
+                    hours = schedule.get("interval_hours")
+                    if isinstance(hours, int) and not isinstance(hours, bool) and hours > 0:
+                        intervals.add(hours)
+                    else:
+                        times.add(str(schedule.get("run_time") or "02:00")[:5])
                 state = audit_store.get_sync_state(environment_id) or {}
                 done = state.get("last_sync_completed_at")
                 if isinstance(done, str) and (last is None or done > last):
                     last = done
         except Exception:  # noqa: BLE001 - a hint must never break the status
             pass
-        return {"last_sync_completed_at": last, "daily_run_times_utc": sorted(times)}
+        return {"last_sync_completed_at": last, "daily_run_times_utc": sorted(times),
+                "interval_hours_utc": sorted(intervals)}
 
     def _upgrade_preview(self, actor_email, actor_sub):
         data = update_service.load()

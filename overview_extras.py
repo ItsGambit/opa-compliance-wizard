@@ -66,7 +66,8 @@ def _refresh_view(sync, schedule):
         return {"finished_at": record.get("finished_at"), "trigger": record.get("trigger"),
                 "parts": {p: {"state": (d or {}).get("state"), "message": (d or {}).get("message")} for p, d in (record.get("parts") or {}).items()}}
     schedule = schedule or {}
-    return {"schedule": {"enabled": bool(schedule.get("enabled")), "run_time": schedule.get("run_time") or "02:00"},
+    return {"schedule": {"enabled": bool(schedule.get("enabled")), "run_time": schedule.get("run_time") or "02:00",
+                         "interval_hours": schedule.get("interval_hours") if isinstance(schedule.get("interval_hours"), int) and not isinstance(schedule.get("interval_hours"), bool) else None},
             "last_scheduled": one(stored.get("scheduled")), "last_manual": one(stored.get("manual")),
             "log_timeouts": int(stored.get("log_timeouts") or 0)}
 

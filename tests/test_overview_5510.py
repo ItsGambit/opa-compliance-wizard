@@ -53,7 +53,7 @@ def test_no_scan_stored_yet_is_a_plain_none_with_a_schedule(db):
     o = oa.build_overview(ENV, now=NOW, schedule={"enabled": True, "run_time": "03:30"})
     block = o["sources"]["opa_model"]
     assert block["source"] == "none" and block["built_at"] is None and block["stale"] is False and block["loaded"] is False
-    assert o["sources"]["refresh"]["schedule"] == {"enabled": True, "run_time": "03:30"}
+    assert o["sources"]["refresh"]["schedule"] == {"enabled": True, "run_time": "03:30", "interval_hours": None}
 
 
 def test_the_stored_scan_block_carries_time_age_source_counts_and_outcome(db):
