@@ -1,24 +1,23 @@
+import { Badge, type Tone } from './ui/Badge'
+
 interface Props {
   label: string
   variant: 'neutral' | 'exists' | 'new' | 'created' | 'error' | 'active' | 'deleted' | 'unknown' | 'warn'
 }
 
-const VARIANT_CLASSES: Record<Props['variant'], string> = {
-  neutral: 'bg-bg-hover text-text-faint border-border',
-  exists: 'bg-accent-dim text-accent border-accent/40',
-  new: 'bg-bg-hover text-text-dim border-border',
-  created: 'bg-win/10 text-win border-win/40',
-  error: 'bg-loss/10 text-loss border-loss/40',
-  active: 'bg-win/10 text-win border-win/40',
-  deleted: 'bg-loss/10 text-loss border-loss/40',
-  unknown: 'bg-bg-hover text-text-faint border-border',
-  warn: 'bg-warn/10 text-warn border-warn/40',
+// Kept as a thin adapter over ui/Badge so its call sites keep working (5.56.0).
+const TONE: Record<Props['variant'], Tone> = {
+  exists: 'info',
+  new: 'neutral',
+  created: 'ok',
+  error: 'bad',
+  active: 'ok',
+  deleted: 'bad',
+  unknown: 'neutral',
+  warn: 'warn',
+  neutral: 'neutral',
 }
 
 export function StatusBadge({ label, variant }: Props) {
-  return (
-    <span className={`text-[0.6875rem] font-medium px-1.5 py-0.5 rounded border ${VARIANT_CLASSES[variant]} whitespace-nowrap`}>
-      {label}
-    </span>
-  )
+  return <Badge tone={TONE[variant]}>{label}</Badge>
 }
