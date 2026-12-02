@@ -540,6 +540,30 @@ snapshot dates, the **inventory** (daily counts per series with first-seen date 
 weekly **sign-in and MFA** figures. `GET /api/overview/privileged` returns the people behind the privileged figures; it
 is admin-only and every read is audited. Neither is reachable through an additional login gate.
 
+**Evidence over time (5.57.0).** Below the three charts, the Overview shows an *audit coverage ring* for the last 90 UTC days (days
+with events, days with none and gap days, each as a fraction such as "84 of 90", with a legend table; for people who may run the
+evidence coverage check) and a *refresh history* of the last 30 refreshes (bar height is the duration; colour and an icon give the
+outcome; arrow keys move through the bars). `GET /api/overview` carries the history as `trends.refresh_history` (oldest first;
+`started_at`, `seconds`, `outcome`, `trigger`; no names). A new install with no environment, and an environment whose first steps are not
+done, shows a three-step **setup checklist** (connect an environment, run the first refresh, set the refresh schedule); the card can be
+closed and that is remembered in the browser.
+
+### Command menu, notifications and saved views (5.57.0)
+
+- **Command menu.** Ctrl+K (Cmd+K on a Mac) or the top-bar search field opens a search over the pages and Settings sections you can
+  open, the reports of the active environment, other environments you can switch to, and a few actions (Refresh everything, Record
+  now, Build an evidence package, Lock now, Check for updates now). What you type is matched in the browser and never sent or stored.
+- **Notifications bell (administrators).** Counts refreshes that finished with a failed part, an available update and a Settings
+  unlock by another administrator, read from the newest Audit Log entries once a minute while the tab is visible. "Mark all as read"
+  is remembered in the browser.
+- **Compliance Reports** has criterion tabs (All, CC6, CC7, CC8, with counts) and the **Users list** has status chips (Privileged, Okta
+  inactive, Service accounts). Both pages offer **saved views** of the current filters, kept in this browser only (at most 20 per
+  page); the filters are also in the address, for example `#/reports/browse?criterion=CC6` or `#/access/users?status=privileged`.
+- **Themes.** Light (default), Dark and **Bold** (a deep blue-black with one brand blue), or Match system (Light or Dark only), in
+  the account menu.
+- Not built: a heat map of events by weekday and hour and per-recording Active Directory change views; reading that data took several
+  seconds on a large organisation.
+
 ### Audit Log page
 
 Administrators (and the single operator of a local run) see **Audit Log** in the sidebar: every write action

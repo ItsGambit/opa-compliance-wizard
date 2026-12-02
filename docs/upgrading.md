@@ -101,6 +101,12 @@ the top bar or in the account menu). **Settings is now one page** with a section
 control, Shared permissions, the announcement banner, Orphaned archives and About), and the environment picker is in the top bar. Old
 links and bookmarks to the pages keep working. Rolling back to the earlier version restores the old look exactly.
 
+### After upgrading to 5.57.0 or newer
+
+Nothing needs to be run first and no data moves. New: the Ctrl+K command menu, a notifications bell for administrators, "Evidence over
+time" on the Overview, criterion tabs, status chips and saved views, a third theme (Bold) and a setup checklist. Saved views and
+the other new settings live in the browser only. Rolling back to 5.56.0 ignores them.
+
 ### Roll back, or restore data
 
 #### Rollback is code only; restoring data is a separate, typed decision
