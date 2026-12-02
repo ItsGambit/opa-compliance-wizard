@@ -1769,11 +1769,6 @@ def _record_ingestion_manifest(conn, environment_id, source, since, until, new_e
             conn.rollback()
             raise
     _anchor_chain_head(environment_id, source, len(entries), entry_hash)
-    try:
-        import heat_rollup
-        heat_rollup.note_chain_head(environment_id)  # 5.58.0: the rollup remembers the chain head it has seen (rollback detection)
-    except Exception:
-        pass  # never allowed to break an ingestion; the next start-up check would rebuild the counts
     return entry_hash
 
 
@@ -1840,6 +1835,12 @@ def _write_manifest_row(conn, environment_id, source, since, until, entries):
                manifest_id = excluded.manifest_id, head_hash = excluded.head_hash, updated_at = excluded.updated_at""",
         (environment_id, manifest_id, entry_hash, created_at),
     )
+    # 5.58.0: the heat-map rollup remembers the chain head it has seen (how a rollback is noticed). Done here, in the transaction that
+    # moves the head, so no path that writes a manifest (sync, CSV import, recovery import, configuration snapshot) can forget it.
+    try:
+        conn.execute("UPDATE heat_rollup_state SET chain_seen = ? WHERE environment_id = ?", (entry_hash, environment_id))
+    except sqlite3.OperationalError:
+        pass  # a database that has not reached migration 15 yet
     return entry_hash, manifest_id
 
 

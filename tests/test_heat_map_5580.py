@@ -347,9 +347,9 @@ def test_a_rollback_that_deleted_and_re_imported_the_archive_is_rebuilt_at_the_n
     _put(ENV, _random_events(1, 300, START, 10))
     hr.refresh(ENV)
     conn = audit_store._get_connection()
+    seen = conn.execute("SELECT chain_seen FROM heat_rollup_state WHERE environment_id = ?", (ENV,)).fetchone()[0]
     with monkeypatch.context() as m:       # the previous release: events and the chain are written, the counts are not kept
         m.setattr(hr, "record_ingest", lambda *a: None)
-        m.setattr(hr, "note_chain_head", lambda *a: None)
         for t in ("event_targets", "events", "manifest_entries", "chain_heads", "ingestion_manifests"):
             conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (ENV,))
         conn.commit()
@@ -357,6 +357,7 @@ def test_a_rollback_that_deleted_and_re_imported_the_archive_is_rebuilt_at_the_n
                                                    "actor": {"id": "a", "alternateId": "a@example.com", "displayName": "A"}, "outcome": {"result": "SUCCESS"}, "target": []}) for i in range(120)]
         _put(ENV, rows)
         audit_store._record_ingestion_manifest(conn, ENV, "live_sync", None, None, [(r[0], 1, "x") for r in rows])
+    conn.execute("UPDATE heat_rollup_state SET chain_seen = ? WHERE environment_id = ?", (seen, ENV)); conn.commit()   # the old release never touches it
     assert _rolled(ENV) != _brute(ENV)                  # the drift is real: old counts, new events, row numbers reused
     assert hr.verify_watermarks() == [ENV]              # the new release starts, sees a different chain head
     assert hr.status(ENV)["state"] == "building" and hr.environments_to_build() == [ENV]
@@ -371,6 +372,86 @@ def test_normal_imports_and_restarts_do_not_trigger_a_rebuild(db):
     _put(ENV, rows)
     audit_store._record_ingestion_manifest(conn, ENV, "live_sync", None, None, [(r[0], 1, "x") for r in rows])
     assert hr.verify_watermarks() == [] and hr.status(ENV)["state"] == "ready" and _rolled(ENV) == _brute(ENV)
+
+
+def _seen_and_head(env):
+    c = audit_store._get_connection()
+    return (c.execute("SELECT chain_seen FROM heat_rollup_state WHERE environment_id = ?", (env,)).fetchone()[0],
+            c.execute("SELECT head_hash FROM chain_heads WHERE environment_id = ?", (env,)).fetchone()[0])
+
+
+class _FakeClient:
+    def __init__(self, events):
+        self.events = events
+
+    def get_system_log_page(self, path):
+        return [], None
+
+    def get_system_log(self, since, until, limit, sort_order, max_pages):
+        ev, self.events = self.events, []
+        return ev, True
+
+
+def _live(i, when):
+    return {"uuid": f"s-{i}", "eventType": CURATED, "published": _iso(when), "actor": {"id": "a", "alternateId": "a@example.com", "displayName": "A"},
+            "outcome": {"result": "SUCCESS"}, "target": []}
+
+
+def test_a_configuration_snapshot_does_not_make_the_next_start_rebuild_the_counts(db):
+    _put(ENV, _random_events(1, 100, START, 5))
+    audit_store._record_ingestion_manifest(audit_store._get_connection(), ENV, "live_sync", None, None, [])
+    hr.refresh(ENV)
+    audit_store.record_config_snapshot(ENV, "okta_admins", [("k", {"id": "1"})])      # what every refresh does
+    seen, head = _seen_and_head(ENV)
+    assert seen == head
+    assert hr.verify_watermarks() == [] and hr.status(ENV)["state"] == "ready"
+
+
+@pytest.mark.parametrize("path", ["config_snapshot", "live_sync", "csv_import", "sync_recovery", "any_manifest"])
+def test_every_path_that_writes_a_manifest_updates_the_noted_chain_head(db, tmp_path, path):
+    _put(ENV, _random_events(1, 20, START, 2))
+    audit_store._record_ingestion_manifest(audit_store._get_connection(), ENV, "live_sync", None, None, [])
+    hr.refresh(ENV)
+    before = _seen_and_head(ENV)
+    assert before[0] == before[1]
+    if path == "config_snapshot":
+        audit_store.record_config_snapshot(ENV, "okta_admins", [("k", {"id": "1"})])
+    elif path == "live_sync":
+        audit_store.sync_okta_events(_FakeClient([_live(1, START + timedelta(days=1))]), ENV, "all", since=_iso(START))
+    elif path == "csv_import":
+        f = tmp_path / "e.csv"
+        f.write_text("uuid,event_type,timestamp,actor.id,actor.display_name,actor.alternate_id,outcome.result,target0.id,target0.type\n"
+                     "c-1,user.session.start,2026-02-01T00:00:00.000Z,a,A,a@example.com,SUCCESS,,\n", encoding="utf-8")
+        audit_store.import_from_csv(str(f), ENV, "all")
+    elif path == "sync_recovery":
+        c = audit_store._get_connection()   # an event stored but never sealed, as a killed sync leaves it
+        c.execute("INSERT INTO events (uuid, environment_id, event_type, published, is_curated, raw_json) VALUES ('lost', ?, ?, ?, 1, '{}')", (ENV, CURATED, _iso(START)))
+        c.commit()
+        assert audit_store.seal_unsealed_events(ENV)["sealed"] >= 1
+    else:
+        audit_store._record_ingestion_manifest(audit_store._get_connection(), ENV, "anything", None, None, [])
+    seen, head = _seen_and_head(ENV)
+    assert head != before[1] and seen == head
+    assert hr.verify_watermarks() in ([], [ENV]) and (path != "config_snapshot" or hr.status(ENV)["state"] == "ready")
+
+
+def test_the_above_watermark_check_picks_a_cheap_plan_for_a_small_gap_and_for_a_large_one(db):
+    _put(ENV, _random_events(1, 200, START, 5))
+    c = audit_store._get_connection()
+    rng = " ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + hr.ABOVE_RANGE_SQL, (100, ENV)))
+    idx = " ".join(r[3] for r in c.execute("EXPLAIN QUERY PLAN " + hr.ABOVE_INDEX_SQL, (ENV, 100)))
+    assert "INTEGER PRIMARY KEY" in rng and "idx_events_env" not in rng, rng
+    assert "idx_events_env" in idx and "SCAN events" not in idx, idx
+
+
+def test_events_above_finds_rows_both_ways_and_nothing_when_there_are_none(db, monkeypatch):
+    _put(ENV, _random_events(1, 50, START, 2))
+    c = audit_store._get_connection()
+    top = c.execute("SELECT MAX(rowid) FROM events").fetchone()[0]
+    assert hr.events_above(c, ENV, top) is None and hr.events_above(c, ENV, top - 5) == top
+    assert hr.events_above(c, OTHER, 0) is None
+    monkeypatch.setattr(hr, "ABOVE_RANGE_LIMIT", 3)           # a gap this size goes through the environment index
+    assert hr.events_above(c, ENV, top - 10) == top and hr.events_above(c, OTHER, top - 10) is None
 
 
 def test_a_failing_build_is_remembered_backs_off_and_shows_why(db, tmp_audit_log, monkeypatch):

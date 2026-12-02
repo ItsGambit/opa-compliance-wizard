@@ -48,6 +48,24 @@ CHUNK_SQL = ("SELECT substr(published, 1, 13), COUNT(*) FROM events WHERE rowid 
              "AND " + _PUBLISHED_OK + " GROUP BY 1")
 
 
+# Events of one environment above its watermark, two ways. A small gap between the watermark and the newest row of the whole table (the usual
+# case for a busy environment) is read as a rowid range, which touches only that gap; a large gap (an idle environment next to a busy one)
+# goes through the environment index, whose size is that environment's own and not the archive's. Either alone is slow for the other case
+# (an idle environment's range scan walked every newer row of every environment: 13 s at 3M rows). tests/test_heat_map_5580.py asserts both plans.
+ABOVE_RANGE_SQL = "SELECT MAX(rowid) FROM events WHERE rowid > ? AND +environment_id = ?"
+ABOVE_INDEX_SQL = "SELECT MAX(rowid) FROM events WHERE environment_id = ? AND rowid > ?"
+ABOVE_RANGE_LIMIT = 200_000
+
+
+def events_above(conn, environment_id, watermark):
+    top = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM events").fetchone()[0]
+    if top <= watermark:
+        return None
+    if top - watermark <= ABOVE_RANGE_LIMIT:
+        return conn.execute(ABOVE_RANGE_SQL, (watermark, environment_id)).fetchone()[0]
+    return conn.execute(ABOVE_INDEX_SQL, (environment_id, watermark)).fetchone()[0]
+
+
 def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
@@ -111,14 +129,6 @@ def _chain_head(conn, environment_id):
     return row[0] if row else ""
 
 
-def note_chain_head(environment_id):
-    """Remembers the evidence-chain head as it is now (called after every manifest this release writes)."""
-    conn = audit_store._get_connection()
-    with audit_store._db_lock:
-        conn.execute("UPDATE heat_rollup_state SET chain_seen = ? WHERE environment_id = ?", (_chain_head(conn, environment_id), environment_id))
-        conn.commit()
-
-
 def verify_watermarks():
     """Start-up check (audit_store.init_db). A rollup is discarded and built again from the archive when
       * its environment's chain head is not the one it last saw (something that does not keep the counts wrote to the archive: a
@@ -129,7 +139,7 @@ def verify_watermarks():
     sent_back = []
     for st in conn.execute("SELECT environment_id, last_rowid, chain_seen, status FROM heat_rollup_state").fetchall():
         env = st["environment_id"]
-        above = conn.execute("SELECT MAX(rowid) FROM events WHERE rowid > ? AND +environment_id = ?", (st["last_rowid"], env)).fetchone()[0]
+        above = events_above(conn, env, st["last_rowid"])
         drift = st["chain_seen"] is None or st["chain_seen"] != _chain_head(conn, env)
         if not (above or drift):
             continue
