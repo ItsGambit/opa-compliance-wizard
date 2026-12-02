@@ -237,12 +237,14 @@ def build_report(environment_id, as_of=None, limit_pairs=200):
         for c in found:
             c["seen_between"] = window
             if c["type"] == "removed":
+                entry = {"old": c["old"], "window": window, "item": c, "found": found}
                 for name in _ident(c["old"]):
-                    missing[name] = {"old": c["old"], "window": window, "item": c, "found": found}
+                    missing.setdefault(name, []).append(entry)  # several objects can share one name: keep every removal
             elif c["type"] == "added":
                 # With a refresh between the removal and the return, the two halves land in different pairs. An account that
                 # appears under a name that went missing earlier IS the re-creation: link them, and say when each half was seen.
-                hit = next((missing[n] for n in sorted(_ident(c["new"])) if n in missing), None)
+                # The most recent removal under that name is the one this return answers.
+                hit = next((missing[n][-1] for n in sorted(_ident(c["new"])) if missing.get(n)), None)
                 if hit:
                     old_user, new_user = hit["old"].get("matched_user"), c["new"].get("matched_user")
                     c.update({
@@ -260,8 +262,13 @@ def build_report(environment_id, as_of=None, limit_pairs=200):
                                 if item is hit["item"]:
                                     del lst[i]
                                     break
-                    for name in _ident(hit["old"]) | _ident(c["new"]):
-                        missing.pop(name, None)
+                    for name in list(missing):
+                        missing[name] = [m for m in missing[name] if m is not hit]
+                        if not missing[name]:
+                            del missing[name]
+        for c in found:
+            if c["type"] == "recreated" and "removal_seen_between" not in c:
+                c["removal_seen_between"] = window  # removed and back inside one pair: both halves were seen in this window
         pairs.append({**window, "changes": found})
         all_changes.extend(found)
     pairs.reverse()
@@ -276,7 +283,7 @@ def build_report(environment_id, as_of=None, limit_pairs=200):
         "coverage": {"first": snaps[0]["captured_at"], "last": snaps[-1]["captured_at"], "longest_gap_hours": _longest_gap_hours(gaps)},
         "latest": {"snapshot_id": latest["snapshot_id"], "captured_at": latest["captured_at"], "accounts": latest["item_count"]} if latest else None,
         "summary": _summary(all_changes),
-        "still_missing": sorted({m["old"]["upn"] or m["old"]["sam_account_name"] or m["old"]["id"] for m in missing.values()}),
+        "still_missing": sorted({m["old"]["upn"] or m["old"]["sam_account_name"] or m["old"]["id"] for ms in missing.values() for m in ms}),
     }
 
 
