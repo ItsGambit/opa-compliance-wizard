@@ -287,6 +287,14 @@ export interface SyncStatusResponse {
   is_first_sync: boolean
 }
 
+/** 5.57.0: one finished refresh run in the Overview's history. `seconds` is null when the log entry had no usable length. */
+export interface RefreshHistoryRun {
+  started_at: string
+  seconds: number | null
+  outcome: 'ok' | 'failed_part' | 'stopped'
+  trigger: 'manual' | 'scheduled' | 'other'
+}
+
 export interface AuditLogEntry {
   timestamp: string
   actor_email: string | null
@@ -1777,6 +1785,8 @@ export interface Overview {
     privilege_events: { week: string; granted: number; revoked: number }[]
     revokes_archived: boolean
     access_requests: { week: string; created: number; resolved: number; expired: number }[]
+    /** 5.57.0: the last 30 refresh runs of this environment, oldest first (time, length, outcome, trigger; nothing else). Absent on an older server. */
+    refresh_history?: RefreshHistoryRun[]
   }
   cross_checks: OverviewCrossCheck[]
   evidence_readiness: { group: string; reports: string[]; built_from: string; current_through: string | null }[]

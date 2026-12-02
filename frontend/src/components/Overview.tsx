@@ -30,6 +30,7 @@ import { EvidenceStrip, type StripCell } from './ui/EvidenceStrip'
 import { PageHeader } from './ui/PageHeader'
 import { pageMeta } from '../utils/pageMeta'
 import { Legend, Sparkline, TimeChart } from './TimeChart'
+import { EvidenceTrends } from './EvidenceTrends'
 
 // The Overview (5.50.0): Okta and OPA privileged access on one page -- where each figure comes from and when,
 // a paragraph written from the figures, six tiles, three trends, the cross-checks, sign-ins and MFA, inventory over
@@ -732,6 +733,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
       <SourcesTable o={o} chain={chain} canAdmin={canAdmin} />
 
       <Trends o={o} />
+      <EvidenceTrends o={o} environment={environment} row={row} canAdmin={canAdmin} />
       <CrossChecks o={o} onOpen={canAdmin ? setDrawer : undefined} />
       <SignIns o={o} environment={environment} onOpen={canAdmin ? setDrawer : undefined} />
       <Inventory o={o} />

@@ -74,6 +74,18 @@ describe('theme tokens', () => {
     })
   }
 
+  // 5.57.0: the ring and refresh-history marks (win, warn, loss and the axis grey for zero-event days) must read against the card, and the
+  // unread count (loss on loss-soft) and its border are covered by the badge pairs above.
+  for (const [name, t] of THEMES) {
+    it(`${name}: ring and refresh-history fills are at least 3:1 on the card`, () => {
+      for (const c of ['win', 'warn', 'loss', 'axis']) expect(ratio(t[c], t['bg-card']), c).toBeGreaterThanOrEqual(3)
+    })
+    it(`${name}: the unread dot text and a notification row on accent-dim keep 4.5:1`, () => {
+      expect(ratio(t['loss'], t['loss-soft'])).toBeGreaterThanOrEqual(4.5)
+      for (const fg of ['text', 'text-dim', 'accent-text']) expect(ratio(t[fg], t['accent-dim']), fg).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+
   it('the solid danger button text is readable in both themes', () => {
     expect(ratio('#FFFFFF', light['loss'])).toBeGreaterThanOrEqual(4.5)   // Light: white on loss (6.3:1)
     expect(ratio('#1A0505', dark['loss'])).toBeGreaterThanOrEqual(4.5)    // Dark: dark text on the lighter loss colour

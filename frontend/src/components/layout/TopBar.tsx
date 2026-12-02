@@ -4,9 +4,10 @@ import { BRAND_NAME } from '../../utils/brand'
 import { BrandMark } from '../Brand'
 import { UserMenu } from '../UserMenu'
 import { EnvironmentPicker } from './EnvironmentPicker'
+import { NotificationsBell } from './NotificationsBell'
 
 /** The bar across the top: menu button (under 760 px, opens the drawer), brand, the environment picker, the theme button and the account
- * menu. 56 px high (52 under 760 px). Search and notifications are not here: they are later proposals. */
+ * menu. 56 px high (52 under 760 px). The notifications bell (5.57.0) shows for administrators only; search is a later proposal. */
 export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; onManageEnvironments: () => void }) {
   const { resolved, setChoice } = useTheme()
   const toDark = resolved === 'light'
@@ -22,6 +23,7 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
       </div>
       <EnvironmentPicker onManage={onManageEnvironments} />
       <div className="flex-1" />
+      <NotificationsBell />
       <button type="button" onClick={() => setChoice(toDark ? 'dark' : 'light')} aria-label={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         title={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover">

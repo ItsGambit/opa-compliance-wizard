@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cancelRefresh, fetchEnvironments, fetchOverview, fetchPeopleList, fetchRefreshStatus, fetchWhoami, startOktaCapture, startRefresh, startSync } from '../api/client'
+import { cancelRefresh, checkEvidencePackage, fetchEnvironments, fetchOverview, fetchPeopleList, fetchRefreshStatus, fetchWhoami, startOktaCapture, startRefresh, startSync } from '../api/client'
 import type { RefreshStatus } from '../types'
 import { overview } from '../test/oktaFixtures'
 import { renderWithClient } from '../test/renderWithClient'
@@ -8,7 +8,7 @@ import { OverviewPage } from './Overview'
 
 vi.mock('../api/client', () => ({
   fetchEnvironments: vi.fn(), fetchOverview: vi.fn(), fetchPeopleList: vi.fn(), startOktaCapture: vi.fn(), startSync: vi.fn(), fetchReportDefs: vi.fn(), fetchIntegrity: vi.fn(),
-  fetchRefreshStatus: vi.fn(), startRefresh: vi.fn(), cancelRefresh: vi.fn(), fetchWhoami: vi.fn(),
+  fetchRefreshStatus: vi.fn(), startRefresh: vi.fn(), cancelRefresh: vi.fn(), fetchWhoami: vi.fn(), checkEvidencePackage: vi.fn(),
 }))
 vi.mock('./Select', async () => ({ Select: (await import('../test/MockSelect')).MockSelect }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
@@ -25,6 +25,7 @@ beforeEach(() => {
   vi.mocked(fetchRefreshStatus).mockResolvedValue(IDLE)
   vi.mocked(fetchWhoami).mockResolvedValue({ email: 'admin@example.com', is_local: false, is_admin: true, can_admin: true })
   vi.mocked(startRefresh).mockResolvedValue({ started: true, already_running: false, job_id: 'j1' })
+  vi.mocked(checkEvidencePackage).mockResolvedValue({ period: { start: '2026-09-01', end: '2026-11-29' }, days: 90, counts: { covered_with_events: 84, covered_zero_events: 3 } } as never)
 })
 
 describe('OverviewPage', () => {
@@ -429,5 +430,38 @@ describe('OverviewPage strip and sources table (5.56.0)', () => {
     fireEvent.click(toggle)
     const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
     expect(detail.textContent).toMatch(/Last completed: .*20\d\d/)
+  })
+})
+
+describe('Overview trends: ring and refresh history (5.57.0)', () => {
+  const run = (outcome: 'ok' | 'failed_part' | 'stopped', seconds: number | null, at: string) => ({ started_at: at, seconds, outcome, trigger: 'scheduled' as const })
+  const history = [run('ok', 40, '2026-11-28T02:00:00.000Z'), run('failed_part', 95, '2026-11-29T02:00:00.000Z'), run('ok', 41, '2026-11-30T02:00:00.000Z')]
+
+  it('shows the ring with its fractions and the refresh history sentence below the charts', async () => {
+    vi.mocked(fetchOverview).mockResolvedValue(overview({ trends: { ...overview().trends, refresh_history: history } }))
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    expect(await within(region).findByRole('img', { name: /Audit coverage of the last 90 days: 84 of 90 days with events, 3 days with zero events, 3 gap days/ })).toBeTruthy()
+    expect(within(region).getByText('84 of 90')).toBeTruthy()
+    expect(within(region).getByText('Last 3 refreshes: 2 completed, 1 with a failed part')).toBeTruthy()
+    expect(checkEvidencePackage).toHaveBeenCalledWith('prod-example', expect.objectContaining({ start: expect.any(String), end: expect.any(String) }), undefined)
+  })
+
+  it('leaves the ring out, and never runs the check, for a shared viewer who may not build evidence packages', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: 'viewer@example.com', is_local: false, is_admin: false, can_admin: false })
+    const row = { id: 'e1', name: 'prod-example', is_own: false, shared: true, addressable: true, permissions: { view_archive: { value: 'allow', source: 'default' }, live_read: { value: 'allow', source: 'default' }, build_evidence_package: { value: 'deny', source: 'default' } } }
+    vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [row], active: 'prod-example', active_id: 'e1' } as never)
+    vi.mocked(fetchOverview).mockResolvedValue(overview({ trends: { ...overview().trends, refresh_history: history } }))
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    expect(within(region).queryByRole('img', { name: /Audit coverage/ })).toBeNull()
+    expect(within(region).getByText(/Last 3 refreshes/)).toBeTruthy()
+    expect(checkEvidencePackage).not.toHaveBeenCalled()
+  })
+
+  it('an older server with no history field draws no hole: the section is just the ring', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    const region = await screen.findByRole('region', { name: 'Evidence over time' })
+    expect(within(region).queryByText(/Refresh history/)).toBeNull()
   })
 })

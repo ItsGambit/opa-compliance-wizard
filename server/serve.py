@@ -2973,6 +2973,9 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError as exc:
             return self._send_json(400, {"error": str(exc)})
         overview["capture"] = _capture_state(env_id)
+        import overview_extras
+        # 5.57.0: the last 30 refresh runs of this environment: time, length, outcome and trigger only (archive viewers read this too).
+        overview["trends"]["refresh_history"] = overview_extras.refresh_history(engine.read_audit_entries_for("refresh.completed", name, 30))
         self._log_audit_event(actor_email, actor_sub, "overview.read", {"name": name, "as_of": as_of, "viewer": "admin" if is_admin else "archive_viewer"})
         return self._send_json(200, overview)
 

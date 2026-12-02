@@ -25,3 +25,7 @@
   .ocw-expand, .ocw-expand-inner { animation: none; }
   .ocw-chevron { transition: none; }
 }
+
+/* 5.57.0: the Overview's ring and refresh history fade in once on first load (opacity only). Duration 0 under reduced motion. */
+.ocw-reveal { animation: ocw-fade var(--dur-reveal) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .ocw-reveal { animation: none; } }
