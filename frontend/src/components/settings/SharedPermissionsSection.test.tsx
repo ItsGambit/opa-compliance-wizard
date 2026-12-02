@@ -1,18 +1,18 @@
 /** 5.42.0: the admin's global defaults for shared environments. */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchSettingsStatus, fetchSharedPermissions, saveSharedPermissions } from '../api/client'
-import { renderWithClient } from '../test/renderWithClient'
-import type { SharedPermissionsResponse } from '../types'
-import { beginStepUp } from '../utils/stepUp'
-import { SharedPermissionsDialog } from './SharedPermissionsDialog'
+import { fetchSettingsStatus, fetchSharedPermissions, saveSharedPermissions } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import type { SharedPermissionsResponse } from '../../types'
+import { beginStepUp } from '../../utils/stepUp'
+import { SharedPermissionsSection } from './SharedPermissionsSection'
 
-vi.mock('../api/client', async importOriginal => {
-  const actual = await importOriginal<typeof import('../api/client')>()
+vi.mock('../../api/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../api/client')>()
   return { ...actual, fetchSharedPermissions: vi.fn(), saveSharedPermissions: vi.fn(), fetchSettingsStatus: vi.fn() }
 })
-vi.mock('../utils/stepUp', async importOriginal => {
-  const actual = await importOriginal<typeof import('../utils/stepUp')>()
+vi.mock('../../utils/stepUp', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../utils/stepUp')>()
   return { ...actual, beginStepUp: vi.fn() }
 })
 
@@ -34,16 +34,16 @@ beforeEach(() => {
   vi.mocked(fetchSharedPermissions).mockResolvedValue(DATA)
 })
 
-describe('SharedPermissionsDialog', () => {
+describe('SharedPermissionsSection', () => {
   it('shows each capability as a labelled choice with its value and source; saves only what changed, via MFA', async () => {
-    renderWithClient(<SharedPermissionsDialog open onOpenChange={() => {}} />)
+    renderWithClient(<SharedPermissionsSection onNotNow={() => {}} />)
     const live = (await screen.findByLabelText('Live read queries')) as HTMLSelectElement
     const sync = screen.getByLabelText('Run Sync now') as HTMLSelectElement
     expect(live.value).toBe('inherit')
     expect(sync.value).toBe('allow')
     expect(screen.getByText(/from the global default/)).toBeTruthy()
     expect(screen.getByText(/from the built-in default/)).toBeTruthy()
-    const save = screen.getByRole('button', { name: /Verify & Save/ }) as HTMLButtonElement
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
     fireEvent.change(live, { target: { value: 'deny' } })
     expect(save.disabled).toBe(false)
@@ -51,5 +51,28 @@ describe('SharedPermissionsDialog', () => {
     fireEvent.click(save)
     await waitFor(() => expect(saveSharedPermissions).toHaveBeenCalledWith({ live_read: 'deny' }))
     await waitFor(() => expect(beginStepUp).toHaveBeenCalledWith('a1', expect.objectContaining({ reopen: 'shared_permissions' })))
+  })
+
+  it('"Discard changes" puts the stored values back, with no confirmation', async () => {
+    renderWithClient(<SharedPermissionsSection onNotNow={() => {}} />)
+    const live = (await screen.findByLabelText('Live read queries')) as HTMLSelectElement
+    fireEvent.change(live, { target: { value: 'deny' } })
+    expect(live.value).toBe('deny')
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(live.value).toBe('inherit')
+  })
+
+  it('hosted mode: the button says "Verify and save" and the MFA line is shown; local mode shows neither', async () => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue({ mode: 'hosted', mfa: true, unlocked: true, unlocked_until: null, seconds_left: 500, local_notice: null })
+    renderWithClient(<SharedPermissionsSection onNotNow={() => {}} />)
+    await screen.findByLabelText('Live read queries')
+    expect(screen.getByRole('button', { name: 'Verify and save' })).toBeTruthy()
+    expect(screen.getByText('Saving asks for a fresh MFA approval and is written to the audit log.')).toBeTruthy()
+  })
+
+  it('the local-mode footer does not mention MFA', async () => {
+    renderWithClient(<SharedPermissionsSection onNotNow={() => {}} />)
+    await screen.findByLabelText('Live read queries')
+    expect(screen.queryByText(/fresh MFA approval/)).toBeNull()
   })
 })

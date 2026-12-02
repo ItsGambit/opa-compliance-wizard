@@ -1,13 +1,13 @@
-/** UI-07: the sync dialog loads status only once opened; FE-15: the
+/** UI-07: the sync settings load status only for the environment shown (the Environments table asks for none); FE-15: the
  * evidence-chain check is offered (deep only to admins). */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami, saveSyncSchedule } from '../api/client'
-import { renderWithClient } from '../test/renderWithClient'
-import type { SettingsEnvironment } from '../types'
-import { SyncScheduleDialog } from './SyncScheduleDialog'
+import { fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami, saveSyncSchedule } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import type { SettingsEnvironment } from '../../types'
+import { SyncSettingsSection } from './SyncSettingsSection'
 
-vi.mock('../api/client', () => ({
+vi.mock('../../api/client', () => ({
   fetchSyncStatus: vi.fn(), fetchCsvFiles: vi.fn(), fetchWhoami: vi.fn(), fetchIntegrity: vi.fn(),
   startSync: vi.fn(), saveSyncSchedule: vi.fn(), importSyncCsv: vi.fn(), resetSyncWatermark: vi.fn(), isSessionExpiredError: () => false, onSessionRestored: () => () => {},
 }))
@@ -23,23 +23,28 @@ beforeEach(() => {
   vi.mocked(fetchCsvFiles).mockResolvedValue({ files: [] })
 })
 
-describe('SyncScheduleDialog', () => {
-  it('fires no status request until opened', async () => {
+describe('SyncSettingsSection', () => {
+  it('asks for the sync status of the environment it shows, and shows the schedule fields', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: false, can_admin: true })
-    renderWithClient(<SyncScheduleDialog env={env} />)
-    await new Promise(r => setTimeout(r, 10))
-    expect(fetchSyncStatus).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
     await waitFor(() => expect(fetchSyncStatus).toHaveBeenCalledWith('dev'))
     expect(screen.getByLabelText('Run time (UTC)')).toBeTruthy()
     expect(screen.getByLabelText('Retention (days)')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Compliance sync: dev' })).toBeTruthy()
+  })
+
+  it('Cancel goes back to the Environments table', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: false, can_admin: true })
+    const onClose = vi.fn()
+    renderWithClient(<SyncSettingsSection env={env} onClose={onClose} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('runs the evidence-chain check; the deep check is offered to admins only', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: 'u@x', is_local: false, is_admin: false, can_admin: false })
     vi.mocked(fetchIntegrity).mockResolvedValue({ valid: true, manifest_count: 4, broken_at: null, reason: null })
-    renderWithClient(<SyncScheduleDialog env={env} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
     await screen.findByText('Evidence chain')
     expect(screen.queryByRole('button', { name: 'Deep check' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
@@ -49,8 +54,7 @@ describe('SyncScheduleDialog', () => {
   it('saves a refresh interval in hours, and null (once a day) when it is left empty; refuses a bad value', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
     vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
-    renderWithClient(<SyncScheduleDialog env={env} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
     const hours = await screen.findByLabelText('Refresh every (hours)')
     fireEvent.change(hours, { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: /^Save/ }))

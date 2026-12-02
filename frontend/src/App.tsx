@@ -4,21 +4,15 @@ import { useEnvironments, useUpgradeNotice, useWhoami } from './api/hooks'
 import { isSessionExpiredError, saveAccessControl, saveEnvironmentChange, type ApiError } from './api/client'
 import { useHashRoute } from './hooks/useHashRoute'
 import { toast } from './hooks/useToast'
-import { AboutDialog } from './components/AboutDialog'
-import { AccessControlDialog } from './components/AccessControlDialog'
 import { AccessExplorer, ACCESS_SUB_TABS } from './components/AccessExplorer'
 import { AccessModelProvider } from './components/AccessModelProvider'
 import { AnnouncementBanner } from './components/AnnouncementBanner'
 import { AuditLogPage } from './components/AuditLogPage'
-import { BannerSettingsDialog } from './components/BannerSettingsDialog'
 import { ComplianceReports } from './components/ComplianceReports'
-import { EnvironmentManagerDialog } from './components/EnvironmentManagerDialog'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { EnvironmentSetup } from './components/EnvironmentSetup'
-import { EnvironmentButton } from './components/EnvironmentButton'
 import { Footer } from './components/Footer'
 import { FolderBuilder } from './components/FolderBuilder'
-import { OrphanedArchivesDialog } from './components/OrphanedArchivesDialog'
 import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
 import { ServiceAccountsDashboard } from './components/ServiceAccountsDashboard'
 import { OktaAdminsReport } from './components/OktaAdminsReport'
@@ -27,7 +21,6 @@ import { OverviewPage } from './components/Overview'
 import { CrossChecks } from './components/CrossChecks'
 import { EvidencePackage, type EvidenceResume } from './components/EvidencePackage'
 import { REPORTS_SUB_TABS, SideNav } from './components/SideNav'
-import { UserMenu } from './components/UserMenu'
 import { UpgradeNoticeBanner } from './components/UpgradeNoticeBanner'
 import { markBundleRequested, rememberRequested } from './utils/upgradeRequested'
 import { UpdatesPage, type UpdatesHeader } from './components/UpdatesPage'
@@ -35,15 +28,18 @@ import { UpdateKeysPage } from './components/UpdateKeysPage'
 import { activeRow, can, environmentScopeKey } from './utils/environmentRows'
 import { canAdminFrom } from './utils/whoami'
 import { SettingsGate } from './components/SettingsGate'
-import { SharedPermissionsDialog } from './components/SharedPermissionsDialog'
+import { SettingsPage, type SettingsSectionId } from './components/settings/SettingsPage'
+import { TopBar } from './components/layout/TopBar'
+import { PageHeader } from './components/ui/PageHeader'
+import { pageMeta } from './utils/pageMeta'
 import { SharedEnvironmentNotice } from './components/SharedEnvironmentNotice'
-import { clearPendingStepUp, readPendingStepUp, restoreFromUnlock, stepUpReturnAction, type PendingStepUp } from './utils/stepUp'
+import { clearPendingStepUp, readPendingStepUp, restoreFromUnlock, settingsRouteForRestore, stepUpReturnAction, type PendingStepUp } from './utils/stepUp'
 
 // Every navigable view is a hash route (see utils/route.ts) so the browser
 // keeps a history entry per in-app navigation -- the mouse back button on
 // a compliance report returns to the reports home, not out of the app.
 const ROUTE_VOCAB = {
-  tabs: ['overview', 'reports', 'access', 'builder', 'audit_log', 'updates', 'update_keys'],
+  tabs: ['overview', 'reports', 'access', 'builder', 'audit_log', 'updates', 'update_keys', 'settings'],
   reportsSubTabs: REPORTS_SUB_TABS.map(t => t.value),
   accessSubTabs: ACCESS_SUB_TABS.map(t => t.value),
 }
@@ -54,12 +50,8 @@ export default function App() {
   const setActiveTab = (tab: string) => navigate({ tab })
   const setAccessSubTab = (accessSubTab: string) => navigate({ tab: 'access', accessSubTab })
   const setReportsSubTab = (reportsSubTab: string) => navigate({ tab: 'reports', reportsSubTab })
-  const [environmentsOpen, setEnvironmentsOpen] = useState(false)
-  const [bannerOpen, setBannerOpen] = useState(false)
-  const [accessControlOpen, setAccessControlOpen] = useState(false)
-  const [aboutOpen, setAboutOpen] = useState(false)
-  const [orphansOpen, setOrphansOpen] = useState(false)
-  const [sharedPermissionsOpen, setSharedPermissionsOpen] = useState(false)
+  const openSettings = (section: SettingsSectionId, env: string | null = null) => navigate({ tab: 'settings', settingsSection: section, settingsEnv: env })
+  const [drawerOpen, setDrawerOpen] = useState(false)
   // 5.48.0: the Updates page tells the header what to say in each state (progress, starting) and when it is a full page (confirmation).
   const [updatesHeader, setUpdatesHeader] = useState<UpdatesHeader>({ subtitle: null, fullPage: false })
   // 5.42.0: an Environments change whose step-up approval didn't complete --
@@ -145,8 +137,9 @@ export default function App() {
       })
       queryClient.invalidateQueries({ queryKey: ['settings_status'] })
       queryClient.invalidateQueries({ queryKey: ['audit_log'] })
-      // The Updates page is a route: it is still there, and now opens. A dialog reopens with the user's input put back.
+      // The Updates page is a route: it is still there, and now opens. A Settings section reopens with the user's input put back.
       if (pending.reopen === 'updates') setActiveTab('updates')
+      else if (pending.reopen === 'settings') openSettings('environments')
       setRestore(restoreFromUnlock(pending))
     },
     onError: (err: ApiError, pending) => {
@@ -166,6 +159,7 @@ export default function App() {
         variant: 'error',
       })
       if (pending.reopen === 'updates') setActiveTab('updates')
+      else if (pending.reopen === 'settings') openSettings('environments')
       setRestore(restoreFromUnlock(pending))     // nothing was unlocked, but nothing typed is lost either
     },
   })
@@ -266,6 +260,7 @@ export default function App() {
         clearPendingStepUp()
         toast({ title: 'Settings not unlocked', description: 'The MFA step was not completed. Nothing changed.', variant: 'error' })
         if (pending.reopen === 'updates') setActiveTab('updates')
+        else if (pending.reopen === 'settings') openSettings('environments')
         setRestore(restoreFromUnlock(pending))
       }
       return
@@ -310,15 +305,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Reopen the screen a not-applied change came from.
+  // Reopen the screen a not-applied change came from: the Settings section (or the sync settings of one environment) it was made in.
   useEffect(() => {
     if (!restore) return
-    if (restore.reopen === 'updates') { setActiveTab('updates'); setRestore(null) }
-    else if (restore.reopen === 'banner') setBannerOpen(true)
-    else if (restore.reopen === 'access_control') setAccessControlOpen(true)
-    else if (restore.reopen === 'orphaned_archives') setOrphansOpen(true)
-    else if (restore.reopen === 'shared_permissions') setSharedPermissionsOpen(true)
-    else setEnvironmentsOpen(true)
+    if (restore.reopen === 'updates') { setActiveTab('updates'); setRestore(null); return }
+    const target = settingsRouteForRestore(restore)
+    openSettings(target.section as SettingsSectionId, target.env)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restore])
 
   if (environmentsLoading) {
@@ -344,100 +337,42 @@ export default function App() {
     )
   }
 
+  const generic = pageMeta({ tab: activeTab, reportsSubTab, updatesSubtitle: updatesHeader.subtitle })
+  // Pages that draw their own header (they have actions in it): the Overview, the reports list, the Access Explorer, the Audit Log and Settings.
+  const ownHeader = activeTab === 'overview' || activeTab === 'access' || activeTab === 'audit_log' || activeTab === 'settings'
+    || (activeTab === 'reports' && reportsSubTab === 'browse')
+  const showGenericHeader = !ownHeader && !(activeTab === 'updates' && updatesHeader.fullPage)
+  const notNow = () => navigate(canViewOverview ? { tab: 'overview' } : { tab: 'reports', reportsSubTab: 'browse' })
+
   return (
     <div className="flex flex-col h-dvh">
       <AnnouncementBanner />
       <UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} />
+      <TopBar onMenu={() => setDrawerOpen(o => !o)} onManageEnvironments={() => openSettings('environments')} />
       <div className="flex flex-1 min-h-0">
         <SideNav
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          accessSubTabs={ACCESS_SUB_TABS}
-          accessSubTab={accessSubTab}
-          onAccessSubTabChange={setAccessSubTab}
           reportsSubTab={reportsSubTab}
           onReportsSubTabChange={setReportsSubTab}
-          onOpenEnvironments={() => setEnvironmentsOpen(true)}
-          isAdmin={whoami?.is_admin}
           canAdmin={canAdmin}
           canViewOverview={canViewOverview}
-          onOpenBanner={() => setBannerOpen(true)}
-          onOpenAccessControl={() => setAccessControlOpen(true)}
-          onOpenAbout={() => setAboutOpen(true)}
-          onOpenOrphanedArchives={() => setOrphansOpen(true)}
-          onOpenSharedPermissions={() => setSharedPermissionsOpen(true)}
           updateCount={canAdmin && upgradeNotice?.update_available ? 1 : 0}
+          drawerOpen={drawerOpen}
+          onDrawerClose={() => setDrawerOpen(false)}
         />
 
         <EnvironmentScope scopeKey={scopeKey}>
         <AccessModelProvider>
-        <main className="flex-1 overflow-y-auto px-4 md:px-8 py-6 flex flex-col gap-5">
-          {!(activeTab === 'updates' && updatesHeader.fullPage) && (
-          <header className="flex items-start justify-between">
-            <div>
-              <h1 className="text-lg font-semibold text-text">
-                {activeTab === 'overview' && 'Overview'}
-                {activeTab === 'reports' && reportsSubTab === 'browse' && 'Compliance Reports'}
-                {activeTab === 'reports' && reportsSubTab === 'secrets_access' && 'Secrets Access Dashboard'}
-                {activeTab === 'reports' && reportsSubTab === 'service_accounts' && 'Service Accounts Dashboard'}
-                {activeTab === 'reports' && reportsSubTab === 'okta_admins' && 'Okta Admins'}
-                {activeTab === 'reports' && reportsSubTab === 'ad_changes' && 'Active Directory account changes'}
-                {activeTab === 'reports' && reportsSubTab === 'cross_checks' && 'Cross-checks'}
-                {activeTab === 'reports' && reportsSubTab === 'evidence_package' && 'Evidence package'}
-                {activeTab === 'access' && 'Access Explorer'}
-                {activeTab === 'builder' && 'Folder Builder'}
-                {activeTab === 'audit_log' && 'Audit Log'}
-                {activeTab === 'updates' && 'Updates'}
-                {activeTab === 'update_keys' && (<>Updates <span className="text-sm font-normal text-muted">› Release signing keys</span></>)}
-              </h1>
-              <p className="text-xs text-muted mt-1 max-w-[72ch]">
-                {activeTab === 'overview' &&
-                  'Okta and OPA privileged access in one place: who can change the gate, who can open the vault, who holds both, and whether the evidence behind it is complete. Counts of people open the list behind them. Home page for administrators and archive viewers; other users land on Compliance Reports.'}
-                {activeTab === 'reports' && reportsSubTab === 'browse' &&
-                  'Audit evidence with a proposed SOC 2 mapping (other frameworks are planned), generated from OPA + core Okta audit history.'}
-                {activeTab === 'reports' && reportsSubTab === 'secrets_access' &&
-                  'See who created, updated, retrieved, or deleted each secret and folder in a resource group/project.'}
-                {activeTab === 'reports' && reportsSubTab === 'service_accounts' &&
-                  'Every SaaS app and Okta service account across the tenant — including ones since deleted — with who created, assigned, revealed, checked out or rotated it, and when.'}
-                {activeTab === 'reports' && reportsSubTab === 'okta_admins' &&
-                  'Who holds an administrator role in Okta, as of any date there is a snapshot for, and which of them also hold an OPA admin role.'}
-                {activeTab === 'reports' && reportsSubTab === 'ad_changes' &&
-                  "Active Directory accounts that OPA dropped, re-created or un-matched. Okta logs none of this, so it is derived from OPA's own account list, recorded at each refresh."}
-                {activeTab === 'reports' && reportsSubTab === 'cross_checks' &&
-                  'Questions only a tool that sees both Okta and OPA can answer. Candidates for review, not findings.'}
-                {activeTab === 'reports' && reportsSubTab === 'evidence_package' &&
-                  'A zip of the archived events of an audit period, grouped under proposed SOC 2 criteria, with the data an auditor needs to check it offline.'}
-                {activeTab === 'access' &&
-                  'Who can reach what in OPA: resource groups, projects, resources, policies, relationships, users and groups, resolved from the stored OPA scan. Live lookups (last accessed, resource evidence) say so where they appear.'}
-                {activeTab === 'builder' &&
-                  'Pick or create a resource group and project, build the folder tree, then preview and create.'}
-                {activeTab === 'audit_log' &&
-                  'Every write action across every environment and user — admin-only, for compliance visibility.'}
-                {activeTab === 'updates' &&
-                  (updatesHeader.subtitle ?? 'Check for signed releases, upgrade now or on a schedule, and see every upgrade step in the audit log. Admin-only.')}
-                {activeTab === 'update_keys' &&
-                  'The keys this install trusts for release signatures. A primary signs releases; the offline standby can only sign a revocation that replaces a primary. A primary can never change the standby or undo a revocation.'}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {activeTab === 'access' && environments?.active ? (
-                <EnvironmentButton environment={environments.active} onOpen={() => setEnvironmentsOpen(true)} />
-              ) : activeTab !== 'overview' && (
-                <span className="text-xs text-text-faint">
-                  Connected: <span className="text-text-dim font-medium">{environments?.active}</span>
-                </span>
-              )}
-              <UserMenu />
-            </div>
-          </header>
-          )}
+        <main className="min-w-0 flex-1 overflow-y-auto px-3.5 py-4 min-[760px]:px-8 min-[760px]:py-7 flex flex-col gap-4 min-[760px]:gap-[22px]">
+          {showGenericHeader && <PageHeader group={generic.group} title={generic.title} subtitle={generic.subtitle} />}
 
           <SharedEnvironmentNotice />
 
           {activeTab === 'overview' && canViewOverview && <OverviewPage onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
-            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} onOpenEnvironments={() => setEnvironmentsOpen(true)} />}
+            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}
           {activeTab === 'reports' && reportsSubTab === 'browse' && (
             <ComplianceReports selectedReport={route.reportKey} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
               onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })} />
@@ -450,9 +385,22 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'okta_admins' && <OktaAdminsReport />}
           {activeTab === 'reports' && reportsSubTab === 'ad_changes' && <AdAccountChangesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
-          {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onOpenEnvironments={() => setEnvironmentsOpen(true)} canAdmin={canAdmin} />}
+          {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
+          {activeTab === 'settings' && (
+            <SettingsPage
+              section={route.settingsSection}
+              settingsEnv={route.settingsEnv}
+              isAdmin={whoami?.is_admin}
+              canAdmin={canAdmin}
+              restore={restore}
+              onRestoreDone={() => setRestore(null)}
+              dataLocationNotice={whoami?.data_location_notice}
+              onNotNow={notNow}
+              navigateTo={openSettings}
+            />
+          )}
           {/* 5.53.0: Updates (and its signing-key page) open after the Settings unlock: MFA first behind the hosted login gate. */}
           {activeTab === 'updates' && canAdmin && (
             <SettingsGate area="updates" reopen="updates" what="Updates" onNotNow={() => navigate({ tab: 'overview' })}>
@@ -470,25 +418,6 @@ export default function App() {
         </AccessModelProvider>
         </EnvironmentScope>
       </div>
-
-      <EnvironmentManagerDialog
-        open={environmentsOpen}
-        onOpenChange={next => { setEnvironmentsOpen(next); if (!next) setRestore(null) }}
-        isAdmin={whoami?.is_admin}
-        canAdmin={canAdmin}
-        restore={restore && restore.reopen !== 'orphaned_archives' && restore.reopen !== 'shared_permissions' && restore.reopen !== 'updates' && restore.reopen !== 'banner' && restore.reopen !== 'access_control' ? restore : null}
-      />
-      {canAdmin && <OrphanedArchivesDialog open={orphansOpen} onOpenChange={next => { setOrphansOpen(next); if (!next) setRestore(null) }} />}
-      {canAdmin && (
-        <SharedPermissionsDialog
-          open={sharedPermissionsOpen}
-          onOpenChange={next => { setSharedPermissionsOpen(next); if (!next) setRestore(null) }}
-          draft={restore?.permissionsDraft && !restore.permissionsDraft.environmentId ? restore.permissionsDraft.settings : undefined}
-        />
-      )}
-      <BannerSettingsDialog open={bannerOpen} onOpenChange={next => { setBannerOpen(next); if (!next) setRestore(null) }} draft={restore?.bannerDraft} />
-      <AccessControlDialog open={accessControlOpen} onOpenChange={next => { setAccessControlOpen(next); if (!next) setRestore(null) }} draft={restore?.accessControlDraft} />
-      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} dataLocationNotice={whoami?.data_location_notice} />
     </div>
   )
 }

@@ -1,14 +1,14 @@
-/** UI-07 / UI-16 / UI-19 / UI-22 in the Environments dialog. */
+/** UI-07 / UI-16 / UI-19 / UI-22 in the Settings > Environments section. */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, activateEnvironment, fetchSettingsEnvironments, fetchSettingsStatus, saveEnvironment, setEnvironmentShared } from '../api/client'
-import { renderWithClient } from '../test/renderWithClient'
-import type { SettingsEnvironment, SettingsEnvironmentsResponse } from '../types'
-import { EnvironmentManagerDialog } from './EnvironmentManagerDialog'
-import { beginStepUp } from '../utils/stepUp'
+import { ApiError, activateEnvironment, fetchSettingsEnvironments, fetchSettingsStatus, saveEnvironment, setEnvironmentShared } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import type { SettingsEnvironment, SettingsEnvironmentsResponse } from '../../types'
+import { EnvironmentsSection } from './EnvironmentsSection'
+import { beginStepUp } from '../../utils/stepUp'
 
-vi.mock('../api/client', async importOriginal => {
-  const actual = await importOriginal<typeof import('../api/client')>()
+vi.mock('../../api/client', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../api/client')>()
   return {
     ...actual,
     activateEnvironment: vi.fn(),
@@ -19,11 +19,10 @@ vi.mock('../api/client', async importOriginal => {
     setEnvironmentShared: vi.fn(),
   }
 })
-vi.mock('../utils/stepUp', async importOriginal => {
-  const actual = await importOriginal<typeof import('../utils/stepUp')>()
+vi.mock('../../utils/stepUp', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../utils/stepUp')>()
   return { ...actual, beginStepUp: vi.fn() }
 })
-vi.mock('./SyncScheduleDialog', () => ({ SyncScheduleDialog: ({ env }: { env: SettingsEnvironment }) => <button type="button">sync {env.id}</button> }))
 
 const SCHEDULE = { enabled: false, run_time: '02:00', ingestion_scope: 'curated', retention_days: null, retention_max_size_mb: null } as SettingsEnvironment['sync_schedule']
 const env = (id: string, name: string, o: Partial<SettingsEnvironment> = {}): SettingsEnvironment => ({
@@ -32,17 +31,17 @@ const env = (id: string, name: string, o: Partial<SettingsEnvironment> = {}): Se
 })
 
 /** The dialog reads its list from /api/settings/environments once the gate lets it through (local mode here: no MFA). */
-async function renderDialog(data: SettingsEnvironmentsResponse, isAdmin = false, extra: Partial<React.ComponentProps<typeof EnvironmentManagerDialog>> = {}) {
+async function renderDialog(data: SettingsEnvironmentsResponse, isAdmin = false, extra: Partial<React.ComponentProps<typeof EnvironmentsSection>> = {}) {
   vi.mocked(fetchSettingsStatus).mockResolvedValue({ mode: 'local', mfa: false, unlocked: true, unlocked_until: null, seconds_left: 0, local_notice: 'No MFA in local mode. (test)' })
   vi.mocked(fetchSettingsEnvironments).mockResolvedValue(data)
-  const out = renderWithClient(<EnvironmentManagerDialog open onOpenChange={() => {}} isAdmin={isAdmin} {...extra} />)
+  const out = renderWithClient(<EnvironmentsSection onNotNow={() => {}} isAdmin={isAdmin} {...extra} />)
   await waitFor(() => expect(out.client.getQueryState(['settings_environments'])?.status).toBe('success'))
   return out
 }
 
 beforeEach(() => { vi.clearAllMocks() })
 
-describe('EnvironmentManagerDialog', () => {
+describe('EnvironmentsSection', () => {
   it('admin view with two same-named rows: one active badge, no Activate or sync controls on the foreign row', async () => {
     const data: SettingsEnvironmentsResponse = {
       environments: [env('mine', 'prod'), env('theirs', 'prod', { is_own: false, addressable: false }), env('other', 'dev')],
@@ -52,15 +51,15 @@ describe('EnvironmentManagerDialog', () => {
     expect(screen.getAllByText('active')).toHaveLength(1)
     expect(screen.queryAllByRole('button', { name: 'Activate prod' })).toHaveLength(0)
     expect(screen.getByRole('button', { name: 'Activate dev' })).toBeTruthy()
-    expect(screen.queryByText('sync theirs')).toBeNull()
-    expect(screen.getByText('sync mine')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Compliance sync settings for prod' })).toBeTruthy()      // only the row the caller owns
+    expect(screen.getAllByRole('link', { name: /Compliance sync settings/ })).toHaveLength(2)
     expect(screen.getByText(/Another user's private environment/)).toBeTruthy()
   })
 
   it('a shared-with-me row is activatable but has no sync controls', async () => {
     await renderDialog({ environments: [env('s', 'team', { is_own: false, shared: true })], active: null, active_id: null })
     expect(screen.getByRole('button', { name: 'Activate team' })).toBeTruthy()
-    expect(screen.queryByText('sync s')).toBeNull()
+    expect(screen.queryByRole('link', { name: /Compliance sync settings/ })).toBeNull()
   })
 
   it('Activate sends the row id', async () => {
@@ -108,12 +107,11 @@ describe('EnvironmentManagerDialog', () => {
     for (const label of ['Label', 'Base Domain', 'Team Name', 'Key ID', 'Key Secret', 'Okta URL', 'Okta API Token']) {
       expect(screen.getByLabelText(label)).toBeTruthy()
     }
-    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 })
 
 
-describe('EnvironmentManagerDialog -- step-up MFA (5.42.0)', () => {
+describe('EnvironmentsSection -- step-up MFA (5.42.0)', () => {
   it('a hosted save goes to MFA with the form input but never its secrets', async () => {
     vi.mocked(saveEnvironment).mockResolvedValue({ step_up_required: true, action_id: 'act1', action: 'environment.upsert' })
     await renderDialog({ environments: [env('d1', 'dev')], active: 'dev', active_id: 'd1' })
@@ -160,20 +158,19 @@ describe('EnvironmentManagerDialog -- step-up MFA (5.42.0)', () => {
 })
 
 
-describe('EnvironmentManagerDialog -- Settings unlock (5.53.0)', () => {
+describe('EnvironmentsSection -- Settings unlock (5.53.0)', () => {
   it('hosted and locked: asks for the MFA unlock and reads no environment details', async () => {
     vi.mocked(fetchSettingsStatus).mockResolvedValue({ mode: 'hosted', mfa: true, unlocked: false, unlocked_until: null, seconds_left: 0, local_notice: null })
-    renderWithClient(<EnvironmentManagerDialog open onOpenChange={() => {}} />)
+    renderWithClient(<EnvironmentsSection onNotNow={() => {}} />)
     expect(await screen.findByText('Unlock Environments with MFA')).toBeTruthy()
-    expect(screen.getByText('Environments')).toBeTruthy()       // the title and the close button stay
-    expect(fetchSettingsEnvironments).not.toHaveBeenCalled()
+        expect(fetchSettingsEnvironments).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: /Add environment/ })).toBeNull()
   })
 
   it('unlocked: shows the details the unlock allows (domain, team, key id prefix, Okta state)', async () => {
     vi.mocked(fetchSettingsStatus).mockResolvedValue({ mode: 'hosted', mfa: true, unlocked: true, unlocked_until: null, seconds_left: 500, local_notice: null })
     vi.mocked(fetchSettingsEnvironments).mockResolvedValue({ environments: [env('d1', 'dev', { base_domain: 'org.example.com', team_name: 'team-a', key_id: 'abcdef0123456789' })], active: 'dev', active_id: 'd1' })
-    renderWithClient(<EnvironmentManagerDialog open onOpenChange={() => {}} />)
+    renderWithClient(<EnvironmentsSection onNotNow={() => {}} />)
     expect(await screen.findByText(/org\.example\.com · team team-a · key abcdef01…/)).toBeTruthy()
     expect(screen.getByText(/Unlocked · 8 min left/)).toBeTruthy()
   })

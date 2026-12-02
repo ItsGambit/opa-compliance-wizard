@@ -163,6 +163,15 @@ export function restoreFromUnlock(pending: Extract<PendingStepUp, { kind: 'setti
   }
 }
 
+/** 5.56.0: the Settings section a restore belongs to (Settings is a page with a URL per section, no longer five dialogs). A sync-settings
+ * draft reopens that environment's sync settings; everything else reopens its own section, the environments table by default. */
+export function settingsRouteForRestore(restore: Extract<PendingStepUp, { kind: 'environment_change' }>): { section: string; env: string | null } {
+  const reopen = restore.reopen
+  if (reopen === 'access_control' || reopen === 'shared_permissions' || reopen === 'banner' || reopen === 'orphaned_archives') return { section: reopen, env: null }
+  const id = restore.syncDraft?.environmentId
+  return { section: 'environments', env: id && /^[A-Za-z0-9_.-]{1,64}$/.test(id) ? id : null }
+}
+
 /** What App.tsx does on load (5.42.0): finish an Environments change the
  * gate just approved, report one whose approval never completed, or finish
  * the Access Control save (the original, and the default when nothing was

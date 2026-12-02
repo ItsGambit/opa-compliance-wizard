@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 export interface ActionMenuItem {
@@ -10,6 +10,8 @@ export interface ActionMenuItem {
   disabled?: boolean
   /** Draws a divider before this item. */
   separated?: boolean
+  /** A link item (Log out): rendered as an <a role="menuitem"> so it is a real navigation. */
+  href?: string
   onSelect: () => void
 }
 
@@ -18,17 +20,27 @@ interface Props {
   items: ActionMenuItem[]
   /** Accessible name of the menu itself. */
   menuLabel?: string
+  /** 5.56.0: replaces the text label inside the button (the top bar's environment picker shows a health dot and the name). */
+  buttonContent?: ReactNode
+  /** Accessible name of the button when buttonContent is not plain text. */
+  buttonLabel?: string
+  buttonClassName?: string
+  /** Which edge the menu lines up with. */
+  align?: 'left' | 'right'
+  /** Plain text shown above the items (the account menu names who is signed in). Not an item. */
+  menuHeader?: ReactNode
+  hideChevron?: boolean
 }
 
 /** A menu button (the Overview's "Export…"): a real menu for a keyboard and a screen reader. Opening focuses the first item; Up, Down,
  * Home and End move; Escape closes and returns focus to the button; Tab and a click outside close; choosing returns focus to the button. */
-export function ActionMenu({ label, items, menuLabel }: Props) {
+export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel, buttonClassName, align = 'right', menuHeader, hideChevron }: Props) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
-  const list = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])
+  const list = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
   const close = useCallback((returnFocus: boolean) => { setOpen(false); if (returnFocus) buttonRef.current?.focus() }, [])
 
   useEffect(() => {
@@ -42,7 +54,7 @@ export function ActionMenu({ label, items, menuLabel }: Props) {
 
   const onKey = (e: React.KeyboardEvent) => {
     const els = list()
-    const at = els.indexOf(document.activeElement as HTMLButtonElement)
+    const at = els.indexOf(document.activeElement as HTMLElement)
     const go = (i: number) => { e.preventDefault(); els[(i + els.length) % els.length]?.focus() }
     if (e.key === 'ArrowDown') go(at + 1)
     else if (e.key === 'ArrowUp') go(at <= 0 ? els.length - 1 : at - 1)
@@ -54,24 +66,32 @@ export function ActionMenu({ label, items, menuLabel }: Props) {
 
   return (
     <div className="relative inline-flex" ref={wrapRef}>
-      <button ref={buttonRef} type="button" className="btn-secondary" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+      <button ref={buttonRef} type="button" className={buttonClassName ?? 'btn-secondary'} aria-label={buttonLabel} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(o => !o)} onKeyDown={e => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true) } }}>
-        {label}<ChevronDown size={13} aria-hidden="true" />
+        {buttonContent ?? label}{!hideChevron && <ChevronDown size={14} aria-hidden="true" />}
       </button>
       {open && (
         <div id={menuId} ref={menuRef} role="menu" aria-label={menuLabel ?? label} onKeyDown={onKey}
-          className="absolute right-0 top-full mt-1 z-20 min-w-[13rem] bg-bg-elevated border border-border rounded-lg shadow-[var(--shadow-xl)] p-1.5 flex flex-col gap-0.5">
-          {items.map(item => (
-            <div key={item.key} className="contents">
-              {item.separated && <hr className="border-0 border-t border-border-sub my-1" />}
-              <button type="button" tabIndex={-1} role={item.kind === 'radio' ? 'menuitemradio' : 'menuitem'} aria-checked={item.kind === 'radio' ? !!item.checked : undefined}
-                aria-disabled={!!item.disabled}
-                onClick={() => { if (item.disabled) return; setOpen(false); item.onSelect(); buttonRef.current?.focus() }}
-                className="text-left text-[0.8125rem] px-2.5 py-1.5 rounded-md text-text-dim hover:bg-bg-hover aria-disabled:opacity-55 aria-disabled:cursor-not-allowed flex items-center justify-between gap-3">
-                <span>{item.label}</span>{item.kind === 'radio' && item.checked && <span aria-hidden="true">✓</span>}
-              </button>
-            </div>
-          ))}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1 z-30 min-w-[13rem] bg-bg-elevated border border-border rounded-lg shadow-[var(--shadow-xl)] p-1.5 flex flex-col gap-0.5`}>
+          {menuHeader && <div className="px-2.5 py-1.5 text-xs text-text-faint">{menuHeader}</div>}
+          {items.map(item => {
+            const cls = 'text-left text-[0.8125rem] px-2.5 py-1.5 rounded-md text-text hover:bg-bg-hover aria-disabled:opacity-55 aria-disabled:cursor-not-allowed flex items-center justify-between gap-3'
+            return (
+              <div key={item.key} className="contents">
+                {item.separated && <hr className="border-0 border-t border-border-sub my-1" />}
+                {item.href ? (
+                  <a role="menuitem" tabIndex={-1} href={item.href} className={cls} onClick={() => setOpen(false)}><span>{item.label}</span></a>
+                ) : (
+                  <button type="button" tabIndex={-1} role={item.kind === 'radio' ? 'menuitemradio' : 'menuitem'} aria-checked={item.kind === 'radio' ? !!item.checked : undefined}
+                    aria-disabled={!!item.disabled}
+                    onClick={() => { if (item.disabled) return; setOpen(false); item.onSelect(); buttonRef.current?.focus() }}
+                    className={cls}>
+                    <span>{item.label}</span>{item.kind === 'radio' && item.checked && <span aria-hidden="true">✓</span>}
+                  </button>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

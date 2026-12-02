@@ -1,44 +1,30 @@
 import { useMutation } from '@tanstack/react-query'
-import { AlertTriangle, Download, FileClock, KeyRound, PackageCheck, Shield, Users } from 'lucide-react'
+import { AlertTriangle, Download, PackageCheck } from 'lucide-react'
 import { useEnvironments, useReportDefs, useSyncStatus } from '../api/hooks'
 import type { ComplianceControl, ComplianceReportDef } from '../types'
 import { ComplianceReportDetail } from './ComplianceReportDetail'
 import { toast } from '../hooks/useToast'
 import { ErrorNotice } from './ErrorNotice'
+import { Badge } from './ui/Badge'
+import { GroupRow, Table, TH, TR, TD } from './ui/DataTable'
+import { PageHeader } from './ui/PageHeader'
+import { pageMeta } from '../utils/pageMeta'
 import { CARD_EXPORT_DAYS, cardExportRange, downloadReportCsv, eventCount } from '../utils/reportExports'
 
 const CONTROL_LABELS: Record<ComplianceControl, string> = {
-  CC6: 'Access Controls — CC6',
-  CC7: 'System Operations — CC7',
-  CC8: 'Change Management — CC8',
+  CC6: 'Access controls, CC6',
+  CC7: 'System operations, CC7',
+  CC8: 'Change management, CC8',
 }
 
 const CONTROL_ORDER: ComplianceControl[] = ['CC6', 'CC7', 'CC8']
 
-const REPORT_ICON: Record<string, typeof Shield> = {
-  mfa_enforcement: Shield,
-  session_activity: Users,
-  provisioning: Users,
-  role_group_changes: Users,
-  admin_privilege_grants: Shield,
-  jit_access_requests: KeyRound,
-  threat_detection: AlertTriangle,
-  api_token_lifecycle: KeyRound,
-  policy_modifications: FileClock,
-  pam_secrets: KeyRound,
-  pam_jit_access: KeyRound,
-  pam_sessions: KeyRound,
-  pam_credential_reveals: KeyRound,
-  pam_policy_modifications: FileClock,
-}
-
-function ReportCard({ def, environment, onClick }: { def: ComplianceReportDef; environment: string | undefined; onClick: () => void }) {
-  const Icon = REPORT_ICON[def.key] ?? Shield
-  // UI-14 (external review, 2026-10-05): a pending state (no duplicate
-  // downloads from impatient clicks) and an error toast (a failed export
-  // used to be a silent unhandled rejection).
-  // 5.53.0: the file comes from the server (every event of the range, no 1,000-row cut) for the report's default range,
-  // the last 90 UTC days. The range is stated on the button so the file is never taken for "all time".
+/** One report as a table row. The CSV button is always visible (it used to appear on hover only, which a keyboard or a touch screen never saw). */
+function ReportRow({ def, environment, onClick }: { def: ComplianceReportDef; environment: string | undefined; onClick: () => void }) {
+  // UI-14 (external review, 2026-10-05): a pending state (no duplicate downloads from impatient clicks) and an error toast (a failed
+  // export used to be a silent unhandled rejection).
+  // 5.53.0: the file comes from the server (every event of the range, no 1,000-row cut) for the report's default range, the last 90 UTC
+  // days. The range is stated on the button so the file is never taken for "all time".
   const range = cardExportRange()
   const exportMutation = useMutation({
     mutationFn: () => downloadReportCsv(environment as string, def.key, range.from, range.to),
@@ -47,45 +33,37 @@ function ReportCard({ def, environment, onClick }: { def: ComplianceReportDef; e
     },
     onError: (err: Error) => toast({ title: `Could not export "${def.label}"`, description: err.message, variant: 'error' }),
   })
+  const criteria = def.controls?.length ? def.controls.map(c => c.id) : [def.control]
 
   return (
-    <div className="relative group">
-      <button
-        type="button"
-        onClick={onClick}
-        className="card p-3.5 flex items-start gap-3 w-full text-left hover:border-accent hover:bg-accent-dim transition-colors"
-      >
-        <div className="w-8 h-8 rounded-lg bg-accent-dim text-accent flex items-center justify-center shrink-0" aria-hidden="true">
-          <Icon size={16} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="text-sm font-medium text-text">{def.label}</div>
-          <div className="text-xs text-text-faint leading-snug mt-0.5">{def.description}</div>
-        </div>
-        <div className="text-right shrink-0">
-          <div className="text-lg font-bold text-text">{def.count ?? '—'}</div>
-          {/* UI-14: this count covers the whole archive; the report itself
-              opens on the last 90 days, so the two numbers can differ. */}
-          <div className="text-xs text-text-faint">events, all time</div>
-        </div>
-      </button>
-      <button
-        type="button"
-        title={`Export "${def.label}" as CSV: every event from ${range.from} to ${range.to} (UTC, the last ${CARD_EXPORT_DAYS} days). Open the report to choose another range.`}
-        aria-label={`Export ${def.label} as CSV`}
-        disabled={exportMutation.isPending || !environment}
-        className="absolute top-2 right-2 w-6 h-6 rounded-md border border-border bg-bg-card text-text-faint
-          opacity-0 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-100 hover:text-accent hover:border-accent transition-opacity flex items-center justify-center"
-        onClick={e => {
-          e.stopPropagation()
-          exportMutation.mutate()
-        }}
-      >
-        {exportMutation.isPending
-          ? <span className="inline-block w-3 h-3 rounded-full border-2 border-accent border-t-transparent animate-spin" aria-hidden="true" />
-          : <Download size={12} aria-hidden="true" />}
-      </button>
-    </div>
+    <TR>
+      <TD keep>
+        <button type="button" onClick={onClick} className="btn-link text-left text-sm font-semibold no-underline hover:underline">{def.label}</button>
+      </TD>
+      <TD>
+        <span className="flex flex-wrap gap-1">{criteria.map(id => <Badge key={id} tone="outline">{id}</Badge>)}</span>
+      </TD>
+      <TD><span className="text-[0.8125rem] leading-snug">{def.description}</span></TD>
+      <TD align="right" num>{def.count ?? '—'}</TD>
+      <TD keep>
+        <span className="flex items-center justify-end gap-1.5">
+          <button type="button" className="btn-secondary btn-sm" onClick={onClick} aria-label={`Open ${def.label}`}>Open</button>
+          <button
+            type="button"
+            title={`Export "${def.label}" as CSV: every event from ${range.from} to ${range.to} (UTC, the last ${CARD_EXPORT_DAYS} days). Open the report to choose another range.`}
+            aria-label={`Export ${def.label} as CSV`}
+            disabled={exportMutation.isPending || !environment}
+            className="btn-secondary btn-sm"
+            onClick={() => exportMutation.mutate()}
+          >
+            {exportMutation.isPending
+              ? <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-accent border-t-transparent" aria-hidden="true" />
+              : <Download size={13} aria-hidden="true" />}
+            CSV
+          </button>
+        </span>
+      </TD>
+    </TR>
   )
 }
 
@@ -123,16 +101,26 @@ export function ComplianceReports({ selectedReport, onSelectReport, onOpenEviden
 
   const syncState = syncStatus?.sync_state
 
+  const meta = pageMeta({ tab: 'reports', reportsSubTab: 'browse' })
   return (
     <div className="flex flex-col gap-4">
-      {/* Phase 10: shown by default, not dismissible -- a compliance
-          report viewer must never silently see partial/stale data
-          presented as complete. Scoped to the MOST RECENT sync's status
-          (not "any day in this report's window"), which is what
-          sync_state actually tracks today. */}
+      <PageHeader
+        group={meta.group}
+        title={meta.title}
+        count={reports ? `${reports.length} report${reports.length === 1 ? '' : 's'}` : undefined}
+        subtitle={<>{meta.subtitle} Each CSV covers the last {CARD_EXPORT_DAYS} days; open a report to choose another range.</>}
+        primary={
+          <button type="button" className="btn-secondary" onClick={() => onOpenEvidencePackage?.()} disabled={!onOpenEvidencePackage}>
+            <PackageCheck size={14} aria-hidden="true" /> Build an evidence package…
+          </button>
+        }
+      />
+
+      {/* Phase 10: shown by default, not dismissible -- a compliance report viewer must never silently see partial/stale data presented as
+          complete. Scoped to the MOST RECENT sync's status (not "any day in this report's window"), which is what sync_state actually tracks today. */}
       {syncState?.last_sync_status === 'error' && (
-        <div className="card p-2.5 text-xs text-loss flex items-start gap-2">
-          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+        <div className="card flex items-start gap-2 p-2.5 text-xs text-loss">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           <div>
             This report's source data has a known gap — the last sync for{' '}
             <span className="font-medium">{activeEnv}</span> failed: {syncState.last_sync_error}.{' '}
@@ -143,31 +131,32 @@ export function ComplianceReports({ selectedReport, onSelectReport, onOpenEviden
         </div>
       )}
 
-      <div className="flex items-center justify-end">
-        <button type="button" className="btn-secondary text-xs" onClick={() => onOpenEvidencePackage?.()} disabled={!onOpenEvidencePackage}>
-          <PackageCheck size={12} aria-hidden="true" /> Build an evidence package…
-        </button>
-      </div>
-
       {/* UI-04: a failed list used to read "Loading reports…" forever. */}
       {reportsError && (
         <ErrorNotice title="Could not load the reports" error={reportsErrorValue} onRetry={() => refetchReports()} retrying={reportsFetching} />
       )}
       {!reports && !reportsError && <div className="text-sm text-text-faint">Loading reports…</div>}
 
-      {grouped.map(({ control, reports: controlReports }) => (
-        <div key={control} className="flex flex-col gap-2">
-          <div className="section-label">{CONTROL_LABELS[control]}</div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {controlReports.map(def => (
-              <ReportCard key={def.key} def={def} environment={activeEnv} onClick={() => onSelectReport(def.key)} />
-            ))}
-          </div>
-        </div>
-      ))}
+      {grouped.length > 0 && (
+        <Table aria-label="Compliance reports" compact="scroll" minWidth={760}>
+          <thead>
+            <tr><TH keep>Report</TH><TH>Criteria</TH><TH>Covers</TH><TH align="right">{/* UI-14: this count covers the whole archive; the report itself opens on the last 90 days. */}Events, all time</TH><TH keep align="right">Actions</TH></tr>
+          </thead>
+          {/* The CC6 / CC7 / CC8 groups stay as heading rows until the criterion tabs of a later release. */}
+          {grouped.map(({ control, reports: controlReports }) => (
+            <tbody key={control}>
+              <GroupRow colSpan={5}>{CONTROL_LABELS[control]}</GroupRow>
+              {controlReports.map(def => (
+                <ReportRow key={def.key} def={def} environment={activeEnv} onClick={() => onSelectReport(def.key)} />
+              ))}
+            </tbody>
+          ))}
+        </Table>
+      )}
       {reports && reports.length === 0 && (
         <div className="text-sm text-text-faint">No reports available.</div>
       )}
+      <p className="m-0 text-xs text-text-faint">Mappings are suggested by this project and not reviewed by an auditor.</p>
     </div>
   )
 }

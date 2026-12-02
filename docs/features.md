@@ -46,9 +46,8 @@ shows a **setup screen** asking for a label (e.g. `dev`) and:
 
 Saving tests the connection immediately and, once it succeeds, unlocks
 the rest of the dashboard. You can save **multiple named
-environments** and switch between them via the **Environments** item at
-the bottom of the sidebar (or the **Environment** button with the chevron
-in the page header), which opens a manager to activate / edit / delete saved
+environments** and switch between them from the environment picker in the top bar
+(**Manage environments…** opens **Settings** › **Environments**), where you can activate / edit / delete saved
 environments. Editing always shows both secret fields blank — leave
 blank to keep the existing value, or type a new one to rotate it.
 Deleting the active environment locks the dashboard again until
@@ -119,7 +118,7 @@ auditor runs offline. A package holds people's names and activity and is
 not encrypted or signed; see [evidence-package.md](evidence-package.md).
 
 **Getting data into the archive — the sync settings dialog**
-(**Environments** in the sidebar → the environment's row → sync settings,
+(**Settings** › **Environments** → the environment's row → **Sync settings**,
 next to the existing local log retention indicator):
 
 - **Ingestion scope** — a real either/or choice made at the point data
@@ -198,7 +197,7 @@ Owners decide whether to share an environment; admins decide what a shared
 user may do with it -- view archived reports, run live read queries, write
 to the OPA tenant / Okta org, import a CSV into the archive, reset the sync
 watermark, run Sync now, change sync settings -- with a global default
-(**Shared permissions** in the sidebar) and per-environment overrides
+(**Settings** › **Shared permissions**) and per-environment overrides
 (**Environments → Shared permissions**). Each environment row shows what you
 may do with it, and controls you may not use are disabled with the reason.
 Out of the box shared users can do exactly what they could before (all but

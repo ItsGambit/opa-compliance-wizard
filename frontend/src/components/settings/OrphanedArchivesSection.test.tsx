@@ -1,11 +1,11 @@
 /** DATA-12 admin UI: list orphaned archives; purge only after typed confirmation. */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchOrphanedArchives, fetchSettingsStatus, purgeOrphanedArchive } from '../api/client'
-import { renderWithClient } from '../test/renderWithClient'
-import { OrphanedArchivesDialog } from './OrphanedArchivesDialog'
+import { fetchOrphanedArchives, fetchSettingsStatus, purgeOrphanedArchive } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import { OrphanedArchivesSection } from './OrphanedArchivesSection'
 
-vi.mock('../api/client', () => ({ fetchOrphanedArchives: vi.fn(), purgeOrphanedArchive: vi.fn(), fetchSettingsStatus: vi.fn() }))
+vi.mock('../../api/client', () => ({ fetchOrphanedArchives: vi.fn(), purgeOrphanedArchive: vi.fn(), fetchSettingsStatus: vi.fn() }))
 
 const ID = '3f2a9c1e-0000-4000-8000-000000000001'
 beforeEach(() => {
@@ -17,10 +17,10 @@ beforeEach(() => {
   }] })
 })
 
-describe('OrphanedArchivesDialog', () => {
+describe('OrphanedArchivesSection', () => {
   it('lists an orphan with its size and lets nothing be purged until the id prefix is typed', async () => {
     vi.mocked(purgeOrphanedArchive).mockResolvedValue({ purged: ID, events: 1200, ingestion_manifests: 14 })
-    renderWithClient(<OrphanedArchivesDialog open onOpenChange={() => {}} />)
+    renderWithClient(<OrphanedArchivesSection onNotNow={() => {}} />)
     expect(await screen.findByText(ID)).toBeTruthy()
     expect(screen.getByText(/1,200 event\(s\) · 2.4 MB · 14 manifest\(s\)/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Purge…/ }))
@@ -37,7 +37,7 @@ describe('OrphanedArchivesDialog', () => {
   })
 
   it('Cancel leaves the archive alone', async () => {
-    renderWithClient(<OrphanedArchivesDialog open onOpenChange={() => {}} />)
+    renderWithClient(<OrphanedArchivesSection onNotNow={() => {}} />)
     await screen.findByText(ID)
     fireEvent.click(screen.getByRole('button', { name: /Purge…/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -47,16 +47,11 @@ describe('OrphanedArchivesDialog', () => {
 
   it('shows an empty state and a load error', async () => {
     vi.mocked(fetchOrphanedArchives).mockResolvedValueOnce({ archives: [] })
-    const { unmount } = renderWithClient(<OrphanedArchivesDialog open onOpenChange={() => {}} />)
+    const { unmount } = renderWithClient(<OrphanedArchivesSection onNotNow={() => {}} />)
     expect(await screen.findByText(/No orphaned archives/)).toBeTruthy()
     unmount()
     vi.mocked(fetchOrphanedArchives).mockRejectedValueOnce(new Error('Admin access required'))
-    renderWithClient(<OrphanedArchivesDialog open onOpenChange={() => {}} />)
+    renderWithClient(<OrphanedArchivesSection onNotNow={() => {}} />)
     expect(await screen.findByText('Admin access required')).toBeTruthy()
-  })
-
-  it('does not fetch while closed', () => {
-    renderWithClient(<OrphanedArchivesDialog open={false} onOpenChange={() => {}} />)
-    expect(fetchOrphanedArchives).not.toHaveBeenCalled()
   })
 })

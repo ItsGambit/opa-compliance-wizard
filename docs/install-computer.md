@@ -116,7 +116,7 @@ Secret Service on Linux), not in a file.
 
 Okta keeps only 90 days of its System Log. The tool keeps what it reads, so the sooner you start, the more history you hold.
 
-1. In the sidebar, click **Environments** (bottom). On your environment's row click the calendar button (its tooltip says
+1. In the sidebar, click **Settings**, then **Environments**. On your environment's row click the calendar button (its tooltip says
    **Compliance sync settings**).
 2. Tick **Enable daily refresh** and click **Save**.
 3. The first time, a choice appears: pick **Backfill last 90 days (live)** (it pulls everything Okta still holds; the other choices

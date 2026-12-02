@@ -4,6 +4,8 @@ import { useReport } from '../api/hooks'
 import { useReportDateRange } from '../hooks/useReportDateRange'
 import type { ComplianceReportDef, ComplianceReportRow } from '../types'
 import { DateRangeFields } from './DateRangeFields'
+import { Badge } from './ui/Badge'
+import { PageHeader } from './ui/PageHeader'
 import { ReportExportButtons } from './ReportExportButtons'
 import { ReportRowsTable } from './ReportRowsTable'
 
@@ -89,16 +91,12 @@ export function ComplianceReportDetail({ def, environment, onBack }: Props) {
         />
       </div>
 
-      <div>
-        <h2 className="text-base font-semibold text-text flex items-center gap-2">
-          {def.label}
-          <span className="text-xs font-bold bg-accent-dim text-accent px-2 py-0.5 rounded-full">
-            {CONTROL_LABEL[def.control] ?? def.control}
-          </span>
-        </h2>
-        <p className="text-xs text-text-faint mt-1">{def.description}</p>
-        <MappedControls def={def} />
-      </div>
+      <PageHeader
+        group="Evidence › Compliance Reports"
+        title={<>{def.label} <Badge tone="info">{CONTROL_LABEL[def.control] ?? def.control}</Badge></>}
+        subtitle={def.description}
+      />
+      <MappedControls def={def} />
 
       <DateRangeFields range={dateRange} idPrefix={`report-${def.key}`} />
 

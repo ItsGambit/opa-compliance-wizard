@@ -21,6 +21,7 @@ import { FailureCards, SuccessCards } from './upgrade/ResultCards'
 import { EventsCard, ScheduledCard } from './upgrade/ScheduledCard'
 import { ScheduleDialog, type ScheduleChoice } from './upgrade/ScheduleDialog'
 import { ApprovalTravels, StartingCard } from './upgrade/StartingCard'
+import { EvidenceStrip } from './ui/EvidenceStrip'
 
 export { Badge, KeyId } from './upgrade/parts'
 
@@ -519,6 +520,12 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
           <div><button type="button" className="btn-secondary !text-text-dim" onClick={() => { clearRequested(); setRequested(null) }}>Dismiss</button></div>
         </>
       )}
+      <EvidenceStrip aria-label="Versions" cells={[
+        { key: 'installed', label: 'Installed', value: status.installed_version, evidence: status.installed_at ? `installed ${formatDateTime(status.installed_at)}` : undefined },
+        { key: 'latest', label: 'Latest stable', value: status.latest?.version ?? 'Not known', na: !status.latest, evidence: state === 'update_available' ? 'An update is available' : undefined },
+        { key: 'channel', label: 'Channel', na: true, value: status.check.channel === 'prerelease' ? 'Pre-release' : 'Stable' },
+        { key: 'last', label: 'Last checked', na: true, value: status.last_check.at ? formatDateTime(status.last_check.at) : 'Never' },
+      ]} />
       {successShown && run && <SuccessCards run={run} status={status} />}
       {!isLocal && sched && (
         <ScheduledCard status={status} onReschedule={() => openSchedule('reschedule')}

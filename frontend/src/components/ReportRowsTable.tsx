@@ -8,6 +8,7 @@ import { HighlightedText, useFuzzyFilter } from '../utils/fuzzySearch'
 // (5.40.0) so the CSV export shows the same labels as this table.
 import { resourceTypeLabel } from '../utils/resourceTypeLabels'
 import { ErrorNotice } from './ErrorNotice'
+import { Badge } from './ui/Badge'
 
 /** The viewer's zone, for the Timestamp header (UI-18: the date pickers are
  * UTC days; the times in the table are local). */
@@ -51,11 +52,12 @@ function clientLocationLine(row: { client_ip: string; client_geo: string }): str
   return parts.join(' · ')
 }
 
-function outcomeVariant(outcome: string): string {
+/** SUCCESS (and ALLOW) is ok, FAILURE (and DENY) is bad, anything else neutral. The word itself is the server's and stays as it is. */
+function outcomeTone(outcome: string): 'ok' | 'bad' | 'neutral' {
   const o = outcome.toUpperCase()
-  if (o === 'SUCCESS' || o === 'ALLOW') return 'bg-win/10 text-win'
-  if (o === 'DENY' || o === 'FAILURE') return 'bg-loss/10 text-loss'
-  return 'bg-warn/10 text-warn'
+  if (o === 'SUCCESS' || o === 'ALLOW') return 'ok'
+  if (o === 'DENY' || o === 'FAILURE') return 'bad'
+  return 'neutral'
 }
 
 interface Props {
@@ -189,10 +191,9 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
               <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">User</th>
               <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">Action</th>
               <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">
-                Timestamp
-                <span className="block font-normal">{localZoneLabel()}</span>
+                Timestamp ({localZoneLabel()})
               </th>
-              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">Affected Resource</th>
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">Affected resource</th>
               <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   Outcome
@@ -301,9 +302,7 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                   </td>
                   <td className="px-3 py-2">
                     {row.outcome ? (
-                      <span className={`inline-block px-1.5 py-0.5 rounded text-xs font-medium ${outcomeVariant(row.outcome)}`}>
-                        {row.outcome}
-                      </span>
+                      <Badge tone={outcomeTone(row.outcome)}>{row.outcome}</Badge>
                     ) : (
                       <span className="text-text-faint">—</span>
                     )}

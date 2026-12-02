@@ -33,17 +33,18 @@ describe('ComplianceReports', () => {
     expect(screen.queryByText('Loading reports…')).toBeNull()
   })
 
-  it('labels the card counts as all-time', async () => {
+  it('labels the count column as all-time', async () => {
     vi.mocked(fetchReportDefs).mockResolvedValue({ reports: DEFS as never })
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
-    expect((await screen.findAllByText('events, all time')).length).toBe(2)
+    expect(await screen.findByText('Events, all time')).toBeTruthy()   // one column header (5.56.0), not a line on every card
+    expect(screen.getAllByRole('row')).toHaveLength(1 + 1 + 2)           // header, the CC6 group row, two reports
   })
 
   it('"Export all (CSV)" is gone: the entry point is a link to the Evidence package page (5.53.0)', async () => {
     vi.mocked(fetchReportDefs).mockResolvedValue({ reports: DEFS as never })
     const open = vi.fn()
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} onOpenEvidencePackage={open} />)
-    await screen.findAllByText('events, all time')
+    await screen.findByText('Events, all time')
     expect(screen.queryByRole('button', { name: /Export all/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Build an evidence package/ }))
     expect(open).toHaveBeenCalledTimes(1)
@@ -91,12 +92,32 @@ describe('ComplianceReports', () => {
     ]
     vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
-    const access = (await screen.findByText('Access Controls — CC6')).parentElement as HTMLElement
+    const access = (await screen.findByText('Access controls, CC6')).closest('tbody') as HTMLElement
     expect(access.textContent).toContain('API Token Lifecycle')
     expect(access.textContent).toContain('Credential Rotation')
     expect(access.textContent).not.toContain('Policy Modifications')
-    const change = screen.getByText('Change Management — CC8').parentElement as HTMLElement
+    const change = screen.getByText('Change management, CC8').closest('tbody') as HTMLElement
     expect(change.textContent).toContain('Policy Modifications')
     expect(change.textContent).not.toContain('Credential Rotation')
+  })
+})
+
+
+describe('ComplianceReports list (5.56.0)', () => {
+  it('is one table: report, criteria, covers, events and actions; the CSV button is always there (no hover reveal)', async () => {
+    const defs = [{ key: 'mfa_enforcement', label: 'MFA', description: 'Covers sign-ins', control: 'CC6', controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed' }, { framework: 'soc2', id: 'CC6.6', status: 'proposed' }], count: 3 }]
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
+    const onSelect = vi.fn()
+    renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={onSelect} />)
+    const table = await screen.findByRole('table', { name: 'Compliance reports' })
+    expect(Array.from(table.querySelectorAll('th[scope="col"]')).map(h => h.textContent)).toEqual(['Report', 'Criteria', 'Covers', 'Events, all time', 'Actions'])
+    expect(screen.getByText('CC6.1')).toBeTruthy()
+    expect(screen.getByText('CC6.6')).toBeTruthy()
+    const csv = screen.getByRole('button', { name: 'Export MFA as CSV' })
+    expect(csv.className).not.toContain('opacity-0')
+    fireEvent.click(screen.getByRole('button', { name: 'Open MFA' }))
+    expect(onSelect).toHaveBeenCalledWith('mfa_enforcement')
+    expect(screen.getByText('1 report')).toBeTruthy()
+    expect(screen.getByText(/Mappings are suggested by this project and not reviewed by an auditor/)).toBeTruthy()
   })
 })

@@ -1,5 +1,5 @@
 /** UI-13: audit log paging, keys and Refresh guard. */
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { backfillMfaLogEvents, fetchAuditLog } from '../api/client'
 import { renderWithClient } from '../test/renderWithClient'
@@ -86,5 +86,61 @@ describe('AuditLogPage', () => {
     await waitFor(() => expect((screen.getByRole('button', { name: /Refresh/ }) as HTMLButtonElement).disabled).toBe(false))
     expect(screen.queryByText(/Could not load the audit log/)).toBeNull()
     expect(screen.getAllByText('sync.manual_start').length).toBeGreaterThanOrEqual(50)
+  })
+})
+
+describe('AuditLogPage as a table (5.56.0)', () => {
+  const full = (): AuditLogEntry => ({
+    timestamp: '2026-10-01T10:00:00Z', action: 'environment.upsert', actor_email: 'admin@example.com', actor_sub: 's1', client_ip: '203.0.113.7',
+    user_agent: 'Mozilla/5.0 (Test)', details: { name: 'dev-example', base_domain: 'x.example' },
+  } as unknown as AuditLogEntry)
+
+  it('one line per entry: Action, Actor, Environment, Address and Time (the zone is in the header), with the details closed', async () => {
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [full()] })
+    renderWithClient(<AuditLogPage />)
+    const table = await screen.findByRole('table', { name: 'Audit log entries' })
+    const heads = within(table).getAllByRole('columnheader').map(h => h.textContent)
+    expect(heads.slice(1, 5)).toEqual(['Action', 'Actor', 'Environment', 'Address'])
+    expect(heads[5]).toMatch(/^Time \(.+\)$/)
+    const row = within(table).getByText('environment.upsert').closest('tr') as HTMLElement
+    expect(within(row).getByText('admin@example.com')).toBeTruthy()
+    expect(within(row).getByText('dev-example')).toBeTruthy()
+    expect(within(row).getByText('203.0.113.7')).toBeTruthy()
+    expect(screen.queryByText('Mozilla/5.0 (Test)')).toBeNull()          // the user agent is in the details, which are closed
+  })
+
+  it('expanding a row shows exactly the fields of the old card (actor, IP, user agent, every detail) and collapsing removes them', async () => {
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [full()] })
+    renderWithClient(<AuditLogPage />)
+    const toggle = await screen.findByRole('button', { name: 'Show details: environment.upsert' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!) as HTMLElement
+    const terms = Array.from(detail.querySelectorAll('dt')).map(d => d.textContent)
+    expect(terms).toEqual(['Actor', 'Client IP', 'User agent', 'Name', 'Base domain'])
+    expect(within(detail).getByText('Mozilla/5.0 (Test)')).toBeTruthy()
+    fireEvent.click(toggle)
+    expect(document.getElementById('audit-0-detail')).toBeNull()
+  })
+
+  it('uses the environment key the server writes: details.name, else details.environment, else a dash', async () => {
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [
+      { ...full(), action: 'evidence_package.build', details: { environment: 'pkg-env' } } as unknown as AuditLogEntry,
+      { ...full(), action: 'settings.unlocked', details: {} } as unknown as AuditLogEntry,
+    ] })
+    renderWithClient(<AuditLogPage />)
+    const a = (await screen.findByText('evidence_package.build')).closest('tr') as HTMLElement
+    expect(within(a).getByText('pkg-env')).toBeTruthy()
+    const b = screen.getByText('settings.unlocked').closest('tr') as HTMLElement
+    expect(within(b).getAllByText('—').length).toBeGreaterThan(0)
+  })
+
+  it('keeps the search, Load more and the page header (title, Refresh)', async () => {
+    vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [full()] })
+    renderWithClient(<AuditLogPage />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Audit Log' })).toBeTruthy()
+    expect(screen.getByLabelText('Search the loaded audit log entries')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Refresh/ })).toBeTruthy()
   })
 })

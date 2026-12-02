@@ -9,6 +9,9 @@
 //   #/access/<sub_tab>               Access Explorer sub-tab
 //   #/builder                        Folder Builder
 //   #/audit_log                      Audit Log (admin)
+//   #/settings                       Settings, first section (5.56.0; it was five dialogs)
+//   #/settings/<section>             one Settings section (SETTINGS_SECTIONS)
+//   #/settings/environments/sync/<id>  one environment's sync settings
 // Why: navigation used to live only in React state, so the browser had
 // no history entry for anything inside the app -- the mouse "back"
 // button on a compliance report left the site entirely instead of
@@ -29,7 +32,17 @@ export interface AppRoute {
   accessSubTab: string
   /** Only meaningful when tab === 'reports' and reportsSubTab === 'browse'. */
   reportKey: string | null
+  /** 5.56.0, only when tab === 'settings': one of SETTINGS_SECTIONS. */
+  settingsSection: string
+  /** 5.56.0, only when tab === 'settings' and settingsSection === 'environments': the environment whose sync settings are open.
+   * Matches SETTINGS_ENV_PATTERN; the page then looks it up in the environments list, and an unknown id falls back to the list. */
+  settingsEnv: string | null
 }
+
+/** The Settings sections, in menu order. Who sees which is decided by the page (the same flags as the old sidebar buttons); the
+ * route only knows the vocabulary. */
+export const SETTINGS_SECTIONS = ['environments', 'access_control', 'shared_permissions', 'banner', 'orphaned_archives', 'about'] as const
+const SETTINGS_ENV_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export interface RouteVocabulary {
   tabs: readonly string[]
@@ -40,7 +53,7 @@ export interface RouteVocabulary {
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
-  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null }
+  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null }
 }
 
 function segments(hash: string): string[] {
@@ -64,7 +77,7 @@ function segments(hash: string): string[] {
  * missing levels (e.g. "#/reports" is the reports home). */
 export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
   const route = defaultRoute(vocab)
-  const [tab, second, third] = segments(hash)
+  const [tab, second, third, fourth] = segments(hash)
   if (!tab || !vocab.tabs.includes(tab)) return route
   route.tab = tab
   if (tab === 'reports') {
@@ -74,6 +87,10 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
+  } else if (tab === 'settings') {
+    if (second && (SETTINGS_SECTIONS as readonly string[]).includes(second)) route.settingsSection = second
+    // Only "environments/sync/<id>" carries an id; it is read as a lookup key, never rendered, and never trusted as an existing id.
+    if (second === 'environments' && third === 'sync' && fourth && SETTINGS_ENV_PATTERN.test(fourth) && !/^\.+$/.test(fourth)) route.settingsEnv = fourth
   }
   return route
 }
@@ -90,9 +107,14 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
     return base
   }
   if (route.tab === 'access') return `#/access/${encodeURIComponent(route.accessSubTab)}`
+  if (route.tab === 'settings') {
+    const base = `#/settings/${encodeURIComponent(route.settingsSection)}`
+    return route.settingsSection === 'environments' && route.settingsEnv ? `${base}/sync/${encodeURIComponent(route.settingsEnv)}` : base
+  }
   return `#/${encodeURIComponent(route.tab)}`
 }
 
 export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
+    && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
 }

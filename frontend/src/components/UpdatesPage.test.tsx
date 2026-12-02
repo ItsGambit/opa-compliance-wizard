@@ -7,7 +7,7 @@ import { makeStatus, makeUpgrade, NEWER, RELEASE_KEY, STANDBY_KEY } from '../tes
 import type { AuditLogEntry } from '../types'
 import { beginStepUp } from '../utils/stepUp'
 import { describeCheckFailure, formatBytes, updateState } from '../utils/upgrade'
-import { AboutDialog } from './AboutDialog'
+import { AboutSection } from './settings/AboutSection'
 import { AuditLogPage } from './AuditLogPage'
 import { Brand, BrandMark } from './Brand'
 import { SideNav } from './SideNav'
@@ -255,10 +255,9 @@ describe('The one banner (artboards 03, 07, 08a, 10 and 12)', () => {
 describe('Navigation and brand', () => {
   function nav(extra: { updateCount?: number; canAdmin?: boolean } = {}) {
     const noop = () => {}
-    return render(
-      <SideNav activeTab="updates" onTabChange={noop} accessSubTabs={[]} accessSubTab="" onAccessSubTabChange={noop}
-        reportsSubTab="browse" onReportsSubTabChange={noop} onOpenEnvironments={noop} onOpenBanner={noop}
-        onOpenAccessControl={noop} onOpenAbout={noop} canAdmin {...extra} />,
+    return renderWithClient(
+      <SideNav activeTab="updates" onTabChange={noop} reportsSubTab="browse" onReportsSubTabChange={noop}
+        drawerOpen={false} onDrawerClose={noop} canAdmin {...extra} />,
     )
   }
 
@@ -274,8 +273,8 @@ describe('Navigation and brand', () => {
     expect(screen.queryAllByText('Updates')).toHaveLength(0)
   })
 
-  it('the sidebar brand row is the mark and the wordmark only; the lockup carries the tagline', () => {
-    nav()
+  it('the brand is the mark and the wordmark only (it is in the top bar since 5.56.0); the lockup carries the tagline', () => {
+    render(<Brand />)
     expect(screen.getByText('OPA Compliance Wizard')).toBeTruthy()
     expect(screen.queryByText('Evidence for OPA audits')).toBeNull()
     expect(screen.getByRole('img', { name: /mark/i })).toBeTruthy()
@@ -284,7 +283,7 @@ describe('Navigation and brand', () => {
   })
 
   it('About has the lockup with the tagline, the product sentence and the affiliation line, and no secrets-folder framing', () => {
-    render(<AboutDialog open onOpenChange={() => {}} />)
+    render(<AboutSection />)
     expect(screen.getByText('Evidence for OPA audits')).toBeTruthy()
     expect(screen.getByText(/produces audit evidence for Okta Privileged Access \(OPA\) tenants/)).toBeTruthy()
     expect(screen.getByText(/Not affiliated with or endorsed by Okta, Inc\. Okta and Okta Privileged Access are trademarks of Okta, Inc\./)).toBeTruthy()
@@ -293,26 +292,27 @@ describe('Navigation and brand', () => {
   })
 
   it('About shows the one-line notice when the Windows data folder is readable by other users of the computer', () => {
-    render(<AboutDialog open onOpenChange={() => {}} dataLocationNotice="The archive is in a location other users of this computer may read: C:\\ProgramData\\opa. Move it with OPA_DATA_DIR." />)
+    render(<AboutSection dataLocationNotice="The archive is in a location other users of this computer may read: C:\\ProgramData\\opa. Move it with OPA_DATA_DIR." />)
     expect(screen.getByRole('status').textContent).toMatch(/other users of this computer may read: .*Move it with OPA_DATA_DIR/)
   })
 })
 
 describe('Audit log rows for update events (artboard 11)', () => {
-  it('every upgrade event gets the accent border; system ones have no empty IP/agent rows; failures are red', async () => {
+  it('every upgrade event gets an "Update" badge; system ones have no empty IP/agent rows; failures say "Failed"', async () => {
     vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [
       { timestamp: '2026-10-20T12:00:00Z', actor_email: null, actor_sub: null, action: 'upgrade.check', details: { outcome: 'failed', result: 'failed: network', correlation_id: 'upd-1' } },
       { timestamp: '2026-10-20T11:00:00Z', actor_email: null, actor_sub: null, action: 'upgrade.key_revoked', details: { revoked: ['AA'], correlation_id: 'upd-2' } },
       { timestamp: '2026-10-20T10:00:00Z', actor_email: 'admin@example.com', actor_sub: 's', action: 'upgrade.settings', details: { frequency: 'daily' }, client_ip: '203.0.113.9' },
     ] as AuditLogEntry[] })
-    const { container } = renderWithClient(<AuditLogPage />)
+    renderWithClient(<AuditLogPage />)
     await screen.findByText('upgrade.key_revoked')
-    expect(container.querySelectorAll('.border-l-loss')).toHaveLength(1)
-    expect(container.querySelectorAll('.border-l-accent')).toHaveLength(2)   // 5.53.0: an admin's settings row is an upgrade event too
-    expect(screen.getByText('scheduler (server)')).toBeTruthy()
-    expect(screen.getByText('update check (server)')).toBeTruthy()
+    expect(screen.getAllByText('Failed')).toHaveLength(1)
+    expect(screen.getAllByText('Update')).toHaveLength(2)   // 5.53.0: an admin's settings row is an upgrade event too
+    for (const a of ['upgrade.check', 'upgrade.key_revoked', 'upgrade.settings']) fireEvent.click(screen.getByRole('button', { name: `Show details: ${a}` }))
+    expect(screen.getAllByText('scheduler (server)').length).toBeGreaterThan(0)      // the Actor column, and the opened row's Actor line
+    expect(screen.getAllByText('update check (server)').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Client IP')).toHaveLength(1)           // only the human row shows it
-    expect(screen.getByText('203.0.113.9')).toBeTruthy()
+    expect(screen.getAllByText('203.0.113.9').length).toBeGreaterThan(0)     // the Address column and the opened row
   })
 })
 

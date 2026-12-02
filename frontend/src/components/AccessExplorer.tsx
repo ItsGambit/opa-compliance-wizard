@@ -10,6 +10,9 @@ import { RelationshipsTab } from './RelationshipsTab'
 import { ResourceGroupsTab } from './ResourceGroupsTab'
 import { ResourcesTab } from './ResourcesTab'
 import { UsersView } from './UsersView'
+import { Segmented } from './ui/Segmented'
+import { PageHeader } from './ui/PageHeader'
+import { pageMeta } from '../utils/pageMeta'
 import { ExportButtons } from './ExportButtons'
 import { accessModelExportSections } from '../utils/exportSections'
 import { formatDateTimeZone } from '../utils/format'
@@ -32,7 +35,9 @@ export const ACCESS_SUB_TABS = [
 
 interface Props {
   subTab: string
-  /** Opens the Environments dialog (a refused service key is fixed there). */
+  /** 5.56.0: the view switch moved from the sidebar to the top of this page. */
+  onSubTabChange: (value: string) => void
+  /** Opens Settings > Environments (a refused service key is fixed there). */
   onOpenEnvironments?: () => void
   /** The Audit Log is for administrators: the stale banner links to it only for them. */
   canAdmin?: boolean
@@ -50,7 +55,7 @@ function useMinuteClock(): number {
   return now
 }
 
-export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) {
+export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, canAdmin }: Props) {
   // UI-10: model + job live in AccessModelProvider (survives page switches). 5.51.0: the model is the stored OPA scan.
   const { job, model: displayedModel, meta, loading, loadError, ensureLoaded, refresh, stop, updateModel } = useAccessModel()
   const { data: environments } = useEnvironments()
@@ -69,9 +74,12 @@ export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) 
   const [dismissedFailure, setDismissedFailure] = useState(false)
   useEffect(() => { setDismissedFailure(false) }, [job.phase])
 
+  const meta_ = pageMeta({ tab: 'access', reportsSubTab: 'browse' })
   if (!displayedModel) {
-    if (loading) return <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div>
+    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} /><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
     return (
+      <div className="flex flex-col gap-4">
+      <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} />
       <BootstrapProgressPanel
         phase={loadError ? 'error' : job.phase}
         stepDefs={job.stepDefs}
@@ -80,6 +88,7 @@ export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) 
         onRetry={refresh}
         variant="fullpage"
       />
+      </div>
     )
   }
 
@@ -109,12 +118,25 @@ export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) 
           </span>
         </div>
       )}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <span className="inline-flex items-center gap-2 flex-wrap text-xs text-text-dim px-2.5 py-1.5 border border-border rounded-lg bg-bg-elevated" aria-describedby={ASOF_HELP_ID}>
+      <PageHeader
+        group={meta_.group}
+        title={meta_.title}
+        subtitle={meta_.subtitle}
+        actions={<ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase="opa-access-explorer-all" verbose />}
+        primary={
+          <button type="button" className="btn-secondary shrink-0" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
+            {isRefreshing ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={14} aria-hidden="true" />}
+            {isRefreshing ? 'Refreshing…' : 'Refresh OPA scan'}
+          </button>
+        }
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} />
+        <span className="inline-flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-border bg-bg-card px-2.5 py-1.5 text-xs text-text-dim" aria-describedby={ASOF_HELP_ID}>
           {builtAt ? (
             <>
-              <span className="text-muted">{isRefreshing ? 'Showing the OPA scan as of' : 'OPA scan as of'}</span> {formatDateTimeZone(builtAt)}
-              <span className="text-muted">·</span> {ageText(builtAt, now)}
+              <span className="text-text-faint">{isRefreshing ? 'Showing the OPA scan as of' : 'OPA scan as of'}</span> {formatDateTimeZone(builtAt)}
+              <span className="text-text-faint">·</span> {ageText(builtAt, now)}
               {isRefreshing ? <StatusBadge label="Refreshing…" variant="exists" />
                 : stale ? <StatusBadge label={stale} variant={freshness === 'very_stale' ? 'error' : 'warn'} />
                 : <StatusBadge label="Current" variant="active" />}
@@ -123,13 +145,6 @@ export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) 
           ) : <span>OPA scan</span>}
         </span>
         <span id={ASOF_HELP_ID} className="sr-only">Policies, groups and resources are read from the stored scan. Refresh OPA scan reads OPA again.</span>
-        <div className="flex flex-wrap items-center gap-2 max-[560px]:w-full">
-          <ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase="opa-access-explorer-all" verbose />
-          <button type="button" className="btn-secondary shrink-0 max-[560px]:w-full max-[560px]:justify-center" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
-            {isRefreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />}
-            {isRefreshing ? 'Refreshing…' : 'Refresh OPA scan'}
-          </button>
-        </div>
       </div>
       {unreadable.length > 0 && (
         <div className="card p-3 border-warn/40 text-xs text-warn flex flex-col gap-1" role="status">

@@ -74,7 +74,7 @@ or preview org, read the code yourself, and report anything worrying privately (
 This tool is provided **as-is, with no warranty of any kind** (see [LICENSE](LICENSE), MIT). It creates and deletes real objects in
 your OPA/Okta tenant through real API calls when you use Folder Builder. **You are responsible for reviewing what it does before you
 run it against a production environment**, and you assume all risk of using it. The same notice is shown in the dashboard under
-**About** (the circled "i" at the bottom of the sidebar).
+**About** (**Settings** › **About** in the sidebar).
 
 ## Security: where credentials are stored
 

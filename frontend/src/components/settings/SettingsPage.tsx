@@ -1,0 +1,145 @@
+import { useEffect, useRef } from 'react'
+import { useSettingsEnvironments } from '../../api/hooks'
+import { canManageSync } from '../../utils/environmentRows'
+import { SETTINGS_SECTIONS } from '../../utils/route'
+import type { PendingStepUp } from '../../utils/stepUp'
+import { SettingsGate } from '../SettingsGate'
+import { PageHeader, useNarrow } from '../ui/PageHeader'
+import { AboutSection } from './AboutSection'
+import { AccessControlSection } from './AccessControlSection'
+import { BannerSection } from './BannerSection'
+import { EnvironmentsSection } from './EnvironmentsSection'
+import { OrphanedArchivesSection } from './OrphanedArchivesSection'
+import { SharedPermissionsSection } from './SharedPermissionsSection'
+import { SyncSettingsSection } from './SyncSettingsSection'
+
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]
+
+const TITLES: Record<SettingsSectionId, string> = {
+  environments: 'Environments',
+  access_control: 'Access control',
+  shared_permissions: 'Shared permissions',
+  banner: 'Announcement banner',
+  orphaned_archives: 'Orphaned archives',
+  about: 'About',
+}
+
+/** Who sees which section: the same flags as the sidebar buttons these replaced. A section a person cannot use is not listed at all.
+ * This is a usability rule, not the boundary: the server checks every protected request. */
+export function visibleSections(flags: { isAdmin?: boolean; canAdmin?: boolean }): SettingsSectionId[] {
+  return SETTINGS_SECTIONS.filter(s => {
+    if (s === 'access_control') return !!flags.isAdmin
+    if (s === 'shared_permissions' || s === 'banner' || s === 'orphaned_archives') return !!flags.canAdmin
+    return true
+  })
+}
+
+interface Props {
+  /** The route's section and environment (validated by utils/route.ts, then looked up here). */
+  section: string
+  settingsEnv: string | null
+  isAdmin?: boolean
+  canAdmin?: boolean
+  /** Input of a change whose MFA approval did not complete (or a Settings unlock that ran out mid-edit): handed to the section it came from. */
+  restore: Extract<PendingStepUp, { kind: 'environment_change' }> | null
+  onRestoreDone: () => void
+  dataLocationNotice?: string | null
+  /** Where "Not now" at the unlock prompt goes (the Overview, or Compliance Reports for people who cannot see it). */
+  onNotNow: () => void
+  navigateTo: (section: SettingsSectionId, env?: string | null) => void
+}
+
+/** 5.56.0: Settings is one page with a URL per section (it was five dialogs behind sidebar buttons). Each protected section is wrapped
+ * in its own SettingsGate exactly as its dialog was: nothing behind the gate is mounted, and so nothing is fetched, before the unlock. */
+export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore, onRestoreDone, dataLocationNotice, onNotNow, navigateTo }: Props) {
+  const narrow = useNarrow()
+  const visible = visibleSections({ isAdmin, canAdmin })
+  // A section the person may not see (a pasted link) shows the first one instead; nothing of the hidden one is mounted.
+  const current: SettingsSectionId = (visible as string[]).includes(section) ? (section as SettingsSectionId) : visible[0]
+
+  // The restored input belongs to the screen the approval came from; leaving that screen drops it.
+  const landed = useRef(`${current}/${settingsEnv ?? ''}`)
+  useEffect(() => {
+    if (restore && landed.current !== `${current}/${settingsEnv ?? ''}`) onRestoreDone()
+  }, [current, settingsEnv, restore, onRestoreDone])
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        group="Admin"
+        title="Settings"
+        subtitle="Environments, access control, shared permissions, the announcement banner, orphaned archives and About. Protected sections ask for MFA once, then stay open for 10 minutes."
+      />
+      <div className="flex flex-col gap-5 min-[760px]:flex-row min-[760px]:gap-8">
+        {narrow ? (
+          <div>
+            <label htmlFor="settings-section" className="section-label mb-1 block">Settings section</label>
+            <select id="settings-section" className="text-input w-full" value={current} onChange={e => navigateTo(e.target.value as SettingsSectionId)}>
+              {visible.map(s => <option key={s} value={s}>{TITLES[s]}</option>)}
+            </select>
+          </div>
+        ) : (
+          <nav aria-label="Settings sections" className="w-[220px] shrink-0">
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {visible.map(s => (
+                <li key={s}>
+                  <a href={`#/settings/${s}`} aria-current={s === current ? 'page' : undefined}
+                    className={`block rounded-[var(--radius-sm)] px-3 py-2 text-sm ${s === current ? 'bg-accent-dim font-semibold text-accent-text' : 'text-text-dim hover:bg-bg-hover'}`}>
+                    {TITLES[s]}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+        <div className="min-w-0 flex-1">
+          <h2 className="mb-3 text-[1.0625rem] font-semibold text-text">{TITLES[current]}</h2>
+          {current === 'environments' && !settingsEnv && (
+            <EnvironmentsSection isAdmin={isAdmin} canAdmin={canAdmin} restore={restore && restore.reopen !== 'orphaned_archives' && restore.reopen !== 'shared_permissions'
+              && restore.reopen !== 'updates' && restore.reopen !== 'banner' && restore.reopen !== 'access_control' ? restore : null} onNotNow={onNotNow} />
+          )}
+          {current === 'environments' && settingsEnv && (
+            <SyncSettingsRoute envId={settingsEnv} restore={restore} onNotNow={onNotNow} back={() => navigateTo('environments')} />
+          )}
+          {current === 'access_control' && <AccessControlSection draft={restore?.accessControlDraft} onNotNow={onNotNow} />}
+          {current === 'shared_permissions' && (
+            <SharedPermissionsSection draft={restore?.permissionsDraft && !restore.permissionsDraft.environmentId ? restore.permissionsDraft.settings : undefined} onNotNow={onNotNow} />
+          )}
+          {current === 'banner' && <BannerSection draft={restore?.bannerDraft} />}
+          {current === 'orphaned_archives' && <OrphanedArchivesSection onNotNow={onNotNow} />}
+          {current === 'about' && <AboutSection dataLocationNotice={dataLocationNotice} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** One environment's sync settings. The id from the URL is only a lookup key: it is read after the unlock, from the same list the
+ * Environments table uses, and anything that is not in it (or that this person may not manage) goes back to the table. */
+function SyncSettingsRoute({ envId, restore, onNotNow, back }: {
+  envId: string
+  restore: Props['restore']
+  onNotNow: () => void
+  back: () => void
+}) {
+  return (
+    <SettingsGate area="settings" reopen="environments" what="Environments" onNotNow={onNotNow}>
+      <SyncSettingsLookup envId={envId} restore={restore} back={back} />
+    </SettingsGate>
+  )
+}
+
+function SyncSettingsLookup({ envId, restore, back }: { envId: string; restore: Props['restore']; back: () => void }) {
+  const { data, isLoading, isError } = useSettingsEnvironments()
+  const env = data?.environments.find(e => e.id === envId)
+  const allowed = !!env && canManageSync(env)
+  const missing = !!data && !allowed
+  useEffect(() => { if (missing) back() }, [missing, back])
+  if (isLoading) return <div className="py-4 text-xs text-text-faint">Loading…</div>
+  if (isError) return <div className="py-4 text-xs text-loss" role="alert">Could not load the environment.</div>
+  if (!env || !allowed) return null
+  return (
+    <SyncSettingsSection env={env} onClose={back}
+      restoreDraft={restore?.syncDraft?.environmentId === env.id ? restore.syncDraft.schedule : undefined} />
+  )
+}

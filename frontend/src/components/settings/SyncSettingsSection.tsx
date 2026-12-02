@@ -1,21 +1,19 @@
 import { useState } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
 import { useQueryClient } from '@tanstack/react-query'
-import { CalendarClock, Cloud, FileText, Play, ShieldCheck } from 'lucide-react'
-import { importSyncCsv, isStepUpRequired, resetSyncWatermark, saveSyncSchedule } from '../api/client'
-import { useCsvFiles, useWhoami } from '../api/hooks'
-import { useIntegrityCheck } from '../hooks/useIntegrityCheck'
-import { useSyncJob } from '../hooks/useSyncJob'
-import { toast } from '../hooks/useToast'
-import type { IngestionScope, SettingsEnvironment, SyncSchedule } from '../types'
-import { getSyncProgressPercent } from '../utils/syncProgress'
-import { canAdminFrom } from '../utils/whoami'
-import { can, permissionReason } from '../utils/environmentRows'
-import { beginStepUp } from '../utils/stepUp'
-import { useRegisterSettingsDraft } from './settingsDraft'
-import { DialogCloseButton } from './DialogCloseButton'
-import { IntegrityResultView } from './IntegrityResultView'
-import { Select } from './Select'
+import { Cloud, FileText, Play, ShieldCheck } from 'lucide-react'
+import { importSyncCsv, isStepUpRequired, resetSyncWatermark, saveSyncSchedule } from '../../api/client'
+import { useCsvFiles, useWhoami } from '../../api/hooks'
+import { useIntegrityCheck } from '../../hooks/useIntegrityCheck'
+import { useSyncJob } from '../../hooks/useSyncJob'
+import { toast } from '../../hooks/useToast'
+import type { IngestionScope, SettingsEnvironment, SyncSchedule } from '../../types'
+import { getSyncProgressPercent } from '../../utils/syncProgress'
+import { canAdminFrom } from '../../utils/whoami'
+import { can, permissionReason } from '../../utils/environmentRows'
+import { beginStepUp } from '../../utils/stepUp'
+import { useRegisterSettingsDraft } from '../settingsDraft'
+import { IntegrityResultView } from '../IntegrityResultView'
+import { Select } from '../Select'
 
 interface Props {
   env: SettingsEnvironment
@@ -48,32 +46,7 @@ function formatLocalEquivalent(utcHHMM: string): string {
  * enable for an environment with no prior sync_state, shows a 3-way
  * choice (live 90-day backfill / CSV import / start fresh) before
  * saving, matching the reviewed mockup exactly. */
-export function SyncScheduleDialog({ env, restoreDraft }: Props) {
-  const [open, setOpen] = useState(!!restoreDraft)
-  // The content (and with it the sync-status request and any polling)
-  // mounts only while this dialog is open -- the Environments list used to
-  // fire one /sync/status request per row as soon as it rendered (UI-07).
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <button type="button" className="btn-secondary !p-1.5" title="Compliance sync settings" aria-label={`Compliance sync settings for ${env.name}`}>
-          <CalendarClock size={12} aria-hidden="true" />
-        </button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="card fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100vw-2rem)] sm:w-[30rem] max-h-[85vh] overflow-y-auto p-5"
-        >
-          <SyncScheduleContent env={env} restoreDraft={restoreDraft} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  )
-}
-
-function SyncScheduleContent({ env, restoreDraft }: Props) {
+export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { onClose: () => void }) {
   // 5.42.0: on an environment shared with this user, each part follows what
   // an admin allows shared users (the server enforces the same thing).
   const canEditSettings = can(env, 'sync_settings')
@@ -240,11 +213,8 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   const syncProgressPercent = getSyncProgressPercent(job.status?.steps ?? [])
 
   return (
-    <>
-          <div className="flex items-center justify-between mb-3">
-            <Dialog.Title className="text-sm font-semibold text-text">Compliance sync — {env.name}</Dialog.Title>
-            <DialogCloseButton />
-          </div>
+    <div className="card max-w-3xl p-5">
+          <h2 className="mb-3 text-[1.0625rem] font-semibold text-text">Compliance sync: {env.name}</h2>
 
           {!firstRunPrompt ? (
             <>
@@ -460,9 +430,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
               </div>
 
               <div className="flex justify-end gap-2 mt-5">
-                <Dialog.Close asChild>
-                  <button type="button" className="btn-secondary">Cancel</button>
-                </Dialog.Close>
+                <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
                 {/* Save waits for the sync status to have loaded: the first-run
                     prompt keys off is_first_sync, and saving before that answer
                     exists would skip the prompt for a brand-new environment. */}
@@ -533,6 +501,6 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
               </div>
             </>
           )}
-    </>
+    </div>
   )
 }

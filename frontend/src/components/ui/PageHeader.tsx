@@ -35,22 +35,24 @@ export function PageHeader({ group, title, count, subtitle, actions, moreActions
   const narrow = useNarrow()
   const folded = narrow && !!moreActions?.length
   return (
-    <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-      <div className="min-w-0 flex-1 basis-[22rem]">
-        {group && <div className="text-xs font-medium text-text-faint">{group}</div>}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 className="text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{title}</h1>
-          {count && <span className="text-sm text-text-faint tabular-nums">{count}</span>}
-          {status}
+    <header className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          {group && <div className="text-xs font-medium text-text-faint">{group}</div>}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{title}</h1>
+            {count && <span className="text-sm text-text-faint tabular-nums">{count}</span>}
+            {status}
+          </div>
         </div>
-        {subtitle && <p className="mt-1.5 max-w-[78ch] text-sm leading-normal text-text-dim">{subtitle}</p>}
+        {(actions || primary || folded) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {folded ? <ActionMenu label="More actions" items={moreActions!} /> : actions}
+            {primary}
+          </div>
+        )}
       </div>
-      {(actions || primary || folded) && (
-        <div className="flex flex-wrap items-center gap-2">
-          {folded ? <ActionMenu label="More actions" items={moreActions!} /> : actions}
-          {primary}
-        </div>
-      )}
+      {subtitle && <p className="max-w-[78ch] text-sm leading-normal text-text-dim">{subtitle}</p>}
     </header>
   )
 }

@@ -19,12 +19,16 @@ import { oktaStateText } from '../utils/oktaAdmins'
 import { canAdminFrom } from '../utils/whoami'
 import { DialogCloseButton } from './DialogCloseButton'
 import { ActionMenu } from './ActionMenu'
-import { EnvironmentButton } from './EnvironmentButton'
 import { ExportButtons } from './ExportButtons'
 import { RefreshControl } from './RefreshControl'
 import { RefreshProgressCard } from './RefreshProgressCard'
 import { Select } from './Select'
 import { StatusBadge } from './StatusBadge'
+import { Badge } from './ui/Badge'
+import { Table, TD, TH, TR } from './ui/DataTable'
+import { EvidenceStrip, type StripCell } from './ui/EvidenceStrip'
+import { PageHeader } from './ui/PageHeader'
+import { pageMeta } from '../utils/pageMeta'
 import { Legend, Sparkline, TimeChart } from './TimeChart'
 
 // The Overview (5.50.0): Okta and OPA privileged access on one page -- where each figure comes from and when,
@@ -190,13 +194,9 @@ function ScanRow({ o }: { o: OverviewData }) {
       </span>
     )
   }
-  const freshness = scanFreshness(m.built_at, now)
-  const stale = staleBadgeText(m.built_at, now)
   return (
     <span>
-      OPA scan {formatDateTimeZone(m.built_at)} ({ageText(m.built_at, now)}){' '}
-      {stale ? <StatusBadge label={stale} variant={freshness === 'very_stale' ? 'error' : 'warn'} /> : <StatusBadge label="Current" variant="active" />}
-      {m.modified_at && <>{' '}<StatusBadge label="Edited since the scan" variant="neutral" /></>}
+      OPA scan {formatDateTimeZone(m.built_at)} ({ageText(m.built_at, now)})
       {m.principals_effective != null ? ` · ${m.principals_effective} principals with effective access, resolved through policies` : ''}
       {(m.warnings_count ?? 0) > 0 ? ` · ${m.warnings_count} section${m.warnings_count === 1 ? '' : 's'} the key cannot read` : ''}{(m.hidden_values ?? 0) > 0 ? ` · ${m.hidden_values} value${m.hidden_values === 1 ? '' : 's'} hidden before storing` : ''} · stored in the local archive
     </span>
@@ -213,78 +213,89 @@ function ScheduleRow({ o }: { o: OverviewData }) {
   return <span>{r.schedule.enabled ? `${r.schedule.interval_hours ? (r.schedule.interval_hours === 1 ? 'Every hour' : `Every ${r.schedule.interval_hours} hours`) : `Daily at ${r.schedule.run_time} UTC`}${lastText}` : `The scheduled refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
 }
 
-function SourcesStrip({ o, environment, canRun, disabledReason, onRefresh }: {
-  o: OverviewData; environment: string; canRun: boolean; disabledReason: string; onRefresh: (parts?: ('opa' | 'okta' | 'log')[]) => void
-}) {
+/** "Where the figures come from" (5.56.0: a table; it was a six-cell strip). Each row says what the figure answers, when it was last completed,
+ * the detail the strip used to show, and a status badge. Refresh moved to the page header. */
+function SourcesTable({ o, chain }: { o: OverviewData; chain: { valid: boolean; manifest_count: number; head_hash?: string | null } | null }) {
   const s = o.sources
-  const qc = useQueryClient()
-  const integrity = useIntegrityCheck(environment)
-  const { data: refresh } = useRefreshStatus(environment)
-  const running = refresh?.status === 'running'
-  const buildSignins = async () => {
-    try { await startOktaCapture(environment, 'mfa_aggregates'); await qc.invalidateQueries({ queryKey: ['overview', environment] }) }
-    catch (e) { toast({ title: 'Could not build the sign-in figures', description: (e as Error).message, variant: 'error' }) }
-  }
-  const chain = integrity.state.phase === 'done' ? integrity.state.result : null
+  const now = Date.now()
+  const m = s.opa_model
+  const freshness = scanFreshness(m.built_at, now)
+  const stale = m.built_at ? staleBadgeText(m.built_at, now) : null
+  const sched = s.refresh
+  const lastRun = sched?.last_scheduled?.finished_at ?? null
+  const rowHead = (name: string, sub: string) => (
+    <th scope="row" className="px-3.5 py-3 text-left align-top"><div className="text-sm font-semibold text-text">{name}</div><div className="mt-0.5 text-xs font-normal text-text-faint">{sub}</div></th>
+  )
+  const when = (iso: string | null | undefined) => <TD>{iso ? formatDateTimeZone(iso) : <span className="text-text-faint">Not yet</span>}</TD>
   return (
-    <section aria-label="Where the figures come from" className="card p-4 flex flex-col gap-3">
-      <div className="grid gap-x-5 gap-y-3 text-xs text-text-dim sm:grid-cols-2 lg:grid-cols-3">
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">OPA access model (who can reach what)</span>
-          <ScanRow o={o} />
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">Okta configuration (who holds which role)</span>
-          {s.okta_snapshot.captured_at ? (() => {
-            const when = formatDateTimeZone(s.okta_snapshot.captured_at)
-            const which = s.okta_snapshot.index ? ` (${ordinal(s.okta_snapshot.index)} daily snapshot${s.okta_snapshot.first_at ? `, daily since ${formatDayYear(s.okta_snapshot.first_at)}` : ''})` : ''
-            // A refused newest capture is said here, not hidden: the figures use the last readable snapshot.
-            return s.okta_snapshot.newest_attempt_status === 'refused'
-              ? <span>Last readable snapshot {when}{which} · <strong>the newest capture was refused by Okta</strong> <StatusBadge label="Refused" variant="error" /></span>
-              : <span>Okta configuration snapshot {when}{which} · sealed into the evidence chain <StatusBadge label="Chained" variant="active" /></span>
-          })() : <span>No readable snapshot yet{s.okta_snapshot.newest_attempt_status === 'refused' ? ': Okta refused the last capture' : ''}.</span>}
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">System Log archive (what happened)</span>
-          {s.archive.has_archive ? (
-            <span>
-              {s.archive.days_held} days held{s.archive.oldest ? `, ${formatDayYear(s.archive.oldest)} to ${formatDateTimeZone(s.archive.newest)}` : ''} (Okta keeps 90) · {s.archive.events?.toLocaleString()} events · last sync {formatDateTime(s.archive.last_sync_completed_at)} ({relative(s.archive.last_sync_completed_at)}){' '}
-              {s.archive.last_sync_status === 'error' ? <StatusBadge label="Sync failed" variant="error" /> : <StatusBadge label="Current" variant="active" />}
-            </span>
-          ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">Evidence chain</span>
-          <span>
-            {(chain ?? s.chain) ? <>{chain ? 'Verified now' : `Verified ${formatDateTimeZone(o.generated_at)}`} · {(chain ?? s.chain)!.manifest_count} manifests (syncs and snapshots), {(chain ?? s.chain)!.valid ? '0 breaks' : 'a break was found'}{(chain ?? s.chain)!.head_hash ? ` · head ${(chain ?? s.chain)!.head_hash!.slice(0, 8)}…` : ''}{' '}
-              <StatusBadge label={(chain ?? s.chain)!.valid ? 'Intact' : 'Broken'} variant={(chain ?? s.chain)!.valid ? 'active' : 'error'} /></> : 'Not checked yet.'}
-          </span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">Okta org</span>
-          <span>{s.okta_org.users != null ? `${s.okta_org.users.toLocaleString()} users${s.okta_org.host ? ` in ${s.okta_org.host}` : ''} (informational)` : 'No count yet'}</span>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <span className="section-label">Scheduled refresh</span>
-          <ScheduleRow o={o} />
-        </div>
+    <section aria-label="Where the figures come from" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-[1.0625rem] font-semibold text-text">Where the figures come from</h2>
+        <a href="#/audit_log" className="text-[0.8125rem] text-accent-text underline underline-offset-2">Open the Audit Log</a>
       </div>
-      <div className="flex items-start gap-3 flex-wrap">
-        <RefreshControl
-          running={running}
-          disabledReason={canRun ? '' : disabledReason}
-          onRefresh={onRefresh}
-          extras={[
-            { key: 'verify', label: integrity.state.phase === 'checking' ? 'Verifying…' : 'Verify the chain', hint: 'no reads', disabled: integrity.state.phase === 'checking', onSelect: () => integrity.run(true) },
-            ...(o.signins_mfa.state === 'not_built' ? [{ key: 'signins', label: 'Build sign-in figures from the archive', onSelect: () => void buildSignins() }] : []),
-          ]}
-        />
-        <span className="text-xs text-muted self-center">
-          {running
-            ? `Started by ${refresh?.started_by ?? 'you'} at ${formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.`
-            : 'Refresh reads OPA and Okta again and syncs the System Log. Each part is logged in the Audit Log. Reads only; nothing is written to OPA or Okta.'}
-        </span>
-      </div>
+      <Table aria-label="Where the figures come from, by source" compact="hide">
+        <thead><tr><TH scope="col" keep>Source</TH><TH>Last completed</TH><TH>Detail</TH><TH keep>Status</TH></tr></thead>
+        <tbody>
+          <TR>
+            {rowHead('OPA access model', 'who can reach what')}
+            {when(m.built_at)}
+            <TD><ScanRow o={o} /></TD>
+            <TD keep>{!m.built_at ? <Badge tone="neutral">Not stored</Badge> : (
+              <span className="flex flex-wrap gap-1">
+                {stale ? <Badge tone={freshness === 'very_stale' ? 'bad' : 'warn'}>{stale}</Badge> : <Badge tone="ok">Current</Badge>}
+                {m.modified_at && <Badge tone="neutral">Edited since the scan</Badge>}
+              </span>)}</TD>
+          </TR>
+          <TR>
+            {rowHead('Evidence chain', 'is the archive intact')}
+            {when(chain ? o.generated_at : s.chain ? o.generated_at : null)}
+            <TD>
+              {chain ?? s.chain ? <>{chain ? 'Verified now' : `Verified ${formatDateTimeZone(o.generated_at)}`} · {(chain ?? s.chain)!.manifest_count} manifests (syncs and snapshots), {(chain ?? s.chain)!.valid ? '0 breaks' : 'a break was found'}{(chain ?? s.chain)!.head_hash ? ` · head ${(chain ?? s.chain)!.head_hash!.slice(0, 8)}…` : ''}</> : 'Not checked yet.'}
+            </TD>
+            <TD keep>{(chain ?? s.chain) ? <Badge tone={(chain ?? s.chain)!.valid ? 'ok' : 'bad'}>{(chain ?? s.chain)!.valid ? 'Intact' : 'Broken'}</Badge> : <Badge tone="neutral">Not checked</Badge>}</TD>
+          </TR>
+          <TR>
+            {rowHead('Okta configuration', 'who holds which role')}
+            {when(s.okta_snapshot.captured_at)}
+            <TD>
+              {s.okta_snapshot.captured_at ? (() => {
+                const when_ = formatDateTimeZone(s.okta_snapshot.captured_at)
+                const which = s.okta_snapshot.index ? ` (${ordinal(s.okta_snapshot.index)} daily snapshot${s.okta_snapshot.first_at ? `, daily since ${formatDayYear(s.okta_snapshot.first_at)}` : ''})` : ''
+                // A refused newest capture is said here, not hidden: the figures use the last readable snapshot.
+                return s.okta_snapshot.newest_attempt_status === 'refused'
+                  ? <span>Last readable snapshot {when_}{which} · <strong>the newest capture was refused by Okta</strong></span>
+                  : <span>Okta configuration snapshot {when_}{which} · sealed into the evidence chain</span>
+              })() : <span>No readable snapshot yet{s.okta_snapshot.newest_attempt_status === 'refused' ? ': Okta refused the last capture' : ''}.</span>}
+            </TD>
+            <TD keep>{!s.okta_snapshot.captured_at ? <Badge tone={s.okta_snapshot.newest_attempt_status === 'refused' ? 'bad' : 'neutral'}>{s.okta_snapshot.newest_attempt_status === 'refused' ? 'Refused' : 'None yet'}</Badge>
+              : s.okta_snapshot.newest_attempt_status === 'refused' ? <Badge tone="bad">Refused</Badge> : <Badge tone="ok">Chained</Badge>}</TD>
+          </TR>
+          <TR>
+            {rowHead('Okta org', 'size of the org')}
+            <TD><span className="text-text-faint">n/a</span></TD>
+            <TD>{s.okta_org.users != null ? `${s.okta_org.users.toLocaleString()} users${s.okta_org.host ? ` in ${s.okta_org.host}` : ''} (informational)` : 'No count yet'}</TD>
+            <TD keep><Badge tone="neutral">Informational</Badge></TD>
+          </TR>
+          <TR>
+            {rowHead('System Log archive', 'what happened')}
+            {when(s.archive.last_sync_completed_at)}
+            <TD>
+              {s.archive.has_archive ? (
+                <span>
+                  {s.archive.days_held} days held{s.archive.oldest ? `, ${formatDayYear(s.archive.oldest)} to ${formatDateTimeZone(s.archive.newest)}` : ''} (Okta keeps 90) · {s.archive.events?.toLocaleString()} events · last sync {formatDateTime(s.archive.last_sync_completed_at)} ({relative(s.archive.last_sync_completed_at)})
+                </span>
+              ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}
+            </TD>
+            <TD keep>{!s.archive.has_archive ? <Badge tone="neutral">None yet</Badge> : s.archive.last_sync_status === 'error' ? <Badge tone="bad">Sync failed</Badge> : <Badge tone="ok">Current</Badge>}</TD>
+          </TR>
+          <TR>
+            {rowHead('Scheduled refresh', 'what runs on its own')}
+            {when(lastRun)}
+            <TD><ScheduleRow o={o} /></TD>
+            <TD keep>{sched ? <Badge tone={sched.schedule.enabled ? 'ok' : 'neutral'}>{sched.schedule.enabled ? 'On' : 'Off'}</Badge> : <Badge tone="neutral">Unknown</Badge>}</TD>
+          </TR>
+        </tbody>
+      </Table>
     </section>
   )
 }
@@ -561,10 +572,9 @@ interface OverviewPageProps {
   onOpenOktaAdmins?: () => void
   onOpenAccessUsers?: () => void
   onOpenServiceAccounts?: () => void
-  onOpenEnvironments?: () => void
 }
 
-export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts, onOpenEnvironments }: OverviewPageProps) {
+export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts }: OverviewPageProps) {
   const { data: environments } = useEnvironments()
   const { data: whoami } = useWhoami()
   const canAdmin = canAdminFrom(whoami)  // 5.51.0: an archive viewer sees the counts; the lists of names are administrators-only
@@ -578,6 +588,9 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
   // 5.51.0: one Refresh (the OPA scan, the Okta scan and the System Log sync). The page reloads itself as each part ends.
   const { data: refresh } = useRefreshStatus(environment)
   const { start, stop } = useRefreshActions(environment)
+  const qc = useQueryClient()
+  const integrity = useIntegrityCheck(environment ?? '')
+  const chain = integrity.state.phase === 'done' ? integrity.state.result : null
   const row = activeRow(environments)
   const canRun = !row || (can(row, 'sync_now') && can(row, 'live_read'))
   const endedSignature = refresh && refresh.status !== 'idle' ? `${refresh.job_id}:${requestedParts(refresh).filter(p => !isActive(refresh.parts[p].state)).length}` : ''
@@ -607,7 +620,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
     try { await navigator.clipboard.writeText(o.paragraph); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { toast({ title: 'Could not copy', variant: 'error' }) }
   }
 
-  if (!environment) return <div className="card p-3 text-sm text-loss">No active environment configured. Use the Environments control in the sidebar to set one up.</div>
+  if (!environment) return <div className="card p-3 text-sm text-loss">No active environment configured. Use the environment picker in the top bar (Manage environments) to set one up.</div>
   if (isLoading) return <span className="text-sm text-text-faint">Loading…</span>
   if (isError || !o) {
     const status = (error as { status?: number } | null)?.status
@@ -616,8 +629,93 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
   const t = o.tiles
   const left = t.left_okta
   const leftN = (left.people ?? 0) + (left.accounts ?? 0)
+  const running = refresh?.status === 'running'
+  const buildSignins = async () => {
+    try { await startOktaCapture(environment, 'mfa_aggregates'); await qc.invalidateQueries({ queryKey: ['overview', environment] }) }
+    catch (e) { toast({ title: 'Could not build the sign-in figures', description: (e as Error).message, variant: 'error' }) }
+  }
+  const meta = pageMeta({ tab: 'overview', reportsSubTab: 'browse' })
+  const lastN = (pts: { count: number }[]) => pts.slice(-30).map(p => p.count)
+  const oktaSpark = lastN(o.trends.admin_holders.okta)
+  const opaSpark = lastN(o.trends.admin_holders.opa)
+  const hasSpark = oktaSpark.length >= 2 || opaSpark.length >= 2
+  const asOfSelect = (
+    <label className="inline-flex items-center gap-1.5 text-[0.8125rem] text-text-dim">As of <Select ariaLabel="As of" value={asOf} onValueChange={setAsOf} placeholder="As of" options={asOfOptions} /></label>
+  )
+  const exportItems = [
+    { key: 'csv', label: 'Counts as CSV', disabled: exportBits.length === 0, onSelect: () => exportSections(exportBits, 'csv', 'opa-overview-counts') },
+    { key: 'md', label: 'Counts as Markdown', disabled: exportBits.length === 0, onSelect: () => exportSections(exportBits, 'md', 'opa-overview-counts') },
+    { key: 'a4', label: 'Paper size: A4', kind: 'radio' as const, checked: paper === 'A4', separated: true, onSelect: () => setPaper('A4') },
+    { key: 'letter', label: 'Paper size: Letter', kind: 'radio' as const, checked: paper === 'Letter', onSelect: () => setPaper('Letter') },
+  ]
+  const cells: StripCell[] = []
+  if (o.okta_admins.state === 'ok') {
+    cells.push({ key: 'okta', label: 'People with Okta admin roles', value: t.okta_people, onOpen: canAdmin && onOpenOktaAdmins && t.okta_people > 0 ? onOpenOktaAdmins : undefined, openLabel: 'Open the Okta Admins report',
+      evidence: `${oktaRoleText(t.okta_by_role)} (a person can hold several) · as of ${formatDayYear(o.sources.okta_snapshot.captured_at)}`, spark: oktaSpark, sparkLabel: 'People with Okta admin roles, per daily snapshot' })
+  } else if (o.okta_admins.state === 'refused') {
+    cells.push({ key: 'okta', na: true, label: 'People with Okta admin roles', value: 'Not readable with this token',
+      evidence: `${o.sources.okta_snapshot.newest_attempt_error_code ? `Okta error ${o.sources.okta_snapshot.newest_attempt_error_code} on today's refresh.` : 'Okta refused the read.'} Needs okta.iam.read.${o.sources.okta_snapshot.captured_at ? ` The last readable snapshot (${dayLabel(o.sources.okta_snapshot.captured_at)}) is used by the As-of picker.` : ''}` })
+  } else {
+    cells.push({ key: 'okta', na: true, label: 'People with Okta admin roles', value: 'Not captured yet', evidence: o.okta_admins.message ?? 'No snapshot yet. Select Refresh to read Okta.' })
+  }
+  if (t.opa_privileged != null) {
+    cells.push({ key: 'opa', label: 'People with privileged OPA roles', value: t.opa_privileged, onOpen: canAdmin && onOpenAccessUsers && t.opa_privileged > 0 ? onOpenAccessUsers : undefined, openLabel: 'Open Access Explorer, Users',
+      evidence: `${opaRoleText(t.opa_by_role)} · via group roles${o.sources.opa_model.built_at ? ` · OPA scan ${formatDateTime(o.sources.opa_model.built_at)}` : ''}`, spark: opaSpark, sparkLabel: 'People with privileged OPA roles, per daily snapshot' })
+  } else {
+    cells.push({ key: 'opa', na: true, label: 'People with privileged OPA roles', value: 'No OPA scan stored yet', evidence: 'Select Refresh to scan now.' })
+  }
+  if (t.both != null) {
+    cells.push({ key: 'both', label: 'Hold both (separation of duties)', value: t.both, unit: t.both > 0 ? 'to review' : 'none', tone: t.both > 0 ? 'flag' : 'default', onOpen: canAdmin && t.both > 0 ? () => setDrawer('c5') : undefined,
+      openLabel: 'Open the list: Hold both (separation of duties)',
+      evidence: `Okta Super, Org or App admin who is also an OPA admin · from the Okta Admins report${canAdmin || t.both === 0 ? '' : ' · list: administrators only'}` })
+  } else if (o.okta_admins.state === 'refused') {
+    cells.push({ key: 'both', na: true, label: 'Hold both (separation of duties)', value: 'Needs admin roles', evidence: 'Not computed while role assignments cannot be read.' })
+  } else {
+    cells.push({ key: 'both', na: true, label: 'Hold both (separation of duties)', value: 'Needs an OPA scan', evidence: 'Needs the Okta admin list and an OPA scan.' })
+  }
+  if (left.state === 'ok' && left.effective_known) {
+    cells.push({ key: 'left', label: 'Left Okta, still in OPA', value: leftN, unit: leftN === 0 ? 'none' : undefined, tone: leftN > 0 ? 'flag' : 'default', onOpen: canAdmin && leftN > 0 ? () => setDrawer('c1') : undefined,
+      openLabel: 'Open the list: Left Okta, still in OPA',
+      evidence: `Deprovisioned or suspended in Okta, OPA access still effective · cross-check C1${o.lifecycle_c1?.snapshot?.captured_at ? ` · Okta status read ${formatDateTime(o.lifecycle_c1.snapshot.captured_at)}` : ''}${canAdmin || leftN === 0 ? '' : ' · list: administrators only'}` })
+  } else if (left.state === 'refused') {
+    cells.push({ key: 'left', na: true, label: 'Left Okta, still in OPA', value: 'Not readable with this token', evidence: 'Okta refused the user lookup. Cross-check C1.' })
+  } else if (left.state === 'never_run') {
+    cells.push({ key: 'left', na: true, label: 'Left Okta, still in OPA', value: 'Not run yet', evidence: 'Run the lookup on the Cross-checks page, or select Refresh.' })
+  } else {
+    cells.push({ key: 'left', na: true, label: 'Left Okta, still in OPA', value: 'Not available', evidence: 'Cross-check C1 needs an OPA scan and the Okta lookup.' })
+  }
+  if (t.service.total != null) {
+    cells.push({ key: 'service', label: 'OPA service accounts and service users', value: t.service.total, unit: `+ ${t.service.service_users} service users`, onOpen: canAdmin && onOpenServiceAccounts && t.service.total > 0 ? onOpenServiceAccounts : undefined, openLabel: 'Open the Service Accounts dashboard',
+      evidence: `${t.service.saas} SaaS · ${t.service.okta_ud} Okta Universal Directory · ${t.service.service_users} OPA service users with API keys` })
+  } else {
+    cells.push({ key: 'service', na: true, label: 'OPA service accounts and service users', value: 'No OPA scan stored yet', evidence: 'Select Refresh to scan now.' })
+  }
+  cells.push({ key: 'archive', label: 'Evidence archive', value: t.archive_days != null ? `${t.archive_days}` : 'n/a', unit: 'days held',
+    evidence: <>Okta keeps 90 · {o.sources.archive.last_sync_status === 'error' ? 'last sync failed' : `last sync ${relative(o.sources.archive.last_sync_completed_at)}`} · chain {o.sources.chain ? <Badge tone={o.sources.chain.valid ? 'ok' : 'bad'}>{o.sources.chain.valid ? 'intact' : 'broken'}</Badge> : 'not checked'}</> })
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
+      <PageHeader
+        group={meta.group}
+        title={meta.title}
+        subtitle={meta.subtitle}
+        actions={<>{asOfSelect}<ActionMenu label="Export…" menuLabel="Export" items={exportItems} />
+          <button type="button" className="btn-secondary" onClick={printPdf}><FileText size={14} aria-hidden="true" /> PDF for leadership</button></>}
+        moreActions={[{ key: 'pdf', label: 'PDF for leadership', onSelect: printPdf }, ...exportItems]}
+        primary={<RefreshControl
+          running={running}
+          disabledReason={canRun ? '' : (row ? refreshReason(row) : '')}
+          onRefresh={parts => void start(parts)}
+          extras={[
+            { key: 'verify', label: integrity.state.phase === 'checking' ? 'Verifying…' : 'Verify the chain', hint: 'no reads', disabled: integrity.state.phase === 'checking', onSelect: () => integrity.run(true) },
+            ...(o.signins_mfa.state === 'not_built' ? [{ key: 'signins', label: 'Build sign-in figures from the archive', onSelect: () => void buildSignins() }] : []),
+          ]}
+        />}
+      />
+      <span className="-mt-3 text-xs text-text-faint">
+        {running
+          ? `Started by ${refresh?.started_by ?? 'you'} at ${formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.`
+          : 'Refresh reads OPA and Okta again and syncs the System Log. Each part is logged in the Audit Log. Reads only; nothing is written to OPA or Okta.'}
+      </span>
       {o.attention.length > 0 && (
         <div className="card p-3 border-warn/40 text-xs text-warn flex flex-col gap-1" role="status">
           {o.attention.map(a => <div key={a.kind}>{a.text} Figures below are as of {formatDateTime(o.sources.archive.newest ?? o.sources.okta_snapshot.captured_at)}.</div>)}
@@ -625,21 +723,12 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
       )}
       {o.as_of && <div className="card p-2.5 text-xs text-text-dim" role="status">You are viewing {formatDateTime(o.as_of)}. Tiles, the paragraph and the cross-checks are read from the sealed snapshot of that time and the archive up to then; the charts keep their window.</div>}
 
-      {/* One row, as in the approved mockup: Environment, As of, Export…, PDF for leadership. */}
-      <div className="flex flex-wrap items-center gap-3">
-        <EnvironmentButton environment={environment} onOpen={onOpenEnvironments} />
-        <label className="inline-flex items-center gap-1.5 text-xs text-muted">As of <Select ariaLabel="As of" value={asOf} onValueChange={setAsOf} placeholder="As of" options={asOfOptions} /></label>
-        <ActionMenu label="Export…" menuLabel="Export" items={[
-          { key: 'csv', label: 'Counts as CSV', disabled: exportBits.length === 0, onSelect: () => exportSections(exportBits, 'csv', 'opa-overview-counts') },
-          { key: 'md', label: 'Counts as Markdown', disabled: exportBits.length === 0, onSelect: () => exportSections(exportBits, 'md', 'opa-overview-counts') },
-          { key: 'a4', label: 'Paper size: A4', kind: 'radio', checked: paper === 'A4', separated: true, onSelect: () => setPaper('A4') },
-          { key: 'letter', label: 'Paper size: Letter', kind: 'radio', checked: paper === 'Letter', onSelect: () => setPaper('Letter') },
-        ]} />
-        <button type="button" className="btn-primary" onClick={printPdf}><FileText size={13} aria-hidden="true" /> PDF for leadership</button>
-      </div>
-
-      <SourcesStrip o={o} environment={environment} canRun={canRun} disabledReason={row ? refreshReason(row) : ''} onRefresh={parts => void start(parts)} />
       {refresh && refresh.status !== 'idle' && <RefreshProgressCard status={refresh} environment={environment} canRun={canRun} onRetry={part => void start([part])} onStop={() => void stop()} />}
+
+      <EvidenceStrip aria-label="Privileged people"
+        intro={{ title: 'Privileged people', body: 'From the sealed Okta snapshot and the stored OPA scan. A count opens the list behind it.',
+          when: <>As of {formatDateTime(o.as_of ?? o.generated_at)}{hasSpark ? ' · lines: last 30 daily snapshots' : ''}</> }}
+        cells={cells} />
 
       <section aria-labelledby="ov-state" className="card p-4">
         <div className="flex items-start justify-between gap-3 flex-wrap mb-2.5">
@@ -650,49 +739,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
         <button type="button" onClick={copy} className="mt-2 text-xs text-accent-text underline underline-offset-2 inline-flex items-center gap-1"><Copy size={12} aria-hidden="true" /> {copied ? 'Copied' : 'Copy paragraph'}</button>
       </section>
 
-      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 list-none p-0 m-0" aria-label="Key figures">
-        {o.okta_admins.state === 'ok' ? (
-          <Tile label="People with Okta admin roles" value={t.okta_people} onOpen={canAdmin && onOpenOktaAdmins && t.okta_people > 0 ? onOpenOktaAdmins : undefined} openLabel="Open the Okta Admins report"
-            sub={`${oktaRoleText(t.okta_by_role)} (a person can hold several) · as of ${formatDayYear(o.sources.okta_snapshot.captured_at)}`} />
-        ) : o.okta_admins.state === 'refused' ? (
-          <Tile na label="People with Okta admin roles" value="Not readable with this token"
-            sub={`${o.sources.okta_snapshot.newest_attempt_error_code ? `Okta error ${o.sources.okta_snapshot.newest_attempt_error_code} on today's refresh.` : 'Okta refused the read.'} Needs okta.iam.read.${o.sources.okta_snapshot.captured_at ? ` The last readable snapshot (${dayLabel(o.sources.okta_snapshot.captured_at)}) is used by the As-of picker.` : ''}`} />
-        ) : (
-          <Tile na label="People with Okta admin roles" value="Not captured yet" sub={o.okta_admins.message ?? 'No snapshot yet. Select Refresh to read Okta.'} />
-        )}
-        {t.opa_privileged != null ? (
-          <Tile label="People with privileged OPA roles" value={t.opa_privileged} onOpen={canAdmin && onOpenAccessUsers && t.opa_privileged > 0 ? onOpenAccessUsers : undefined} openLabel="Open Access Explorer, Users"
-            sub={`${opaRoleText(t.opa_by_role)} · via group roles${o.sources.opa_model.built_at ? ` · OPA scan ${formatDateTime(o.sources.opa_model.built_at)}` : ''}`} />
-        ) : (
-          <Tile na label="People with privileged OPA roles" value="No OPA scan stored yet" sub="Select Refresh to scan now." />
-        )}
-        {t.both != null ? (
-          <Tile label="Hold both (separation of duties)" value={t.both} unit={t.both > 0 ? 'to review' : 'none'} flag={t.both > 0} onOpen={canAdmin && t.both > 0 ? () => setDrawer('c5') : undefined}
-            sub={`Okta Super, Org or App admin who is also an OPA admin · from the Okta Admins report${canAdmin || t.both === 0 ? '' : ' · list: administrators only'}`} />
-        ) : o.okta_admins.state === 'refused' ? (
-          <Tile na label="Hold both (separation of duties)" value="Needs admin roles" sub="Not computed while role assignments cannot be read." />
-        ) : (
-          <Tile na label="Hold both (separation of duties)" value="Needs an OPA scan" sub="Needs the Okta admin list and an OPA scan." />
-        )}
-        {left.state === 'ok' && left.effective_known ? (
-          <Tile label="Left Okta, still in OPA" value={leftN} unit={leftN === 0 ? 'none' : undefined} flag={leftN > 0} onOpen={canAdmin && leftN > 0 ? () => setDrawer('c1') : undefined}
-            sub={`Deprovisioned or suspended in Okta, OPA access still effective · cross-check C1${o.lifecycle_c1?.snapshot?.captured_at ? ` · Okta status read ${formatDateTime(o.lifecycle_c1.snapshot.captured_at)}` : ''}${canAdmin || leftN === 0 ? '' : ' · list: administrators only'}`} />
-        ) : left.state === 'refused' ? (
-          <Tile na label="Left Okta, still in OPA" value="Not readable with this token" sub="Okta refused the user lookup. Cross-check C1." />
-        ) : left.state === 'never_run' ? (
-          <Tile na label="Left Okta, still in OPA" value="Not run yet" sub="Run the lookup on the Cross-checks page, or select Refresh." />
-        ) : (
-          <Tile na label="Left Okta, still in OPA" value="Not available" sub="Cross-check C1 needs an OPA scan and the Okta lookup." />
-        )}
-        {t.service.total != null ? (
-          <Tile label="OPA service accounts and service users" value={t.service.total} unit={`+ ${t.service.service_users} service users`} onOpen={canAdmin && onOpenServiceAccounts && t.service.total > 0 ? onOpenServiceAccounts : undefined} openLabel="Open the Service Accounts dashboard"
-            sub={`${t.service.saas} SaaS · ${t.service.okta_ud} Okta Universal Directory · ${t.service.service_users} OPA service users with API keys`} />
-        ) : (
-          <Tile na label="OPA service accounts and service users" value="No OPA scan stored yet" sub="Select Refresh to scan now." />
-        )}
-        <Tile label="Evidence archive" value={t.archive_days != null ? `${t.archive_days}` : 'n/a'} unit="days held"
-          sub={<>Okta keeps 90 · {o.sources.archive.last_sync_status === 'error' ? 'last sync failed' : `last sync ${relative(o.sources.archive.last_sync_completed_at)}`} · chain {o.sources.chain ? <StatusBadge label={o.sources.chain.valid ? 'intact' : 'broken'} variant={o.sources.chain.valid ? 'active' : 'error'} /> : 'not checked'}</>} />
-      </ul>
+      <SourcesTable o={o} chain={chain} />
 
       <Trends o={o} />
       <CrossChecks o={o} onOpen={canAdmin ? setDrawer : undefined} />

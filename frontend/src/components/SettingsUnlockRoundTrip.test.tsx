@@ -1,4 +1,4 @@
-/** 5.53.0: unlocking mid-edit (or from a locked dialog) keeps the unsaved input, never the secrets, and reopens the same dialog. */
+/** 5.53.0: unlocking mid-edit (or from a locked section) keeps the unsaved input, never the secrets, and reopens the same Settings section (5.56.0: a page section, no longer a dialog). */
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -7,10 +7,10 @@ import {
 import { renderWithClient } from '../test/renderWithClient'
 import type { SettingsEnvironment, SettingsStatus, SharedPermissionsResponse } from '../types'
 import { readPendingStepUp, restoreFromUnlock } from '../utils/stepUp'
-import { AccessControlDialog } from './AccessControlDialog'
-import { EnvironmentManagerDialog } from './EnvironmentManagerDialog'
-import { OrphanedArchivesDialog } from './OrphanedArchivesDialog'
-import { SharedPermissionsDialog } from './SharedPermissionsDialog'
+import { AccessControlSection } from './settings/AccessControlSection'
+import { EnvironmentsSection } from './settings/EnvironmentsSection'
+import { OrphanedArchivesSection } from './settings/OrphanedArchivesSection'
+import { SharedPermissionsSection } from './settings/SharedPermissionsSection'
 
 vi.mock('../api/client', async importOriginal => {
   const actual = await importOriginal<typeof import('../api/client')>()
@@ -24,7 +24,6 @@ vi.mock('../utils/stepUp', async importOriginal => {
   return { ...actual, beginStepUp: (id: string, pending: Parameters<typeof actual.beginStepUp>[1]) => actual.beginStepUp(id, pending, () => {}) }
 })
 vi.mock('../hooks/useToast', () => ({ toast: vi.fn() }))
-vi.mock('./SyncScheduleDialog', () => ({ SyncScheduleDialog: () => null }))
 
 const hosted = (unlocked: boolean): SettingsStatus => ({
   mode: 'hosted', mfa: true, unlocked, unlocked_until: null, seconds_left: unlocked ? 300 : 0, local_notice: null,
@@ -39,7 +38,7 @@ beforeEach(() => {
   vi.mocked(startSettingsUnlock).mockResolvedValue({ step_up_required: true, action_id: 'act-r', action: 'settings.unlock' })
 })
 
-/** Window runs out while the dialog is open: the dialog stays, the user presses Verify with Okta. */
+/** Window runs out while the section is open: it stays, the user presses Verify with Okta. */
 async function lapseAndVerify(client: { refetchQueries: (f: { queryKey: unknown[] }) => Promise<void> }) {
   vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted(false))
   await act(async () => { await client.refetchQueries({ queryKey: ['settings_status'] }) })
@@ -53,7 +52,7 @@ describe('the draft survives a Settings unlock', () => {
       sync_schedule: { enabled: false, run_time: '02:00', ingestion_scope: 'curated', retention_days: null, retention_max_size_mb: null } } as SettingsEnvironment
     vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted(true))
     vi.mocked(fetchSettingsEnvironments).mockResolvedValue({ environments: [env], active: 'dev', active_id: 'd1' })
-    const { client, unmount } = renderWithClient(<EnvironmentManagerDialog open onOpenChange={() => {}} />)
+    const { client, unmount } = renderWithClient(<EnvironmentsSection onNotNow={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit dev' }))
     fireEvent.change(screen.getByLabelText('Base Domain'), { target: { value: 'typed.example' } })
     fireEvent.change(screen.getByLabelText('Key Secret'), { target: { value: SECRET } })
@@ -63,11 +62,11 @@ describe('the draft survives a Settings unlock', () => {
     const pending = readPendingStepUp()
     expect(pending).toMatchObject({ kind: 'settings_unlock', reopen: 'environments', environmentDraft: { id: 'd1', name: 'dev', base_domain: 'typed.example' } })
     unmount(); cleanup()
-    // back from the gate: the same dialog reopens with the input put back
+    // back from the gate: the same section reopens with the input put back
     const restore = restoreFromUnlock(pending as Parameters<typeof restoreFromUnlock>[0])
     expect(restore?.reopen).toBe('environments')
     vi.mocked(fetchSettingsStatus).mockResolvedValue(LOCAL)
-    renderWithClient(<EnvironmentManagerDialog open onOpenChange={() => {}} restore={restore} />)
+    renderWithClient(<EnvironmentsSection onNotNow={() => {}} restore={restore} />)
     expect(await screen.findByDisplayValue('typed.example')).toBeTruthy()
     expect((screen.getByLabelText('Key Secret') as HTMLInputElement).value).toBe('')
   })
@@ -80,7 +79,7 @@ describe('the draft survives a Settings unlock', () => {
     } as unknown as SharedPermissionsResponse
     vi.mocked(fetchSharedPermissions).mockResolvedValue(data)
     vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted(true))
-    const { client, unmount } = renderWithClient(<SharedPermissionsDialog open onOpenChange={() => {}} />)
+    const { client, unmount } = renderWithClient(<SharedPermissionsSection onNotNow={() => {}} />)
     const sync = (await screen.findByLabelText('Run Sync now')) as HTMLSelectElement
     fireEvent.change(sync, { target: { value: 'allow' } })
     await lapseAndVerify(client)
@@ -89,15 +88,15 @@ describe('the draft survives a Settings unlock', () => {
     unmount(); cleanup()
     const restore = restoreFromUnlock(pending as Parameters<typeof restoreFromUnlock>[0])
     vi.mocked(fetchSettingsStatus).mockResolvedValue(LOCAL)
-    renderWithClient(<SharedPermissionsDialog open onOpenChange={() => {}} draft={restore?.permissionsDraft?.settings} />)
+    renderWithClient(<SharedPermissionsSection onNotNow={() => {}} draft={restore?.permissionsDraft?.settings} />)
     await waitFor(async () => expect(((await screen.findByLabelText('Run Sync now')) as HTMLSelectElement).value).toBe('allow'))
   })
 
   it('Access control: the group ids come back', async () => {
     vi.mocked(fetchAccessControl).mockResolvedValue({ admin_group_id: null, user_group_id: null, restrict_login: false })
     vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted(true))
-    const { client, unmount } = renderWithClient(<AccessControlDialog open onOpenChange={() => {}} />)
-    const admin = (await screen.findByLabelText('Admin Group ID')) as HTMLInputElement
+    const { client, unmount } = renderWithClient(<AccessControlSection onNotNow={() => {}} />)
+    const admin = (await screen.findByLabelText('Administrator group')) as HTMLInputElement
     await new Promise(r => setTimeout(r, 20))
     fireEvent.change(admin, { target: { value: '00gTYPED' } })
     await lapseAndVerify(client)
@@ -106,14 +105,14 @@ describe('the draft survives a Settings unlock', () => {
     unmount(); cleanup()
     const restore = restoreFromUnlock(pending as Parameters<typeof restoreFromUnlock>[0])
     vi.mocked(fetchSettingsStatus).mockResolvedValue(LOCAL)
-    renderWithClient(<AccessControlDialog open onOpenChange={() => {}} draft={restore?.accessControlDraft} />)
+    renderWithClient(<AccessControlSection onNotNow={() => {}} draft={restore?.accessControlDraft} />)
     expect(await screen.findByDisplayValue('00gTYPED')).toBeTruthy()
   })
 
-  it('Orphaned archives: unlocking from the locked dialog names this dialog to reopen', async () => {
+  it('Orphaned archives: unlocking from the locked section names this section to reopen', async () => {
     vi.mocked(fetchOrphanedArchives).mockResolvedValue({ archives: [] })
     vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted(false))
-    renderWithClient(<OrphanedArchivesDialog open onOpenChange={() => {}} />)
+    renderWithClient(<OrphanedArchivesSection onNotNow={() => {}} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Continue with Okta' }))
     await waitFor(() => expect(stored()).not.toBe(''))
     const pending = readPendingStepUp()

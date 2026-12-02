@@ -1,46 +1,28 @@
 import { useState } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
-import { fetchOrphanedArchives, isStepUpRequired, purgeOrphanedArchive } from '../api/client'
-import { toast } from '../hooks/useToast'
-import { formatDateTime } from '../utils/format'
-import { formatBytes, purgeConfirmationToken } from '../utils/orphanedArchives'
-import { mainAddressOnly } from '../utils/sharedPermissions'
-import { beginStepUp } from '../utils/stepUp'
-import { DialogCloseButton } from './DialogCloseButton'
-import { ErrorNotice } from './ErrorNotice'
-import { Field } from './Field'
-import { SettingsGate } from './SettingsGate'
+import { fetchOrphanedArchives, isStepUpRequired, purgeOrphanedArchive } from '../../api/client'
+import { toast } from '../../hooks/useToast'
+import { formatDateTime } from '../../utils/format'
+import { formatBytes, purgeConfirmationToken } from '../../utils/orphanedArchives'
+import { mainAddressOnly } from '../../utils/sharedPermissions'
+import { beginStepUp } from '../../utils/stepUp'
+import { ErrorNotice } from '../ErrorNotice'
+import { Field } from '../Field'
+import { SettingsGate } from '../SettingsGate'
 
-interface Props {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}
-
-/** DATA-12 admin UI (5.40.7): archives whose environment was deleted --
+/** DATA-12 admin UI (5.40.7), a Settings section since 5.56.0: archives whose environment was deleted --
  * evidence that no other screen can reach any more. Lists them (GET
  * /api/archives/orphaned) and purges one (DELETE /api/archives/{id}).
  * Purging destroys compliance evidence, so it takes an explicit typed
  * confirmation here; the server re-checks admin rights, refuses while the
  * environment exists or a sync runs, and audit-logs the per-table counts. */
-export function OrphanedArchivesDialog({ open, onOpenChange }: Props) {
+export function OrphanedArchivesSection({ onNotNow }: { onNotNow: () => void }) {
+  // 5.53.0: the list of archives needs the Settings unlock (MFA behind the hosted login gate); nothing below mounts before it.
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 z-40" />
-        <Dialog.Content className="card fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100vw-2rem)] sm:w-[34rem] max-h-[85vh] overflow-y-auto p-5">
-          <div className="flex items-center justify-between mb-2">
-            <Dialog.Title className="text-sm font-semibold text-text">Orphaned archives</Dialog.Title>
-            <DialogCloseButton />
-          </div>
-          {/* 5.53.0: the list of archives needs the Settings unlock (MFA behind the hosted login gate). */}
-          <SettingsGate area="settings" reopen="orphaned_archives" what="Orphaned archives" onNotNow={() => onOpenChange(false)}>
-            <OrphanedArchivesBody />
-          </SettingsGate>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <SettingsGate area="settings" reopen="orphaned_archives" what="Orphaned archives" onNotNow={onNotNow}>
+      <OrphanedArchivesBody />
+    </SettingsGate>
   )
 }
 
@@ -88,11 +70,11 @@ function OrphanedArchivesBody() {
 
   return (
     <>
-          <Dialog.Description className="text-xs text-text-dim mb-4 leading-relaxed">
+          <p className="text-[0.8125rem] text-text-dim mb-4 leading-relaxed max-w-[78ch]">
             Compliance archives whose environment has been deleted. Nothing else in the app can show, sync or export
             them. Purging one permanently deletes its events and evidence-chain records; take a backup of the
             database first if you may need them (see docs/hosting.md).
-          </Dialog.Description>
+          </p>
 
           {isLoading && <div className="text-xs text-text-faint">Loading…</div>}
           {isError && <ErrorNotice title="Could not list orphaned archives" error={mainAddressOnly(error)} onRetry={() => refetch()} retrying={isFetching} />}
@@ -111,7 +93,7 @@ function OrphanedArchivesBody() {
                     {!confirming && (
                       <button
                         type="button"
-                        className="btn-secondary !px-2 !py-0.5 text-xs hover:!text-loss"
+                        className="btn-danger-outline btn-sm"
                         onClick={() => { setConfirmingId(a.environment_id); setTyped('') }}
                         disabled={purge.isPending}
                       >
@@ -144,7 +126,7 @@ function OrphanedArchivesBody() {
                       <div className="flex gap-2">
                         <button
                           type="button"
-                          className="btn-danger !py-0.5 !px-2 text-xs"
+                          className="btn-danger btn-sm"
                           disabled={typed.trim() !== token || purge.isPending}
                           onClick={() => purge.mutate(a.environment_id)}
                         >
@@ -152,7 +134,7 @@ function OrphanedArchivesBody() {
                         </button>
                         <button
                           type="button"
-                          className="btn-secondary !py-0.5 !px-2 text-xs"
+                          className="btn-secondary btn-sm"
                           disabled={purge.isPending}
                           onClick={() => { setConfirmingId(null); setTyped('') }}
                         >

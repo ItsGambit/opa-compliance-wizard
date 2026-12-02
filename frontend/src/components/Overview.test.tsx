@@ -28,13 +28,14 @@ beforeEach(() => {
 })
 
 describe('OverviewPage', () => {
-  it('shows the sources strip, the paragraph, the tiles and every section', async () => {
+  it('shows the sources table, the paragraph, the privileged-people strip and every section', async () => {
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     expect(await screen.findByText(/14 people hold an Okta admin role/)).toBeTruthy()
     const strip = screen.getByRole('region', { name: 'Where the figures come from' })
     expect(within(strip).getByText(/412 days held/)).toBeTruthy()
     expect(within(strip).getByText('Intact')).toBeTruthy()
-    for (const name of ['Key figures']) expect(screen.getByRole('list', { name })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Privileged people' })).toBeTruthy()   // the six tiles are one strip since 5.56.0
+    expect(within(strip).getByRole('table')).toBeTruthy()
     expect(screen.getByRole('region', { name: /Cross-checks/ })).toBeTruthy()
     expect(screen.getByRole('region', { name: /Okta sign-ins and MFA/ })).toBeTruthy()
     expect(screen.getByRole('region', { name: 'Inventory over time' })).toBeTruthy()
@@ -292,12 +293,11 @@ describe('OverviewPage', () => {
     expect(await screen.findByText(/Started by you at .*\. A second click attaches to this run; nothing is started twice\./)).toBeTruthy()
   })
 
-  it('the controls are one row (Environment, As of, Export…, PDF for leadership); the old controls card, the Paper select and the CSV / MD pair are gone (P1)', async () => {
-    const onOpenEnvironments = vi.fn()
-    renderWithClient(<OverviewPage onOpenReports={vi.fn()} onOpenEnvironments={onOpenEnvironments} />)
+  it('the page header holds As of, Export…, PDF for leadership and the primary Refresh; the environment is in the top bar, not on this page (5.56.0)', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     await screen.findByText(/14 people hold/)
-    fireEvent.click(screen.getByRole('button', { name: /Environment: prod-example\. Open Environments/ }))
-    expect(onOpenEnvironments).toHaveBeenCalled()
+    expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Environment: prod-example/ })).toBeNull()
     expect(screen.getByLabelText('As of')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Export…/ }).getAttribute('aria-haspopup')).toBe('menu')
     expect(screen.getByRole('button', { name: /PDF for leadership/ })).toBeTruthy()
@@ -307,11 +307,11 @@ describe('OverviewPage', () => {
     expect(screen.getByRole('menuitem', { name: 'Counts as CSV' })).toBeTruthy()
   })
 
-  it('tiles use the mockup wording, a unit beside the figure, and count links with the list icon that go to the pages that hold the people (P2)', async () => {
+  it('strip cells use the mockup wording, a unit beside the figure, and count links with the list icon that go to the pages that hold the people (P2)', async () => {
     const goto = { onOpenOktaAdmins: vi.fn(), onOpenAccessUsers: vi.fn(), onOpenServiceAccounts: vi.fn() }
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} {...goto} />)
     await screen.findByText(/14 people hold/)
-    const tiles = screen.getByRole('list', { name: 'Key figures' })
+    const tiles = screen.getByRole('region', { name: 'Privileged people' })
     expect(within(tiles).getByText(/3 Super · 2 Organization · 5 Application · 4 Group · 3 Read-only \(a person can hold several\) · as of .*2026/)).toBeTruthy()
     expect(within(tiles).getByText(/3 pam_admin · 4 resource_admin · 5 delegated_resource_admin · via group roles/)).toBeTruthy()
     expect(within(tiles).getByText(/Okta Super, Org or App admin who is also an OPA admin · from the Okta Admins report/)).toBeTruthy()
@@ -324,7 +324,7 @@ describe('OverviewPage', () => {
     expect(goto.onOpenOktaAdmins).toHaveBeenCalled(); expect(goto.onOpenAccessUsers).toHaveBeenCalled(); expect(goto.onOpenServiceAccounts).toHaveBeenCalled()
   })
 
-  it('when Okta refused the admin roles the tiles say so in plain text with the error code, not "Not readable" in large type (P2)', async () => {
+  it('when Okta refused the admin roles the cells say so in plain text with the error code, not "Not readable" in large type (P2)', async () => {
     const base = overview()
     vi.mocked(fetchOverview).mockResolvedValue(overview({
       okta_admins: { state: 'refused', message: 'refused', count: null, by_role: {}, time_bound: null, snapshot: null },
@@ -333,8 +333,8 @@ describe('OverviewPage', () => {
     }))
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     await screen.findByText(/14 people hold/)
-    const tiles = screen.getByRole('list', { name: 'Key figures' })
-    expect(within(tiles).getByText('Not readable with this token').className).not.toMatch(/text-\[1\.75rem\]/)
+    const tiles = screen.getByRole('region', { name: 'Privileged people' })
+    expect(within(tiles).getByText('Not readable with this token').className).not.toMatch(/text-\[1\.875rem\]/)
     expect(within(tiles).getByText(/Okta error E0000006 on today's refresh\. Needs okta\.iam\.read\. The last readable snapshot \(.*\) is used by the As-of picker\./)).toBeTruthy()
     expect(within(tiles).getByText('Needs admin roles')).toBeTruthy()
     expect(within(tiles).getByText('Not computed while role assignments cannot be read.')).toBeTruthy()
@@ -356,5 +356,40 @@ describe('OverviewPage', () => {
     await screen.findByText(/14 people hold/)
     const strip = screen.getByRole('region', { name: 'Where the figures come from' })
     expect(within(strip).getByText(/1 section the key cannot read · 2 values hidden before storing/)).toBeTruthy()
+  })
+})
+
+describe('OverviewPage strip and sources table (5.56.0)', () => {
+  it('only the two admin-count cells carry a trend line, and the intro says so', async () => {
+    const base = overview()
+    vi.mocked(fetchOverview).mockResolvedValue({ ...base, trends: { ...base.trends, admin_holders: {
+      okta: [{ t: '2026-09-01T00:00:00Z', count: 10 }, { t: '2026-09-02T00:00:00Z', count: 12 }], opa: [{ t: '2026-09-01T00:00:00Z', count: 5 }, { t: '2026-09-02T00:00:00Z', count: 6 }] } } })
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const strip = screen.getByRole('region', { name: 'Privileged people' })
+    expect(within(strip).getAllByRole('img')).toHaveLength(2)
+    expect(within(strip).getByText(/lines: last 30 daily snapshots/)).toBeTruthy()
+  })
+
+  it('without two points there is no line and the intro does not mention one', async () => {
+    const base = overview()
+    vi.mocked(fetchOverview).mockResolvedValue({ ...base, trends: { ...base.trends, admin_holders: { okta: [], opa: [] } } })
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const strip = screen.getByRole('region', { name: 'Privileged people' })
+    expect(within(strip).queryAllByRole('img')).toHaveLength(0)
+    expect(within(strip).queryByText(/lines: last 30/)).toBeNull()
+  })
+
+  it('"Where the figures come from" is a table of the six sources in board order, each with a status badge', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const table = screen.getByRole('table', { name: /Where the figures come from/ })
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows.map(r => within(r).getAllByRole('rowheader')[0].textContent!.split(/(?=[a-z]+ )/)[0])).toHaveLength(6)
+    const names = rows.map(r => r.querySelector('th')!.firstElementChild!.textContent)
+    expect(names).toEqual(['OPA access model', 'Evidence chain', 'Okta configuration', 'Okta org', 'System Log archive', 'Scheduled refresh'])
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Source', 'Last completed', 'Detail', 'Status'])
+    expect(screen.getByRole('link', { name: 'Open the Audit Log' }).getAttribute('href')).toBe('#/audit_log')
   })
 })

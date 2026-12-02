@@ -39,7 +39,7 @@ beforeEach(() => {
 })
 
 function Shell({ show }: { show: boolean }) {
-  return <AccessModelProvider>{show ? <AccessExplorer subTab="resource_groups" onOpenEnvironments={() => {}} /> : <div>other page</div>}</AccessModelProvider>
+  return <AccessModelProvider>{show ? <AccessExplorer subTab="resource_groups" onSubTabChange={() => {}} onOpenEnvironments={() => {}} /> : <div>other page</div>}</AccessModelProvider>
 }
 const renderShell = (show = true) => renderWithClient(<Shell show={show} />)
 
@@ -213,7 +213,7 @@ describe('AccessExplorer', () => {
     const bar = await screen.findByRole('progressbar', { name: 'Scan progress' })
     expect(bar.getAttribute('aria-valuenow')).toBe('25')
     expect(screen.getByText(/stays on screen until the new one finishes\./)).toBeTruthy()
-    expect(screen.getByText('Users')).toBeTruthy()  // the whole list while it runs (the mockup's panel)
+    expect(screen.getAllByText('Users')).toHaveLength(2)  // the whole list while it runs (the mockup's panel), and the view switch's own "Users"
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(cancelRefresh).toHaveBeenCalledWith('dev'))
   })

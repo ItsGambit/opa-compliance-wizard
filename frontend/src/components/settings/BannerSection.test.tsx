@@ -1,18 +1,18 @@
 /** A background refetch of the banner must not wipe an edit in progress. */
 import { act, fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { fetchBanner, saveBanner } from '../api/client'
-import { beginStepUp } from '../utils/stepUp'
-import { renderWithClient } from '../test/renderWithClient'
-import { BannerSettingsDialog } from './BannerSettingsDialog'
+import { fetchBanner, saveBanner } from '../../api/client'
+import { beginStepUp } from '../../utils/stepUp'
+import { renderWithClient } from '../../test/renderWithClient'
+import { BannerSection } from './BannerSection'
 
-vi.mock('../api/client', () => ({ fetchBanner: vi.fn(), saveBanner: vi.fn(), isStepUpRequired: (v: unknown) => typeof v === 'object' && v !== null && (v as { step_up_required?: boolean }).step_up_required === true }))
-vi.mock('../utils/stepUp', () => ({ beginStepUp: vi.fn() }))
+vi.mock('../../api/client', () => ({ fetchBanner: vi.fn(), saveBanner: vi.fn(), isStepUpRequired: (v: unknown) => typeof v === 'object' && v !== null && (v as { step_up_required?: boolean }).step_up_required === true }))
+vi.mock('../../utils/stepUp', () => ({ beginStepUp: vi.fn() }))
 
-describe('BannerSettingsDialog', () => {
+describe('BannerSection', () => {
   it('seeds once per opening, not on every refetch', async () => {
     vi.mocked(fetchBanner).mockResolvedValue({ enabled: true, message: 'server text', variant: 'info', dismissible: true })
-    const { client } = renderWithClient(<BannerSettingsDialog open onOpenChange={() => {}} />)
+    const { client } = renderWithClient(<BannerSection />)
     const box = (await screen.findByDisplayValue('server text')) as HTMLTextAreaElement
     fireEvent.change(box, { target: { value: 'my draft' } })
     vi.mocked(fetchBanner).mockResolvedValue({ enabled: true, message: 'someone else', variant: 'info', dismissible: true })
@@ -22,11 +22,11 @@ describe('BannerSettingsDialog', () => {
   })
 })
 
-describe('BannerSettingsDialog -- step-up MFA (5.53.0)', () => {
+describe('BannerSection -- step-up MFA (5.53.0)', () => {
   it('a hosted save goes to MFA first, carrying the typed banner so a cancelled approval loses nothing', async () => {
     vi.mocked(fetchBanner).mockResolvedValue({ enabled: false, message: '', variant: 'warning', dismissible: true })
     vi.mocked(saveBanner).mockResolvedValue({ step_up_required: true, action_id: 'act-b', action: 'banner.update' })
-    renderWithClient(<BannerSettingsDialog open onOpenChange={() => {}} />)
+    renderWithClient(<BannerSection />)
     await screen.findByLabelText('Show banner')
     await new Promise(r => setTimeout(r, 20))      // the stored banner seeds the form once it has loaded
     fireEvent.click(screen.getByLabelText('Show banner'))
@@ -43,7 +43,7 @@ describe('BannerSettingsDialog -- step-up MFA (5.53.0)', () => {
 
   it('reopens with the draft of an approval that did not complete, not the stored banner', async () => {
     vi.mocked(fetchBanner).mockResolvedValue({ enabled: false, message: 'stored', variant: 'info', dismissible: true })
-    renderWithClient(<BannerSettingsDialog open onOpenChange={() => {}} draft={{ enabled: true, message: 'typed before MFA', variant: 'danger', dismissible: false }} />)
+    renderWithClient(<BannerSection draft={{ enabled: true, message: 'typed before MFA', variant: 'danger', dismissible: false }} />)
     expect(await screen.findByDisplayValue('typed before MFA')).toBeTruthy()
   })
 })

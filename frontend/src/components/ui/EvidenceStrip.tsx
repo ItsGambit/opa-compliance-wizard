@@ -14,6 +14,8 @@ export interface StripCell {
   openLabel?: string
   spark?: (number | null)[]
   sparkLabel?: string
+  /** A figure that cannot be shown says so in plain text ("Not readable with this token"), not in 30 px type. */
+  na?: boolean
 }
 
 const VALUE_TONE = { default: 'text-text', flag: 'text-loss', warn: 'text-warn' } as const
@@ -39,12 +41,13 @@ export function EvidenceStrip({ cells, intro, ...rest }: {
         {cells.map(c => (
           <div key={c.key} className="flex min-w-0 flex-col gap-1 border-b border-r border-border-sub p-4">
             <div className="text-[0.8125rem] font-medium text-text-dim">{c.label}</div>
+            {c.na ? <div className="text-sm font-medium leading-snug text-text-dim">{c.value}</div> : (
             <div className={`flex items-baseline gap-1.5 text-[1.875rem] font-semibold leading-[1.1] tabular-nums max-[760px]:text-2xl ${VALUE_TONE[c.tone ?? 'default']}`}>
               {c.onOpen
                 ? <button type="button" onClick={c.onOpen} aria-label={c.openLabel ?? c.label} className="font-[inherit] text-[length:inherit] text-inherit underline decoration-border-input underline-offset-4 hover:decoration-current cursor-pointer">{c.value}</button>
                 : <span>{c.value}</span>}
               {c.unit && <span className="text-[0.8125rem] font-normal text-text-faint">{c.unit}</span>}
-            </div>
+            </div>)}
             {c.evidence && <div className="text-xs leading-snug text-text-faint break-words">{c.evidence}</div>}
             {c.spark && <div className="mt-1"><Sparkline values={c.spark} label={c.sparkLabel ?? c.label} /></div>}
           </div>

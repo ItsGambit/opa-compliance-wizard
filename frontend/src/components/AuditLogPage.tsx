@@ -6,12 +6,16 @@ import { toast } from '../hooks/useToast'
 import { AuditLogShiftedError, fetchAuditPage, nextAuditPageParam, type AuditPageParam } from '../utils/auditPaging'
 import { auditActionLabel } from '../utils/auditLabels'
 import { isUpgradeAction, upgradeTone } from '../utils/auditUpgrade'
-import { cellValue, formatDateTime, labelize } from '../utils/format'
+import { cellValue, formatDateTime } from '../utils/format'
 import { formatBytes } from '../utils/upgrade'
 import { takeAuditSearch } from '../utils/upgradeRequested'
 import { REPO_SECURITY_URL } from '../utils/links'
 import { shortSha } from '../utils/upgradeFlow'
 import { HighlightedText, useFuzzyFilter } from '../utils/fuzzySearch'
+import { pageMeta } from '../utils/pageMeta'
+import { Badge } from './ui/Badge'
+import { ExpandableRow, Table, TD, TH } from './ui/DataTable'
+import { PageHeader } from './ui/PageHeader'
 
 /** Every write action across every environment and user, admin-only, for
  * compliance visibility -- a full page (was a modal popup, AuditLogDialog)
@@ -27,6 +31,9 @@ export function AuditLogPage() {
   // UI-13: Refresh first runs the MFA backfill (Okta lookups) -- guarded
   // by its own flag so repeated clicks can't queue several of them.
   const [refreshing, setRefreshing] = useState(false)
+  // The rows opened in this view, by their position in the loaded log (the same stable key the rows use).
+  const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
+  const toggle = (position: number) => setOpen(prev => { const next = new Set(prev); if (next.has(position)) next.delete(position); else next.add(position); return next })
 
   // UI-13 (external review, 2026-10-05): "Load more" used to change the
   // query key (limit 50 -> 100 -> ...), so the whole list blanked to
@@ -140,23 +147,26 @@ export function AuditLogPage() {
   )
   const results = useFuzzyFilter(searchableEntries, query, ['action', 'actor_email', 'actor_sub', 'client_ip', 'user_agent', '_detailsText'])
 
+  const meta = pageMeta({ tab: 'audit_log', reportsSubTab: 'browse' })
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const refreshButton = (
+    <button type="button" className="btn-secondary" onClick={handleRefresh} disabled={isFetching || refreshing}>
+      <RefreshCw size={14} aria-hidden="true" className={isFetching || refreshing ? 'animate-spin' : ''} /> Refresh
+    </button>
+  )
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-input min-w-72">
-          <Search size={13} className="text-text-faint shrink-0" aria-hidden="true" />
-          <input
-            type="text"
-            aria-label="Search the loaded audit log entries"
-            placeholder="Search action, actor, IP, details…"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            className="flex-1 bg-transparent outline-none placeholder:text-text-faint"
-          />
-        </div>
-        <button type="button" className="btn-secondary text-xs" onClick={handleRefresh} disabled={isFetching || refreshing}>
-          <RefreshCw size={12} aria-hidden="true" className={isFetching || refreshing ? 'animate-spin' : ''} /> Refresh
-        </button>
+      <PageHeader group={meta.group} title={meta.title} subtitle={meta.subtitle} primary={refreshButton} />
+      <div className="flex items-center gap-1.5 text-input w-full max-w-md">
+        <Search size={14} className="shrink-0 text-text-faint" aria-hidden="true" />
+        <input
+          type="text"
+          aria-label="Search the loaded audit log entries"
+          placeholder="Search action, actor, IP, details…"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          className="flex-1 bg-transparent outline-none placeholder:text-placeholder"
+        />
       </div>
 
       {/* UI-13: the search runs over what is loaded, and says so. */}
@@ -181,77 +191,90 @@ export function AuditLogPage() {
       ) : results.length === 0 ? (
         <div className="text-xs text-text-faint py-6 text-center">No entries match "{query}".</div>
       ) : (
-        <div className="flex flex-col gap-2">
-          {results.map(({ item: entry, matches }) => {
-            const actionMatch = matches.find(m => m.key === 'action')
-            const actor = entry.actor_email ?? entry.actor_sub ?? null
-            const detailEntries = Object.entries(entry.details ?? {})
-            // Deploy events (deploy.started/.completed/.failed, logged by
-            // server/deploy.sh directly via engine.log_audit_event, same
-            // file/locking every other write action already uses) have no
-            // logged-in actor at all -- "local / CLI" would be misleading
-            // here, since this is a server-side script, not someone using
-            // the dashboard. Visually distinct (left border + tinted action
-            // text) so a deploy is scannable at a glance in a feed otherwise
-            // dominated by user actions. deploy.failed specifically uses
-            // this app's existing text-loss/red error convention (same as
-            // every other failure state), NOT the neutral accent color the
-            // other two deploy.* actions get -- a failed deploy is a real
-            // problem, not just "a different shape of event."
-            // 5.46.0: the update check and signing-key changes are server-side
-            // system events too (actor "update check"/"deploy.sh"), unless an
-            // admin or the CLI changed a setting (those carry an actor).
-            // Failures and refusals use the same red as a failed deploy.
-            const isSystemUpgradeEvent = entry.action.startsWith('upgrade.') && !actor
-            // 5.48.0: the updater's own rows say trigger "ocw-updater"; the app's scheduler ones (due, missed, failed to start) have no actor either.
-            const systemLabel = entry.details?.trigger === 'ocw-updater' ? 'ocw-updater (server)'
-              : ['upgrade.check', 'upgrade.missed', 'upgrade.started_by_schedule', 'upgrade.failed'].includes(entry.action) ? 'scheduler (server)'
-                : 'update check (server)'
-            // 5.53.0: every upgrade.* entry gets the upgrade styling, whether or not an admin is behind it (a manual "Check now" or a
-            // settings change carries an actor; before this only the actor-less ones were blue). The failure set lives in utils/auditUpgrade.
-            const isDeployEvent = entry.action.startsWith('deploy.') || isUpgradeAction(entry.action)
-            const isDeployFailure = entry.action === 'deploy.failed' || (isUpgradeAction(entry.action) && upgradeTone(entry.action, entry.details) === 'failure')
-            const actionLabel = auditActionLabel(entry.action, entry.details)
-            const deployBorderColor = isDeployFailure ? 'border-l-loss' : 'border-l-accent'
-            const deployTextColor = isDeployFailure ? 'text-loss' : 'text-accent-text'
-            return (
-              <div
-                // UI-13: timestamp+action collided for entries written in the
-                // same second; the entry's position in the loaded log is
-                // unique (and stable across Load more, which only appends).
-                key={`${entry._position}-${entry.timestamp}-${entry.action}`}
-                className={`card p-3 text-xs ${isDeployEvent ? `border-l-2 ${deployBorderColor}` : ''}`}
-              >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className={`font-medium ${isDeployEvent ? deployTextColor : 'text-text'}`}>
-                    <HighlightedText text={entry.action} indices={actionMatch?.indices} />
-                    {actionLabel && <span className="font-normal text-text-faint"> · {actionLabel}</span>}
-                  </span>
-                  <span className="text-text-faint whitespace-nowrap">{formatDateTime(entry.timestamp)}</span>
-                </div>
-                <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-                  <span className="section-label">Actor</span>
-                  <span className="text-text-dim">{isSystemUpgradeEvent ? systemLabel : entry.action.startsWith('deploy.') ? 'deploy.sh (server)' : actor ?? 'local / CLI'}</span>
-                  {/* A server-side update event has no browser behind it: leave out the empty IP / agent rows. */}
-                  {!(isSystemUpgradeEvent && !entry.client_ip && !entry.user_agent) && (
+        <Table aria-label="Audit log entries" compact="hide">
+          <thead>
+            <tr>
+              <th scope="col" className="w-10 bg-bg-subtle px-2 py-2.5"><span className="sr-only">Show details</span></th>
+              <TH keep>Action</TH>
+              <TH>Actor</TH>
+              <TH>Environment</TH>
+              <TH>Address</TH>
+              <TH keep>{`Time (${zone})`}</TH>
+            </tr>
+          </thead>
+          <tbody>
+            {results.map(({ item: entry, matches }) => {
+              const actionMatch = matches.find(m => m.key === 'action')
+              const actor = entry.actor_email ?? entry.actor_sub ?? null
+              const detailEntries = Object.entries(entry.details ?? {})
+              // 5.46.0: the update check and signing-key changes are server-side system events too (actor "update check"/"deploy.sh"),
+              // unless an admin or the CLI changed a setting (those carry an actor).
+              const isSystemUpgradeEvent = entry.action.startsWith('upgrade.') && !actor
+              // 5.48.0: the updater's own rows say trigger "ocw-updater"; the app's scheduler ones (due, missed, failed to start) have no actor either.
+              const systemLabel = entry.details?.trigger === 'ocw-updater' ? 'ocw-updater (server)'
+                : ['upgrade.check', 'upgrade.missed', 'upgrade.started_by_schedule', 'upgrade.failed'].includes(entry.action) ? 'scheduler (server)'
+                  : 'update check (server)'
+              // 5.53.0: every upgrade.* entry gets the upgrade marking, whether or not an admin is behind it. The failure set lives in utils/auditUpgrade.
+              // 5.56.0: the coloured left border became a badge in the Action cell (it says the word, colour is not the only signal).
+              const isDeployEvent = entry.action.startsWith('deploy.') || isUpgradeAction(entry.action)
+              const isDeployFailure = entry.action === 'deploy.failed' || (isUpgradeAction(entry.action) && upgradeTone(entry.action, entry.details) === 'failure')
+              const actionLabel = auditActionLabel(entry.action, entry.details)
+              const actorText = isSystemUpgradeEvent ? systemLabel : entry.action.startsWith('deploy.') ? 'deploy.sh (server)' : actor ?? 'local / CLI'
+              // The environment's name is `details.name` in nearly every entry the server writes (sync, refresh, snapshots, environment.*,
+              // overview and report reads); the evidence package entries carry it as `details.environment`. Nothing else is read.
+              const envName = typeof entry.details?.name === 'string' ? entry.details.name : typeof entry.details?.environment === 'string' ? entry.details.environment : '—'
+              const id = `audit-${entry._position}`
+              return (
+                <ExpandableRow
+                  // UI-13: timestamp+action collided for entries written in the same second; the entry's position in the loaded log is
+                  // unique (and stable across Load more, which only appends).
+                  key={`${entry._position}-${entry.timestamp}-${entry.action}`}
+                  id={id}
+                  label={entry.action}
+                  colSpan={6}
+                  expanded={open.has(entry._position)}
+                  onToggle={() => toggle(entry._position)}
+                  cells={<>
+                    <TD keep>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-mono text-[0.8125rem] text-text"><HighlightedText text={entry.action} indices={actionMatch?.indices} /></span>
+                        {isDeployEvent && <Badge tone={isDeployFailure ? 'bad' : 'info'}>{isDeployFailure ? 'Failed' : entry.action.startsWith('deploy.') ? 'Deploy' : 'Update'}</Badge>}
+                      </div>
+                      {actionLabel && <div className="text-xs text-text-faint">{actionLabel}</div>}
+                    </TD>
+                    <TD>{actorText}</TD>
+                    <TD>{envName}</TD>
+                    <TD>{entry.client_ip ?? '—'}</TD>
+                    <TD keep><span className="whitespace-nowrap">{formatDateTime(entry.timestamp)}</span></TD>
+                  </>}
+                  detail={
                     <>
-                      <span className="section-label">Client IP</span>
-                      <span className="text-text-dim">{entry.client_ip ?? '—'}</span>
-                      <span className="section-label">User Agent</span>
-                      <span className="text-text-dim break-all">{entry.user_agent ?? '—'}</span>
+                      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 pt-3 text-[0.8125rem]">
+                        <dt className="text-text-faint">Actor</dt>
+                        <dd className="m-0 text-text-dim">{actorText}</dd>
+                        {/* A server-side update event has no browser behind it: leave out the empty IP / agent rows. */}
+                        {!(isSystemUpgradeEvent && !entry.client_ip && !entry.user_agent) && (
+                          <>
+                            <dt className="text-text-faint">Client IP</dt>
+                            <dd className="m-0 text-text-dim">{entry.client_ip ?? '—'}</dd>
+                            <dt className="text-text-faint">User agent</dt>
+                            <dd className="m-0 break-all text-text-dim">{entry.user_agent ?? '—'}</dd>
+                          </>
+                        )}
+                        {(isSystemUpgradeEvent ? [...detailEntries].sort(([a], [b]) => (a === 'correlation_id' ? -1 : b === 'correlation_id' ? 1 : 0)) : detailEntries)
+                          .filter(([key, value]) => !(key === 'trigger' && value === 'ocw-updater'))   // the Actor row already says it
+                          .map(([key, value]) => (
+                            <FieldRow key={key} label={key} value={key === 'bundle' ? bundleText(value) : value} />
+                          ))}
+                      </dl>
+                      <BundleDownload entry={entry} />
                     </>
-                  )}
-                  {(isSystemUpgradeEvent ? [...detailEntries].sort(([a], [b]) => (a === 'correlation_id' ? -1 : b === 'correlation_id' ? 1 : 0)) : detailEntries)
-                    .filter(([key, value]) => !(key === 'trigger' && value === 'ocw-updater'))   // the Actor row already says it
-                    .map(([key, value]) => (
-                      <FieldRow key={key} label={key} value={key === 'bundle' ? bundleText(value) : value} />
-                    ))}
-                </div>
-                <BundleDownload entry={entry} />
-              </div>
-            )
-          })}
-        </div>
+                  }
+                />
+              )
+            })}
+          </tbody>
+        </Table>
       )}
 
       {hasNextPage && (
@@ -279,7 +302,7 @@ function BundleDownload({ entry }: { entry: { action: string; details?: Record<s
       <a className="btn-primary no-underline !text-xs" href={upgradeBundleUrl(bundle.name)} download={bundle.name}>
         <Download size={12} aria-hidden="true" />Download support bundle{size && ` (${size})`}
       </a>
-      <span className="text-xs px-1.5 py-0.5 rounded border border-border text-text-dim">Redacted · e-mails, subjects, hosts, env names, secrets</span>
+      <span className="rounded border border-border px-1.5 py-0.5 text-xs text-text-dim">Redacted · e-mails, subjects, hosts, env names, secrets</span>
       <span className="text-xs text-text-faint">Attach it to a private report (<a href={REPO_SECURITY_URL} target="_blank" rel="noreferrer noopener" className="underline">SECURITY.md</a>). Nothing is sent automatically.</span>
       <a href="#/updates" className="text-xs text-accent-text underline ml-auto">Open on the Updates page</a>
     </div>
@@ -293,11 +316,17 @@ function bundleText(value: unknown): string {
   return [b.name, typeof b.size === 'number' ? formatBytes(b.size) : null, typeof b.sha256 === 'string' ? `sha256 ${shortSha(b.sha256)}` : null].filter(Boolean).join(' · ')
 }
 
+/** "base_domain" -> "Base domain" (sentence case, 5.56.0). */
+function sentence(key: string): string {
+  const t = key.replace(/_/g, ' ')
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
 function FieldRow({ label, value }: { label: string; value: unknown }) {
   return (
     <>
-      <span className="section-label">{labelize(label)}</span>
-      <span className="text-text-dim break-all">{cellValue(value) || '—'}</span>
+      <dt className="text-text-faint">{sentence(label)}</dt>
+      <dd className="m-0 break-all text-text-dim">{cellValue(value) || '—'}</dd>
     </>
   )
 }

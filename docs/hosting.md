@@ -465,7 +465,7 @@ run; it keeps asking while the server answers `202`).
 **Archives left by deleted environments (5.40.7+).** Deleting an
 environment without purging its archive leaves those events in
 `audit_store.db` with no environment to show them. Admins (and a local
-run's operator) see them under **Orphaned archives** in the sidebar and
+run's operator) see them under **Settings** › **Orphaned archives** and
 can purge one after typing the first 8 characters of its id; the server
 refuses while the environment still exists or a sync is running, and the
 purge is written to the audit log with per-table counts. Purging is
@@ -551,7 +551,7 @@ token, so each of these is a separate setting: view archived reports,
 live read queries, write to the OPA tenant / Okta org (resource groups,
 projects, folders, policies, group membership, new Okta groups), import a
 CSV into the archive, reset the sync watermark, run Sync now, change sync
-settings. Admins set a global default in **Shared permissions** (sidebar)
+settings. Admins set a global default in **Settings** › **Shared permissions**
 and can override any of them per environment (**Environments → Shared
 permissions** on a row): inherit, allow or don't allow. Owners are never
 limited, and retention (which deletes archived events) stays the owner's
@@ -703,7 +703,7 @@ step-up flow and stays hosted-admin-only.) To set this up:
 3. `OKTA_ADMIN_GROUP_ID` is only a **bootstrap default** now -- it's used
    as-is (with no user group, and login open to any authenticated Okta
    user) only until an admin saves real settings via the dashboard's new
-   **Access control** panel (sidebar, admin-only), described next. No
+   **Settings** › **Access control** (admin-only), described next. No
    restart is needed for a group ID saved through that panel to take
    effect -- it's read fresh on every login. The env var still needs to
    be set for first boot, before anyone has admin rights to open that
@@ -712,7 +712,7 @@ step-up flow and stays hosted-admin-only.) To set this up:
 **Restricting who can log in at all (User Group), and changing either
 group ID from the dashboard.** Beyond admin rights, a second Okta group
 ("User Group") can be required for login itself -- open the **Access
-control** panel (sidebar, admin-only) to set:
+control** (Settings, admin-only) to set:
 - **Admin Group ID** -- same group as above, now editable here instead
   of only via the env var.
 - **User Group ID** -- a second Okta group; members get ordinary

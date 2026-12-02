@@ -212,7 +212,7 @@ that); continue past the warning. You are sent to Okta; sign in. What can happen
 
 - **Okta says you are not assigned to the app:** add yourself, or a group you are in, under the app's **Assignments** (step 1).
 - **Okta asks for a second factor:** that is your authentication policy working. Complete it.
-- **You land in the dashboard and see everything,** including **Access control**, **Audit Log** and **Updates** in the sidebar: you
+- **You land in the dashboard and see everything,** including **Audit Log** and **Updates** in the sidebar and **Access control** under **Settings**: you
   are in the admin group.
 - **You land in the dashboard but those admin items are missing:** you signed in, but you are not in the admin group. Check the group ID
   in step 3 and your membership in Okta, then sign out and in again.

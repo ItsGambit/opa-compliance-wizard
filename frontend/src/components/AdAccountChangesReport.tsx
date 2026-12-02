@@ -7,6 +7,8 @@ import { toast } from '../hooks/useToast'
 import type { AdAccountChange, AdChangeType, ApiErrorBody } from '../types'
 import { formatDateTime } from '../utils/format'
 import { ExportButtons } from './ExportButtons'
+import { EvidenceStrip } from './ui/EvidenceStrip'
+import { Note } from './ui/Note'
 import { Select } from './Select'
 import { StatusBadge } from './StatusBadge'
 
@@ -27,15 +29,6 @@ const TYPE_OPTIONS: { value: string; label: string }[] = [
 ]
 const BADGE: Record<AdChangeType, 'error' | 'warn' | 'neutral' | 'created'> = {
   recreated: 'error', removed: 'error', match_lost: 'error', rotation_failing: 'warn', changed: 'neutral', added: 'created',
-}
-
-function Tile({ label, value, warn }: { label: string; value: number | string; warn?: boolean }) {
-  return (
-    <div className="card px-3 py-2 min-w-24">
-      <div className={`text-lg font-bold leading-tight ${warn ? 'text-loss' : 'text-text'}`}>{value}</div>
-      <div className="text-xs text-text-faint">{label}</div>
-    </div>
-  )
 }
 
 function when(c: AdAccountChange): string {
@@ -146,27 +139,27 @@ export function AdAccountChangesReport() {
         <div className="card p-4 text-sm text-text-dim" role="status">{report.message}</div>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
-            <Tile label="Re-created" value={s.recreated} warn={s.recreated > 0} />
-            <Tile label="Removed" value={s.removed} warn={s.removed > 0} />
-            <Tile label="Match lost" value={s.match_lost} warn={s.match_lost > 0} />
-            <Tile label="Rotation failing" value={s.rotation_failing} warn={s.rotation_failing > 0} />
-            <Tile label="Changed" value={s.changed} />
-            <Tile label="New" value={s.added} />
-            <Tile label="Accounts now" value={report.latest?.accounts ?? '—'} />
-          </div>
+          <EvidenceStrip aria-label="Changes seen between recordings" cells={[
+            { key: 'recreated', label: 'Re-created', value: s.recreated, tone: s.recreated > 0 ? 'flag' : 'default' },
+            { key: 'removed', label: 'Removed', value: s.removed, tone: s.removed > 0 ? 'flag' : 'default' },
+            { key: 'match_lost', label: 'Match lost', value: s.match_lost, tone: s.match_lost > 0 ? 'flag' : 'default' },
+            { key: 'rotation_failing', label: 'Rotation failing', value: s.rotation_failing, tone: s.rotation_failing > 0 ? 'warn' : 'default' },
+            { key: 'changed', label: 'Changed', value: s.changed },
+            { key: 'added', label: 'New', value: s.added },
+            { key: 'now', label: 'Accounts now', value: report.latest?.accounts ?? '—' },
+          ]} />
 
           {report.message && <div className="card p-3 text-sm text-text-dim" role="status">{report.message}</div>}
           {report.still_missing && report.still_missing.length > 0 && (
-            <div className="card p-3 text-sm text-loss border-loss/40" role="alert">
+            <Note tone="bad" role="alert">
               Not in OPA's list as of the latest recording: {report.still_missing.join(', ')}. If you expect these accounts to be managed, check that they are enabled and inside an assignment rule's OU scope.
-            </div>
+            </Note>
           )}
           {report.unreadable && report.unreadable.length > 0 && (
-            <div className="card p-3 text-xs text-warn border-warn/40" role="status">
+            <Note tone="warn">
               {report.unreadable.length} recording{report.unreadable.length === 1 ? '' : 's'} could not read OPA's list ({report.unreadable.map(u => `${formatDateTime(u.captured_at)} ${u.status}${u.error_code ? ` HTTP ${u.error_code}` : ''}`).join('; ')}).
               These are kept as a record and are not compared as if the list had been empty.
-            </div>
+            </Note>
           )}
           {report.coverage && (
             <div className="text-xs text-text-faint">

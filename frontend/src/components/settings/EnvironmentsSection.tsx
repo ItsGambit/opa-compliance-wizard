@@ -1,25 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import * as Dialog from '@radix-ui/react-dialog'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Globe, KeyRound, Lock, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { activateEnvironment, deleteEnvironment, isStepUpRequired, saveEnvironment, setEnvironmentShared, type ApiError } from '../api/client'
-import { toast } from '../hooks/useToast'
-import { useSettingsEnvironments } from '../api/hooks'
-import type { EnvironmentFormValues, SettingsEnvironment } from '../types'
-import { can, canManageSync, isActiveRow, isAddressable } from '../utils/environmentRows'
-import { beginStepUp, environmentDraftFrom, type PendingStepUp } from '../utils/stepUp'
-import { EnvironmentPermissionsEditor } from './EnvironmentPermissionsEditor'
-import { ErrorNotice } from './ErrorNotice'
-import { SettingsGate } from './SettingsGate'
-import { useRegisterSettingsDraft } from './settingsDraft'
-import { DialogCloseButton } from './DialogCloseButton'
-import { EnvironmentForm } from './EnvironmentForm'
-import { StatusBadge } from './StatusBadge'
-import { SyncScheduleDialog } from './SyncScheduleDialog'
+import { CalendarClock, Globe, KeyRound, Lock, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { activateEnvironment, deleteEnvironment, isStepUpRequired, saveEnvironment, setEnvironmentShared, type ApiError } from '../../api/client'
+import { toast } from '../../hooks/useToast'
+import { useSettingsEnvironments } from '../../api/hooks'
+import type { EnvironmentFormValues, SettingsEnvironment } from '../../types'
+import { can, canManageSync, isActiveRow, isAddressable } from '../../utils/environmentRows'
+import { beginStepUp, environmentDraftFrom, type PendingStepUp } from '../../utils/stepUp'
+import { EnvironmentPermissionsEditor } from '../EnvironmentPermissionsEditor'
+import { ErrorNotice } from '../ErrorNotice'
+import { SettingsGate } from '../SettingsGate'
+import { useRegisterSettingsDraft } from '../settingsDraft'
+import { EnvironmentForm } from '../EnvironmentForm'
+import { Badge } from '../ui/Badge'
+import { Table, TD, TH, TR } from '../ui/DataTable'
 
 interface Props {
-  open: boolean
-  onOpenChange: (open: boolean) => void
   // True only for a verified Okta-admin-group member (see
   // server/auth_gate.py's OKTA_ADMIN_GROUP_ID check + serve.py's
   // _is_admin_from_headers). When true, Edit/Delete/Share are enabled on
@@ -32,9 +28,11 @@ interface Props {
   /** 5.42.0: may edit shared-environment permissions (verified admin, or
    * the local-mode operator -- /api/whoami's can_admin). */
   canAdmin?: boolean
-  /** 5.42.0: a change from this dialog whose MFA approval didn't complete --
+  /** 5.42.0: a change from this page whose MFA approval didn't complete --
    * its form reopens with the user's input. */
   restore?: Extract<PendingStepUp, { kind: 'environment_change' }> | null
+  /** "Not now" at the unlock prompt. */
+  onNotNow: () => void
 }
 
 const SHARED_ROW_CAPABILITIES = [
@@ -44,27 +42,13 @@ const SHARED_ROW_CAPABILITIES = [
 ] as const
 
 /** 5.53.0: the environment details (OPA domain, team, key id, Okta URL, sync schedule) are read after the Settings unlock
- * (hosted mode: MFA first), not from the list every screen uses. The title and the close button are always there; the
- * body below is only mounted, and so only fetches, once the gate lets it through. */
-export function EnvironmentManagerDialog({ open, onOpenChange, isAdmin, canAdmin, restore }: Props) {
+ * (hosted mode: MFA first), not from the list every screen uses. The page header is always there; the body below is only
+ * mounted, and so only fetches, once the gate lets it through. A Settings section since 5.56.0 (it was a dialog). */
+export function EnvironmentsSection({ isAdmin, canAdmin, restore, onNotNow }: Props) {
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 bg-black/60 z-40" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="card fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100vw-2rem)] sm:w-[30rem] max-h-[85vh] overflow-y-auto p-5"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <Dialog.Title className="text-sm font-semibold text-text">Environments</Dialog.Title>
-            <DialogCloseButton />
-          </div>
-          <SettingsGate area="settings" reopen="environments" what="Environments" onNotNow={() => onOpenChange(false)}>
-            <EnvironmentsBody isAdmin={isAdmin} canAdmin={canAdmin} restore={restore} />
-          </SettingsGate>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <SettingsGate area="settings" reopen="environments" what="Environments" onNotNow={onNotNow}>
+      <EnvironmentsBody isAdmin={isAdmin} canAdmin={canAdmin} restore={restore} />
+    </SettingsGate>
   )
 }
 
@@ -210,19 +194,62 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
     <>
           {isLoading && <div className="text-xs text-text-faint mb-4">Loading…</div>}
           {isError && <div className="mb-4"><ErrorNotice title="Could not load the environments" error={error} onRetry={() => { void refetch() }} retrying={isFetching} /></div>}
-          <div className="flex flex-col gap-2 mb-4">
-            {data && data.environments.length === 0 && (
-              <div className="text-xs text-text-faint">No environments saved yet.</div>
-            )}
-            {(data?.environments ?? []).map(env => {
+          {data && data.environments.length === 0 && (
+            <div className="text-xs text-text-faint mb-4">No environments saved yet.</div>
+          )}
+          {data && data.environments.length > 0 && (
+          <div className="mb-4">
+          <Table aria-label="Environments" compact="scroll" minWidth={860}>
+            <thead>
+              <tr>
+                <TH scope="col">Environment</TH>
+                <TH>Connection</TH>
+                <TH>Sharing</TH>
+                <TH>Compliance sync</TH>
+                <TH>Actions</TH>
+              </tr>
+            </thead>
+            <tbody>
+            {data.environments.map(env => {
               const active = isActiveRow(env, data)
               const addressable = isAddressable(env)
               const canEdit = env.is_own || !!isAdmin
+              const sync = env.sync_schedule
               return (
-                <div key={env.id} className="card p-2.5 flex flex-col gap-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-text">{env.name}</span>
-                    {active && <StatusBadge label="active" variant="exists" />}
+                <Fragment key={env.id}>
+                <TR>
+                  <TD>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-medium text-text">{env.name}</span>
+                      {active && <Badge tone="info">active</Badge>}
+                      {!env.is_own && isAdmin && (
+                        <Badge tone="warn" title="You're viewing/managing this via admin override — it's owned by another user">Admin</Badge>
+                      )}
+                    </div>
+                    {!addressable && (
+                      <div className="mt-1 text-xs text-text-faint">
+                        {env.is_own || env.shared
+                          ? `Hidden by your own environment named '${env.name}' — rename one of them to use this one.`
+                          : "Another user's private environment — you can manage it here, but not activate it."}
+                      </div>
+                    )}
+                  </TD>
+                  <TD>
+                    <div className="text-xs text-text-faint">
+                      {env.base_domain} · team {env.team_name} · key {env.key_id.slice(0, 8)}…
+                      {env.has_okta_token ? ' · Okta connected' : ' · no Okta token (can\'t create groups)'}
+                    </div>
+                    {!env.is_own && env.permissions && (
+                      <div className="mt-1 text-xs text-text-dim">
+                        {/* 5.42.0: what this shared environment lets YOU do (an admin decides). */}
+                        You can use: {SHARED_ROW_CAPABILITIES.filter(([k]) => can(env, k)).map(([, label]) => label).join(', ') || 'nothing beyond activating it'}.
+                        {SHARED_ROW_CAPABILITIES.some(([k]) => !can(env, k)) && (
+                          <> Not allowed for shared users: {SHARED_ROW_CAPABILITIES.filter(([k]) => !can(env, k)).map(([, label]) => label).join(', ')}.</>
+                        )}
+                      </div>
+                    )}
+                  </TD>
+                  <TD>
                     {canEdit ? (
                       <button
                         type="button"
@@ -233,107 +260,79 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                           if (env.shared) shareMutation.mutate({ name: env.name, shared: false, id: env.id })
                           else setConfirmingShare(env.id)
                         }}
-                        className={`flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${
-                          env.shared
-                            ? 'bg-accent-dim text-text border-accent/40'
-                            : 'bg-bg-hover text-text-dim border-border'
-                        }`}
+                        className="btn-secondary btn-sm"
                       >
-                        {env.shared ? <Globe size={11} aria-hidden="true" /> : <Lock size={11} aria-hidden="true" />}
+                        {env.shared ? <Globe size={12} aria-hidden="true" /> : <Lock size={12} aria-hidden="true" />}
                         {env.shared ? 'Shared' : 'Private'}
                       </button>
                     ) : (
-                      <span
-                        title="Shared with you by another user — you can use it, but only its owner can change sharing or delete it"
-                        className="flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-bg-hover text-text-dim border-border"
-                      >
-                        <Globe size={11} aria-hidden="true" /> Shared with you
-                      </span>
+                      <Badge tone="neutral" title="Shared with you by another user — you can use it, but only its owner can change sharing or delete it">
+                        <Globe size={12} aria-hidden="true" /> Shared with you
+                      </Badge>
                     )}
-                    {!env.is_own && isAdmin && (
-                      <span
-                        title="You're viewing/managing this via admin override — it's owned by another user"
-                        className="text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-warn/10 text-warn border-warn/40"
-                      >
-                        Admin
-                      </span>
-                    )}
-                    <div className="flex-1" />
-                    {!active && addressable && (
+                  </TD>
+                  <TD>
+                    {sync.enabled
+                      ? <Badge tone="ok">{sync.interval_hours ? `on · every ${sync.interval_hours} hour${sync.interval_hours === 1 ? '' : 's'}` : `on · daily at ${sync.run_time} UTC`}</Badge>
+                      : <Badge tone="neutral">off</Badge>}
+                  </TD>
+                  <TD>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {canManageSync(env) && (
+                        <a className="btn-secondary btn-sm" href={`#/settings/environments/sync/${encodeURIComponent(env.id)}`}
+                          aria-label={`Compliance sync settings for ${env.name}`}>
+                          <CalendarClock size={12} aria-hidden="true" /> Sync settings
+                        </a>
+                      )}
+                      {canAdmin && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          aria-expanded={permissionsFor === env.id}
+                          aria-label={`Shared permissions for ${env.name}`}
+                          title="What other users may do with this environment when it is shared (admins only)"
+                          onClick={() => setPermissionsFor(p => (p === env.id ? null : env.id))}
+                        >
+                          <KeyRound size={12} aria-hidden="true" /> Shared permissions
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className="btn-secondary !py-0.5 !px-2 text-xs"
-                        disabled={activateMutation.isPending}
-                        onClick={() => activateMutation.mutate(env)}
-                        aria-label={`Activate ${env.name}`}
+                        className="btn-secondary btn-sm"
+                        title={canEdit ? 'Edit' : "Owned by another user — you can't edit it"}
+                        aria-label={`Edit ${env.name}`}
+                        disabled={!canEdit}
+                        onClick={() => setEditing(env)}
                       >
-                        Activate
+                        <Pencil size={12} aria-hidden="true" /> Edit
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn-secondary !px-1.5 !py-1"
-                      title={canEdit ? 'Edit' : "Owned by another user — you can't edit it"}
-                      aria-label={`Edit ${env.name}`}
-                      disabled={!canEdit}
-                      onClick={() => setEditing(env)}
-                    >
-                      <Pencil size={12} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-secondary !px-1.5 !py-1 hover:!text-loss"
-                      title={canEdit ? 'Delete' : "Owned by another user — you can't delete it"}
-                      aria-label={`Delete ${env.name}`}
-                      disabled={!canEdit}
-                      onClick={() => setConfirmingDelete(env.id)}
-                    >
-                      <Trash2 size={12} aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="text-xs text-text-faint">
-                    {env.base_domain} · team {env.team_name} · key {env.key_id.slice(0, 8)}…
-                    {env.has_okta_token ? ' · Okta connected' : ' · no Okta token (can\'t create groups)'}
-                  </div>
-                  {!addressable && (
-                    <div className="text-xs text-text-faint">
-                      {env.is_own || env.shared
-                        ? `Hidden by your own environment named '${env.name}' — rename one of them to use this one.`
-                        : "Another user's private environment — you can manage it here, but not activate it."}
-                    </div>
-                  )}
-                  {!env.is_own && env.permissions && (
-                    <div className="text-xs text-text-dim">
-                      {/* 5.42.0: what this shared environment lets YOU do (an admin decides). */}
-                      You can use: {SHARED_ROW_CAPABILITIES.filter(([k]) => can(env, k)).map(([, label]) => label).join(', ') || 'nothing beyond activating it'}.
-                      {SHARED_ROW_CAPABILITIES.some(([k]) => !can(env, k)) && (
-                        <> Not allowed for shared users: {SHARED_ROW_CAPABILITIES.filter(([k]) => !can(env, k)).map(([, label]) => label).join(', ')}.</>
+                      <button
+                        type="button"
+                        className="btn-danger-outline btn-sm"
+                        title={canEdit ? 'Delete' : "Owned by another user — you can't delete it"}
+                        aria-label={`Delete ${env.name}`}
+                        disabled={!canEdit}
+                        onClick={() => setConfirmingDelete(env.id)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" /> Delete
+                      </button>
+                      {!active && addressable && (
+                        <button
+                          type="button"
+                          className="btn-primary btn-sm"
+                          disabled={activateMutation.isPending}
+                          onClick={() => activateMutation.mutate(env)}
+                          aria-label={`Activate ${env.name}`}
+                        >
+                          Activate
+                        </button>
                       )}
                     </div>
-                  )}
-                  <div className="flex items-center gap-1.5">
-                    {canManageSync(env) && (
-                      <SyncScheduleDialog
-                        env={env}
-                        restoreDraft={restore?.syncDraft?.environmentId === env.id ? restore.syncDraft.schedule : undefined}
-                      />
-                    )}
-                    {canAdmin && (
-                      <button
-                        type="button"
-                        className="btn-secondary !py-0.5 !px-1.5 text-xs"
-                        aria-expanded={permissionsFor === env.id}
-                        aria-label={`Shared permissions for ${env.name}`}
-                        title="What other users may do with this environment when it is shared (admins only)"
-                        onClick={() => setPermissionsFor(p => (p === env.id ? null : env.id))}
-                      >
-                        <KeyRound size={11} aria-hidden="true" /> Shared permissions
-                      </button>
-                    )}
-                    {env.sync_schedule.enabled && (
-                      <span className="text-xs text-win">Compliance sync on</span>
-                    )}
-                  </div>
+                  </TD>
+                </TR>
+                {((canAdmin && permissionsFor === env.id) || confirmingShare === env.id || confirmingDelete === env.id) && (
+                  <tr className="bg-bg-subtle">
+                    <td colSpan={5} className="px-3.5 py-3">
                   {canAdmin && permissionsFor === env.id && (
                     <EnvironmentPermissionsEditor
                       env={env}
@@ -342,42 +341,48 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                     />
                   )}
                   {confirmingShare === env.id && (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-warn" role="group" aria-label={`Confirm sharing ${env.name}`}>
+                    <div className="flex flex-wrap items-center gap-2 text-[0.8125rem] text-warn" role="group" aria-label={`Confirm sharing ${env.name}`}>
                       Share "{env.name}"? Every logged-in user will be able to use its service credentials (read and
                       write through this app).
                       <button
                         type="button"
-                        className="btn-primary !py-0.5 !px-2"
+                        className="btn-primary btn-sm"
                         disabled={shareMutation.isPending}
                         onClick={() => shareMutation.mutate({ name: env.name, shared: true, id: env.id })}
                       >
                         {shareMutation.isPending ? 'Sharing…' : 'Yes, share'}
                       </button>
-                      <button type="button" className="btn-secondary !py-0.5 !px-2" onClick={() => setConfirmingShare(null)}>
+                      <button type="button" className="btn-secondary btn-sm" onClick={() => setConfirmingShare(null)}>
                         Cancel
                       </button>
                     </div>
                   )}
                   {confirmingDelete === env.id && (
-                    <div className="flex items-center gap-2 text-xs text-loss" role="group" aria-label={`Confirm deleting ${env.name}`}>
+                    <div className="flex flex-wrap items-center gap-2 text-[0.8125rem] text-loss" role="group" aria-label={`Confirm deleting ${env.name}`}>
                       Delete "{env.name}"?
                       <button
                         type="button"
-                        className="btn-danger !py-0.5 !px-2"
+                        className="btn-danger btn-sm"
                         disabled={deleteMutation.isPending}
                         onClick={() => deleteMutation.mutate({ name: env.name, id: env.id })}
                       >
                         Yes, delete
                       </button>
-                      <button type="button" className="btn-secondary !py-0.5 !px-2" onClick={() => setConfirmingDelete(null)}>
+                      <button type="button" className="btn-secondary btn-sm" onClick={() => setConfirmingDelete(null)}>
                         Cancel
                       </button>
                     </div>
                   )}
-                </div>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               )
             })}
+            </tbody>
+          </Table>
           </div>
+          )}
 
           {editing === null ? (
             <button type="button" className="btn-secondary self-start" onClick={() => setEditing('new')}>
