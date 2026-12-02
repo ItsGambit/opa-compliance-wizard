@@ -28,9 +28,9 @@ export function csvEscape(value: string): string {
 /** FE-09: a Markdown table cell is one line, and `|` / `\` are syntax. A
  * newline in a value (descriptions, outcome reasons, JSON) used to break
  * the table, and a trailing backslash escaped the cell delimiter. Escape
- * backslashes first, then pipes; line breaks become <br>. */
+ * backslashes first, then pipes and angle brackets (so a value cannot inject markup); line breaks become <br>. */
 export function markdownCell(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, '<br>')
+  return value.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/([<>])/g, '\\$1').replace(/\r\n|\r|\n/g, '<br>')
 }
 
 /** A Markdown heading's text: line breaks become spaces and the characters Markdown reads as markup (backslash, backtick,

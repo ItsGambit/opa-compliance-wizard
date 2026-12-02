@@ -62,8 +62,9 @@ def test_grant_without_a_role_target_uses_the_assigned_role_and_never_shows_the_
     row = rows[0]
     assert row["resource"] == "Example Organization Administrator"
     assert row["related_resource"] == "Example Grantee"
-    assert row["resource_id"] == "" or row["resource_id"] == "ASSIGN1"
-    assert row["resource_id"] != "00uGRANTEE1"
+    assert row["resource_id"] == "ASSIGN1"
+    stored = audit_store.query_events(ENV, event_types=["user.account.privilege.grant"])[0]
+    assert stored["resource_id"] == "ASSIGN1"  # stored and displayed agree; never the grantee's id
 
 
 def test_grant_that_names_no_role_still_shows_who_received_it(tmp_audit_store, tmp_environments_file):
@@ -130,3 +131,18 @@ def test_server_csv_has_the_related_columns_in_order(tmp_audit_store, tmp_enviro
     assert cells["Related Resource"] == "Example Grantee"
     assert cells["Related Email/ID"] == "grantee@example.com / 00uGRANTEE1"
     assert cells["Request ID"] == ""
+
+
+def test_grant_with_no_named_role_stores_no_resource_id(tmp_audit_store, tmp_environments_file):
+    _rows("admin_privilege_grants", [_event("g5", "x", "user.account.privilege.grant", [GRANTEE])])
+    stored = audit_store.query_events(ENV, event_types=["user.account.privilege.grant"])[0]
+    assert not stored["resource_id"]
+
+
+def test_old_stored_grantee_id_still_displays_the_role(tmp_audit_store, tmp_environments_file):
+    _rows("admin_privilege_grants", [_event("g6", "x", "user.account.privilege.grant", [GRANTEE, ASSIGNED])])
+    conn = audit_store._get_connection()
+    conn.execute("UPDATE events SET resource_id = '00uGRANTEE1' WHERE uuid = 'g6'")  # as an earlier version stored it
+    conn.commit()
+    row = audit_store.run_report("admin_privilege_grants", ENV)["rows"][0]
+    assert row["resource_id"] == "ASSIGN1" and row["related_id"] == "00uGRANTEE1"

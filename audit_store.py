@@ -4003,6 +4003,9 @@ def _primary_target(event_type, targets):
     for the handful of event types where that ISN'T simply "the first
     non-Team target" (the general-case fallback below, still correct for
     every other mapped event type per the same audit)."""
+    if event_type == "user.account.privilege.grant":
+        # 5.58.1: one rule for stored and displayed values -- the named role, or nothing (never the grantee).
+        return _grant_role_target(targets)
     wanted_type = _PRIMARY_TARGET_TYPE_BY_EVENT.get(event_type)
     if wanted_type:
         for t in targets:
@@ -4298,7 +4301,9 @@ def _four_field_row(event_row):
     related_label, related = _related_target(event_type, targets)
     if event_type == "user.account.privilege.grant":
         # The role is the affected resource; the User target is the grantee and is never shown as the role. An older
-        # or differently shaped event with no ROLE target names the role on ROLE_ASSIGNED (or has none).
+        # or differently shaped event with no ROLE target names the role on ROLE_ASSIGNED (or has none). Derived from
+        # the raw event every time (same rule as _primary_target, which ingest stores), so rows stored by an earlier
+        # version, whose stored resource_id may be the grantee's, still display correctly.
         role = _grant_role_target(targets)
         resource = role.get("displayName") if role else None
         resource_type = role.get("type") if role else None

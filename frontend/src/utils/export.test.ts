@@ -46,6 +46,7 @@ describe('csvEscape', () => {
 
 describe('toMarkdown', () => {
   it('keeps one table row per record: newlines, pipes and backslashes escaped', () => {
+    expect(markdownCell('<b>x</b> a>b')).toBe('\\<b\\>x\\</b\\> a\\>b')
     expect(markdownCell('a\nb')).toBe('a<br>b')
     expect(markdownCell('a\r\nb')).toBe('a<br>b')
     expect(markdownCell('a|b')).toBe('a\\|b')
