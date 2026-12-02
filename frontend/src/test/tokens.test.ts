@@ -122,6 +122,11 @@ describe('command menu and setup checklist pairs', () => {
       for (const fg of ['text', 'text-dim']) {
         it(`${fg} on accent-dim (selected option, highlighted match) is at least 4.5:1`, () => { expect(ratio(t[fg], t['accent-dim'])).toBeGreaterThanOrEqual(4.5) })
       }
+      // The matched letters are semibold and underlined in accent-text, on the card and on the selected row (accent-dim).
+      it('the match underline (accent-text) is at least 3:1 on the card and on the selected row (accent-dim)', () => {
+        expect(ratio(t['accent-text'], t['bg-card'])).toBeGreaterThanOrEqual(3)
+        expect(ratio(t['accent-text'], t['accent-dim'])).toBeGreaterThanOrEqual(3)
+      })
       it('the progress fill (accent-text) against its track (bg-subtle) is at least 3:1', () => { expect(ratio(t['accent-text'], t['bg-subtle'])).toBeGreaterThanOrEqual(3) })
       it('the key hint border (border-input) on the card is at least 3:1', () => { expect(ratio(t['border-input'], t['bg-card'])).toBeGreaterThanOrEqual(3) })
     })

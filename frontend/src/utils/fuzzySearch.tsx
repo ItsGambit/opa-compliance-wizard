@@ -69,7 +69,7 @@ export function HighlightedText({ text, indices }: { text: string; indices?: [nu
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return
     if (start > cursor) parts.push(<span key={`plain-${i}`}>{text.slice(cursor, start)}</span>)
     parts.push(
-      <mark key={`hit-${i}`} className="bg-accent-dim text-text rounded-[2px] px-0">
+      <mark key={`hit-${i}`} className="bg-transparent font-semibold text-text underline decoration-accent-text decoration-2 underline-offset-2">
         {text.slice(start, end + 1)}
       </mark>
     )

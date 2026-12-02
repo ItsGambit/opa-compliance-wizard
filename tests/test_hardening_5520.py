@@ -137,7 +137,7 @@ def test_a_refresh_does_not_adopt_a_system_log_sync_that_was_told_to_stop_it_wai
     release, started = threading.Event(), threading.Event()
     rig.okta = _StuckThenFastPages(release, started)
     assert rig.start(["log"])["started"]
-    assert started.wait(10)
+    assert started.wait(30)  # a loaded CI machine can take longer than 10 s to reach the first page; the wait ends the moment it does
     first = _wait_job(rig)
     assert first.part_state("log") == "timed_out"
     assert rig.serve._sync_jobs[rig.env]["status"] == "running"

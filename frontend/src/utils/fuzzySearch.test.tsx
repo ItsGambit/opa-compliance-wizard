@@ -83,6 +83,13 @@ describe('HighlightedText', () => {
     expect(document.querySelector('mark')).toBeNull()
   })
 
+  it('a match is distinct on any row background: semibold and underlined, with no background of its own (5.57.0 review)', () => {
+    render(<HighlightedText text="hello world" indices={[[0, 4]]} />)
+    const cls = document.querySelector('mark')?.className ?? ''
+    expect(cls).toMatch(/\bfont-semibold\b/)
+    expect(cls).toMatch(/\bunderline\b/)
+    expect(cls).not.toMatch(/bg-accent-dim/)
+  })
   it('wraps a single matched range in <mark>', () => {
     render(<HighlightedText text="hello world" indices={[[0, 4]]} />)
     const mark = document.querySelector('mark')
