@@ -117,7 +117,7 @@ events, report files, the archive's hash chain and a checking program an
 auditor runs offline. A package holds people's names and activity and is
 not encrypted or signed; see [evidence-package.md](evidence-package.md).
 
-**Getting data into the archive — the sync settings dialog**
+**Getting data into the archive — the sync settings page**
 (**Settings** › **Environments** → the environment's row → **Sync settings**,
 next to the existing local log retention indicator):
 
@@ -162,7 +162,7 @@ A manual refresh is always available alongside the schedule: **Sync now**
 in the footer (every page) runs the whole refresh, and the Overview's
 **Refresh** does the same with a menu for a single part (OPA scan only, Okta
 scan only, System Log only). A refresh that is already running is attached to,
-never started twice. The sync settings dialog's **Sync System Log now** runs
+never started twice. The sync settings page's **Sync System Log now** runs
 the System Log part only.
 
 ### Admin roles and the audit log (hosted deployments)
@@ -255,9 +255,11 @@ to `http://localhost:8766`) with `python serve.py` running separately.
 
 ### Access Explorer
 
-A top-level sidebar item (the sidebar order is Overview, Compliance
-Reports, Access Explorer, Okta Admins, Folder Builder, then the
-admin-only Audit Log and Updates) for answering "who has
+A top-level sidebar item (since 5.56.0 the menu is in groups: Monitor, with
+the Overview and the admin-only Audit Log; Evidence, with Compliance Reports,
+Access Explorer, Secrets Access, Service Accounts, Okta Admins, AD account
+changes, Cross-checks and Evidence package; Build, with Folder Builder; and
+Admin, with the admin-only Updates and Settings) for answering "who has
 access to what." Since 5.51.0 it opens from the **stored OPA scan**: the
 scan (`build_access_model`, run as the OPA part of the refresh job:
 `POST /api/environments/<name>/refresh` with `parts: ["opa"]`, polled via
@@ -491,7 +493,7 @@ archive) that keep the per-account rotation reads fast.
 Added in 5.50.0. Both are read from **stored snapshots** of Okta (see "Configuration snapshots" below),
 never from a live call, so "as of the audit date" and "now" are the same screen.
 
-**Okta Admins** (the **Okta Admins** item in the sidebar, between Access Explorer and Folder Builder) lists who holds an administrator role in Okta, from
+**Okta Admins** (the **Okta Admins** item in the Evidence group of the sidebar, after Service Accounts) lists who holds an administrator role in Okta, from
 `GET /api/v1/iam/assignees/users` and each user's `GET /api/v1/users/{id}/roles`, with:
 
 - the role and, for the scoped standard roles, its group or app targets

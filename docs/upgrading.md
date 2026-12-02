@@ -94,6 +94,13 @@ before 5.42.0 must be regenerated first ([Hosting reference: a second Okta org](
 After a *minor* upgrade (for example 5.52 to 5.53) the first refresh reads OPA again, because the stored OPA scan is tied to the
 release's minor number. A patch upgrade keeps it.
 
+### After upgrading to 5.56.0 or newer
+
+The look changed; nothing needs to be run first and no data moves. **Light is now the default theme** (switch it with the button in
+the top bar or in the account menu). **Settings is now one page** with a section for each former dialog (Environments, Access
+control, Shared permissions, the announcement banner, Orphaned archives and About), and the environment picker is in the top bar. Old
+links and bookmarks to the pages keep working. Rolling back to the earlier version restores the old look exactly.
+
 ### Roll back, or restore data
 
 #### Rollback is code only; restoring data is a separate, typed decision

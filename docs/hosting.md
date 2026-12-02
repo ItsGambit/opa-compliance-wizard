@@ -711,8 +711,8 @@ step-up flow and stays hosted-admin-only.) To set this up:
 
 **Restricting who can log in at all (User Group), and changing either
 group ID from the dashboard.** Beyond admin rights, a second Okta group
-("User Group") can be required for login itself -- open the **Access
-control** (Settings, admin-only) to set:
+("User Group") can be required for login itself. Open **Settings** ›
+**Access control** (admin-only) to set:
 - **Admin Group ID** -- same group as above, now editable here instead
   of only via the env var.
 - **User Group ID** -- a second Okta group; members get ordinary
