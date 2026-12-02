@@ -46,8 +46,8 @@ export function PermissionSettingsList({ capabilities, settings, onChange, inher
                 <option value="deny">Don't allow</option>
               </select>
             </div>
-            <p id={`${id}-desc`} className="text-[0.6875rem] text-text-dim">{cap.description}</p>
-            <p id={`${id}-effect`} className="text-[0.6875rem] text-text-dim">
+            <p id={`${id}-desc`} className="text-xs text-text-dim">{cap.description}</p>
+            <p id={`${id}-effect`} className="text-xs text-text-dim">
               Now: <span className={now.value === 'allow' ? 'text-win' : 'text-loss'}>{valueLabel(now.value)}</span> (from {now.from})
               {preview !== now.value ? (
                 <> · after saving: <span className={preview === 'allow' ? 'text-win' : 'text-loss'}>{valueLabel(preview)}</span></>

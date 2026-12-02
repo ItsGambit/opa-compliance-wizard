@@ -165,12 +165,12 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
   return (
     <div className="card p-0 overflow-x-auto" aria-busy={stale || isLoading ? true : undefined}>
       {stale && (
-        <div className="px-3 py-2 text-[0.6875rem] text-text-dim border-b border-border" role="status">
+        <div className="px-3 py-2 text-xs text-text-dim border-b border-border" role="status">
           Loading the new date range — the rows below are from the previous range.
         </div>
       )}
       {truncated && !isLoading && (
-        <div className="px-3 py-2 text-[0.6875rem] text-warn bg-warn/10 border-b border-border">
+        <div className="px-3 py-2 text-xs text-warn bg-warn/10 border-b border-border">
           Showing the newest {rows.length.toLocaleString()} of {(total ?? rows.length).toLocaleString()} events in
           this date range.{' '}
           {completeCsvAbove
@@ -186,14 +186,14 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-border">
-              <th className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2">User</th>
-              <th className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2">Action</th>
-              <th className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2">
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">User</th>
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">Action</th>
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">
                 Timestamp
-                <span className="block normal-case font-normal tracking-normal">{localZoneLabel()}</span>
+                <span className="block font-normal">{localZoneLabel()}</span>
               </th>
-              <th className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2">Affected Resource</th>
-              <th className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2">
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">Affected Resource</th>
+              <th className="text-left font-semibold text-text-faint text-xs px-3 py-2">
                 <div className="flex items-center justify-between gap-2">
                   Outcome
                   {hasActiveFilter && (
@@ -202,7 +202,7 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                       onClick={clearFilters}
                       title="Clear all filters"
                       aria-label="Clear all filters"
-                      className="text-text-faint hover:text-text-dim normal-case font-normal"
+                      className="text-text-faint hover:text-text-dim font-normal"
                     >
                       <X size={11} aria-hidden="true" />
                     </button>
@@ -214,27 +214,27 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
               <th className="px-3 py-1.5">
                 <input
                   type="text" placeholder="Filter…" aria-label="Filter by user" value={userFilter} onChange={e => setUserFilter(e.target.value)}
-                  className="text-input w-full !py-1 text-[0.6875rem] font-normal normal-case"
+                  className="text-input w-full !py-1 text-xs font-normal"
                 />
               </th>
               <th className="px-3 py-1.5">
                 <input
                   type="text" placeholder="Filter…" aria-label="Filter by action" value={actionFilter} onChange={e => setActionFilter(e.target.value)}
-                  className="text-input w-full !py-1 text-[0.6875rem] font-normal normal-case"
+                  className="text-input w-full !py-1 text-xs font-normal"
                 />
               </th>
               <th className="px-3 py-1.5" />
               <th className="px-3 py-1.5">
                 <input
                   type="text" placeholder="Filter…" aria-label="Filter by affected resource" value={resourceFilter} onChange={e => setResourceFilter(e.target.value)}
-                  className="text-input w-full !py-1 text-[0.6875rem] font-normal normal-case"
+                  className="text-input w-full !py-1 text-xs font-normal"
                 />
               </th>
               <th className="px-3 py-1.5">
                 <select
                   aria-label="Filter by outcome"
                   value={outcomeFilter} onChange={e => setOutcomeFilter(e.target.value)}
-                  className="text-input w-full !py-1 text-[0.6875rem] font-normal normal-case"
+                  className="text-input w-full !py-1 text-xs font-normal"
                 >
                   <option value="">All</option>
                   {outcomeOptions.map(o => (
@@ -265,12 +265,12 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                   <td className="px-3 py-2 text-text-dim">
                     <HighlightedText text={row.user} indices={userMatch?.indices} />
                     {row.actor_alternate_id && row.actor_alternate_id !== row.user && (
-                      <div className="text-text-faint text-[0.6875rem]">
+                      <div className="text-text-faint text-xs">
                         <HighlightedText text={row.actor_alternate_id} indices={altIdMatch?.indices} />
                       </div>
                     )}
                     {clientLocationLine(row) && (
-                      <div className="text-text-faint text-[0.6875rem]" title="Client IP / location">
+                      <div className="text-text-faint text-xs" title="Client IP / location">
                         {clientLocationLine(row)}
                       </div>
                     )}
@@ -281,34 +281,34 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                   <td className="px-3 py-2 text-text-faint whitespace-nowrap">
                     {formatDateTime(row.timestamp)}
                     {row.request_id && (
-                      <div className="text-[0.6875rem]" title="Okta request/transaction ID">
-                        <code className="text-[0.625rem]">{row.request_id}</code>
+                      <div className="text-xs" title="Okta request/transaction ID">
+                        <code className="text-xs">{row.request_id}</code>
                       </div>
                     )}
                   </td>
                   <td className="px-3 py-2 text-text-dim">
                     {row.resource ? <HighlightedText text={row.resource} indices={resourceMatch?.indices} /> : <span className="text-text-faint">—</span>}
-                    {resourceTypeLabel(row) && <span className="text-text-faint text-[0.6875rem]"> ({resourceTypeLabel(row)})</span>}
+                    {resourceTypeLabel(row) && <span className="text-text-faint text-xs"> ({resourceTypeLabel(row)})</span>}
                     {/* Display name alone isn't a unique identifier -- two people/resources can share
                         one. Email + Okta ID disambiguate; "unknown" is a real Okta-emitted placeholder
                         value (e.g. on a UserGroup target), not a real identifier, so it's excluded
                         rather than shown as if it were. */}
                     {(resourceIdentifierLine(row)) && (
-                      <div className="text-text-faint text-[0.6875rem]" title="Email / Okta resource ID">
+                      <div className="text-text-faint text-xs" title="Email / Okta resource ID">
                         {resourceIdentifierLine(row)}
                       </div>
                     )}
                   </td>
                   <td className="px-3 py-2">
                     {row.outcome ? (
-                      <span className={`inline-block px-1.5 py-0.5 rounded text-[0.6875rem] font-medium ${outcomeVariant(row.outcome)}`}>
+                      <span className={`inline-block px-1.5 py-0.5 rounded text-xs font-medium ${outcomeVariant(row.outcome)}`}>
                         {row.outcome}
                       </span>
                     ) : (
                       <span className="text-text-faint">—</span>
                     )}
                     {row.outcome_reason && (
-                      <div className="text-text-faint text-[0.6875rem]" title="Why">
+                      <div className="text-text-faint text-xs" title="Why">
                         {row.outcome_reason}
                       </div>
                     )}

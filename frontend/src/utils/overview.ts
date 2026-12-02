@@ -117,10 +117,10 @@ export function leadershipPdfHtml(o: Overview, envName: string, paper: 'A4' | 'L
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Privileged access: ${esc(envName)}</title><style>
 @page{size:${paper};margin:14mm}@media screen{body{padding:14mm}}
 *{box-sizing:border-box}body{font:11px/1.45 Inter,Arial,sans-serif;color:#1D2027;background:#fff;margin:0}
-h1{font-size:18px;margin:0 0 2px}h2{font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#5a6173;border-bottom:1px solid #E1E4E9;margin:12px 0 4px;padding-bottom:2px}
-.k{color:#5a6173;font-size:10.5px}p{margin:4px 0}.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
-.tile{border:1px solid #E1E4E9;border-radius:6px;padding:6px 8px}.tl{font-size:10px;color:#5a6173}.tv{font-size:20px;font-weight:600}.ts{font-size:9.5px;color:#5a6173}
-table{width:100%;border-collapse:collapse;font-size:10.5px}td,th{text-align:left;padding:3px 4px;border-bottom:1px solid #ECEEF1}td.n{text-align:right}
+h1{font-size:18px;margin:0 0 2px}h2{font-size:12px;color:#5a6173;border-bottom:1px solid #E1E4E9;margin:12px 0 4px;padding-bottom:2px}
+.k{color:#5a6173;font-size:12px}p{margin:4px 0}.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+.tile{border:1px solid #E1E4E9;border-radius:6px;padding:6px 8px}.tl{font-size:12px;color:#5a6173}.tv{font-size:20px;font-weight:600}.ts{font-size:12px;color:#5a6173}
+table{width:100%;border-collapse:collapse;font-size:12px}td,th{text-align:left;padding:3px 4px;border-bottom:1px solid #ECEEF1}td.n{text-align:right}
 </style></head><body>
 <div class="k">Okta and OPA privileged access · ${esc(envName)} · as of ${esc(formatDateTime(o.as_of ?? o.generated_at))}</div>
 <h1>State of privileged access</h1>

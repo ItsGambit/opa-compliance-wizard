@@ -33,7 +33,7 @@ function Tile({ label, value, warn }: { label: string; value: number | string; w
   return (
     <div className="card px-3 py-2 min-w-24">
       <div className={`text-lg font-bold leading-tight ${warn ? 'text-loss' : 'text-text'}`}>{value}</div>
-      <div className="text-[0.625rem] text-text-faint uppercase tracking-wide">{label}</div>
+      <div className="text-xs text-text-faint">{label}</div>
     </div>
   )
 }
@@ -196,7 +196,7 @@ export function AdAccountChangesReport() {
                       <td className="px-3 py-1.5"><StatusBadge label={c.label} variant={BADGE[c.type]} /></td>
                       <td className="px-3 py-1.5 text-text-dim">
                         <div>{c.account}</div>
-                        {c.new?.distinguished_name && <div className="text-[0.6875rem] text-text-faint break-all">{c.new.distinguished_name}</div>}
+                        {c.new?.distinguished_name && <div className="text-xs text-text-faint break-all">{c.new.distinguished_name}</div>}
                       </td>
                       <td className="px-3 py-1.5 text-xs text-text-dim">{when(c)}</td>
                       <td className="px-3 py-1.5"><Detail c={c} /></td>

@@ -66,7 +66,7 @@ export function EnvironmentPermissionsEditor({ env, draft, draftUser }: {
   if (!data || !row) return null
   return (
     <div className="flex flex-col gap-2 border-t border-border-sub pt-2" role="group" aria-label={`Shared permissions for ${env.name}`}>
-      <p className="text-[0.6875rem] text-text-dim">
+      <p className="text-xs text-text-dim">
         What other users may do with '{env.name}' when it is shared{row.shared ? '' : ' (it is private now; these apply once it is shared)'}.
         Its owner is never limited.
       </p>

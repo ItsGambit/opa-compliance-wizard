@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Brand } from './Brand'
+import { useTheme } from '../hooks/useTheme'
 import {
   Archive,
   ClipboardCheck,
@@ -23,7 +24,6 @@ import {
   UserCog,
 } from 'lucide-react'
 
-const THEME_STORAGE_KEY = 'opa-compliance-wizard-theme'
 const COLLAPSED_STORAGE_KEY = 'opa-compliance-wizard-nav-collapsed'
 
 /** Tracks Tailwind's `md` breakpoint (768px) so JS-driven layout choices
@@ -41,24 +41,6 @@ function useIsDesktop() {
     return () => mq.removeEventListener('change', listener)
   }, [])
   return isDesktop
-}
-
-function useTheme() {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY)
-    return stored === 'light' ? 'light' : 'dark'
-  })
-
-  useEffect(() => {
-    if (theme === 'light') {
-      document.documentElement.setAttribute('data-theme', 'light')
-    } else {
-      document.documentElement.removeAttribute('data-theme')
-    }
-    localStorage.setItem(THEME_STORAGE_KEY, theme)
-  }, [theme])
-
-  return { theme, toggle: () => setTheme(t => (t === 'light' ? 'dark' : 'light')) }
 }
 
 export interface AccessSubTab {
@@ -188,7 +170,7 @@ function NavItem({
       {Icon && <Icon size={15} className="shrink-0" />}
       <span className="truncate">{label}</span>
       {!!count && (
-        <span className="ml-auto text-[11px] font-semibold bg-accent text-white rounded-full px-[7px] py-px" aria-label={`${count} available`}>{count}</span>
+        <span className="ml-auto text-xs font-semibold bg-accent text-white rounded-full px-[7px] py-px" aria-label={`${count} available`}>{count}</span>
       )}
     </button>
   )
@@ -260,7 +242,7 @@ export function SideNav({
   onOpenSharedPermissions,
   updateCount,
 }: Props) {
-  const { theme, toggle } = useTheme()
+  const { resolved, setChoice } = useTheme()
 
   // Desktop collapse (persisted -- a deliberate "make it narrower and
   // leave it that way" choice, distinct from the mobile drawer below,
@@ -448,9 +430,9 @@ export function SideNav({
           )}
           <UtilityPill label="About" icon={Info} onClick={() => { onOpenAbout(); closeDrawer() }} collapsed={collapsed} />
           <UtilityPill
-            label={theme === 'light' ? 'Light mode' : 'Dark mode'}
-            icon={theme === 'light' ? Sun : Moon}
-            onClick={toggle}
+            label={resolved === 'light' ? 'Light mode' : 'Dark mode'}
+            icon={resolved === 'light' ? Sun : Moon}
+            onClick={() => setChoice(resolved === 'light' ? 'dark' : 'light')}
             collapsed={collapsed}
           />
         </div>

@@ -11,7 +11,7 @@ interface Props {
 
 export function FolderAccessBadge({ entries, disabled, onClick }: Props) {
   if (disabled) {
-    return <span className="text-[0.6875rem] text-text-faint">—</span>
+    return <span className="text-xs text-text-faint">—</span>
   }
 
   const groupNames = [...new Set((entries ?? []).flatMap(e => e.groups.map(g => g.name)))]
@@ -24,7 +24,7 @@ export function FolderAccessBadge({ entries, disabled, onClick }: Props) {
     <button
       type="button"
       onClick={onClick}
-      className="flex items-center gap-1 text-[0.6875rem] text-text-faint hover:text-text-dim transition-colors whitespace-nowrap"
+      className="flex items-center gap-1 text-xs text-text-faint hover:text-text-dim transition-colors whitespace-nowrap"
       title="Assign access"
     >
       <Lock size={11} aria-hidden="true" />

@@ -111,7 +111,7 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
   return (
     <section className="flex flex-col gap-2 border-t border-border-sub pt-2" aria-labelledby={`${base}-title`}>
       <h4 id={`${base}-title`} className="text-xs font-semibold text-text">Per-user exceptions</h4>
-      <p className="text-[0.6875rem] text-text-dim">
+      <p className="text-xs text-text-dim">
         Allow or refuse one user something on '{env.name}', whatever the setting above says. A user is the Okta
         org that signed them in plus their Okta user id there, so the same person signing in through another
         login address (another Okta org) is someone else.
@@ -119,7 +119,7 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
       {groups.length > 0 ? (
         <ul className="flex flex-col gap-1" aria-label={`Users with exceptions on ${env.name}`}>
           {groups.map(g => (
-            <li key={userKey(g.user)} className="card p-2 flex flex-wrap items-center gap-2 text-[0.6875rem]">
+            <li key={userKey(g.user)} className="card p-2 flex flex-wrap items-center gap-2 text-xs">
               <span className="font-medium text-text" title={`${g.user.issuer} · ${g.user.subject}`}>
                 {g.email ?? 'E-mail not seen yet'}
               </span>
@@ -129,7 +129,7 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
               </span>
               <button
                 type="button"
-                className="btn-secondary !py-0.5 !px-1.5 text-[0.6875rem]"
+                className="btn-secondary !py-0.5 !px-1.5 text-xs"
                 aria-label={`Edit the exceptions for ${g.email ?? g.user.subject}`}
                 onClick={() => {
                   if (knownKeys.has(userKey(g.user))) setChoice(userKey(g.user))
@@ -142,7 +142,7 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
           ))}
         </ul>
       ) : (
-        <p className="text-[0.6875rem] text-text-dim">No user has an exception here.</p>
+        <p className="text-xs text-text-dim">No user has an exception here.</p>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor={`${base}-user`} className="text-xs font-medium text-text">User</label>
@@ -156,13 +156,13 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
         />
       </div>
       {identities.length === 0 && (
-        <p className="text-[0.6875rem] text-text-dim">
+        <p className="text-xs text-text-dim">
           The list shows users who have signed in since this version was installed.
         </p>
       )}
       {choice === MANUAL && (
         <div className="flex flex-wrap gap-2">
-          <label className="flex flex-col gap-0.5 text-[0.6875rem] text-text-dim flex-1 min-w-[14rem]">
+          <label className="flex flex-col gap-0.5 text-xs text-text-dim flex-1 min-w-[14rem]">
             Okta issuer (the login gate's)
             <input
               className="text-input !py-1 text-xs"
@@ -173,7 +173,7 @@ export function UserPermissionExceptions({ env, data, draftUser, draft }: {
               aria-invalid={manual.issuer !== '' && !ISSUER.test(manual.issuer.trim())}
             />
           </label>
-          <label className="flex flex-col gap-0.5 text-[0.6875rem] text-text-dim min-w-[10rem]">
+          <label className="flex flex-col gap-0.5 text-xs text-text-dim min-w-[10rem]">
             Okta user id
             <input
               className="text-input !py-1 text-xs"

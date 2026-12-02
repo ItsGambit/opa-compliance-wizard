@@ -20,7 +20,7 @@ function Tile({ label, value }: { label: string; value: number | string }) {
   return (
     <div className="card px-3 py-2 min-w-24">
       <div className="text-lg font-bold text-text leading-tight">{value}</div>
-      <div className="text-[0.625rem] text-text-faint uppercase tracking-wide">{label}</div>
+      <div className="text-xs text-text-faint">{label}</div>
     </div>
   )
 }

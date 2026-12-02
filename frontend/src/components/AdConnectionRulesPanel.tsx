@@ -78,7 +78,7 @@ export function AdConnectionRulesPanel({ connectionId, connectionLabel, onClose 
                 <thead>
                   <tr className="border-b border-border">
                     {['Name', 'Type', 'Organizational Unit(s)', 'Priority', 'Resource Group', 'Project'].map(h => (
-                      <th key={h} className="text-left font-semibold text-text-faint uppercase text-[0.625rem] tracking-wide px-3 py-2 whitespace-nowrap">
+                      <th key={h} className="text-left font-semibold text-text-faint text-xs px-3 py-2 whitespace-nowrap">
                         {h}
                       </th>
                     ))}

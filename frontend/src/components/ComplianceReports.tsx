@@ -66,7 +66,7 @@ function ReportCard({ def, environment, onClick }: { def: ComplianceReportDef; e
           <div className="text-lg font-bold text-text">{def.count ?? '—'}</div>
           {/* UI-14: this count covers the whole archive; the report itself
               opens on the last 90 days, so the two numbers can differ. */}
-          <div className="text-[0.625rem] text-text-faint">events, all time</div>
+          <div className="text-xs text-text-faint">events, all time</div>
         </div>
       </button>
       <button

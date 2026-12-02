@@ -30,7 +30,7 @@ export function TypedConfirmDialog({ open, onOpenChange, title, children, word, 
           <div id="typed-desc" className="text-xs text-text-dim flex flex-col gap-2">{children}</div>
           {word && (
             <div className="flex items-center gap-2 flex-wrap mt-3">
-              <label htmlFor="typed-word" className="section-label">Type <code className="font-mono normal-case">{word}</code> to confirm</label>
+              <label htmlFor="typed-word" className="section-label">Type <code className="font-mono">{word}</code> to confirm</label>
               <input id="typed-word" className="text-input w-40" autoComplete="off" spellCheck={false} value={typed} onChange={e => setTyped(e.target.value)} />
             </div>
           )}

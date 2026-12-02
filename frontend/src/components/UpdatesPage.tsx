@@ -168,7 +168,7 @@ function FirstRunCard({ status, onNotNow }: { status: UpgradeStatus; onNotNow: (
       </p>
       <div className="grid gap-5 md:grid-cols-2">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5">What the check sends</div>
+          <div className="text-xs font-semibold text-muted mb-1.5">What the check sends</div>
           <ul className="m-0 pl-[18px] list-disc flex flex-col gap-1.5 text-xs text-text-dim">
             <li>One HTTPS <code className="font-mono">GET</code> to <code className="font-mono break-all">{status.check.url ?? 'the release API'}</code>, once a day (or only when an admin clicks Check now).</li>
             <li>Request headers: <code className="font-mono">User-Agent: opa-compliance-wizard-update-check</code> and the <code className="font-mono">ETag</code> of the previous answer. That is all.</li>
@@ -176,7 +176,7 @@ function FirstRunCard({ status, onNotNow }: { status: UpgradeStatus; onNotNow: (
           </ul>
         </div>
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5">What it never sends</div>
+          <div className="text-xs font-semibold text-muted mb-1.5">What it never sends</div>
           <ul className="m-0 pl-[18px] list-disc flex flex-col gap-1.5 text-xs text-text-dim">
             <li>Your tenant, environment names, users, groups, secrets, archive data or audit log.</li>
             <li>The installed version (unless you turn on the optional toggle below).</li>

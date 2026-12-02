@@ -257,7 +257,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} className="accent-accent" />
                   Enable scheduled refresh
                 </label>
-                <p className="text-[0.6875rem] text-text-dim -mt-2">Each scheduled refresh reads the OPA scan, the Okta scan and the System Log in one job. The settings below govern the System Log part.</p>
+                <p className="text-xs text-text-dim -mt-2">Each scheduled refresh reads the OPA scan, the Okta scan and the System Log in one job. The settings below govern the System Log part.</p>
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>
@@ -266,14 +266,14 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                       <input type="radio" checked={ingestionScope === 'curated'} onChange={() => setIngestionScope('curated')} className="mt-0.5" />
                       <div>
                         <div className="text-xs font-medium text-text">Curated events only</div>
-                        <div className="text-[0.6875rem] text-text-faint">MFA, lifecycle, PAM access, policy changes. Smallest footprint.</div>
+                        <div className="text-xs text-text-faint">MFA, lifecycle, PAM access, policy changes. Smallest footprint.</div>
                       </div>
                     </label>
                     <label className="card p-2.5 flex items-start gap-2 cursor-pointer">
                       <input type="radio" checked={ingestionScope === 'all'} onChange={() => setIngestionScope('all')} className="mt-0.5" />
                       <div>
                         <div className="text-xs font-medium text-text">Everything</div>
-                        <div className="text-[0.6875rem] text-text-faint">Every Okta System Log event. Maximum flexibility, more storage.</div>
+                        <div className="text-xs text-text-faint">Every Okta System Log event. Maximum flexibility, more storage.</div>
                       </div>
                     </label>
                   </div>
@@ -284,7 +284,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                     <label htmlFor={`${env.id}-interval`} className="section-label block mb-1">Refresh every (hours)</label>
                     <input id={`${env.id}-interval`} type="number" min="1" max="168" step="1" placeholder="Once a day" className="text-input w-full"
                       value={intervalHours} onChange={e => setIntervalHours(e.target.value)} />
-                    <p className="text-[0.6875rem] text-text-faint mt-1">Empty = once a day at the run time. A full refresh includes the OPA scan, which can take a long time on a large team.</p>
+                    <p className="text-xs text-text-faint mt-1">Empty = once a day at the run time. A full refresh includes the OPA scan, which can take a long time on a large team.</p>
                   </div>
                   <div className="field">
                     <label htmlFor={`${env.id}-run-time`} className="section-label block mb-1">Run time (UTC)</label>
@@ -300,7 +300,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                     {intervalHours.trim() !== '' ? (
                       <p id={`${env.id}-run-time-help`} className="text-xs text-text-dim mt-1">Not used while an interval is set</p>
                     ) : (
-                      <p className="text-[0.6875rem] text-text-faint mt-1">
+                      <p className="text-xs text-text-faint mt-1">
                         {formatLocalEquivalent(runTime)}
                       </p>
                     )}
@@ -324,7 +324,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                     />
                   </div>
                 </div>
-                <p className="text-[0.6875rem] text-text-faint">
+                <p className="text-xs text-text-faint">
                   Curated events are never pruned regardless of retention or ingestion scope. Leave a limit empty for
                   no limit — 0 is not accepted. The size cap counts this environment's own archived event payload. The per-person weekly sign-in counts behind the Overview follow the retention window. Names in Okta snapshots (admins, the Okta status of OPA principals) are kept until the environment's archive is purged.
                   {!env.is_own && ' Only the owner can change retention: it deletes archived events.'}
@@ -395,7 +395,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                       />
                     </div>
                     {fetchSteps.length > 0 && (
-                      <div className="text-[0.6875rem] text-text-faint truncate">
+                      <div className="text-xs text-text-faint truncate">
                         {fetchSteps[fetchSteps.length - 1].detail}
                       </div>
                     )}
@@ -424,14 +424,14 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                 >
                   <Play size={12} aria-hidden="true" /> {isRunning ? 'Syncing…' : 'Sync System Log now'}
                 </button>
-                {!canSyncNow && <p className="text-[0.6875rem] text-text-dim">{permissionReason(env, 'sync_now')}</p>}
+                {!canSyncNow && <p className="text-xs text-text-dim">{permissionReason(env, 'sync_now')}</p>}
 
                 {/* FE-15: the evidence-chain check, reachable from the UI. */}
                 <div className="card p-2.5 flex flex-col gap-2">
                   <div className="text-xs font-medium text-text flex items-center gap-1.5">
                     <ShieldCheck size={13} aria-hidden="true" /> Evidence chain
                   </div>
-                  <p className="text-[0.6875rem] text-text-dim">
+                  <p className="text-xs text-text-dim">
                     Checks that this archive's ingestion records still link up end to end.
                     {canAdminFrom(whoami) && ' The deep check also re-reads every sealed event and can take a while on a large archive.'}
                   </p>
@@ -489,7 +489,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   <Cloud size={14} className="mt-0.5 text-text-faint" />
                   <div>
                     <div className="text-xs font-medium text-text">Backfill last 90 days (live)</div>
-                    <div className="text-[0.6875rem] text-text-faint">Pulls the full available window from Okta's System Log API.</div>
+                    <div className="text-xs text-text-faint">Pulls the full available window from Okta's System Log API.</div>
                   </div>
                 </label>
                 <label className="card p-2.5 flex items-start gap-2 cursor-pointer">
@@ -497,7 +497,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   <FileText size={14} className="mt-0.5 text-text-faint" />
                   <div className="flex-1">
                     <div className="text-xs font-medium text-text">Import from a CSV export</div>
-                    <div className="text-[0.6875rem] text-text-faint mb-1.5">
+                    <div className="text-xs text-text-faint mb-1.5">
                       Already have a System Log CSV export? Drop it in the project folder, then pick it below — zero API calls.
                     </div>
                     {firstRunChoice === 'csv' && (
@@ -516,7 +516,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   <Play size={14} className="mt-0.5 text-text-faint" />
                   <div>
                     <div className="text-xs font-medium text-text">Start fresh</div>
-                    <div className="text-[0.6875rem] text-text-faint">No backfill — accumulates from tonight's first run only.</div>
+                    <div className="text-xs text-text-faint">No backfill — accumulates from tonight's first run only.</div>
                   </div>
                 </label>
               </div>

@@ -162,7 +162,7 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
             {m.changelog_excerpt
               ? <Excerpt text={m.changelog_excerpt} />
               : <p className="text-xs text-text-dim m-0">The release carries no change summary.</p>}
-            <p className="text-[11px] text-muted mt-1.5 mb-0">{preview.manifest_source}.</p>
+            <p className="text-xs text-muted mt-1.5 mb-0">{preview.manifest_source}.</p>
           </div>
           <div>
             <h4 className={`${SEC_LABEL} m-0 mb-2`}>Schema migrations</h4>

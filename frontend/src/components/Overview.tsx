@@ -72,7 +72,7 @@ function Tile({ label, value, unit, sub, flag, na, onOpen, openLabel }: {
           {unit && <small className="text-xs font-normal text-muted">{unit}</small>}
         </span>
       )}
-      {sub && <span className="text-[0.6875rem] text-muted leading-snug break-words">{sub}</span>}
+      {sub && <span className="text-xs text-muted leading-snug break-words">{sub}</span>}
     </li>
   )
 }
@@ -81,7 +81,7 @@ function ChartCard({ title, subtitle, children, how }: { title: string; subtitle
   return (
     <div className="card p-3">
       <h3 className="text-[0.8125rem] font-semibold text-text">{title}</h3>
-      <p className="text-[0.6875rem] text-muted mb-2">{subtitle}</p>
+      <p className="text-xs text-muted mb-2">{subtitle}</p>
       {children}
       <details className="mt-2"><summary className="text-xs text-muted cursor-pointer">How this is calculated</summary><p className="text-xs text-muted mt-1.5">{how}</p></details>
     </div>
@@ -337,7 +337,7 @@ function CrossChecks({ o, onOpen }: { o: OverviewData; onOpen?: (l: 'c1' | 'c5')
               <div>
                 <div className="font-semibold text-[0.8125rem] text-text">{c.title}</div>
                 <div className="text-xs text-muted mt-0.5">{c.statement}</div>
-                <div className="text-[0.6875rem] text-muted mt-1.5 flex gap-x-4 flex-wrap">
+                <div className="text-xs text-muted mt-1.5 flex gap-x-4 flex-wrap">
                   {c.inputs.okta_snapshot && <span>Okta snapshot {formatDateTime(c.inputs.okta_snapshot.captured_at)}</span>}
                   <span>OPA scan {c.inputs.opa_roster_loaded ? 'stored' : 'not stored yet'}</span>
                 </div>
@@ -425,7 +425,7 @@ function SignIns({ o, environment, onOpen }: { o: OverviewData; environment: str
         </ChartCard>
       </div>
       <div>
-        <h3 className="lbl text-xs font-semibold uppercase tracking-wide text-muted">Successful MFA sign-ins by factor, {n} weeks</h3>
+        <h3 className="lbl text-xs font-semibold text-muted">Successful MFA sign-ins by factor, {n} weeks</h3>
         <p className="text-xs text-muted mb-1">Sign-ins, not people, except the last column (distinct people).</p>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -476,8 +476,8 @@ function Inventory({ o }: { o: OverviewData }) {
   const capped = new Set(o.inventory.problems.filter(p => p.state === 'capped').map(p => p.series))
   const sideTable = (side: 'opa' | 'okta', heading: string, sub: string) => (
     <div className="min-w-0">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{heading}</h3>
-      <p className="text-[0.6875rem] text-muted mb-1">{sub}</p>
+      <h3 className="text-xs font-semibold text-muted">{heading}</h3>
+      <p className="text-xs text-muted mb-1">{sub}</p>
       <table className="w-full text-xs">
         <thead><tr className="text-left text-text-faint border-b border-border"><th className="py-1 pr-1 font-medium">Type</th><th className="py-1 pr-1 font-medium text-right">Latest</th><th className="py-1 pr-1 font-medium text-right">7 d</th><th className="py-1 pr-1 font-medium text-right">30 d</th><th className="py-1 pr-1 font-medium text-right">Since first</th><th className="py-1 font-medium">Trend</th></tr></thead>
         <tbody>

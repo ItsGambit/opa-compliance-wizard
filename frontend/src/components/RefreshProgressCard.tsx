@@ -29,7 +29,7 @@ function Steps({ rows }: { rows: StepRow[] }) {
   return (
     <ul className="flex flex-col gap-0.5 mt-1 list-none p-0 m-0">
       {rows.map(r => (
-        <li key={r.key} className={`flex gap-1.5 items-center text-[0.6875rem] ${r.status === 'pending' || r.status === 'skipped' ? 'text-muted' : 'text-text-dim'}`}>
+        <li key={r.key} className={`flex gap-1.5 items-center text-xs ${r.status === 'pending' || r.status === 'skipped' ? 'text-muted' : 'text-text-dim'}`}>
           <StepIcon status={r.status} />
           {/* The icon's colour is not the only signal (WCAG 1.4.1): the state is also text. */}
           <span className="sr-only">{STATUS_TEXT[r.status]}: </span>
@@ -80,7 +80,7 @@ function PartRow({ name, part, opaRunning, elapsed, canRun, onRetry }: { name: R
   const sub = name === 'log' && part.mode ? `archive sync (${part.mode})` : labels.sub
   return (
     <div className={`grid gap-3 rounded-lg border bg-bg-elevated p-3 min-[900px]:grid-cols-[9.5rem_7rem_1fr_5.5rem] ${failed ? 'border-loss/45' : 'border-border-sub'}`}>
-      <div className="text-[0.8125rem] font-semibold text-text">{labels.name}<small className="block font-normal text-[0.6875rem] text-muted">{sub}</small></div>
+      <div className="text-[0.8125rem] font-semibold text-text">{labels.name}<small className="block font-normal text-xs text-muted">{sub}</small></div>
       <div><StatusBadge label={badge.label} variant={TONE_VARIANT[badge.tone]} /></div>
       <div className="text-xs text-text-dim leading-relaxed min-w-0">
         {name === 'log' && logDetail(part) && <div>{logDetail(part)}</div>}
@@ -92,7 +92,7 @@ function PartRow({ name, part, opaRunning, elapsed, canRun, onRetry }: { name: R
           <div className="mt-1"><button type="button" aria-label={`Retry this part: ${labels.name}`} className="text-accent-text underline underline-offset-2 text-xs inline-flex items-center min-h-6 min-w-6 py-1 pr-2" onClick={() => onRetry(name)}>Retry this part</button></div>
         )}
       </div>
-      <div className="text-[0.6875rem] text-muted text-right tabular-nums">{elapsed}</div>
+      <div className="text-xs text-muted text-right tabular-nums">{elapsed}</div>
     </div>
   )
 }

@@ -63,7 +63,7 @@ export function UpdateCheckForm({ status, secondaryLabel, onSecondary, onSaved }
   return (
     <form onSubmit={e => { e.preventDefault(); save.mutate() }}>
       <fieldset className="border-0 p-0 m-0 flex flex-col gap-2" disabled={locked}>
-        <legend className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5">How often</legend>
+        <legend className="text-xs font-semibold text-muted mb-1.5">How often</legend>
         {OPTIONS.map(o => (
           <label key={o.value} className="flex gap-2 items-start p-2.5 border border-border rounded-lg bg-bg-card cursor-pointer text-xs text-text-dim">
             <input type="radio" name="update-frequency" className="mt-0.5 accent-[var(--color-accent)]" checked={frequency === o.value}
@@ -79,7 +79,7 @@ export function UpdateCheckForm({ status, secondaryLabel, onSecondary, onSaved }
       </label>
       {channelKnown && (
         <fieldset className="border-0 p-0 m-0 mt-3 flex flex-col gap-2" disabled={locked || channelLocked}>
-          <legend className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5">Release channel</legend>
+          <legend className="text-xs font-semibold text-muted mb-1.5">Release channel</legend>
           {([['stable', 'Stable', ' (recommended) — only releases the maintainers marked as stable.'],
             ['prerelease', 'Pre-release', ' — also offers release candidates. For a test install, not for production.']] as const).map(([value, title, text]) => (
             <label key={value} className="flex gap-2 items-start p-2.5 border border-border rounded-lg bg-bg-card cursor-pointer text-xs text-text-dim">

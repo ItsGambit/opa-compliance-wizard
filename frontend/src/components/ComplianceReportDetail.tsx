@@ -27,7 +27,7 @@ function MappedControls({ def }: { def: ComplianceReportDef }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-medium text-text">{reviewed ? 'Auditor-reviewed mapping' : 'Proposed mapping'}</span>
         {controls.map(c => (
-          <span key={`${c.framework}:${c.id}`} className="font-mono text-[0.6875rem] border border-border rounded px-1.5 py-0.5">
+          <span key={`${c.framework}:${c.id}`} className="font-mono text-xs border border-border rounded px-1.5 py-0.5">
             {FRAMEWORK_LABEL[c.framework] ?? c.framework} {c.id}
           </span>
         ))}
@@ -92,7 +92,7 @@ export function ComplianceReportDetail({ def, environment, onBack }: Props) {
       <div>
         <h2 className="text-base font-semibold text-text flex items-center gap-2">
           {def.label}
-          <span className="text-[0.6875rem] font-bold bg-accent-dim text-accent px-2 py-0.5 rounded-full">
+          <span className="text-xs font-bold bg-accent-dim text-accent px-2 py-0.5 rounded-full">
             {CONTROL_LABEL[def.control] ?? def.control}
           </span>
         </h2>

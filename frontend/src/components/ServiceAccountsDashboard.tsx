@@ -57,7 +57,7 @@ function SummaryTile({ label, value }: { label: string; value: number }) {
   return (
     <div className="card px-3 py-2 min-w-24">
       <div className="text-lg font-bold text-text leading-tight">{value}</div>
-      <div className="text-[0.625rem] text-text-faint uppercase tracking-wide">{label}</div>
+      <div className="text-xs text-text-faint">{label}</div>
     </div>
   )
 }
@@ -139,7 +139,7 @@ function AccountsTable({
                       legitimately sit NOT_SYNCED (see docs/api-notes.md), so
                       sync state is shown as context, never as a finding. */}
                   {(row.sync_status || row.last_password_change_at) && (
-                    <div className="text-[0.6875rem] text-text-faint" title="Informational: OPA's live sync state for this account, not a compliance finding">
+                    <div className="text-xs text-text-faint" title="Informational: OPA's live sync state for this account, not a compliance finding">
                       {row.sync_status && <>sync {row.sync_status.toLowerCase()}</>}
                       {row.sync_status && row.last_password_change_at && ' · '}
                       {row.last_password_change_at && <>password changed {formatDateTime(row.last_password_change_at)}</>}

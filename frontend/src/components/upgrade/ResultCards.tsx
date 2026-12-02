@@ -271,7 +271,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
             <strong className="text-text"> Every event archived since then would disappear from the archive.</strong> The current database is moved aside, never deleted. Only do this if the maintainers tell you to, and after you have the support bundle.
           </p>
           <div className="flex gap-2 flex-wrap items-center mt-3">
-            <label htmlFor="restore-typed" className={SEC_LABEL}>Type <code className="font-mono normal-case">RESTORE</code> to confirm</label>
+            <label htmlFor="restore-typed" className={SEC_LABEL}>Type <code className="font-mono">RESTORE</code> to confirm</label>
             <input id="restore-typed" className="text-input w-40" autoComplete="off" spellCheck={false} value={typed} onChange={e => setTyped(e.target.value)} />
             <button type="button" className="btn-primary !bg-loss" disabled={typed !== 'RESTORE' || restore.isPending || !!block}
               onClick={() => restore.mutate({ kind: 'restore', confirm: 'RESTORE', backup: run.backup!.name })}>Restore pre-upgrade copy…</button>

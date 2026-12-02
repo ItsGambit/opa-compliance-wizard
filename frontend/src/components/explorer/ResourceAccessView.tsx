@@ -151,7 +151,7 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
       </DetailSection>
 
       {lookup && (
-        <DetailSection title={<>Last used <span className="normal-case tracking-normal font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>} full>
+        <DetailSection title={<>Last used <span className="font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>} full>
           {targets.length > 0 ? (
             <LastAccessed lookup={lookup} targets={targets} folder={res.kind === 'resolved' && res.resource_kind.endsWith('secret_folder')} now={now} />
           ) : (

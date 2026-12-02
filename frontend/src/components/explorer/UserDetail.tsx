@@ -71,7 +71,7 @@ export function UserDetail({ user, model, grants, groupIds, okta, reach, evidenc
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead><tr className="text-left text-muted">
-              {['Policy', 'Via group', 'Grants', 'Conditions'].map(h => <th key={h} scope="col" className="py-1.5 pr-3 font-semibold uppercase tracking-wide text-[0.6875rem] border-b border-border">{h}</th>)}
+              {['Policy', 'Via group', 'Grants', 'Conditions'].map(h => <th key={h} scope="col" className="py-1.5 pr-3 font-semibold text-xs border-b border-border">{h}</th>)}
             </tr></thead>
             <tbody>
               {byPolicy.map(row => {

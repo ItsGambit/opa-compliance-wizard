@@ -80,7 +80,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
           <Download size={12} aria-hidden="true" /> Markdown (rows on screen)
         </button>
       </div>
-      {note && <p className="text-[0.6875rem] text-text-dim max-w-md text-right" role="note">{note}</p>}
+      {note && <p className="text-xs text-text-dim max-w-md text-right" role="note">{note}</p>}
     </div>
   )
 }

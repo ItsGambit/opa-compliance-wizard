@@ -27,7 +27,7 @@ export function AuditCell({ entry }: { entry: AuditEntry | null | undefined }) {
         <span className="text-loss" title={entry.outcome_reason ?? undefined}> · {entry.outcome}</span>
       )}
       {entry.request_id && (
-        <span className="text-text-faint"> · request <code className="text-[0.625rem]">{entry.request_id}</code></span>
+        <span className="text-text-faint"> · request <code className="text-xs">{entry.request_id}</code></span>
       )}
     </span>
   )

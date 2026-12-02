@@ -233,7 +233,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                           if (env.shared) shareMutation.mutate({ name: env.name, shared: false, id: env.id })
                           else setConfirmingShare(env.id)
                         }}
-                        className={`flex items-center gap-1 text-[0.6875rem] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                        className={`flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap ${
                           env.shared
                             ? 'bg-accent-dim text-text border-accent/40'
                             : 'bg-bg-hover text-text-dim border-border'
@@ -245,7 +245,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                     ) : (
                       <span
                         title="Shared with you by another user — you can use it, but only its owner can change sharing or delete it"
-                        className="flex items-center gap-1 text-[0.6875rem] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-bg-hover text-text-dim border-border"
+                        className="flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-bg-hover text-text-dim border-border"
                       >
                         <Globe size={11} aria-hidden="true" /> Shared with you
                       </span>
@@ -253,7 +253,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                     {!env.is_own && isAdmin && (
                       <span
                         title="You're viewing/managing this via admin override — it's owned by another user"
-                        className="text-[0.6875rem] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-warn/10 text-warn border-warn/40"
+                        className="text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap bg-warn/10 text-warn border-warn/40"
                       >
                         Admin
                       </span>
@@ -291,19 +291,19 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                       <Trash2 size={12} aria-hidden="true" />
                     </button>
                   </div>
-                  <div className="text-[0.6875rem] text-text-faint">
+                  <div className="text-xs text-text-faint">
                     {env.base_domain} · team {env.team_name} · key {env.key_id.slice(0, 8)}…
                     {env.has_okta_token ? ' · Okta connected' : ' · no Okta token (can\'t create groups)'}
                   </div>
                   {!addressable && (
-                    <div className="text-[0.6875rem] text-text-faint">
+                    <div className="text-xs text-text-faint">
                       {env.is_own || env.shared
                         ? `Hidden by your own environment named '${env.name}' — rename one of them to use this one.`
                         : "Another user's private environment — you can manage it here, but not activate it."}
                     </div>
                   )}
                   {!env.is_own && env.permissions && (
-                    <div className="text-[0.6875rem] text-text-dim">
+                    <div className="text-xs text-text-dim">
                       {/* 5.42.0: what this shared environment lets YOU do (an admin decides). */}
                       You can use: {SHARED_ROW_CAPABILITIES.filter(([k]) => can(env, k)).map(([, label]) => label).join(', ') || 'nothing beyond activating it'}.
                       {SHARED_ROW_CAPABILITIES.some(([k]) => !can(env, k)) && (
@@ -321,7 +321,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                     {canAdmin && (
                       <button
                         type="button"
-                        className="btn-secondary !py-0.5 !px-1.5 text-[0.6875rem]"
+                        className="btn-secondary !py-0.5 !px-1.5 text-xs"
                         aria-expanded={permissionsFor === env.id}
                         aria-label={`Shared permissions for ${env.name}`}
                         title="What other users may do with this environment when it is shared (admins only)"
@@ -331,7 +331,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                       </button>
                     )}
                     {env.sync_schedule.enabled && (
-                      <span className="text-[0.6875rem] text-win">Compliance sync on</span>
+                      <span className="text-xs text-win">Compliance sync on</span>
                     )}
                   </div>
                   {canAdmin && permissionsFor === env.id && (

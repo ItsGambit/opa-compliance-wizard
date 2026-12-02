@@ -115,7 +115,7 @@ export function Footer() {
       <a href={REPO_CHANGELOG_URL} target="_blank" rel="noreferrer" className="hover:text-text-dim underline">
         Changelog
       </a>
-      <span className="basis-full text-center text-[11px]">{AFFILIATION}</span>
+      <span className="basis-full text-center text-xs">{AFFILIATION}</span>
     </footer>
   )
 }

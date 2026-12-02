@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+/// <reference types="node" />
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+const css = readFileSync(resolve(__dirname, '../index.css'), 'utf8')
+
+// The AA guard of UI v3 (spec 6.2 and 13.2): recomputes the contrast of every token pair from index.css, in both themes.
+
+function block(selector: string): Record<string, string> {
+  const start = css.indexOf(selector)
+  expect(start, `${selector} block`).toBeGreaterThanOrEqual(0)
+  const open = css.indexOf('{', start)
+  const close = css.indexOf('\n}', open)
+  const out: Record<string, string> = {}
+  for (const m of css.slice(open, close).matchAll(/--color-([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})\s*;/g)) out[m[1]] = m[2]
+  return out
+}
+
+const light = block('@theme {')
+const darkOnly = block('html[data-theme="dark"] {')
+const dark = { ...light, ...darkOnly }
+
+function lum(hex: string): number {
+  const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+}
+export function ratio(a: string, b: string): number {
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+type Theme = Record<string, string>
+const THEMES: [string, Theme][] = [['light', light], ['dark', dark]]
+
+describe('theme tokens', () => {
+  it('Dark overrides every colour token Light declares, and adds none', () => {
+    expect(Object.keys(darkOnly).sort()).toEqual(Object.keys(light).sort())
+  })
+
+  const TEXT = ['text', 'text-dim', 'text-faint', 'muted', 'placeholder', 'axis']
+  const SURFACES = ['bg', 'bg-card', 'bg-elevated', 'bg-subtle', 'bg-hover']
+  for (const [name, t] of THEMES) {
+    describe(name, () => {
+      for (const fg of TEXT) for (const bg of SURFACES) {
+        it(`${fg} on ${bg} is at least 4.5:1`, () => { expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5) })
+      }
+      for (const bg of ['bg-card', 'bg-subtle', 'accent-dim']) {
+        it(`accent-text on ${bg} is at least 4.5:1`, () => { expect(ratio(t['accent-text'], t[bg])).toBeGreaterThanOrEqual(4.5) })
+      }
+      for (const [fg, bg] of [['win', 'win-soft'], ['warn', 'warn-soft'], ['loss', 'loss-soft'], ['neutral', 'neutral-soft']]) {
+        it(`${fg} on ${bg} (badge) is at least 4.5:1`, () => { expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5) })
+      }
+      for (const fg of ['win', 'warn', 'loss', 'neutral']) {
+        it(`${fg} text on the card is at least 4.5:1`, () => { expect(ratio(t[fg], t['bg-card'])).toBeGreaterThanOrEqual(4.5) })
+      }
+      it('white on the primary button (and its hover) is at least 4.5:1', () => {
+        expect(ratio('#FFFFFF', t['accent'])).toBeGreaterThanOrEqual(4.5)
+        expect(ratio('#FFFFFF', t['accent-hover'])).toBeGreaterThanOrEqual(4.5)
+      })
+      it('input boundaries, focus ring and chart series are at least 3:1 on the card', () => {
+        expect(ratio(t['border-input'], t['bg-card'])).toBeGreaterThanOrEqual(3)
+        expect(ratio(t['focus'], t['bg-card'])).toBeGreaterThanOrEqual(3)
+        expect(ratio(t['focus'], t['bg'])).toBeGreaterThanOrEqual(3)
+        for (const s of ['s1', 's2', 's3']) expect(ratio(t[s], t['bg-card'])).toBeGreaterThanOrEqual(3)
+      })
+    })
+  }
+
+  it('the solid danger button text is readable in both themes', () => {
+    expect(ratio('#FFFFFF', light['loss'])).toBeGreaterThanOrEqual(4.5)   // Light: white on loss (6.3:1)
+    expect(ratio('#1A0505', dark['loss'])).toBeGreaterThanOrEqual(4.5)    // Dark: dark text on the lighter loss colour
+    expect(css).toMatch(/html\[data-theme="dark"\] & \{ color: #1a0505; \}/)
+  })
+
+  it('Light is the default and the old light selector is gone', () => {
+    expect(css).not.toMatch(/html\[data-theme="light"\]/)
+    expect(css).toMatch(/--color-bg-card:\s*#FFFFFF/)
+  })
+})

@@ -107,7 +107,7 @@ export function RefreshControl({ running, disabledReason, onRefresh, extras = []
               <button key={item.key} type="button" role="menuitem" tabIndex={-1} aria-disabled={refreshBlocked}
                 onClick={pick(refreshBlocked, () => onRefresh(item.parts))}
                 className="text-left text-[0.8125rem] px-2.5 py-1.5 rounded-md flex justify-between gap-3 text-text-dim hover:bg-bg-hover aria-disabled:opacity-55 aria-disabled:cursor-not-allowed">
-                <span>{item.label}</span><small className="text-muted text-[0.6875rem]">{item.hint}</small>
+                <span>{item.label}</span><small className="text-muted text-xs">{item.hint}</small>
               </button>
             ))}
             {extras.length > 0 && <hr className="border-0 border-t border-border-sub my-1" />}
@@ -115,7 +115,7 @@ export function RefreshControl({ running, disabledReason, onRefresh, extras = []
               <button key={x.key} type="button" role="menuitem" tabIndex={-1} aria-disabled={!!x.disabled}
                 onClick={pick(!!x.disabled, x.onSelect)}
                 className="text-left text-[0.8125rem] px-2.5 py-1.5 rounded-md flex justify-between gap-3 text-text-dim hover:bg-bg-hover aria-disabled:opacity-55 aria-disabled:cursor-not-allowed">
-                <span>{x.label}</span>{x.hint && <small className="text-muted text-[0.6875rem]">{x.hint}</small>}
+                <span>{x.label}</span>{x.hint && <small className="text-muted text-xs">{x.hint}</small>}
               </button>
             ))}
           </div>

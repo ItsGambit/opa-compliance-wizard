@@ -95,12 +95,12 @@ export function TimeChart({ title, labels, series, kind, stacked, format = defau
         {ticks.map(t => (
           <g key={t}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--color-grid)" strokeWidth={1} />
-            <text x={PAD.l - 6} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--color-axis)">{format(t)}</text>
+            <text x={PAD.l - 6} y={y(t) + 4} textAnchor="end" fontSize={12} fill="var(--color-axis)">{format(t)}</text>
           </g>
         ))}
         <line x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} stroke="var(--color-axis)" strokeWidth={1} />
         {xTickIdx.map(i => (
-          <text key={i} x={px(i)} y={H - 6} textAnchor={i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle'} fontSize={11} fill="var(--color-axis)">{axisLabel(labels[i])}</text>
+          <text key={i} x={px(i)} y={H - 6} textAnchor={i === 0 && n > 1 ? 'start' : i === n - 1 && n > 1 ? 'end' : 'middle'} fontSize={12} fill="var(--color-axis)">{axisLabel(labels[i])}</text>
         ))}
         {kind === 'line' && series.map(s => {
           const pts = s.values.map((v, i) => (v == null ? null : [x(i), y(v)] as const))
@@ -136,8 +136,8 @@ export function TimeChart({ title, labels, series, kind, stacked, format = defau
           <g pointerEvents="none">
             <line x1={px(active)} x2={px(active)} y1={PAD.t} y2={y(0)} stroke="var(--color-axis)" strokeDasharray="3 3" strokeWidth={1} />
             <rect x={tipX} y={PAD.t} width={tipW} height={18 + tip.length * 15} rx={6} fill="var(--color-bg-elevated)" stroke="var(--color-border)" />
-            <text x={tipX + 8} y={PAD.t + 14} fontSize={11} fontWeight={600} fill="var(--color-text)">{readoutLabel(labels[active])}</text>
-            {tip.map((t, i) => <text key={i} x={tipX + 8} y={PAD.t + 29 + i * 15} fontSize={11} fill="var(--color-text-dim)">{t}</text>)}
+            <text x={tipX + 8} y={PAD.t + 14} fontSize={12} fontWeight={600} fill="var(--color-text)">{readoutLabel(labels[active])}</text>
+            {tip.map((t, i) => <text key={i} x={tipX + 8} y={PAD.t + 29 + i * 15} fontSize={12} fill="var(--color-text-dim)">{t}</text>)}
           </g>
         )}
       </svg>
@@ -153,7 +153,7 @@ export function TimeChart({ title, labels, series, kind, stacked, format = defau
 
 export function Legend({ items }: { items: { name: string; color: string; dashed?: boolean }[] }) {
   return (
-    <div className="flex gap-3 flex-wrap text-[0.6875rem] text-text-dim mb-1.5">
+    <div className="flex gap-3 flex-wrap text-xs text-text-dim mb-1.5">
       {items.map(i => (
         <span key={i.name} className="inline-flex items-center gap-1.5">
           <i aria-hidden="true" className="inline-block w-4 h-[3px] rounded-sm" style={{ background: i.dashed ? `repeating-linear-gradient(90deg, ${i.color} 0 5px, transparent 5px 8px)` : i.color }} />

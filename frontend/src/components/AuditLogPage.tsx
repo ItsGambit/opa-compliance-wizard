@@ -161,7 +161,7 @@ export function AuditLogPage() {
 
       {/* UI-13: the search runs over what is loaded, and says so. */}
       {query.trim() && entries.length > 0 && (
-        <div className="text-[0.6875rem] text-text-dim" role="status">
+        <div className="text-xs text-text-dim" role="status">
           Searching the {entries.length.toLocaleString()} most recent entries loaded
           {hasNextPage ? ' — use "Load more" below to search further back.' : ' (the whole log).'}
         </div>
@@ -229,7 +229,7 @@ export function AuditLogPage() {
                   </span>
                   <span className="text-text-faint whitespace-nowrap">{formatDateTime(entry.timestamp)}</span>
                 </div>
-                <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[0.6875rem]">
+                <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                   <span className="section-label">Actor</span>
                   <span className="text-text-dim">{isSystemUpgradeEvent ? systemLabel : entry.action.startsWith('deploy.') ? 'deploy.sh (server)' : actor ?? 'local / CLI'}</span>
                   {/* A server-side update event has no browser behind it: leave out the empty IP / agent rows. */}
@@ -279,9 +279,9 @@ function BundleDownload({ entry }: { entry: { action: string; details?: Record<s
       <a className="btn-primary no-underline !text-xs" href={upgradeBundleUrl(bundle.name)} download={bundle.name}>
         <Download size={12} aria-hidden="true" />Download support bundle{size && ` (${size})`}
       </a>
-      <span className="text-[0.6875rem] px-1.5 py-0.5 rounded border border-border text-text-dim">Redacted · e-mails, subjects, hosts, env names, secrets</span>
-      <span className="text-[0.6875rem] text-text-faint">Attach it to a private report (<a href={REPO_SECURITY_URL} target="_blank" rel="noreferrer noopener" className="underline">SECURITY.md</a>). Nothing is sent automatically.</span>
-      <a href="#/updates" className="text-[0.6875rem] text-accent-text underline ml-auto">Open on the Updates page</a>
+      <span className="text-xs px-1.5 py-0.5 rounded border border-border text-text-dim">Redacted · e-mails, subjects, hosts, env names, secrets</span>
+      <span className="text-xs text-text-faint">Attach it to a private report (<a href={REPO_SECURITY_URL} target="_blank" rel="noreferrer noopener" className="underline">SECURITY.md</a>). Nothing is sent automatically.</span>
+      <a href="#/updates" className="text-xs text-accent-text underline ml-auto">Open on the Updates page</a>
     </div>
   )
 }

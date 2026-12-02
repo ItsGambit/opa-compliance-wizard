@@ -119,7 +119,7 @@ function OrphanedArchivesBody() {
                       </button>
                     )}
                   </div>
-                  <div className="text-[0.6875rem] text-text-dim">
+                  <div className="text-xs text-text-dim">
                     {a.event_count.toLocaleString()} event(s) · {formatBytes(a.bytes)} · {a.manifest_count.toLocaleString()} manifest(s)
                     {a.oldest_published && <> · {formatDateTime(a.oldest_published)} to {formatDateTime(a.newest_published)}</>}
                   </div>
@@ -129,7 +129,7 @@ function OrphanedArchivesBody() {
                         This permanently deletes {a.event_count.toLocaleString()} archived event(s) and{' '}
                         {a.manifest_count.toLocaleString()} evidence manifest(s). It cannot be undone.
                       </p>
-                      <Field label={<>Type <code className="normal-case">{token}</code> to confirm</>}>
+                      <Field label={<>Type <code>{token}</code> to confirm</>}>
                         {id => (
                           <input
                             id={id}

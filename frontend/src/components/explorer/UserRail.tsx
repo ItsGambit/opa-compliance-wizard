@@ -61,13 +61,13 @@ export function UserRail({ users, flags, selectedId, onSelect }: Props) {
             className={`flex justify-between gap-2 px-2 py-1.5 rounded-md text-[0.8125rem] cursor-pointer ${r.id === selectedId ? 'bg-accent-dim text-accent-text' : 'text-text-dim hover:bg-bg-hover'}`}>
             <span className="min-w-0">
               <span className={r.service ? 'text-warn' : ''}>{r.label}</span>
-              <small className="block text-[0.6875rem] text-muted break-words">{r.service ? 'service user · API key' : r.email}{r.flag ? ` · ${r.flag}` : ''}</small>
+              <small className="block text-xs text-muted break-words">{r.service ? 'service user · API key' : r.email}{r.flag ? ` · ${r.flag}` : ''}</small>
             </span>
             {r.groupsError && <small className="text-warn shrink-0" title="Groups could not be read for this person"><span aria-hidden="true">⚠</span><span className="sr-only">Groups could not be read</span></small>}
           </li>
         ))}
       </ul>
-      {shown.length > visible.length && <small className="text-[0.6875rem] text-muted px-2">… {(shown.length - visible.length).toLocaleString()} more: search to narrow the list</small>}
+      {shown.length > visible.length && <small className="text-xs text-muted px-2">… {(shown.length - visible.length).toLocaleString()} more: search to narrow the list</small>}
       {shown.length === 0 && <small className="text-xs text-text-dim px-2" role="status">No user matches “{query}”.</small>}
     </div>
   )

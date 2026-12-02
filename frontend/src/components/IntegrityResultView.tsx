@@ -7,14 +7,14 @@ import { formatDateTime } from '../utils/format'
 export function IntegrityResultView({ state }: { state: IntegrityState }) {
   if (state.phase === 'idle') return null
   if (state.phase === 'checking') {
-    return <div className="text-[0.6875rem] text-text-dim" role="status">{state.deep ? 'Deep check running on the server…' : 'Checking…'}</div>
+    return <div className="text-xs text-text-dim" role="status">{state.deep ? 'Deep check running on the server…' : 'Checking…'}</div>
   }
   if (state.phase === 'error') {
-    return <div className="text-[0.6875rem] text-loss" role="alert">Could not run the check: {state.error}</div>
+    return <div className="text-xs text-loss" role="alert">Could not run the check: {state.error}</div>
   }
   const r = state.result
   return (
-    <div className={`text-[0.6875rem] ${r.valid ? 'text-win' : 'text-loss'}`} role="status">
+    <div className={`text-xs ${r.valid ? 'text-win' : 'text-loss'}`} role="status">
       {r.valid
         ? r.manifest_count === 0
           ? 'Intact: nothing has been archived yet, so there is no chain to check.'

@@ -124,7 +124,7 @@ export function CsvFileBar({ nodes, onLoad }: Props) {
       </div>
 
       {problems.length > 0 && nodes.length > 0 && (
-        <div className="text-[0.6875rem] text-warn" role="status">Fix before saving: {problems.join(' ')}</div>
+        <div className="text-xs text-warn" role="status">Fix before saving: {problems.join(' ')}</div>
       )}
 
       {confirmingLoad && loadFile && (

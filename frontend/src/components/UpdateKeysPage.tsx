@@ -9,7 +9,7 @@ import { roleLabel } from '../utils/upgrade'
 import { Badge, KeyId } from './UpdatesPage'
 
 const CARD_TITLE = 'm-0 mb-2.5 text-sm font-semibold flex items-center gap-2 flex-wrap text-text'
-const TH = 'text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted px-2 py-1.5 border-b border-border'
+const TH = 'text-left text-xs font-semibold text-muted px-2 py-1.5 border-b border-border'
 const TD = 'px-2 py-[7px] border-b border-border-sub align-top text-text-dim'
 
 function can(key: UpgradeKey): [string, string] {
@@ -67,7 +67,7 @@ function RevocationCard({ status }: { status: UpgradeStatus }) {
           <span className="text-text-dim"><code className="font-mono text-xs">upgrade.key_revoked</code>{rev.added.length > 0 && <>, <code className="font-mono text-xs">upgrade.key_added</code></>} · actor: update check (server)</span>
         </div>
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted mb-1.5">What this means for you</div>
+          <div className="text-xs font-semibold text-muted mb-1.5">What this means for you</div>
           <ol className="m-0 pl-[22px] list-decimal flex flex-col gap-[7px] text-xs text-text-dim">
             <li>Nothing already installed changes. This version keeps running.</li>
             <li>A release signed by a revoked key after the revocation is refused by <code className="font-mono">deploy.sh --release</code>; releases it signed before the revocation stay valid.</li>
@@ -87,7 +87,7 @@ function RevocationCard({ status }: { status: UpgradeStatus }) {
 }
 
 function Label({ children }: { children: React.ReactNode }) {
-  return <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{children}</span>
+  return <span className="text-xs font-semibold text-muted">{children}</span>
 }
 
 /** Updates > Release signing keys: the pinned keys, what each can and cannot do, and the key history from the audit log. */

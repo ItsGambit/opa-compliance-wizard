@@ -1,0 +1,27 @@
+/* 5.56.0 motion tokens and the reduced-motion rules (UI v3 spec 6.4). Only opacity, transform, colours and
+   grid-template-rows are animated. Tables never animate, except the one row being acted on. */
+:root {
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --dur-reveal: 480ms;
+  --ease-out: cubic-bezier(.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms; --dur-reveal: 0ms; }
+  .animate-spin, .ocw-shimmer { animation: none !important; }
+  * { scroll-behavior: auto !important; }
+}
+
+/* Row expand (spec 9.2): the detail opens by grid-template-rows 0fr to 1fr while its content fades in. The detail is mounted only
+   while open, so this runs on mount. Nothing else in a table animates. */
+@keyframes ocw-expand { from { grid-template-rows: 0fr; } to { grid-template-rows: 1fr; } }
+@keyframes ocw-fade { from { opacity: 0; } to { opacity: 1; } }
+.ocw-expand { display: grid; grid-template-rows: 1fr; animation: ocw-expand 240ms var(--ease-out); }
+.ocw-expand-inner { min-height: 0; overflow: hidden; animation: ocw-fade 160ms var(--ease-out) 80ms backwards; }
+.ocw-chevron { transition: transform 160ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .ocw-expand, .ocw-expand-inner { animation: none; }
+  .ocw-chevron { transition: none; }
+}

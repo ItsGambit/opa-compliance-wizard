@@ -11,7 +11,7 @@ const TONE: Record<Tone, string> = {
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded border whitespace-nowrap align-middle ${TONE[tone]}`}>
+    <span className={`inline-flex items-center gap-1 text-xs font-medium px-1.5 py-0.5 rounded border whitespace-nowrap align-middle ${TONE[tone]}`}>
       {children}
     </span>
   )
@@ -24,7 +24,7 @@ export function KeyId({ id, struck }: { id: string; struck?: boolean }) {
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <>
-      <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{label}</span>
+      <span className="text-xs font-semibold text-muted">{label}</span>
       <span className="text-text-dim">{children}</span>
     </>
   )
@@ -32,7 +32,7 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 
 export const KV = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs items-baseline'
 export const CARD_TITLE = 'm-0 mb-2.5 text-sm font-semibold flex items-center gap-2 flex-wrap text-text'
-export const SEC_LABEL = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-muted'
+export const SEC_LABEL = 'text-xs font-semibold text-muted'
 
 /** The small accent ring used for "now / working" (mockups: .spin). */
 export function Spinner({ size = 14 }: { size?: number }) {

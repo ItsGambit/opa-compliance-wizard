@@ -148,17 +148,17 @@ export function FolderNodeRow({
       )}
 
       {nameInvalid && (
-        <div className="text-[0.6875rem] text-loss" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
+        <div className="text-xs text-loss" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
           Only letters, digits, "." "_" "-" are allowed (no spaces, at most 255 characters, not "." or "..").
         </div>
       )}
       {!nameInvalid && hasCollision && (
-        <div className="text-[0.6875rem] text-warn" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
+        <div className="text-xs text-warn" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
           "{node.name}" is used elsewhere in this tree — OPA requires unique names per project.
         </div>
       )}
       {status?.variant === 'error' && status.errorMessage && (
-        <div className="text-[0.6875rem] text-loss" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
+        <div className="text-xs text-loss" style={{ paddingLeft: `${parentPath.length * 1.5 + 0.25}rem` }}>
           {status.errorMessage}
         </div>
       )}
