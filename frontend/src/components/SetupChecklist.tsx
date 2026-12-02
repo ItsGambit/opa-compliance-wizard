@@ -65,7 +65,7 @@ export function SetupChecklist({ steps, environmentForm, actions, environmentNam
         <span className="shrink-0 text-sm font-semibold text-text">{done} of {total} done</span>
         <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} aria-valuetext={`${done} of ${total} steps done`}
           className="h-2 min-w-0 flex-1 overflow-hidden rounded-full border border-border bg-bg-subtle">
-          <div className="h-full bg-accent" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+          <div className="h-full bg-accent-text" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
         </div>
       </div>
       <ol className="flex flex-col">
