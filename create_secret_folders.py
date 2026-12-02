@@ -2064,9 +2064,9 @@ def read_audit_log(limit=200, offset=0):
     return entries
 
 
-def read_audit_entries_for(action, name, limit=30, max_lines=20000):
+def read_audit_entries_for(action, name, limit=30, max_lines=20000, environment_id=None, name_is_unique=False):
     """5.57.0: the newest `limit` entries (newest first) whose action is `action` and whose details name the environment `name`,
-    read from the end of the log. At most `max_lines` lines are looked at, so a log with few such entries costs a bounded read."""
+    read from the end of the log. With `environment_id`, an entry is matched on its recorded environment id (see below). At most `max_lines` lines are looked at, so a log with few such entries costs a bounded read."""
     path = _audit_log_path()
     if not os.path.isfile(path) or limit <= 0:
         return []
@@ -2087,6 +2087,14 @@ def read_audit_entries_for(action, name, limit=30, max_lines=20000):
         details = entry.get("details")
         if not isinstance(details, dict) or details.get("name") != name:
             continue
+        if environment_id is not None:
+            # An entry that carries an environment id belongs to that environment only. An older entry (no id) is matched by name
+            # only when exactly one environment on the server has that name; otherwise it could be another owner's.
+            recorded = details.get("environment_id")
+            if recorded is not None and recorded != environment_id:
+                continue
+            if recorded is None and not name_is_unique:
+                continue
         found.append(entry)
         if len(found) >= limit:
             break

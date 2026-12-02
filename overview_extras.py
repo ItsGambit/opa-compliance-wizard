@@ -281,6 +281,7 @@ def evidence_readiness(now, archive, okta_snapshot_at):
 
 
 REFRESH_HISTORY_RUNS = 30
+_MAX_RUN_SECONDS = 7 * 86400
 _FAILED_STATES = ("refused", "error", "timed_out", "partial", "skipped")
 
 
@@ -298,10 +299,14 @@ def refresh_history(entries):
         except ValueError:
             continue
         seconds = d.get("seconds")
-        seconds = round(float(seconds), 1) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0 else None
+        # A length that is not a number, not finite or longer than a week is unknown (a corrupt entry must not break the Overview).
+        seconds = round(float(seconds), 1) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds <= _MAX_RUN_SECONDS else None
         states = list(d["outcome"].values()) if isinstance(d.get("outcome"), dict) else []
         outcome = "failed_part" if any(s in _FAILED_STATES for s in states) else "stopped" if "cancelled" in states else "ok"
-        started = ended - timedelta(seconds=seconds or 0)
+        try:
+            started = ended - timedelta(seconds=seconds or 0)
+        except OverflowError:
+            continue
         out.append({"started_at": _iso(started), "seconds": seconds, "outcome": outcome,
                     "trigger": d.get("trigger") if d.get("trigger") in ("manual", "scheduled") else "other"})
     out.reverse()

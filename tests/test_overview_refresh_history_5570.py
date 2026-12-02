@@ -88,3 +88,70 @@ def test_no_migration_was_added():
     root = Path(__file__).resolve().parent.parent
     names = {p.name for p in (root / "server").glob("schema_migrations*")}
     assert names <= {"schema_migrations.json"}
+
+
+# ---- review fix M1: runs are matched on the environment id, not the name alone ----
+def _run_for(env_id, name="dev", seconds=1.0):
+    d = {"name": name, "trigger": "manual", "seconds": seconds, "outcome": {"opa": "ok"}}
+    if env_id is not None:
+        d["environment_id"] = env_id
+    engine.log_audit_event("a@example.com", "s", "refresh.completed", d)
+
+
+def test_new_entries_carry_the_environment_id():
+    import inspect
+    from server import serve  # noqa: F401
+    assert '"environment_id": job.environment_id' in inspect.getsource(serve)
+
+
+def test_two_environments_with_one_name_only_see_their_own_runs(tmp_audit_log):
+    _run_for("env-a", seconds=11.0)
+    _run_for("env-b", seconds=22.0)
+    a = engine.read_audit_entries_for("refresh.completed", "dev", 30, environment_id="env-a", name_is_unique=False)
+    b = engine.read_audit_entries_for("refresh.completed", "dev", 30, environment_id="env-b", name_is_unique=False)
+    assert [e["details"]["seconds"] for e in a] == [11.0] and [e["details"]["seconds"] for e in b] == [22.0]
+
+
+def test_a_recreated_environment_starts_empty(tmp_audit_log):
+    _run_for("old-id", seconds=5.0)
+    assert engine.read_audit_entries_for("refresh.completed", "dev", 30, environment_id="new-id", name_is_unique=True) == []
+
+
+def test_legacy_entries_without_an_id_match_by_name_only_when_the_name_is_unique(tmp_audit_log):
+    _run_for(None, seconds=7.0)
+    assert len(engine.read_audit_entries_for("refresh.completed", "dev", 30, environment_id="env-a", name_is_unique=True)) == 1
+    assert engine.read_audit_entries_for("refresh.completed", "dev", 30, environment_id="env-a", name_is_unique=False) == []
+
+
+def test_the_route_shows_each_owner_only_their_same_named_environment(matrix_server, tmp_audit_log):  # noqa: F811
+    base_url, serve = matrix_server
+    env_a = _seed_owner_a_with_session(serve)
+    _, env_b = engine.upsert_environment(
+        "dev", {"base_domain": "b.example.com", "team_name": "t", "key_id": "k", "key_secret": "s",
+                "okta_url": "https://b.example.com", "okta_api_token": "tok"}, owner=OWNER_B)
+    _run_for(env_a, seconds=11.0)
+    _run_for(env_b, seconds=22.0)
+    _run_for(None, seconds=33.0)   # legacy: the name is not unique, so nobody inherits it
+    for who, expected in ((OWNER_B, [22.0]), (OWNER_A, [11.0])):
+        r = _call(base_url, "GET", "/api/overview?environment=dev", headers=_who(who))
+        assert r.status_code == 200, r.text
+        assert [h["seconds"] for h in r.json()["trends"]["refresh_history"]] == expected
+
+
+def test_a_corrupt_length_does_not_break_the_history(tmp_audit_log):
+    with open(engine._audit_log_path(), "a", encoding="utf-8") as f:
+        for v in ("1e999", "Infinity", "NaN", "1e300", "99999999999999999999999999"):
+            f.write('{"timestamp":"2026-11-01T00:00:00Z","action":"refresh.completed","details":{"name":"dev","seconds":%s}}\n' % v)
+    _run(seconds=4.0)
+    rows = ox.refresh_history(engine.read_audit_entries_for("refresh.completed", "dev"))
+    assert len(rows) == 6 and sum(1 for r in rows if r["seconds"] is None) == 5 and rows[-1]["seconds"] == 4.0
+
+
+def test_the_privileged_users_chip_rule_matches_the_servers_count():
+    """The Users chip (UsersTab.test.tsx, same shape of model) shows 2 here; this is the server figure the Overview uses."""
+    import okta_admins
+    model = {"groups": [{"id": "g1", "name": "A", "roles": ["PAM_Admin"]}, {"id": "g2", "name": "B", "roles": ["viewer"]}, {"id": "g3", "name": "C", "roles": []}],
+             "resource_groups": [{"id": "r1", "name": "RG", "delegated_resource_admin_groups": [{"id": "g3"}]}],
+             "users": [{"id": f"p{i}", "name": f"p{i}", "groups": [{"id": f"g{i}"}]} for i in (1, 2, 3)]}
+    idx = okta_admins.opa_role_index(model)
+    assert sum(1 for u in idx["users"] if u["powerful_roles"]) == 2

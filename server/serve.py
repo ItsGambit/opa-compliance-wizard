@@ -1762,7 +1762,7 @@ def _conclude_refresh(job, ctx):
     seconds = round(time.monotonic() - job.started_mono, 1)
     try:
         engine.log_audit_event(ctx.get("actor_email"), ctx.get("actor_sub"), "refresh.completed",
-                               {"name": ctx["env_name"], "trigger": job.trigger, "seconds": seconds, "outcome": outcome},
+                               {"name": ctx["env_name"], "environment_id": job.environment_id, "trigger": job.trigger, "seconds": seconds, "outcome": outcome},
                                client_ip=ctx.get("client_ip"), user_agent=ctx.get("user_agent"))
     except Exception as exc:
         engine.log("WARN", f"The refresh outcome could not be written to the audit log ({type(exc).__name__}).")
@@ -2975,7 +2975,9 @@ class Handler(SimpleHTTPRequestHandler):
         overview["capture"] = _capture_state(env_id)
         import overview_extras
         # 5.57.0: the last 30 refresh runs of this environment: time, length, outcome and trigger only (archive viewers read this too).
-        overview["trends"]["refresh_history"] = overview_extras.refresh_history(engine.read_audit_entries_for("refresh.completed", name, 30))
+        overview["trends"]["refresh_history"] = overview_extras.refresh_history(engine.read_audit_entries_for(
+            "refresh.completed", name, 30, environment_id=env_id,
+            name_is_unique=sum(1 for m in engine.list_all_environments().values() if m.get("name") == name) == 1))
         self._log_audit_event(actor_email, actor_sub, "overview.read", {"name": name, "as_of": as_of, "viewer": "admin" if is_admin else "archive_viewer"})
         return self._send_json(200, overview)
 
