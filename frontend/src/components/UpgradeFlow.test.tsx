@@ -520,6 +520,12 @@ describe('the notice banner (every signed-in user)', () => {
     await show({ kind: 'failed', result: 'rolled_back', version: '5.48.0', rolled_back_to: '5.46.0', at: '2026-10-21T02:31:00Z' })
     expect((await screen.findByRole('alert')).textContent).toMatch(/rolled back automatically.*5\.46\.0/)
   })
+  it('a failed notice without a version does not say "undefined"', async () => {
+    await show({ kind: 'failed', result: 'failed_to_start', at: '2026-10-21T02:31:00Z' })
+    const text = (await screen.findByRole('alert')).textContent ?? ''
+    expect(text).toMatch(/^The upgrade could not start and nothing was changed/)
+    expect(text).not.toMatch(/undefined/)
+  })
   it('available is for admins and says where to go; dismissible', async () => {
     await show({ kind: 'available', version: '5.48.0' }, true)
     expect(await screen.findByText('Version 5.48.0 of OPA Compliance Wizard is available. Admins can review and upgrade from the Updates page.')).toBeTruthy()

@@ -29,6 +29,14 @@ beforeEach(() => {
 })
 
 describe('OverviewPage', () => {
+  it('shows what is passed as afterHeader right under the page header, before the figures (the setup card)', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} afterHeader={<div data-testid="after-header">card</div>} />)
+    const card = await screen.findByTestId('after-header')
+    const h1 = screen.getByRole('heading', { level: 1 })
+    expect(h1.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const strip = (await screen.findAllByText('Privileged people'))[0]
+    expect(card.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
   it('shows the sources table, the paragraph, the privileged-people strip and every section', async () => {
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     expect(await screen.findByText(/14 people hold an Okta admin role/)).toBeTruthy()

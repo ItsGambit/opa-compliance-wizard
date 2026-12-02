@@ -105,7 +105,8 @@ links and bookmarks to the pages keep working. Rolling back to the earlier versi
 
 Nothing needs to be run first and no data moves. New: the Ctrl+K command menu, a notifications bell for administrators, "Evidence over
 time" on the Overview, criterion tabs, status chips and saved views, a third theme (Bold) and a setup checklist. Saved views and
-the other new settings live in the browser only. Rolling back to 5.56.0 ignores them.
+the other new settings live in the browser only. Rolling back to 5.56.0 ignores them. An upgraded install whose environment has no refresh
+schedule yet will show the setup card on the Overview (it asks for the schedule); close it with the X if you do not want it.
 
 ### Roll back, or restore data
 

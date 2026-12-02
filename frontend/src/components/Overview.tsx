@@ -564,9 +564,11 @@ interface OverviewPageProps {
   onOpenOktaAdmins?: () => void
   onOpenAccessUsers?: () => void
   onOpenServiceAccounts?: () => void
+  /** 5.57.0: shown right under the page header (the setup card), so the title always comes first. */
+  afterHeader?: ReactNode
 }
 
-export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts }: OverviewPageProps) {
+export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts, afterHeader }: OverviewPageProps) {
   const { data: environments } = useEnvironments()
   const { data: whoami } = useWhoami()
   const canAdmin = canAdminFrom(whoami)  // 5.51.0: an archive viewer sees the counts; the lists of names are administrators-only
@@ -704,6 +706,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
           ]}
         />}
       />
+      {afterHeader}
       {running && (
         <span className="-mt-3 text-xs text-text-faint">Started by {refresh?.started_by ?? 'you'} at {formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.</span>
       )}

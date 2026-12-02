@@ -371,8 +371,7 @@ export default function App() {
 
           <SharedEnvironmentNotice />
 
-          {activeTab === 'overview' && canViewOverview && <SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} />}
-          {activeTab === 'overview' && canViewOverview && <OverviewPage onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
+          {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} />} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
             onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}

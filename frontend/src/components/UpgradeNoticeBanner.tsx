@@ -93,10 +93,10 @@ export function UpgradeNoticeBanner({ canAdmin = false, onOpenUpdates }: { canAd
       <AlertTriangle size={14} className="shrink-0 text-loss" aria-hidden="true" />
       <span className="flex-1">
         {operator
-          ? `The upgrade to ${notice.version} failed and could not be rolled back automatically. An operator must act on the server. Admins: see the Updates page.`
+          ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed and could not be rolled back automatically. An operator must act on the server. Admins: see the Updates page.`
           : notice.result === 'rolled_back'
-            ? `The upgrade to ${notice.version} failed${at ? ` at ${at}` : ''} and was rolled back automatically. The app is running ${notice.rolled_back_to ?? 'the previous version'} and is healthy. Admins: see the Updates page.`
-            : `The upgrade to ${notice.version} could not start and nothing was changed. Admins: see the Updates page.`}
+            ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed${at ? ` at ${at}` : ''} and was rolled back automatically. The app is running ${notice.rolled_back_to ?? 'the previous version'} and is healthy. Admins: see the Updates page.`
+            : `The upgrade${notice.version ? ` to ${notice.version}` : ''} could not start and nothing was changed. Admins: see the Updates page.`}
       </span>
     </div>
   )

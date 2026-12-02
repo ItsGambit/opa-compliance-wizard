@@ -103,6 +103,11 @@ describe('theme tokens', () => {
     for (const stop of ['#2B6BE6', '#1F55C9', '#2763DB', '#1B4DB8']) expect(ratio('#FFFFFF', stop), stop).toBeGreaterThanOrEqual(4.5)
   })
 
+  it('the Bold gradient title is behind @supports background-clip with a solid colour fallback (5.57.0 review)', () => {
+    expect(css).toMatch(/html\[data-theme="bold"\] h1 \{[^}]*color: #F3F6FB;[^}]*\}\s*@supports \(\(-webkit-background-clip: text\) or \(background-clip: text\)\) \{\s*html\[data-theme="bold"\] h1 \{[^}]*color: transparent;/)
+    expect(ratio('#F3F6FB', bold['bg'])).toBeGreaterThanOrEqual(4.5)
+  })
+
   it('Light is the default and the old light selector is gone', () => {
     expect(css).not.toMatch(/html\[data-theme="light"\]/)
     expect(css).toMatch(/--color-bg-card:\s*#FFFFFF/)
