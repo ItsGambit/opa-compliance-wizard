@@ -65,7 +65,7 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
   const out: CommandEntry[] = []
   const add = (e: Omit<CommandEntry, 'keywords'> & { keywords?: string }) => out.push({ keywords: '', ...e })
 
-  // Actions (the first four get the shortcuts 1 to 4 in the menu, in this order).
+  // Actions (in this order).
   if (input.canRefresh) add({ id: 'a:refresh', kind: 'action', label: 'Refresh everything', context: `${env} · OPA, Okta and System Log`, keywords: 'sync scan update reload', target: { type: 'action', action: 'refresh' } })
   if (input.canRefresh) add({ id: 'a:record', kind: 'action', label: 'Record now', context: `${env} · Active Directory accounts`, keywords: 'snapshot capture ad', target: { type: 'action', action: 'record' } })
   if (input.canBuildEvidence) add({ id: 'a:evidence', kind: 'action', label: 'Build an evidence package…', context: `${env} · Evidence package`, keywords: 'audit zip export', target: { type: 'route', route: { tab: 'reports', reportsSubTab: 'evidence_package' } } })

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { activateEnvironment, fetchEnvironments, fetchRefreshStatus, fetchReportDefs, fetchSyncStatus, fetchWhoami, startRefresh } from '../api/client'
+import { activateEnvironment, fetchEnvironments, fetchRefreshStatus, fetchReportDefs, fetchSyncStatus, fetchWhoami, startOktaCapture, startRefresh } from '../api/client'
+import { toast } from '../hooks/useToast'
 import { resetThemeForTests } from '../hooks/useTheme'
 import { renderWithClient } from '../test/renderWithClient'
 import { CommandMenuHost } from './CommandMenuHost'
@@ -8,7 +9,7 @@ import { TopBar } from './layout/TopBar'
 
 vi.mock('../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../api/client')>()),
-  activateEnvironment: vi.fn(), fetchEnvironments: vi.fn(), fetchRefreshStatus: vi.fn(), fetchReportDefs: vi.fn(), fetchSyncStatus: vi.fn(), fetchWhoami: vi.fn(), startRefresh: vi.fn(),
+  activateEnvironment: vi.fn(), fetchEnvironments: vi.fn(), fetchRefreshStatus: vi.fn(), fetchReportDefs: vi.fn(), fetchSyncStatus: vi.fn(), fetchWhoami: vi.fn(), startOktaCapture: vi.fn(), startRefresh: vi.fn(),
 }))
 vi.mock('../hooks/useToast', () => ({ toast: vi.fn() }))
 
@@ -138,13 +139,25 @@ describe('results', () => {
 })
 
 describe('actions and environments', () => {
-  it('Ctrl+1 runs the first action (Refresh)', async () => {
+  // 5.57.0 review: the Ctrl/Cmd+1 to 4 shortcuts were removed (browsers reserve them for tab switching).
+  it('Ctrl+1 does nothing and no shortcut hints are shown; Enter on Refresh still runs it', async () => {
     renderWithClient(<Harness />)
     const input = await openMenu()
     await option(/Refresh everything/)
     fireEvent.keyDown(input, { key: '1', ctrlKey: true })
+    expect(startRefresh).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/(Ctrl|⌘)\s*1/)
+    fireEvent.change(input, { target: { value: 'refresh everything' } })
+    await option(/Refresh everything/)
+    fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(startRefresh).toHaveBeenCalledWith('prod-example', undefined))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+  it.each([[false, 'Recording started'], [true, 'A recording is already running']])('Record now (already running: %s) says %s', async (already, title) => {
+    vi.mocked(startOktaCapture).mockResolvedValue({ started: !already, already_running: already } as never)
+    renderWithClient(<Harness />)
+    fireEvent.click(await (async () => { await openMenu(); return await option(/Record now/) })())
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title })))
   })
   it('switching environment asks first, and Escape goes back before closing', async () => {
     vi.mocked(activateEnvironment).mockResolvedValue({ activated: true, active: 'dev-example' })

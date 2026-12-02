@@ -19,8 +19,6 @@ import { useContext } from 'react'
 import type { CommandMenuNav } from './CommandMenuHost'
 
 const ICON: Record<EntryKind, typeof Search> = { action: Play, destination: Navigation, report: FileText, environment: Server, person: UserRound, group: Users }
-const MAX_SHORTCUTS = 4
-const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 function Key({ children }: { children: ReactNode }) {
   return <kbd className="inline-flex min-w-5 items-center justify-center rounded border border-border-input bg-bg-subtle px-1 text-xs font-medium text-text-dim">{children}</kbd>
@@ -55,8 +53,6 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
   const [confirm, setConfirm] = useState<Extract<CommandEntry['target'], { type: 'environment' }> | null>(null)
   const groups = useMemo(() => rankEntries(entries, query), [entries, query])
   const flat = useMemo(() => groups.flatMap(g => g.items), [groups])
-  // The numbers belong to the actions, not to the ranking: Refresh stays 1 however the list is ordered.
-  const shortcuts = useMemo(() => new Map(entries.filter(e => e.kind === 'action').slice(0, MAX_SHORTCUTS).map((e, i) => [e.id, i + 1])), [entries])
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   // What had focus before the menu opened gets it back when the menu closes (the dialog only does this for its own trigger button).
@@ -89,7 +85,7 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
     else if (t.action === 'refresh') void startRefresh()
     else if (t.action === 'record' && active) {
       startOktaCapture(active, 'ad_accounts').then(
-        () => { toast({ title: 'Recording started', description: 'The AD account changes report shows it when it finishes.', variant: 'success' }); void queryClient.invalidateQueries({ queryKey: ['ad_account_changes', active] }) },
+        (r) => { toast(r.already_running ? { title: 'A recording is already running', description: 'The AD account changes report shows it when it finishes.', variant: 'success' } : { title: 'Recording started', description: 'The AD account changes report shows it when it finishes.', variant: 'success' }); void queryClient.invalidateQueries({ queryKey: ['ad_account_changes', active] }) },
         (e: Error) => toast({ title: 'Could not record the accounts', description: e.message, variant: 'error' }))
     } else if (t.action === 'lock') {
       lockSettings().then(
@@ -103,12 +99,6 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && /^[1-4]$/.test(e.key)) {
-      const hit = flat.find(r => shortcuts.get(r.entry.id) === Number(e.key))
-      e.preventDefault()
-      if (hit && !confirm) run(hit.entry)
-      return
-    }
     if (confirm) {
       if (e.key === 'Enter') { e.preventDefault(); onClose(); activate.mutate(confirm) }
       return
@@ -124,7 +114,6 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
     }
   }
 
-  const mod = isMac() ? '⌘' : 'Ctrl'
   let optionIndex = -1
   const activeId = !confirm && flat.length ? `cmd-opt-${current}` : undefined
 
@@ -148,7 +137,7 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
               autoComplete="off" spellCheck={false} ref={inputRef}
               value={query} onChange={e => { setQuery(e.target.value); setConfirm(null) }}
               placeholder={`Search pages, reports${accessCtx?.model ? ', people' : ''} and actions`}
-              className="h-12 min-w-0 flex-1 border-0 bg-transparent text-sm text-text placeholder:text-text-faint focus-visible:!outline-offset-[-3px]"
+              className="h-12 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-sm text-text placeholder:text-text-faint focus-visible:!outline-offset-[-3px]"
             />
             <span className="shrink-0 text-xs text-text-faint" role="status">{query.trim() ? `${flat.length} ${flat.length === 1 ? 'match' : 'matches'}` : ''}</span>
           </div>
@@ -174,7 +163,6 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
                       const i = optionIndex
                       const Icon = r.entry.kind === 'action' && r.entry.label === 'Lock now' ? Lock : ICON[r.entry.kind] ?? Boxes
                       const sel = i === current
-                      const n = shortcuts.get(r.entry.id)
                       return (
                         <div key={r.entry.id} id={`cmd-opt-${i}`} role="option" aria-selected={sel}
                           onMouseMove={() => { if (!sel) setActiveIndex(i) }} onMouseDown={e => e.preventDefault()} onClick={() => run(r.entry)}
@@ -184,8 +172,7 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
                             <div className="truncate text-sm text-text"><HighlightedText text={r.entry.label} indices={r.labelHits} /></div>
                             <div className="truncate text-xs text-text-dim">{r.entry.context}</div>
                           </div>
-                          {n ? <span className="shrink-0 text-xs text-text-dim">{mod} {n}</span>
-                            : sel ? <CornerDownLeft size={14} className="shrink-0 text-text-faint" aria-hidden="true" /> : null}
+                          {sel ? <CornerDownLeft size={14} className="shrink-0 text-text-faint" aria-hidden="true" /> : null}
                         </div>
                       )
                     })}
@@ -200,7 +187,6 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
             <span className="inline-flex items-center gap-1.5"><Key>↑</Key><Key>↓</Key> move</span>
             <span className="inline-flex items-center gap-1.5"><Key>↵</Key> open</span>
             <span className="inline-flex items-center gap-1.5"><Key>esc</Key> close</span>
-            {shortcuts.size > 0 && <span className="inline-flex items-center gap-1.5"><Key>{mod}</Key><Key>1</Key>-<Key>{shortcuts.size}</Key> actions</span>}
             <span className="ml-auto hidden min-[760px]:inline">Your search stays in this browser.</span>
           </div>
         </Dialog.Content>
