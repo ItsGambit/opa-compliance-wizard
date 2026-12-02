@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccessModel } from '../../types'
 import { UserRail } from './UserRail'
 
@@ -55,5 +56,70 @@ describe('UserRail (the Users view list, P4)', () => {
     render(<UserRail users={many} onSelect={vi.fn()} />)
     expect(screen.getAllByRole('option')).toHaveLength(50)
     expect(screen.getByText(/… 30 more: search to narrow the list/)).toBeTruthy()
+  })
+})
+
+
+describe('UserRail status chips (5.57.0)', () => {
+  beforeEach(() => localStorage.clear())
+  const flags = { u1: null, u2: 'inactive', u3: null, u4: null } as const
+  const privilegedIds = new Set(['u1', 'u2'])
+  function Harness({ initial = [] as string[], withOkta = true }) {
+    const [st, setSt] = useState(initial)
+    return <UserRail users={users} flags={withOkta ? flags : undefined} privilegedIds={privilegedIds} statuses={st} onStatusesChange={setSt} onSelect={vi.fn()} />
+  }
+  const names = () => screen.getAllByRole('option').map(o => o.textContent)
+
+  it('shows Privileged, Okta inactive and Service accounts with their counts as toggle buttons, and narrows the list', () => {
+    render(<Harness />)
+    const group = screen.getByRole('group', { name: 'Status' })
+    const chips = Array.from(group.querySelectorAll('button'))
+    expect(chips.map(c => c.textContent)).toEqual(['Privileged 2', 'Okta inactive 1', 'Service accounts 1'])
+    expect(chips.map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false'])
+    expect(screen.getByRole('status').textContent).toBe('4 users')
+    fireEvent.click(chips[0])
+    expect(chips[0].getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toHaveLength(2)
+    expect(screen.getByRole('status').textContent).toBe('2 of 4 users')
+    fireEvent.click(chips[1])                                        // both must hold
+    expect(names()).toEqual([expect.stringContaining('Blake Example')])
+    fireEvent.click(chips[2])                                        // no service account is privileged and Okta-inactive
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
+    expect(screen.getByText('No user has all of these statuses.')).toBeTruthy()
+    fireEvent.click(chips[2]); fireEvent.click(chips[1]); fireEvent.click(chips[0])
+    expect(names()).toHaveLength(4)
+  })
+
+  it('a status from the URL narrows on load; the Okta chip is absent, and its status ignored, until a lookup exists', () => {
+    render(<Harness initial={['okta_inactive', 'service']} withOkta={false} />)
+    expect(Array.from(screen.getByRole('group', { name: 'Status' }).querySelectorAll('button')).map(c => c.textContent)).toEqual(['Privileged 2', 'Service accounts 1'])
+    expect(names()).toEqual([expect.stringContaining('svc-reporting')])
+  })
+
+  it('works from the keyboard: Space and Enter press a chip', () => {
+    render(<Harness />)
+    const chip = screen.getByRole('button', { name: /^Service accounts/ })
+    chip.focus()
+    expect(document.activeElement).toBe(chip)
+    fireEvent.click(chip)                                            // the browser turns Enter and Space on a button into this click
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('saves the chips as a named view that outlives a remount, applies it, and keeps no names or search text', () => {
+    const first = render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: /^Privileged/ }))
+    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'avery' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Admins' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
+    const stored = localStorage.getItem('ocw-views') as string
+    expect(JSON.parse(stored).views).toEqual([{ page: 'users', name: 'Admins', query: 'status=privileged' }])
+    expect(stored).not.toMatch(/avery|Avery/)
+    first.unmount()
+    render(<Harness />)
+    expect(names()).toHaveLength(4)
+    fireEvent.click(screen.getByRole('button', { name: 'Admins' }))
+    expect(screen.getByRole('button', { name: /^Privileged/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toHaveLength(2)
   })
 })

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { AlertTriangle, Download, PackageCheck } from 'lucide-react'
 import { useEnvironments, useReportDefs, useSyncStatus } from '../api/hooks'
@@ -6,8 +7,11 @@ import { ComplianceReportDetail } from './ComplianceReportDetail'
 import { toast } from '../hooks/useToast'
 import { ErrorNotice } from './ErrorNotice'
 import { Badge } from './ui/Badge'
-import { GroupRow, Table, TH, TR, TD } from './ui/DataTable'
+import { Table, TH, TR, TD } from './ui/DataTable'
 import { PageHeader } from './ui/PageHeader'
+import { Tabs } from './ui/Tabs'
+import { ViewBar } from './ui/ViewBar'
+import { CRITERIA } from '../utils/route'
 import { pageMeta } from '../utils/pageMeta'
 import { CARD_EXPORT_DAYS, cardExportRange, downloadReportCsv, eventCount } from '../utils/reportExports'
 
@@ -17,7 +21,17 @@ const CONTROL_LABELS: Record<ComplianceControl, string> = {
   CC8: 'Change management, CC8',
 }
 
-const CONTROL_ORDER: ComplianceControl[] = ['CC6', 'CC7', 'CC8']
+const CONTROL_ORDER: ComplianceControl[] = [...CRITERIA]
+
+/** Every control a report is mapped to (the ones it lists in `controls`, like "CC6.1", else its single `control`, like "CC6"). */
+function criteriaOf(def: ComplianceReportDef): string[] {
+  return def.controls?.length ? def.controls.map(c => c.id) : [def.control]
+}
+
+/** The criterion tabs a report belongs to: the family of each of its controls ("CC6.1" is CC6), so a report mapped to two families is in both. */
+function familiesOf(def: ComplianceReportDef): string[] {
+  return [...new Set(criteriaOf(def).map(id => id.split('.')[0]))]
+}
 
 /** One report as a table row. The CSV button is always visible (it used to appear on hover only, which a keyboard or a touch screen never saw). */
 function ReportRow({ def, environment, onClick }: { def: ComplianceReportDef; environment: string | undefined; onClick: () => void }) {
@@ -33,7 +47,7 @@ function ReportRow({ def, environment, onClick }: { def: ComplianceReportDef; en
     },
     onError: (err: Error) => toast({ title: `Could not export "${def.label}"`, description: err.message, variant: 'error' }),
   })
-  const criteria = def.controls?.length ? def.controls.map(c => c.id) : [def.control]
+  const criteria = criteriaOf(def)
 
   return (
     <TR>
@@ -76,9 +90,15 @@ interface Props {
   onSelectReport: (key: string | null) => void
   /** 5.53.0: opens the Evidence package page (it replaced "Export all (CSV)" here; one export path for everything is 5.54.0). */
   onOpenEvidencePackage?: () => void
+  /** 5.57.0: the criterion tab, from the hash query (`?criterion=CC6`); null is "All". Optional so the list also works on its own. */
+  criterion?: string | null
+  onCriterionChange?: (criterion: string | null) => void
 }
 
-export function ComplianceReports({ selectedReport, onSelectReport, onOpenEvidencePackage }: Props) {
+export function ComplianceReports({ selectedReport, onSelectReport, onOpenEvidencePackage, criterion: criterionProp, onCriterionChange }: Props) {
+  const [localCriterion, setLocalCriterion] = useState<string | null>(null)
+  const criterion = criterionProp !== undefined ? criterionProp : localCriterion
+  const setCriterion = (c: string | null) => { if (onCriterionChange) onCriterionChange(c); else setLocalCriterion(c) }
   const { data: environments } = useEnvironments()
   const activeEnv = environments?.active ?? undefined  // null (no active env) -> undefined, which the hooks treat as "disabled"
   const { data: reports, isError: reportsError, error: reportsErrorValue, refetch: refetchReports, isFetching: reportsFetching } = useReportDefs(activeEnv)
@@ -94,10 +114,14 @@ export function ComplianceReports({ selectedReport, onSelectReport, onOpenEviden
     }
   }
 
-  const grouped = CONTROL_ORDER.map(control => ({
-    control,
-    reports: (reports ?? []).filter(r => r.control === control),
-  })).filter(g => g.reports.length > 0)
+  const all = reports ?? []
+  const shown = criterion ? all.filter(r => familiesOf(r).includes(criterion)) : all
+  // One tab per criterion that has a report, in CC order; a criterion in the URL that has none still opens (an empty tab), so a stale link says so.
+  const tabs = [
+    { value: 'all', label: 'All', count: all.length },
+    ...CONTROL_ORDER.filter(c => all.some(r => familiesOf(r).includes(c)) || c === criterion)
+      .map(c => ({ value: c as string, label: CONTROL_LABELS[c], count: all.filter(r => familiesOf(r).includes(c)).length })),
+  ]
 
   const syncState = syncStatus?.sync_state
 
@@ -137,21 +161,33 @@ export function ComplianceReports({ selectedReport, onSelectReport, onOpenEviden
       )}
       {!reports && !reportsError && <div className="text-sm text-text-faint">Loading reports…</div>}
 
-      {grouped.length > 0 && (
-        <Table aria-label="Compliance reports" compact="scroll" minWidth={760}>
-          <thead>
-            <tr><TH keep>Report</TH><TH>Criteria</TH><TH>Covers</TH><TH align="right">{/* UI-14: this count covers the whole archive; the report itself opens on the last 90 days. */}Events, all time</TH><TH keep align="right">Actions</TH></tr>
-          </thead>
-          {/* The CC6 / CC7 / CC8 groups stay as heading rows until the criterion tabs of a later release. */}
-          {grouped.map(({ control, reports: controlReports }) => (
-            <tbody key={control}>
-              <GroupRow colSpan={5}>{CONTROL_LABELS[control]}</GroupRow>
-              {controlReports.map(def => (
-                <ReportRow key={def.key} def={def} environment={activeEnv} onClick={() => onSelectReport(def.key)} />
-              ))}
-            </tbody>
-          ))}
-        </Table>
+      {reports && reports.length > 0 && (
+        <>
+          <div className="flex flex-col gap-3">
+            <ViewBar page="reports" selection={criterion ? [criterion] : []} onApply={sel => setCriterion(sel[0] ?? null)} what="reports list" />
+            <Tabs label="Criterion" idBase="criterion" panelId="criterion-panel" value={criterion ?? 'all'} options={tabs}
+              onChange={v => setCriterion(v === 'all' ? null : v)} />
+          </div>
+          <p className="m-0 text-xs text-text-dim" role="status">
+            {criterion ? `${shown.length} of ${all.length} report${all.length === 1 ? '' : 's'} map to ${CONTROL_LABELS[criterion as ComplianceControl] ?? criterion}.` : `${all.length} report${all.length === 1 ? '' : 's'}.`}
+          </p>
+          <div role="tabpanel" id="criterion-panel" aria-labelledby={`criterion-tab-${criterion ?? 'all'}`}>
+            {shown.length > 0 ? (
+              <Table aria-label="Compliance reports" compact="scroll" minWidth={760}>
+                <thead>
+                  <tr><TH keep>Report</TH><TH>Criteria</TH><TH>Covers</TH><TH align="right">{/* UI-14: this count covers the whole archive; the report itself opens on the last 90 days. */}Events, all time</TH><TH keep align="right">Actions</TH></tr>
+                </thead>
+                <tbody>
+                  {shown.map(def => (
+                    <ReportRow key={def.key} def={def} environment={activeEnv} onClick={() => onSelectReport(def.key)} />
+                  ))}
+                </tbody>
+              </Table>
+            ) : (
+              <div className="text-sm text-text-dim">No report maps to this criterion.</div>
+            )}
+          </div>
+        </>
       )}
       {reports && reports.length === 0 && (
         <div className="text-sm text-text-faint">No reports available.</div>

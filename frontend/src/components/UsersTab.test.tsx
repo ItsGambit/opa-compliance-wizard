@@ -136,4 +136,19 @@ describe('UsersTab', () => {
     expect(within(detail).getByRole('table', { name: 'Recent activity' })).toBeTruthy()
     expect(within(detail).getByText(/^Source: archive \+ live/)).toBeTruthy()
   })
+
+  it('the Privileged chip counts people in a group that carries an OPA admin role, and narrows the rail (5.57.0)', () => {
+    const model = { ...exampleModel, groups: [{ id: 'g1', name: 'Group A', roles: ['pam_admin'] }, { id: 'g2', name: 'Group B', roles: [] }, { id: 'g3', name: 'Group C', roles: ['resource_admin'], deleted_at: '2026-01-01T00:00:00Z' }],
+      users: [
+        { ...exampleUser, id: 'p1', name: 'one@example.test', details: { full_name: 'Person One' }, groups: [{ id: 'g1', name: 'Group A' }] },
+        { ...exampleUser, id: 'p2', name: 'two@example.test', details: { full_name: 'Person Two' }, groups: [{ id: 'g2', name: 'Group B' }] },
+        { ...exampleUser, id: 'p3', name: 'three@example.test', details: { full_name: 'Person Three' }, groups: [{ id: 'g3', name: 'Group C' }] },   // a deleted group grants nothing
+      ] } as unknown as AccessModel
+    renderWithClient(<UsersTab model={model} onUserGroupRemoved={vi.fn()} />)
+    const chip = screen.getByRole('button', { name: /^Privileged/ })
+    expect(chip.textContent).toBe('Privileged 1')
+    fireEvent.click(chip)
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(screen.getAllByRole('option')[0].textContent).toContain('Person One')
+  })
 })

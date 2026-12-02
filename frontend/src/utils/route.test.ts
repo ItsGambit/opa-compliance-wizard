@@ -105,3 +105,31 @@ describe('Settings routes (5.56.0)', () => {
     expect(settings('#/reports/browse/mfa_enforcement').reportKey).toBe('mfa_enforcement')
   })
 })
+
+describe('the hash query (5.57.0)', () => {
+  const access: RouteVocabulary = { ...vocab, accessSubTabs: ['users', 'groups'] }
+  it('reads a criterion and status chips only against the enumerations, in a fixed order', () => {
+    expect(parseRoute('#/reports/browse?criterion=CC6', vocab).criterion).toBe('CC6')
+    expect(parseRoute('#/reports/browse/mfa_enforcement?criterion=CC8', vocab)).toMatchObject({ reportKey: 'mfa_enforcement', criterion: 'CC8' })
+    expect(parseRoute('#/access/users?status=okta_inactive,privileged', access).statuses).toEqual(['privileged', 'okta_inactive'])
+    for (const bad of ['criterion=CC9', 'criterion=<script>', 'criterion=', 'criterion=cc6', 'x=CC6', 'criterion=%E0%A4%A']) {
+      expect(parseRoute(`#/reports/browse?${bad}`, vocab).criterion, bad).toBeNull()
+    }
+    expect(parseRoute('#/access/users?status=admin,privileged,privileged,__proto__', access).statuses).toEqual(['privileged'])
+  })
+  it('ignores the query where it has no meaning', () => {
+    expect(parseRoute('#/reports/secrets_access?criterion=CC6', vocab).criterion).toBeNull()
+    expect(parseRoute('#/access/groups?status=privileged', access).statuses).toEqual([])
+    expect(parseRoute('#/builder?criterion=CC6', vocab)).toEqual({ ...defaultRoute(vocab), tab: 'builder' })
+  })
+  it('round-trips and writes only valid values', () => {
+    for (const r of [
+      { ...defaultRoute(access), tab: 'reports', criterion: 'CC7' },
+      { ...defaultRoute(access), tab: 'reports', reportKey: 'k1', criterion: 'CC6' },
+      { ...defaultRoute(access), tab: 'access', accessSubTab: 'users', statuses: ['privileged', 'service'] },
+    ]) expect(parseRoute(routeToHash(r, access), access)).toEqual(r)
+    expect(routeToHash({ ...defaultRoute(access), tab: 'reports', criterion: '<b>' }, access)).toBe('#/reports/browse')
+    expect(routeToHash({ ...defaultRoute(access), tab: 'access', accessSubTab: 'users', statuses: ['nope'] }, access)).toBe('#/access/users')
+    expect(sameRoute({ ...defaultRoute(access), criterion: 'CC6' }, { ...defaultRoute(access), criterion: null })).toBe(false)
+  })
+})

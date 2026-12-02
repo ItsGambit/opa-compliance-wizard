@@ -28,6 +28,9 @@ interface Props {
    * Access Explorer otherwise only does on an explicit Refresh click --
    * we already know the outcome of a successful removal locally. */
   onUserGroupRemoved: (userId: string, groupId: string) => void
+  /** 5.57.0: the status chips in force and how to change them (the hash query); local state when not given. */
+  statuses?: string[]
+  onStatusesChange?: (statuses: string[]) => void
 }
 
 /** "38 servers, 2 secret folders, 1 SaaS account": what the user's policies reach, with counts, in the detail summary line. */
@@ -39,7 +42,10 @@ function reachText(resources: ReturnType<typeof aggregateResources>): string {
   }).join(', ')
 }
 
-export function UsersTab({ model, okta, onUserGroupRemoved }: Props) {
+export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesProp, onStatusesChange }: Props) {
+  const [localStatuses, setLocalStatuses] = useState<string[]>([])
+  const statuses = statusesProp ?? localStatuses
+  const setStatuses = (s: string[]) => { if (onStatusesChange) onStatusesChange(s); else setLocalStatuses(s) }
   const [userId, setUserId] = useState<string | undefined>(undefined)
   // One stable "now" per screen so relative times do not shift while reading.
   const [now] = useState(() => Date.now())
@@ -47,6 +53,12 @@ export function UsersTab({ model, okta, onUserGroupRemoved }: Props) {
   const isServiceAccount = user?.user_type === 'service'
 
   const flags = useMemo(() => (okta ? Object.fromEntries(Object.entries(okta.users).map(([id, u]) => [id, u.flag])) : undefined), [okta])
+
+  // "Privileged": a member of a group that carries an OPA admin role (the same rule as the detail card's "powerful" role).
+  const privilegedIds = useMemo(() => {
+    const adminGroups = new Set(model.groups.filter(g => !g.deleted_at && (g.roles ?? []).some(r => /admin$/.test(r))).map(g => g.id))
+    return new Set(model.users.filter(u => u.groups.some(g => adminGroups.has(g.id))).map(u => u.id))
+  }, [model.groups, model.users])
 
   const oktaFlag = user ? okta?.users[user.id]?.flag ?? null : null
   const groupIds = useMemo(() => new Set(user?.groups.map(g => g.id) ?? []), [user])
@@ -126,7 +138,7 @@ export function UsersTab({ model, okta, onUserGroupRemoved }: Props) {
 
   const rail = (
     <>
-      <UserRail users={model.users} flags={flags} selectedId={userId} onSelect={setUserId} />
+      <UserRail users={model.users} flags={flags} privilegedIds={privilegedIds} statuses={statuses} onStatusesChange={setStatuses} selectedId={userId} onSelect={setUserId} />
       {user && (
         <>
           <RailGroupsExpander
