@@ -80,7 +80,7 @@ export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore,
       <PageHeader
         group="Admin"
         title="Settings"
-        subtitle={`${listWords(visible.map(s => TITLES[s].toLowerCase()))}. Protected sections ask for MFA once, then stay open for 10 minutes.`.replace(/^./, c => c.toUpperCase())}
+        subtitle={`Sections: ${listWords(visible.map(s => TITLES[s]))}. Protected sections ask for MFA once, then stay open for 10 minutes.`}
       />
       <div className="flex flex-col gap-5 min-[760px]:flex-row min-[760px]:gap-8">
         {/* Links on every width (a select that navigated on change surprised keyboard and screen-reader users, WCAG 3.2.2):

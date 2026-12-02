@@ -51,7 +51,7 @@ const NARROW_ONLY = '@min-[760px]:hidden'
 export function TH({ align = 'left', keep, narrow, wrap, children, scope = 'col' }: { align?: 'left' | 'right'; keep?: boolean; narrow?: boolean; wrap?: boolean; children?: ReactNode; scope?: 'col' | 'row' }) {
   const compact = useContext(CompactContext)
   return (
-    <th scope={scope} className={`bg-bg-subtle px-3.5 py-2.5 text-[0.8125rem] font-semibold ${wrap ? '' : 'whitespace-nowrap'} text-text-faint ${align === 'right' ? 'text-right' : 'text-left'} ${compact === 'hide' && !keep ? HIDE : ''} ${narrow ? NARROW_ONLY : ''}`}>
+    <th scope={scope} className={`bg-bg-subtle px-3.5 py-2.5 text-[0.8125rem] font-semibold ${wrap ? '' : 'whitespace-nowrap'} text-text-faint ${align === 'right' ? 'text-right' : 'text-left'} ${compact === 'hide' && !keep && !narrow ? HIDE : ''} ${narrow ? NARROW_ONLY : ''}`}>
       {children}
     </th>
   )

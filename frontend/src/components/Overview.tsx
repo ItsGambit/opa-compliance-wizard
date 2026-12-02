@@ -219,11 +219,11 @@ function rowHead(name: string, sub: string) {
 }
 
 /** One source row. On a narrow table the Detail column is hidden and the row opens to show it (the toggle exists only there). */
-function SRow({ id, name, sub, when: whenCell, detail, status, open, setOpen }: { id: string; name: string; sub: string; when: ReactNode; detail: ReactNode; status: ReactNode; open: string | null; setOpen: (v: string | null) => void }) {
+function SRow({ id, name, sub, when: whenContent, detail, status, open, setOpen }: { id: string; name: string; sub: string; when: ReactNode; detail: ReactNode; status: ReactNode; open: string | null; setOpen: (v: string | null) => void }) {
   return (
     <ExpandableRow id={id} narrowOnly expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} label={name} colSpan={5}
-      cells={<>{rowHead(name, sub)}{whenCell}<TD>{detail}</TD><TD keep>{status}</TD></>}
-      detail={<div className="pt-1 text-sm text-text-dim">{detail}</div>} />
+      cells={<>{rowHead(name, sub)}<TD>{whenContent}</TD><TD>{detail}</TD><TD keep>{status}</TD></>}
+      detail={<div className="flex flex-col gap-1 pt-1 text-sm text-text-dim"><div><span className="text-text-faint">Last completed: </span>{whenContent}</div><div>{detail}</div></div>} />
   )
 }
 
@@ -238,7 +238,7 @@ function SourcesTable({ o, chain, canAdmin }: { o: OverviewData; canAdmin: boole
   const stale = m.built_at ? staleBadgeText(m.built_at, now) : null
   const sched = s.refresh
   const lastRun = sched?.last_scheduled?.finished_at ?? null
-  const when = (iso: string | null | undefined) => <TD>{iso ? formatDateTimeZone(iso) : <span className="text-text-faint">Not yet</span>}</TD>
+  const when = (iso: string | null | undefined) => iso ? formatDateTimeZone(iso) : <span className="text-text-faint">Not yet</span>
   return (
     <section aria-label="Where the figures come from" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -272,7 +272,7 @@ function SourcesTable({ o, chain, canAdmin }: { o: OverviewData; canAdmin: boole
               })() : <span>No readable snapshot yet{s.okta_snapshot.newest_attempt_status === 'refused' ? ': Okta refused the last capture' : ''}.</span>}</>}
             status={<>{!s.okta_snapshot.captured_at ? <Badge tone={s.okta_snapshot.newest_attempt_status === 'refused' ? 'bad' : 'neutral'}>{s.okta_snapshot.newest_attempt_status === 'refused' ? 'Refused' : 'None yet'}</Badge>
               : s.okta_snapshot.newest_attempt_status === 'refused' ? <Badge tone="bad">Refused</Badge> : <Badge tone="ok">Chained</Badge>}</>} open={open} setOpen={setOpen} />
-          <SRow id="src-org" name="Okta org" sub="size of the org" when={<TD><span className="text-text-faint">n/a</span></TD>}
+          <SRow id="src-org" name="Okta org" sub="size of the org" when={<span className="text-text-faint">n/a</span>}
             detail={<>{s.okta_org.users != null ? `${s.okta_org.users.toLocaleString()} users${s.okta_org.host ? ` in ${s.okta_org.host}` : ''} (informational)` : 'No count yet'}</>}
             status={<Badge tone="neutral">Informational</Badge>} open={open} setOpen={setOpen} />
           <SRow id="src-archive" name="System Log archive" sub="what happened" when={when(s.archive.last_sync_completed_at)}

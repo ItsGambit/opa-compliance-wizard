@@ -195,3 +195,27 @@ describe('PageHeader', () => {
     expect(screen.getByRole('button', { name: 'Export' })).toBeTruthy()
   })
 })
+
+describe('Table narrow columns (5.56.0 r3)', () => {
+  it('a narrow-only header is not hidden by the hide mode, and each row has as many cells as the header has columns', () => {
+    render(
+      <Table aria-label="demo" compact="hide">
+        <thead><tr><TH narrow><span className="sr-only">Show details</span></TH><TH keep>Name</TH><TH>Secondary</TH><TH keep>Status</TH></tr></thead>
+        <tbody>
+          <ExpandableRow id="r1" narrowOnly expanded={false} onToggle={() => {}} label="one" colSpan={4}
+            cells={<><TD keep>one</TD><TD>second</TD><TD keep>ok</TD></>} detail={<span>more</span>} />
+        </tbody>
+      </Table>,
+    )
+    const heads = screen.getAllByRole('columnheader', { hidden: true })
+    const narrow = heads[0]
+    expect(narrow.className).toContain('@min-[760px]:hidden')       // hidden on a wide table only
+    expect(narrow.className).not.toContain('@max-[760px]:hidden')   // never hidden on a narrow one
+    expect(heads[2].className).toContain('@max-[760px]:hidden')      // an ordinary column still hides
+    const row = screen.getByRole('button', { name: 'Show details: one' }).closest('tr')!
+    expect(row.children.length).toBe(heads.length)
+    // The toggle cell and its header hide together, so the columns line up at both widths.
+    expect(row.children[0].className).toContain('@min-[760px]:hidden')
+    expect(row.children[2].className).toContain('@max-[760px]:hidden')
+  })
+})

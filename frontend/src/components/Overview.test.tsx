@@ -420,4 +420,14 @@ describe('OverviewPage strip and sources table (5.56.0)', () => {
     expect(screen.getAllByText(/Refresh reads OPA and Okta again/)).toHaveLength(1)
     expect(within(sources).queryByText(/· last run \d/)).toBeNull()
   })
+
+  it('5.56.0 r3: the opened detail of a source row repeats its "Last completed" time (that column is hidden on a narrow table)', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const table = screen.getByRole('table', { name: /Where the figures come from/ })
+    const toggle = within(table).getByRole('button', { name: 'Show details: System Log archive' })
+    fireEvent.click(toggle)
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(detail.textContent).toMatch(/Last completed: .*20\d\d/)
+  })
 })

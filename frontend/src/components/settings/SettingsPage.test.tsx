@@ -1,6 +1,6 @@
 /** The Settings page (5.56.0): a section per URL, the sub-navigation, who sees what, and that nothing behind the Settings unlock is mounted
  * (so nothing is fetched) before it. */
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   fetchAccessControl, fetchBanner, fetchOrphanedArchives, fetchSettingsEnvironments, fetchSettingsStatus, fetchSharedPermissions, fetchSyncStatus, fetchCsvFiles, fetchWhoami,
@@ -89,8 +89,11 @@ describe('the page', () => {
     expect(screen.queryByLabelText('Settings section')).toBeNull()
     const nav = screen.getByRole('navigation', { name: 'Settings sections' })
     expect(Array.from(nav.querySelectorAll('a')).map(a => a.getAttribute('href'))).toEqual(['#/settings/environments', '#/settings/about'])
-    expect(screen.getByText(/^Environments and about\./)).toBeTruthy()
+    expect(screen.getByText(/^Sections: Environments and About\./)).toBeTruthy()
     expect(screen.queryByText(/orphaned archives/i)).toBeNull()
+    cleanup()
+    page({ isAdmin: true, canAdmin: true })
+    expect(screen.getByText(/^Sections: Environments, Access control, Shared permissions, Announcement banner, Orphaned archives and About\./)).toBeTruthy()   // proper names keep their capitals
   })
 })
 
