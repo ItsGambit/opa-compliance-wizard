@@ -10,7 +10,6 @@ import { AnnouncementBanner } from './components/AnnouncementBanner'
 import { AuditLogPage } from './components/AuditLogPage'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
-import { EnvironmentSetup } from './components/EnvironmentSetup'
 import { Footer } from './components/Footer'
 import { FolderBuilder } from './components/FolderBuilder'
 import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
@@ -30,6 +29,8 @@ import { canAdminFrom } from './utils/whoami'
 import { SettingsGate } from './components/SettingsGate'
 import { SettingsPage, type SettingsSectionId } from './components/settings/SettingsPage'
 import { TopBar } from './components/layout/TopBar'
+import { CommandMenuHost } from './components/CommandMenuHost'
+import { FirstRunSetup, SetupCard } from './components/SetupChecklist'
 import { PageHeader } from './components/ui/PageHeader'
 import { pageMeta } from './utils/pageMeta'
 import { SharedEnvironmentNotice } from './components/SharedEnvironmentNotice'
@@ -329,7 +330,7 @@ export default function App() {
         <AnnouncementBanner />
         <div className="px-6 py-8">
           <div className="max-w-4xl mx-auto">
-            <EnvironmentSetup draft={restore?.action === 'environment.upsert' ? restore.environmentDraft : undefined} />
+            <FirstRunSetup draft={restore?.action === 'environment.upsert' ? restore.environmentDraft : undefined} />
           </div>
           <Footer />
         </div>
@@ -364,11 +365,13 @@ export default function App() {
 
         <EnvironmentScope scopeKey={scopeKey}>
         <AccessModelProvider>
+        <CommandMenuHost navigate={navigate} openSettings={s => openSettings(s)} canAdmin={canAdmin} isAdmin={!!whoami?.is_admin} canViewOverview={canViewOverview} />
         <main className="min-w-0 flex-1 overflow-y-auto px-3.5 py-4 min-[760px]:px-8 min-[760px]:py-7 flex flex-col gap-4 min-[760px]:gap-[22px]">
           {showGenericHeader && <PageHeader group={generic.group} title={generic.title} subtitle={generic.subtitle} />}
 
           <SharedEnvironmentNotice />
 
+          {activeTab === 'overview' && canViewOverview && <SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} />}
           {activeTab === 'overview' && canViewOverview && <OverviewPage onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
