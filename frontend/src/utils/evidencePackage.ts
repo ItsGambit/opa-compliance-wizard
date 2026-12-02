@@ -33,6 +33,13 @@ export function last12Months(now: Date = new Date()): EvidencePeriod {
   return { start: iso(start), end: iso(end) }
 }
 
+/** The 90 days ending yesterday (UTC), for the Overview's coverage ring. */
+export function last90Days(now: Date = new Date()): EvidencePeriod {
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1))
+  const start = new Date(end.getTime() - 89 * 86_400_000)
+  return { start: iso(start), end: iso(end) }
+}
+
 export type PeriodPreset = 'last_quarter' | 'last_12_months' | 'custom'
 
 export function presetPeriod(preset: Exclude<PeriodPreset, 'custom'>, now: Date = new Date()): EvidencePeriod {

@@ -278,3 +278,31 @@ def evidence_readiness(now, archive, okta_snapshot_at):
     rows.append({"group": "Service Accounts and Secrets Access", "reports": ["Live roster merged with archive history"], "built_from": "Live + archive",
                  "current_through": archive.get("newest")})
     return rows
+
+
+REFRESH_HISTORY_RUNS = 30
+_FAILED_STATES = ("refused", "error", "timed_out", "partial", "skipped")
+
+
+def refresh_history(entries):
+    """5.57.0: the last runs for the Overview's history chart, from `refresh.completed` audit entries (newest first in, oldest first out).
+    Only the time the run started, its length, a three-way outcome and its trigger leave here: no actor, no environment name, no message.
+    Archive viewers can read the Overview, so nothing else of an entry may be copied."""
+    out = []
+    for e in entries[:REFRESH_HISTORY_RUNS]:
+        d = e.get("details") if isinstance(e.get("details"), dict) else {}
+        try:
+            ended = datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00"))
+            if ended.tzinfo is None:
+                ended = ended.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        seconds = d.get("seconds")
+        seconds = round(float(seconds), 1) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds >= 0 else None
+        states = list(d["outcome"].values()) if isinstance(d.get("outcome"), dict) else []
+        outcome = "failed_part" if any(s in _FAILED_STATES for s in states) else "stopped" if "cancelled" in states else "ok"
+        started = ended - timedelta(seconds=seconds or 0)
+        out.append({"started_at": _iso(started), "seconds": seconds, "outcome": outcome,
+                    "trigger": d.get("trigger") if d.get("trigger") in ("manual", "scheduled") else "other"})
+    out.reverse()
+    return out

@@ -2064,6 +2064,35 @@ def read_audit_log(limit=200, offset=0):
     return entries
 
 
+def read_audit_entries_for(action, name, limit=30, max_lines=20000):
+    """5.57.0: the newest `limit` entries (newest first) whose action is `action` and whose details name the environment `name`,
+    read from the end of the log. At most `max_lines` lines are looked at, so a log with few such entries costs a bounded read."""
+    path = _audit_log_path()
+    if not os.path.isfile(path) or limit <= 0:
+        return []
+    needle = f'"{action}"'.encode("utf-8")
+    found, looked = [], 0
+    for raw in _audit_log_lines_newest_first(path):
+        looked += 1
+        if looked > max_lines:
+            break
+        if needle not in raw:  # cheap pre-filter before the JSON parse
+            continue
+        try:
+            entry = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict) or entry.get("action") != action:
+            continue
+        details = entry.get("details")
+        if not isinstance(details, dict) or details.get("name") != name:
+            continue
+        found.append(entry)
+        if len(found) >= limit:
+            break
+    return found
+
+
 # ENG1-05: an access_control.update entry gets at most this many
 # corroboration lookups (one per Refresh click) before it stops consuming
 # the per-click budget, and none at all once it is older than Okta's

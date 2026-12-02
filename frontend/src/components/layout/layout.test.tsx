@@ -1,7 +1,7 @@
 /** The top bar (5.56.0): environment picker, theme button, account menu. */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { activateEnvironment, fetchEnvironments, fetchRefreshStatus, fetchSettingsEnvironments, fetchSyncStatus, fetchWhoami } from '../../api/client'
+import { activateEnvironment, fetchAuditLog, fetchEnvironments, fetchRefreshStatus, fetchSettingsEnvironments, fetchSyncStatus, fetchWhoami } from '../../api/client'
 import { resetThemeForTests } from '../../hooks/useTheme'
 import { renderWithClient, testQueryClient } from '../../test/renderWithClient'
 import type { RefreshStatus } from '../../types'
@@ -9,7 +9,7 @@ import { TopBar } from './TopBar'
 
 vi.mock('../../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../../api/client')>()),
-  activateEnvironment: vi.fn(), fetchEnvironments: vi.fn(), fetchRefreshStatus: vi.fn(), fetchSyncStatus: vi.fn(), fetchWhoami: vi.fn(), fetchSettingsEnvironments: vi.fn(),
+  activateEnvironment: vi.fn(), fetchEnvironments: vi.fn(), fetchRefreshStatus: vi.fn(), fetchSyncStatus: vi.fn(), fetchWhoami: vi.fn(), fetchSettingsEnvironments: vi.fn(), fetchAuditLog: vi.fn(),
 }))
 vi.mock('../../hooks/useToast', () => ({ toast: vi.fn() }))
 
@@ -27,16 +27,25 @@ beforeEach(() => {
   vi.mocked(fetchRefreshStatus).mockResolvedValue(done('ok'))
   vi.mocked(fetchSyncStatus).mockResolvedValue({ status: 'idle', steps: [], error: null, sync_state: null, is_first_sync: false })
   vi.mocked(fetchWhoami).mockResolvedValue({ email: 'jo.doe@example.com', is_local: false, is_admin: true, can_admin: true })
+  vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [] })
 })
 
 describe('TopBar', () => {
-  it('has the brand, the environment picker, the theme button and the account menu; search and notifications are not there yet', async () => {
+  it('has the brand, the environment picker, the bell (administrators), the theme button and the account menu; search is not there yet', async () => {
     renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
     expect(screen.getByRole('button', { name: 'Toggle menu' })).toBeTruthy()
     expect(await screen.findByRole('button', { name: /Environment: prod-example/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Switch to dark theme' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Account menu' })).toBeTruthy()
     expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(await screen.findByRole('button', { name: /Notifications, \d+ unread/ })).toBeTruthy()
+  })
+
+  it('shows no bell to a non-administrator', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: 'viewer@example.com', is_local: false, is_admin: false, can_admin: false })
+    renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
+    await screen.findByRole('button', { name: /Environment: prod-example/ })
+    await waitFor(() => expect(fetchWhoami).toHaveBeenCalled())
     expect(screen.queryByRole('button', { name: /Notifications/ })).toBeNull()
   })
 
