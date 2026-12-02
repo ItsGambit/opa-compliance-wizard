@@ -38,6 +38,8 @@ export function useHashRoute(vocab: RouteVocabulary) {
       // Leaving the browse sub-tab (or the reports tab) closes any open
       // report; switching to another tab never carries a stale key along.
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.reportKey = null
+      if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.criterion = null
+      if (next.tab !== 'access' || next.accessSubTab !== 'users') next.statuses = []
       if (next.tab !== 'settings' || next.settingsSection !== 'environments') next.settingsEnv = null
       const hash = routeToHash(next, vocab)
       // Pushes a history entry; the hashchange listener above updates

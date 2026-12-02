@@ -41,6 +41,9 @@ interface Props {
   onOpenEnvironments?: () => void
   /** The Audit Log is for administrators: the stale banner links to it only for them. */
   canAdmin?: boolean
+  /** 5.57.0: the Users status chips in force (the hash query `?status=`), and how to change them. Optional: the view also works on its own. */
+  usersStatuses?: string[]
+  onUsersStatusesChange?: (statuses: string[]) => void
 }
 
 const ASOF_HELP_ID = 'access-explorer-asof-help'
@@ -55,7 +58,7 @@ function useMinuteClock(): number {
   return now
 }
 
-export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, canAdmin }: Props) {
+export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, canAdmin, usersStatuses, onUsersStatusesChange }: Props) {
   // UI-10: model + job live in AccessModelProvider (survives page switches). 5.51.0: the model is the stored OPA scan.
   const { job, model: displayedModel, meta, loading, loadError, ensureLoaded, refresh, stop, updateModel } = useAccessModel()
   const { data: environments } = useEnvironments()
@@ -166,6 +169,8 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
       {subTab === 'users' && (
         <UsersView
           model={displayedModel}
+          statuses={usersStatuses}
+          onStatusesChange={onUsersStatusesChange}
           onUserGroupRemoved={(userId, groupId) =>
             updateModel(prev => ({
               ...prev,

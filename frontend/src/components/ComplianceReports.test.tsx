@@ -1,4 +1,5 @@
 /** UI-04 / UI-14 on the reports home. */
+import { useState } from 'react'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchEnvironments, fetchReportCsv, fetchReportDefs, fetchSyncStatus, runReport } from '../api/client'
@@ -37,7 +38,7 @@ describe('ComplianceReports', () => {
     vi.mocked(fetchReportDefs).mockResolvedValue({ reports: DEFS as never })
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
     expect(await screen.findByText('Events, all time')).toBeTruthy()   // one column header (5.56.0), not a line on every card
-    expect(screen.getAllByRole('row')).toHaveLength(1 + 1 + 2)           // header, the CC6 group row, two reports
+    expect(screen.getAllByRole('row')).toHaveLength(1 + 2)               // header and two reports (the group heading rows went with the criterion tabs, 5.57.0)
   })
 
   it('"Export all (CSV)" is gone: the entry point is a link to the Evidence package page (5.53.0)', async () => {
@@ -84,21 +85,53 @@ describe('ComplianceReports', () => {
     expect(exportSections).not.toHaveBeenCalled()
   })
 
-  it('groups by the server-derived control: the two moved reports sit under Access Controls', async () => {
+  it('the criterion tabs count and filter by control family; a report mapped to two families is in both', async () => {
     const defs = [
       { key: 'api_token_lifecycle', label: 'API Token Lifecycle', description: 'd', control: 'CC6', controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed' }], mapping_status: 'proposed', count: 1 },
-      { key: 'credential_rotation', label: 'Credential Rotation', description: 'd', control: 'CC6', controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed' }], mapping_status: 'proposed', count: 1 },
+      { key: 'credential_rotation', label: 'Credential Rotation', description: 'd', control: 'CC6', controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed' }, { framework: 'soc2', id: 'CC7.2', status: 'proposed' }], mapping_status: 'proposed', count: 1 },
       { key: 'policy_modifications', label: 'Policy Modifications', description: 'd', control: 'CC8', count: 1 },
     ]
     vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
+    const onCriterion = vi.fn()
+    const { rerender } = renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} criterion={null} onCriterionChange={onCriterion} />)
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map(t => t.textContent)).toEqual(['All3', 'Access controls, CC62', 'System operations, CC71', 'Change management, CC81'])
+    expect(screen.queryByText('Access controls, CC6', { selector: 'td,th' })).toBeNull()  // the group heading rows are gone
+    fireEvent.click(tabs[1])
+    expect(onCriterion).toHaveBeenCalledWith('CC6')
+    rerender(<ComplianceReports selectedReport={null} onSelectReport={() => {}} criterion="CC7" onCriterionChange={onCriterion} />)
+    const table = screen.getByRole('table', { name: 'Compliance reports' })
+    expect(table.textContent).toContain('Credential Rotation')
+    expect(table.textContent).not.toContain('API Token Lifecycle')
+    expect(screen.getByRole('status').textContent).toBe('1 of 3 reports map to System operations, CC7.')
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tabs[2].id)
+  })
+
+  it('tabs follow the ARIA pattern: one tab stop, arrows move and select, Home and End jump', async () => {
+    const defs = [
+      { key: 'a', label: 'A', description: 'd', control: 'CC6', count: 1 },
+      { key: 'b', label: 'B', description: 'd', control: 'CC8', count: 1 },
+    ]
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
-    const access = (await screen.findByText('Access controls, CC6')).closest('tbody') as HTMLElement
-    expect(access.textContent).toContain('API Token Lifecycle')
-    expect(access.textContent).toContain('Credential Rotation')
-    expect(access.textContent).not.toContain('Policy Modifications')
-    const change = screen.getByText('Change management, CC8').closest('tbody') as HTMLElement
-    expect(change.textContent).toContain('Policy Modifications')
-    expect(change.textContent).not.toContain('Credential Rotation')
+    const tabs = await screen.findAllByRole('tab')
+    expect(tabs.map(t => t.getAttribute('tabindex'))).toEqual(['0', '-1', '-1'])
+    tabs[0].focus()
+    fireEvent.keyDown(tabs[0], { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(tabs[1])
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('table').textContent).not.toContain('B Open')  // only the CC6 report
+    fireEvent.keyDown(tabs[1], { key: 'End' })
+    expect(document.activeElement).toBe(tabs[2])
+    fireEvent.keyDown(tabs[2], { key: 'Home' })
+    expect(document.activeElement).toBe(tabs[0])
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('an unknown criterion that no report has still opens as an empty tab that says so', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: [DEFS[0]] as never })
+    renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} criterion="CC8" />)
+    expect(await screen.findByText('No report maps to this criterion.')).toBeTruthy()
   })
 })
 
@@ -119,5 +152,64 @@ describe('ComplianceReports list (5.56.0)', () => {
     expect(onSelect).toHaveBeenCalledWith('mfa_enforcement')
     expect(screen.getByText('1 report')).toBeTruthy()
     expect(screen.getByText(/Mappings are suggested by this project and not reviewed by an auditor/)).toBeTruthy()
+  })
+})
+
+describe('Saved views on the reports list (5.57.0)', () => {
+  const defs = [
+    { key: 'a', label: 'Alpha', description: 'd', control: 'CC6', count: 1 },
+    { key: 'b', label: 'Bravo', description: 'd', control: 'CC8', count: 1 },
+  ]
+  beforeEach(() => localStorage.clear())
+
+  function Harness() {
+    const [c, setC] = useState<string | null>(null)
+    return <ComplianceReports selectedReport={null} onSelectReport={() => {}} criterion={c} onCriterionChange={setC} />
+  }
+
+  it('saves the current criterion under a name, applies it again, survives a remount, and removes it', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
+    const first = renderWithClient(<Harness />)
+    const save = await screen.findByRole('button', { name: /Save view/ })
+    expect((save as HTMLButtonElement).disabled).toBe(true)         // nothing to save while on All
+    fireEvent.click(screen.getAllByRole('tab')[2])                   // CC8
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: 'Changes' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Changes', pressed: true })).toBeTruthy())
+    expect(JSON.parse(localStorage.getItem('ocw-views') as string).views).toEqual([{ page: 'reports', name: 'Changes', query: 'criterion=CC8' }])
+    first.unmount()
+
+    renderWithClient(<Harness />)                                    // a reload: the view is still there
+    fireEvent.click(await screen.findByRole('button', { name: 'Changes' }))
+    expect(screen.getAllByRole('tab')[2].getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('table').textContent).toContain('Bravo')
+    fireEvent.click(screen.getByRole('button', { name: 'All' }))
+    expect(screen.getByRole('table').textContent).toContain('Alpha')
+    fireEvent.click(screen.getByRole('button', { name: 'Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove view Changes' }))
+    expect(screen.queryByRole('button', { name: 'Changes' })).toBeNull()
+    expect(JSON.parse(localStorage.getItem('ocw-views') as string).views).toEqual([])
+  })
+
+  it('shows a refused name in the dialog and keeps nothing; hostile stored data is ignored and a name is shown as text', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: defs as never })
+    localStorage.setItem('ocw-views', JSON.stringify({ v: 1, views: [{ page: 'reports', name: '<b id="x">bold</b>', query: 'criterion=CC6' }, { page: 'reports', name: 'Evil', query: 'javascript:1' }] }))
+    renderWithClient(<Harness />)
+    const chip = await screen.findByRole('button', { name: '<b id="x">bold</b>' })
+    expect(chip.querySelector('b')).toBeNull()                       // text, not markup
+    expect(screen.queryByRole('button', { name: 'Evil' })).toBeNull()
+    fireEvent.click(chip)
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }))
+    // the active view is already saved, so the button is off: no duplicate
+    expect((screen.getByRole('button', { name: /Save view/ }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getAllByRole('tab')[2])
+    fireEvent.click(screen.getByRole('button', { name: /Save view/ }))
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
+    expect(screen.getByRole('alert').textContent).toBe('Give the view a name.')
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: '<B ID="X">BOLD</B>' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
+    expect(JSON.parse(localStorage.getItem('ocw-views') as string).views).toHaveLength(2)
   })
 })

@@ -375,6 +375,7 @@ export default function App() {
             onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}
           {activeTab === 'reports' && reportsSubTab === 'browse' && (
             <ComplianceReports selectedReport={route.reportKey} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
+              criterion={route.criterion} onCriterionChange={criterion => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: null, criterion })}
               onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })} />
           )}
           {activeTab === 'reports' && reportsSubTab === 'evidence_package' && (
@@ -385,7 +386,8 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'okta_admins' && <OktaAdminsReport />}
           {activeTab === 'reports' && reportsSubTab === 'ad_changes' && <AdAccountChangesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
-          {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin} />}
+          {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin}
+            usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
           {activeTab === 'settings' && (

@@ -2,11 +2,13 @@
 // opened compliance report maps to a hash like:
 //   #/reports/browse                 Compliance Reports home
 //   #/reports/browse/<report_key>    one report's detail view
+//   #/reports/browse?criterion=CC6   the list narrowed to one criterion (5.57.0)
 //   #/reports/secrets_access         Secrets Access Dashboard
 //   #/reports/service_accounts       Service Accounts Dashboard
 //   #/reports/okta_admins            Okta Admins report (5.50.0)
 //   #/reports/cross_checks           Cross-checks (5.50.0)
 //   #/access/<sub_tab>               Access Explorer sub-tab
+//   #/access/users?status=privileged,okta_inactive   the Users rail narrowed by status chips (5.57.0)
 //   #/builder                        Folder Builder
 //   #/audit_log                      Audit Log (admin)
 //   #/settings                       Settings, first section (5.56.0; it was five dialogs)
@@ -37,7 +39,15 @@ export interface AppRoute {
   /** 5.56.0, only when tab === 'settings' and settingsSection === 'environments': the environment whose sync settings are open.
    * Matches SETTINGS_ENV_PATTERN; the page then looks it up in the environments list, and an unknown id falls back to the list. */
   settingsEnv: string | null
+  /** 5.57.0, only on the reports list: one of CRITERIA, or null for all. */
+  criterion: string | null
+  /** 5.57.0, only on the Access Explorer Users view: the chosen USER_STATUSES, in the fixed order. */
+  statuses: string[]
 }
+
+/** The reports-list criteria and the Users status chips: the only values the `?` part of a hash may carry. Anything else is dropped. */
+export const CRITERIA = ['CC6', 'CC7', 'CC8'] as const
+export const USER_STATUSES = ['privileged', 'okta_inactive', 'service'] as const
 
 /** The Settings sections, in menu order. Who sees which is decided by the page (the same flags as the old sidebar buttons); the
  * route only knows the vocabulary. */
@@ -53,11 +63,11 @@ export interface RouteVocabulary {
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
-  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null }
+  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null, criterion: null, statuses: [] }
 }
 
 function segments(hash: string): string[] {
-  const path = hash.replace(/^#/, '')
+  const path = hash.replace(/^#/, '').split('?')[0]
   if (!path.startsWith('/')) return []
   return path
     .slice(1)
@@ -70,6 +80,18 @@ function segments(hash: string): string[] {
         return ''
       }
     })
+}
+
+/** The `?key=value` part of a hash, as a map of the first value per key. Nothing here is trusted: callers read it against enumerations. */
+function queryOf(hash: string): URLSearchParams {
+  const at = hash.indexOf('?')
+  return new URLSearchParams(at < 0 ? '' : hash.slice(at + 1).slice(0, 300))
+}
+
+/** Reads a comma list against an enumeration: unknown and repeated values are dropped, the rest come back in the enumeration's order. */
+export function pickEnumerated(raw: string | null, allowed: readonly string[]): string[] {
+  const got = new Set((raw ?? '').split(',').map(s => s.trim()))
+  return allowed.filter(a => got.has(a))
 }
 
 /** Parses a location hash into a route, falling back to the default
@@ -85,8 +107,10 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     // A report key is only read behind an EXPLICIT browse segment -- an
     // unknown sub-tab must not let its trailing segment through as a key.
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
+    if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
+    if (route.accessSubTab === 'users') route.statuses = pickEnumerated(queryOf(hash).get('status'), USER_STATUSES)
   } else if (tab === 'settings') {
     if (second && (SETTINGS_SECTIONS as readonly string[]).includes(second)) route.settingsSection = second
     // Only "environments/sync/<id>" carries an id; it is read as a lookup key, never rendered, and never trusted as an existing id.
@@ -101,12 +125,17 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
 export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
   if (route.tab === 'reports') {
     const base = `#/reports/${encodeURIComponent(route.reportsSubTab)}`
-    if (route.reportsSubTab === vocab.reportsSubTabs[0] && route.reportKey) {
-      return `${base}/${encodeURIComponent(route.reportKey)}`
+    if (route.reportsSubTab === vocab.reportsSubTabs[0]) {
+      const path = route.reportKey ? `${base}/${encodeURIComponent(route.reportKey)}` : base
+      return route.criterion && (CRITERIA as readonly string[]).includes(route.criterion) ? `${path}?criterion=${route.criterion}` : path
     }
     return base
   }
-  if (route.tab === 'access') return `#/access/${encodeURIComponent(route.accessSubTab)}`
+  if (route.tab === 'access') {
+    const base = `#/access/${encodeURIComponent(route.accessSubTab)}`
+    const statuses = route.accessSubTab === 'users' ? pickEnumerated(route.statuses.join(','), USER_STATUSES) : []
+    return statuses.length ? `${base}?status=${statuses.join(',')}` : base
+  }
   if (route.tab === 'settings') {
     const base = `#/settings/${encodeURIComponent(route.settingsSection)}`
     return route.settingsSection === 'environments' && route.settingsEnv ? `${base}/sync/${encodeURIComponent(route.settingsEnv)}` : base
@@ -117,4 +146,5 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
 export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
+    && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
 }
