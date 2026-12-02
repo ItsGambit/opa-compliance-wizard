@@ -174,6 +174,11 @@ function PeopleDrawer({ environment, list, asOf, onClose }: { environment: strin
 }
 
 // ── Sections ────────────────────────────────────────────────────────────────────────────────────────────────────
+/** 5.55.1: "every hour" / "every 6 hours" (an older server sends no interval: the schedule is then daily). */
+function everyHoursText(n: number): string {
+  return n === 1 ? 'every hour' : `every ${n} hours`
+}
+
 function ScanRow({ o }: { o: OverviewData }) {
   const m = o.sources.opa_model
   const now = Date.now()
@@ -181,7 +186,7 @@ function ScanRow({ o }: { o: OverviewData }) {
     const sched = o.sources.refresh?.schedule
     return (
       <span>
-        No OPA scan stored yet. Select <strong>Refresh</strong> to scan now{sched?.enabled ? `, or wait for the daily refresh at ${sched.run_time} UTC` : ''}.
+        No OPA scan stored yet. Select <strong>Refresh</strong> to scan now{sched?.enabled ? (sched.interval_hours ? `, or wait for the next scheduled refresh (${everyHoursText(sched.interval_hours)})` : `, or wait for the daily refresh at ${sched.run_time} UTC`) : ''}.
       </span>
     )
   }
@@ -205,7 +210,7 @@ function ScheduleRow({ o }: { o: OverviewData }) {
   const parts = last ? (['opa', 'log', 'okta'] as const).filter(p => last.parts[p]) : []
   const ok = parts.filter(p => last!.parts[p]!.state === 'ok').length
   const lastText = last?.finished_at ? ` · last run ${formatDateTime(last.finished_at)} · ${completedWords(ok, parts.length)}` : ' · no scheduled run yet'
-  return <span>{r.schedule.enabled ? `Daily at ${r.schedule.run_time} UTC${lastText}` : `The daily refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
+  return <span>{r.schedule.enabled ? `${r.schedule.interval_hours ? (r.schedule.interval_hours === 1 ? 'Every hour' : `Every ${r.schedule.interval_hours} hours`) : `Daily at ${r.schedule.run_time} UTC`}${lastText}` : `The daily refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
 }
 
 function SourcesStrip({ o, environment, canRun, disabledReason, onRefresh }: {

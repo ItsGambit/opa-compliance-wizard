@@ -91,6 +91,8 @@ export function ScheduleDialog({ open, onOpenChange, status, version, initialMs,
 
   const hint = status.upgrade?.sync_hint
   const runTimes = hint?.daily_run_times_utc ?? []
+  const intervals = hint?.interval_hours_utc ?? []
+  const shortestInterval = intervals.length ? Math.min(...intervals) : null
   const lastRun = runTimes.length ? runTimes[runTimes.length - 1] : null
   const suggestion = lastRun ? addMinutes(lastRun, 30) : null
   const useSuggestion = () => {
@@ -154,7 +156,12 @@ export function ScheduleDialog({ open, onOpenChange, status, version, initialMs,
             <Info size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               <strong>Maintenance window hint.</strong>{' '}
-              {runTimes.length ? (
+              {shortestInterval != null ? (
+                <>
+                  {lastSync && <>Last sync finished {lastSync.toISOString().slice(11, 16)} UTC; </>}a refresh runs {shortestInterval === 1 ? 'every hour' : `every ${shortestInterval} hours`}
+                  {runTimes.length > 0 && <> (and daily at {runTimes.join(', ')} UTC elsewhere)</>}. The upgrade waits for a running sync to finish and refuses to start one, so any time is safe, though a refresh that is running will delay it.
+                </>
+              ) : runTimes.length ? (
                 <>
                   {lastSync && <>Last sync finished {lastSync.toISOString().slice(11, 16)} UTC; </>}a sync runs daily at {runTimes.join(', ')} UTC. The upgrade waits for a running
                   sync to finish and refuses to start one{suggestion && <>, so <strong>{suggestion} UTC</strong> (after the sync, about a minute of downtime) is a quiet slot</>}.{' '}

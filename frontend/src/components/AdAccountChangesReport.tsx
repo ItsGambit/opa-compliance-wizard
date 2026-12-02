@@ -39,6 +39,12 @@ function Tile({ label, value, warn }: { label: string; value: number | string; w
 }
 
 function when(c: AdAccountChange): string {
+  const r = c.removal_seen_between
+  if (r) {
+    const same = r.older_snapshot === c.seen_between.older_snapshot && r.newer_snapshot === c.seen_between.newer_snapshot
+    if (same) return `Removed and returned between ${formatDateTime(c.seen_between.from)} and ${formatDateTime(c.seen_between.to)}`
+    return `Removed between ${formatDateTime(r.from)} and ${formatDateTime(r.to)}; returned between ${formatDateTime(c.seen_between.from)} and ${formatDateTime(c.seen_between.to)}`
+  }
   return `Seen between ${formatDateTime(c.seen_between.from)} and ${formatDateTime(c.seen_between.to)}`
 }
 
@@ -178,8 +184,8 @@ export function AdAccountChangesReport() {
               {(report.changes ?? []).length === 0 ? 'No change has been seen between any two recordings.' : 'No change of this kind.'}
             </div>
           ) : (
-            <div className="card p-0 overflow-x-auto">
-              <table className="w-full text-sm">
+            <div className="card p-0 overflow-x-auto" role="region" aria-label="Changes, scrolls sideways" tabIndex={0}>
+              <table className="w-full min-w-[640px] text-sm">
                 <thead>
                   <tr className="text-left text-xs text-text-faint border-b border-border">
                     <th className="px-3 py-1.5 font-medium">Change</th>

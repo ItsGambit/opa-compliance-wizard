@@ -51,6 +51,25 @@ describe('AdAccountChangesReport', () => {
     expect(screen.getByText(/longest gap between readable recordings: 1.2 hours/)).toBeTruthy()
   })
 
+  it('5.55.1: a re-creation seen in two different windows says when it left and when it came back; the same window says so too', async () => {
+    const earlier = { from: '2026-11-24T21:00:00.000Z', to: '2026-11-24T22:00:00.000Z', older_snapshot: 0, newer_snapshot: 1 }
+    vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, removal_seen_between: earlier }], summary: { removed: 0, recreated: 1, added: 0, match_lost: 0, rotation_failing: 0, changed: 0, total: 1 } }))
+    const first = renderWithClient(<AdAccountChangesReport />)
+    expect(await screen.findByText(/^Removed between .*; returned between /)).toBeTruthy()
+    expect(screen.queryByText(/^Seen between/)).toBeNull()
+    first.unmount()
+    vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, removal_seen_between: window }] }))
+    renderWithClient(<AdAccountChangesReport />)
+    expect(await screen.findByText(/^Removed and returned between /)).toBeTruthy()
+  })
+
+  it('5.55.1: the table scrolls sideways inside a labelled, focusable region with a minimum width', async () => {
+    renderWithClient(<AdAccountChangesReport />)
+    const region = await screen.findByRole('region', { name: 'Changes, scrolls sideways' })
+    expect(region.getAttribute('tabindex')).toBe('0')
+    expect(region.querySelector('table')!.className).toContain('min-w-[640px]')
+  })
+
   it('says a deleted-and-recreated account has a new SID', async () => {
     vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, sid_changed: true, new: brief({ sid: 'S-1-5-21-1-2-3-1142' }) }] }))
     renderWithClient(<AdAccountChangesReport />)

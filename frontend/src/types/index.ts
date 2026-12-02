@@ -608,7 +608,7 @@ export interface UpgradeView {
   failures: Record<string, { count: number; last_code: string | null }>
   history: UpgradeHistoryRow[]
   zone: { iana: string | null }
-  sync_hint: { last_sync_completed_at: string | null; daily_run_times_utc: string[] }
+  sync_hint: { last_sync_completed_at: string | null; daily_run_times_utc: string[]; interval_hours_utc?: number[] }
   step_up_required: boolean
   now: string
 }
@@ -1759,7 +1759,7 @@ export interface Overview {
       built_at?: string | null; age_seconds?: number | null; source?: 'memory' | 'cache' | 'none'; stale?: boolean; very_stale?: boolean
       counts?: Record<string, number>; warnings_count?: number; hidden_values?: number; modified_at?: string | null; last_scan_outcome?: RefreshPartState | null
     }
-    refresh?: { schedule: { enabled: boolean; run_time: string }; last_scheduled: RefreshRecord | null; last_manual: RefreshRecord | null }
+    refresh?: { schedule: { enabled: boolean; run_time: string; interval_hours?: number | null }; last_scheduled: RefreshRecord | null; last_manual: RefreshRecord | null }
     okta_org: { users: number | null; host?: string | null }
   }
   tiles: {

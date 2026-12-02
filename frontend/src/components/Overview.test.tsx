@@ -166,6 +166,35 @@ describe('OverviewPage', () => {
     expect(screen.getByText(/or wait for the daily refresh at 02:00 UTC/)).toBeTruthy()
   })
 
+  it('5.55.1: the schedule row and the wait line say "every N hours" when an interval is set, daily otherwise', async () => {
+    const base = overview()
+    const withSchedule = (schedule: { enabled: boolean; run_time: string; interval_hours?: number | null }, scanned: boolean) => ({
+      ...base, sources: { ...base.sources,
+        opa_model: scanned ? base.sources.opa_model : { loaded: false, refreshed_at: null, principals_effective: null, built_at: null, source: 'none' as const },
+        refresh: { schedule, last_scheduled: null, last_manual: null } } })
+    vi.mocked(fetchOverview).mockResolvedValue(withSchedule({ enabled: true, run_time: '02:00', interval_hours: 6 }, false))
+    const first = renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    expect(screen.getByText(/or wait for the next scheduled refresh \(every 6 hours\)/)).toBeTruthy()
+    expect(screen.getByText(/^Every 6 hours/)).toBeTruthy()
+    expect(screen.queryByText(/Daily at 02:00 UTC/)).toBeNull()
+    first.unmount()
+    vi.mocked(fetchOverview).mockResolvedValue(withSchedule({ enabled: true, run_time: '02:00', interval_hours: 1 }, true))
+    const second = renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    expect(screen.getByText(/^Every hour/)).toBeTruthy()
+    second.unmount()
+    vi.mocked(fetchOverview).mockResolvedValue(withSchedule({ enabled: true, run_time: '02:00', interval_hours: null }, true))
+    const third = renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    expect(screen.getByText(/^Daily at 02:00 UTC/)).toBeTruthy()
+    third.unmount()
+    vi.mocked(fetchOverview).mockResolvedValue(withSchedule({ enabled: false, run_time: '02:00', interval_hours: 6 }, true))
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    expect(screen.getByText(/The daily refresh is off/)).toBeTruthy()
+  })
+
   it('shows the stored scan with its time and an amber stale badge from 24 hours', async () => {
     const base = overview()
     const builtAt = new Date(Date.now() - 50 * 3_600_000).toISOString()

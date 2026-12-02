@@ -184,6 +184,15 @@ describe('AccessExplorer', () => {
     expect(within(bar).queryByRole('link', { name: /Audit Log entry/ })).toBeNull()  // the Audit Log is for administrators
   })
 
+  it('5.55.1: the toolbar actions wrap, and on a narrow screen the Refresh button takes the full width (jsdom checks classes only; the 390 px lab shot is the real proof)', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(stored())
+    renderShell()
+    await screen.findByText('resource groups view')
+    const button = toolbarRefresh()
+    expect(button.className).toContain('max-[560px]:w-full')
+    expect(button.parentElement!.className).toContain('flex-wrap')
+  })
+
   it('no warning bar for a current scan; the toolbar says Export CSV and Export Markdown and the footnote names the scan', async () => {
     vi.mocked(fetchAccessModel).mockResolvedValue(stored())
     renderShell()

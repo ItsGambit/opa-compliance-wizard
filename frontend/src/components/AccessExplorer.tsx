@@ -123,9 +123,9 @@ export function AccessExplorer({ subTab, onOpenEnvironments, canAdmin }: Props) 
           ) : <span>OPA scan</span>}
         </span>
         <span id={ASOF_HELP_ID} className="sr-only">Policies, groups and resources are read from the stored scan. Refresh OPA scan reads OPA again.</span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-[560px]:w-full">
           <ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase="opa-access-explorer-all" verbose />
-          <button type="button" className="btn-secondary shrink-0" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
+          <button type="button" className="btn-secondary shrink-0 max-[560px]:w-full max-[560px]:justify-center" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
             {isRefreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />}
             {isRefreshing ? 'Refreshing…' : 'Refresh OPA scan'}
           </button>

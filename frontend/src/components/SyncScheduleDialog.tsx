@@ -125,7 +125,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
   // a user typing 0 means "no limit", and 0 used to be sent as-is, which
   // made the next sync's prune delete every non-curated event.
   const validationError = (): string | null => {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(runTime)) return 'Run time must be a 24-hour HH:MM time (UTC).'
+    if (!intervalHours.trim() && !/^([01]\d|2[0-3]):[0-5]\d$/.test(runTime)) return 'Run time must be a 24-hour HH:MM time (UTC).'
     if (intervalHours.trim()) {
       const h = Number(intervalHours)
       if (!Number.isInteger(h) || h < 1 || h > 168) return 'Hours between refreshes must be a whole number from 1 to 168, or empty for once a day.'
@@ -285,7 +285,8 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                   </div>
                   <div className="field">
                     <label htmlFor={`${env.id}-run-time`} className="section-label block mb-1">Run time (UTC)</label>
-                    <input id={`${env.id}-run-time`} type="time" className="text-input w-full" value={runTime} onChange={e => setRunTime(e.target.value)} />
+                    <input id={`${env.id}-run-time`} type="time" className="text-input w-full" value={runTime} onChange={e => setRunTime(e.target.value)}
+                      disabled={intervalHours.trim() !== ''} aria-describedby={intervalHours.trim() !== '' ? `${env.id}-run-time-help` : undefined} />
                     {/* Directly addresses a real mix-up: the "(UTC)" label
                         alone was easy to miss on a native time picker,
                         confirmed live when a 14:00 UTC schedule was
@@ -293,9 +294,13 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                         equivalent in the viewer's own timezone right next
                         to the input makes the UTC framing impossible to
                         miss without requiring any mental math. */}
-                    <p className="text-[0.6875rem] text-text-faint mt-1">
-                      {formatLocalEquivalent(runTime)}
-                    </p>
+                    {intervalHours.trim() !== '' ? (
+                      <p id={`${env.id}-run-time-help`} className="text-[0.6875rem] text-text-faint mt-1">Not used while an interval is set</p>
+                    ) : (
+                      <p className="text-[0.6875rem] text-text-faint mt-1">
+                        {formatLocalEquivalent(runTime)}
+                      </p>
+                    )}
                   </div>
                   <div className="field">
                     <label htmlFor={`${env.id}-retention-days`} className="section-label block mb-1">Retention (days)</label>
