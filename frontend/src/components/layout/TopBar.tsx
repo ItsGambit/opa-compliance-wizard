@@ -11,7 +11,7 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
   const { resolved, setChoice } = useTheme()
   const toDark = resolved === 'light'
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border bg-bg-card px-3 min-[760px]:h-14 min-[760px]:px-4">
+    <header className="topbar flex h-[52px] shrink-0 items-center gap-3 border-b border-border bg-bg-card px-3 min-[760px]:h-14 min-[760px]:px-4">
       <button type="button" onClick={onMenu} aria-label="Toggle menu" title="Toggle menu"
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover min-[760px]:hidden">
         <Menu size={18} aria-hidden="true" />

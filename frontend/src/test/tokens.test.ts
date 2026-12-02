@@ -20,6 +20,8 @@ function block(selector: string): Record<string, string> {
 const light = block('@theme {')
 const darkOnly = block('html[data-theme="dark"] {')
 const dark = { ...light, ...darkOnly }
+const boldOnly = block('html[data-theme="bold"] {')
+const bold = { ...light, ...boldOnly }
 
 function lum(hex: string): number {
   const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -32,11 +34,15 @@ export function ratio(a: string, b: string): number {
 }
 
 type Theme = Record<string, string>
-const THEMES: [string, Theme][] = [['light', light], ['dark', dark]]
+const THEMES: [string, Theme][] = [['light', light], ['dark', dark], ['bold', bold]]
 
 describe('theme tokens', () => {
   it('Dark overrides every colour token Light declares, and adds none', () => {
     expect(Object.keys(darkOnly).sort()).toEqual(Object.keys(light).sort())
+  })
+
+  it('Bold overrides every colour token Light declares, and adds none', () => {
+    expect(Object.keys(boldOnly).sort()).toEqual(Object.keys(light).sort())
   })
 
   const TEXT = ['text', 'text-dim', 'text-faint', 'muted', 'placeholder', 'axis']
@@ -77,7 +83,12 @@ describe('theme tokens', () => {
   it('the solid danger button text is readable in both themes', () => {
     expect(ratio('#FFFFFF', light['loss'])).toBeGreaterThanOrEqual(4.5)   // Light: white on loss (6.3:1)
     expect(ratio('#1A0505', dark['loss'])).toBeGreaterThanOrEqual(4.5)    // Dark: dark text on the lighter loss colour
-    expect(css).toMatch(/html\[data-theme="dark"\] & \{ color: #1a0505; \}/)
+    expect(ratio('#1A0505', bold['loss'])).toBeGreaterThanOrEqual(4.5)    // Bold: same dark text
+    expect(css).toMatch(/html\[data-theme="dark"\] &, html\[data-theme="bold"\] & \{ color: #1a0505; \}/)
+  })
+
+  it('the Bold primary button gradient stops carry white text at 4.5:1 or more', () => {
+    for (const stop of ['#2B6BE6', '#1F55C9', '#2763DB', '#1B4DB8']) expect(ratio('#FFFFFF', stop), stop).toBeGreaterThanOrEqual(4.5)
   })
 
   it('Light is the default and the old light selector is gone', () => {

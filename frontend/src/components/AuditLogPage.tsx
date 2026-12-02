@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Download, RefreshCw, Search } from 'lucide-react'
 import { backfillMfaLogEvents, fetchAuditLog, upgradeBundleUrl } from '../api/client'
@@ -237,7 +237,7 @@ export function AuditLogPage() {
                   cells={<>
                     <TD keep>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-mono text-[0.8125rem] text-text break-all"><HighlightedText text={entry.action} indices={actionMatch?.indices} /></span>
+                        <span className="font-mono text-[0.8125rem] text-text [overflow-wrap:anywhere]" title={entry.action}>{actionMatch?.indices?.length ? <HighlightedText text={entry.action} indices={actionMatch.indices} /> : <BreakableCode text={entry.action} />}</span>
                         {isDeployEvent && <Badge tone={isDeployFailure ? 'bad' : 'info'}>{isDeployFailure ? 'Failed' : entry.action.startsWith('deploy.') ? 'Deploy' : 'Update'}</Badge>}
                       </div>
                       {actionLabel && <div className="text-xs text-text-faint">{actionLabel}</div>}
@@ -329,4 +329,11 @@ function FieldRow({ label, value }: { label: string; value: unknown }) {
       <dd className="m-0 break-all text-text-dim">{cellValue(value) || '—'}</dd>
     </>
   )
+}
+
+/** A raw action code (upgrade.bundle_created) that wraps after a dot or an underscore, never in the middle of a word. The text is unchanged;
+ * only break opportunities are added, so copy and search see the same code. */
+function BreakableCode({ text }: { text: string }) {
+  const parts = text.split(/(?<=[._:/-])/)
+  return <>{parts.map((p, i) => <Fragment key={i}>{p}{i < parts.length - 1 && <wbr />}</Fragment>)}</>
 }

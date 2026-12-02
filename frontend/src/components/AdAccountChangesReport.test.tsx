@@ -87,6 +87,16 @@ describe('AdAccountChangesReport', () => {
     expect(rows[1]['Removed to']).toBe('')
   })
 
+  it('5.57.0: "Accounts now" leads the strip, so the six change counts fill an even grid', async () => {
+    renderWithClient(<AdAccountChangesReport />)
+    const strip = await screen.findByRole('region', { name: 'Changes seen between recordings' })
+    const cells = Array.from((strip.firstElementChild as HTMLElement).children) as HTMLElement[]
+    expect(cells).toHaveLength(7)
+    expect(cells[0].textContent).toContain('Accounts now')
+    expect(cells[0].className).toContain('col-span-2')
+    expect(cells.slice(1).every(c => !c.className.includes('col-span-2'))).toBe(true)
+  })
+
   it('says a deleted-and-recreated account has a new SID', async () => {
     vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, sid_changed: true, new: brief({ sid: 'S-1-5-21-1-2-3-1142' }) }] }))
     renderWithClient(<AdAccountChangesReport />)

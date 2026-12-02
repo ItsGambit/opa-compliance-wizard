@@ -132,6 +132,18 @@ describe('UserMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Log out' }).getAttribute('href')).toBe('/logout')
   })
 
+  it('offers Bold between Dark and Match system, and choosing it applies Bold', async () => {
+    renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
+    await waitFor(() => expect(fetchWhoami).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+    const menu = await screen.findByRole('menu', { name: 'Account' })
+    const names = within(menu).getAllByRole('menuitemradio').map(r => r.textContent?.replace('✓', ''))
+    expect(names).toEqual(['Theme: Light', 'Theme: Dark', 'Theme: Bold', 'Theme: Match system'])
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Theme: Bold' }))
+    expect(localStorage.getItem('ocw-theme')).toBe('bold')
+    expect(document.documentElement.getAttribute('data-theme')).toBe('bold')
+  })
+
   it('local mode: only the theme choice, no sign-in or Log out', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: false, can_admin: true })
     renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)

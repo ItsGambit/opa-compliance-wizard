@@ -140,13 +140,13 @@ export function AdAccountChangesReport() {
       ) : (
         <>
           <EvidenceStrip aria-label="Changes seen between recordings" cells={[
+            { key: 'now', label: 'Accounts now', value: report.latest?.accounts ?? '—', lead: true },
             { key: 'recreated', label: 'Re-created', value: s.recreated, tone: s.recreated > 0 ? 'flag' : 'default' },
             { key: 'removed', label: 'Removed', value: s.removed, tone: s.removed > 0 ? 'flag' : 'default' },
             { key: 'match_lost', label: 'Match lost', value: s.match_lost, tone: s.match_lost > 0 ? 'flag' : 'default' },
             { key: 'rotation_failing', label: 'Rotation failing', value: s.rotation_failing, tone: s.rotation_failing > 0 ? 'warn' : 'default' },
             { key: 'changed', label: 'Changed', value: s.changed },
             { key: 'added', label: 'New', value: s.added },
-            { key: 'now', label: 'Accounts now', value: report.latest?.accounts ?? '—' },
           ]} />
 
           {report.message && <div className="card p-3 text-sm text-text-dim" role="status">{report.message}</div>}
