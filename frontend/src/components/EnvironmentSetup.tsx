@@ -8,11 +8,13 @@ import { usableEnvironments } from '../utils/usableEnvironments'
 import { EnvironmentForm } from './EnvironmentForm'
 
 interface Props {
+  /** 5.57.0: shown inside the first-run checklist, which draws the page heading, so this draws only the form and the shared environments. */
+  embedded?: boolean
   /** 5.42.0: input restored after an MFA approval that didn't complete. */
   draft?: Partial<EnvironmentFormValues>
 }
 
-export function EnvironmentSetup({ draft }: Props = {}) {
+export function EnvironmentSetup({ draft, embedded }: Props = {}) {
   const queryClient = useQueryClient()
 
   const mutation = useMutation({
@@ -53,8 +55,8 @@ export function EnvironmentSetup({ draft }: Props = {}) {
   const apiError = (mutation.error as ApiError | null)?.body?.saved ? undefined : (mutation.error as ApiError | null)?.body?.error
 
   return (
-    <div className="max-w-md mx-auto px-6 py-16 flex flex-col gap-5">
-      <header>
+    <div className={embedded ? 'flex flex-col gap-4' : 'max-w-md mx-auto px-6 py-16 flex flex-col gap-5'}>
+      <header className={embedded ? 'sr-only' : undefined}>
         <h1 className="text-lg font-semibold text-text">Connect to Okta Privileged Access</h1>
         <p className="text-xs text-text-faint mt-1">
           {usable.length > 0

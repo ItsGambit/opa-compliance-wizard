@@ -96,3 +96,17 @@ describe('theme tokens', () => {
     expect(css).toMatch(/--color-bg-card:\s*#FFFFFF/)
   })
 })
+
+// 5.57.0: the pairs the command menu and the setup checklist add (the selected option and the highlight sit on accent-dim; the progress
+// fill sits on the subtle track; the done circle is win on win-soft).
+describe('command menu and setup checklist pairs', () => {
+  for (const [name, t] of THEMES) {
+    describe(name, () => {
+      for (const fg of ['text', 'text-dim']) {
+        it(`${fg} on accent-dim (selected option, highlighted match) is at least 4.5:1`, () => { expect(ratio(t[fg], t['accent-dim'])).toBeGreaterThanOrEqual(4.5) })
+      }
+      it('the progress fill (accent) against its track (bg-subtle) is at least 3:1', () => { expect(ratio(t['accent'], t['bg-subtle'])).toBeGreaterThanOrEqual(3) })
+      it('the key hint border (border-input) on the card is at least 3:1', () => { expect(ratio(t['border-input'], t['bg-card'])).toBeGreaterThanOrEqual(3) })
+    })
+  }
+})

@@ -1,8 +1,9 @@
-import { Menu, Moon, Sun } from 'lucide-react'
+import { Menu, Moon, Search, Sun } from 'lucide-react'
 import { useTheme } from '../../hooks/useTheme'
 import { BRAND_NAME } from '../../utils/brand'
 import { BrandMark } from '../Brand'
 import { UserMenu } from '../UserMenu'
+import { openCommandMenu } from '../../utils/commandMenuEvents'
 import { EnvironmentPicker } from './EnvironmentPicker'
 
 /** The bar across the top: menu button (under 760 px, opens the drawer), brand, the environment picker, the theme button and the account
@@ -21,7 +22,18 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
         <span className="hidden whitespace-nowrap text-sm font-semibold text-text min-[760px]:inline">{BRAND_NAME}</span>
       </div>
       <EnvironmentPicker onManage={onManageEnvironments} />
+      {/* 5.57.0: the command menu. A search field from 760 px up, an icon button under it; both open the same menu as Ctrl+K / Cmd+K. */}
+      <button type="button" onClick={openCommandMenu} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"
+        className="ml-1 hidden h-9 min-w-0 max-w-[360px] flex-1 items-center gap-2 rounded-md border border-border-input bg-bg-subtle px-3 text-left text-sm text-text-dim hover:bg-bg-hover min-[760px]:flex">
+        <Search size={15} aria-hidden="true" className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate">Search pages, reports and actions</span>
+        <kbd className="shrink-0 rounded border border-border-input px-1.5 text-xs">{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+      </button>
       <div className="flex-1" />
+      <button type="button" onClick={openCommandMenu} aria-haspopup="dialog" aria-label="Search" title="Search"
+        className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover min-[760px]:hidden">
+        <Search size={18} aria-hidden="true" />
+      </button>
       <button type="button" onClick={() => setChoice(toDark ? 'dark' : 'light')} aria-label={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         title={toDark ? 'Switch to dark theme' : 'Switch to light theme'}
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover">
