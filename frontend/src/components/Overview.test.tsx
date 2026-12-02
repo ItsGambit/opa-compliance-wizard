@@ -192,7 +192,7 @@ describe('OverviewPage', () => {
     vi.mocked(fetchOverview).mockResolvedValue(withSchedule({ enabled: false, run_time: '02:00', interval_hours: 6 }, true))
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     await screen.findByText(/14 people hold/)
-    expect(screen.getByText(/The daily refresh is off/)).toBeTruthy()
+    expect(screen.getByText(/The scheduled refresh is off/)).toBeTruthy()
   })
 
   it('shows the stored scan with its time and an amber stale badge from 24 hours', async () => {

@@ -138,14 +138,17 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
     return null
   }
 
+  // With an interval set, Run time is disabled and not validated; send it only when it is a valid time, so a cleared field
+  // cannot make the server refuse the save (the stored value stays as it was).
+  const runTimeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(runTime)
   const buildConfig = (): SyncSchedule => ({
     enabled,
-    run_time: runTime,
+    ...(intervalHours.trim() && !runTimeValid ? {} : { run_time: runTime }),
     interval_hours: intervalHours.trim() ? Number(intervalHours) : null,
     ingestion_scope: ingestionScope,
     retention_days: retentionDays.trim() ? Number(retentionDays) : null,
     retention_max_size_mb: retentionMaxSizeMb.trim() ? Number(retentionMaxSizeMb) : null,
-  })
+  } as SyncSchedule)
 
   /** Returns true only if the schedule was actually saved -- the first-run
    * flow must never start a 90-day backfill or a CSV import on the back of
@@ -295,7 +298,7 @@ function SyncScheduleContent({ env, restoreDraft }: Props) {
                         to the input makes the UTC framing impossible to
                         miss without requiring any mental math. */}
                     {intervalHours.trim() !== '' ? (
-                      <p id={`${env.id}-run-time-help`} className="text-[0.6875rem] text-text-faint mt-1">Not used while an interval is set</p>
+                      <p id={`${env.id}-run-time-help`} className="text-xs text-text-dim mt-1">Not used while an interval is set</p>
                     ) : (
                       <p className="text-[0.6875rem] text-text-faint mt-1">
                         {formatLocalEquivalent(runTime)}

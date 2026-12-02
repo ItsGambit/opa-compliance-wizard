@@ -70,6 +70,23 @@ describe('AdAccountChangesReport', () => {
     expect(region.querySelector('table')!.className).toContain('min-w-[640px]')
   })
 
+  it('5.55.1: the CSV and Markdown rows carry when a re-created account left (Removed from / to), and are empty for other rows', async () => {
+    const earlier = { from: '2026-11-24T21:00:00.000Z', to: '2026-11-24T22:00:00.000Z', older_snapshot: 0, newer_snapshot: 1 }
+    vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, removal_seen_between: earlier }, removed] }))
+    renderWithClient(<AdAccountChangesReport />)
+    await screen.findByRole('region', { name: 'Changes, scrolls sideways' })
+    fireEvent.click(screen.getAllByRole('button', { name: /CSV/ })[0])
+    const { exportSections: exp } = await import('../utils/export')
+    const sections = vi.mocked(exp).mock.calls.at(-1)![0]
+    const rows = sections[0].rows as Record<string, string>[]
+    expect(Object.keys(rows[0]).slice(0, 6)).toEqual(['Change', 'Account', 'Removed from', 'Removed to', 'Seen from', 'Seen to'])
+    expect(rows[0]['Removed from']).toBe(earlier.from)
+    expect(rows[0]['Removed to']).toBe(earlier.to)
+    expect(rows[0]['Seen from']).toBe(window.from)
+    expect(rows[1]['Removed from']).toBe('')
+    expect(rows[1]['Removed to']).toBe('')
+  })
+
   it('says a deleted-and-recreated account has a new SID', async () => {
     vi.mocked(fetchAdAccountChanges).mockResolvedValue(report({ changes: [{ ...recreated, sid_changed: true, new: brief({ sid: 'S-1-5-21-1-2-3-1142' }) }] }))
     renderWithClient(<AdAccountChangesReport />)

@@ -63,11 +63,6 @@ function Detail({ c }: { c: AdAccountChange }) {
           {c.match_lost && <> {' · '}the manual match to {c.old?.matched_user?.name ?? 'an OPA user'} was lost and must be applied again</>}
         </div>
       )}
-      {c.type === 'recreated' && c.removal_seen_between && (
-        <div className="text-text-faint">
-          It left the list between {formatDateTime(c.removal_seen_between.from)} and {formatDateTime(c.removal_seen_between.to)}, and came back in the window shown.
-        </div>
-      )}
       {c.type === 'removed' && c.old && (
         <div className="text-text-faint">Was in {c.old.project?.name ?? 'a project'}{c.old.matched_user?.name ? `, matched to ${c.old.matched_user.name}` : ''}; its OPA id <span className="font-mono">{c.old.id?.slice(0, 8)}</span> is gone.</div>
       )}
@@ -94,7 +89,8 @@ export function AdAccountChangesReport() {
   const exportSections = useMemo(() => [{
     title: 'AD account changes',
     rows: rows.map(c => ({
-      Change: c.label, Account: c.account, 'Seen from': c.seen_between.from, 'Seen to': c.seen_between.to,
+      Change: c.label, Account: c.account, 'Removed from': c.removal_seen_between?.from ?? '', 'Removed to': c.removal_seen_between?.to ?? '',
+      'Seen from': c.seen_between.from, 'Seen to': c.seen_between.to,
       'Old OPA id': c.old?.id ?? '', 'New OPA id': c.new?.id ?? '', 'SID changed': c.sid_changed == null ? '' : c.sid_changed ? 'yes' : 'no',
       'Manual match lost': c.match_lost == null ? '' : c.match_lost ? 'yes' : 'no', Detail: c.detail,
     })),
@@ -202,7 +198,7 @@ export function AdAccountChangesReport() {
                         <div>{c.account}</div>
                         {c.new?.distinguished_name && <div className="text-[0.6875rem] text-text-faint break-all">{c.new.distinguished_name}</div>}
                       </td>
-                      <td className="px-3 py-1.5 text-xs text-text-dim whitespace-nowrap">{when(c)}</td>
+                      <td className="px-3 py-1.5 text-xs text-text-dim">{when(c)}</td>
                       <td className="px-3 py-1.5"><Detail c={c} /></td>
                     </tr>
                   ))}

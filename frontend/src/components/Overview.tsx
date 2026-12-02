@@ -210,7 +210,7 @@ function ScheduleRow({ o }: { o: OverviewData }) {
   const parts = last ? (['opa', 'log', 'okta'] as const).filter(p => last.parts[p]) : []
   const ok = parts.filter(p => last!.parts[p]!.state === 'ok').length
   const lastText = last?.finished_at ? ` · last run ${formatDateTime(last.finished_at)} · ${completedWords(ok, parts.length)}` : ' · no scheduled run yet'
-  return <span>{r.schedule.enabled ? `${r.schedule.interval_hours ? (r.schedule.interval_hours === 1 ? 'Every hour' : `Every ${r.schedule.interval_hours} hours`) : `Daily at ${r.schedule.run_time} UTC`}${lastText}` : `The daily refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
+  return <span>{r.schedule.enabled ? `${r.schedule.interval_hours ? (r.schedule.interval_hours === 1 ? 'Every hour' : `Every ${r.schedule.interval_hours} hours`) : `Daily at ${r.schedule.run_time} UTC`}${lastText}` : `The scheduled refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
 }
 
 function SourcesStrip({ o, environment, canRun, disabledReason, onRefresh }: {
