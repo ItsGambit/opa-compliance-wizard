@@ -54,11 +54,14 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
 
   const flags = useMemo(() => (okta ? Object.fromEntries(Object.entries(okta.users).map(([id, u]) => [id, u.flag])) : undefined), [okta])
 
-  // "Privileged": a member of a group that carries an OPA admin role (the same rule as the detail card's "powerful" role).
+  // "Privileged": the same rule as the Overview's "people with privileged OPA roles" (the server's is_powerful_opa_role and opa_role_index):
+  // a member of a group that carries a role named pam_admin, resource_admin or ending in "admin" (compared in lower case), or of a group
+  // a resource group names as a delegated resource admin group.
   const privilegedIds = useMemo(() => {
-    const adminGroups = new Set(model.groups.filter(g => !g.deleted_at && (g.roles ?? []).some(r => /admin$/.test(r))).map(g => g.id))
+    const adminGroups = new Set(model.groups.filter(g => !g.deleted_at && (g.roles ?? []).some(r => typeof r === 'string' && /admin$/.test(r.trim().toLowerCase()))).map(g => g.id))
+    for (const rg of model.resource_groups ?? []) for (const g of rg.delegated_resource_admin_groups ?? []) if (g?.id) adminGroups.add(g.id)
     return new Set(model.users.filter(u => u.groups.some(g => adminGroups.has(g.id))).map(u => u.id))
-  }, [model.groups, model.users])
+  }, [model.groups, model.users, model.resource_groups])
 
   const oktaFlag = user ? okta?.users[user.id]?.flag ?? null : null
   const groupIds = useMemo(() => new Set(user?.groups.map(g => g.id) ?? []), [user])

@@ -138,7 +138,7 @@ describe('UsersTab', () => {
   })
 
   it('the Privileged chip counts people in a group that carries an OPA admin role, and narrows the rail (5.57.0)', () => {
-    const model = { ...exampleModel, groups: [{ id: 'g1', name: 'Group A', roles: ['pam_admin'] }, { id: 'g2', name: 'Group B', roles: [] }, { id: 'g3', name: 'Group C', roles: ['resource_admin'], deleted_at: '2026-01-01T00:00:00Z' }],
+    const model = { ...exampleModel, resource_groups: [], groups: [{ id: 'g1', name: 'Group A', roles: ['pam_admin'] }, { id: 'g2', name: 'Group B', roles: [] }, { id: 'g3', name: 'Group C', roles: ['resource_admin'], deleted_at: '2026-01-01T00:00:00Z' }],
       users: [
         { ...exampleUser, id: 'p1', name: 'one@example.test', details: { full_name: 'Person One' }, groups: [{ id: 'g1', name: 'Group A' }] },
         { ...exampleUser, id: 'p2', name: 'two@example.test', details: { full_name: 'Person Two' }, groups: [{ id: 'g2', name: 'Group B' }] },
@@ -150,5 +150,18 @@ describe('UsersTab', () => {
     fireEvent.click(chip)
     expect(screen.getAllByRole('option')).toHaveLength(1)
     expect(screen.getAllByRole('option')[0].textContent).toContain('Person One')
+  })
+
+  it('the Privileged chip matches the server rule: upper-case roles, and members of delegated resource admin groups (5.57.0)', () => {
+    const model = { ...exampleModel,
+      groups: [{ id: 'g1', name: 'Group A', roles: ['PAM_Admin'] }, { id: 'g2', name: 'Group B', roles: ['viewer'] }, { id: 'g3', name: 'Group C', roles: [] }],
+      resource_groups: [{ id: 'r1', name: 'RG', delegated_resource_admin_groups: [{ id: 'g3', name: 'Group C' }] }],
+      users: [
+        { ...exampleUser, id: 'p1', name: 'one@example.test', groups: [{ id: 'g1', name: 'Group A' }] },
+        { ...exampleUser, id: 'p2', name: 'two@example.test', groups: [{ id: 'g2', name: 'Group B' }] },
+        { ...exampleUser, id: 'p3', name: 'three@example.test', groups: [{ id: 'g3', name: 'Group C' }] },
+      ] } as unknown as AccessModel
+    renderWithClient(<UsersTab model={model} onUserGroupRemoved={vi.fn()} />)
+    expect(screen.getByRole('button', { name: /^Privileged/ }).textContent).toBe('Privileged 2')
   })
 })
