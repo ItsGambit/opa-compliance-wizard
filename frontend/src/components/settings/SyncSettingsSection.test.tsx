@@ -92,8 +92,7 @@ describe('SyncSettingsSection', () => {
   it('5.55.1: with an interval set, an emptied Run time is left out of the saved payload (a valid one is still sent)', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
     vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
-    renderWithClient(<SyncScheduleDialog env={env} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Compliance sync settings for dev' }))
+    renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
     const hours = await screen.findByLabelText('Refresh every (hours)')
     const run = screen.getByLabelText('Run time (UTC)')
     fireEvent.change(run, { target: { value: '' } })
