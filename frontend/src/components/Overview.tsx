@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQueryClient } from '@tanstack/react-query'
 import { Copy, FileText, List, RefreshCw } from 'lucide-react'
@@ -25,7 +25,7 @@ import { RefreshProgressCard } from './RefreshProgressCard'
 import { Select } from './Select'
 import { StatusBadge } from './StatusBadge'
 import { Badge } from './ui/Badge'
-import { Table, TD, TH, TR } from './ui/DataTable'
+import { ExpandableRow, Table, TD, TH } from './ui/DataTable'
 import { EvidenceStrip, type StripCell } from './ui/EvidenceStrip'
 import { PageHeader } from './ui/PageHeader'
 import { pageMeta } from '../utils/pageMeta'
@@ -209,91 +209,82 @@ function ScheduleRow({ o }: { o: OverviewData }) {
   const last = r.last_scheduled
   const parts = last ? (['opa', 'log', 'okta'] as const).filter(p => last.parts[p]) : []
   const ok = parts.filter(p => last!.parts[p]!.state === 'ok').length
-  const lastText = last?.finished_at ? ` · last run ${formatDateTime(last.finished_at)} · ${completedWords(ok, parts.length)}` : ' · no scheduled run yet'
+  // The "Last completed" column holds the time; the detail says only how that run went.
+  const lastText = last?.finished_at ? ` · last run ${completedWords(ok, parts.length)}` : ' · no scheduled run yet'
   return <span>{r.schedule.enabled ? `${r.schedule.interval_hours ? (r.schedule.interval_hours === 1 ? 'Every hour' : `Every ${r.schedule.interval_hours} hours`) : `Daily at ${r.schedule.run_time} UTC`}${lastText}` : `The scheduled refresh is off${last?.finished_at ? lastText.replace(' · last run', ' · last scheduled run') : ''}. Turn it on in the environment's sync settings.`}</span>
+}
+
+function rowHead(name: string, sub: string) {
+  return <th scope="row" className="px-3.5 py-3 text-left align-top"><div className="text-sm font-semibold text-text">{name}</div><div className="mt-0.5 text-xs font-normal text-text-faint">{sub}</div></th>
+}
+
+/** One source row. On a narrow table the Detail column is hidden and the row opens to show it (the toggle exists only there). */
+function SRow({ id, name, sub, when: whenCell, detail, status, open, setOpen }: { id: string; name: string; sub: string; when: ReactNode; detail: ReactNode; status: ReactNode; open: string | null; setOpen: (v: string | null) => void }) {
+  return (
+    <ExpandableRow id={id} narrowOnly expanded={open === id} onToggle={() => setOpen(open === id ? null : id)} label={name} colSpan={5}
+      cells={<>{rowHead(name, sub)}{whenCell}<TD>{detail}</TD><TD keep>{status}</TD></>}
+      detail={<div className="pt-1 text-sm text-text-dim">{detail}</div>} />
+  )
 }
 
 /** "Where the figures come from" (5.56.0: a table; it was a six-cell strip). Each row says what the figure answers, when it was last completed,
  * the detail the strip used to show, and a status badge. Refresh moved to the page header. */
-function SourcesTable({ o, chain }: { o: OverviewData; chain: { valid: boolean; manifest_count: number; head_hash?: string | null } | null }) {
+function SourcesTable({ o, chain, canAdmin }: { o: OverviewData; canAdmin: boolean; chain: { valid: boolean; manifest_count: number; head_hash?: string | null } | null }) {
   const s = o.sources
   const now = Date.now()
+  const [open, setOpen] = useState<string | null>(null)
   const m = s.opa_model
   const freshness = scanFreshness(m.built_at, now)
   const stale = m.built_at ? staleBadgeText(m.built_at, now) : null
   const sched = s.refresh
   const lastRun = sched?.last_scheduled?.finished_at ?? null
-  const rowHead = (name: string, sub: string) => (
-    <th scope="row" className="px-3.5 py-3 text-left align-top"><div className="text-sm font-semibold text-text">{name}</div><div className="mt-0.5 text-xs font-normal text-text-faint">{sub}</div></th>
-  )
   const when = (iso: string | null | undefined) => <TD>{iso ? formatDateTimeZone(iso) : <span className="text-text-faint">Not yet</span>}</TD>
   return (
     <section aria-label="Where the figures come from" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-[1.0625rem] font-semibold text-text">Where the figures come from</h2>
-        <a href="#/audit_log" className="text-[0.8125rem] text-accent-text underline underline-offset-2">Open the Audit Log</a>
+        <div>
+          <h2 className="text-[1.0625rem] font-semibold text-text">Where the figures come from</h2>
+          <p className="mt-0.5 text-xs text-text-faint">The readings every refresh makes. Refresh reads OPA and Okta again and syncs the System Log. Each part is logged in the Audit Log. Reads only; nothing is written to OPA or Okta.</p>
+        </div>
+        {canAdmin && <a href="#/audit_log" className="text-[0.8125rem] text-accent-text underline underline-offset-2">Open the Audit Log</a>}
       </div>
       <Table aria-label="Where the figures come from, by source" compact="hide">
-        <thead><tr><TH scope="col" keep>Source</TH><TH>Last completed</TH><TH>Detail</TH><TH keep>Status</TH></tr></thead>
+        <thead><tr><TH narrow><span className="sr-only">Show details</span></TH><TH scope="col" keep>Source</TH><TH>Last completed</TH><TH>Detail</TH><TH keep>Status</TH></tr></thead>
         <tbody>
-          <TR>
-            {rowHead('OPA access model', 'who can reach what')}
-            {when(m.built_at)}
-            <TD><ScanRow o={o} /></TD>
-            <TD keep>{!m.built_at ? <Badge tone="neutral">Not stored</Badge> : (
+          <SRow id="src-opa" name="OPA access model" sub="who can reach what" when={when(m.built_at)}
+            detail={<ScanRow o={o} />}
+            status={<>{!m.built_at ? <Badge tone="neutral">Not stored</Badge> : (
               <span className="flex flex-wrap gap-1">
                 {stale ? <Badge tone={freshness === 'very_stale' ? 'bad' : 'warn'}>{stale}</Badge> : <Badge tone="ok">Current</Badge>}
                 {m.modified_at && <Badge tone="neutral">Edited since the scan</Badge>}
-              </span>)}</TD>
-          </TR>
-          <TR>
-            {rowHead('Evidence chain', 'is the archive intact')}
-            {when(chain ? o.generated_at : s.chain ? o.generated_at : null)}
-            <TD>
-              {chain ?? s.chain ? <>{chain ? 'Verified now' : `Verified ${formatDateTimeZone(o.generated_at)}`} · {(chain ?? s.chain)!.manifest_count} manifests (syncs and snapshots), {(chain ?? s.chain)!.valid ? '0 breaks' : 'a break was found'}{(chain ?? s.chain)!.head_hash ? ` · head ${(chain ?? s.chain)!.head_hash!.slice(0, 8)}…` : ''}</> : 'Not checked yet.'}
-            </TD>
-            <TD keep>{(chain ?? s.chain) ? <Badge tone={(chain ?? s.chain)!.valid ? 'ok' : 'bad'}>{(chain ?? s.chain)!.valid ? 'Intact' : 'Broken'}</Badge> : <Badge tone="neutral">Not checked</Badge>}</TD>
-          </TR>
-          <TR>
-            {rowHead('Okta configuration', 'who holds which role')}
-            {when(s.okta_snapshot.captured_at)}
-            <TD>
-              {s.okta_snapshot.captured_at ? (() => {
+              </span>)}</>} open={open} setOpen={setOpen} />
+          <SRow id="src-chain" name="Evidence chain" sub="is the archive intact" when={when(chain ? o.generated_at : s.chain ? o.generated_at : null)}
+            detail={<>{chain ?? s.chain ? <>{chain ? 'Verified now' : `Verified ${formatDateTimeZone(o.generated_at)}`} · {(chain ?? s.chain)!.manifest_count} manifests (syncs and snapshots), {(chain ?? s.chain)!.valid ? '0 breaks' : 'a break was found'}{(chain ?? s.chain)!.head_hash ? ` · head ${(chain ?? s.chain)!.head_hash!.slice(0, 8)}…` : ''}</> : 'Not checked yet.'}</>}
+            status={<>{(chain ?? s.chain) ? <Badge tone={(chain ?? s.chain)!.valid ? 'ok' : 'bad'}>{(chain ?? s.chain)!.valid ? 'Intact' : 'Broken'}</Badge> : <Badge tone="neutral">Not checked</Badge>}</>} open={open} setOpen={setOpen} />
+          <SRow id="src-okta" name="Okta configuration" sub="who holds which role" when={when(s.okta_snapshot.captured_at)}
+            detail={<>{s.okta_snapshot.captured_at ? (() => {
                 const when_ = formatDateTimeZone(s.okta_snapshot.captured_at)
                 const which = s.okta_snapshot.index ? ` (${ordinal(s.okta_snapshot.index)} daily snapshot${s.okta_snapshot.first_at ? `, daily since ${formatDayYear(s.okta_snapshot.first_at)}` : ''})` : ''
                 // A refused newest capture is said here, not hidden: the figures use the last readable snapshot.
                 return s.okta_snapshot.newest_attempt_status === 'refused'
                   ? <span>Last readable snapshot {when_}{which} · <strong>the newest capture was refused by Okta</strong></span>
                   : <span>Okta configuration snapshot {when_}{which} · sealed into the evidence chain</span>
-              })() : <span>No readable snapshot yet{s.okta_snapshot.newest_attempt_status === 'refused' ? ': Okta refused the last capture' : ''}.</span>}
-            </TD>
-            <TD keep>{!s.okta_snapshot.captured_at ? <Badge tone={s.okta_snapshot.newest_attempt_status === 'refused' ? 'bad' : 'neutral'}>{s.okta_snapshot.newest_attempt_status === 'refused' ? 'Refused' : 'None yet'}</Badge>
-              : s.okta_snapshot.newest_attempt_status === 'refused' ? <Badge tone="bad">Refused</Badge> : <Badge tone="ok">Chained</Badge>}</TD>
-          </TR>
-          <TR>
-            {rowHead('Okta org', 'size of the org')}
-            <TD><span className="text-text-faint">n/a</span></TD>
-            <TD>{s.okta_org.users != null ? `${s.okta_org.users.toLocaleString()} users${s.okta_org.host ? ` in ${s.okta_org.host}` : ''} (informational)` : 'No count yet'}</TD>
-            <TD keep><Badge tone="neutral">Informational</Badge></TD>
-          </TR>
-          <TR>
-            {rowHead('System Log archive', 'what happened')}
-            {when(s.archive.last_sync_completed_at)}
-            <TD>
-              {s.archive.has_archive ? (
+              })() : <span>No readable snapshot yet{s.okta_snapshot.newest_attempt_status === 'refused' ? ': Okta refused the last capture' : ''}.</span>}</>}
+            status={<>{!s.okta_snapshot.captured_at ? <Badge tone={s.okta_snapshot.newest_attempt_status === 'refused' ? 'bad' : 'neutral'}>{s.okta_snapshot.newest_attempt_status === 'refused' ? 'Refused' : 'None yet'}</Badge>
+              : s.okta_snapshot.newest_attempt_status === 'refused' ? <Badge tone="bad">Refused</Badge> : <Badge tone="ok">Chained</Badge>}</>} open={open} setOpen={setOpen} />
+          <SRow id="src-org" name="Okta org" sub="size of the org" when={<TD><span className="text-text-faint">n/a</span></TD>}
+            detail={<>{s.okta_org.users != null ? `${s.okta_org.users.toLocaleString()} users${s.okta_org.host ? ` in ${s.okta_org.host}` : ''} (informational)` : 'No count yet'}</>}
+            status={<Badge tone="neutral">Informational</Badge>} open={open} setOpen={setOpen} />
+          <SRow id="src-archive" name="System Log archive" sub="what happened" when={when(s.archive.last_sync_completed_at)}
+            detail={<>{s.archive.has_archive ? (
                 <span>
                   {s.archive.days_held} days held{s.archive.oldest ? `, ${formatDayYear(s.archive.oldest)} to ${formatDateTimeZone(s.archive.newest)}` : ''} (Okta keeps 90) · {s.archive.events?.toLocaleString()} events · last sync {formatDateTime(s.archive.last_sync_completed_at)} ({relative(s.archive.last_sync_completed_at)})
                 </span>
-              ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}
-            </TD>
-            <TD keep>{!s.archive.has_archive ? <Badge tone="neutral">None yet</Badge> : s.archive.last_sync_status === 'error' ? <Badge tone="bad">Sync failed</Badge> : <Badge tone="ok">Current</Badge>}</TD>
-          </TR>
-          <TR>
-            {rowHead('Scheduled refresh', 'what runs on its own')}
-            {when(lastRun)}
-            <TD><ScheduleRow o={o} /></TD>
-            <TD keep>{sched ? <Badge tone={sched.schedule.enabled ? 'ok' : 'neutral'}>{sched.schedule.enabled ? 'On' : 'Off'}</Badge> : <Badge tone="neutral">Unknown</Badge>}</TD>
-          </TR>
+              ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}</>}
+            status={<>{!s.archive.has_archive ? <Badge tone="neutral">None yet</Badge> : s.archive.last_sync_status === 'error' ? <Badge tone="bad">Sync failed</Badge> : <Badge tone="ok">Current</Badge>}</>} open={open} setOpen={setOpen} />
+          <SRow id="src-schedule" name="Scheduled refresh" sub="what runs on its own" when={when(lastRun)}
+            detail={<ScheduleRow o={o} />}
+            status={<>{sched ? <Badge tone={sched.schedule.enabled ? 'ok' : 'neutral'}>{sched.schedule.enabled ? 'On' : 'Off'}</Badge> : <Badge tone="neutral">Unknown</Badge>}</>} open={open} setOpen={setOpen} />
         </tbody>
       </Table>
     </section>
@@ -698,6 +689,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
         group={meta.group}
         title={meta.title}
         subtitle={meta.subtitle}
+        actionsBelow
         actions={<>{asOfSelect}<ActionMenu label="Export…" menuLabel="Export" items={exportItems} />
           <button type="button" className="btn-secondary" onClick={printPdf}><FileText size={14} aria-hidden="true" /> PDF for leadership</button></>}
         moreActions={[{ key: 'pdf', label: 'PDF for leadership', onSelect: printPdf }, ...exportItems]}
@@ -711,11 +703,9 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
           ]}
         />}
       />
-      <span className="-mt-3 text-xs text-text-faint">
-        {running
-          ? `Started by ${refresh?.started_by ?? 'you'} at ${formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.`
-          : 'Refresh reads OPA and Okta again and syncs the System Log. Each part is logged in the Audit Log. Reads only; nothing is written to OPA or Okta.'}
-      </span>
+      {running && (
+        <span className="-mt-3 text-xs text-text-faint">Started by {refresh?.started_by ?? 'you'} at {formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.</span>
+      )}
       {o.attention.length > 0 && (
         <div className="card p-3 border-warn/40 text-xs text-warn flex flex-col gap-1" role="status">
           {o.attention.map(a => <div key={a.kind}>{a.text} Figures below are as of {formatDateTime(o.sources.archive.newest ?? o.sources.okta_snapshot.captured_at)}.</div>)}
@@ -739,7 +729,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
         <button type="button" onClick={copy} className="mt-2 text-xs text-accent-text underline underline-offset-2 inline-flex items-center gap-1"><Copy size={12} aria-hidden="true" /> {copied ? 'Copied' : 'Copy paragraph'}</button>
       </section>
 
-      <SourcesTable o={o} chain={chain} />
+      <SourcesTable o={o} chain={chain} canAdmin={canAdmin} />
 
       <Trends o={o} />
       <CrossChecks o={o} onOpen={canAdmin ? setDrawer : undefined} />

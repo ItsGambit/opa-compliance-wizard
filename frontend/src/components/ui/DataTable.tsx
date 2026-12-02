@@ -45,10 +45,13 @@ export function Table({ caption, 'aria-label': ariaLabel, compact, minWidth, chi
 
 const HIDE = '@max-[760px]:hidden'
 
-export function TH({ align = 'left', keep, children, scope = 'col' }: { align?: 'left' | 'right'; keep?: boolean; children?: ReactNode; scope?: 'col' | 'row' }) {
+const NARROW_ONLY = '@min-[760px]:hidden'
+
+/** `narrow` marks a column that exists only on a narrow table (the toggle column of an ExpandableRow with `narrowOnly`). */
+export function TH({ align = 'left', keep, narrow, wrap, children, scope = 'col' }: { align?: 'left' | 'right'; keep?: boolean; narrow?: boolean; wrap?: boolean; children?: ReactNode; scope?: 'col' | 'row' }) {
   const compact = useContext(CompactContext)
   return (
-    <th scope={scope} className={`bg-bg-subtle px-3.5 py-2.5 text-[0.8125rem] font-semibold whitespace-nowrap text-text-faint ${align === 'right' ? 'text-right' : 'text-left'} ${compact === 'hide' && !keep ? HIDE : ''}`}>
+    <th scope={scope} className={`bg-bg-subtle px-3.5 py-2.5 text-[0.8125rem] font-semibold ${wrap ? '' : 'whitespace-nowrap'} text-text-faint ${align === 'right' ? 'text-right' : 'text-left'} ${compact === 'hide' && !keep ? HIDE : ''} ${narrow ? NARROW_ONLY : ''}`}>
       {children}
     </th>
   )
@@ -64,7 +67,7 @@ export function TD({ align = 'left', keep, num, children }: { align?: 'left' | '
 }
 
 export function TR({ selected, children }: { selected?: boolean; children: ReactNode }) {
-  return <tr aria-selected={selected || undefined} className={`border-t border-border-sub first:border-t-0 hover:bg-bg-subtle ${selected ? 'bg-accent-dim' : ''}`}>{children}</tr>
+  return <tr className={`border-t border-border-sub first:border-t-0 hover:bg-bg-subtle ${selected ? 'bg-accent-dim' : ''}`}>{children}</tr>
 }
 
 /** A full-width group heading inside a table body ("Access controls, CC6"). */
@@ -78,7 +81,7 @@ export function GroupRow({ colSpan, children }: { colSpan: number; children: Rea
 
 /** A row with a detail that opens under it. The detail is mounted only while open (no hidden DOM). The first cell holds the toggle
  * (24 px, aria-expanded, aria-controls); `cells` are the remaining <TD>s and `detail` is the content of the full-width detail row. */
-export function ExpandableRow({ id, expanded, onToggle, cells, detail, label, colSpan }: {
+export function ExpandableRow({ id, expanded, onToggle, cells, detail, label, colSpan, narrowOnly }: {
   id: string
   expanded: boolean
   onToggle: () => void
@@ -86,13 +89,15 @@ export function ExpandableRow({ id, expanded, onToggle, cells, detail, label, co
   detail: ReactNode
   label: string
   colSpan: number
+  /** The detail repeats columns that are hidden only on a narrow table: the toggle and the detail row exist only there (pair with `<TH narrow>`). */
+  narrowOnly?: boolean
 }) {
   const detailId = `${id}-detail`
   return (
     <>
       <tr id={id} className={`border-t border-border-sub first:border-t-0 hover:bg-bg-subtle ${expanded ? 'bg-bg-subtle' : ''}`}>
-        <td className="w-10 px-2 py-2.5 align-top">
-          <button type="button" aria-expanded={expanded} aria-controls={detailId} aria-label={`Show details: ${label}`} onClick={onToggle}
+        <td className={`w-10 px-2 py-2.5 align-top ${narrowOnly ? NARROW_ONLY : ''}`}>
+          <button type="button" aria-expanded={expanded} aria-controls={expanded ? detailId : undefined} aria-label={`Show details: ${label}`} onClick={onToggle}
             className="inline-flex h-6 w-6 items-center justify-center rounded text-text-faint hover:bg-bg-hover hover:text-text">
             <ChevronRight size={16} aria-hidden="true" className={`ocw-chevron ${expanded ? 'rotate-90' : ''}`} />
           </button>
@@ -100,7 +105,7 @@ export function ExpandableRow({ id, expanded, onToggle, cells, detail, label, co
         {cells}
       </tr>
       {expanded && (
-        <tr id={detailId} className="bg-bg-subtle">
+        <tr id={detailId} className={`bg-bg-subtle ${narrowOnly ? NARROW_ONLY : ''}`}>
           <td colSpan={colSpan} className="px-3.5 pb-4 pt-0">
             <div className="ocw-expand"><div className="ocw-expand-inner">{detail}</div></div>
           </td>

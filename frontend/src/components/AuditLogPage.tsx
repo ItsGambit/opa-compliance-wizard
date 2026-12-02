@@ -198,8 +198,8 @@ export function AuditLogPage() {
               <TH keep>Action</TH>
               <TH>Actor</TH>
               <TH>Environment</TH>
-              <TH>Address</TH>
-              <TH keep>{`Time (${zone})`}</TH>
+              <TH>IP address</TH>
+              <TH keep wrap>{`Time (${zone})`}</TH>
             </tr>
           </thead>
           <tbody>
@@ -237,7 +237,7 @@ export function AuditLogPage() {
                   cells={<>
                     <TD keep>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-mono text-[0.8125rem] text-text"><HighlightedText text={entry.action} indices={actionMatch?.indices} /></span>
+                        <span className="font-mono text-[0.8125rem] text-text break-all"><HighlightedText text={entry.action} indices={actionMatch?.indices} /></span>
                         {isDeployEvent && <Badge tone={isDeployFailure ? 'bad' : 'info'}>{isDeployFailure ? 'Failed' : entry.action.startsWith('deploy.') ? 'Deploy' : 'Update'}</Badge>}
                       </div>
                       {actionLabel && <div className="text-xs text-text-faint">{actionLabel}</div>}
@@ -245,7 +245,7 @@ export function AuditLogPage() {
                     <TD>{actorText}</TD>
                     <TD>{envName}</TD>
                     <TD>{entry.client_ip ?? '—'}</TD>
-                    <TD keep><span className="whitespace-nowrap">{formatDateTime(entry.timestamp)}</span></TD>
+                    <TD keep><span className="@min-[760px]:whitespace-nowrap">{formatDateTime(entry.timestamp)}</span></TD>
                   </>}
                   detail={
                     <>
@@ -255,7 +255,7 @@ export function AuditLogPage() {
                         {/* A server-side update event has no browser behind it: leave out the empty IP / agent rows. */}
                         {!(isSystemUpgradeEvent && !entry.client_ip && !entry.user_agent) && (
                           <>
-                            <dt className="text-text-faint">Client IP</dt>
+                            <dt className="text-text-faint">IP address</dt>
                             <dd className="m-0 text-text-dim">{entry.client_ip ?? '—'}</dd>
                             <dt className="text-text-faint">User agent</dt>
                             <dd className="m-0 break-all text-text-dim">{entry.user_agent ?? '—'}</dd>

@@ -318,9 +318,9 @@ describe('OverviewPage', () => {
     expect(within(tiles).getByText('days held')).toBeTruthy()
     expect(within(tiles).getByText(/19 SaaS · 8 Okta Universal Directory · 4 OPA service users with API keys/)).toBeTruthy()
     expect(within(tiles).getByText('+ 4 service users')).toBeTruthy()
-    fireEvent.click(within(tiles).getByRole('button', { name: 'Open the Okta Admins report' }))
-    fireEvent.click(within(tiles).getByRole('button', { name: 'Open Access Explorer, Users' }))
-    fireEvent.click(within(tiles).getByRole('button', { name: 'Open the Service Accounts dashboard' }))
+    fireEvent.click(within(tiles).getByRole('button', { name: /^\d+: Open the Okta Admins report$/ }))
+    fireEvent.click(within(tiles).getByRole('button', { name: /^\d+: Open Access Explorer, Users$/ }))
+    fireEvent.click(within(tiles).getByRole('button', { name: /^\d+: Open the Service Accounts dashboard$/ }))
     expect(goto.onOpenOktaAdmins).toHaveBeenCalled(); expect(goto.onOpenAccessUsers).toHaveBeenCalled(); expect(goto.onOpenServiceAccounts).toHaveBeenCalled()
   })
 
@@ -389,7 +389,35 @@ describe('OverviewPage strip and sources table (5.56.0)', () => {
     expect(rows.map(r => within(r).getAllByRole('rowheader')[0].textContent!.split(/(?=[a-z]+ )/)[0])).toHaveLength(6)
     const names = rows.map(r => r.querySelector('th')!.firstElementChild!.textContent)
     expect(names).toEqual(['OPA access model', 'Evidence chain', 'Okta configuration', 'Okta org', 'System Log archive', 'Scheduled refresh'])
-    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Source', 'Last completed', 'Detail', 'Status'])
+    expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Show details', 'Source', 'Last completed', 'Detail', 'Status'])   // 5.56.0 r2: the first is the narrow-screen toggle column
     expect(screen.getByRole('link', { name: 'Open the Audit Log' }).getAttribute('href')).toBe('#/audit_log')
+  })
+
+  it('5.56.0 r2: on a narrow table each source row has a toggle that opens its Detail, and the toggle names the row', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const table = screen.getByRole('table', { name: /Where the figures come from/ })
+    const toggle = within(table).getByRole('button', { name: 'Show details: System Log archive' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.getAttribute('aria-controls')).toBeNull()
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.textContent).toMatch(/412 days held/)
+  })
+
+  it('5.56.0 r2: "Open the Audit Log" is offered to administrators only', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: 'viewer@example.com', is_local: false, is_admin: false, can_admin: false })
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    expect(screen.queryByRole('link', { name: 'Open the Audit Log' })).toBeNull()
+  })
+
+  it('5.56.0 r2: the "Refresh reads…" sentence introduces the sources table; the scheduled row shows the time once (in its column)', async () => {
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const sources = screen.getByRole('region', { name: 'Where the figures come from' })
+    expect(within(sources).getByText(/Refresh reads OPA and Okta again/)).toBeTruthy()
+    expect(screen.getAllByText(/Refresh reads OPA and Okta again/)).toHaveLength(1)
+    expect(within(sources).queryByText(/· last run \d/)).toBeNull()
   })
 })

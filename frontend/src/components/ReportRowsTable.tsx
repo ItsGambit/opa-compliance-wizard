@@ -165,7 +165,7 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
   }
 
   return (
-    <div className="card p-0 overflow-x-auto" aria-busy={stale || isLoading ? true : undefined}>
+    <div className="card p-0 overflow-x-auto" role="region" aria-label="Report events, scrolls sideways" tabIndex={0} aria-busy={stale || isLoading ? true : undefined}>
       {stale && (
         <div className="px-3 py-2 text-xs text-text-dim border-b border-border" role="status">
           Loading the new date range — the rows below are from the previous range.
@@ -271,7 +271,7 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
                       </div>
                     )}
                     {clientLocationLine(row) && (
-                      <div className="text-text-faint text-xs" title="Client IP / location">
+                      <div className="text-text-faint text-xs" title="IP address / location">
                         {clientLocationLine(row)}
                       </div>
                     )}

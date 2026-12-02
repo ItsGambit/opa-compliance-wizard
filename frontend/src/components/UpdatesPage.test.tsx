@@ -311,7 +311,7 @@ describe('Audit log rows for update events (artboard 11)', () => {
     for (const a of ['upgrade.check', 'upgrade.key_revoked', 'upgrade.settings']) fireEvent.click(screen.getByRole('button', { name: `Show details: ${a}` }))
     expect(screen.getAllByText('scheduler (server)').length).toBeGreaterThan(0)      // the Actor column, and the opened row's Actor line
     expect(screen.getAllByText('update check (server)').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('Client IP')).toHaveLength(1)           // only the human row shows it
+    expect(screen.getAllByText('IP address')).toHaveLength(2)           // the column header and the one human row (system rows have no IP line)
     expect(screen.getAllByText('203.0.113.9').length).toBeGreaterThan(0)     // the Address column and the opened row
   })
 })

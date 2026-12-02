@@ -174,4 +174,16 @@ describe('EnvironmentsSection -- Settings unlock (5.53.0)', () => {
     expect(await screen.findByText(/org\.example\.com · team team-a · key abcdef01…/)).toBeTruthy()
     expect(screen.getByText(/Unlocked · 8 min left/)).toBeTruthy()
   })
+
+  it('5.56.0 r2: each row has a narrow-screen toggle that opens its connection, sharing, sync and actions', async () => {
+    await renderDialog({ environments: [env('d1', 'dev')], active: 'dev', active_id: 'd1' }, true)
+    expect(screen.getAllByRole('link', { name: 'Compliance sync settings for dev' })).toHaveLength(1)
+    const toggle = screen.getByRole('button', { name: 'Show details: dev' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const detail = document.getElementById(toggle.getAttribute('aria-controls')!)!
+    expect(['Connection', 'Sharing', 'Compliance sync', 'Actions'].every(t => detail.textContent!.includes(t))).toBe(true)
+    expect(detail.querySelector('a[aria-label="Compliance sync settings for dev"]')).toBeTruthy()
+  })
 })

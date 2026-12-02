@@ -5,7 +5,7 @@ import { BrandMark } from '../Brand'
 import { UserMenu } from '../UserMenu'
 import { EnvironmentPicker } from './EnvironmentPicker'
 
-/** The bar across the top: menu button (under 768 px, opens the drawer), brand, the environment picker, the theme button and the account
+/** The bar across the top: menu button (under 760 px, opens the drawer), brand, the environment picker, the theme button and the account
  * menu. 56 px high (52 under 760 px). Search and notifications are not here: they are later proposals. */
 export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; onManageEnvironments: () => void }) {
   const { resolved, setChoice } = useTheme()
@@ -13,7 +13,7 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-border bg-bg-card px-3 min-[760px]:h-14 min-[760px]:px-4">
       <button type="button" onClick={onMenu} aria-label="Toggle menu" title="Toggle menu"
-        className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover md:hidden">
+        className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover min-[760px]:hidden">
         <Menu size={18} aria-hidden="true" />
       </button>
       <div className="flex min-w-0 items-center gap-2">

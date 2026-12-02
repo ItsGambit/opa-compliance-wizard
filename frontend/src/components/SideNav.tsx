@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   CircleArrowUp,
   ClipboardCheck,
@@ -24,16 +24,16 @@ import { completedText, latestRefresh } from '../utils/refresh'
 
 const COLLAPSED_STORAGE_KEY = 'opa-compliance-wizard-nav-collapsed'
 
-/** Tracks Tailwind's `md` breakpoint (768px) so JS-driven layout choices
+/** Tracks Tailwind's 760 px layout breakpoint (the page, the top bar and the drawer all switch there) so JS-driven layout choices
  * (the desktop collapse below) can be scoped to exactly the same
- * viewport range as the `md:` classes already used throughout this
+ * viewport range as the `min-[760px]:` classes already used throughout this
  * component -- collapse is a desktop-only concept; the mobile drawer is
  * always full-width/full-label regardless of a collapsed state persisted
  * from a prior desktop session. */
 function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 768px)').matches)
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 760px)').matches)
   useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)')
+    const mq = window.matchMedia('(min-width: 760px)')
     const listener = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
     mq.addEventListener('change', listener)
     return () => mq.removeEventListener('change', listener)
@@ -177,20 +177,46 @@ export function SideNav({
   const isDesktop = useIsDesktop()
   // Only ever true on desktop, so a collapsed preference saved on a wide screen never leaks into the mobile drawer.
   const collapsed = isDesktop && collapsedPref
+  // The phone drawer is a modal layer: focus moves into it, Tab stays inside, Escape closes, and focus goes back to what opened it.
+  const navRef = useRef<HTMLElement>(null)
+  const modal = drawerOpen && !isDesktop
+  const onCloseRef = useRef(onDrawerClose)
+  onCloseRef.current = onDrawerClose
+  useEffect(() => {
+    if (!modal) return
+    const opener = document.activeElement as HTMLElement | null
+    const nav = navRef.current
+    const focusables = () => Array.from(nav?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []).filter(e => getComputedStyle(e).display !== 'none')
+    nav?.querySelector<HTMLElement>('button[aria-label="Close menu"]')?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); return }
+      if (e.key !== 'Tab') return
+      const els = focusables()
+      if (els.length === 0) return
+      const first = els[0], last = els[els.length - 1]
+      const active = document.activeElement
+      if (!nav?.contains(active)) { e.preventDefault(); first.focus() }
+      else if (e.shiftKey && active === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus() }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey); if (opener && document.contains(opener)) opener.focus() }
+  }, [modal])
   const go = (fn: () => void) => () => { fn(); onDrawerClose() }
   const reports = (sub: string) => go(() => onReportsSubTabChange(sub))
 
   return (
     <>
       {/* Mobile-only backdrop, closes the drawer on outside click */}
-      {drawerOpen && <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={onDrawerClose} aria-hidden="true" />}
+      {drawerOpen && <div className="fixed inset-0 z-30 bg-black/50 min-[760px]:hidden" onClick={onDrawerClose} aria-hidden="true" />}
       {/* One column: a fixed overlay drawer below md when open; an ordinary flex sibling at md and above. */}
       <nav
+        ref={navRef}
         aria-label="Main"
-        className={`${drawerOpen ? 'flex' : 'hidden'} md:flex ${collapsed ? 'md:w-14' : 'md:w-64'} fixed left-0 top-0 z-40 h-full w-64 flex-col overflow-y-auto border-r border-border bg-bg-card p-3 md:relative md:z-auto`}
+        className={`${drawerOpen ? 'flex' : 'hidden'} min-[760px]:flex ${collapsed ? 'min-[760px]:w-14' : 'min-[760px]:w-64'} fixed left-0 top-0 z-40 h-full w-64 flex-col overflow-y-auto border-r border-border bg-bg-card p-3 min-[760px]:relative min-[760px]:z-auto`}
       >
-        <div className={`mb-1 flex items-center ${collapsed ? 'md:justify-center' : 'justify-end'}`}>
-          <button type="button" onClick={onDrawerClose} aria-label="Close menu" className="mr-auto flex h-8 w-8 items-center justify-center rounded-md text-text-faint hover:bg-bg-hover md:hidden">
+        <div className={`mb-1 flex items-center ${collapsed ? 'min-[760px]:justify-center' : 'justify-end'}`}>
+          <button type="button" onClick={onDrawerClose} aria-label="Close menu" className="mr-auto flex h-8 w-8 items-center justify-center rounded-md text-text-faint hover:bg-bg-hover min-[760px]:hidden">
             <X size={16} aria-hidden="true" />
           </button>
           <button
@@ -198,7 +224,7 @@ export function SideNav({
             onClick={() => setCollapsedPref(c => !c)}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-faint hover:bg-bg-hover md:flex"
+            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md text-text-faint hover:bg-bg-hover min-[760px]:flex"
           >
             {collapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>

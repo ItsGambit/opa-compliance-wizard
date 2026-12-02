@@ -100,7 +100,7 @@ describe('AuditLogPage as a table (5.56.0)', () => {
     renderWithClient(<AuditLogPage />)
     const table = await screen.findByRole('table', { name: 'Audit log entries' })
     const heads = within(table).getAllByRole('columnheader').map(h => h.textContent)
-    expect(heads.slice(1, 5)).toEqual(['Action', 'Actor', 'Environment', 'Address'])
+    expect(heads.slice(1, 5)).toEqual(['Action', 'Actor', 'Environment', 'IP address'])
     expect(heads[5]).toMatch(/^Time \(.+\)$/)
     const row = within(table).getByText('environment.upsert').closest('tr') as HTMLElement
     expect(within(row).getByText('admin@example.com')).toBeTruthy()
@@ -118,7 +118,7 @@ describe('AuditLogPage as a table (5.56.0)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     const detail = document.getElementById(toggle.getAttribute('aria-controls')!) as HTMLElement
     const terms = Array.from(detail.querySelectorAll('dt')).map(d => d.textContent)
-    expect(terms).toEqual(['Actor', 'Client IP', 'User agent', 'Name', 'Base domain'])
+    expect(terms).toEqual(['Actor', 'IP address', 'User agent', 'Name', 'Base domain'])
     expect(within(detail).getByText('Mozilla/5.0 (Test)')).toBeTruthy()
     fireEvent.click(toggle)
     expect(document.getElementById('audit-0-detail')).toBeNull()

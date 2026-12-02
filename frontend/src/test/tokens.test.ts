@@ -55,6 +55,12 @@ describe('theme tokens', () => {
       for (const fg of ['win', 'warn', 'loss', 'neutral']) {
         it(`${fg} text on the card is at least 4.5:1`, () => { expect(ratio(t[fg], t['bg-card'])).toBeGreaterThanOrEqual(4.5) })
       }
+      for (const fg of ['win', 'warn', 'loss', 'neutral']) for (const bg of ['bg-subtle', 'bg-hover', 'accent-dim']) {
+        it(`${fg} text on ${bg} (a selected or hovered row) is at least 4.5:1`, () => { expect(ratio(t[fg], t[bg])).toBeGreaterThanOrEqual(4.5) })
+      }
+      for (const bg of ['bg-subtle', 'bg-hover']) {
+        it(`the input boundary on ${bg} (a field inside a band or a hovered row) is at least 3:1`, () => { expect(ratio(t['border-input'], t[bg])).toBeGreaterThanOrEqual(3) })
+      }
       it('white on the primary button (and its hover) is at least 4.5:1', () => {
         expect(ratio('#FFFFFF', t['accent'])).toBeGreaterThanOrEqual(4.5)
         expect(ratio('#FFFFFF', t['accent-hover'])).toBeGreaterThanOrEqual(4.5)

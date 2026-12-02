@@ -1,10 +1,11 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { activateEnvironment } from '../../api/client'
 import { useEnvironments, useSyncStatus } from '../../api/hooks'
 import { useRefreshStatus } from '../../hooks/useRefresh'
 import { toast } from '../../hooks/useToast'
 import { isActiveRow, isAddressable } from '../../utils/environmentRows'
-import { latestRefresh } from '../../utils/refresh'
+import type { Overview } from '../../types'
+import { latestRefresh, scanFreshness } from '../../utils/refresh'
 import { ActionMenu, type ActionMenuItem } from '../ActionMenu'
 
 type Health = 'ok' | 'warn' | 'none' | 'hidden'
@@ -20,6 +21,8 @@ export function EnvironmentPicker({ onManage }: { onManage: () => void }) {
   const active = data?.active ?? undefined
   const refresh = useRefreshStatus(active)
   const sync = useSyncStatus(active)
+  // The stored OPA scan's age, read from the Overview the page already loaded (this only watches the cache; it never makes a request).
+  const cachedOverview = useQuery<Overview>({ queryKey: ['overview', active, null, null], queryFn: skipToken })
 
   const activate = useMutation({
     // By name plus the row id, so the server refuses instead of activating a different same-named environment (UI-07).
@@ -41,7 +44,8 @@ export function EnvironmentPicker({ onManage }: { onManage: () => void }) {
   let health: Health = 'hidden'
   if (!refresh.isError && refresh.data) {
     const latest = latestRefresh(refresh.data, sync.data?.sync_state?.last_refresh)
-    health = !latest ? 'none' : latest.failing.length === 0 ? 'ok' : 'warn'
+    const scan = scanFreshness(cachedOverview.data?.sources?.opa_model?.built_at, Date.now())
+    health = !latest ? 'none' : latest.failing.length === 0 && scan !== 'stale' && scan !== 'very_stale' ? 'ok' : 'warn'
   }
 
   const items: ActionMenuItem[] = data.environments.filter(isAddressable).map(env => {

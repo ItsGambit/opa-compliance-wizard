@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { activateEnvironment, fetchEnvironments, fetchRefreshStatus, fetchSettingsEnvironments, fetchSyncStatus, fetchWhoami } from '../../api/client'
 import { resetThemeForTests } from '../../hooks/useTheme'
-import { renderWithClient } from '../../test/renderWithClient'
+import { renderWithClient, testQueryClient } from '../../test/renderWithClient'
 import type { RefreshStatus } from '../../types'
 import { TopBar } from './TopBar'
 
@@ -90,6 +90,19 @@ describe('EnvironmentPicker', () => {
     vi.mocked(fetchRefreshStatus).mockResolvedValue({ ...done('ok'), status: 'idle', finished_at: null } as RefreshStatus)
     renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
     expect(await screen.findByRole('button', { name: 'Environment: prod-example, not refreshed yet' })).toBeTruthy()
+  })
+
+  it('5.56.0 r2: a stale stored OPA scan (read from the cached Overview) also needs attention; a current one does not', async () => {
+    const withScan = (builtAt: string) => {
+      const client = testQueryClient()
+      client.setQueryData(['overview', 'prod-example', null, null], { sources: { opa_model: { built_at: builtAt } } })
+      return client
+    }
+    const old = renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />, withScan(new Date(Date.now() - 10 * 86_400_000).toISOString()))
+    expect(await screen.findByRole('button', { name: 'Environment: prod-example, needs attention' })).toBeTruthy()
+    old.unmount()
+    renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />, withScan(new Date(Date.now() - 3_600_000).toISOString()))
+    expect(await screen.findByRole('button', { name: 'Environment: prod-example, healthy' })).toBeTruthy()
   })
 
   it('a refused status route (403) leaves the name with no dot', async () => {

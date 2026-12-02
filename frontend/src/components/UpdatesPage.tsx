@@ -50,10 +50,7 @@ function StatusCard({ status, onCheckNow, checking, disabled, compact }: { statu
             {!compact && state === 'stale' && <Badge tone="neu">Not checked since upgrade</Badge>}
           </h2>
           <div className={KV}>
-            <Row label="Installed">
-              <strong className="text-text text-sm">{status.installed_version}</strong>
-              {status.installed_at && <> · installed {formatDateTime(status.installed_at)}</>}
-            </Row>
+            {/* 5.56.0 r2: the installed version and its date are in the Versions strip above; they are not repeated here. */}
             <Row label="Latest stable">
               {latest && latestIsStale(status)
                 ? <>Not checked since this version was installed — Check now. The last check ({last.at ? formatDateTime(last.at) : 'earlier'}) saw {latest.version}, which is older than the installed version.</>

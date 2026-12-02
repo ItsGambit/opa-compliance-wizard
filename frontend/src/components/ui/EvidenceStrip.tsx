@@ -18,6 +18,14 @@ export interface StripCell {
   na?: boolean
 }
 
+/** The last cell takes the rest of its row at each width, so a count that does not fill the grid leaves no empty box (7 cells in 3 columns). */
+function lastSpan(count: number): string {
+  const two = count % 2 === 1 ? 'col-span-2' : ''
+  const r = count % 3
+  const three = r === 1 ? '@min-[760px]:col-span-3' : r === 2 ? '@min-[760px]:col-span-2' : '@min-[760px]:col-span-1'
+  return `${two} ${three} @min-[1280px]:col-span-1`
+}
+
 const VALUE_TONE = { default: 'text-text', flag: 'text-loss', warn: 'text-warn' } as const
 
 /** One band of figures, each with the sentence that backs it. The layout follows the strip's own width (a container query, because the
@@ -38,13 +46,13 @@ export function EvidenceStrip({ cells, intro, ...rest }: {
             {intro.when && <p className="mt-2 text-xs text-text-faint">{intro.when}</p>}
           </div>
         )}
-        {cells.map(c => (
-          <div key={c.key} className="flex min-w-0 flex-col gap-1 border-b border-r border-border-sub p-4">
+        {cells.map((c, i) => (
+          <div key={c.key} className={`flex min-w-0 flex-col gap-1 border-b border-r border-border-sub p-4 ${i === cells.length - 1 ? lastSpan(cells.length) : ''}`}>
             <div className="text-[0.8125rem] font-medium text-text-dim">{c.label}</div>
             {c.na ? <div className="text-sm font-medium leading-snug text-text-dim">{c.value}</div> : (
             <div className={`flex items-baseline gap-1.5 text-[1.875rem] font-semibold leading-[1.1] tabular-nums max-[760px]:text-2xl ${VALUE_TONE[c.tone ?? 'default']}`}>
               {c.onOpen
-                ? <button type="button" onClick={c.onOpen} aria-label={c.openLabel ?? c.label} className="font-[inherit] text-[length:inherit] text-inherit underline decoration-border-input underline-offset-4 hover:decoration-current cursor-pointer">{c.value}</button>
+                ? <button type="button" onClick={c.onOpen} aria-label={`${c.value}: ${c.openLabel ?? c.label}`} className="font-[inherit] text-[length:inherit] text-inherit underline decoration-border-input underline-offset-4 hover:decoration-current cursor-pointer">{c.value}</button>
                 : <span>{c.value}</span>}
               {c.unit && <span className="text-[0.8125rem] font-normal text-text-faint">{c.unit}</span>}
             </div>)}

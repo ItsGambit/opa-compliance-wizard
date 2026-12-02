@@ -90,6 +90,42 @@ describe('SideNav groups', () => {
   })
 })
 
+describe('SideNav phone drawer (5.56.0 r2)', () => {
+  const phone = () => { window.matchMedia = ((q: string) => ({ matches: false, media: q, onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia }
+  const desktop = () => { window.matchMedia = ((q: string) => ({ matches: true, media: q, onchange: null, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {}, dispatchEvent: () => false })) as unknown as typeof window.matchMedia }
+
+  it('moves focus in, keeps Tab inside, closes on Escape and gives focus back to what opened it', () => {
+    phone()
+    try {
+      const opener = document.createElement('button')
+      document.body.appendChild(opener)
+      opener.focus()
+      const onClose = vi.fn()
+      const { unmount } = renderNav({ canAdmin: true }, { drawerOpen: true, onDrawerClose: onClose })
+      const nav = screen.getByRole('navigation', { name: 'Main' })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close menu' }))
+      // Shift+Tab from the first control wraps to the last one inside the drawer; Tab from the last wraps to the first.
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true })
+      expect(nav.contains(document.activeElement)).toBe(true)
+      expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Close menu' }))
+      fireEvent.keyDown(document, { key: 'Tab' })
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close menu' }))
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
+      unmount()
+      expect(document.activeElement).toBe(opener)
+      opener.remove()
+    } finally { desktop() }
+  })
+
+  it('on a desktop width the menu is not a modal layer: Escape does nothing', () => {
+    const onClose = vi.fn()
+    renderNav({ canAdmin: true }, { drawerOpen: true, onDrawerClose: onClose })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
 describe('SideNav admin entries', () => {
   it('shows Audit Log and Updates to an administrator (or a local-mode operator), not to an ordinary user', () => {
     const { unmount } = renderNav({ canAdmin: true })

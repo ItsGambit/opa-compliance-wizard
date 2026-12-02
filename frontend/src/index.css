@@ -60,7 +60,7 @@ html[data-theme="dark"] {
   --color-bg-hover:       #222731;
   --color-border:         #2A2F38;
   --color-border-sub:     #232832;
-  --color-border-input:   #636B79;
+  --color-border-input:   #6C7482;
   --color-text:           #F2F3F5;
   --color-text-dim:       #C8CCD4;
   --color-text-faint:     #8E929C;
@@ -139,9 +139,9 @@ body {
   cursor: pointer;
 
   &:hover { background-color: var(--color-accent-hover); }
-  &:disabled { opacity: 0.4; cursor: default; }
+  &:disabled { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
   /* 5.51.0: a control that is off but still focusable, so its reason can be read (aria-disabled + aria-describedby) */
-  &[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+  &[aria-disabled="true"] { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
 }
 
 @utility btn-secondary {
@@ -162,8 +162,8 @@ body {
   cursor: pointer;
 
   &:hover { background-color: var(--color-bg-hover); }
-  &:disabled { opacity: 0.4; cursor: default; }
-  &[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+  &:disabled { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
+  &[aria-disabled="true"] { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
 }
 
 /* Light: white on the loss colour (6.3:1). Dark: dark text on the lighter loss colour. src/test/tokens.test.ts checks both. */
@@ -186,7 +186,7 @@ body {
 
   html[data-theme="dark"] & { color: #1a0505; }
   &:hover { background-color: color-mix(in srgb, var(--color-loss) 88%, black); }
-  &:disabled { opacity: 0.4; cursor: default; }
+  &:disabled { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
 }
 
 /* Delete and other destructive actions that are not the main action of a screen. */
@@ -208,7 +208,7 @@ body {
   cursor: pointer;
 
   &:hover { background-color: var(--color-loss-soft); }
-  &:disabled { opacity: 0.4; cursor: default; }
+  &:disabled { background-color: var(--color-bg-subtle); color: var(--color-text-faint); border-color: var(--color-border); cursor: not-allowed; }
 }
 
 /* Small table button: 30 px high. Combine with btn-primary / btn-secondary / btn-danger-outline. */

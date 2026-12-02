@@ -67,7 +67,7 @@ describe('EvidenceStrip', () => {
         { key: 'c', label: 'Zero', value: 0 },
       ]} />)
     expect(screen.getByRole('region', { name: 'Privileged people' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Open the 3 people who hold both' }))
+    fireEvent.click(screen.getByRole('button', { name: '3: Open the 3 people who hold both' }))
     expect(onOpen).toHaveBeenCalled()
     expect(screen.getAllByRole('img')).toHaveLength(1)           // only the cell with a series gets a line
     expect(screen.getByText('As of today')).toBeTruthy()
@@ -114,11 +114,12 @@ describe('ExpandableRow', () => {
     render(<Demo />)
     const btn = screen.getByRole('button', { name: 'Show details: settings.unlocked' })
     expect(btn.getAttribute('aria-expanded')).toBe('false')
-    expect(btn.getAttribute('aria-controls')).toBe('row1-detail')
+    expect(btn.getAttribute('aria-controls')).toBeNull()   // 5.56.0 r2: it names the detail only while the detail exists
     expect(screen.queryByText('user@example.com')).toBeNull()
     fireEvent.click(btn)
     expect(btn.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('user@example.com')).toBeTruthy()
+    expect(btn.getAttribute('aria-controls')).toBe('row1-detail')
     expect(document.getElementById('row1-detail')).toBeTruthy()
     fireEvent.click(btn)
     expect(document.getElementById('row1-detail')).toBeNull()

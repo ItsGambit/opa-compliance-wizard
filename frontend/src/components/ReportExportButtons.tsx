@@ -56,8 +56,8 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
   }
 
   return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="flex items-center gap-1.5">
+    <div className="flex min-w-0 flex-col gap-1 max-[759px]:w-full min-[760px]:items-end">
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           className="btn-secondary !px-2 text-xs"
@@ -80,7 +80,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
           <Download size={12} aria-hidden="true" /> Markdown (rows on screen)
         </button>
       </div>
-      {note && <p className="text-xs text-text-dim max-w-md text-right" role="note">{note}</p>}
+      {note && <p className="text-xs text-text-dim max-w-md min-[760px]:text-right" role="note">{note}</p>}
     </div>
   )
 }

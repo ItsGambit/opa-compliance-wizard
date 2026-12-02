@@ -191,8 +191,8 @@ export function AdAccountChangesReport() {
                         <div>{c.account}</div>
                         {c.new?.distinguished_name && <div className="text-xs text-text-faint break-all">{c.new.distinguished_name}</div>}
                       </td>
-                      <td className="px-3 py-1.5 text-xs text-text-dim">{when(c)}</td>
-                      <td className="px-3 py-1.5"><Detail c={c} /></td>
+                      <td className="px-3 py-1.5 text-xs text-text-dim min-w-[12rem] max-w-[22rem]">{when(c)}</td>
+                      <td className="px-3 py-1.5 min-w-[16rem]"><Detail c={c} /></td>
                     </tr>
                   ))}
                 </tbody>

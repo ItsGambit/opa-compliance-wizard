@@ -83,13 +83,14 @@ describe('the page', () => {
     expect(fetchSettingsStatus).not.toHaveBeenCalled()
   })
 
-  it('narrow screens swap the sub-navigation for a labelled list that navigates', () => {
+  it('5.56.0 r2: the sections are links at every width (no select that navigates on change); the subtitle names only the visible ones', () => {
     window.matchMedia = vi.fn().mockImplementation((q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia
-    const navigateTo = vi.fn()
-    page({ navigateTo, isAdmin: false, canAdmin: true })
-    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).toBeNull()
-    fireEvent.change(screen.getByLabelText('Settings section'), { target: { value: 'banner' } })
-    expect(navigateTo).toHaveBeenCalledWith('banner')
+    page({ isAdmin: false, canAdmin: false })
+    expect(screen.queryByLabelText('Settings section')).toBeNull()
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    expect(Array.from(nav.querySelectorAll('a')).map(a => a.getAttribute('href'))).toEqual(['#/settings/environments', '#/settings/about'])
+    expect(screen.getByText(/^Environments and about\./)).toBeTruthy()
+    expect(screen.queryByText(/orphaned archives/i)).toBeNull()
   })
 })
 
@@ -157,6 +158,24 @@ describe('the sync settings route', () => {
     const navigateTo = vi.fn()
     page({ section: 'environments', settingsEnv: 'nope', navigateTo })
     await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('environments'))
+  })
+
+  it('5.56.0 r2: after an unknown id goes back to the table, focus lands on the section heading', async () => {
+    const navigateTo = vi.fn()
+    const base = { onRestoreDone: () => {}, onNotNow: () => {}, navigateTo, isAdmin: true, canAdmin: true, restore: null }
+    const { rerender } = page({ section: 'environments', settingsEnv: 'nope', navigateTo })
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('environments'))
+    rerender(<SettingsPage section="environments" settingsEnv={null} {...base} />)
+    await waitFor(() => expect(document.activeElement?.tagName).toBe('H2'))
+    expect(document.activeElement?.textContent).toBe('Environments')
+  })
+
+  it('5.56.0 r2: a failed load of the environment list is an alert with Retry', async () => {
+    vi.mocked(fetchSettingsEnvironments).mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ environments: [env('e1', 'dev')], active: 'dev', active_id: 'e1' })
+    page({ section: 'environments', settingsEnv: 'e1' })
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Could not load the environment/)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Compliance sync: dev' })).toBeTruthy()
   })
 
   it('the Environments table links to the sync settings by a hash route', async () => {

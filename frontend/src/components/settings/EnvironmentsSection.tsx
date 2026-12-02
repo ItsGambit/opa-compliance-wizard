@@ -13,7 +13,7 @@ import { SettingsGate } from '../SettingsGate'
 import { useRegisterSettingsDraft } from '../settingsDraft'
 import { EnvironmentForm } from '../EnvironmentForm'
 import { Badge } from '../ui/Badge'
-import { Table, TD, TH, TR } from '../ui/DataTable'
+import { ExpandableRow, Table, TD, TH } from '../ui/DataTable'
 
 interface Props {
   // True only for a verified Okta-admin-group member (see
@@ -58,6 +58,7 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
   const [editing, setEditingState] = useState<SettingsEnvironment | 'new' | null>(null)
   const [formDraft, setFormDraft] = useState<Partial<EnvironmentFormValues> | undefined>(undefined)
   const [permissionsFor, setPermissionsFor] = useState<string | null>(null)
+  const [detailFor, setDetailFor] = useState<string | null>(null)
   // The form's live input, for a Settings unlock mid-edit. Only the non-secret fields are ever handed on.
   const liveForm = useRef<EnvironmentFormValues | null>(null)
   useRegisterSettingsDraft('environment', () => {
@@ -199,10 +200,11 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
           )}
           {data && data.environments.length > 0 && (
           <div className="mb-4">
-          <Table aria-label="Environments" compact="scroll" minWidth={860}>
+          <Table aria-label="Environments" compact="hide">
             <thead>
               <tr>
-                <TH scope="col">Environment</TH>
+                <TH narrow><span className="sr-only">Show details</span></TH>
+                <TH scope="col" keep>Environment</TH>
                 <TH>Connection</TH>
                 <TH>Sharing</TH>
                 <TH>Compliance sync</TH>
@@ -215,10 +217,8 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
               const addressable = isAddressable(env)
               const canEdit = env.is_own || !!isAdmin
               const sync = env.sync_schedule
-              return (
-                <Fragment key={env.id}>
-                <TR>
-                  <TD>
+              const nameEl = (
+                <>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-text">{env.name}</span>
                       {active && <Badge tone="info">active</Badge>}
@@ -233,8 +233,10 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                           : "Another user's private environment — you can manage it here, but not activate it."}
                       </div>
                     )}
-                  </TD>
-                  <TD>
+                </>
+              )
+              const connEl = (
+                <>
                     <div className="text-xs text-text-faint">
                       {env.base_domain} · team {env.team_name} · key {env.key_id.slice(0, 8)}…
                       {env.has_okta_token ? ' · Okta connected' : ' · no Okta token (can\'t create groups)'}
@@ -248,8 +250,10 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                         )}
                       </div>
                     )}
-                  </TD>
-                  <TD>
+                </>
+              )
+              const shareEl = (
+                <>
                     {canEdit ? (
                       <button
                         type="button"
@@ -270,13 +274,17 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                         <Globe size={12} aria-hidden="true" /> Shared with you
                       </Badge>
                     )}
-                  </TD>
-                  <TD>
+                </>
+              )
+              const syncEl = (
+                <>
                     {sync.enabled
                       ? <Badge tone="ok">{sync.interval_hours ? `on · every ${sync.interval_hours} hour${sync.interval_hours === 1 ? '' : 's'}` : `on · daily at ${sync.run_time} UTC`}</Badge>
                       : <Badge tone="neutral">off</Badge>}
-                  </TD>
-                  <TD>
+                </>
+              )
+              const actionsEl = (
+                <>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {canManageSync(env) && (
                         <a className="btn-secondary btn-sm" href={`#/settings/environments/sync/${encodeURIComponent(env.id)}`}
@@ -328,11 +336,28 @@ function EnvironmentsBody({ isAdmin, canAdmin, restore }: Pick<Props, 'isAdmin' 
                         </button>
                       )}
                     </div>
-                  </TD>
-                </TR>
+                </>
+              )
+              return (
+                <Fragment key={env.id}>
+                <ExpandableRow id={`env-row-${env.id}`} narrowOnly expanded={detailFor === env.id} onToggle={() => setDetailFor(d => (d === env.id ? null : env.id))}
+                  label={env.name} colSpan={6}
+                  cells={<>
+                    <TD keep>{nameEl}</TD>
+                    <TD>{connEl}</TD>
+                    <TD>{shareEl}</TD>
+                    <TD>{syncEl}</TD>
+                    <TD>{actionsEl}</TD>
+                  </>}
+                  detail={<dl className="m-0 flex flex-col gap-3 pt-1 text-sm">
+                    <div><dt className="text-xs text-text-faint">Connection</dt><dd className="m-0">{connEl}</dd></div>
+                    <div><dt className="text-xs text-text-faint">Sharing</dt><dd className="m-0">{shareEl}</dd></div>
+                    <div><dt className="text-xs text-text-faint">Compliance sync</dt><dd className="m-0">{syncEl}</dd></div>
+                    <div><dt className="text-xs text-text-faint">Actions</dt><dd className="m-0">{actionsEl}</dd></div>
+                  </dl>} />
                 {((canAdmin && permissionsFor === env.id) || confirmingShare === env.id || confirmingDelete === env.id) && (
                   <tr className="bg-bg-subtle">
-                    <td colSpan={5} className="px-3.5 py-3">
+                    <td colSpan={6} className="px-3.5 py-3">
                   {canAdmin && permissionsFor === env.id && (
                     <EnvironmentPermissionsEditor
                       env={env}

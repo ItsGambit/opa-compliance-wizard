@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 export interface ActionMenuItem {
@@ -40,8 +40,18 @@ export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel
   const menuRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
+  // Collision: if the menu would leave the screen on its preferred side it opens on the other (a "More actions" button at the left of a phone header).
+  const [flip, setFlip] = useState(false)
   const list = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
   const close = useCallback((returnFocus: boolean) => { setOpen(false); if (returnFocus) buttonRef.current?.focus() }, [])
+
+  useLayoutEffect(() => {
+    if (!open) { setFlip(false); return }
+    const r = menuRef.current?.getBoundingClientRect()
+    if (!r || r.width === 0) return
+    const vw = document.documentElement.clientWidth || window.innerWidth
+    if (r.left < 8 || r.right > vw - 8) setFlip(f => !f)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -72,7 +82,7 @@ export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel
       </button>
       {open && (
         <div id={menuId} ref={menuRef} role="menu" aria-label={menuLabel ?? label} onKeyDown={onKey}
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1 z-30 min-w-[13rem] bg-bg-elevated border border-border rounded-lg shadow-[var(--shadow-xl)] p-1.5 flex flex-col gap-0.5`}>
+          className={`absolute ${(align === 'right') !== flip ? 'right-0' : 'left-0'} top-full mt-1 z-30 min-w-[13rem] max-w-[calc(100vw-1rem)] bg-bg-elevated border border-border rounded-lg shadow-[var(--shadow-xl)] p-1.5 flex flex-col gap-0.5`}>
           {menuHeader && <div className="px-2.5 py-1.5 text-xs text-text-faint">{menuHeader}</div>}
           {items.map(item => {
             const cls = 'text-left text-[0.8125rem] px-2.5 py-1.5 rounded-md text-text hover:bg-bg-hover aria-disabled:opacity-55 aria-disabled:cursor-not-allowed flex items-center justify-between gap-3'
