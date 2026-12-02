@@ -108,6 +108,14 @@ time" on the Overview, criterion tabs, status chips and saved views, a third the
 the other new settings live in the browser only. Rolling back to 5.56.0 ignores them. An upgraded install whose environment has no refresh
 schedule yet will show the setup card on the Overview (it asks for the schedule); close it with the X if you do not want it.
 
+### After upgrading to 5.58.0 or newer
+
+Nothing needs to be run first. New: the events heat map on the Overview. The heat map is built on your server from the events it imports;
+after upgrading, it fills in from your existing archive in the background (a few seconds to a few minutes, depending on the archive's
+size), and the card says "Building history…" until it is done. One small database change adds two tables; rolling back to 5.57.0 is safe
+(the older version ignores them). If the counts ever look wrong, `python heat_rollup.py rebuild <environment-id>` on the server redoes them
+from the archive.
+
 ### Roll back, or restore data
 
 #### Rollback is code only; restoring data is a separate, typed decision

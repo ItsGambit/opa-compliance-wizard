@@ -548,6 +548,17 @@ outcome; arrow keys move through the bars). `GET /api/overview` carries the hist
 done, shows a three-step **setup checklist** (connect an environment, run the first refresh, set the refresh schedule); the card can be
 closed and that is remembered in the browser.
 
+**Events heat map (5.58.0).** Under "Evidence over time" the Overview draws a 7 by 24 grid of archived evidence events by weekday and hour
+for the last 13 weeks, in the viewer's time zone (named on the card; a daylight-saving change lands in the right local hour). The heat map
+is built on your server from the events it imports: `heat_rollup.py` keeps one count per environment and UTC hour in two small tables
+(`heat_hour_counts`, `heat_rollup_state`) and adds to them in the same transaction that writes new events to the archive (System Log syncs
+and CSV imports). After upgrading, the server fills the counts in from the existing archive in the background, using its own capture-job
+runner (the scheduler starts it; a refresh also finishes it): chunks of rows, each its own transaction, resumable, one build per
+environment at a time, with `heat_map.build_*` entries in the Audit Log; until then the card says "Building history…" with a percentage.
+Support: `python heat_rollup.py status | build <environment-id> | rebuild <environment-id>`. `GET /api/overview?tz=<IANA name>` carries
+`trends.heat_map` (counts only; same permissions as the rest of the Overview). Only curated events are counted: they are never pruned by
+retention or the size cap, so the counts stay equal to the archive. Active Directory changes per recording are not built yet.
+
 ### Command menu, notifications and saved views (5.57.0)
 
 - **Command menu.** Ctrl+K (Cmd+K on a Mac) or the top-bar search field opens a search over the pages and Settings sections you can
