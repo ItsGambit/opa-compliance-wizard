@@ -238,7 +238,7 @@ def build_report(environment_id, as_of=None, limit_pairs=200):
             c["seen_between"] = window
             if c["type"] == "removed":
                 for name in _ident(c["old"]):
-                    missing[name] = {"old": c["old"], "window": window}
+                    missing[name] = {"old": c["old"], "window": window, "item": c, "found": found}
             elif c["type"] == "added":
                 # With a refresh between the removal and the return, the two halves land in different pairs. An account that
                 # appears under a name that went missing earlier IS the re-creation: link them, and say when each half was seen.
@@ -251,6 +251,15 @@ def build_report(environment_id, as_of=None, limit_pairs=200):
                         "match_lost": bool(old_user and not new_user), "label": CHANGE_LABELS["recreated"], "severity": SEVERITY["recreated"],
                         "detail": "The account left OPA's list earlier and an account with the same name has now come back under a new OPA id. "
                                   "The old object, its rotation history and its manual match are not carried over."})
+                    # One account, one row: the earlier "removed" row is folded into this re-creation (it is still reported, as
+                    # removal_seen_between), so the account is shown and counted once. A removal from this same pair cannot be
+                    # taken out of the list being walked; compare() already merges that case.
+                    if hit["found"] is not found:
+                        for lst in (hit["found"], all_changes):
+                            for i, item in enumerate(lst):
+                                if item is hit["item"]:
+                                    del lst[i]
+                                    break
                     for name in _ident(hit["old"]) | _ident(c["new"]):
                         missing.pop(name, None)
         pairs.append({**window, "changes": found})

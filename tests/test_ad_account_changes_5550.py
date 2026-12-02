@@ -209,7 +209,7 @@ def test_a_removal_and_the_later_return_in_different_snapshot_pairs_are_linked_a
     ad.capture_and_store(ENV, FakeOpa([other, acct("bbbbbbbb", match="NO MATCH", user=None)]), captured_at="2026-11-24T23:09:00.000Z")  # re-enabled: new id
     report = ad.build_report(ENV)
     kinds = sorted(c["type"] for c in report["changes"])
-    assert kinds == ["recreated", "removed"], kinds  # the "added" half became the recreation; the removal stays on record
+    assert kinds == ["recreated"], kinds  # 5.55.1: one account, one row; the removal is folded into the re-creation (removal_seen_between)
     recreated = next(c for c in report["changes"] if c["type"] == "recreated")
     assert recreated["old"]["id"] == "aaaaaaaa" and recreated["new"]["id"] == "bbbbbbbb" and recreated["match_lost"] is True
     assert recreated["removal_seen_between"]["to"] == "2026-11-24T23:05:00.000Z" and recreated["seen_between"]["to"] == "2026-11-24T23:09:00.000Z"
