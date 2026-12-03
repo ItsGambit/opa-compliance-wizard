@@ -234,6 +234,60 @@ healthy ([Upgrading](upgrading.md#older-servers-that-still-run-from-a-home-direc
 * the units `ocw-stage@.service` (unprivileged staging; optional proxy settings in `/etc/ocw-updater.env`), `ocw-upgrade.path` and
   `ocw-upgrade.service` (root: activate, roll back, resume at boot) are described in [Upgrading](upgrading.md).
 
+### Watching the server's own health (5.58.2)
+
+The server writes one `[health]` line to its log every minute: open files (by kind) against the limit, database connections, threads and
+memory. When one of them keeps rising for five minutes it logs a warning with the rate and, for open files, how long until the server would
+stop answering, and administrators see a banner, a bell item and the Server health card on the Updates page. At start it logs the open-file
+limit and warns when it is below 4096. The shipped service sets `LimitNOFILE=8192` as defence in depth (a slow leak then has far longer to be
+noticed); it is not a fix for a leak. To read the lines: `journalctl -u opa-compliance-wizard | grep '\[health\]'`. Administrators can also
+download a redacted diagnostics file (Updates page, or the red banner) to send to support. From 5.59.0 the same information is on the
+System health page, with trends and warnings before a limit is reached ([Monitoring OCW](monitoring.md)).
+
+### The application log, System health and alerts (5.59.0)
+
+**Where the log is.** The server writes its own log to `logs/app.jsonl` in the data folder (`/var/lib/opa-compliance-wizard/logs/` on a
+server made by the installer; the folder is mode 0700 and the file 0600, owned by the application account). It is one JSON line per
+event, with the fields listed in [Monitoring OCW](monitoring.md#the-log). The sign-in gate, a separate process, writes
+`logs/gate.jsonl` the same way. Nothing in the unit file changes for this: the data folder is already writable under the service's
+sandbox.
+
+**The file or the journal.** The file is the record. The journal (or the console, on a computer install) gets the same line for
+warnings and above and for start, stop and job start and finish, and nothing else: routine request lines and Debug go to the file only.
+The reason is that the journal is the host's shared log, the host drops messages past its own rate limit and its retention is not the
+app's to set. Read the journal with `journalctl -u opa-compliance-wizard`, and ship `logs/app.jsonl*` if you want the full record.
+Anything that parses the journal must read the new fields; the level `SUCCESS` is now `INFO` with `outcome: "ok"`.
+
+**Retention and disk use.** The file is closed and compressed at 10 MB. Everything together is kept for at most 100 MB and 30 days,
+whichever limit is reached first deletes the oldest file. Under 1 GB free on the data volume the writer stops writing Info lines and keeps
+warnings and errors. At the defaults the logs folder stays under 150 MB. Rotate size (1 to 100 MB), total size (20 MB to 2 GB), days
+(1 to 365), level and "all requests or failed and slow only" are set in **Settings > Logging** (behind the Settings unlock, MFA-approved
+on a server, written to the Audit Log) and kept in `observability.json` in the data folder; do not edit that file by hand while the
+server runs.
+
+| File in `logs/` | Kept |
+|---|---|
+| `app.jsonl` and `app-<time>.jsonl.gz` | 100 MB, 30 days (settings) |
+| `gate.jsonl` | 20 MB, 30 days |
+| `crash.log` | 1 MB, the last 5 |
+| `alerts-outbox.jsonl` | up to 200 waiting messages and the last 100 sent; entries older than a day are dropped |
+
+The Activity timeline's own file and its two settings (400 days, 20 MB) are in the settings screen but the timeline itself arrives in
+5.59.1.
+
+**Backups.** The logs folder is not part of the backup set and is not copied before an upgrade (the pre-upgrade copy is the archive
+database only); it is not needed to restore. It is deleted with the data folder when you uninstall, and none of it is in an evidence
+package.
+
+**The open-file limit.** The service sets `LimitNOFILE=8192`; see "Watching the server's own health" above. After a unit change run
+`sudo systemctl daemon-reload` and restart the service. An upgrade replaces the unit file with the release's own.
+
+**System health and alerts.** System health needs nothing configured. Alerts are off until an administrator saves a destination in
+Settings > Alerting; the webhook address and the mail password go to the credential store, the rest to `alerts.json` in the data folder.
+Enter your server's public address as the **site address** there if you want a link to System health in each message. Add an outside
+check on `/healthz` too: a server that is not running cannot alert. Details and the full item list are in [Monitoring OCW](monitoring.md);
+what to do when something is wrong is in [Troubleshooting](troubleshooting.md).
+
 ### Session key and emergency sign-out
 
 `auth_gate.py` signs its cookies with the key at `OPA_SESSION_KEY_PATH` (default `/etc/opa-secrets-wizard-session.key`). The installer

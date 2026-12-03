@@ -51,12 +51,21 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Learn what each page does | [Features](docs/features.md) |
 | Build an evidence package for an auditor, or check one | [Evidence packages](docs/evidence-package.md), [format and checking](docs/evidence-package-format.md) |
 | Operate a server: settings, backups, sign-in rules, second Okta org | [Hosting reference](docs/hosting.md) |
+| Watch the server's health, set up alerts, read the logs | [Monitoring OCW](docs/monitoring.md) |
+| Find out what went wrong from an error's reference, and what to send | [Troubleshooting with the diagnostics bundle](docs/troubleshooting.md) |
 | Use the command line instead of the dashboard | [CLI guide](docs/hosting.md#running-it-as-a-cli-instead) |
 | Look up an Okta/OPA API quirk | [API notes](docs/api-notes.md) |
 | See what changed between versions | [CHANGELOG.md](CHANGELOG.md) |
 | Publish a release (maintainers) | [Releasing](docs/releasing.md) |
 | Contribute a fix or feature | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Report a security issue privately | [SECURITY.md](SECURITY.md) |
+
+## Watching the server (5.59.0)
+
+On a server, administrators get a **System health** page (OK, Warning, Critical, with what to do and warnings before a limit is
+reached), a **Logs** page for the server's own redacted log, alerts to a chat webhook or an e-mail address (off until you set one), and
+errors that say what happened and give a reference to search for. See [Monitoring OCW](docs/monitoring.md) and
+[Troubleshooting](docs/troubleshooting.md). A server that is not running cannot alert: add an outside check on `/healthz` too.
 
 ## Project status
 

@@ -1,0 +1,116 @@
+# Troubleshooting with the diagnostics bundle
+
+How to find out what went wrong, starting from the **reference** an error shows, and how to send what support needs without sending
+anything private. For what to watch before something breaks, see [Monitoring OCW](monitoring.md).
+
+## Start from the reference
+
+Every error the app shows (a page, a message inside the app, an API answer) ends with a **reference** such as `3f9a-1c2b-77d0`. It is
+the same id in the answer's `X-OCW-Reference` header and in every log line that request produced. Write it down, or use Copy.
+
+An error also says three things: **what happened**, **whether it is temporary**, and **what to do**. Most are temporary and clear in a
+minute or two (the branded error page tries again by itself every 30 seconds). If one lasts more than a few minutes, give your
+administrator the reference.
+
+## For the administrator
+
+1. Open **System health** (Admin menu). Anything not OK says what it is and what to do. If the page is all OK and a person still has a
+   problem, go on.
+2. Open **Monitor > Logs** and paste the reference into the reference box (with or without the dashes). You see the request, every line
+   it produced, the route, the status, how long it took and, for an error, the exception class, a **kind** (`database_unavailable`,
+   `open_files`, `disk_full`, `out_of_memory`, `vendor_api`, `timeout` or `bug`), a scrubbed message and the file, line and function it
+   came from. A link, "Audit Log entries with this reference", shows who did what when the Audit Log has entries for it.
+3. If there is no reference, filter by level (Warning and up) and the time you were told about. Or start from **System health > Last
+   restart**, which says why the server last started.
+4. The **Activity** timeline (what the server did and when, in plain sentences, linked to the Audit Log by the same reference) arrives
+   in 5.59.1.
+5. If you cannot fix it, send the diagnostics file and, if asked, a log download ([What to send](#what-to-send)).
+
+These pages work when the archive database does not: Logs and System health read the server's memory and its own log file, not the
+archive, and need no Settings unlock.
+
+## What to send
+
+### The diagnostics file
+
+An administrator downloads it from the red banner or the Updates page's Server health card (5.58.2 and later) and, from 5.59.0, from
+the "having trouble" and "something went wrong" pages, which show a **Download diagnostics** link to administrators. It is made at the
+moment you ask, needs no archive access and works while the archive is down. It can be made once every 30 seconds. The Audit Log
+records who made it and how big it was, never what was in it. It is not sent anywhere.
+
+**It holds:** versions and uptime; open-file, thread and memory gauges; open files by kind (file names only); the recent unexpected
+errors by route and error type; the app's recent warning and error log lines; a stack summary of every thread; the state of the
+background jobs; a summary of the configuration (names of settings, never their values); and a manifest of what it holds and what could
+not be collected.
+
+**It never holds:** passwords, API tokens, keys, the session key, webhook addresses or mail passwords; request bodies, query strings,
+cookies or headers; e-mail addresses, names, logins or Okta subject ids; client addresses; host names, team names or key ids; any
+archived event, report row or person. The redactor is the same module the log uses, so the two cannot drift apart.
+
+**Read it before you send it.** A name that a log line prints without quotes cannot be recognised, and the manifest says so. Open the
+file (a compressed archive of text files) and read the log part.
+
+### A log download
+
+On **Logs**, "Download" gives the lines you filtered, or all retained lines, as `.jsonl.gz` (at most 50 MB, one every 30 seconds). It
+is scrubbed once when written and again on the way out. Environment names become placeholders such as `env-3fa9c1` **unless you tick
+"Keep environment names"**; leave it off for anything you send out. The download says how many things were replaced. The Audit Log
+records each download: the range, the lines and bytes, the SHA-256 and whether names were kept.
+
+### How to send it
+
+Privately. For a vulnerability use a private
+[GitHub security advisory](https://github.com/ItsGambit/opa-compliance-wizard/security/advisories/new) (see [SECURITY.md](../SECURITY.md)).
+For an ordinary bug, open an issue with the **version**, the **reference** and a sentence of what you saw, and attach nothing: offer the
+file when asked. Never paste log lines, tokens, host names or customer data into a public issue.
+
+After a failed **upgrade**, use the support bundle the updater builds instead ([Upgrading](upgrading.md#the-support-bundle)).
+
+## Reading a log line
+
+```
+{"v":1,"ts":"2026-12-03T05:09:31.482Z","level":"ERROR","component":"http","event":"request.failed",
+ "msg":"A request failed.","correlation_id":"3f9a1c2b77d0","route":"/api/overview","method":"GET","status":503,"ms":14,
+ "err":"OperationalError","kind":"database_unavailable","err_msg":"unable to open database file",
+ "trace":["serve.py:4901:do_GET","audit_store.py:212:_get_connection"]}
+```
+
+This is an example, not a real line. `route` is the template of the address, never the address. Status 503 with the kind
+`database_unavailable` means the archive could not be opened. `ms` is how long the server took. `trace` lists the file, line and
+function of each frame, with no source text and no values. A line with `repeat: 40` stands for 40 of the same error in the window (the
+first five are written in full). The full field list is in [Monitoring OCW](monitoring.md#the-log).
+
+## Common conditions
+
+| What you see | The health item | Likely cause | What to do |
+|---|---|---|---|
+| "OPA Compliance Wizard is having trouble right now"; errors mention "unable to open database file" or "too many open files" | Process > Open files (Warning or Critical); Archive database > Opens and writes | The server ran out of open files, or the archive's file or folder cannot be opened | Restart the service. Look at the **Open files** trend: rising means a leak, so upgrade and send diagnostics. Confirm the service has `LimitNOFILE=8192` ([Hosting](hosting.md#watching-the-servers-own-health-5582)). |
+| "The archive database can't be opened" bar for administrators | Archive database > Opens and writes | Permissions, a full disk or a damaged file | Check disk space and who owns the data folder. If the integrity check also fails, stop refreshes and restore the last good copy ([Backups](hosting.md#backups-and-restore)). |
+| "The server's disk is nearly full" bar | Disk > Free space | The data volume is nearly full | Free space or grow the volume; lower the log retention in Settings > Logging. Under 1 GB free the log stops writing Info lines. |
+| Data from Okta or OPA is "as of" an earlier time | Okta and OPA connections | The vendor refused the call (401 or 403: the token or key is wrong or expired) or could not be reached | Replace the credential in Settings, then Check now. Okta removes a token that is unused for 30 days; the item says when it last worked. |
+| Refreshes and syncs stop | Background jobs > Scheduler and each job | The scheduler stopped, or a job keeps failing | Open Logs filtered to the `scheduler` part at that time; restart the service; send diagnostics. |
+| Sign-in or time windows fail | Time > Clock | The server's clock is far from real time | Turn on time sync on the server. |
+| An upgrade finished but things are slower or failing | Updater, and a Warning that the settle check did not pass | The new version uses more open files, errors, connections or memory than the old one did | Roll back from Updates, or restart and watch. Send diagnostics. |
+| An upgrade rolled back | Updater > State | A step failed and the old version was restored | Download the support bundle from the failed upgrade's Audit Log entry ([Upgrading](upgrading.md#the-support-bundle)). |
+| "The server stopped unexpectedly" | Last restart | A crash, a machine restart or a killed process | Open Logs at the time of the stop and read `logs/crash.log` for the last exception and thread stacks. |
+| Alerts do not arrive | Alerting > the channel | The destination refuses, the address is wrong, or it points at a refused address (loopback and link-local are never allowed) | Send a test from Settings > Alerting. It says what happened, such as "The server answered 403. Check the address." or "No answer within 5 seconds." |
+| Alerts stopped during a busy spell | Alerting | The limit (20 an hour, 100 a day) was reached; one message said so | Open System health to see what is open. |
+| A page "can't be found" | None | The address is mistyped or the page moved | The page says so and offers "Go to the Overview"; nothing is wrong with the account or the data. |
+
+If a condition is not here, search the reference in Logs and send the diagnostics file.
+
+## Where the files are
+
+All in the data folder (`/var/lib/opa-compliance-wizard/` on a server made by the installer). None is in an evidence package or in the
+pre-upgrade copy (that copy is the archive database only).
+
+| File | What it is |
+|---|---|
+| `logs/app.jsonl`, `logs/app-<time>.jsonl.gz` | The application log. |
+| `logs/gate.jsonl` | The sign-in gate's log. |
+| `logs/crash.log` | The last exception and thread stacks after a crash (1 MB, the last 5). |
+| `logs/alerts-outbox.jsonl` | Alert messages waiting or recently sent. |
+| `observability.json` | The log settings. |
+| `alerts.json` | The alert settings. The webhook address and mail password are in the credential store, never here. |
+
+Reading them by hand needs the application account or root; the Logs page is the usual way.
