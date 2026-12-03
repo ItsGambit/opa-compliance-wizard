@@ -2328,7 +2328,6 @@ def _condition_message(label, cause, process):
     return f"{_error_tracker.RESOURCE_LABELS[label]} Restart it, and check the server's disk, memory and the Audit Log."
 
 
-ERRORS_CRITICAL_PER_HOUR = 50      # System health's Unexpected errors turns Critical above this many an hour (obs_health: n > 50)
 
 
 def _server_health():
@@ -2370,7 +2369,7 @@ def _server_health():
     if errors["warning"] and not errors["resource_conditions"]:
         n = errors["request_errors_last_hour"]
         messages.append(f"The server hit {n} unexpected errors in the last hour. The latest are in Logs, filtered to errors.")
-        if n > ERRORS_CRITICAL_PER_HOUR:
+        if errors.get("storm"):
             critical = True      # a storm of unexpected errors is as plain a failure as a full disk: it puts the red bar on every page
     severity = "critical" if (critical or any(a["critical"] for a in trend.values())) else ("warning" if (warning or errors["warning"] or trend) else "ok")
     return {"process": process, "errors": errors, "messages": messages,
@@ -3028,7 +3027,7 @@ class Handler(SimpleHTTPRequestHandler):
         _error_tracker.record(exc, urlparse(self.path).path, reference=correlation_id)  # 5.58.2: counted for the administrators' health view (route template, class and reference only)
         code = obs_health.classify_failure(exc)
         if code is None:
-            obs_health.note_unexpected_error("bug")
+            obs_health.note_unexpected_error("bug", route=obs_http.route_for(self.command, self.path))
         _cause = obs_dbcause.cause_of_exception(exc)
         engine.log_error("http", "request.failed", obs_dbcause.sentence(_cause) if _cause else "Request failed.",
                          exc, route=obs_http.route_for(self.command, self.path),
@@ -6898,6 +6897,8 @@ def _start_logging():
     """5.59.0: opens the structured log in the data folder (logs/app.jsonl) and writes the start line. When the folder cannot be
     used the server still starts and logs to the console, as before."""
     ok = ocwlog.configure(engine._data_dir(), scrub_sources=_log_scrub_sources)
+    # a secret is known to the scrubber the moment it is read, before the reader gets it (no refresh window)
+    engine.SECRET_LEARNED_HOOK = lambda _value: ocwlog.APP._refresh_scrub(force=True)
     _preload_alert_secrets()
     if ok:
         ocwlog.APP._refresh_scrub(force=True)

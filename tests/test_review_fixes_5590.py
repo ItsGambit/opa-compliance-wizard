@@ -375,18 +375,19 @@ def test_alert_text_goes_through_the_one_redactor_with_env_and_tenant_names(monk
 
 
 # ---------------------------------------------------------------------------------------------- the settle check on the first upgrade
-def _monitor(tmp_path, monkeypatch, history, version="5.59.0"):
+def _monitor(tmp_path, monkeypatch, history, version="5.59.0", run=None):
     import sqlite3
     from server import obs_gauges as gauges, obs_health
     monkeypatch.setattr(gauges, "fd_limit", lambda: 8192)
     db = str(tmp_path / "a.db")
     c = sqlite3.connect(db)
-    c.execute("CREATE TABLE schema_migrations (version INTEGER, applied_at TEXT)")
-    c.execute("INSERT INTO schema_migrations VALUES (15, 'x')")
+    c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER, applied_at TEXT)")
+    if not c.execute("SELECT 1 FROM schema_migrations").fetchone():
+        c.execute("INSERT INTO schema_migrations VALUES (15, 'x')")
     c.commit()
     c.close()
     now = {"t": 1_800_000_000.0}
-    m = obs_health.HealthMonitor(str(tmp_path), version, lambda: db, lambda: 15, lambda: now["t"], updater_run_fn=lambda: None,
+    m = obs_health.HealthMonitor(str(tmp_path), version, lambda: db, lambda: 15, lambda: now["t"], updater_run_fn=(lambda: run()) if run else (lambda: None),
                                  upgrade_history_fn=lambda: history(now["t"]), boot_fn=lambda: None)
     m.now = now
     return m
@@ -414,6 +415,69 @@ def test_the_first_upgrade_to_this_version_starts_the_settle_check_from_the_upda
     m.reserve.release()
 
 
+def _in_progress(version_from="5.58.2", version_to="5.59.0", step="restarting"):
+    return {"action": "apply", "result": None, "step": step, "version_from": version_from, "version_to": version_to}
+
+
+def test_the_real_order_the_updater_is_still_switching_when_this_version_starts_and_completes_later(tmp_path, monkeypatch):
+    """The updater writes its "completed" line only AFTER this server started and passed its health check."""
+    lines = []
+    state = {"run": _in_progress()}
+    m = _monitor(tmp_path, monkeypatch, lambda now: list(lines), run=lambda: state["run"])
+    m.start_up()                                         # nothing is completed yet; the in-progress record names the old version
+    assert m.settle["state"] == "pending" and m.settle["from_version"] == "5.58.2"
+    assert m.installed_info()["from"] == "5.58.2"
+    m.now["t"] += 20                                     # the updater's health check passes; only now the completed line is written
+    lines.extend(_history()(m.now["t"]))
+    state["run"] = dict(_in_progress(), result="completed", step="done")
+    for _ in range(35):
+        m.now["t"] += 60
+        m.tick(m.now["t"])
+    assert m.settle["state"] == "passed" and m.settle["from_version"] == "5.58.2" and m.installed_info()["from"] == "5.58.2"
+    m.reserve.release()
+
+
+def test_the_real_order_even_when_only_the_completed_line_comes_later(tmp_path, monkeypatch):
+    lines = []
+    m = _monitor(tmp_path, monkeypatch, lambda now: list(lines))        # no marker, no in-progress record at start
+    m.start_up()
+    assert m.settle["state"] == "none" and m.installed_info()["from"] is None
+    m.now["t"] += 20
+    lines.extend(_history()(m.now["t"]))
+    m.now["t"] += 60
+    m.tick(m.now["t"])
+    assert m.settle["state"] == "pending" and m.settle["from_version"] == "5.58.2" and m.installed_info()["from"] == "5.58.2"
+    for _ in range(35):
+        m.now["t"] += 60
+        m.tick(m.now["t"])
+    assert m.settle["state"] == "passed"
+    m.reserve.release()
+
+
+def test_a_fresh_install_and_a_plain_restart_have_no_settle_check(tmp_path, monkeypatch):
+    m = _monitor(tmp_path, monkeypatch, lambda now: [])                  # fresh install: nothing at all
+    m.start_up()
+    for _ in range(5):
+        m.now["t"] += 60
+        m.tick(m.now["t"])
+    assert m.settle["state"] == "none" and m.installed_info()["from"] is None
+    m.reserve.release()
+    # an upgrade, then a plain restart of the same version while the completed line is still recent
+    lines = []
+    up = _monitor(tmp_path / "up" if (tmp_path / "up").mkdir() is None else tmp_path, monkeypatch, lambda now: list(lines), run=lambda: _in_progress())
+    up.start_up()
+    lines.extend(_history()(up.now["t"]))
+    up.reserve.release()
+    again = _monitor(tmp_path / "up", monkeypatch, lambda now: list(lines))
+    again.now["t"] = up.now["t"] + 300
+    again.start_up()
+    for _ in range(3):
+        again.now["t"] += 60
+        again.tick(again.now["t"])
+    assert again.settle["state"] == "none" and again.installed_info()["from"] == "5.58.2"
+    again.reserve.release()
+
+
 @pytest.mark.parametrize("hist", [_history(ago=7200), _history(result="failed"), _history(version_to="5.60.0"), _history(version_from="5.59.0")])
 def test_an_old_failed_or_unrelated_upgrade_record_does_not_start_a_settle_check(tmp_path, monkeypatch, hist):
     m = _monitor(tmp_path, monkeypatch, hist)
@@ -433,32 +497,62 @@ def test_last_restart_times_carry_a_zone_and_a_stop_says_how_long_it_lasted():
 
 
 # ---------------------------------------------------------------------------------------------- the error-storm bar
-def test_a_storm_of_unexpected_errors_is_critical_for_the_bar_and_a_part_of_the_status(monkeypatch, tmp_path):
+def _storm_setup(monkeypatch):
     import server.serve as serve
     from server import error_tracker, obs_gauges
     error_tracker.reset()
     monkeypatch.setattr(obs_gauges, "disk_reading", lambda p: (50 * 1024 ** 3, 100 * 1024 ** 3, 1000, 1000))
-    for _ in range(60):
-        error_tracker.record(RuntimeError("bug"), "/api/reports/x")
+    return serve, error_tracker
+
+
+def test_one_error_is_no_banner_and_a_storm_is_one_and_it_clears_in_minutes(monkeypatch, tmp_path):
+    serve, et = _storm_setup(monkeypatch)
+    t0 = 1_800_000_000.0
+    et.record(RuntimeError("bug"), "/api/reports/x", now=t0)
+    assert serve._error_tracker.summary(now=t0 + 1)["storm"] is False
+    assert et.summary(now=t0 + 1)["storm"] is False
+    for i in range(30):                       # 30 errors from two routes within five minutes
+        et.record(RuntimeError("bug"), "/api/reports/x" if i % 2 else "/api/inventory", now=t0 + i)
+    assert et.summary(now=t0 + 60)["storm"] is True
+    assert et.summary(now=t0 + 31 + 300)["storm"] is False          # five minutes after the last error it has cleared
+    et.reset()
+    for i in range(60):                       # many errors on ONE route are a warning, not a bar
+        et.record(RuntimeError("bug"), "/api/reports/x", now=t0 + i)
+    assert et.summary(now=t0 + 70)["storm"] is False
+    et.reset()
+
+
+def test_a_storm_puts_the_bar_up_and_a_resource_error_alone_does_not_count_as_one(monkeypatch, tmp_path):
+    serve, et = _storm_setup(monkeypatch)
+    for i in range(30):
+        et.record(RuntimeError("bug"), "/api/reports/x" if i % 2 else "/api/inventory")
     h = serve._server_health()
-    assert h["severity"] == "critical" and "listed on the Updates page" not in " ".join(h["messages"]) and "in Logs" in " ".join(h["messages"])
-    error_tracker.reset()
+    assert h["severity"] == "critical" and "in Logs" in " ".join(h["messages"])
+    et.reset()
     for _ in range(10):
-        error_tracker.record(RuntimeError("bug"), "/api/reports/x")
-    assert serve._server_health()["severity"] == "warning"       # between 5 and 50 an hour is a warning, not a bar
-    error_tracker.reset()
+        et.record(RuntimeError("bug"), "/api/reports/x")
+    assert serve._server_health()["severity"] == "warning"       # between 5 and a storm is a warning, not a bar
+    et.reset()
 
 
-def test_the_status_answer_has_an_errors_part_that_degrades_with_the_critical_item(tmp_path, monkeypatch):
+def test_the_status_errors_part_needs_a_real_storm_and_clears_when_it_stops(tmp_path, monkeypatch):
     m = _monitor(tmp_path, monkeypatch, lambda now: [])
     m.start_up()
-    parts = dict(m.app_state()[1])
-    assert parts["errors"] == "ok"
-    for _ in range(60):
-        m.note_unexpected_error("bug")
-    m.tick(m.now["t"] + 60)
+    assert dict(m.app_state()[1])["errors"] == "ok"
+    m.note_unexpected_error("database_unavailable", resource=True)       # one resource error: no "unexpected errors" bar
+    m.note_unexpected_error("bug", route="GET /api/a")                  # one ordinary error: none either
+    m.now["t"] += 60
+    m.tick(m.now["t"])
+    assert dict(m.app_state()[1])["errors"] == "ok"
+    for i in range(30):
+        m.note_unexpected_error("bug", route="GET /api/a" if i % 2 else "GET /api/b", now=m.now["t"])
+    m.now["t"] += 60
+    m.tick(m.now["t"])
     state, parts, _ = m.app_state()
     assert dict(parts)["errors"] == "degraded" and state == "degraded"
+    m.now["t"] += 360                                                    # more than five minutes after the errors stopped
+    m.tick(m.now["t"])
+    assert dict(m.app_state()[1])["errors"] == "ok"
     m.reserve.release()
 
 
@@ -566,3 +660,78 @@ def test_no_internal_plan_or_process_words_are_in_the_files_of_this_release():
              if n.name != Path(__file__).name]
     found = [(n.name, m.group(0)) for n in names for m in bad.finditer(n.read_text())]
     assert not found, found
+
+
+# ---------------------------------------------------------------------------------------------- fix round 2
+def test_a_secret_read_and_logged_in_the_same_instant_is_never_written_in_clear(tmp_path, monkeypatch):
+    """No refresh window: the scrubber knows a secret before the reader gets it, so the very next line is already clean."""
+    secret = "Same-Instant pw 4455"
+    engine.KNOWN_SECRET_VALUES.clear()
+    monkeypatch.setattr(engine, "KEYRING_AVAILABLE", True)
+    monkeypatch.setattr(engine, "_keyring_get_raw", lambda service, field: secret)
+    lg = ocwlog.Logger("app", mirror=False, clock=Clock())
+    lg.configure(str(tmp_path), autostart=False, scrub_sources=lambda: (engine.known_secret_values(), []))
+    monkeypatch.setattr(engine, "SECRET_LEARNED_HOOK", lambda _v: lg._refresh_scrub(force=True))
+    try:
+        lg._refresh_scrub(force=True)                 # the scrubber has just looked: the old one-second window is open
+        value = engine.keyring_get("env-id", "email_password")
+        lg.emit("ERROR", "http", "op.warning", "login failed for password %s now" % value, {})
+        assert secret not in _written(lg)
+        data, _ = ocwlog_read.build_download(lg, ocwlog_read.Filter(), everything=True, scrub_secrets=[])
+        assert secret not in gzip.decompress(data).decode()
+        assert secret not in json.dumps(ocwlog_read.query(lg, ocwlog_read.Filter(), limit=500))
+    finally:
+        lg.stop()
+        engine.KNOWN_SECRET_VALUES.clear()
+
+
+def test_in_app_diagnostics_know_the_secrets_the_server_has_read(monkeypatch):
+    from server import diagnostics
+    engine.KNOWN_SECRET_VALUES.clear()
+    engine._remember_secret("a-read-secret-value")
+    try:
+        assert "a-read-secret-value" in diagnostics._secret_values()
+    finally:
+        engine.KNOWN_SECRET_VALUES.clear()
+
+
+def test_a_mail_server_that_drips_the_quit_answer_is_still_cut_off_at_the_one_deadline():
+    from test_obs_outbound_5590 import FakeContext
+    a, b = socket.socketpair()
+    stop = threading.Event()
+
+    def server():
+        try:
+            f = b.makefile("rb")
+            b.sendall(b"220 mail.example.com ready\r\n")
+            while not stop.is_set():
+                line = f.readline()
+                if not line:
+                    return
+                cmd = line[:4].upper()
+                if cmd == b"EHLO" or cmd == b"HELO":
+                    b.sendall(b"250 mail.example.com\r\n")
+                elif cmd == b"DATA":
+                    b.sendall(b"354 go\r\n")
+                    while f.readline() not in (b".\r\n", b""):
+                        pass
+                    b.sendall(b"250 queued\r\n")
+                elif cmd == b"QUIT":
+                    for ch in b"221 bye\r\n":
+                        if stop.is_set():
+                            return
+                        b.sendall(bytes([ch]))
+                        time.sleep(1.0)
+                    return
+                else:
+                    b.sendall(b"250 ok\r\n")
+        except OSError:
+            pass
+    threading.Thread(target=server, daemon=True).start()
+    start = time.monotonic()
+    code = ob.send_mail("smtp.example.com", 465, "tls", None, None, _mail(), resolver=lambda h, p: ["10.0.0.9"],
+                        connector=lambda i, p, t: a, context=FakeContext(), deadline_s=1.0)
+    elapsed = time.monotonic() - start
+    stop.set()
+    assert code == 250 and elapsed < 2.5, elapsed        # the QUIT answer would take 8 s; the exchange ends at the deadline
+    b.close()

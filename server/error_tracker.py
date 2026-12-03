@@ -14,6 +14,7 @@ import time
 
 RING_SIZE = 500
 LIST_SIZE = 50
+STORM_ERRORS, STORM_ROUTES, STORM_WINDOW_SECONDS = 20, 2, 300   # a storm: 20 request errors from 2 routes within 5 minutes (same as obs_health)
 REQUEST_WARN_THRESHOLD = 5          # unhandled request errors in an hour before a warning
 RESOURCE_WINDOW_SECONDS = 300       # 5.59.0: a resource condition is "active" for five minutes after the last such error, and ends at once
                                     # when its recovery check says the server is healthy again (it used to linger for an hour)
@@ -212,10 +213,12 @@ def summary(now=None):
     active = sorted(label for label in recent if not _recovered(label, now))
     causes = {label: recent[label][5] for label in active if recent[label][5]}
     request_hour = sum(1 for e in hour if e[1] == "request")
+    storm_rows = [e for e in entries if e[1] == "request" and now - e[0] <= STORM_WINDOW_SECONDS]
+    storm = len(storm_rows) >= STORM_ERRORS and len({e[2] for e in storm_rows}) >= STORM_ROUTES
     other_hour = sum(1 for e in hour if e[1] in ("request", "job", "audit", "other"))
     return {
         "last_hour": len(hour), "last_24h": len(day), "request_errors_last_hour": request_hour,
-        "resource_conditions": active, "resource_causes": causes,
+        "storm": storm, "resource_conditions": active, "resource_causes": causes,
         "warning": bool(active) or other_hour > REQUEST_WARN_THRESHOLD,
         "entries": rows,
     }

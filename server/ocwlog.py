@@ -193,6 +193,7 @@ class Logger:
         self._poll = {}                        # (route, method) -> [window_start, count]
         self.recent = collections.deque(maxlen=2000)   # formatted lines kept in memory: the Logs API's fallback
         self.redactor = None
+        self._scrub_lock = threading.RLock()
         self._scrub_sources = None             # callable -> (secret_values, tenant_values)
         self._scrub_refreshed = 0.0
         self._scrub_fingerprint = None
@@ -363,6 +364,10 @@ class Logger:
         now = time.monotonic()
         if not force and now - self._scrub_refreshed < 1.0:
             return
+        with self._scrub_lock:
+            self._rebuild_scrub(now)
+
+    def _rebuild_scrub(self, now):
         self._scrub_refreshed = now
         secrets, tenants = [], []
         if self._scrub_sources is not None:

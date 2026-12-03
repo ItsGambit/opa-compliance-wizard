@@ -27,6 +27,7 @@ import smtplib
 import socket
 import ssl
 import threading
+import time
 from urllib.parse import urlsplit
 
 MAX_URL_CHARS = 2048
@@ -324,6 +325,8 @@ def send_mail(host, port, security, username, password, message, timeout=CONNECT
         held.append(sock_)
         return sock_
     smtp = None
+    sent = False
+    started = time.monotonic()
     dl = _Deadline(deadline_s, lambda: getattr(smtp, "sock", None) or (held[-1] if held else None))
     try:
         if security == "tls":
@@ -338,6 +341,7 @@ def send_mail(host, port, security, username, password, message, timeout=CONNECT
         if username:
             smtp.login(username, password or "")
         smtp.send_message(message)
+        sent = True
     except OutboundError:
         raise
     except socket.timeout:
@@ -353,13 +357,24 @@ def send_mail(host, port, security, username, password, message, timeout=CONNECT
     except (OSError, smtplib.SMTPException):
         raise OutboundError(R_TIMEOUT if dl.fired else R_NETWORK)
     finally:
-        dl.cancel()
+        # One deadline for the whole exchange, the closing QUIT included: the timer is cancelled only after the close. A QUIT is tried
+        # only after a good send and while time is left, with the socket timeout set to what is left; otherwise the socket is just closed.
         if smtp is not None:
             try:
-                smtp.quit()
+                left = deadline_s - (time.monotonic() - started)
+                if sent and not dl.fired and left > 0.05:
+                    try:
+                        if getattr(smtp, "sock", None) is not None:
+                            smtp.sock.settimeout(left)
+                    except Exception:
+                        pass
+                    smtp.quit()
+                else:
+                    smtp.close()
             except Exception:
                 try:
                     smtp.close()
                 except Exception:
                     pass
+        dl.cancel()
     return 250

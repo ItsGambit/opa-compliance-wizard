@@ -136,7 +136,7 @@ warnings and above, and start, stop and job lines, but the full record is now th
 
 **The settle check.** After the upgrade administrators see a "what changed" card on the Overview (the changelog entries between the old and the new
 version, from the file that shipped; "Dismiss" hides it in that browser). It also works for the upgrade from 5.58.2, which wrote no run marker:
-the server reads the updater's own record of the upgrade instead, and starts the check with no baseline (it then judges against fixed limits). For the next 30 minutes the server compares itself with how the old version behaved (open files,
+the server reads the updater's own record of the upgrade instead (the in-progress record when it starts; the updater writes its "completed" line only after the new server is up, so the server also looks again every minute for the first hour), and starts the check with no baseline (it then judges against fixed limits). A plain restart or a fresh install gets no check. For the next 30 minutes the server compares itself with how the old version behaved (open files,
 errors, archive connections, memory, failed jobs) at 1, 5, 15 and 30 minutes. System health says if the new version is not healthy,
 with the advice to roll back from Updates or to restart and watch, and an alert is sent if alerts are on. A restart during the 30
 minutes ends the check without a result. Alerts are off until you save a destination (Settings > Alerting): do that now, and add an

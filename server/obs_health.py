@@ -108,6 +108,13 @@ def worst(states):
     return best if seen else "ok"
 
 
+# An error storm: this many unexpected errors from this many different routes within this many seconds (the same window as the
+# 5-minute clearing of a resource banner). One error, or many errors on one route, is a warning at most.
+STORM_ERRORS = 20
+STORM_ROUTES = 2
+STORM_WINDOW_S = 300
+
+
 def updater_run():
     """The updater's current or last run (a small file read), or None."""
     try:
@@ -163,7 +170,7 @@ class HealthMonitor(object):
         self._last_check_now = 0.0
         self.ticks = 0
 
-        self._errors = collections.deque(maxlen=2000)       # (t, kind, resource)
+        self._errors = collections.deque(maxlen=2000)       # (t, kind, resource, route)
         self._sched_tick = None
         self._jobs = {}                                      # job -> dict
         self._expected_jobs = {}                             # job -> expected interval in seconds (registered by the scheduler)
@@ -260,8 +267,8 @@ class HealthMonitor(object):
     def note_scheduler_tick(self, now=None):
         self._sched_tick = self.clock() if now is None else now
 
-    def note_unexpected_error(self, kind="bug", resource=False, now=None):
-        self._errors.append((self.clock() if now is None else now, kind, bool(resource)))
+    def note_unexpected_error(self, kind="bug", resource=False, now=None, route=None):
+        self._errors.append((self.clock() if now is None else now, kind, bool(resource), str(route or "")[:120]))
 
     def expect_job(self, job, interval_s):
         """The scheduler says a job is scheduled and how often it should run, so a job that never runs shows on System health (late) instead
@@ -362,7 +369,8 @@ class HealthMonitor(object):
         prev = self.marker.start(boot if boot is not None else (self.boot_fn() if self.boot_fn else None),
                                  updater_switching(self.updater_run_fn()))
         inst = self._persist.get("installed") or {}
-        self._upgraded_from = self._upgrade_from_history(now)
+        self._upgraded_from = self._upgrade_from_history(now) or self._upgrade_in_progress()
+        self._first_start_of_version = inst.get("version") != self.version
         if inst.get("version") != self.version:
             before = ((getattr(self.marker, "previous_marker", None) or {}).get("version") or inst.get("version")
                       or self._upgraded_from)
@@ -497,6 +505,7 @@ class HealthMonitor(object):
         self._eval_vendors(now)
         self._eval_time(now)
         if not first:
+            self._late_upgrade_check(now)
             self._settle_tick(now)
         self.marker.heartbeat(self._marker_readings(readings), self._baseline(now))
 
@@ -534,7 +543,14 @@ class HealthMonitor(object):
                 "rss_growth_per_hour": round(((rs or 0.0) * 3600 / rss[-1][1]) if rss and rss[-1][1] else 0.0, 4)}
 
     def _errors_last_hour(self, now):
-        return sum(1 for t, _, _ in self._errors if now - t <= 3600)
+        """Unexpected errors in the last hour. Resource errors (full disk, no open files, ...) have their own conditions and do not count."""
+        return sum(1 for t, _, rs, _r in self._errors if now - t <= 3600 and not rs)
+
+    def _error_storm(self, now):
+        """A storm is STORM_ERRORS or more unexpected errors from at least STORM_ROUTES different routes in the last STORM_WINDOW_S seconds,
+        so it clears that long after the errors stop."""
+        recent = [r for t, _, rs, r in self._errors if now - t <= STORM_WINDOW_S and not rs]
+        return len(recent) >= STORM_ERRORS and len(set(recent)) >= STORM_ROUTES
 
     # -- process
     def _eval_process(self, now, r):
@@ -642,8 +658,7 @@ class HealthMonitor(object):
                       TODO["cpu"] if hot else None, now)
         # unexpected errors
         n = self._errors_last_hour(now)
-        res = any(rs and now - t <= 3600 for t, _, rs in self._errors)
-        state = "critical" if (n > 50 or res) else "warning" if n > 5 else "ok"
+        state = "critical" if self._error_storm(now) else "warning" if n > 5 else "ok"
         self._set("process.errors", "Unexpected errors", "process", state, "%d in the last hour" % n,
                   TODO["errors"] if state != "ok" else None, now, logs_filter="level=ERROR")
         # log writer
@@ -1040,6 +1055,45 @@ class HealthMonitor(object):
             pass
         return None
 
+    def _upgrade_in_progress(self):
+        """The updater's state file while it is still switching to THIS version. The updater writes its "completed" history line only after
+        this server has started and passed its health check, so at start-up the in-progress record is the only sign of the upgrade."""
+        try:
+            run = self.updater_run_fn()
+        except Exception:
+            return None
+        if (run and run.get("action") == "apply" and run.get("result") is None and run.get("version_to") == self.version
+                and run.get("step") in ("switching", "restarting", "health_check")
+                and run.get("version_from") and run.get("version_from") != self.version):
+            return str(run["version_from"])[:30]
+        return None
+
+    def _late_upgrade_check(self, now):
+        """On the first start of a version that no marker and no in-progress record explained, the "completed" line may appear later (the
+        updater writes it after the health check). For the first hour, look again each minute; when it shows, start the settle check and
+        record where the upgrade came from. A plain restart or a fresh install never gets here."""
+        if (not getattr(self, "_first_start_of_version", False) or self._started is None or now - self._started > 3600
+                or self._settle["state"] != "none" or self._settle_started is not None
+                or (self._persist.get("installed") or {}).get("from")):
+            return
+        if (getattr(self.marker, "previous_marker", None) or {}).get("version"):
+            return
+        found = self._upgrade_from_history(now)
+        if not found:
+            return
+        self._upgraded_from = found
+        inst = dict(self._persist.get("installed") or {})
+        inst["from"] = found
+        self._persist["installed"] = inst
+        self._start_settle(found, {}, now)
+
+    def _start_settle(self, upgraded_from, baseline, now):
+        self._settle = {"state": "pending", "reasons": [], "checkpoints": [], "from": upgraded_from, "baseline": baseline}
+        self._settle_started = now
+        self._settle_job_failed = False
+        self._persist["settle"] = {"state": "pending", "version": self.version, "from": upgraded_from, "started_at": _iso(now)}
+        self._save_persist()
+
     def _begin_settle(self, prev, now):
         """First start of a new version: compare against the baseline the previous version wrote to its marker. A previous version that
         wrote no marker (5.58.2 and earlier) is known from the updater's record instead; with no baseline the check uses its floors."""
@@ -1048,13 +1102,7 @@ class HealthMonitor(object):
         if upgraded_from is None and not pm.get("version"):
             upgraded_from = self._upgraded_from
         if upgraded_from:
-            self._settle = {"state": "pending", "reasons": [], "checkpoints": [], "from": upgraded_from,
-                            "baseline": pm.get("baseline") or {}}
-            self._settle_started = now
-            self._settle_job_failed = False
-            self._persist["settle"] = {"state": "pending", "version": self.version, "from": upgraded_from,
-                                       "started_at": _iso(now)}
-            self._save_persist()
+            self._start_settle(upgraded_from, pm.get("baseline") or {}, now)
         else:
             saved = self._persist.get("settle")
             if saved and saved.get("version") == self.version:
@@ -1176,7 +1224,7 @@ class HealthMonitor(object):
             parts.append((v, "degraded" if i and i["state"] in ("warning", "critical") else "ok"))
         sch = it.get("jobs.scheduler")
         parts.append(("scheduler", "degraded" if sch and sch["state"] == "critical" else "ok"))
-        err = it.get("process.errors")      # a storm of unexpected errors (more than 50 an hour, or a resource one) puts a bar on the site
+        err = it.get("process.errors")      # a storm of unexpected errors (see _error_storm; never a resource error) puts a bar on the site
         parts.append(("errors", "degraded" if err and err["state"] == "critical" else "ok"))
         if updater_switching(run):
             return "maintenance", parts, copy_notice_maintenance()
@@ -1268,10 +1316,10 @@ def note_vendor(vendor, status, date_header=None):
             pass
 
 
-def note_unexpected_error(kind="bug"):
+def note_unexpected_error(kind="bug", route=None):
     m = MONITOR
     if m is not None:
-        m.note_unexpected_error(kind)
+        m.note_unexpected_error(kind, route=route)
 
 
 def classify_failure(exc):

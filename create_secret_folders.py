@@ -1097,11 +1097,23 @@ KNOWN_SECRET_VALUES = set()
 _KNOWN_SECRET_LOCK = threading.Lock()
 
 
+# Called, synchronously and before the value is returned to anyone, when a value this process has not seen before is remembered. The
+# server sets it to make the structured log's scrubber know the value at once, so no code path can log a secret before it is scrubbed.
+SECRET_LEARNED_HOOK = None
+
+
 def _remember_secret(value):
     if isinstance(value, str) and len(value) >= 6:
         with _KNOWN_SECRET_LOCK:
-            if len(KNOWN_SECRET_VALUES) < 500:
-                KNOWN_SECRET_VALUES.add(value)
+            if value in KNOWN_SECRET_VALUES or len(KNOWN_SECRET_VALUES) >= 500:
+                return
+            KNOWN_SECRET_VALUES.add(value)
+        hook = SECRET_LEARNED_HOOK
+        if hook is not None:
+            try:
+                hook(value)
+            except Exception:
+                pass
 
 
 def known_secret_values():

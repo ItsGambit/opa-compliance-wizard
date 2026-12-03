@@ -129,7 +129,7 @@ Syslog is planned for 5.60.0.
 | A scheduled refresh failed | Warning | 2 runs in a row (you can set 1 to 5) |
 | An upgrade failed or rolled back | Critical | At once |
 | The settle check after an upgrade did not pass | Warning | At once |
-| Unexpected errors | Warning or Critical | More than 5, or more than 50, in an hour |
+| Unexpected errors | Warning or Critical | More than 5 in an hour (Warning); 20 or more from at least two routes within 5 minutes (Critical, clears 5 minutes after the last one). Resource errors are not counted here |
 | An update is available | Info | Off by default |
 
 **How messages behave.** One message when a condition opens, a reminder while it stays open (Critical every hour, Warning every 6
@@ -303,7 +303,7 @@ only regular files owned by the data folder's owner, so it is safe to run as roo
 
 Administrators see **what changed** as a card at the top of the Overview: the entries of the changelog between the old and the new version, read from the file that shipped
 with the release (nothing is fetched), with "Read all changes" and "Dismiss" (remembered in that browser). Upgrading from 5.58.2, which kept no run marker, works too:
-the server reads the updater's record of the upgrade and checks against fixed limits. For the next 30 minutes the server compares itself with how the old version behaved (open files,
+the server reads the updater's in-progress record of the upgrade (and, if it is not there yet, the completed record within the first hour) and checks against fixed limits. A plain restart or a fresh install shows neither the card nor a check. For the next 30 minutes the server compares itself with how the old version behaved (open files,
 errors, archive connections, memory, failed jobs) at 1, 5, 15 and 30 minutes. If it is using clearly more, System health shows a Warning
 that says to roll back from Updates or restart and watch, and, if alerts are on, one message says the same. A server that restarts
 during the 30 minutes does not finish the check.

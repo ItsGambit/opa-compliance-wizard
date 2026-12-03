@@ -126,7 +126,13 @@ def _config_summary(deployment_mode, extra):
 
 
 def _secret_values():
-    return [v for k, v in os.environ.items() if k.upper().endswith(("SECRET", "TOKEN", "PASSWORD", "KEY")) and v]
+    found = [v for k, v in os.environ.items() if k.upper().endswith(("SECRET", "TOKEN", "PASSWORD", "KEY")) and v]
+    try:
+        import create_secret_folders as _csf
+        found.extend(_csf.known_secret_values())
+    except Exception:
+        pass
+    return found
 
 
 def _environment_names(engine):

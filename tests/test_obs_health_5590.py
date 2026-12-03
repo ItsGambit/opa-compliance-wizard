@@ -707,22 +707,22 @@ def test_clock_skew_comes_from_a_vendor_date_header(mon):
     assert _item(mon, "time.clock")["state"] == "ok"
 
 
-def test_errors_per_hour_and_any_resource_error(mon):
+def test_errors_per_hour_and_a_storm_but_not_a_resource_error(mon):
     mon.start_up()
     for _ in range(6):
-        mon.note_unexpected_error("bug")
+        mon.note_unexpected_error("bug", route="GET /api/a")
     _run_minutes(mon, 1)
-    assert _item(mon, "process.errors")["state"] == "warning"
-    for _ in range(50):
-        mon.note_unexpected_error("bug")
+    assert _item(mon, "process.errors")["state"] == "warning"       # many errors on one route: a warning
+    for i in range(50):
+        mon.note_unexpected_error("bug", route="GET /api/b" if i % 2 else "GET /api/c")
     _run_minutes(mon, 1)
-    assert _item(mon, "process.errors")["state"] == "critical"
+    assert _item(mon, "process.errors")["state"] == "critical"      # 20+ from two or more routes within 5 minutes
     mon.clock_obj.advance(4000)
     _run_minutes(mon, 1)
     assert _item(mon, "process.errors")["state"] == "ok"
-    mon.note_unexpected_error("open_files", resource=True)
+    mon.note_unexpected_error("open_files", resource=True)          # a resource error has its own condition
     _run_minutes(mon, 1)
-    assert _item(mon, "process.errors")["state"] == "critical"
+    assert _item(mon, "process.errors")["state"] == "ok"
 
 
 def test_disk_thresholds_and_full_within_a_day_projection(mon, monkeypatch):
