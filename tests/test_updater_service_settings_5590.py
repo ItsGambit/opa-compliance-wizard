@@ -199,7 +199,8 @@ def test_install_sh_writes_the_dropin_through_the_updaters_own_function():
     assert 'cli service-settings --version "$VERSION"' in sh
     cli = (ROOT / "server" / "updater" / "root" / "ocw_cli.py").read_text()
     assert "up.apply_service_settings(a.version)" in cli       # the same method the upgrade calls
-    assert sh.count("service-settings") == 1 and "50-ocw-managed" not in sh   # no second implementation in the shell script
+    assert sh.count("service-settings") == 1
+    assert [ln for ln in sh.splitlines() if "50-ocw-managed" in ln and "rm -f" not in ln] == []   # only the uninstall removes it: no second writer
 
 
 def test_the_installer_command_creates_the_folder_and_writes_the_dropin(m, capsys):
