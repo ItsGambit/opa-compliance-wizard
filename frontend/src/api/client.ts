@@ -1,3 +1,4 @@
+import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
 import type {
   AccessControlConfig,
   AccessControlSaveResponse,
@@ -289,6 +290,16 @@ export function fetchUpgradeNotice(): Promise<UpgradeNotice> {
 /** Where the browser downloads a redacted support bundle (admin-only, audited; a plain GET with the session cookie). */
 export function upgradeBundleUrl(name: string): string {
   return `/api/upgrade/bundle?name=${encodeURIComponent(name)}`
+}
+
+/** 5.60.0: one run's upgrade report (admin-only, read-only). Rejects with an ApiError (404) for a run that has none. */
+export function fetchUpgradeReport(run: string): Promise<UpgradeReportView> {
+  return apiFetch(`/api/upgrade/report?run=${encodeURIComponent(run)}&format=view`)
+}
+
+/** Where the browser downloads the text report or its JSON twin (admin-only, audited; a plain GET with the session cookie). */
+export function upgradeReportUrl(run: string, format: ReportFormat): string {
+  return `/api/upgrade/report?run=${encodeURIComponent(run)}&format=${format}`
 }
 
 /** Changes the update check's frequency / share-version switch. In hosted mode this is a

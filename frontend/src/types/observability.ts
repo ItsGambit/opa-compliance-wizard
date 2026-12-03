@@ -162,6 +162,7 @@ export interface ActivityEntry {
   correlation_id?: string | null
   has_audit_entries?: boolean
   event?: string
+  report_run?: string | null
 }
 
 export interface ActivityPage {
@@ -574,6 +575,7 @@ export const ROUTE_TEMPLATES = [
   "/api/upgrade/check",
   "/api/upgrade/notice",
   "/api/upgrade/preview",
+  "/api/upgrade/report",
   "/api/upgrade/request",
   "/api/upgrade/settings",
   "/api/upgrade/status",

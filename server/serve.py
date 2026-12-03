@@ -5493,6 +5493,33 @@ class Handler(SimpleHTTPRequestHandler):
                 # 5.53.0: a build's status and, when finished, its sha256 and chain head (for the server-side build log).
                 return self._evidence_package_request(path[len("/api/evidence_packages/"):], False)
 
+            if path == "/api/upgrade/report":
+                # 5.60.0: the plain-language upgrade report of one run. format=view (JSON for the page), text (the .txt) or
+                # json (the machine twin). Admin-only and read-only; the files are written by the root-owned updater.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to read an upgrade report."})
+                if not self._require_settings_unlock():
+                    return
+                run = (qs.get("run") or [""])[0]
+                fmt = (qs.get("format") or ["view"])[0]
+                code, data = update_service.read_report(run, fmt)
+                if code != 200:
+                    return self._send_json(code, {"error": data})
+                if fmt == "view":
+                    return self._send_json(200, data)
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "upgrade.report_downloaded",
+                                      {"run": run, "format": fmt, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8" if fmt == "text" else "application/x-ndjson; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", f'attachment; filename="upgrade-report-{run}.{"txt" if fmt == "text" else "jsonl"}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
             if path == "/api/upgrade/bundle":
                 # 5.47.0: download a redacted support bundle the updater built after a failed upgrade (the failed
                 # upgrade's Audit Log entry names it). Admin-only and read-only; the bundle is created by root, holds no

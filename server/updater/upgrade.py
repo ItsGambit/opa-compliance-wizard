@@ -766,6 +766,7 @@ def run_view():
 
 def history_view(limit=10):
     out = []
+    have_reports = service.report_runs()
     try:
         with open(service.upgrade_dir() / "history.jsonl", encoding="utf-8") as fh:
             lines = fh.readlines()[-200:]
@@ -784,7 +785,8 @@ def history_view(limit=10):
                         "changed": str(h["changed"])[:200] if isinstance(h.get("changed"), str) else None,
                         "next_step": str(h["next_step"])[:600] if isinstance(h.get("next_step"), str) else None,
                         "started_at": h.get("started_at"), "updated_at": h.get("updated_at"), "seconds": h.get("seconds"),
-                        "backup": os.path.basename(b) if isinstance(b, str) else None, "bundle": h.get("bundle")})
+                        "backup": os.path.basename(b) if isinstance(b, str) else None, "bundle": h.get("bundle"),
+                        "report": h.get("correlation_id") in have_reports})
     return out[-limit:][::-1]
 
 

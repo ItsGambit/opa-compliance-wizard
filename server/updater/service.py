@@ -131,6 +131,140 @@ def read_bundle(name):
         os.close(fd)
 
 
+# --- the plain-language upgrade report (5.60.0) ------------------------------------------------------
+# The root-owned updater writes upgrade/reports/<run>/report.txt (the human report) and report.jsonl (its machine twin).
+# This account only READS them: plain run references, no links followed, size-capped, parsed as data.
+REPORT_RUN_RE = __import__("re").compile(r"^upg-[0-9a-z-]{1,40}$")
+REPORT_FILES = {"text": ("report.txt", 256 * 1024), "json": ("report.jsonl", 1024 * 1024)}
+MAX_VIEW_EVENTS = 1500
+_EVENT_KEYS = ("t", "seq", "run", "step", "event", "ok", "seconds", "text")
+
+
+def _report_module():
+    """The one renderer (updater/root/ocw_report.py), loaded the way ocwlog loads ocw_scrub. None when it cannot be loaded."""
+    import importlib.util
+    import sys
+    mod = sys.modules.get("ocw_report")
+    if mod is not None:
+        return mod
+    try:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "root", "ocw_report.py")
+        spec = importlib.util.spec_from_file_location("ocw_report", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["ocw_report"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:
+        sys.modules.pop("ocw_report", None)
+        return None
+
+
+def _open_report_file(run, fname, cap):
+    """(bytes or None) for upgrade/reports/<run>/<fname>, opened step by step with O_NOFOLLOW; regular files only, at most `cap` bytes."""
+    import stat as _stat
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    fds = []
+    try:
+        fd = os.open(str(upgrade_dir() / "reports"), os.O_RDONLY | nofollow | getattr(os, "O_DIRECTORY", 0))
+        fds.append(fd)
+        fd = os.open(run, os.O_RDONLY | nofollow | getattr(os, "O_DIRECTORY", 0), dir_fd=fds[-1])
+        fds.append(fd)
+        fd = os.open(fname, os.O_RDONLY | nofollow, dir_fd=fds[-1])
+        fds.append(fd)
+        st = os.fstat(fd)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > cap:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read(cap + 1)
+    except (OSError, TypeError, NotImplementedError):
+        return None
+    finally:
+        for f in fds:
+            try:
+                os.close(f)
+            except OSError:
+                pass
+
+
+def report_runs():
+    """The run references that have a report on disk (a set; empty when this install has none, e.g. older runs)."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(upgrade_dir() / "reports"), os.O_RDONLY | nofollow | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        return set()
+    try:
+        return {n for n in os.listdir(fd)[:500] if REPORT_RUN_RE.match(n)}
+    except OSError:
+        return set()
+    finally:
+        os.close(fd)
+
+
+def _clip(v, n):
+    return v[:n] if isinstance(v, str) else v
+
+
+def _clean_value(v, depth=0):
+    """Bounded, JSON-plain copy of a fact value (strings clipped, nesting limited)."""
+    if isinstance(v, str):
+        return v[:2000]
+    if isinstance(v, (bool, int, float)) or v is None:
+        return v
+    if depth < 3 and isinstance(v, dict):
+        return {str(k)[:60]: _clean_value(x, depth + 1) for k, x in list(v.items())[:40]}
+    if depth < 3 and isinstance(v, list):
+        return [_clean_value(x, depth + 1) for x in v[:40]]
+    return None
+
+
+def read_report(run, kind):
+    """(status, payload) for a run's report. kind: 'text' or 'json' -> (200, bytes); 'view' -> (200, dict with `run`, `text`
+    (the rendered report or None) and `events` (the twin, parsed and bounded)). 404 when there is no report for that run
+    (runs from before the report existed have none), 400 for a name that is not a run reference."""
+    import json
+    if not isinstance(run, str) or not REPORT_RUN_RE.match(run) or ".." in run:
+        return 400, "Not an upgrade reference."
+    if kind in REPORT_FILES:
+        fname, cap = REPORT_FILES[kind]
+        data = _open_report_file(run, fname, cap)
+        if data is None or len(data) > cap:
+            return 404, "There is no report for this upgrade."
+        return 200, data
+    if kind != "view":
+        return 400, "Unknown report format."
+    raw_txt = _open_report_file(run, *REPORT_FILES["text"])
+    raw_json = _open_report_file(run, *REPORT_FILES["json"])
+    if raw_txt is None and raw_json is None:
+        return 404, "There is no report for this upgrade."
+    events = []
+    if raw_json is not None and len(raw_json) <= REPORT_FILES["json"][1]:
+        for line in raw_json.decode("utf-8", "replace").splitlines():
+            if len(events) >= MAX_VIEW_EVENTS:
+                break
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict) or ev.get("v") != 1:
+                continue
+            row = {k: _clean_value(ev.get(k)) for k in _EVENT_KEYS}
+            row["facts"] = _clean_value(ev.get("facts")) if isinstance(ev.get("facts"), dict) else {}
+            events.append(row)
+    text = raw_txt.decode("utf-8", "replace") if raw_txt is not None and len(raw_txt) <= REPORT_FILES["text"][1] else None
+    summ = None
+    mod = _report_module()
+    if mod is not None and events:
+        try:
+            full = [dict(e, v=1) for e in events if e.get("event") in mod.EVENTS]
+            summ = {k: _clean_value(v) for k, v in mod.summary(full).items()}
+            if text is None:
+                text = mod.render(full)        # report.txt missing (a killed updater): the same words, rendered from the record
+        except Exception:
+            summ = None
+    return 200, {"run": run, "text": text, "events": events, "summary": summ}
+
+
 def default_data():
     return {"settings": {"enabled": None, "share_version": False, "manual_only": False, "second_approval": False, "channel": "stable"},
             "state": {"latest_version": None, "published_at": None, "release_url": None, "signed_artifact": None,

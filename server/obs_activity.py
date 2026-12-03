@@ -321,6 +321,7 @@ def render_history(h):
         return None
     return {"ts": ts, "kind": "upgrade", "text": text, "outcome": outcome, "env": None, "correlation_id": corr,
             "has_audit_entries": False, "event": "updater.upgrade_completed" if outcome == "ok" else "updater.upgrade_rolled_back",
+            "report_run": corr if (h.get("report") and corr) else None,
             "_id": _line_id("%s|%s|%s|%s" % (corr, action, result, ts))}
 
 

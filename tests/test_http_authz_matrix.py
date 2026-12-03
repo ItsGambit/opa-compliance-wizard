@@ -172,6 +172,8 @@ ROUTES = {
     ("POST", "path == '/api/alerts/test'"): Route("POST", "/api/alerts/test", "admin", {"channel": "webhook"}, 409),
     # 5.47.0: a redacted support bundle the root-owned updater built (admin-only, read-only); no such file here -> 404.
     ("GET", "path == '/api/upgrade/bundle'"): Route("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", "admin", None, 404),
+    # 5.60.0: one run's plain-language upgrade report (admin-only, read-only); no report on disk here -> 404.
+    ("GET", "path == '/api/upgrade/report'"): Route("GET", "/api/upgrade/report?run=upg-0a1b2c3d&format=view", "admin", None, 404),
     ("POST", "path == '/api/upgrade/settings'"):
         Route("POST", "/api/upgrade/settings", "admin", {"share_version": True}, 200, stepup="upgrade.settings"),
     ("POST", "path == '/api/upgrade/check'"): Route("POST", "/api/upgrade/check", "admin", {}, 409),
@@ -498,7 +500,7 @@ def test_hosted_mode_refuses_every_non_public_route_without_a_verified_identity(
 ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 # 5.53.0: admin routes that also need the Settings unlock in hosted mode (reads and checks behind Settings and Updates).
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
-                ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("POST", "/api/upgrade/preview"),
+                ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("GET", "/api/upgrade/report"), ("POST", "/api/upgrade/preview"),
                 ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
                 ("POST", "/api/alerts/test"), ("POST", "/api/logs/settings")}
 
@@ -2037,6 +2039,7 @@ UNLOCK_READS = [
     ("GET", "/api/access_control", None), ("GET", "/api/shared_permissions", None), ("GET", "/api/archives/orphaned", None),
     ("GET", "/api/upgrade/status", None),
     ("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", None),
+    ("GET", "/api/upgrade/report?run=upg-0a1b2c3d&format=view", None),
     ("POST", "/api/upgrade/preview", {}), ("POST", "/api/upgrade/check", {}), ("POST", "/api/logs/settings", {}),
 ]
 
@@ -2482,7 +2485,7 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
     nodes = _route_if_nodes()
     gated = [("GET", "path == '/api/access_control'"), ("GET", "path == '/api/shared_permissions'"),
              ("GET", "path == '/api/archives/orphaned'"), ("GET", "path == '/api/upgrade/status'"),
-             ("GET", "path == '/api/upgrade/bundle'"), ("POST", "path == '/api/upgrade/preview'"),
+             ("GET", "path == '/api/upgrade/bundle'"), ("GET", "path == '/api/upgrade/report'"), ("POST", "path == '/api/upgrade/preview'"),
              ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
                  ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
                  ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'")]
