@@ -500,13 +500,11 @@ def test_a_second_gate_writes_its_own_file_and_never_logs_the_tenant_address(gat
     monkeypatch.setattr(sys, "argv", ["auth_gate.py", "--port", "8768"])
     with pytest.raises(Stop):
         gate.main()
-    gate.GATE_LOG.drain()
-    gate.GATE_LOG._fh.flush()
+    gate.GATE_LOG.stop()      # waits for the writer thread and writes what is queued
     files = sorted(os.listdir(tmp_path / "logs"))
     assert files == ["gate-8768.jsonl"]
     text = (tmp_path / "logs" / "gate-8768.jsonl").read_text()
     assert "acme-tenant" not in text and "okta.example.com" not in text and "auth gate listening on" in text and ":8768" in text
-    gate.GATE_LOG.stop()
 
 
 def test_rotated_files_of_a_second_gate_are_recognised_as_its_own(tmp_path):
