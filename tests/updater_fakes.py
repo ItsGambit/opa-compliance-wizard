@@ -195,9 +195,15 @@ class FakeHost(ocw_host.SystemHost):
         if cmd == "reload" and rest == ["nginx"]:
             self.reloads += 1
             return 0, ""
+        if cmd == "daemon-reload":
+            self.reload_calls = getattr(self, "reload_calls", 0) + 1
+            return 0, ""
         if cmd in ("enable", "disable"):
             return 0, ""
         return 64, f"unhandled {args}"
+
+    def open_file_limit(self, unit):
+        return str(self.units.get(unit, {}).get("LimitNOFILE", ""))
 
     def http_get(self, port, path, headers=None, timeout=3):
         self.calls.append(("http", port, path))
@@ -258,7 +264,8 @@ class Machine:
         self._make_db()
         self.env = {"OCW_OPT_DIR": str(self.opt), "OCW_DATA_DIR": str(self.data), "OCW_ENV_FILE": str(self.etc / "app.env"),
                     "OCW_TEST_MODE": "1", "OCW_FAST": "1",
-                    "OCW_ARTIFACTS_DIR": str(self.data / "upgrade" / "artifacts")}
+                    "OCW_ARTIFACTS_DIR": str(self.data / "upgrade" / "artifacts"),
+                    "OCW_SYSTEMD_DIR": str(self.root / "systemd")}
         self.host = FakeHost(self)
         self.releases_dir = self.root / "dist"
         self.releases_dir.mkdir()

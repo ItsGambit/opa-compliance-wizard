@@ -142,9 +142,7 @@ with the advice to roll back from Updates or to restart and watch, and an alert 
 minutes ends the check without a result. Alerts are off until you save a destination (Settings > Alerting): do that now, and add an
 outside check on `/healthz` ([Monitoring OCW](monitoring.md#alerts)).
 
-**The open-file limit.** 5.59.0 does not change the service file. `LimitNOFILE=8192` came in 5.58.2: a server that upgraded to 5.58.2 through
-the updater already re-ran `install.sh --refresh-updater` (which is what replaces the units) and has it. On a server installed by hand, add
-`LimitNOFILE=8192` to the service, run `sudo systemctl daemon-reload` and restart it ([Hosting](hosting.md#watching-the-servers-own-health-5582)).
+**What the updater changes in systemd.** Before it restarts the service, the updater writes one drop-in file beside the installed unit, `/etc/systemd/system/<service>.service.d/50-ocw-managed.conf`, with the service settings of the release it is installing (the open-file limit `LimitNOFILE=8192` and `Environment=PYTHONUNBUFFERED=1`; nothing else is taken), then runs `systemctl daemon-reload`. It works for either unit name (`opa-compliance-wizard` or the older `opa-secrets-wizard`). It never edits the unit file itself, and it leaves your own drop-ins alone. If you added the two settings by hand in `50-ocw-5582.conf` and the file holds nothing else, the updater removes it (it is logged) so there is one file; if it holds anything else it stays. A rollback puts the drop-in files back as they were. Put settings of your own in a different drop-in (for example `90-local.conf`), which overrides the managed one. `ocw-updater status` shows the open-file limit the running service has. A server without the updater adds `LimitNOFILE=8192` itself ([Hosting](hosting.md#watching-the-servers-own-health-5582)).
 
 Rolling back to 5.58.2 is safe: the older version ignores the new files and does not read them. They stay where they are: the `logs/` folder,
 `observability.json`, `alerts.json`, and the two alert secrets (the webhook address and the mail password) in the credential store.

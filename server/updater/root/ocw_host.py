@@ -107,6 +107,22 @@ class SystemHost:
     def status_text(self, unit):
         return self.systemctl("status", unit, "--no-pager", "-l")[1]
 
+    def daemon_reload(self):
+        return self.systemctl("daemon-reload")[0] == 0
+
+    def open_file_limit(self, unit):
+        """The open-file limit the running service really has (its /proc limits), else the configured LimitNOFILE, else ''."""
+        pid = self.unit_prop(unit, "MainPID")
+        if pid.isdigit() and int(pid) > 0:
+            try:
+                with open(f"/proc/{int(pid)}/limits", encoding="ascii", errors="replace") as fh:
+                    for line in fh:
+                        if line.startswith("Max open files"):
+                            return line.split()[3]
+            except OSError:
+                pass
+        return self.unit_prop(unit, "LimitNOFILE")
+
     def nginx_test(self):
         return self.run(["nginx", "-t"], timeout=60)
 

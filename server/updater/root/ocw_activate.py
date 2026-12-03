@@ -64,6 +64,13 @@ import ocw_host  # noqa: E402
 import ocw_trust  # noqa: E402
 
 ACTIVATOR_VERSION = "5.53.0"
+# 5.59.0: the service settings the updater keeps on the installed unit (drop-in beside the unit, see apply_service_settings)
+UNIT_NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
+MANAGED_DROPIN = "50-ocw-managed.conf"
+LEGACY_DROPIN = "50-ocw-5582.conf"
+SETTING_LINE = re.compile(r"^(?:(LimitNOFILE)=\d{1,9}|Environment=(PYTHONUNBUFFERED)=1)$")
+DROPIN_HEADER = ("# Managed by ocw-updater: rewritten from each release's service file when the release is applied. Do not edit;\n"
+                 "# put your own settings in another drop-in (for example 90-local.conf).\n")
 STEP_ORDER = ["validated", "downloaded", "staged", "preflight", "backup", "switching", "restarting", "health_check", "completed"]
 STEP_LABEL = {"validated": "Received and validated", "downloaded": "Downloaded", "staged": "Verified and staged",
               "preflight": "Preflight", "backup": "Backup", "switching": "Switching", "restarting": "Restarting",
@@ -268,6 +275,9 @@ class Cfg:
         self.stage_user = c.get("stage_user", "ocw-updater")
         self.backend_service = c.get("backend_service", "opa-compliance-wizard")
         self.gate_service = c.get("gate_service", "opa-auth-gate")
+        # Where systemd unit drop-ins live. Only a test run may move it.
+        sd = env.get("OCW_SYSTEMD_DIR") if env.get("OCW_TEST_MODE") == "1" else None
+        self.systemd_dir = sd if isinstance(sd, str) and sd.startswith("/") else "/etc/systemd/system"
         self.nginx_site = c.get("nginx_site", "/etc/nginx/sites-available/opa-secrets-wizard")
         self.backend_port = int(c.get("backend_port", 8766))
         v = c.get("install_sh_version")
@@ -1443,6 +1453,151 @@ class Updater:
         self.st["nginx_applied"] = False
         return rc == 0
 
+    # --- the managed service drop-in (5.59.0) --------------------------------------------------------
+    def _dropin_paths(self):
+        unit = self.cfg.backend_service
+        if not isinstance(unit, str) or not UNIT_NAME_OK.match(unit):
+            return None
+        d = os.path.join(self.cfg.systemd_dir, unit + ".service.d")
+        return d, os.path.join(d, MANAGED_DROPIN), os.path.join(d, LEGACY_DROPIN)
+
+    def release_service_settings(self, version):
+        """The settings this release's service template carries, as drop-in text, or None. Only an allow-list is read, from the
+        root-owned release tree: LimitNOFILE=<digits> and Environment=PYTHONUNBUFFERED=1 in the [Service] section."""
+        path = os.path.join(self.cfg.releases, version, "server", "opa-compliance-wizard.service")
+        try:
+            text = read_regular(path, 256 * 1024).decode("utf-8", "replace")
+        except OSError:
+            return None
+        found, section = {}, None
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("["):
+                section = line
+            elif section == "[Service]":
+                m = SETTING_LINE.match(line)
+                if m:
+                    found[m.group(1) or m.group(2)] = line
+        lines = [found[k] for k in ("LimitNOFILE", "PYTHONUNBUFFERED") if k in found]
+        if not lines:
+            return None
+        return DROPIN_HEADER + "[Service]\n" + "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _is_legacy_dropin(text):
+        """The hand-made 5.58.2 drop-in: exactly the two settings (comments and blank lines aside), nothing else."""
+        body = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        return (len(body) == 3 and body[0] == "[Service]" and body.count("Environment=PYTHONUNBUFFERED=1") == 1
+                and sum(1 for b in body if re.fullmatch(r"LimitNOFILE=\d{1,9}", b)) == 1)
+
+    @staticmethod
+    def _read_plain(path):
+        """(exists, text): refuses a link or anything not a plain file by raising OSError."""
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return False, None
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, "not a plain file", path)
+        return True, read_regular(path, 64 * 1024).decode("utf-8", "replace")
+
+    def _put_dropin(self, directory, path, text):
+        """Atomic: temp file in the same directory (never follows a link), mode 0644, owner root, then rename."""
+        try:
+            dst = os.lstat(directory)
+            if not stat.S_ISDIR(dst.st_mode):
+                raise OSError(errno.ENOTDIR, "not a directory", directory)
+        except FileNotFoundError:
+            os.makedirs(directory, mode=0o755)
+        tmp = f"{path}.tmp-{os.getpid()}"
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fchmod(fh.fileno(), 0o644)
+                try:
+                    os.fchown(fh.fileno(), 0, 0)
+                except PermissionError:  # not root: the unit tests
+                    pass
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        fsync_dir(directory)
+
+    def apply_service_settings(self, version):
+        """Before the restart: make the installed unit carry this release's settings through one managed drop-in, remember what was
+        there (for a rollback), remove the hand-made 5.58.2 drop-in when it holds only these settings, daemon-reload if anything
+        changed. A problem here is logged and recorded, never a reason to fail the upgrade (the service still runs)."""
+        if self.st.get("dropin_checked"):
+            return  # a resumed run: what was there before the first attempt is already recorded
+        self.st["dropin_checked"] = True
+        paths = self._dropin_paths()
+        if paths is None:
+            log("WARN", "service settings not applied: the backend service name is not a plain unit name")
+            return
+        directory, managed, legacy = paths
+        try:
+            text = self.release_service_settings(version)
+            if text is None:
+                log("INFO", f"release {version} has no service settings to apply")
+                return
+            had, prev = self._read_plain(managed)
+            had_legacy, legacy_text = self._read_plain(legacy)
+            drop_legacy = had_legacy and self._is_legacy_dropin(legacy_text)
+            changed = False
+            self.st.update(dropin_dir=directory, dropin_had=had, dropin_prev=prev)
+            if not had or prev != text:
+                self._put_dropin(directory, managed, text)
+                self.st["dropin_changed"] = changed = True
+                self.persist()
+            if drop_legacy:
+                self.st["dropin_legacy"] = legacy_text
+                os.unlink(legacy)
+                self.st["dropin_changed"] = changed = True
+                self.persist()
+                log("INFO", f"removed the hand-made drop-in {legacy}: its settings now live in {managed}")
+                self.audit("upgrade.step", {"step": "service_settings", "detail": "removed the hand-made " + LEGACY_DROPIN})
+            if changed:
+                if not self.host.daemon_reload():
+                    log("WARN", "systemctl daemon-reload failed: the new service settings apply after the next reload")
+                self.audit("upgrade.step", {"step": "service_settings", "detail": "wrote " + MANAGED_DROPIN})
+        except (OSError, ocw_host.HostError) as exc:
+            log("WARN", f"service settings not applied: {type(exc).__name__}: {getattr(exc, 'strerror', None) or exc}")
+            self.audit("upgrade.step", {"step": "service_settings_skipped", "detail": f"{type(exc).__name__}"})
+
+    def restore_service_settings(self):
+        """A rollback: put the drop-in files back as they were before this run, then daemon-reload."""
+        if not self.st.get("dropin_changed"):
+            return
+        paths = self._dropin_paths()
+        if paths is None:
+            return
+        directory, managed, legacy = paths
+        try:
+            if self.st.get("dropin_had") and self.st.get("dropin_prev") is not None:
+                self._put_dropin(directory, managed, self.st["dropin_prev"])
+            elif os.path.lexists(managed):
+                self._read_plain(managed)  # refuses a link
+                os.unlink(managed)
+            if self.st.get("dropin_legacy") is not None:
+                self._put_dropin(directory, legacy, self.st["dropin_legacy"])
+            self.st["dropin_changed"] = False
+            self.persist()
+            if not self.host.daemon_reload():
+                log("WARN", "systemctl daemon-reload failed after restoring the service settings")
+        except (OSError, ocw_host.HostError) as exc:
+            log("WARN", f"service settings not restored: {type(exc).__name__}: {getattr(exc, 'strerror', None) or exc}")
+
     # --- switching, restarting ---------------------------------------------------------------------
     def switch_to(self, version, set_previous=None):
         c = self.cfg
@@ -1634,6 +1789,7 @@ class Updater:
         self.begin("restarting")
         self.page("upgrading", "restarting")
         before = self.st.get("schema_before")
+        self.apply_service_settings(ver)
         self.restart_all("upgrade")
         if self.fault("during_migration"):
             raise StepFailed("migration_failed", "injected fault: a migration failed during start-up", "restarting")
@@ -1755,6 +1911,7 @@ class Updater:
         if self.st.get("nginx_applied"):
             self.nginx_restore()
         self.switch_to(target)
+        self.restore_service_settings()
         try:
             self.restart_all("rollback")
         except StepFailed as exc:

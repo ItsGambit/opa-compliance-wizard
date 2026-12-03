@@ -154,6 +154,7 @@ def _older_than_installed_note(latest, installed):
 
 def cmd_status(a, cfg, host):
     s = collect_status(cfg)
+    s["service"] = {"unit": cfg.backend_service, "open_file_limit": host.open_file_limit(cfg.backend_service) or None}
     if a.json:
         print(json.dumps(s, indent=2, default=str))
         return EXIT_OK
@@ -181,6 +182,7 @@ def cmd_status(a, cfg, host):
         rel = [f"{k['key_id']} {k['status']} (since {k['since']})" for k in s["keys"] if k["role"] == "release"]
         sb = [k["key_id"] for k in s["keys"] if k["role"] == "standby" and k["status"] == "active"]
         print(f"keys           primary {'; '.join(rel) or 'none'}; standby {', '.join(sb) or 'none'}")
+    print(f"service        {cfg.backend_service}: open-file limit {s['service']['open_file_limit'] or 'unknown'} (the running service)")
     b = s["backups"]
     print("backups        " + (f"{b['count']} kept, {b['bytes'] / 2**30:.1f} GB  (never pruned automatically)" if b["bytes"] is not None
                               else "not readable (run as root)"))
