@@ -6811,6 +6811,10 @@ def _sweep_orphaned_scans():
         engine.log_error("lifecycle", "op.warning", "The stored-scan clean-up at start-up failed; it is tried again at the next start.", exc, level="WARN")
 
 
+# One wrapping order for every request (5.59.0 merge): obs_http's wrapper (the request line, written in a `finally`) is the OUTERMOST
+# layer; inside it the guard (_install_request_guard above: the one error shape, the archive breaker); inside that the route dispatcher.
+# The archive connection of the thread is closed by StrictBindHTTPServer.process_request_thread, outside all three, so it runs after
+# every request however it ended (5.58.2's leak fix; tests/test_db_handles_5582.py and tests/test_integration_5590.py).
 obs_http.install(Handler, _owner_key_from_headers)
 
 

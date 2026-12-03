@@ -202,12 +202,14 @@ def isolate_alerts(tmp_path):
 def reset_server_health_memory():
     """5.58.2/5.59.0: the in-memory error list and the growth detector are process-wide; a test that made the server fail on purpose
     (an archive that will not open, a full disk) must not leave a critical banner for the next test."""
-    from server import error_tracker, resource_monitor
+    from server import error_tracker, obs_vendor, resource_monitor
     error_tracker.reset()
     resource_monitor.reset()
+    obs_vendor.TRACKER.reset()
     yield
     error_tracker.reset()
     resource_monitor.reset()
+    obs_vendor.TRACKER.reset()
 
 
 @pytest.fixture(autouse=True)

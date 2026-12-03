@@ -513,3 +513,26 @@ def test_the_in_app_file_carries_the_run_history_the_health_items_and_vendor_sta
     assert {k[0] for k in parts} == {"runs.json", "health.json", "vendors.json"}
     for fn in parts.values():
         json.dumps(fn(), default=str)
+
+
+def test_a_rejected_key_exchange_is_logged_as_a_rejected_credential_even_inside_the_token_refresh(monkeypatch, no_sleep, events):
+    import threading
+    client = object.__new__(engine.OpaClient)
+    client.base_url, client.team_name, client.key_id, client.key_secret = "https://opa.example.com", "acme", "k", "s"
+    client.bearer_token, client._token_lock, client._current_user = "old", threading.Lock(), None
+    monkeypatch.setattr(engine, "_SAFE_OPENER", _ScriptedOpener([_FakeHTTPError("https://opa.example.com/v1/x", 401),          # the call: stale token
+                                                                _FakeHTTPError("https://opa.example.com/v1/teams/acme/service_token", 401)]))   # the refresh: key refused
+    with pytest.raises(engine.OpaApiError):
+        client.request("GET", "/v1/teams/acme/groups")
+    failed = [e for e in events if e["event"] == "vendor.failed"]
+    assert len(failed) == 1 and failed[0]["endpoint"] == "service_token" and failed[0]["category"] == "credentials_rejected"
+
+
+def test_a_vendor_failure_with_no_call_since_is_not_reported_as_failing_forever():
+    clock = {"t": 1000.0}
+    tracker = obs_vendor.VendorTracker(lambda: clock["t"])
+    tracker.observe("okta", 500)
+    assert "okta" in tracker.failing()
+    clock["t"] += obs_vendor.FAILING_FOR_S + 1
+    assert tracker.failing() == {}
+    assert tracker.observe("okta", 200)[0] == "recovered"      # the next good call still says it recovered

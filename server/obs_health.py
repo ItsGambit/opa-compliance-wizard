@@ -198,7 +198,9 @@ class HealthMonitor(object):
     def register_provider(self, name, fn):
         """Interface for pieces built elsewhere (5.58.2's heartbeat, the log writer, the alert manager):
         'db_connections' -> number; 'log_writer' -> {'dropped': n, 'writable': bool, 'queue': n};
-        'alerting' -> list of {'key','label','state','reading','what_to_do'}; any gauge name -> number."""
+        'alerting' -> list of {'key','label','state','reading','what_to_do'}; any gauge name -> number.
+        'heartbeat' -> fn(readings, now), called once a minute with the ONE sampler's readings (5.58.2's heartbeat line and growth
+        detector); 'leak_alerts' -> {'files'|'db_conns': alert} (that detector's alerts, folded into the open-files and connections items)."""
         self._providers[name] = fn
         if name in gauges.GAUGE_NAMES:
             self.sampler.register(name, fn)

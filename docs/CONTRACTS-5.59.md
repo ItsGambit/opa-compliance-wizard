@@ -49,3 +49,15 @@ These are contract choices, not product decisions; the manager can change them b
 4. Error codes beyond the spec's example are a drafted closed list (see `source` in `ERROR_SPECS`); wording marked "drafted" needs the ux-copy review. The spec words `database_unavailable` and the three branded pages exactly.
 5. The old Overview and About lines for viewers (installed version and date) have no new route: the lanes may extend `/api/version` additively.
 6. The `CHANGELOG.md` entry is written by the docs lane (WP6); WP0 changes no user-visible behaviour with the flag off.
+
+## Integration additions (the drill follow-up, still 5.59.0)
+
+Schema `v: 1` (additive, optional fields): `check` (a System health item key) and `state` on `selfcheck.changed` and the alert lines;
+`channel` on `alerts.sent` and `alerts.delivery_failed`; `vendor`, `category`, `endpoint`, `attempts` on `vendor.retrying`,
+`vendor.failed` and the error group of a job or request that failed on an Okta or OPA call; `cause` (see `obs_schema.DB_CAUSES`) in the
+error group of an archive failure. New events: `vendor.failed`, `vendor.recovered`, `job.interrupted` (also on the timeline),
+`selfcheck.heartbeat`, `selfcheck.limit_changed`. New error code `credential_store_unavailable`. `GET /api/status` may add `disk_free`
+and `as_of` while a part is degraded. `GET /api/alerts/settings` adds `site_address`; `AlertSettingsUpdate.settings` is typed
+(`AlertSettingsPayload`). `ErrorEntry` rows of `GET /api/server_health` gain `cause` and `reference`, kinds `job`, `vendor`, `audit` and
+`other`, and `errors.resource_causes`. `HealthItem.logs_filter` is a hash-query string over the Logs filter names (`component=selfcheck`,
+`level=ERROR`). Step-up action names are the server's (`alerts.update`); the page reads them from the 202 answer.

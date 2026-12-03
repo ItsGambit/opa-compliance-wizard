@@ -78,6 +78,9 @@ def sentence(vendor, category):
     return CATEGORY_TEXT.get(category, CATEGORY_TEXT["client_error"]).format(vendor=VENDOR_NAME.get(vendor, "The vendor"))
 
 
+FAILING_FOR_S = 900   # a failure older than 15 minutes with no call since is not reported as "failing now"
+
+
 class VendorTracker(object):
     """Per vendor: since when its calls have been failing (5xx or no connection) and how many calls were hurt. `observe` is called with
     every answer the app already receives (no call is made to measure). Returns ('recovered', count, seconds) once, when the first good
@@ -93,11 +96,12 @@ class VendorTracker(object):
         good = isinstance(status, int) and status < 500
         now = self._clock()
         with self._lock:
-            st = self._state.setdefault(vendor, {"since": None, "calls": 0})
+            st = self._state.setdefault(vendor, {"since": None, "calls": 0, "last": None})
             if failing:
                 if st["since"] is None:
                     st["since"] = now
                 st["calls"] += 1
+                st["last"] = now
                 return None
             if good and st["since"] is not None:
                 out = ("recovered", st["calls"], now - st["since"])
@@ -105,10 +109,13 @@ class VendorTracker(object):
                 return out
         return None
 
-    def failing(self):
-        """{vendor: {'since': epoch, 'calls': n}} for vendors whose last answers were failures."""
+    def failing(self, max_age_s=FAILING_FOR_S):
+        """{vendor: {'since': epoch, 'calls': n}} for vendors whose last answers were failures. A vendor with no call for `max_age_s`
+        is left out: nothing says it is still failing, and the next call will tell (the app makes no call just to look)."""
+        now = self._clock()
         with self._lock:
-            return {v: dict(s) for v, s in self._state.items() if s["since"] is not None}
+            return {v: {"since": s["since"], "calls": s["calls"]} for v, s in self._state.items()
+                    if s["since"] is not None and now - (s.get("last") or s["since"]) <= max_age_s}
 
     def reset(self):
         with self._lock:

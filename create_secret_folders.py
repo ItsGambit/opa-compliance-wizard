@@ -2768,6 +2768,7 @@ def _is_connect_phase_error(reason):
 # 5.59.0: System health learns how the vendors answer from the calls the app already makes (no extra call is ever made):
 # serve.py sets this to a function (vendor, status, date_header). It never raises and never sees a body or a URL.
 VENDOR_OBSERVER = None
+_DEFER_401 = contextvars.ContextVar("defer_401", default=False)   # set by OpaClient.request while a token refresh can still fix a 401
 
 
 def _vendor_of(error_cls):
@@ -2814,7 +2815,7 @@ def _vendor_retry_fields(error_cls, url, attempt, **extra):
 
 
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
-                      idempotent=None, rate_limit_wait=True, defer_401=False):
+                      idempotent=None, rate_limit_wait=True):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
     OktaClient, so the retry/backoff logic lives in exactly one place.
     Tracks x-ratelimit-* response headers per host and proactively waits
@@ -2910,7 +2911,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                               **_vendor_retry_fields(error_cls, url, error_attempt, status=e.code if isinstance(e.code, int) and 100 <= e.code <= 599 else 500))
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
-            if e.code == 401 and defer_401:
+            if e.code == 401 and _DEFER_401.get():
                 raise error_cls(e.code, url, raw_body) from None  # the caller refreshes its token and tries once more; it logs if that fails too
             raise _vendor_failed(error_cls, url, e.code, raw_body, max(error_attempt, 1)) from None
         except urllib.error.URLError as e:
@@ -2992,8 +2993,12 @@ class OpaClient:
     def request(self, method, path, body=None, return_headers=False, _retried_auth=False, rate_limit_wait=True):
         token_used = self.bearer_token
         try:
-            return self._raw_request(method, path, body=body, authed=True, return_headers=return_headers,
-                                     rate_limit_wait=rate_limit_wait, defer_401=not _retried_auth)
+            defer = _DEFER_401.set(not _retried_auth)   # a 401 is not yet "credentials rejected" while one token refresh can still fix it
+            try:
+                return self._raw_request(method, path, body=body, authed=True, return_headers=return_headers,
+                                         rate_limit_wait=rate_limit_wait)
+            finally:
+                _DEFER_401.reset(defer)                 # (the token exchange below is judged on its own)
         except OpaApiError as e:
             # ENG1-09: OPA also answers 401 for "Missing capability: ..."
             # (a permission the service user lacks, confirmed live) -- a new
@@ -3011,13 +3016,13 @@ class OpaClient:
             raise
 
     def _raw_request(self, method, path, body=None, authed=True, return_headers=False, idempotent=None,
-                     rate_limit_wait=True, defer_401=False):
+                     rate_limit_wait=True):
         # Always relative to base_url: absolute URLs (pagination links) are
         # reduced to a same-origin path first -- see _next_page_path.
         url = self.base_url + path
         headers = {"Authorization": f"Bearer {self.bearer_token}"} if authed else {}
         return http_json_request(method, url, headers=headers, body=body, error_cls=OpaApiError,
-                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait, defer_401=defer_401)
+                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait)
 
     def _list(self, path):
         """Fetches every page of a "list" envelope response, following the
