@@ -140,7 +140,7 @@ def test_open_files_ok_when_steady_and_percent_thresholds(mon):
     assert _item(mon, "process.open_files")["state"] == "ok"
     mon.fds["v"] = 600                       # 58% of 1024 (the jump also projects the limit under 4 hours: critical, as the leak rule says)
     _run_minutes(mon, 1)
-    assert _item(mon, "process.open_files")["state"] in ("warning", "critical")
+    assert _item(mon, "process.open_files")["state"] == "critical"
     mon.fds["v"] = 900                       # 88%
     _run_minutes(mon, 1)
     assert _item(mon, "process.open_files")["state"] == "critical"
