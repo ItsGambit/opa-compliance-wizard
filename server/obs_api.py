@@ -173,6 +173,7 @@ class ActivityEntry(Serializable):
     correlation_id: Optional[str] = None
     has_audit_entries: bool = False    # shows 'Audit Log' link to #/audit_log?ref=
     event: str = ""
+    report_run: Optional[str] = None   # 5.60.0: an upgrade entry whose run has a report: the page links to its details
 
 
 @dataclass

@@ -6,7 +6,7 @@ import { ApiError, checkUpgradeNow, fetchUpgradeStatus, isSettingsLockedError, r
 import { useUpgradeNotice, useUpgradeStatus, useVersion, useWhoami } from '../api/hooks'
 import { toast } from '../hooks/useToast'
 import type { UpgradeStatus } from '../types'
-import { clearRequested, readRequested, type RequestedUpgrade } from '../utils/upgradeRequested'
+import { clearRequested, readRequested, takeRunDetails, type RequestedUpgrade } from '../utils/upgradeRequested'
 import { UPGRADE_STEPS, browserZone, describeReason, isFailureResult, isRunning, serverZoneOf } from '../utils/upgradeFlow'
 import { formatDateTime } from '../utils/format'
 import { mergeRun } from '../utils/upgradeRun'
@@ -15,6 +15,7 @@ import { UpdateCheckForm } from './UpdateCheckForm'
 import { AvailableSection } from './upgrade/AvailableSection'
 import { BackupsCard } from './upgrade/BackupsCard'
 import { UpgradeFinishedCard } from './upgrade/FinishedCard'
+import { RunDetails } from './upgrade/RunDetails'
 import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
 import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
 import { ProgressCard, WhileRestarting } from './upgrade/ProgressCard'
@@ -248,10 +249,10 @@ function cliLine(r: HistoryRow): string | null {
   const from = r.version_from ?? '?'
   const to = r.version_to ?? '?'
   if (r.result === 'rolled_back') return `rolled back to ${from}: ${r.reason_text} ${r.changed ?? ''}\nNext: ${r.next_step ?? ''}  (reason code ${r.reason_code}; audit: upgrade.rolled_back)`
-  return `failed  ${from}→${to}  Refused before anything was switched: ${r.reason_text} ${r.changed ?? ''}\nNext: ${r.next_step ?? ''}  (reason code ${r.reason_code})`
+  return `failed  ${from}→${to}  ${r.result === 'failed' ? 'Refused before anything was switched: ' : ''}${r.reason_text} ${r.changed ?? ''}\nNext: ${r.next_step ?? ''}  (reason code ${r.reason_code})`
 }
 
-function HistoryEntry({ r }: { r: HistoryRow }) {
+function HistoryEntry({ r, open, onToggle }: { r: HistoryRow; open: boolean; onToggle: () => void }) {
   const title = r.action === 'apply' ? `${r.version_from} → ${r.version_to}` : `${r.action} ${r.version_to ?? ''}`
   const when = formatDateTime(r.started_at)
   const failed = r.result !== 'completed'
@@ -271,12 +272,17 @@ function HistoryEntry({ r }: { r: HistoryRow }) {
       </div>
       {cli && <pre className="mt-2.5 mb-0 p-3 rounded-lg border border-border bg-bg-elevated text-text-dim font-mono text-xs leading-relaxed whitespace-pre-wrap break-words" aria-label="The same words on the command line">{cli}</pre>}
       {failed && <p className="text-xs text-muted mt-2 mb-0">Correlation <code className="font-mono">{r.correlation_id}</code></p>}
+      {r.report && r.correlation_id
+        ? <RunDetails run={r.correlation_id} open={open} onToggle={onToggle} id={`run-${r.correlation_id}`} />
+        : failed && <p className="text-xs text-muted mt-2 mb-0">No report was kept for this upgrade. Its steps are in the Audit Log.</p>}
     </section>
   )
 }
 
-function HistoryCard({ status }: { status: UpgradeStatus }) {
+export function HistoryCard({ status }: { status: UpgradeStatus }) {
   const rows = status.upgrade?.history ?? []
+  // "Run details" from the Activity timeline opens that run here (once)
+  const [openRun, setOpenRun] = useState<string | null>(() => takeRunDetails() || null)
   if (rows.length === 0) return null
   return (
     <section className="flex flex-col gap-3" aria-labelledby="t-hist">
@@ -286,7 +292,7 @@ function HistoryCard({ status }: { status: UpgradeStatus }) {
           Each entry states what happened, whether anything on the server changed, and what to do next. The words come from the updater's own state file, so <code className="font-mono">ocw-updater status</code> prints the same sentences (shown under each entry). Every step of each upgrade is an entry in the Audit Log under its correlation id.
         </p>
       </div>
-      {rows.map(r => <HistoryEntry key={`${r.correlation_id}-${r.started_at}`} r={r} />)}
+      {rows.map(r => <HistoryEntry key={`${r.correlation_id}-${r.started_at}`} r={r} open={!!r.correlation_id && openRun === r.correlation_id} onToggle={() => setOpenRun(cur => (cur === r.correlation_id ? null : r.correlation_id))} />)}
     </section>
   )
 }

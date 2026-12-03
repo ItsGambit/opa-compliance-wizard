@@ -23,6 +23,7 @@ const ACTIONS: Record<string, UpgradeAction> = {
   'upgrade.backups_pruned': { label: 'old backups removed' },
   'upgrade.bundle_created': { label: 'support bundle created' },
   'upgrade.bundle_downloaded': { label: 'support bundle downloaded' },
+  'upgrade.report_downloaded': { label: 'upgrade report downloaded' },
   'upgrade.nginx_synced': { label: 'web server settings updated' },
   'upgrade.clear_failure': { label: 'recorded failure cleared' },
   'upgrade.restore_requested': { label: 'restore requested' },

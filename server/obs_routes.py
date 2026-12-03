@@ -75,6 +75,7 @@ ROUTE_TABLE = (
     R("GET", "/api/access_control", "admin"),
     R("GET", "/api/upgrade/status", "admin"),
     R("GET", "/api/upgrade/bundle", "admin"),
+    R("GET", "/api/upgrade/report", "admin"),
     R("POST", "/api/upgrade/settings", "admin"),
     R("POST", "/api/upgrade/check", "admin"),
     R("POST", "/api/upgrade/preview", "admin"),

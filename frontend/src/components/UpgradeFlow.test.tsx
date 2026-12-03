@@ -404,6 +404,16 @@ describe('09 success and 10 failure', () => {
     expect(within(old).queryByLabelText('The same words on the command line')).toBeNull()
   })
 
+  it('history rows with a report offer Run details; failed rows without one say so', async () => {
+    const base = { action: 'apply', version_from: '5.59.0', version_to: '5.59.1', result: 'failed_needs_operator', reason_code: 'rollback_failed', started_at: '2026-12-03T22:27:20Z', updated_at: '2026-12-03T22:29:38Z', seconds: 138, backup: null, bundle: null }
+    const history = [{ ...base, correlation_id: 'upg-0a1b2c3d', report: true }, { ...base, correlation_id: 'upg-bbbb0002', report: false }]
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ history: history as never }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const region = await screen.findByRole('region', { name: 'Upgrade history' })
+    expect(within(region).getAllByRole('button', { name: /^Run details/ })).toHaveLength(1)
+    expect(within(region).getAllByText(/No report was kept for this upgrade/)).toHaveLength(1)
+  })
+
   it('rolled back: what happened, where you are, the bundle download, clear-failure and restore on the command line', async () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: ROLLED, failures: { '5.48.0': { count: 1, last_code: 'health_healthz' } } }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)

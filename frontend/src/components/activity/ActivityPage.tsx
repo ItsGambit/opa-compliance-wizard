@@ -6,7 +6,7 @@ import { COPY, type ActivityEntry, type ActivityPage as ActivityPageData } from 
 import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, labelFor, plain } from '../../utils/obsLabels'
 import type { ObsQuery } from '../../utils/obsRoute'
 import { formatReference, logsHrefForReference, parseReference } from '../../utils/reference'
-import { openAuditLogFor } from '../../utils/upgradeRequested'
+import { openAuditLogFor, openRunDetailsFor } from '../../utils/upgradeRequested'
 import { ErrorNotice } from '../ErrorNotice'
 import { Badge } from '../ui/Badge'
 import { Note } from '../ui/Note'
@@ -122,6 +122,7 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
                       <>
                         <span>Reference <span className="font-mono">{formatReference(e.correlation_id)}</span></span>
                         <a className="text-accent-text underline" href={logsHrefForReference(e.correlation_id)}>Logs</a>
+                        {e.report_run && <a className="text-accent-text underline" href="#/updates" onClick={ev => { ev.preventDefault(); openRunDetailsFor(e.report_run!) }}>Run details<span className="sr-only"> for {formatReference(e.report_run)}</span></a>}
                         {e.has_audit_entries && <a className="text-accent-text underline" href="#/audit_log" onClick={ev => { ev.preventDefault(); openAuditLogFor(formatReference(e.correlation_id!)) }}>Audit Log</a>}
                       </>
                     )}

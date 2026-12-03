@@ -59,3 +59,19 @@ export function bundleCoolingDown(now = Date.now()): boolean {
     return Number.isFinite(t) && t > 0 && now - t < BUNDLE_COOLDOWN_MS
   } catch { return false }
 }
+
+const RUN_DETAILS_KEY = 'opa.upgradeRunDetails'
+
+/** "Run details" from the Activity timeline: leave the run's reference for the Updates page to open (once) and go there. */
+export function openRunDetailsFor(run: string, go: () => void = () => { window.location.hash = '#/updates' }): void {
+  try { sessionStorage.setItem(RUN_DETAILS_KEY, run) } catch { /* the page just opens as usual */ }
+  go()
+}
+
+export function takeRunDetails(): string {
+  try {
+    const v = sessionStorage.getItem(RUN_DETAILS_KEY)
+    if (v) sessionStorage.removeItem(RUN_DETAILS_KEY)
+    return v ?? ''
+  } catch { return '' }
+}
