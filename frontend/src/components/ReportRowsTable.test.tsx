@@ -16,7 +16,7 @@ describe('ReportRowsTable', () => {
     render(<ReportRowsTable rows={[]} isLoading={false} emptyMessage="No events found" error={new Error('No environment named dev')} onRetry={onRetry} />)
     expect(screen.queryByText('No events found')).toBeNull()
     expect(screen.getByText('No environment named dev')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(onRetry).toHaveBeenCalled()
   })
 

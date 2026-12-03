@@ -51,12 +51,12 @@ export interface IndexInput {
 
 const SETTINGS_TITLE: Record<(typeof SETTINGS_SECTIONS)[number], string> = {
   environments: 'Environments', access_control: 'Access control', shared_permissions: 'Shared permissions',
-  banner: 'Announcement banner', orphaned_archives: 'Orphaned archives', about: 'About',
+  banner: 'Announcement banner', logging: 'Logging', alerting: 'Alerting', orphaned_archives: 'Orphaned archives', about: 'About',
 }
 
 function settingsVisible(section: (typeof SETTINGS_SECTIONS)[number], flags: { isAdmin: boolean; canAdmin: boolean }): boolean {
   if (section === 'access_control') return flags.isAdmin
-  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives') return flags.canAdmin
+  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives' || section === 'logging' || section === 'alerting') return flags.canAdmin
   return true
 }
 
@@ -77,6 +77,8 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
     add({ id: `d:${id}`, kind: 'destination', label, context: `${group} · ${label}`, keywords, target: { type: 'route', route } })
   if (input.canViewOverview || input.canAdmin) dest('overview', 'Overview', 'Monitor', { tab: 'overview' }, 'home privileged people')
   if (input.canAdmin) dest('audit', 'Audit Log', 'Monitor', { tab: 'audit_log' }, 'events history')
+  if (input.canAdmin) dest('activity', 'Activity', 'Monitor', { tab: 'activity' }, 'timeline restarts upgrades what happened')
+  if (input.canAdmin) dest('logs', 'Logs', 'Monitor', { tab: 'logs' }, 'errors reference requests journal')
   dest('reports', 'Compliance Reports', 'Evidence', { tab: 'reports', reportsSubTab: 'browse' }, 'soc 2 controls')
   dest('access', 'Access Explorer', 'Evidence', { tab: 'access' }, 'who can reach')
   dest('secrets', 'Secrets Access', 'Evidence', { tab: 'reports', reportsSubTab: 'secrets_access' })
@@ -87,6 +89,7 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
   dest('evidence', 'Evidence package', 'Evidence', { tab: 'reports', reportsSubTab: 'evidence_package' }, 'audit zip')
   dest('builder', 'Folder Builder', 'Build', { tab: 'builder' }, 'folders')
   if (input.canAdmin) dest('updates', 'Updates', 'Admin', { tab: 'updates' }, 'release version upgrade')
+  if (input.canAdmin) dest('health', 'System health', 'Admin', { tab: 'health' }, 'status disk memory open files checks warning critical')
   for (const section of SETTINGS_SECTIONS) {
     if (!settingsVisible(section, input)) continue
     add({ id: `d:settings:${section}`, kind: 'destination', label: SETTINGS_TITLE[section], context: 'Admin · Settings', keywords: 'settings', target: { type: 'settings', section } })

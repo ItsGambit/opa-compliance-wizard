@@ -11,6 +11,9 @@
 //   #/access/users?status=privileged,okta_inactive   the Users rail narrowed by status chips (5.57.0)
 //   #/builder                        Folder Builder
 //   #/audit_log                      Audit Log (admin)
+//   #/logs?ref=3f9a1c2b77d0&level=ERROR&range=1h   Logs (admin, 5.59.0; the query is validated by utils/obsRoute.ts)
+//   #/health                         System health (admin, 5.59.0)
+//   #/activity?kind=job&outcome=failed             Activity (admin, 5.59.0)
 //   #/settings                       Settings, first section (5.56.0; it was five dialogs)
 //   #/settings/<section>             one Settings section (SETTINGS_SECTIONS)
 //   #/settings/environments/sync/<id>  one environment's sync settings
@@ -28,6 +31,8 @@
 // key is additionally limited to [A-Za-z0-9_.-] and only ever used as a
 // lookup key against the server's own report list.
 
+import { obsQueryString, pickObsQuery, type ObsQuery } from './obsRoute'
+
 export interface AppRoute {
   tab: string
   reportsSubTab: string
@@ -43,6 +48,8 @@ export interface AppRoute {
   criterion: string | null
   /** 5.57.0, only on the Access Explorer Users view: the chosen USER_STATUSES, in the fixed order. */
   statuses: string[]
+  /** 5.59.0, only on the Logs and Activity pages: the validated filters from the hash (see obsRoute.ts). */
+  obsQuery: ObsQuery
 }
 
 /** The reports-list criteria and the Users status chips: the only values the `?` part of a hash may carry. Anything else is dropped. */
@@ -51,7 +58,7 @@ export const USER_STATUSES = ['privileged', 'okta_inactive', 'service'] as const
 
 /** The Settings sections, in menu order. Who sees which is decided by the page (the same flags as the old sidebar buttons); the
  * route only knows the vocabulary. */
-export const SETTINGS_SECTIONS = ['environments', 'access_control', 'shared_permissions', 'banner', 'orphaned_archives', 'about'] as const
+export const SETTINGS_SECTIONS = ['environments', 'access_control', 'shared_permissions', 'banner', 'logging', 'alerting', 'orphaned_archives', 'about'] as const
 const SETTINGS_ENV_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export interface RouteVocabulary {
@@ -63,7 +70,7 @@ export interface RouteVocabulary {
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
-  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null, criterion: null, statuses: [] }
+  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null, criterion: null, statuses: [], obsQuery: {} }
 }
 
 function segments(hash: string): string[] {
@@ -111,6 +118,8 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
     if (route.accessSubTab === 'users') route.statuses = pickEnumerated(queryOf(hash).get('status'), USER_STATUSES)
+  } else if (tab === 'logs' || tab === 'activity') {
+    route.obsQuery = pickObsQuery(tab, queryOf(hash))
   } else if (tab === 'settings') {
     if (second && (SETTINGS_SECTIONS as readonly string[]).includes(second)) route.settingsSection = second
     // Only "environments/sync/<id>" carries an id; it is read as a lookup key, never rendered, and never trusted as an existing id.
@@ -140,6 +149,7 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
     const base = `#/settings/${encodeURIComponent(route.settingsSection)}`
     return route.settingsSection === 'environments' && route.settingsEnv ? `${base}/sync/${encodeURIComponent(route.settingsEnv)}` : base
   }
+  if (route.tab === 'logs' || route.tab === 'activity') return `#/${route.tab}${obsQueryString(route.tab, route.obsQuery)}`
   return `#/${encodeURIComponent(route.tab)}`
 }
 
@@ -147,4 +157,5 @@ export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
     && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
+    && JSON.stringify(a.obsQuery) === JSON.stringify(b.obsQuery)
 }

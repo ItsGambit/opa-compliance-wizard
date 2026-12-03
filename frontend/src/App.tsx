@@ -8,6 +8,12 @@ import { AccessExplorer, ACCESS_SUB_TABS } from './components/AccessExplorer'
 import { AccessModelProvider } from './components/AccessModelProvider'
 import { AnnouncementBanner } from './components/AnnouncementBanner'
 import { AuditLogPage } from './components/AuditLogPage'
+import { ActivityPage } from './components/activity/ActivityPage'
+import { DegradedBar } from './components/DegradedBar'
+import { HealthLine } from './components/health/HealthLine'
+import { HealthPage } from './components/health/HealthPage'
+import { LogsPage } from './components/logs/LogsPage'
+import { setViewerIsAdmin } from './utils/viewerRole'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { Footer } from './components/Footer'
@@ -40,7 +46,7 @@ import { clearPendingStepUp, readPendingStepUp, restoreFromUnlock, settingsRoute
 // keeps a history entry per in-app navigation -- the mouse back button on
 // a compliance report returns to the reports home, not out of the app.
 const ROUTE_VOCAB = {
-  tabs: ['overview', 'reports', 'access', 'builder', 'audit_log', 'updates', 'update_keys', 'settings'],
+  tabs: ['overview', 'reports', 'access', 'builder', 'audit_log', 'logs', 'activity', 'health', 'updates', 'update_keys', 'settings'],
   reportsSubTabs: REPORTS_SUB_TABS.map(t => t.value),
   accessSubTabs: ACCESS_SUB_TABS.map(t => t.value),
 }
@@ -66,6 +72,7 @@ export default function App() {
   // UI-06: the Audit Log and banner settings follow what the server will
   // actually serve this caller (verified admin, or a local-mode operator).
   const canAdmin = canAdminFrom(whoami)
+  useEffect(() => { setViewerIsAdmin(canAdmin) }, [canAdmin])
   // 5.51.0: archive viewers (view_archive + live_read on the active environment) may open the Overview's counts; the lists of names stay admin-only.
   const activeEnvRow = activeRow(environments)
   const canViewOverview = canAdmin || (!!activeEnvRow && can(activeEnvRow, 'view_archive') && can(activeEnvRow, 'live_read'))
@@ -340,7 +347,7 @@ export default function App() {
 
   const generic = pageMeta({ tab: activeTab, reportsSubTab, updatesSubtitle: updatesHeader.subtitle })
   // Pages that draw their own header (they have actions in it): the Overview, the reports list, the Access Explorer, the Audit Log and Settings.
-  const ownHeader = activeTab === 'overview' || activeTab === 'access' || activeTab === 'audit_log' || activeTab === 'settings'
+  const ownHeader = activeTab === 'overview' || activeTab === 'access' || activeTab === 'audit_log' || activeTab === 'settings' || activeTab === 'logs' || activeTab === 'activity' || activeTab === 'health'
     || (activeTab === 'reports' && reportsSubTab === 'browse')
   const showGenericHeader = !ownHeader && !(activeTab === 'updates' && updatesHeader.fullPage)
   const notNow = () => navigate(canViewOverview ? { tab: 'overview' } : { tab: 'reports', reportsSubTab: 'browse' })
@@ -350,6 +357,7 @@ export default function App() {
       <AnnouncementBanner />
       <UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} />
       <TopBar onMenu={() => setDrawerOpen(o => !o)} onManageEnvironments={() => openSettings('environments')} />
+      <DegradedBar />
       <div className="flex flex-1 min-h-0">
         <SideNav
           activeTab={activeTab}
@@ -371,7 +379,7 @@ export default function App() {
 
           <SharedEnvironmentNotice />
 
-          {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} />} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
+          {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<>{canAdmin && <HealthLine />}<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} /></>} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
             onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}
@@ -392,6 +400,9 @@ export default function App() {
             usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
+          {activeTab === 'logs' && canAdmin && <LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} />}
+          {activeTab === 'activity' && canAdmin && <ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} />}
+          {activeTab === 'health' && canAdmin && <HealthPage />}
           {activeTab === 'settings' && (
             <SettingsPage
               section={route.settingsSection}

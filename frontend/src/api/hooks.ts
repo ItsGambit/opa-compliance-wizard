@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
+import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth } from './observability'
+import { STATUS_POLL_SECONDS } from '../types/observability'
 import type { AuditLogEntry } from '../types'
 import {
   fetchAccessControl,
@@ -465,4 +467,39 @@ export function usePeopleList(environment: string | undefined, list: 'c1' | 'c5'
     gcTime: 0, // names are not kept in the client cache once the drawer closes
     refetchOnWindowFocus: false,
   })
+}
+
+// ── 5.59.0: observability ────────────────────────────────────────────────────
+
+/** The app's state for everyone signed in (spec 11.2): read every 30 seconds while the tab is visible. Replaces one of the older polls. */
+export function useAppStatus() {
+  return useQuery({
+    queryKey: ['app_status'],
+    queryFn: fetchAppStatus,
+    refetchInterval: STATUS_POLL_SECONDS * 1000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
+    retry: false,
+  })
+}
+
+/** The whole System health page as data. Administrators only; not behind the Settings unlock (spec 7.1). */
+export function useSystemHealth(enabled = true) {
+  return useQuery({
+    queryKey: ['system_health'],
+    queryFn: fetchSystemHealth,
+    enabled,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    staleTime: 10_000,
+  })
+}
+
+export function useLogSettings(enabled = true) {
+  return useQuery({ queryKey: ['log_settings'], queryFn: fetchLogSettings, enabled, staleTime: 0 })
+}
+
+export function useAlertSettings(enabled = true) {
+  return useQuery({ queryKey: ['alert_settings'], queryFn: fetchAlertSettings, enabled, staleTime: 0 })
 }

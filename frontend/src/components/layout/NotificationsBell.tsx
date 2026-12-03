@@ -6,6 +6,8 @@ import { activateEnvironment, fetchAuditLog } from '../../api/client'
 import { useEnvironments, useWhoami } from '../../api/hooks'
 import { toast } from '../../hooks/useToast'
 import { countText, deriveNotifications, groupByDay, isUnread, readMarker, writeMarker, type NotificationItem } from '../../utils/notifications'
+import { ERROR_NOTICE_COPY } from '../../types/observability'
+import { logsHrefForReference } from '../../utils/reference'
 import { canAdminFrom } from '../../utils/whoami'
 import { formatDateTimeZone } from '../../utils/format'
 
@@ -137,6 +139,7 @@ export function NotificationsBell() {
                             <time dateTime={item.at}>{formatDateTimeZone(item.at)}</time>
                             {' · '}
                             <a href={item.href} onClick={e => { e.preventDefault(); go(item) }} className="text-accent-text underline">{item.actionLabel}</a>
+                            {item.reference && <>{' · '}<a href={logsHrefForReference(item.reference)} onClick={() => setOpen(false)} className="text-accent-text underline">{ERROR_NOTICE_COPY.view_in_logs}</a></>}
                           </p>
                         </div>
                       </li>

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  Activity,
   CircleArrowUp,
   ClipboardCheck,
   FolderTree,
+  HeartPulse,
   KeyRound,
   LayoutDashboard,
+  FileText,
   ListChecks,
   PackageCheck,
   PanelLeftClose,
@@ -239,6 +242,12 @@ export function SideNav({
             {canAdmin && (
               <NavItem active={activeTab === 'audit_log'} label="Audit Log" icon={ScrollText} onClick={go(() => onTabChange('audit_log'))} collapsed={collapsed} />
             )}
+            {canAdmin && (
+              <NavItem active={activeTab === 'activity'} label="Activity" icon={Activity} onClick={go(() => onTabChange('activity'))} collapsed={collapsed} />
+            )}
+            {canAdmin && (
+              <NavItem active={activeTab === 'logs'} label="Logs" icon={FileText} onClick={go(() => onTabChange('logs'))} collapsed={collapsed} />
+            )}
           </Group>
         ) : null}
 
@@ -260,6 +269,9 @@ export function SideNav({
         <Group label="Admin" collapsed={collapsed}>
           {canAdmin && (
             <NavItem active={activeTab === 'updates' || activeTab === 'update_keys'} label="Updates" icon={CircleArrowUp} onClick={go(() => onTabChange('updates'))} collapsed={collapsed} count={updateCount} />
+          )}
+          {canAdmin && (
+            <NavItem active={activeTab === 'health'} label="System health" icon={HeartPulse} onClick={go(() => onTabChange('health'))} collapsed={collapsed} />
           )}
           <NavItem active={activeTab === 'settings'} label="Settings" icon={Settings} onClick={go(() => onTabChange('settings'))} collapsed={collapsed} />
         </Group>

@@ -9,6 +9,8 @@ import { PageHeader } from '../ui/PageHeader'
 import { AboutSection } from './AboutSection'
 import { AccessControlSection } from './AccessControlSection'
 import { BannerSection } from './BannerSection'
+import { AlertingSection } from './AlertingSection'
+import { LoggingSection } from './LoggingSection'
 import { EnvironmentsSection } from './EnvironmentsSection'
 import { OrphanedArchivesSection } from './OrphanedArchivesSection'
 import { SharedPermissionsSection } from './SharedPermissionsSection'
@@ -21,6 +23,8 @@ const TITLES: Record<SettingsSectionId, string> = {
   access_control: 'Access control',
   shared_permissions: 'Shared permissions',
   banner: 'Announcement banner',
+  logging: 'Logging',
+  alerting: 'Alerting',
   orphaned_archives: 'Orphaned archives',
   about: 'About',
 }
@@ -30,7 +34,7 @@ const TITLES: Record<SettingsSectionId, string> = {
 export function visibleSections(flags: { isAdmin?: boolean; canAdmin?: boolean }): SettingsSectionId[] {
   return SETTINGS_SECTIONS.filter(s => {
     if (s === 'access_control') return !!flags.isAdmin
-    if (s === 'shared_permissions' || s === 'banner' || s === 'orphaned_archives') return !!flags.canAdmin
+    if (s === 'shared_permissions' || s === 'banner' || s === 'orphaned_archives' || s === 'logging' || s === 'alerting') return !!flags.canAdmin
     return true
   })
 }
@@ -101,7 +105,8 @@ export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore,
           <h2 ref={headingRef} tabIndex={-1} className="mb-3 text-[1.0625rem] font-semibold text-text outline-none">{TITLES[current]}</h2>
           {current === 'environments' && !settingsEnv && (
             <EnvironmentsSection isAdmin={isAdmin} canAdmin={canAdmin} restore={restore && restore.reopen !== 'orphaned_archives' && restore.reopen !== 'shared_permissions'
-              && restore.reopen !== 'updates' && restore.reopen !== 'banner' && restore.reopen !== 'access_control' ? restore : null} onNotNow={onNotNow} />
+              && restore.reopen !== 'updates' && restore.reopen !== 'banner' && restore.reopen !== 'access_control'
+              && restore.reopen !== 'logging' && restore.reopen !== 'alerting' ? restore : null} onNotNow={onNotNow} />
           )}
           {current === 'environments' && settingsEnv && (
             <SyncSettingsRoute envId={settingsEnv} restore={restore} onNotNow={onNotNow} back={() => { navigateTo('environments'); setFocusHeading(true) }} />
@@ -111,6 +116,12 @@ export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore,
             <SharedPermissionsSection draft={restore?.permissionsDraft && !restore.permissionsDraft.environmentId ? restore.permissionsDraft.settings : undefined} onNotNow={onNotNow} />
           )}
           {current === 'banner' && <BannerSection draft={restore?.bannerDraft} />}
+          {current === 'logging' && (
+            <SettingsGate area="settings" reopen="logging" what="Logging" onNotNow={onNotNow}><LoggingSection /></SettingsGate>
+          )}
+          {current === 'alerting' && (
+            <SettingsGate area="settings" reopen="alerting" what="Alerting" onNotNow={onNotNow}><AlertingSection /></SettingsGate>
+          )}
           {current === 'orphaned_archives' && <OrphanedArchivesSection onNotNow={onNotNow} />}
           {current === 'about' && <AboutSection dataLocationNotice={dataLocationNotice} />}
         </div>
