@@ -52,6 +52,9 @@ def test_the_heartbeat_is_fed_by_the_health_monitors_one_sample_per_minute(tmp_p
 
 def test_the_serve_heartbeat_logs_one_line_and_warns_once(monkeypatch):
     from server import resource_monitor, serve
+    from server import obs_gauges
+    monkeypatch.setattr(resource_monitor, "WARMUP_SECONDS", 0)
+    monkeypatch.setattr(obs_gauges, "fd_limit", lambda: 1000)
     lines = []
     monkeypatch.setattr(serve.engine, "log_event", lambda level, comp, event, msg, **f: lines.append((level, event, msg)))
     base = 1_000_000.0

@@ -44,6 +44,7 @@ AUDIT_CACHE_S = 5.0
 
 # The only fields copied into activity.jsonl.
 KEPT_FIELDS = ("v", "ts", "level", "component", "event", "msg", "correlation_id", "env", "job", "outcome", "ms", "rows", "kind",
+               "check", "state", "channel",
                "ver", "pid", "repeat", "repeat_window_s")
 # Events that go to activity.jsonl: the registry's activity events, except the ones that are told another way.
 #   lifecycle.stopping: "stopped" says it; lifecycle.previous_stop_unclean: the next start line says it;
@@ -138,6 +139,27 @@ def _line_id(raw):
 
 
 # ---- rendering: one stored record (or updater history line) -> one timeline entry --------------------------------------------
+def _health_text(rec):
+    """'System health changed: Open files is now critical.' when the line names the item and its state, else the plain sentence."""
+    L = copy.ACTIVITY_LINES
+    label = copy.HEALTH_ITEM_LABELS.get(rec.get("check") or "")
+    state = copy.STATE_WORDS.get(rec.get("state") or "")
+    if label and state:
+        return L["health_changed"].format(item=label, state=state)
+    return L["health_changed_plain"]
+
+
+def _alert_text(rec, full_key, plain_key):
+    """'Alert sent by e-mail: Open files.' (or 'could not be delivered by ...') when the line names the channel, else the plain sentence."""
+    L = copy.ACTIVITY_LINES
+    channel = copy.CHANNEL_WORDS.get(rec.get("channel") or "")
+    what = copy.HEALTH_ITEM_LABELS.get(rec.get("check") or "") or "System health"
+    why = "timeout" if rec.get("kind") == "timeout" else "the destination did not accept it"
+    if channel:
+        return L[full_key].format(channel=channel, what=what, why=why)
+    return L[plain_key].format(why=why)
+
+
 def _job_text(rec):
     job, outcome, ms, rows = rec.get("job"), rec.get("outcome") or "ok", rec.get("ms"), rec.get("rows")
     env = rec.get("env")
@@ -235,7 +257,7 @@ def render_record(rec, runs=()):
     elif ev == "archive.available":
         kind, outcome, text = "degraded", "ok", L["db_up"]
     elif ev == "selfcheck.changed":
-        kind, text = "check", L["health_changed_plain"]
+        kind, text = "check", _health_text(rec)
         outcome = "failed" if rec.get("level") in ("ERROR", "CRITICAL") else None
     elif ev == "selfcheck.settle":
         kind = "check"
@@ -245,10 +267,13 @@ def render_record(rec, runs=()):
     elif ev == "alerts.resolved":
         kind, outcome, text = "alert", "ok", L["alert_resolved"]
     elif ev == "alerts.sent":
-        kind, outcome, text = "alert", "ok", L["alert_sent_plain"]
+        kind, outcome, text = "alert", "ok", _alert_text(rec, "alert_sent", "alert_sent_plain")
     elif ev == "alerts.delivery_failed":
         kind, outcome = "alert", "failed"
-        text = L["alert_failed_plain"].format(why="timeout" if rec.get("kind") == "timeout" else "the destination did not accept it")
+        text = _alert_text(rec, "alert_failed", "alert_failed_plain")
+    elif ev == "job.interrupted":
+        kind, outcome = _KIND_OF_JOB.get(rec.get("job"), "job"), "failed"
+        text = L["job_interrupted"].format(what=_JOB_LABEL.get(rec.get("job"), "A job"))
     elif ev == "alerts.held_back":
         kind, text = "alert", L["alert_held"]
     elif ev == "config.changed":

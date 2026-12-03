@@ -59,5 +59,5 @@ export const ALERT_SETTINGS: AlertSettings = {
     { key: 'update_available', enabled: false, severity: 'Info', label: 'An update is available' },
   ],
   quiet_hours: { enabled: false, start: '22:00', end: '07:00', zone: '', days: [0, 1, 2, 3, 4, 5, 6], critical_ignores: true },
-  instance_label: '', include_link: true, site_address_set: true, reminder_critical_hours: 1, reminder_warning_hours: 6, max_per_hour: 20, max_per_day: 100,
+  instance_label: '', include_link: true, site_address_set: true, site_address: 'https://ocw.example.com', reminder_critical_hours: 1, reminder_warning_hours: 6, max_per_hour: 20, max_per_day: 100,
 }

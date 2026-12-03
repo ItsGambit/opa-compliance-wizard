@@ -112,6 +112,13 @@ def _config_summary(deployment_mode, extra):
             info["free_disk_mb"] = round(st.f_bavail * st.f_frsize / (1024 * 1024))
         except (OSError, AttributeError):
             pass
+        try:   # 5.59.0: the facts that tell "unable to open database file" apart (owner, mode, folder, volume), and what it would be
+            from server import obs_dbcause
+            cause, facts = obs_dbcause.diagnose(path)
+            info.update(facts)
+            info["cause_if_it_failed_now"] = cause
+        except Exception:
+            pass
         out["archive_database"] = info
     except Exception as exc:
         out["archive_database"] = f"could not be read ({type(exc).__name__})"
@@ -161,8 +168,9 @@ def _scrub_log_line(line):
     return line
 
 
-def build(engine, app_version, deployment_mode, job_state, error_summary, now=None):
-    """Returns {"name", "data", "manifest"}. `job_state` is a callable giving the background-job summary (counts only)."""
+def build(engine, app_version, deployment_mode, job_state, error_summary, now=None, extra_parts=None):
+    """Returns {"name", "data", "manifest"}. `job_state` is a callable giving the background-job summary (counts only).
+    `extra_parts` (5.59.0) is {file name: callable} for parts the server adds: run history, the System health items, vendor state."""
     bundle = _load_bundle_module()
     now = now or time.time()
     env_names, env_names_known = _environment_names(engine)
@@ -196,6 +204,9 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
     part("threads.txt", "a stack summary of every thread (file names and line numbers only)", _thread_dump, as_json=False)
     part("jobs.json", "state of the background jobs (counts only)", job_state)
     part("config.json", "configuration summary: names of settings, never secret values", lambda: _config_summary(deployment_mode, {}))
+
+    for extra_name, extra_fn in (extra_parts or {}).items():
+        part(extra_name[0], extra_name[1], extra_fn)
 
     def log_tail():
         if not env_names_known:

@@ -18,7 +18,7 @@ export const LOG_LIMITS = {
   keep_total_mb: { min: 20, max: 2048, label: 'Keep at most (MB in total)' },
   keep_days: { min: 1, max: 365, label: 'Keep for (days)' },
   activity_keep_days: { min: 1, max: 3650, label: 'Activity: keep for (days)' },
-  activity_keep_mb: { min: 1, max: 500, label: 'Activity: keep at most (MB)' },
+  activity_keep_mb: { min: 1, max: 200, label: 'Activity: keep at most (MB)' },
 } as const
 type NumKey = keyof typeof LOG_LIMITS
 

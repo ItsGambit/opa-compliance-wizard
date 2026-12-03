@@ -15,7 +15,8 @@ def sample(t, files, db=None, threads=8, rss=80.0, limit=LIMIT):
 
 
 @pytest.fixture(autouse=True)
-def _clean():
+def _clean(monkeypatch):
+    monkeypatch.setattr(rm, "WARMUP_SECONDS", 0)   # 5.59.0: these tests are about the detector; the warm-up has its own tests (test_drill_gaps_5590.py)
     rm.reset()
     yield
     rm.reset()

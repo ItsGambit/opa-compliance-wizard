@@ -1974,10 +1974,14 @@ export interface AdAccountChangesReport {
 }
 
 /** 5.58.2: GET /api/server_health (administrators): open handles and the latest unexpected server errors. No names, queries or messages. */
-export interface ServerHealthError { kind: 'request' | 'resource'; route: string; error_class: string; resource: string | null; count: number; last_at: string }
+export interface ServerHealthError {
+  kind: 'request' | 'resource' | 'job' | 'vendor' | 'audit' | 'other'; route: string; error_class: string; resource: string | null; count: number; last_at: string
+  /** 5.59.0: why an archive failure happened (missing, permission_denied, locked ...), and the Reference of the latest one. */
+  cause?: string | null; reference?: string | null
+}
 export interface ServerHealth {
   process: { open_database_handles: number; open_files: number | null; file_limit: number | null }
-  errors: { last_hour: number; last_24h: number; request_errors_last_hour: number; resource_conditions: string[]; warning: boolean; entries: ServerHealthError[] }
+  errors: { last_hour: number; last_24h: number; request_errors_last_hour: number; resource_conditions: string[]; resource_causes?: Record<string, string>; warning: boolean; entries: ServerHealthError[] }
   messages: string[]
   severity: 'ok' | 'warning' | 'critical'
 }

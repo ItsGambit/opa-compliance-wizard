@@ -162,6 +162,8 @@ class RunMarker(object):
         self._lock = threading.Lock()
         self._stopped = False
         self._crash_file = None
+        self.interrupted_jobs = []      # jobs the previous run was in the middle of when it stopped (names from the fixed job list)
+        self.previous_ran_ms = None     # how long the previous run lasted (to its last sign of life), in milliseconds
 
     # -- start ---------------------------------------------------------------------------------------
     def start(self, boot=None, updater_switching=False):
@@ -180,6 +182,13 @@ class RunMarker(object):
         except (OSError, ValueError):
             prev = None
         self.previous_marker = prev if isinstance(prev, dict) else None
+        self.interrupted_jobs = [j for j in ((prev or {}).get("jobs") or []) if isinstance(j, str)] if isinstance(prev, dict) else []
+        self.previous_ran_ms = None
+        if isinstance(prev, dict):
+            t0 = _parse_iso(prev.get("started_at"))
+            t1 = _parse_iso(prev.get("stopped_at") or prev.get("heartbeat_at"))
+            if t0 and t1 and t1 >= t0:
+                self.previous_ran_ms = int((t1 - t0) * 1000)
         self.previous = classify(prev, self.version, boot if boot is not None else boot_time(), updater_switching)
         if self.previous is not None:
             self._append_history({
@@ -229,6 +238,15 @@ class RunMarker(object):
             return True
         except OSError:
             return False
+
+    def note_jobs(self, jobs):
+        """The names of the jobs running now, written at once (a job can start and be killed inside one minute). A stop leaves the
+        list as it was, so the next start can name the jobs it interrupted."""
+        with self._lock:
+            if self._stopped and not jobs:
+                return False
+            self._doc["jobs"] = [j for j in (jobs or []) if isinstance(j, str)][:20]
+            return self._write()
 
     def heartbeat(self, last, baseline=None):
         """Refresh the marker with the latest readings (called every minute by the self-check thread)."""

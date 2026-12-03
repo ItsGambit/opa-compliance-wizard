@@ -4,6 +4,19 @@ import { DiagnosticsButton } from './DiagnosticsButton'
 
 const KIND_WORDS: Record<string, string> = {
   open_files: 'Out of open files', database_unreadable: 'Archive database would not open', disk_full: 'Disk full', out_of_memory: 'Out of memory',
+  database_locked: 'Archive database locked',
+}
+const CAUSE_WORDS: Record<string, string> = {
+  missing: 'file missing', permission_denied: 'not allowed to use the file', folder_not_writable: 'folder not writable', read_only_volume: 'volume is read-only',
+  out_of_files: 'out of open files', disk_full: 'disk full', corrupt: 'file damaged', locked: 'locked by another process', unknown: 'cause not found',
+}
+const KIND_PLACE: Record<string, string> = { job: 'Background job', vendor: 'Okta or OPA call', audit: 'Audit Log write', other: 'Server' }
+/** What the Where column shows: a route for a request error, a plain label for what the log reported. */
+function whereOf(e: { kind: string; route: string }): string {
+  if (e.kind === 'job') return `${KIND_PLACE.job}: ${e.route.replace(/^job:/, '').replace(/_/g, ' ')}`
+  if (e.kind === 'vendor') { const [, vendor, endpoint] = e.route.split(':'); return `${KIND_PLACE.vendor}: ${vendor === 'okta' ? 'Okta' : 'OPA'} ${endpoint ?? ''}`.trim() }
+  if (e.kind === 'audit') return KIND_PLACE.audit
+  return e.route
 }
 
 /** 5.58.2: the server's open handles and its last 50 unexpected errors (administrators; on the Updates page). Route templates and error
@@ -32,8 +45,8 @@ export function ServerHealthPanel() {
             {errors.entries.map(e => (
               <tr key={`${e.kind}:${e.route}:${e.error_class}:${e.resource ?? ''}`}>
                 <td><time dateTime={e.last_at}>{formatDateTime(e.last_at)}</time></td>
-                <td><code>{e.route}</code></td>
-                <td>{e.resource ? `${KIND_WORDS[e.resource] ?? 'Resource error'} (${e.error_class})` : e.error_class}</td>
+                <td>{e.kind === 'request' || e.kind === 'resource' ? <code>{e.route}</code> : whereOf(e)}</td>
+                <td>{e.resource ? `${KIND_WORDS[e.resource] ?? 'Resource error'}${e.cause ? `: ${CAUSE_WORDS[e.cause] ?? e.cause}` : ''} (${e.error_class})` : e.error_class}</td>
                 <td>{e.count}</td>
               </tr>
             ))}

@@ -214,16 +214,6 @@ def normalise_payload(status, payload, correlation_id):
 # ---- branded pages ---------------------------------------------------------------------------------
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-# Drafted (not in the spec): a page for the other 4xx answers (a method or request the server refuses).
-_REQUEST_PAGE = {
-    "status": 400,
-    "heading": "We couldn't open that",
-    "body": "The server did not understand the request. Nothing is wrong with your account or your data.",
-    "button": "Go to the Overview",
-    "retry_line": None,
-    "refresh_s": None,
-}
-
 _LOGO = ('<svg class="logo" width="40" height="40" viewBox="0 0 40 40" role="img" aria-label="OPA Compliance Wizard">'
          '<rect x="2" y="2" width="36" height="36" rx="9" fill="none" stroke="currentColor" stroke-width="3"/>'
          '<path d="M11 21l6 6 12-14" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" '
@@ -243,11 +233,7 @@ PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-u
 
 # 5.59.0 owner addition: on the trouble and fault pages an administrator gets a "Download diagnostics" link (a plain anchor,
 # no script); everyone else is told to ask an administrator. Wording is looked up in obs_copy when the contract has it.
-DIAGNOSTICS_COPY = getattr(copy, "ERROR_PAGE_DIAGNOSTICS", {
-    "button": "Download diagnostics",
-    "admin_hint": "Download the diagnostics file and send it with the reference below.",
-    "other": "Ask your administrator to download the diagnostics from this page, and give them the reference below.",
-})
+DIAGNOSTICS_COPY = copy.ERROR_PAGE_DIAGNOSTICS
 DIAGNOSTICS_URL = "/api/diagnostics"
 DIAGNOSTICS_KINDS = ("trouble", "fault")
 
@@ -265,8 +251,6 @@ def page_kind_for_status(status):
 
 
 def _spec_for(kind):
-    if kind == "request":
-        return _REQUEST_PAGE
     return copy.ERROR_PAGES[kind]
 
 

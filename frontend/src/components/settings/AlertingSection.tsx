@@ -40,7 +40,7 @@ export function AlertingSection() {
   const [email, setEmail] = useState({ host: '', port: '587', security: 'starttls', username: '', from_address: '', recipients: '' })
   const [conditions, setConditions] = useState<AlertCondition[]>([])
   const [quiet, setQuiet] = useState({ enabled: false, start: '22:00', end: '07:00', zone: '', days: [0, 1, 2, 3, 4, 5, 6] as number[], critical_ignores: true })
-  const [misc, setMisc] = useState({ instance_label: '', include_link: true, reminder_critical_hours: '1', reminder_warning_hours: '6', max_per_hour: '20', max_per_day: '100' })
+  const [misc, setMisc] = useState({ instance_label: '', include_link: true, site_address: '', reminder_critical_hours: '1', reminder_warning_hours: '6', max_per_hour: '20', max_per_day: '100' })
   const seeded = useRef(false)
 
   const seed = (s: AlertSettings) => {
@@ -54,7 +54,7 @@ export function AlertingSection() {
     const q = s.quiet_hours ?? {}
     setQuiet({ enabled: !!q.enabled, start: q.start ?? '22:00', end: q.end ?? '07:00', zone: q.zone ?? '', days: q.days ?? [0, 1, 2, 3, 4, 5, 6], critical_ignores: q.critical_ignores ?? true })
     setMisc({
-      instance_label: s.instance_label ?? '', include_link: s.include_link ?? true, reminder_critical_hours: String(s.reminder_critical_hours ?? 1),
+      instance_label: s.instance_label ?? '', include_link: s.include_link ?? true, site_address: s.site_address ?? '', reminder_critical_hours: String(s.reminder_critical_hours ?? 1),
       reminder_warning_hours: String(s.reminder_warning_hours ?? 6), max_per_hour: String(s.max_per_hour ?? 20), max_per_day: String(s.max_per_day ?? 100),
     })
   }
@@ -67,6 +67,7 @@ export function AlertingSection() {
   if (!whole(email.port, 1, 65535)) problems.push('The e-mail port is a number from 1 to 65535.')
   if (!whole(misc.max_per_hour, 1, 1000) || !whole(misc.max_per_day, 1, 10000)) problems.push('The message limits are whole numbers.')
   if (!whole(misc.reminder_critical_hours, 1, 168) || !whole(misc.reminder_warning_hours, 1, 168)) problems.push('Reminder hours are whole numbers from 1 to 168.')
+  if (misc.site_address.trim() && !/^https:\/\/[^\s/?#@]+(:\d+)?(\/[^\s?#]*)?$/i.test(misc.site_address.trim())) problems.push('The site address must start with https:// and have no sign-in details.')
   if (replacingWebhook && webhookUrl.trim() && !/^https:\/\//i.test(webhookUrl.trim())) problems.push('The webhook address must start with https://.')
 
   const save = useMutation({
@@ -75,10 +76,10 @@ export function AlertingSection() {
       webhook_format: webhookFormat,
       email_password: replacingPassword && emailPassword ? emailPassword : null,
       settings: {
-        email: { host: email.host.trim(), port: Number(email.port), security: email.security, username: email.username.trim(), from_address: email.from_address.trim(), recipients: recipients.list },
+        email: { host: email.host.trim(), port: Number(email.port), security: email.security as 'starttls' | 'tls', username: email.username.trim(), from_address: email.from_address.trim(), recipients: recipients.list },
         conditions: conditions.map(c => ({ key: c.key, enabled: c.enabled, threshold: c.threshold ?? null })),
         quiet_hours: quiet,
-        instance_label: misc.instance_label.slice(0, 40), include_link: misc.include_link,
+        instance_label: misc.instance_label.slice(0, 40), include_link: misc.include_link, site_address: misc.site_address.trim(),
         reminder_critical_hours: Number(misc.reminder_critical_hours), reminder_warning_hours: Number(misc.reminder_warning_hours),
         max_per_hour: Number(misc.max_per_hour), max_per_day: Number(misc.max_per_day),
       },
@@ -221,10 +222,13 @@ export function AlertingSection() {
         <SettingsRow title="Instance label" htmlFor="al-label" description="Helps you tell two servers apart. It is sent to the alert destination, so don't put anything private in it. Up to 40 characters.">
           <input id="al-label" maxLength={40} className="text-input w-full max-w-sm" value={misc.instance_label} onChange={e => setMisc(m => ({ ...m, instance_label: e.target.value }))} />
         </SettingsRow>
-        <SettingsRow id="al-link" title="Link to System health" description={data.site_address_set ? 'The message includes a link built from the site address.' : 'The site address is not set on this server, so no link can be built yet.'}>
+        <SettingsRow id="al-link" title="Link to System health" description={data.site_address_set ? 'The message includes a link to the System health page, built from the site address.' : 'No site address is set, so no link can be built yet. Enter it below.'}>
           <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-text">
             <input type="checkbox" aria-describedby="al-link-desc" className="accent-accent h-4 w-4" checked={misc.include_link} onChange={e => setMisc(m => ({ ...m, include_link: e.target.checked }))} />Include a link
           </label>
+        </SettingsRow>
+        <SettingsRow title="Site address" htmlFor="al-site" description="The address people use to open this server, for example https://ocw.example.com. It is only used to build the link in a message. It must be an https address with no sign-in details. Leave it empty for no link.">
+          <input id="al-site" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://ocw.example.com" className="text-input w-full max-w-md" value={misc.site_address} onChange={e => setMisc(m => ({ ...m, site_address: e.target.value }))} />
         </SettingsRow>
         {problems.length > 0 && <ul role="alert" className="mb-0 mt-3 list-disc pl-5 text-xs text-loss">{problems.map(p => <li key={p}>{p}</li>)}</ul>}
         <SaveBar saving={save.isPending} saveDisabled={problems.length > 0} onSave={() => save.mutate()} onDiscard={() => seed(data)} />

@@ -62,6 +62,15 @@ ERROR_PAGES = {
         "retry_line": "If this lasts more than a few minutes, tell your administrator and give them the reference below.",
         "refresh_s": None,
     },
+    # the other 4xx answers (a request the server refuses); owned here since 5.59.0 (it was drafted in obs_resilience)
+    "request": {
+        "status": 400,
+        "heading": "We couldn't open that",
+        "body": "The server did not understand the request. Nothing is wrong with your account or your data.",
+        "button": "Go to the Overview",
+        "retry_line": None,
+        "refresh_s": None,
+    },
     # nginx 502/504; ships in 5.60.0, worded now so the copy is reviewed once
     "not_answering": {
         "status": 502,
@@ -74,6 +83,12 @@ ERROR_PAGES = {
 }
 # The existing maintenance page keeps its words and gains the reference line.
 MAINTENANCE_PAGE_REFERENCE_LINE = True
+# On the trouble and fault pages an administrator gets a link to the diagnostics file; everyone else is told to ask one.
+ERROR_PAGE_DIAGNOSTICS = {
+    "button": "Download diagnostics",
+    "admin_hint": "Download the diagnostics file and send it with the reference below.",
+    "other": "Ask your administrator to download the diagnostics from this page, and give them the reference below.",
+}
 ERROR_PAGE_FOOTER = "Reference {reference} · {date}"   # "Reference 3f9a-1c2b-77d0 · 2 Dec 2026, 21:10 UTC"
 EVIDENCE_NOT_AFFECTED = "Your stored evidence is not affected."   # only for resource and database-unavailable kinds
 
@@ -172,6 +187,9 @@ WHATS_NEW = {
     "about_line": "Version {version}, installed {date}.",    # viewers, Settings > About
 }
 SETTLE_WARNING = "The new version is using more open files every minute. Roll back from Updates, or restart and watch."
+# The other settle-check reasons (open files has SETTLE_WARNING): the first reason found is the one named.
+SETTLE_MORE = "The new version is using more {what} than before. Roll back from Updates, or restart and watch."
+SETTLE_WHAT = {"errors": "errors", "connections": "archive connections", "memory": "memory", "job": "failed scheduled work"}
 LAST_RESTART = {
     "clean": "Stopped normally ({reason}) at {time}. Started again {gap} later.",
     "upgrade": "Restarted by an upgrade to {version}.",
@@ -233,7 +251,21 @@ ACTIVITY_LINES = {
     "db_down": "The archive database became unavailable.",
     "db_up": "The archive database is available again.",
     "update_available": "Update available: {version}.",
+    "job_interrupted": "{what} was running when the server stopped, so it did not finish.",
 }
+
+# The System health items by key, in the words the page uses (the timeline and the alert lines name them without asking the monitor).
+HEALTH_ITEM_LABELS = {
+    "alerting.channels": "Alert channels", "database.integrity": "Integrity check", "database.opens_and_writes": "Opens and writes",
+    "database.schema": "Schema version", "database.size": "Size and write-ahead file", "disk.free": "Free space on the data volume",
+    "disk.logs_folder": "Logs folder", "jobs.scheduler": "Scheduler", "last_restart.last": "Last restart", "process.cpu": "CPU",
+    "process.db_connections": "Archive connections", "process.errors": "Unexpected errors", "process.log_writer": "Log writer",
+    "process.memory": "Memory", "process.open_files": "Open files", "process.threads": "Threads", "process.uptime": "Uptime and version",
+    "runtime.python": "Python", "runtime.sqlite": "SQLite", "time.clock": "Clock", "time.zone": "Time zone", "updater.state": "Updater",
+    "updater.update_check": "Update check", "integrations.okta": "Okta", "integrations.opa": "OPA",
+}
+CHANNEL_WORDS = {"webhook": "the chat webhook", "email": "e-mail"}
+STATE_WORDS = {"ok": "OK", "warning": "a warning", "critical": "critical", "unknown": "unknown", "off": "off"}
 
 # Fixed vocabulary (the guide and the UI both use these).
 TERMS = ("Reference", "archive", "archive database", "open files", "System health",
@@ -254,3 +286,26 @@ def parse_reference(text):
     import re
     m = re.search(r"\b([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})-?([0-9a-fA-F]{4})\b", text or "")
     return "".join(m.groups()).lower() if m else None
+
+# "What to do" sentences for the System health items (spec 7.1 table), by short key. Shown for items that are not OK.
+HEALTH_TODO = {
+    "restart": "Restart the service at a quiet time, check for an update, and send the diagnostics file.",
+    "logs": "Open Logs at the time of the stop and download the diagnostics file.",
+    "db": "Check the disk, the folder's permissions and the open files.",
+    "wal": "A long-running read is holding the write-ahead file. Restart at a quiet time.",
+    "schema": "Do not edit the archive. See the upgrade guide to roll back or finish the upgrade.",
+    "integrity": "Stop refreshes and restore from the last good copy (see the guide).",
+    "integrity_stale": "Run the integrity check at a quiet time (Check now).",
+    "disk": "Free space or grow the volume, and lower retention in Settings.",
+    "scheduler": "Restart the service and send the diagnostics file.",
+    "job": "Open the run in Activity and the matching lines in Logs.",
+    "okta": "Check the token in Settings, and Okta's status page.",
+    "opa": "Check the service user's key in Settings.",
+    "updater": "Open the Updates page.",
+    "update_check": "Check that the server can reach the release host.",
+    "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",
+    "python": "Install a supported Python (see the guide).",
+    "errors": "View in Logs.",
+    "logw": "Check disk space and the logs folder's permissions.",
+    "cpu": "Check which job is running (Background jobs).",
+}

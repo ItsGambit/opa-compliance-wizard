@@ -85,6 +85,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from server import ocwlog as _ocwlog
+from server import obs_vendor as _obs_vendor
 
 SCRIPT_VERSION = "5.59.0"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -2769,18 +2770,51 @@ def _is_connect_phase_error(reason):
 VENDOR_OBSERVER = None
 
 
+def _vendor_of(error_cls):
+    return "okta" if error_cls is OktaApiError else "opa"
+
+
 def _observe_vendor(error_cls, status, headers=None):
+    # 5.59.0: one line when a vendor that was failing answers again (how many calls it hurt and for how long).
+    try:
+        recovered = _obs_vendor.TRACKER.observe(_vendor_of(error_cls), status)
+        if recovered:
+            log_event("INFO", None, "vendor.recovered", "A vendor API answers again.", vendor=_vendor_of(error_cls), count=int(recovered[1]),
+                      ms=int(recovered[2] * 1000))
+    except Exception:
+        pass
     observer = VENDOR_OBSERVER
     if observer is None:
         return
     try:
-        observer("okta" if error_cls is OktaApiError else "opa", status, headers.get("Date") if headers is not None else None)
+        observer(_vendor_of(error_cls), status, headers.get("Date") if headers is not None else None)
     except Exception:
         pass
 
 
+def _vendor_failed(error_cls, url, status, body, attempts, cause=None):
+    """5.59.0: the call has given up. One typed line names the vendor, the kind of call, the status, the category and the tries; the
+    exception it returns is the one the caller always raised. Never raises, never logs a URL, host, id or body."""
+    try:
+        vendor = _vendor_of(error_cls)
+        category = _obs_vendor.category_of(status, body)
+        fields = {"vendor": vendor, "category": category, "attempts": int(attempts), "endpoint": _obs_vendor.endpoint_class(url)}
+        if isinstance(status, int) and 100 <= status <= 599:
+            fields["status"] = status
+        log_event("WARN", None, "vendor.failed", _obs_vendor.sentence(vendor, category), **fields)
+    except Exception:
+        pass
+    return error_cls(status, url, body)
+
+
+def _vendor_retry_fields(error_cls, url, attempt, **extra):
+    fields = {"vendor": _vendor_of(error_cls), "endpoint": _obs_vendor.endpoint_class(url), "attempts": int(attempt)}
+    fields.update(extra)
+    return fields
+
+
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
-                      idempotent=None, rate_limit_wait=True):
+                      idempotent=None, rate_limit_wait=True, defer_401=False):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
     OktaClient, so the retry/backoff logic lives in exactly one place.
     Tracks x-ratelimit-* response headers per host and proactively waits
@@ -2858,7 +2892,8 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                 wait_secs = _retry_after_secs(e.headers)
                 if (rate_limit_wait and rate_limit_attempt <= MAX_RATE_LIMIT_RETRIES
                         and waited + wait_secs <= RATE_LIMIT_TOTAL_BUDGET_SECS):
-                    log_event("WARN", None, "vendor.retrying", "A vendor API answered 429 (rate limited); waiting before the retry.", status=429)
+                    log_event("WARN", None, "vendor.retrying", "A vendor API answered 429 (rate limited); waiting before the retry.",
+                              **_vendor_retry_fields(error_cls, url, rate_limit_attempt, status=429))
                     _cancellable_sleep(wait_secs)
                     waited += wait_secs
                     continue
@@ -2867,37 +2902,42 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                     # which only sees recorded state -- record this 429's own
                     # wait, so a bare Retry-After is honoured too.
                     _note_rate_limited_until(url, wait_secs - RATE_LIMIT_WAIT_BUFFER_SECS)
-                raise error_cls(e.code, url, raw_body) from None
+                raise _vendor_failed(error_cls, url, e.code, raw_body, rate_limit_attempt) from None
             if e.code in RETRYABLE_STATUS_CODES and idempotent:
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log_event("WARN", None, "vendor.retrying", "A vendor API answered with an error status; retrying.", status=e.code if isinstance(e.code, int) and 100 <= e.code <= 599 else 500)
+                    log_event("WARN", None, "vendor.retrying", "A vendor API answered with an error status; retrying.",
+                              **_vendor_retry_fields(error_cls, url, error_attempt, status=e.code if isinstance(e.code, int) and 100 <= e.code <= 599 else 500))
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
-            raise error_cls(e.code, url, raw_body) from None
+            if e.code == 401 and defer_401:
+                raise error_cls(e.code, url, raw_body) from None  # the caller refreshes its token and tries once more; it logs if that fails too
+            raise _vendor_failed(error_cls, url, e.code, raw_body, max(error_attempt, 1)) from None
         except urllib.error.URLError as e:
             if idempotent or _is_connect_phase_error(e.reason):
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log_event("WARN", None, "vendor.retrying", "A vendor API call hit a network error; retrying.", err=type(e).__name__)
+                    log_event("WARN", None, "vendor.retrying", "A vendor API call hit a network error; retrying.",
+                              **_vendor_retry_fields(error_cls, url, error_attempt, err=type(e).__name__))
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
             _observe_vendor(error_cls, "network")
-            raise error_cls(API_STATUS_NETWORK, url, f"{type(e.reason).__name__}: {e.reason}") from e
+            raise _vendor_failed(error_cls, url, API_STATUS_NETWORK, f"{type(e.reason).__name__}: {e.reason}", max(error_attempt, 1)) from e
         except (OSError, http.client.HTTPException) as e:
             # Raised while READING the response (timeout, reset, truncated
             # body) -- the request certainly reached the server.
             if idempotent:
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log_event("WARN", None, "vendor.retrying", "A vendor API reply could not be read; retrying.", err=type(e).__name__)
+                    log_event("WARN", None, "vendor.retrying", "A vendor API reply could not be read; retrying.",
+                              **_vendor_retry_fields(error_cls, url, error_attempt, err=type(e).__name__))
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
-            raise error_cls(API_STATUS_NETWORK, url, f"{type(e).__name__} while reading the response") from e
+            raise _vendor_failed(error_cls, url, API_STATUS_NETWORK, f"{type(e).__name__} while reading the response", max(error_attempt, 1)) from e
         try:
             parsed = json.loads(raw.decode("utf-8")) if raw else None
         except (UnicodeDecodeError, json.JSONDecodeError):
-            raise error_cls(API_STATUS_INVALID_RESPONSE, url, "the response body is not JSON") from None
+            raise _vendor_failed(error_cls, url, API_STATUS_INVALID_RESPONSE, "the response body is not JSON", error_attempt + 1) from None
         return (parsed, resp_headers) if return_headers else parsed
 
 
@@ -2953,7 +2993,7 @@ class OpaClient:
         token_used = self.bearer_token
         try:
             return self._raw_request(method, path, body=body, authed=True, return_headers=return_headers,
-                                     rate_limit_wait=rate_limit_wait)
+                                     rate_limit_wait=rate_limit_wait, defer_401=not _retried_auth)
         except OpaApiError as e:
             # ENG1-09: OPA also answers 401 for "Missing capability: ..."
             # (a permission the service user lacks, confirmed live) -- a new
@@ -2966,16 +3006,18 @@ class OpaClient:
                         self._fetch_token()
                 return self.request(method, path, body=body, return_headers=return_headers, _retried_auth=True,
                                     rate_limit_wait=rate_limit_wait)
+            if e.status == 401 and not _retried_auth:
+                _vendor_failed(OpaApiError, e.url, 401, e.body, 1)   # the deferred 401 turned out to be final: say so now
             raise
 
     def _raw_request(self, method, path, body=None, authed=True, return_headers=False, idempotent=None,
-                     rate_limit_wait=True):
+                     rate_limit_wait=True, defer_401=False):
         # Always relative to base_url: absolute URLs (pagination links) are
         # reduced to a same-origin path first -- see _next_page_path.
         url = self.base_url + path
         headers = {"Authorization": f"Bearer {self.bearer_token}"} if authed else {}
         return http_json_request(method, url, headers=headers, body=body, error_cls=OpaApiError,
-                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait)
+                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait, defer_401=defer_401)
 
     def _list(self, path):
         """Fetches every page of a "list" envelope response, following the

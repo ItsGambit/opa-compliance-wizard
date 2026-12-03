@@ -33,6 +33,14 @@ export interface LogRecord {
   kind?: string
   err_msg?: string
   trace?: string[]
+  check?: string
+  state?: string
+  channel?: string
+  vendor?: string
+  category?: string
+  endpoint?: string
+  attempts?: number
+  cause?: string
   repeat?: number
   repeat_window_s?: number
   pid?: number
@@ -57,6 +65,8 @@ export interface StatusResponse {
   parts?: StatusPart[]
   notice?: string | null
   alerting_on?: boolean
+  disk_free?: string | null
+  as_of?: string | null
 }
 
 export interface LogsQuery {
@@ -223,17 +233,46 @@ export interface AlertSettings {
   instance_label?: string
   include_link?: boolean
   site_address_set?: boolean
+  site_address?: string | null
   reminder_critical_hours?: number
   reminder_warning_hours?: number
   max_per_hour?: number
   max_per_day?: number
 }
 
+export interface EmailSettingsUpdate {
+  host?: string | null
+  port?: number | null
+  security?: "starttls" | "tls" | null
+  username?: string | null
+  from_address?: string | null
+  recipients?: string[] | null
+}
+
+export interface AlertConditionUpdate {
+  key: string
+  enabled: boolean
+  threshold?: number | null
+}
+
+export interface AlertSettingsPayload {
+  email?: EmailSettingsUpdate | null
+  conditions?: AlertConditionUpdate[] | null
+  quiet_hours?: QuietHours | null
+  instance_label?: string | null
+  include_link?: boolean | null
+  site_address?: string | null
+  reminder_critical_hours?: number | null
+  reminder_warning_hours?: number | null
+  max_per_hour?: number | null
+  max_per_day?: number | null
+}
+
 export interface AlertSettingsUpdate {
   webhook_url?: string | null
   webhook_format?: string | null
   email_password?: string | null
-  settings?: Record<string, unknown> | null
+  settings?: AlertSettingsPayload | null
 }
 
 export interface AlertTestRequest {
@@ -335,6 +374,7 @@ export const LOG_EVENTS = [
   "heatmap.rollup_finished",
   "import.finished",
   "job.finished",
+  "job.interrupted",
   "job.late",
   "job.started",
   "legacy",
@@ -360,6 +400,7 @@ export const LOG_EVENTS = [
   "scheduler.stalled",
   "selfcheck.changed",
   "selfcheck.heartbeat",
+  "selfcheck.limit_changed",
   "selfcheck.reserve_released",
   "selfcheck.settle",
   "selfcheck.startup",
@@ -367,7 +408,9 @@ export const LOG_EVENTS = [
   "updater.update_available",
   "updater.upgrade_completed",
   "updater.upgrade_rolled_back",
+  "vendor.failed",
   "vendor.rate_limited",
+  "vendor.recovered",
   "vendor.retrying"
 ] as const
 
@@ -386,6 +429,7 @@ export const ACTIVITY_EVENTS = [
   "heatmap.rollup_finished",
   "import.finished",
   "job.finished",
+  "job.interrupted",
   "lifecycle.bind_failed",
   "lifecycle.crash",
   "lifecycle.degraded_start",
@@ -428,6 +472,14 @@ export const LOG_FIELD_NAMES = [
   "kind",
   "err_msg",
   "trace",
+  "check",
+  "state",
+  "channel",
+  "vendor",
+  "category",
+  "endpoint",
+  "attempts",
+  "cause",
   "repeat",
   "repeat_window_s",
   "pid",
@@ -561,6 +613,7 @@ export const STATUS_MEANINGS = {
 
 export const ERROR_CODES = [
   "database_unavailable",
+  "credential_store_unavailable",
   "disk_full",
   "open_files",
   "out_of_memory",
@@ -587,6 +640,13 @@ export const ERROR_TABLE = {
     "error": "The server can't reach its archive right now.",
     "what_to_do": "Wait a minute and try again.",
     "evidence_unaffected": true
+  },
+  "credential_store_unavailable": {
+    "status": 503,
+    "temporary": true,
+    "error": "The server can't reach its stored credentials right now.",
+    "what_to_do": "Wait a minute and try again. If this lasts, tell your administrator.",
+    "evidence_unaffected": false
   },
   "disk_full": {
     "status": 503,
@@ -831,7 +891,8 @@ export const ACTIVITY_LINE_COPY = {
   "debug_changed": "Detailed logging was switched.",
   "db_down": "The archive database became unavailable.",
   "db_up": "The archive database is available again.",
-  "update_available": "Update available: {version}."
+  "update_available": "Update available: {version}.",
+  "job_interrupted": "{what} was running when the server stopped, so it did not finish."
 } as const
 
 export const ALERT_TEMPLATES = {

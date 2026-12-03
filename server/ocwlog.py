@@ -198,6 +198,7 @@ class Logger:
         self._tenant_n = 0
         self._actor_key = None
         self.on_settings_changed = None        # callable(settings, debug_until): persists the DEBUG revert
+        self.error_sink = None                 # callable(record dict): every ERROR-and-above line and every vendor failure, before the queue
         self.line_sink = None                  # callable(str): receives each WARN-and-above line (the diagnostics download's in-memory ring)
         self.on_event = None                   # callable(record dict): the activity timeline hooks in here (WP3)
 
@@ -294,6 +295,11 @@ class Logger:
         now = self.clock()
         if correlation_id is None:
             correlation_id = CORRELATION_ID.get()
+        if self.error_sink is not None and (lvl >= _ERROR or event == "vendor.failed"):
+            try:   # the in-app error list sees what the log sees, even when the queue is full or the file cannot be written
+                self.error_sink({"event": event, "component": component, "level": level, "fields": fields, "correlation_id": correlation_id})
+            except Exception:
+                pass
         if not self.started:
             if event not in ("request.completed", "request.summary") or lvl >= _WARN:  # per-request INFO is for the file only
                 self._console(now, level, component, event, msg, fields, correlation_id)
@@ -825,9 +831,38 @@ def frames_from_exc(exc, limit=schema.MAX_TRACE_FRAMES):
     return out
 
 
+def _vendor_error_fields(exc):
+    """An Okta or OPA API error carries the vendor, the HTTP status, the category and the kind of call (never the URL or the body)."""
+    name = type(exc).__name__
+    if name not in ("OktaApiError", "OpaApiError"):
+        return {}
+    try:
+        from server import obs_vendor
+    except ImportError:  # pragma: no cover
+        return {}
+    status = getattr(exc, "status", None)
+    out = {"vendor": obs_vendor.vendor_of(name), "category": obs_vendor.category_of(status, getattr(exc, "body", None)),
+           "endpoint": obs_vendor.endpoint_class(getattr(exc, "url", ""))}
+    if isinstance(status, int) and 100 <= status <= 599:
+        out["status"] = status
+    return out
+
+
+def _database_error_fields(exc):
+    """An archive failure carries `cause`: why it would not open or write (server/obs_dbcause.py)."""
+    try:
+        from server import obs_dbcause
+        cause = obs_dbcause.cause_of_exception(exc)
+    except Exception:
+        return {}
+    return {"cause": cause} if cause else {}
+
+
 def error_fields(exc):
     """The error group of a line: err (class), kind, err_msg (scrubbed by the writer) and trace."""
     f = {"err": type(exc).__name__, "kind": classify_kind(exc), "err_msg": str(exc)}
+    f.update(_vendor_error_fields(exc))
+    f.update(_database_error_fields(exc))
     frames = [x for x in frames_from_exc(exc) if schema.TRACE_FRAME.match(x)]
     if frames:
         f["trace"] = frames
@@ -860,13 +895,41 @@ def job_outcome(outcome, exc=None, rows=None):
         st.rows = rows
 
 
+# 5.59.0 (drill follow-up): the jobs running right now, so a stop (a kill, a crash, a restart) can say which ones it interrupted. The
+# health code registers `JOB_HOOK`, which writes the list into the run marker (logs/run.json) every time it changes.
+_RUNNING = collections.Counter()
+_RUNNING_LOCK = threading.Lock()
+JOB_HOOK = None
+
+
+def running_jobs():
+    with _RUNNING_LOCK:
+        return sorted(j for j, n in _RUNNING.items() if n > 0)
+
+
+def _jobs_changed():
+    hook = JOB_HOOK
+    if hook is not None:
+        try:
+            hook(running_jobs())
+        except Exception:
+            pass
+
+
 def job_started(job, env=None, **fields):
     if env:
         fields["env"] = env
+    with _RUNNING_LOCK:
+        _RUNNING[job] += 1
+    _jobs_changed()
     APP.emit("INFO", "scheduler", "job.started", "Job started.", {"job": job, **fields})
 
 
 def job_finished(job, outcome, ms, env=None, rows=None, exc=None, **fields):
+    with _RUNNING_LOCK:
+        if _RUNNING[job] > 0:
+            _RUNNING[job] -= 1
+    _jobs_changed()
     level = "ERROR" if outcome == "failed" else "WARN" if outcome == "partial" else "INFO"
     f = {"job": job, "outcome": outcome, "ms": int(ms)}
     if env:

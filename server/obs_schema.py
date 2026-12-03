@@ -54,6 +54,21 @@ ERROR_KINDS = (
     "vendor_api", "timeout", "bug",
 )
 
+# 5.59.0 (drill follow-up): the closed lists behind the added fields.
+HEALTH_STATES = ("ok", "warning", "critical", "unknown", "off")
+CHANNELS = ("webhook", "email")
+VENDORS = ("okta", "opa")
+# Why a call to a vendor failed, in the words of an administrator's next step (server/obs_vendor.py).
+VENDOR_CATEGORIES = (
+    "credentials_rejected", "not_permitted", "rate_limited", "service_error", "cannot_connect", "certificate",
+    "invalid_response", "not_found", "client_error",
+)
+# Why the archive would not open or write (server/obs_dbcause.py).
+DB_CAUSES = (
+    "missing", "permission_denied", "folder_not_writable", "read_only_volume", "out_of_files", "disk_full", "corrupt",
+    "locked", "unknown",
+)
+
 # The fixed list for the `job` field (6.1, 7.1 "Background jobs").
 JOBS = (
     "scheduled_refresh", "system_log_sync", "opa_scan", "okta_scan",
@@ -117,6 +132,14 @@ FIELDS = (
     FieldSpec("kind", "enum:kind", False, "error", "From ERROR_KINDS."),
     FieldSpec("err_msg", "str", False, "error", "Exception text AFTER the write-time scrub (10.2)."),
     FieldSpec("trace", "list[str]", False, "error", "Frames as 'file.py:LINE:function'; no source text, no locals."),
+    FieldSpec("check", "pattern:check", False, "selfcheck", "The System health item (process.open_files, disk.free ...); selfcheck.changed and alert lines."),
+    FieldSpec("state", "enum:state", False, "selfcheck", "The item's new state: ok, warning, critical, unknown or off."),
+    FieldSpec("channel", "enum:channel", False, "alerts", "The alert destination kind: webhook or email."),
+    FieldSpec("vendor", "enum:vendor", False, "vendor", "okta or opa (never a host name)."),
+    FieldSpec("category", "enum:category", False, "vendor", "Why a vendor call failed: credentials_rejected, not_permitted, rate_limited, service_error, cannot_connect, certificate, invalid_response, not_found, client_error."),
+    FieldSpec("endpoint", "pattern:endpoint", False, "vendor", "The kind of call (users.roles, logs, teams.service_token): path words only, never an id."),
+    FieldSpec("attempts", "int", False, "vendor", "Tries made before the call gave up, or the tries it took to answer."),
+    FieldSpec("cause", "enum:cause", False, "error", "For an archive failure: why (missing, permission_denied, folder_not_writable, read_only_volume, out_of_files, disk_full, corrupt, locked, unknown)."),
     FieldSpec("repeat", "int", False, "storm", "Lines collapsed into this one."),
     FieldSpec("repeat_window_s", "int", False, "storm", "Window in seconds the repeat count covers."),
     FieldSpec("pid", "int", False, "start", "Process id (start lines only)."),
@@ -135,6 +158,8 @@ PATTERNS = {
     "correlation_id": re.compile(r"^([0-9a-f]{12}|(sched|job|upd|upg)-[0-9a-z-]{1,40})$"),  # 5.59.0 WP1: upd-/upg- ids exist (update check, upgrades)
     "actor_ref": re.compile(r"^[0-9a-f]{8}$"),
     "err": re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,80}$"),
+    "check": re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$"),
+    "endpoint": re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,6}$"),
 }
 MAX_LEN = {"msg": 600, "err_msg": 2000, "env": 80, "ver": 40}
 MAX_TRACE_FRAMES = 40
@@ -218,6 +243,11 @@ EVENTS = {e.code: e for e in (
     _ev("op.error", "*", ("ERROR", "CRITICAL"), (), False, "An operation failed."),
     _ev("vendor.retrying", "*", ("WARN",), (), False, "A call to a vendor API is being retried."),
     _ev("vendor.rate_limited", "*", ("WARN",), (), False, "A vendor API is at or near its rate limit."),
+    # 5.59.0 drill follow-up: how a vendor call ended, and when a vendor answers again
+    _ev("vendor.failed", "*", ("WARN", "ERROR"), ("vendor", "category", "attempts"), False, "A call to a vendor API failed."),
+    _ev("vendor.recovered", "*", ("INFO",), ("vendor", "count"), False, "A vendor API answers again."),
+    _ev("job.interrupted", "scheduler", ("WARN",), ("job",), True, "A job was running when the server stopped."),
+    _ev("selfcheck.limit_changed", "selfcheck", ("WARN",), (), False, "The open-file limit of the running server changed."),
     _ev("audit.write_failed", "archive", ("ERROR",), ("kind",), False, "The audit log could not be written."),
     _ev("audit.lock_unavailable", "archive", ("WARN",), (), False, "The audit log's cross-process lock is unavailable."),
     _ev("lifecycle.bind_failed", "lifecycle", ("ERROR",), (), True, "The server could not take its port."),
@@ -234,6 +264,7 @@ ROUTE_OTHER = ("other", "static")
 _ENUMS = {
     "level": LEVELS, "component": COMPONENTS, "method": HTTP_METHODS,
     "job": JOBS, "outcome": OUTCOMES, "kind": ERROR_KINDS,
+    "state": HEALTH_STATES, "channel": CHANNELS, "vendor": VENDORS, "category": VENDOR_CATEGORIES, "cause": DB_CAUSES,
 }
 
 
@@ -252,7 +283,7 @@ def _check_value(spec, value, problems):
             problems.append("v must be %d" % SCHEMA_VERSION)
         elif name == "status" and not 100 <= value <= 599:
             problems.append("status out of range")
-        elif name in ("ms", "rows", "count", "repeat", "repeat_window_s", "pid") and value < 0:
+        elif name in ("ms", "rows", "count", "repeat", "repeat_window_s", "pid", "attempts") and value < 0:
             problems.append("%s must not be negative" % name)
     elif t == "str":
         if not isinstance(value, str):

@@ -32,6 +32,7 @@ import re
 import os
 import sys
 import threading
+import sqlite3
 import time
 import traceback
 import urllib.error
@@ -50,7 +51,7 @@ from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import error_tracker as _error_tracker  # noqa: E402
 from server import resource_monitor as _resource_monitor  # noqa: E402
-from server import obs_errors, obs_gauges, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
+from server import obs_dbcause, obs_errors, obs_gauges, obs_health, obs_resilience, obs_vendor as _obs_vendor  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
 from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
 from server import ocwlog  # noqa: E402
@@ -2286,33 +2287,121 @@ def _job_state():
 
 def _build_diagnostics():
     from server import diagnostics
-    return diagnostics.build(engine, engine.SCRIPT_VERSION, DEPLOYMENT_MODE, _job_state, _error_tracker.summary)
+    return diagnostics.build(engine, engine.SCRIPT_VERSION, DEPLOYMENT_MODE, _job_state, _error_tracker.summary, extra_parts=_diagnostics_extra_parts())
+
+
+def _diagnostics_extra_parts():
+    """5.59.0: what the System health code adds to the diagnostics file. Counts, states, class names and times only."""
+    monitor = obs_health.get()
+
+    def runs():
+        out = {"history": [], "this_run": None}
+        if monitor is not None:
+            out["history"] = monitor.marker.history()[-20:]
+            out["this_run"] = {"previous_stop": (monitor.marker.previous or {}).get("classification"),
+                               "previous_ran_ms": getattr(monitor.marker, "previous_ran_ms", None),
+                               "interrupted_jobs": list(getattr(monitor.marker, "interrupted_jobs", []))}
+        return out
+
+    def health():
+        if monitor is None:
+            return {"note": "the health monitor is not running"}
+        view = monitor.system_health()
+        return {"overall": view.get("overall"), "items": [{k: it.get(k) for k in ("key", "state", "reading", "checked_at", "what_to_do")}
+                                                           for sec in view.get("sections", []) for it in sec.get("items", [])]}
+
+    def vendors():
+        return {"failing_now": _obs_vendor.TRACKER.failing(), "note": "per vendor: since when calls have failed and how many; empty when both answer"}
+    return {("runs.json", "the last starts, how the previous run ended and which jobs it interrupted"): runs,
+            ("health.json", "the System health items now: state, reading and what to do (no names)"): health,
+            ("vendors.json", "whether Okta or OPA calls are failing now and since when"): vendors}
+
+
+def _condition_message(label, cause, process):
+    """The plain sentence (with what to do) for one active resource condition."""
+    from server import obs_dbcause
+    if label == "open_files" and process["open_files"] and process["file_limit"]:
+        return f"The server is running out of open files: {process['open_files']} of {process['file_limit']}. Restart it or upgrade."
+    if label in ("database_unreadable", "database_locked") and cause:
+        return f"{_error_tracker.RESOURCE_LABELS[label]} {obs_dbcause.sentence(cause)} {obs_dbcause.what_to_do(cause)}"
+    return f"{_error_tracker.RESOURCE_LABELS[label]} Restart it, and check the server's disk, memory and the Audit Log."
 
 
 def _server_health():
     """5.58.2: the body of GET /api/server_health (administrators): the open-handle gauge and the recent errors, with the plain-language
-    messages the bell and the banner show. No names, queries or messages from any request."""
+    messages the bell and the banner show. No names, queries or messages from any request.
+
+    5.59.0: a condition ends when the server is healthy again (its recovery check), not an hour after its last error; the open-file
+    figure is a warning over half the limit and critical over 80%; a nearly full disk, a vendor that is failing and an archive that is
+    locked are conditions too."""
     import audit_store
     errors = _error_tracker.summary()
-    pressure = audit_store.file_pressure()
     process = {"open_database_handles": audit_store.open_connection_count(), "open_files": audit_store.open_file_count(), "file_limit": audit_store.file_limit()}
-    messages = []
+    messages, critical, warning = [], False, False
     for label in errors["resource_conditions"]:
-        if label == "open_files" and process["open_files"] and process["file_limit"]:
-            messages.append(f"The server is running out of open files: {process['open_files']} of {process['file_limit']}. Restart it or upgrade.")
+        messages.append(_condition_message(label, errors.get("resource_causes", {}).get(label), process))
+        if label in _error_tracker.WARNING_ONLY:
+            warning = True
         else:
-            messages.append(f"{_error_tracker.RESOURCE_LABELS[label]} Restart it, and check the server's disk, memory and the Audit Log.")
+            critical = True
+    pressure = audit_store.file_pressure()
     if pressure and "open_files" not in errors["resource_conditions"]:
         messages.append(f"The server is running out of open files: {pressure['open_files']} of {pressure['limit']}. Restart it or upgrade.")
+        if pressure["open_files"] >= 0.8 * pressure["limit"]:
+            critical = True
+        else:
+            warning = True
+    disk = _disk_condition()
+    if disk and "disk_full" not in errors["resource_conditions"]:
+        messages.append(disk[1])
+        critical = critical or disk[0] == "critical"
+        warning = warning or disk[0] == "warning"
+    for vendor, state in _obs_vendor.TRACKER.failing().items():
+        messages.append(f"{_obs_vendor.VENDOR_NAME.get(vendor, vendor)} has been failing to answer since {time.strftime('%H:%M', time.gmtime(state['since']))} UTC "
+                        f"({state['calls']} calls affected). Nothing is wrong on this server; check its status page.")
+        warning = True
     trend = _resource_monitor.alerts()
     for alert in trend.values():
         messages.append(_resource_monitor.describe(alert))
-    if errors["warning"]:
-        messages.append(f"The server hit {errors['request_errors_last_hour']} unexpected errors in the last hour. The latest are listed on the Updates page.")
+    if errors["warning"] and not errors["resource_conditions"]:
+        n = errors["request_errors_last_hour"]
+        messages.append(f"The server hit {n} unexpected errors in the last hour. The latest are listed on the Updates page.")
+    severity = "critical" if (critical or any(a["critical"] for a in trend.values())) else ("warning" if (warning or errors["warning"] or trend) else "ok")
     return {"process": process, "errors": errors, "messages": messages,
-            "trend": [{k: v for k, v in a.items()} for a in trend.values()],
-            "severity": "critical" if (errors["resource_conditions"] or pressure or any(a["critical"] for a in trend.values()))
-            else ("warning" if (errors["warning"] or trend) else "ok")}
+            "trend": [{k: v for k, v in a.items()} for a in trend.values()], "severity": severity}
+
+
+def _disk_condition():
+    """('critical'|'warning', sentence) when the data volume is nearly full, else None. Reads the volume only (no archive access)."""
+    try:
+        free, total, _i, _t = obs_gauges.disk_reading(engine._data_dir())
+    except Exception:
+        return None
+    if free is None or not total:
+        return None
+    pct = 100.0 * free / total
+    if free < 1024 ** 3 or pct < 5:
+        return "critical", f"The disk the server writes to is nearly full ({free // (1024 * 1024)} MB left). Free space on it, then run the integrity check."
+    if free < 5 * 1024 ** 3 or pct < 15:
+        return "warning", f"The disk the server writes to is getting full ({free // (1024 * 1024)} MB left)."
+    return None
+
+
+def _archive_opens():
+    """The recovery check for an archive condition: a trial open and write lock (server/obs_health.py), answered at most every 10 s."""
+    monitor = obs_health.get()
+    return bool(monitor is not None and monitor._db_write_test()[0])
+
+
+def _install_health_hooks():
+    """5.59.0: what the in-app error list needs from the running server: the log feeds it every ERROR and vendor failure, and each
+    resource condition ends the moment its own check says the server is healthy again (the banner used to stay for an hour)."""
+    import audit_store
+    ocwlog.APP.error_sink = _error_tracker.record_log
+    _error_tracker.set_recovery_probe("open_files", lambda: not audit_store.file_pressure())
+    _error_tracker.set_recovery_probe("disk_full", lambda: (_disk_condition() or ("ok",))[0] != "critical")
+    _error_tracker.set_recovery_probe("database_unreadable", _archive_opens)
+    _error_tracker.set_recovery_probe("database_locked", _archive_opens)
 
 
 def _resource_heartbeat(readings, now):
@@ -2321,7 +2410,8 @@ def _resource_heartbeat(readings, now):
     rising raises a WARN (server/resource_monitor.py). Never raises, never touches the archive."""
     sample = _resource_monitor.sample_from_readings(readings, now, limit=obs_gauges.fd_limit())
     engine.log_event("INFO", "selfcheck", "selfcheck.heartbeat", _resource_monitor.heartbeat_line(sample))
-    _resource_monitor.record(sample, log=lambda level, text: engine.log_event(level, "selfcheck", "op.warning", text))
+    _resource_monitor.record(sample, log=lambda level, text: engine.log_event(
+        level, "selfcheck", "selfcheck.limit_changed" if text.startswith("The open-file limit changed") else "op.warning", text))
 
 
 def _scheduler_loop():
@@ -2928,11 +3018,13 @@ class Handler(SimpleHTTPRequestHandler):
         5.59.0: a resource fault (the archive will not open, the disk is full, no open files, no memory) is a 503 with a
         reference and Retry-After instead of a 500, and tells the self-check thread, the reserve handles and the breaker."""
         correlation_id = engine.CORRELATION_ID.get()
-        _error_tracker.record(exc, urlparse(self.path).path)  # 5.58.2: counted for the administrators' health view (route template and class only)
+        _error_tracker.record(exc, urlparse(self.path).path, reference=correlation_id)  # 5.58.2: counted for the administrators' health view (route template, class and reference only)
         code = obs_health.classify_failure(exc)
         if code is None:
             obs_health.note_unexpected_error("bug")
-        engine.log_error("http", "request.failed", "Request failed.", exc, route=obs_http.route_for(self.command, self.path),
+        _cause = obs_dbcause.cause_of_exception(exc)
+        engine.log_error("http", "request.failed", obs_dbcause.sentence(_cause) if _cause else "Request failed.",
+                         exc, route=obs_http.route_for(self.command, self.path),
                          method=self.command if self.command in ("GET", "POST", "DELETE", "HEAD") else "GET", status=500,
                          ms=obs_http.elapsed_ms(self))
         code = code or "internal"
@@ -5487,7 +5579,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return
                 return self._send_json(200, engine.get_access_control_config())
         except engine.CredentialStoreUnavailable as exc:
-            return self._send_json(503, {"error": str(exc)})
+            return self._send_json(503, {"error": str(exc), "code": "credential_store_unavailable"})
         except ValueError as exc:
             return self._send_json(400, {"error": str(exc)})
         except (engine.OpaApiError, engine.OktaApiError) as exc:
@@ -6442,7 +6534,7 @@ class Handler(SimpleHTTPRequestHandler):
         except _RequestAborted:
             return
         except engine.CredentialStoreUnavailable as exc:
-            return self._send_json(503, {"error": str(exc)})
+            return self._send_json(503, {"error": str(exc), "code": "credential_store_unavailable"})
         except ValueError as exc:
             return self._send_json(400, {"error": str(exc)})
         except (engine.OpaApiError, engine.OktaApiError) as exc:
@@ -6535,7 +6627,7 @@ class Handler(SimpleHTTPRequestHandler):
 
             return self._send_json(404, {"error": "not found"})
         except engine.CredentialStoreUnavailable as exc:
-            return self._send_json(503, {"error": str(exc)})
+            return self._send_json(503, {"error": str(exc), "code": "credential_store_unavailable"})
         except ValueError as exc:
             return self._send_json(400, {"error": str(exc)})
         # (no blanket KeyError -> 404 here any more: the routes catch the
@@ -6663,6 +6755,7 @@ def _make_health_monitor():
     monitor.register_provider("log_writer", lambda: {"dropped": ocwlog.APP.stats()["dropped_total"], "queue": ocwlog.APP.stats()["queue_depth"],
                                                     "writable": ocwlog.APP.stats()["write_errors"] == 0})
     monitor.register_provider("log_queue", lambda: ocwlog.APP.stats()["queue_depth"])
+    ocwlog.JOB_HOOK = monitor.marker.note_jobs   # a stop names the jobs it interrupted (logs/run.json carries the running list)
     monitor.register_provider("heartbeat", _resource_heartbeat)
     monitor.register_provider("leak_alerts", _resource_monitor.alerts)
     obs_health.install(monitor)
@@ -6764,6 +6857,27 @@ def _start_logging():
                          "The log folder could not be used: logging to the console only.")
 
 
+def _explain_startup_failure(exc):
+    """5.59.0 (drill follow-up): a server that cannot start says why in one plain message (console and journal), writes the same to the
+    log, and points to the diagnostics command that works with the server stopped. A damaged archive used to end in a bare traceback.
+    Never raises."""
+    try:
+        cause = obs_dbcause.cause_of_exception(exc)
+        if cause is None and isinstance(exc, sqlite3.DatabaseError) and not isinstance(exc, sqlite3.OperationalError):
+            cause = "corrupt"
+        why = obs_dbcause.sentence(cause) if cause else "Start-up failed (%s)." % type(exc).__name__
+        todo = obs_dbcause.what_to_do(cause) if cause else "Download the diagnostics file with the command below and send it to support."
+        tool = os.path.join(str(PROJECT_ROOT), "server", "diagnostics_offline.py")
+        print("OPA Compliance Wizard %s could not start. %s Nothing has been changed. %s\n"
+              "To collect a diagnostics file while the server is stopped, run: python3 %s --out ocw-diagnostics.tar.gz"
+              % (engine.SCRIPT_VERSION, why, todo, tool), file=sys.stderr, flush=True)
+        engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+        engine.log_error("lifecycle", "lifecycle.crash", "The server could not start. " + why, exc, level="CRITICAL")
+        ocwlog.APP.sync(2.0)
+    except Exception:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser(description="Local server for the OPA Compliance Wizard dashboard.")
     parser.add_argument("--port", type=int, default=8766)
@@ -6787,10 +6901,12 @@ def main():
         # 5.59.0: an archive that cannot be opened (not a failed migration) no longer ends the process: it starts in degraded
         # mode, says why on every page, and the self-check thread keeps trying. Anything else stops the start, as before.
         if obs_resilience.classify_exception(exc) not in ("database_unavailable", "disk_full", "open_files"):
+            _explain_startup_failure(exc)
             raise
         engine.log_error("lifecycle", "lifecycle.degraded_start", "The archive could not be opened at start-up: starting in degraded mode.", exc, level="ERROR")
         monitor.degraded_reasons.append({"part": "database", "why": "The archive could not be opened at start-up."})
         monitor.breaker.note_failure(); monitor.breaker.note_failure(); monitor.breaker.note_failure()
+    _install_health_hooks()
     monitor.start_up()
     monitor.marker.install_hooks(log_fn=_health_log, updater_switching_fn=obs_health.updater_switching)
     _sweep_orphaned_scans()

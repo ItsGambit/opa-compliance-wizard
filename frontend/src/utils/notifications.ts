@@ -124,9 +124,10 @@ export function groupByDay(items: readonly NotificationItem[], now: Date = new D
 export function serverHealthNotifications(health: ServerHealth | undefined | null): NotificationItem[] {
   if (!health || health.severity === 'ok') return []
   const at = health.errors.entries[0]?.last_at ?? new Date().toISOString()
+  const reference = health.errors.entries.find(e => e.reference)?.reference ?? undefined   // the newest error that has one: the bell links to the Logs by it
   return health.messages.map((m, i) => ({
     id: `server_error:${health.severity}:${i}:${m}`, kind: 'server_error' as const, tone: health.severity === 'critical' ? 'bad' as const : 'neutral' as const,
     at, title: health.severity === 'critical' ? 'The server needs attention now' : 'The server is hitting unexpected errors', detail: m,
-    actionLabel: 'See the server health', href: '#/updates' as const,
+    actionLabel: 'See the server health', href: '#/health' as const, reference,
   }))
 }

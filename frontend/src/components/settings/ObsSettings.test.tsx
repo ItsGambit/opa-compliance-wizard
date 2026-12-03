@@ -106,3 +106,18 @@ describe('Alerting', () => {
     expect(within(input.closest('div')!.parentElement!).getByText(/sent to the alert destination/)).toBeTruthy()
   })
 })
+
+describe('Alerting: the site address for links (5.59.0)', () => {
+  it('shows the saved site address, refuses a plain-http one and sends the address with the save', async () => {
+    vi.mocked(saveAlertSettings).mockResolvedValue(ALERT_SETTINGS)
+    renderWithClient(<AlertingSection />)
+    const field = (await screen.findByLabelText('Site address')) as HTMLInputElement
+    expect(field.value).toBe('https://ocw.example.com')
+    fireEvent.change(field, { target: { value: 'http://ocw.example.com' } })
+    expect(await screen.findByText(/site address must start with https/)).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'https://wizard.example.com/' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify and save' }))
+    await waitFor(() => expect(saveAlertSettings).toHaveBeenCalled())
+    expect(vi.mocked(saveAlertSettings).mock.calls[0][0].settings?.site_address).toBe('https://wizard.example.com/')
+  })
+})

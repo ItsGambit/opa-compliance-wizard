@@ -24,57 +24,17 @@ from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig
 #   V-1 test_v01_*; V-2 test_v02_*; V-3 test_v03_* (write-time scrub, hostile input) and the property test; V-4 test_v04_*;
 #   V-5 test_v05_* (two tests); V-6 test_v06_* and the no-handles test; V-7 test_v07_*; V-8 test_v08_*; V-10 test_v10_*;
 #   V-11 test_v11_*; the enqueue budget (the log part of V-30) is test_enqueue_costs_at_most_50us_median_and_200us_p99.
+# V-9 (the Logs filters and the viewer's 403) is test_v09_* in tests/test_ocwlog_5590.py (the page's own behaviour is in frontend vitest).
+# V-12 to V-17 and V-19 (System health, start-up checks, branded pages) are test_v12_* .. test_v17_* and test_v19_* in tests/test_obs_health_5590.py.
+# V-18, V-20 and V-24 (the one error shape on every route, the archive unreadable, what changed after an upgrade) are test_v18_*, test_v20_* and
+# test_v24_* in tests/test_obs_health_routes_5590.py. 5.59.0 integration: tests/test_integration_5590.py and tests/test_drill_gaps_5590.py.
 def _pending(lane, area, text):
     return pytest.mark.xfail(run=False, strict=True, reason="[%s/%s] %s" % (lane, area, text))
 
 
-@_pending('pages', 'logs_page', 'an administrator can filter by level, component, time and reference; a viewer gets 403 from every logs, health and activity route and sees no navigation entry')
-def test_v09_logs_page():
-    raise NotImplementedError("V-9")
-
-@_pending('server', 'health', 'replay of the 2026-12-02 leak rate with a fake clock: Warning with a projection within 30 minutes of start; Critical at least 2 hours before the limit (lab replay is separate)')
-def test_v12_health():
-    raise NotImplementedError("V-12")
-
-@_pending('pages', 'health', 'every item returns one of the five words, a reading, a checked-at time and, unless OK, a what-to-do sentence; the page shows word and icon for each (no colour-only state, table semantics, keyboard reach)')
-def test_v13_health():
-    raise NotImplementedError("V-13")
-
-@_pending('server', 'health', 'the health API answers within budget (p95 50 ms) with the archive database unreadable')
-def test_v14_health():
-    raise NotImplementedError("V-14")
-
-@_pending('server', 'health', 'a scheduler thread stopped in the test shows Critical within 3 poll intervals')
-def test_v15_health():
-    raise NotImplementedError("V-15")
-
-@_pending('server', 'health', 'the integrity check stops at its time limit, reports Unknown and never blocks a writer')
-def test_v16_health():
-    raise NotImplementedError("V-16")
-
-@_pending('server', 'health', 'start-up checks finish within 5 seconds and a failed one starts the server in degraded mode with a reason')
-def test_v17_health():
-    raise NotImplementedError("V-17")
-
-@_pending('server', 'transparency', "every API error from every route has error, code, temporary, what_to_do, correlation_id and the reference header; no body contains 'File not found', a stack trace, a path or an exception class")
-def test_v18_transparency():
-    raise NotImplementedError("V-18")
-
-@_pending('server', 'transparency', "a non-API 404, 500 and 503 return the branded page with no external request, valid under the page's strict content policy, light and dark")
-def test_v19_transparency():
-    raise NotImplementedError("V-19")
-
-@_pending('server', 'transparency', 'with the archive unreadable: routes that need it answer 503 with Retry-After; the breaker opens and closes; /api/status says degraded; the bar shows the right copy per role; archive pages show the panel; others still work')
-def test_v20_transparency():
-    raise NotImplementedError("V-20")
-
 @_pending('pages', 'transparency', 'screen-reader announcements for the bar (assertive on entering, polite on leaving); focus is not stolen')
 def test_v21_transparency():
     raise NotImplementedError("V-21")
-
-@_pending('server', 'activity', 'what-changed returns the entries between two versions from the shipped changelog and nothing from the network')
-def test_v24_activity():
-    raise NotImplementedError("V-24")
 
 @_pending('lab', 'activity', 'LAB: upgrade 5.58.2 to 5.59.0 and roll back: new files ignored by 5.58.2, nothing breaks, the settle check reports')
 def test_v25_activity():

@@ -462,8 +462,7 @@ class Source(object):
 
 
 class MonitorSource(Source):
-    """Reads a `HealthMonitor` (memory only). Uses its public answers, and two private fields (the job failure counts and
-    the breaker) that have no public reader."""
+    """Reads a `HealthMonitor` (memory only) through its public readers only."""
 
     def __init__(self, monitor):
         self.m = monitor
@@ -472,8 +471,7 @@ class MonitorSource(Source):
         return self.m.system_health()
 
     def job_failures(self):
-        with self.m._lock:
-            return {k: int(v.get("fails") or 0) for k, v in self.m._jobs.items()}
+        return self.m.job_failure_counts()
 
     def last_restart(self):
         prev = self.m.marker.previous
@@ -493,7 +491,7 @@ class MonitorSource(Source):
 
     def breaker_open(self):
         try:
-            return bool(self.m.breaker.is_open())
+            return bool(self.m.archive_breaker_open())
         except Exception:
             return False
 
@@ -504,6 +502,36 @@ class Candidate(object):
     def __init__(self, key, cond, severity, what, todo, mode, check_id=None, item=None):
         self.key, self.cond, self.severity, self.what, self.todo = key, cond, severity, what, todo
         self.mode, self.check_id, self.item = mode, check_id, item
+
+
+_CHECK_RX = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+
+
+def _check_of(key):
+    """The System health item an alert key names ('health_critical|process.open_files' -> 'process.open_files'), or None."""
+    tail = str(key or "").rsplit("|", 1)[-1]
+    return tail if _CHECK_RX.match(tail) else None
+
+
+def _opened_fields(key, alert, state=None):
+    """The log fields that say WHICH item an alert is about and how bad it is (the timeline sentence needs both)."""
+    out = {}
+    check = _check_of(key)
+    if check:
+        out["check"] = check
+    sev = {"Critical": "critical", "Warning": "warning"}.get(alert.get("severity"))
+    if state or sev:
+        out["state"] = state or sev
+    return out
+
+
+def _alert_fields(rec):
+    out = {}
+    if rec.get("channel") in ("webhook", "email"):
+        out["channel"] = rec["channel"]
+    if rec.get("check"):
+        out["check"] = rec["check"]
+    return out
 
 
 class AlertManager(object):
@@ -684,6 +712,7 @@ class AlertManager(object):
                 "instance_label": s["instance_label"],
                 "include_link": bool(s["include_link"]),
                 "site_address_set": bool(self.site_address()),
+                "site_address": s.get("site_address") or None,
                 "reminder_critical_hours": s["reminder_critical_hours"],
                 "reminder_warning_hours": s["reminder_warning_hours"],
                 "max_per_hour": s["max_per_hour"],
@@ -922,7 +951,8 @@ class AlertManager(object):
                          "opened_at": st["first"], "last_sent": now, "clean_since": None, "ref": copy.format_reference(_secrets.token_hex(6))}
                     self.state["open"][k] = a
                     self._cand.pop(k, None)
-                    self._log("INFO", "alerts.opened", "Alert opened.", correlation_id=a["ref"].replace("-", ""))
+                    self._log("INFO", "alerts.opened", "Alert opened.", correlation_id=a["ref"].replace("-", ""),
+                              **_opened_fields(k, a))
                     self._emit("opened", a, now)
             for k in [k for k in self._cand if k not in bad]:
                 del self._cand[k]
@@ -933,7 +963,8 @@ class AlertManager(object):
                     a["clean_since"] = now
                 elif now - a["clean_since"] >= CLEAN_S:
                     del self.state["open"][k]
-                    self._log("INFO", "alerts.resolved", "Alert resolved.", correlation_id=a["ref"].replace("-", ""))
+                    self._log("INFO", "alerts.resolved", "Alert resolved.", correlation_id=a["ref"].replace("-", ""),
+                              **_opened_fields(k, a, state="ok"))
                     self._emit("resolved", a, now)
             self._flush_quiet(now)
             self._save_state()
@@ -1023,14 +1054,16 @@ class AlertManager(object):
             text = self._resolved_text(alert, now) if kind == "resolved" else self._opened_text(alert, now, kind == "reminder")
         p = self._payload(text, alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
                           alert["opened_at"], alert["ref"], now)
-        self._queue(p, now)
+        self._queue(p, now, check=_check_of(alert.get("key")))
         return True
 
-    def _queue(self, payload, now):
+    def _queue(self, payload, now, check=None):
         for ch in self.channels_configured():
             pending = sum(1 for r in self.outbox if r["state"] == "pending")
             rec = {"id": _secrets.token_hex(8), "channel": ch, "payload": payload, "attempts": 0, "next_at": now,
                    "state": "pending", "created": now}
+            if check:
+                rec["check"] = check   # the System health item this message is about (for the log and the timeline; never sent)
             if pending >= OUTBOX_PENDING_MAX:
                 rec["state"], rec["reason"] = "failed", "outbox_full"
             self.outbox.append(rec)
@@ -1083,7 +1116,7 @@ class AlertManager(object):
                 if err is None:
                     r["state"] = "sent"
                     self._note_result(r["channel"], True, now, "")
-                    self._log("INFO", "alerts.sent", "Alert sent.", outcome="ok")
+                    self._log("INFO", "alerts.sent", "Alert sent.", outcome="ok", **_alert_fields(r))
                     self._audit("alert.sent", {"channel": r["channel"], "severity": r["payload"].get("severity"),
                                                "condition": r["payload"].get("condition"), "state": r["payload"].get("state"),
                                                "reference": r["payload"].get("reference")})
@@ -1093,7 +1126,7 @@ class AlertManager(object):
                         r["state"], r["reason"] = "failed", err.reason
                         self._note_result(r["channel"], False, now, self.describe(r["channel"], err))
                         self._log("WARN", "alerts.delivery_failed", "Alert could not be delivered.", outcome="failed",
-                                  kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api")
+                                  kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(r))
                         self._audit("alert.delivery_failed", {"channel": r["channel"], "condition": r["payload"].get("condition"),
                                                              "reason": err.reason, "status": err.status})
                     else:

@@ -4,6 +4,7 @@ import { useAppStatus, useServerHealth, useWhoami } from '../api/hooks'
 import { ServerHealthBanner } from './ServerHealthBanner'
 import { DEGRADED_BAR, ERROR_TABLE, type StatusPart, type StatusResponse } from '../types/observability'
 import { canAdminFrom } from '../utils/whoami'
+import { formatDateTimeZone } from '../utils/format'
 
 type PartKey = StatusPart['key']
 
@@ -37,7 +38,7 @@ export function degradedMessages(status: StatusResponse, canAdmin: boolean): { k
       if (canAdmin) out.push({ key, text: fillCopy(DEGRADED_BAR.disk.admin, { free: extra.disk_free }), action: DEGRADED_BAR.disk.admin_action })
     } else if (key === 'okta' || key === 'opa') {
       const c = DEGRADED_BAR.vendor
-      out.push({ key, text: fillCopy(canAdmin ? c.admin : c.viewer, { vendor: key === 'okta' ? 'Okta' : 'OPA', as_of: extra.as_of }), action: canAdmin ? c.admin_action : undefined })
+      out.push({ key, text: fillCopy(canAdmin ? c.admin : c.viewer, { vendor: key === 'okta' ? 'Okta' : 'OPA', as_of: extra.as_of ? formatDateTimeZone(extra.as_of) : null }), action: canAdmin ? c.admin_action : undefined })
     } else if (key === 'scheduler') {
       if (canAdmin) out.push({ key, text: DEGRADED_BAR.scheduler.admin, action: DEGRADED_BAR.scheduler.admin_action })
     }

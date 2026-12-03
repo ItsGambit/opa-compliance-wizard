@@ -120,3 +120,27 @@ describe('one bar, never two (5.59.0)', () => {
     expect(screen.queryByTestId('server-health-banner')).toBeNull()
   })
 })
+
+describe('what the log reports shows in the error list (5.59.0)', () => {
+  it('names a background job, a vendor and a cause in words, and links the bell to the Logs by reference', async () => {
+    const health: ServerHealth = {
+      ...base, severity: 'warning', messages: ['The archive database is locked by another process. Find what else holds the database and stop it.'],
+      errors: { ...base.errors, resource_conditions: ['database_locked'], resource_causes: { database_locked: 'locked' }, warning: true, entries: [
+        { kind: 'resource', route: 'job:okta_scan', error_class: 'OperationalError', resource: 'database_locked', cause: 'locked', reference: '3f9a1c2b77d0', count: 2, last_at: '2026-12-03T08:12:32Z' },
+        { kind: 'job', route: 'job:system_log_sync', error_class: 'OktaApiError', resource: null, count: 1, last_at: '2026-12-03T08:10:00Z' },
+        { kind: 'vendor', route: 'vendor:okta:users.roles', error_class: 'service_error', resource: null, count: 27, last_at: '2026-12-03T08:09:00Z' },
+      ] },
+    }
+    vi.mocked(fetchServerHealth).mockResolvedValue(health)
+    renderWithClient(<ServerHealthPanel />)
+    expect(await screen.findByText(/Archive database locked: locked by another process \(OperationalError\)/)).toBeTruthy()
+    expect(screen.getByText('Background job: system log sync')).toBeTruthy()
+    expect(screen.getByText('Okta or OPA call: Okta users.roles')).toBeTruthy()
+  })
+  it('the bell item for a server error links to the Logs by the newest reference', async () => {
+    const { serverHealthNotifications } = await import('../utils/notifications')
+    const items = serverHealthNotifications({ ...base, errors: { ...base.errors, entries: [{ ...base.errors.entries[0], reference: '3f9a1c2b77d0' }] } })
+    expect(items[0].reference).toBe('3f9a1c2b77d0')
+    expect(items[0].href).toBe('#/health')
+  })
+})

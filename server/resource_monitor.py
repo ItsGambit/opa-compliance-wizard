@@ -14,21 +14,27 @@ import time
 HEARTBEAT_SECONDS = 60
 KEEP = 15
 RISING_SAMPLES = 5
+# 5.59.0 (drill follow-up): a server that has just started loads its caches and grows for a while. Nothing is judged in the first
+# ten minutes, and a figure must keep rising for a sustained run (memory: 15 minutes) and by a real amount before it is called a leak.
+WARMUP_SECONDS = 600
+OPEN_FILES_WARN_HOURS = 24.0        # a rising file count is only worth a warning when the limit would be hit within a day
 CRITICAL_HOURS = 4.0
 CRITICAL_PCT = 80.0
 LOW_FD_LIMIT = 4096
 REWARN_SECONDS = 600
 # (field, label, smallest rise over the rising run that counts, rise over ten minutes that counts on its own)
 METRICS = (
-    ("files", "Open files", 3, 50),
-    ("db_conns", "Open database handles", 3, 50),
-    ("threads", "Threads", 5, 50),
-    ("rss_mb", "Memory (MB)", 20, 200),
+    ("files", "Open files", 3, 50, RISING_SAMPLES),
+    ("db_conns", "Open database handles", 3, 50, RISING_SAMPLES),
+    ("threads", "Threads", 10, 100, 10),
+    ("rss_mb", "Memory (MB)", 100, 300, 15),
 )
 _lock = threading.Lock()
 _samples = collections.deque(maxlen=KEEP)
 _alerts = {}
 _last_warn = {}
+_first_t = [None]       # when the first sample of this process was taken (the warm-up is counted from it)
+_last_limit = [None]    # the open-file limit seen at the previous sample
 
 
 def file_limits():
@@ -128,12 +134,12 @@ def analyse(samples, limit, now=None):
     alerts = {}
     if len(samples) < 2:
         return alerts
-    for field, label, min_rise, window_rise in METRICS:
+    for field, label, min_rise, window_rise, run_samples in METRICS:
         values = [(s["t"], s[field]) for s in samples if s.get(field) is not None]
         if len(values) < 2:
             continue
-        tail = values[-RISING_SAMPLES:]
-        run = len(tail) >= RISING_SAMPLES and all(b[1] >= a[1] for a, b in zip(tail, tail[1:])) and tail[-1][1] - tail[0][1] >= min_rise
+        tail = values[-run_samples:]
+        run = len(tail) >= run_samples and all(b[1] >= a[1] for a, b in zip(tail, tail[1:])) and tail[-1][1] - tail[0][1] >= min_rise
         last_t, last_v = values[-1]
         in_window = [v for v in values if last_t - v[0] <= 600]
         wide = in_window[0][1] <= last_v - window_rise and last_v >= max(v for _, v in in_window)
@@ -149,8 +155,10 @@ def analyse(samples, limit, now=None):
         if field in ("files", "db_conns") and limit and files is not None:
             fd_rate = rate * (2 if field == "db_conns" else 1)   # a database connection holds two files
             hours = (limit - files) / fd_rate / 60.0
-            alert.update(files=files, limit=limit, hours_left=round(max(hours, 0.0), 1))
             pct = 100.0 * files / limit
+            if hours > OPEN_FILES_WARN_HOURS and pct <= CRITICAL_PCT:
+                continue   # rising, but nowhere near the limit: not worth a warning (the drill's "stops answering in 78 hours" red herring)
+            alert.update(files=files, limit=limit, hours_left=round(max(hours, 0.0), 1))
             alert["critical"] = hours < CRITICAL_HOURS or pct > CRITICAL_PCT
         else:
             alert["critical"] = False
@@ -173,14 +181,23 @@ def reset():
         _samples.clear()
         _alerts.clear()
         _last_warn.clear()
+        _first_t[0] = None
+        _last_limit[0] = None
 
 
 def record(sample, log=None, now=None):
     """Adds a sample, refreshes the alerts and logs a WARN when one appears (and every ten minutes while it lasts). Returns the alerts."""
     now = now if now is not None else sample["t"]
+    limit_note = None
     with _lock:
         _samples.append(sample)
-        found = analyse(list(_samples), sample["limit"])
+        if _first_t[0] is None:
+            _first_t[0] = sample["t"]
+        previous_limit, _last_limit[0] = _last_limit[0], sample.get("limit")
+        if previous_limit and sample.get("limit") and previous_limit != sample["limit"]:
+            limit_note = f"The open-file limit changed from {previous_limit} to {sample['limit']} while the server was running."
+        settled = [s for s in _samples if s["t"] - _first_t[0] >= WARMUP_SECONDS]
+        found = analyse(settled, sample["limit"])
         for field in list(_alerts):
             if field not in found:
                 _last_warn.pop(field, None)
@@ -192,6 +209,8 @@ def record(sample, log=None, now=None):
                 _last_warn[f] = now
     if log:
         emit = log
+        if limit_note:
+            emit("WARN", limit_note)
         for text in to_warn:
             emit("WARN", "[health] " + text)
     return found

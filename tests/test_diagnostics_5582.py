@@ -17,6 +17,7 @@ SEEDS = ["hunter2-super-secret-value", "alice.example@corp-example.com", "00uABC
          "acme-tenant.pam.okta.com", "SSWSabcdefghijklmnopqrstuvwxyz0123456789ABCD", "203.0.113.77"]
 EXPECTED = {"resource-trend.json", "versions.json", "gauges.json", "open-files.json", "errors.json", "threads.txt", "jobs.json", "config.json", "log-tail.txt",
             "MANIFEST.txt", "redaction-report.txt"}
+EXPECTED_SERVER = EXPECTED | {"runs.json", "health.json", "vendors.json"}   # 5.59.0: the running server adds run history, the System health items, vendor state
 
 
 @pytest.fixture(autouse=True)
@@ -93,7 +94,7 @@ def test_download_is_admin_only_audited_and_rate_limited(matrix_server, monkeypa
     r = requests.get(base_url + "/api/diagnostics", headers=_who(ADMIN, admin=True), timeout=20)
     assert r.status_code == 200 and r.headers["Content-Type"] == "application/gzip"
     assert 'filename="ocw-diagnostics-' in r.headers["Content-Disposition"] and r.headers["Cache-Control"] == "no-store"
-    assert set(_members(r.content)) == EXPECTED
+    assert set(_members(r.content)) == EXPECTED_SERVER
     audit = [e for e in audit_store.get_audit_log(limit=50)] if hasattr(audit_store, "get_audit_log") else []
     assert requests.get(base_url + "/api/diagnostics", headers=_who(ADMIN, admin=True), timeout=10).status_code == 429
     assert audit is not None

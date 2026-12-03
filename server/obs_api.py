@@ -62,6 +62,8 @@ class StatusResponse(Serializable):
     parts: List[StatusPart] = field(default_factory=list)
     notice: Optional[str] = None
     alerting_on: bool = False          # chooses the viewer sentence in the degraded bar
+    disk_free: Optional[str] = None    # "1.2 GB": free space on the data volume, only while the disk part is degraded (not a secret)
+    as_of: Optional[str] = None        # ISO time of the last good Okta or OPA answer, only while that vendor is degraded
 
 
 # ---- GET /api/logs, /api/logs/download, /api/logs/settings -------------------
@@ -254,11 +256,44 @@ class AlertSettings(Serializable):
     quiet_hours: QuietHours = field(default_factory=QuietHours)
     instance_label: str = ""           # at most 40 characters; sent to the destination
     include_link: bool = True
-    site_address_set: bool = False     # the link needs the configured site address
+    site_address_set: bool = False     # the link needs the configured site address (the saved one, or the app environment's DASHBOARD_ORIGIN)
+    site_address: Optional[str] = None  # the address saved in Settings (https only; the site's own address, not a secret)
     reminder_critical_hours: int = 1
     reminder_warning_hours: int = 6
     max_per_hour: int = 20
     max_per_day: int = 100
+
+
+@dataclass
+class EmailSettingsUpdate(Serializable):
+    host: Optional[str] = None
+    port: Optional[int] = None
+    security: Optional[Literal["starttls", "tls"]] = None
+    username: Optional[str] = None
+    from_address: Optional[str] = None
+    recipients: Optional[List[str]] = None
+
+
+@dataclass
+class AlertConditionUpdate(Serializable):
+    key: str
+    enabled: bool
+    threshold: Optional[int] = None
+
+
+@dataclass
+class AlertSettingsPayload(Serializable):
+    """The non-secret fields a save may carry (any subset; the server rejects anything else)."""
+    email: Optional[EmailSettingsUpdate] = None
+    conditions: Optional[List[AlertConditionUpdate]] = None
+    quiet_hours: Optional[QuietHours] = None
+    instance_label: Optional[str] = None
+    include_link: Optional[bool] = None
+    site_address: Optional[str] = None         # https only, no sign-in details; empty clears it
+    reminder_critical_hours: Optional[int] = None
+    reminder_warning_hours: Optional[int] = None
+    max_per_hour: Optional[int] = None
+    max_per_day: Optional[int] = None
 
 
 @dataclass
@@ -268,7 +303,7 @@ class AlertSettingsUpdate(Serializable):
     webhook_url: Optional[str] = None          # secret (HTTPS only)
     webhook_format: Optional[str] = None
     email_password: Optional[str] = None       # secret
-    settings: Optional[Dict[str, Any]] = None  # the non-secret fields of AlertSettings
+    settings: Optional[AlertSettingsPayload] = None  # the non-secret fields
 
 
 @dataclass
@@ -295,7 +330,7 @@ EXPORTED = (
     ErrorBody, StatusPart, StatusResponse, LogsQuery, LogsPage, LogsDownloadQuery, LogSettings,
     HealthItem, HealthSection, LastRestart, SystemHealth, ActivityEntry, ActivityPage,
     WhatsNewSections, WhatsNewEntry, WhatsNew, WebhookChannel, EmailChannel, AlertCondition,
-    QuietHours, AlertSettings, AlertSettingsUpdate, AlertTestRequest, AlertTestResult, CheckNowResult,
+    QuietHours, AlertSettings, EmailSettingsUpdate, AlertConditionUpdate, AlertSettingsPayload, AlertSettingsUpdate, AlertTestRequest, AlertTestResult, CheckNowResult,
 )
 
 # Which shape each new endpoint returns (and takes). The stub handlers and the

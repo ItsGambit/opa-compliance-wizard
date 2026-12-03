@@ -25,6 +25,7 @@ from server import obs_api as api
 from server import obs_copy as copy
 from server import obs_gauges as gauges
 from server import obs_resilience as resilience
+from server import obs_schema
 from server import obs_runmark as runmark
 
 STARTUP_BUDGET_S = 5.0
@@ -56,28 +57,8 @@ JOB_LABELS = {
     "scheduled_upgrade": "Scheduled upgrade", "integrity_check": "Integrity check", "self_checks": "Self-checks",
 }
 
-# "What to do" sentences (spec 7.1 table). Not OK items only.
-TODO = {
-    "restart": "Restart the service at a quiet time, check for an update, and send the diagnostics file.",
-    "logs": "Open Logs at the time of the stop and download the diagnostics file.",
-    "db": "Check the disk, the folder's permissions and the open files.",
-    "wal": "A long-running read is holding the write-ahead file. Restart at a quiet time.",
-    "schema": "Do not edit the archive. See the upgrade guide to roll back or finish the upgrade.",
-    "integrity": "Stop refreshes and restore from the last good copy (see the guide).",
-    "integrity_stale": "Run the integrity check at a quiet time (Check now).",
-    "disk": "Free space or grow the volume, and lower retention in Settings.",
-    "scheduler": "Restart the service and send the diagnostics file.",
-    "job": "Open the run in Activity and the matching lines in Logs.",
-    "okta": "Check the token in Settings, and Okta's status page.",
-    "opa": "Check the service user's key in Settings.",
-    "updater": "Open the Updates page.",
-    "update_check": "Check that the server can reach the release host.",
-    "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",
-    "python": "Install a supported Python (see the guide).",
-    "errors": "View in Logs.",
-    "logw": "Check disk space and the logs folder's permissions.",
-    "cpu": "Check which job is running (Background jobs).",
-}
+# "What to do" sentences (spec 7.1 table) live in the copy table (obs_copy.HEALTH_TODO). Not OK items only.
+TODO = copy.HEALTH_TODO
 
 
 def _iso(t):
@@ -263,7 +244,7 @@ class HealthMonitor(object):
 
     def _changed(self, key, old_state, new_state, item):
         level = "WARN" if new_state in ("warning", "critical") else "INFO"
-        self.emit(level, "selfcheck.changed", "System health changed.")
+        self.emit(level, "selfcheck.changed", "System health changed.", check=key, state=new_state)
         for fn in list(self._listeners):
             try:
                 fn(key, old_state, new_state, dict(item))
@@ -319,6 +300,15 @@ class HealthMonitor(object):
             if code in ("database_unavailable", "open_files"):
                 self.breaker.note_failure()
         return code
+
+    def job_failure_counts(self):
+        """{job: consecutive failures} for every job that has reported (a public reader: the alert manager uses it)."""
+        with self._lock:
+            return {k: int(v.get("fails") or 0) for k, v in self._jobs.items()}
+
+    def archive_breaker_open(self):
+        """Whether the archive breaker is open now (a public reader: the alert manager uses it)."""
+        return bool(self.breaker.is_open())
 
     def fds_nearly_full(self):
         lim = gauges.fd_limit()
@@ -405,7 +395,11 @@ class HealthMonitor(object):
         if self.degraded_reasons:
             self.emit("WARN", "lifecycle.degraded_start", "Started in degraded mode.")
         if prev and prev["classification"] == "unclean":
-            self.emit("WARN", "lifecycle.previous_stop_unclean", "The previous run stopped unexpectedly.")
+            extra = {"ms": self.marker.previous_ran_ms} if self.marker.previous_ran_ms is not None else {}
+            self.emit("WARN", "lifecycle.previous_stop_unclean", "The previous run stopped unexpectedly: %s" % prev.get("text", ""), **extra)
+        for job in getattr(self.marker, "interrupted_jobs", []):
+            if job in obs_schema.JOBS:
+                self.emit("WARN", "job.interrupted", "A job was running when the previous run stopped, so it did not finish.", job=job)
         # a first full reading of everything, so the page is never empty after start-up
         self._minute_tier(now, first=True)
         self._quarter_tier(now, db_result=(ok, ms, reason))
@@ -1046,9 +1040,7 @@ class HealthMonitor(object):
         if getattr(self, "_settle_job_failed", False) and "job" not in reasons:
             reasons.append("job")
         if reasons and "message" not in self._settle:
-            self._settle["message"] = ("The new version is using more %s than before. Roll back from Updates, or restart and watch."
-                                       % {"errors": "errors", "connections": "archive connections", "memory": "memory",
-                                          "job": "failed scheduled work"}.get(reasons[0], "resources"))
+            self._settle["message"] = copy.SETTLE_MORE.format(what=copy.SETTLE_WHAT.get(reasons[0], "resources"))
 
     def _finish_settle(self, now, passed):
         self._settle["state"] = "passed" if passed else "failed"
@@ -1148,8 +1140,21 @@ class HealthMonitor(object):
     def status(self, now=None):
         state, parts, notice = self.app_state(now)
         alerting = any(c.get("state") in ("ok", "warning") for c in (self._provider("alerting") or []))
-        return api.StatusResponse(state=state, parts=[api.StatusPart(k, s) for k, s in parts], notice=notice,
-                                  alerting_on=alerting).to_dict()
+        out = api.StatusResponse(state=state, parts=[api.StatusPart(k, s) for k, s in parts], notice=notice,
+                                 alerting_on=alerting).to_dict()
+        out.pop("disk_free", None)
+        out.pop("as_of", None)   # present only while the part they describe is degraded
+        degraded = {k for k, s in parts if s == "degraded"}
+        if "disk" in degraded:
+            free = (gauges.disk_reading(self.data_dir) or (None,))[0]
+            out["disk_free"] = _size(free) if free is not None else None
+        for vendor in ("okta", "opa"):
+            if vendor in degraded:
+                last_ok = (self._vendors.get(vendor) or {}).get("last_ok")
+                if last_ok:
+                    out["as_of"] = _iso(last_ok)
+                    break
+        return out
 
 
 HEALTH_NEVER = copy.HEALTH_NEVER_CHECKED
