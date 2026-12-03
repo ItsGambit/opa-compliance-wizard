@@ -60,7 +60,9 @@ if __name__ == "__main__":  # ocw_cli imports this module by name: it must be th
     sys.modules.setdefault("ocw_activate", sys.modules["__main__"])
 
 import ocw_bundle  # noqa: E402
+import ocw_guard  # noqa: E402
 import ocw_host  # noqa: E402
+import ocw_report  # noqa: E402
 import ocw_trust  # noqa: E402
 
 ACTIVATOR_VERSION = "5.53.0"
@@ -84,7 +86,7 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
            "version_failed_before", "in_flight", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
            "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "bad_trust", "internal_error", "needs_install_sh",
            "confirm_required", "rollback_unavailable", "no_backup", "action_unsupported", "prune_refused", "target_changed",
-           "needs_operator"}
+           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed"}
 # --- what every reason says (5.51.0) ------------------------------------------------------------------------------------
 # One source for the CLI and the web page: the activator writes reason_text (what happened), changed (whether anything on the
 # server changed) and next_step (what to do) into the run's state, so the two cannot drift. Every message says all three, in plain
@@ -98,7 +100,7 @@ BUNDLE_STEP = "Download the support bundle (Audit Log, the upgrade.failed entry)
 INSTALL_STEP = "From the unpacked release folder, run `sudo server/install.sh --refresh-updater`, then try again."
 STATUS_STEP = "`sudo ocw-updater status`"
 # The commands next_step may name (the test checks each against the real command line parser).
-NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
+NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
                       "sudo server/install.sh --refresh-updater", "sudo server/install.sh")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
@@ -168,6 +170,13 @@ REASON_TEXT = {
     "needs_install_sh": ("This change needs the installer.", "From the unpacked release folder, run `sudo server/install.sh` as the release notes say."),
     "rollback_unavailable": ("There is no previous release to go back to, or the 24-hour rollback window has passed.",
                              "Nothing to do. Request the release you want instead."),
+    "archive_damaged": ("The archive was found damaged after the previous version stopped, and could not be restored automatically.",
+                        "Run " + STATUS_STEP + " and read the upgrade report. If the report says nothing after the backup time matters, run "
+                        "`sudo ocw-updater restore --confirm RESTORE`; otherwise " + BUNDLE_STEP),
+    "archive_restored": ("The archive was damaged after the previous version stopped; the backup from this upgrade was put back, and the "
+                         "previous version is still running.",
+                         "Keep the damaged copy for support until they say it can go. " + BUNDLE_STEP),
+    "app_start_failed": ("The new version could not start.", "The previous release is running. " + BUNDLE_STEP),
     "internal_error": ("The updater hit an unexpected error.", BUNDLE_STEP + " It names the correlation id."),
 }
 for _code, _what in _HEALTH_WHAT.items():
@@ -186,7 +195,11 @@ def describe_reason(code, result=None, detail=None, installed=None):
         text = "There was not enough free disk space " + detail[len("not enough free disk space "):] + "."
     elif code == "version_not_newer" and installed:
         text = f"This server already runs {installed} (the same or a newer version)."
-    if code in ("rollback_failed", "needs_operator") or result == "failed_needs_operator":
+    if code == "archive_damaged":
+        changed = "The service is stopped so that nothing writes to the damaged archive."
+    elif code == "archive_restored":
+        changed = "The archive was restored from this upgrade's backup and the previous version is running on it."
+    elif code in ("rollback_failed", "needs_operator") or result == "failed_needs_operator":
         changed = CHANGED_UNKNOWN
     elif result == "rolled_back":
         changed = CHANGED_BACK
@@ -224,6 +237,13 @@ _ACTOR = re.compile(r"[^\x20-\x7e]")
 
 class Killed(BaseException):
     """A simulated kill (fault injection): not catchable by `except Exception`."""
+
+
+class ArchiveDamaged(Exception):
+    """The post-stop check found the archive damaged (or missing): nothing may be started on it."""
+    def __init__(self, label, result, step="archive_check"):
+        super().__init__("the archive was found damaged after the application stopped: " + str(result.get("detail"))[:200])
+        self.label, self.result, self.step, self.code, self.detail = label, result, step, "archive_damaged", {}
 
 
 class StepFailed(Exception):
@@ -310,6 +330,8 @@ class Cfg:
         self.quiesce_path = os.path.join(self.upgrade, "quiesce.json")           # "start no new sync until ..." (read by the application)
         self.backups_status = os.path.join(self.upgrade, "backups-status.json")  # names, sizes, dates, integrity (no paths)
         self.work = os.path.join(self.upgrade, "work")
+        self.reports = os.path.join(self.upgrade, "reports")                     # <run>/report.jsonl + report.txt (5.60.0)
+        self.damaged = os.path.join(self.upgrade, "damaged")                     # root-only: <run>/ holds a damaged archive moved aside
         self.done = os.path.join(self.upgrade, "requests-done")
         self.lock_path = os.path.join(self.upgrade, "lock")
         self.trust_path = os.path.join(self.updater_dir, "trust.json")
@@ -624,6 +646,7 @@ class Updater:
         self._secrets = None
         self._gate_skip_logged = set()
         self._run_units = None   # the units of this run, fixed at its first restart (see restart_all)
+        self.rep = None          # the run's ReportWriter (5.60.0)
 
     # faults / kills
     def fault(self, name):
@@ -653,14 +676,115 @@ class Updater:
         if step in STEP_ORDER[STEP_ORDER.index("preflight"):-1] or step == "rolling_back":
             self.quiesce()  # ten minutes from every step: the file covers the whole run
         log("INFO", f"step {step} started")
+        self.rec_step("step.started", step)
         self.kill_point(step)
 
     def finish(self, step, **detail):
         secs = round(self.host.now() - getattr(self, "_step_t", self.host.now()), 1)
         self.st["steps_done"].append({"step": step, "at": iso(self.host.now()), "seconds": secs, "detail": detail})
         self.persist()
+        self.rec_step("step.finished", step, seconds=secs, facts=detail)
         self.audit("upgrade.step", {"step": step, "label": STEP_LABEL.get(step, step), "seconds": secs, **detail,
                                     "version_from": self.st.get("version_from"), "version_to": self.st.get("version_to")})
+
+    # --- the upgrade report (5.60.0) ---------------------------------------------------------------------------------
+    def open_report(self, how):
+        """Start (or continue) this run's record. Never raises: an upgrade is not blocked by its own paperwork."""
+        cid = (self.st or {}).get("correlation_id")
+        self.rep = None
+        if not cid or not ocw_report.RUN_ID.match(str(cid)):
+            return
+        try:
+            red = ocw_bundle.Redactor(secret_values=[v for k, v in self.cfg.env_values().items() if ocw_bundle.SENSITIVE_NAME.search(k)],
+                                      include_hosts=False)
+            w = ocw_report.ReportWriter(os.path.join(self.cfg.reports, cid), cid, scrub=red.redact, now=self.host.now, gid=self.gid)
+        except (OSError, ValueError) as exc:
+            log("WARN", f"could not open the upgrade report: {exc}")
+            return
+        if w.broken:
+            log("WARN", w.broken)
+            return
+        self.rep = w
+        if w.seq == 0:
+            self.rec("run.started", None, None, None,
+                     {"version_from": self.st.get("version_from"), "version_to": self.st.get("version_to"), "how": how,
+                      "signature": "verified" if self.st.get("signed_by") else "not checked", "key_id": self.st.get("signed_by"),
+                      "sha256_prefix": (self.st.get("sha256") or "")[:12] or None, "updater_version": ACTIVATOR_VERSION,
+                      "schema_before": self.st.get("schema_before")},
+                     "Started a %s from %s to %s." % (self.st.get("action") or "run", self.st.get("version_from"), self.st.get("version_to")))
+
+    def rec(self, event, step=None, ok=None, seconds=None, facts=None, text=""):
+        if self.rep is None:
+            return
+        try:
+            self.rep.emit(event, step, ok, seconds, facts, text)
+        except Exception as exc:  # noqa: BLE001
+            log("WARN", f"upgrade report not written: {type(exc).__name__}")
+
+    _REPORT_STEPS = {"validated": ("validate", "Checked the request and the release signature"),
+                     "downloaded": ("validate", "Received the release file"), "staged": ("validate", "Verified and staged the release"),
+                     "preflight": ("preflight", "Checked free space and that no sync was running"), "backup": ("backup", "Backed up the archive"),
+                     "switching": ("switch", "Switched the code to the new version"), "health_check": ("health", "Ran the health checks"),
+                     "rolling_back": ("rollback_switch", "Put the previous version back")}
+
+    def rec_step(self, event, step, seconds=None, facts=None):
+        m = self._REPORT_STEPS.get(step)
+        if not m:
+            return
+        name, text = m
+        if step == "switching" and self.st.get("version_to"):
+            text = "Switched the code to %s" % self.st["version_to"]
+        if step == "rolling_back":
+            text = "Put the previous version back"
+        self.rec(event, name, True if event == "step.finished" else None, seconds, facts or {}, text)
+
+    def _finish_report(self):
+        """The RESULT block (final_state) and report.txt, from the record. Called once from _history()."""
+        if self.rep is None:
+            return
+        st, c = self.st, self.cfg
+        res = st.get("result")
+        ver_to = st.get("version_to")
+        switched_back = res == "rolled_back"
+        running = {"completed": ver_to, "rolled_back": st.get("rolled_back_to") or st.get("version_from")}.get(res)
+        if res == "failed" and not st.get("switched"):
+            running = st.get("version_from")
+        if st.get("action") == "restore" and res == "completed":
+            running = installed_version(c)
+        selected = link_version(c.current) or installed_version(c)
+        if res in ("completed", "rolled_back") or (res == "failed" and not st.get("switched")):
+            svc, since = "running", None
+        elif st.get("stopped_at"):
+            svc, since = "stopped", st.get("stopped_at")
+        else:
+            svc, since = "unknown", None
+        health = st.get("rollback_health") if switched_back else st.get("health")
+        checks = {"code": "health.version" if running and health else "run state", "service": "health.unit_active" if svc == "running" and health
+                  else ("systemctl stop" if svc == "stopped" else "run state"),
+                  "archive": (st.get("archive") or {}).get("check")}
+        if res == "failed" and not st.get("switched"):
+            checks["code"] = checks["service"] = "the run stopped before the switch"
+        facts = ocw_guard.final_facts(st, selected, running, svc, since, checks, len(HEALTH_CHECKS), len(health) if health else None)
+        if not (st.get("archive")):
+            facts["archive"]["state"] = "not_touched" if not st.get("switched") else "not_checked"
+        self.rec("final_state", None, res in ("completed",), None, facts, ocw_report.RESULT_HEAD.get(facts["result"], ""))
+        try:
+            events = ocw_report.read_events(self.rep.path)
+            text = ocw_report.render(events)
+            directory = os.path.dirname(self.rep.path)
+            tmp = os.path.join(directory, "report.txt.tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o640)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                os.fchmod(fh.fileno(), 0o640)
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if self.gid is not None and os.geteuid() == 0:
+                os.chown(tmp, 0, self.gid)
+            os.replace(tmp, os.path.join(directory, "report.txt"))
+        except OSError as exc:
+            log("WARN", f"could not write report.txt: {exc.strerror}")
+        self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
 
     # maintenance page
     def page(self, mode, step):
@@ -1056,6 +1180,7 @@ class Updater:
         self.begin("preflight")
         self.preflight(req, artifact)
         self.finish("preflight", **self.st.get("preflight", {}))
+        self.pause_writes()
         self.begin("backup")
         self.backup()
         b = self.st.get("backup") or {}
@@ -1280,9 +1405,25 @@ class Updater:
         status, body = self.host.http_get(c.backend_port, "/healthz")
         self.st["baseline"] = {"healthz": _healthz_status(body) if status == 200 else None}
 
+    def pause_writes(self):
+        """5.60.0: from the start of the backup the maintenance page is up and syncs are paused, so no user writes to the archive
+        between the backup and the stop and the last state the backup holds is a true one. Costs the backup's time as downtime."""
+        self.st["writes_paused_from"] = iso(self.host.now())
+        self.st["maintenance_from"] = "backup"
+        self.quiesce()
+        self.page("upgrading", "backup")
+        self.persist()
+        self.rec("step.finished", "pause_writes", True, 0, {"since": self.st["writes_paused_from"]},
+                 "Paused syncs and showed the maintenance page before the backup")
+
     def backup(self):
         c = self.cfg
         db = c.db_path()
+        started_at = iso(self.host.now())
+        try:
+            sync_running = bool(self.host.db_tool(["snapshot", db]).get("sync_running"))
+        except (OSError, ocw_host.HostError):
+            sync_running = True
         ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.host.now()))
         ver = self.st["version_to"]
         for d in (c.work, c.backups):
@@ -1307,7 +1448,8 @@ class Updater:
                 pass
             code = "disk_space" if res.get("enospc") else "backup_failed"
             raise StepFailed(code, "the archive backup failed: " + str(res.get("error") or res.get("integrity_check")), "backup")
-        record = {"name": name, "exists": res.get("exists", False), "integrity": res.get("integrity_check", "n/a"), "size": 0}
+        record = {"name": name, "exists": res.get("exists", False), "integrity": res.get("integrity_check", "n/a"), "size": 0,
+                  "run": self.st.get("correlation_id"), "started_at": started_at, "sync_running_at_start": sync_running}
         if res.get("exists"):
             dest = os.path.join(c.backups, name)
             # The work directory belongs to the application account: copy from a file descriptor opened without following
@@ -1345,6 +1487,16 @@ class Updater:
                 raise StepFailed("backup_failed", "the root-only backup copy failed its integrity check: " + str(verdict)[:120], "backup")
             record["size"] = os.path.getsize(dest)
             record["path"] = dest
+            try:   # the heads the backup holds, read immutable (no -wal / -shm beside the root-only copy)
+                hc = sqlite3.connect(f"file:{dest}?immutable=1", uri=True)
+                try:
+                    record["chain_heads"] = {str(r[0]): str(r[1]) for r in hc.execute("SELECT environment_id, head_hash FROM chain_heads")}
+                except sqlite3.OperationalError:
+                    record["chain_heads"] = {}
+                finally:
+                    hc.close()
+            except sqlite3.Error:
+                pass
         for src, label in ((c.audit_log, "audit_log"), (os.path.join(c.data, "access_control.json"), "access_control")):
             if os.path.exists(src):
                 ext = ".jsonl" if label == "audit_log" else ".json"
@@ -1355,6 +1507,7 @@ class Updater:
                     if exc.errno == errno.ENOSPC:
                         raise StepFailed("disk_space", "the disk filled up while copying files", "backup")
                     raise StepFailed("backup_failed", f"cannot copy {label}: {exc.strerror}", "backup")
+        record["at"] = iso(self.host.now())
         self.st["backup"] = record
 
     # --- nginx -------------------------------------------------------------------------------------
@@ -1637,18 +1790,178 @@ class Updater:
         self.host.switch_symlink(c.current, os.path.join("releases", version))
 
     def restart_all(self, label):
+        """Stop the application, CHECK THE ARCHIVE THROUGH SQLITE while nothing has it open, then start every unit (5.60.0).
+        Nothing is ever started on a damaged archive: ArchiveDamaged is raised instead (the callers decide what comes next)."""
         # Fixed here, before anything is restarted, and reused by the health checks, the rollback and the finish: a gate that is
         # running (but disabled) is restarted AND checked even if the new release kills it, and a gate that was skipped stays skipped.
         if self._run_units is None:
             self._run_units = self.live_units()
         self._pids_before = {u: self.host.unit_prop(u, "MainPID") for u in self.units()}
+        pre = {"upgrade": "", "rollback": "rollback_"}.get(label, "")
+        be = self.cfg.backend_service
+        t0 = self.host.now()
+        self.rec("step.started", pre + "stop", text="Stopping the application")
+        ok, out = self.host.stop(be)
+        how = self._how_stopped(be, ok)
+        self.st["stopped_at"] = iso(self.host.now())
+        self.rec("step.finished", pre + "stop", ok, self.host.now() - t0, {"unit": be, "how": how, "inactive_at": self.st["stopped_at"]},
+                 "Stopped the application (%s)" % how)
+        if not ok:
+            raise StepFailed("restart_failed", "the application did not stop: " + out.strip()[-200:], "restarting")
+        if self.fault("damage_on_stop") and label == "upgrade":   # test mode only (cfg.faults is empty outside it): one shot
+            self.cfg.faults.discard("damage_on_stop")
+            self._damage_archive()
+        self.check_archive(pre + "archive_check", "archive_after_stop" if label == "upgrade" else "archive_before_start", label)
+        t1 = self.host.now()
+        self.rec("step.started", pre + "start", text="Starting the application")
         failed = []
         for u in self.units():
             ok, out = self.host.restart(u)
             if not ok:
                 failed.append(f"{u}: {out.strip()[-200:]}")
+        self.st["restarted_at"] = iso(self.host.now())
+        self.rec("step.finished", pre + "start", not failed, self.host.now() - t1, {"units": self.units(), "detail": "; ".join(failed)[:300]},
+                 "Started %s" % ("the services" if not failed else "the services (some did not start)"))
         if failed:
             raise StepFailed("restart_failed", "a service did not restart: " + "; ".join(failed), "restarting")
+
+    def _how_stopped(self, unit, ok):
+        if not ok:
+            return "did not stop"
+        res = self.host.unit_prop(unit, "Result")
+        return {"success": "clean stop", "timeout": "timed out and was killed"}.get(res, "stopped" if not res else "stopped, result " + res[:30])
+
+    def _damage_archive(self):
+        """Test fault only: overwrite the archive's first page, as the incident did."""
+        with open(self.cfg.db_path(), "r+b") as fh:
+            fh.write(b"\0" * 4096)
+
+    def check_archive(self, step, check, label):
+        """The post-stop integrity check, through SQLite as the application account (never a raw open). Records it; raises
+        ArchiveDamaged when the file is damaged or has gone missing; a check that could not run claims nothing and lets the start go on."""
+        c = self.cfg
+        self.rec("step.started", step, text="Checking the archive after the application stopped")
+        res = self.host.archive_check(c.db_path(), timeout=60 if c.fast else 600)
+        verdict = res.get("verdict")
+        if verdict == "ok" and res.get("exists") is False and (self.st.get("backup") or {}).get("exists"):
+            verdict, res = "damaged", dict(res, detail="the archive file is missing")
+        at = iso(self.host.now())
+        text = {"ok": "Checked the archive after the application stopped", "damaged": "Checked the archive after the application stopped",
+                "not_checked": "Could not check the archive after the application stopped"}.get(verdict, "Checked the archive")
+        self.rec("check", step, True if verdict == "ok" else (False if verdict == "damaged" else None), res.get("seconds"),
+                 {"check": check, "verdict": verdict, "detail": str(res.get("detail"))[:300], "seconds": res.get("seconds")}, text)
+        prev = self.st.get("archive") or {}
+        if verdict == "damaged":
+            self.st["archive"] = {"state": "damaged_not_restored", "check": check, "at": at, "detail": str(res.get("detail"))[:200],
+                                  "backup_at": (self.st.get("backup") or {}).get("at")}
+        elif prev.get("state") == "restored":
+            prev["rechecked_at"] = at
+        else:
+            self.st["archive"] = {"state": "intact" if verdict == "ok" else "not_checked", "check": check, "at": at,
+                                  "detail": str(res.get("detail"))[:200]}
+        self.persist()
+        if verdict == "damaged":
+            raise ArchiveDamaged(label, res, step)
+        return res
+
+    # --- a damaged archive: restore it when that is provably safe, else stop and ask an operator (5.60.0) -------------------------
+    def archive_damaged_forward(self, ad):
+        """The new version has not been started. Restore the same run's backup if every piece of evidence holds, then STAY ON THE
+        OLD VERSION (the upgrade counts as failed); otherwise stop with the service down."""
+        stop_iso = self.st.get("stopped_at") or iso(self.host.now())
+        ev = ocw_guard.restore_evidence(self.cfg, self.st, stop_iso, read_json)
+        for e in ev:
+            self.rec("evidence", "restore", e["held"], None, e, "%s: %s" % ("Held" if e["held"] else "NOT held", ocw_report.EVIDENCE_TEXT.get(e["item"], e["item"])))
+        missing = [e["item"] for e in ev if not e["held"]]
+        if missing:
+            self.rec("decision", None, None, None, {"decision": "no_auto_restore", "missing": missing},
+                     "Did not restore automatically: could not prove " + ", ".join(ocw_report.EVIDENCE_TEXT.get(m, m) for m in missing))
+            return self.stop_archive_damaged(ad)
+        self.rec("decision", None, None, None, {"decision": "auto_restore"}, "Restoring the backup taken in this run: every piece of evidence held")
+        try:
+            self.auto_restore(stop_iso)
+        except (StepFailed, OSError, ocw_host.HostError, ArchiveDamaged) as exc:
+            self.rec("step.finished", "restore", False, None, {"detail": str(exc)[:300]}, "Restoring the backup failed")
+            return self.stop_archive_damaged(ad, extra="The automatic restore failed: " + str(exc)[:200])
+        self.rec("decision", None, None, None, {"decision": "stay_on_old_version"},
+                 "Staying on the previous version: an upgrade that damaged or met a damaged archive counts as failed")
+        f = StepFailed("archive_restored", "the archive was restored from this upgrade's backup", "archive_check")
+        f.no_blame = True
+        return self.rollback_after(f)
+
+    def auto_restore(self, stop_iso):
+        c = self.cfg
+        b = self.st["backup"]
+        db = c.db_path()
+        t0 = self.host.now()
+        self.rec("step.started", "restore", text="Restoring the backup")
+        os.makedirs(c.work, exist_ok=True)
+        if self.uid is not None and os.geteuid() == 0:
+            os.lchown(c.work, self.uid, self.gid)
+        os.chmod(c.work, 0o700)
+        staged_copy = os.path.join(c.work, "restore-copy.db")
+        safe_copy(b["path"], staged_copy, 0o600, self.uid, self.gid)
+        beside = db + ".restoring"
+        res = self.host.db_tool(["restore", staged_copy, beside])
+        try:
+            os.unlink(staged_copy)
+        except OSError:
+            pass
+        if not res.get("ok"):
+            raise StepFailed("backup_failed", "the backup copy failed its integrity check: " + str(res.get("error") or res.get("integrity_check")))
+        for d in (c.damaged, os.path.join(c.damaged, self.st["correlation_id"])):   # root-only, never deleted automatically
+            os.makedirs(d, mode=0o700, exist_ok=True)
+            if not stat.S_ISDIR(os.lstat(d).st_mode):
+                raise StepFailed("backup_failed", "the folder for the damaged copy is not a plain folder")
+            os.chmod(d, 0o700)
+        aside = os.path.join(c.damaged, self.st["correlation_id"], os.path.basename(db))
+        self.st["damaged_aside"] = {"db": db, "to": aside}   # recorded BEFORE anything moves: resume puts it back if the run dies between the moves
+        self.persist()
+        for ext in ("", "-wal", "-shm"):
+            if os.path.lexists(db + ext):
+                shutil.move(db + ext, aside + ext)
+        self.kill_point("restore_swap")
+        os.replace(beside, db)
+        if self.uid is not None and os.geteuid() == 0:
+            os.lchown(db, self.uid, self.gid)
+        chk = self.host.archive_check(db, timeout=60 if c.fast else 600)
+        self.rec("check", "restore", chk.get("verdict") == "ok", chk.get("seconds"),
+                 {"check": "archive_restored", "verdict": chk.get("verdict"), "detail": str(chk.get("detail"))[:200]},
+                 "Checked the restored archive")
+        if chk.get("verdict") != "ok":
+            raise StepFailed("backup_failed", "the restored archive did not pass its check: " + str(chk.get("detail"))[:200])
+        self.st["archive"] = {"state": "restored", "check": "archive_restored", "at": stop_iso, "backup_at": b.get("at"),
+                              "damaged_copy": os.path.dirname(aside), "lost_window": None, "name": b.get("name")}
+        self.st["damaged_aside"]["done"] = True
+        self.persist()
+        self.rec("step.finished", "restore", True, self.host.now() - t0,
+                 {"backup": b.get("name"), "backup_at": b.get("at"), "damaged_copy": os.path.dirname(aside)},
+                 "Put back the backup taken at %s" % ocw_report.clock(b.get("at")))
+
+    def stop_archive_damaged(self, ad, extra=""):
+        """Not restorable: select the previous code (nothing is started), leave the service stopped behind the maintenance page."""
+        try:
+            target = link_version(self.cfg.previous)
+            if target and os.path.isdir(os.path.join(self.cfg.releases, target)):
+                if self.st.get("nginx_applied"):
+                    self.nginx_restore()
+                self.switch_to(target)
+                self.restore_service_settings()
+                self.rec("step.finished", "rollback_switch", True, None, {"to": target}, "Selected the previous version (%s); did not start it" % target)
+        except (OSError, StepFailed, ocw_host.HostError) as exc:
+            log("WARN", f"could not select the previous release: {exc}")
+        return self.needs_operator((str(ad) + " " + extra).strip(), code="archive_damaged")
+
+    def capture_app_errors(self, since_iso, version_label, step="health"):
+        """The application's own reason for a failed start, quoted (scrubbed by the writer)."""
+        try:
+            found = ocw_guard.app_errors(self.cfg, self.host, since_iso, self.cfg.backend_service, read_json)
+        except Exception as exc:  # noqa: BLE001
+            log("WARN", f"could not read the application's start-up error: {type(exc).__name__}")
+            return
+        for e in found:
+            self.rec("app_error", step, False, None, {"source": e["source"], "quote": e["quote"], "at": e["at"], "unit_version": version_label},
+                     "The %s version reported: %s" % (version_label, e["quote"][:200]))
 
     # --- health -----------------------------------------------------------------------------------
     def wait_for(self, fn, seconds, every=1):
@@ -1788,6 +2101,7 @@ class Updater:
                    "reason_code": None, "bundle": None, "action_id": req.get("action_id"), "requested_by": req.get("actor"),
                    "activator_version": ACTIVATOR_VERSION}
         self.persist()
+        self.open_report({"cli": "command", "app": "page"}.get(req.get("origin"), "schedule" if str(req.get("correlation_id", "")).startswith("sched") else "page"))
         try:
             self.prepare(req)
         except StepFailed as f:
@@ -1808,6 +2122,8 @@ class Updater:
                 raise Killed("after_switch")
             self.finish("switching", current=ver, previous=old_link)
             self.step_restart_and_check(ver)
+        except ArchiveDamaged as ad:
+            return self.archive_damaged_forward(ad)
         except StepFailed as f:
             return self.rollback_after(f)
         except Killed:
@@ -1831,6 +2147,7 @@ class Updater:
         self.page("upgrading", "health_check")
         ok, results = self.run_health(ver)
         self.st["health"] = results
+        self.rec_health(results)
         after = self.st.get("schema_after")
         if after is not None and before is not None and after != before:
             self.audit("upgrade.migrated", {"schema_from": before, "schema_to": after,
@@ -1843,6 +2160,12 @@ class Updater:
         if not ok:
             raise StepFailed(HEALTH_REASON[failed["id"]], failed["detail"], "health_check", {"check": failed["id"]})
         self.finish("health_check", passed=len(passed), total=len(HEALTH_CHECKS))
+
+    def rec_health(self, results, rollback=False):
+        for r in results:
+            self.rec("check", "rollback_health" if rollback else "health", bool(r["ok"]), None,
+                     {"check": "health." + r["id"], "detail": str(r.get("detail"))[:200], "verdict": "ok" if r["ok"] else "failed"},
+                     "Health check %s: %s" % (r["id"], "passed" if r["ok"] else "failed"))
 
     def complete(self, req):
         c = self.cfg
@@ -1884,8 +2207,12 @@ class Updater:
         return "completed"
 
     def _history(self):
+        self._finish_report()
         line = {k: self.st.get(k) for k in ("correlation_id", "action", "version_from", "version_to", "result", "reason_code",
                                             "started_at", "updated_at", "action_id", "seconds", "reason_text", "changed", "next_step", "service_settings")}
+        line["report"] = (self.st.get("report") or {}).get("run")
+        line["report_result"] = (self.st.get("report") or {}).get("result")
+        line["archive_state"] = (self.st.get("report") or {}).get("archive")
         line["backup"] = (self.st.get("backup") or {}).get("path")
         line["bundle"] = (self.st.get("bundle") or {}).get("name")
         b = self.st.get("backup") or {}
@@ -1925,6 +2252,9 @@ class Updater:
         self.st["failure"] = {"step": f.step or self.st.get("step"), "reason_code": f.code if f.code in REASONS else "internal_error",
                               "detail": str(f)[:500], "at": iso(self.host.now())}
         log("ERROR", f"upgrade failed at {self.st['failure']['step']}: {f.code}: {f}")
+        if self.st.get("restarted_at") and f.code != "archive_restored":
+            self.capture_app_errors(self.st.get("stopped_at") or self.st["started_at"], "new", "health")
+            self.rec("step.finished", "health", False, None, {"detail": str(f)[:300], "check": f.code}, "The new version did not pass: " + str(f)[:200])
         try:
             return self.rollback(trigger="automatic", failure=f)
         except Killed:
@@ -1947,14 +2277,19 @@ class Updater:
         self.restore_service_settings()
         try:
             self.restart_all("rollback")
+        except ArchiveDamaged as ad:
+            return self.needs_operator(str(ad), code="archive_damaged")
         except StepFailed as exc:
             return self.needs_operator(str(exc))
+        self.st["rollback_restarted_at"] = iso(self.host.now())
         ok, results = self.run_health(target, rollback=True)
+        self.rec_health(results, rollback=True)
         if self.fault("rollback_fail"):
             ok, results = False, results + [{"id": "injected", "ok": False, "detail": "injected fault: rollback health failed"}]
         self.st["rollback_health"] = results
         if not ok:
             bad = next((r for r in results if not r["ok"]), {"detail": "unknown"})
+            self.capture_app_errors(self.st.get("stopped_at") or self.st["started_at"], "previous", "rollback_health")
             return self.needs_operator("health checks failed after the rollback: " + bad["detail"])
         self.page_off()
         secs = round(self.host.now() - t_start, 1)
@@ -1977,19 +2312,21 @@ class Updater:
                                           "schema_after": self.st.get("schema_after")})
         return "rolled_back"
 
-    def needs_operator(self, why):
+    def needs_operator(self, why, code="rollback_failed"):
         self.st.update(result="failed_needs_operator", step="failed_needs_operator", operator_reason=why[:500],
-                       reason_code="rollback_failed")
-        self.say("rollback_failed")
+                       reason_code=code)
+        self.say(code)
+        self.rec("decision", None, None, None, {"decision": "needs_operator", "reason": code}, "Stopped and asked an operator: " + why[:200])
         self.page("needs_operator", "restarting")
         self.persist()
-        log("CRIT", "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. An operator must run `ocw-updater status`. " + why[:300])
+        log("CRIT", ("UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. " if code == "archive_damaged"
+                     else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater status`. " + why[:300])
         self.make_bundle()
-        if self.st.get("version_to"):
+        if self.st.get("version_to") and code == "rollback_failed":
             self.record_failure(self.st["version_to"], "rollback_failed")
         self._history()
         self.audit("upgrade.failed", {"version_from": self.st.get("version_from"), "version_to": self.st.get("version_to"),
-                                      "step": (self.st.get("failure") or {}).get("step") or "rolling_back", "reason_code": "rollback_failed",
+                                      "step": (self.st.get("failure") or {}).get("step") or "rolling_back", "reason_code": code,
                                       "detail": why[:300], "rollback": "failed: operator needed", "bundle": self.st.get("bundle"),
                                       "original_failure": self.st.get("failure")})
         return "failed_needs_operator"
@@ -2308,6 +2645,9 @@ class Updater:
         self.t0 = parse_iso(st.get("started_at")) or self.host.now()
         step = st["step"]
         log("WARN", f"resuming an interrupted {st.get('action')} (was at step {step})")
+        self.open_report("resume")
+        self.rec("decision", None, None, None, {"decision": "resume", "was_at": step}, "The updater was interrupted at %s and resumed" % step)
+        self._undo_aside()
         self.audit("upgrade.step", {"step": "resume", "was_at": step})
         ver_to, ver_from = st.get("version_to"), st.get("version_from")
         if st.get("action") == "restore":
@@ -2327,11 +2667,24 @@ class Updater:
         try:
             self.st.setdefault("manifest", {})
             self.step_restart_and_check(ver_to)
+        except ArchiveDamaged as ad:
+            return self.archive_damaged_forward(ad)
         except StepFailed as f:
             return self.rollback_after(f)
         req = {"version": ver_to, "correlation_id": st["correlation_id"]}
         self._adoption = ("same", [])
         return self.complete(req)
+
+    def _undo_aside(self):
+        """An automatic restore that died between moving the damaged archive aside and putting the backup in place: the
+        application would start on NO archive. Put the damaged one back first (the check then finds and reports it)."""
+        a = self.st.get("damaged_aside")
+        db = self.cfg.db_path()
+        if a and not a.get("done") and not os.path.exists(db) and os.path.exists(a.get("to", "")):
+            for ext in ("", "-wal", "-shm"):
+                if os.path.lexists(a["to"] + ext):
+                    shutil.move(a["to"] + ext, db + ext)
+            log("WARN", "the automatic restore was interrupted: the damaged archive was put back")
 
     def _resume_restore(self):
         """A restore was interrupted. The one dangerous moment is between moving the live database aside and putting the
@@ -2369,6 +2722,7 @@ class Updater:
         self.st["chain_heads_before"] = snap.get("chain_heads") or {}
         self.st["baseline"] = {"healthz": None}
         self.persist()
+        self.open_report("rollback")
         self.audit("upgrade.step", {"step": "rollback_requested", "requested_by": actor, **self._claim(actor)}, actor_email=actor)
         return self.rollback("operator", failure=None)
 
@@ -2397,6 +2751,7 @@ class Updater:
                    "step": "restoring", "steps_done": [], "started_at": iso(self.host.now()), "result": None, "bundle": None,
                    "requested_by": actor, "manifest": {}, "activator_version": ACTIVATOR_VERSION, "restoring_from": os.path.basename(backup)}
         self.persist()
+        self.open_report("restore")
         self.audit("upgrade.restore_requested", {"backup": os.path.basename(backup), "requested_by": actor, **self._claim(actor)}, actor_email=actor)
         os.makedirs(c.work, exist_ok=True)
         if self.uid is not None and os.geteuid() == 0:
@@ -2429,7 +2784,10 @@ class Updater:
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(db, self.uid, self.gid)
-        self.restart_all("restore")
+        try:
+            self.restart_all("restore")
+        except ArchiveDamaged as ad:
+            return self.needs_operator(str(ad), code="archive_damaged") and "failed_needs_operator"
         self.quiesce()
         ok, results = self.run_health(installed_version(c), rollback=True)
         self.page_off()

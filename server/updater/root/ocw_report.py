@@ -65,13 +65,19 @@ DECISIONS
 
 final_state facts (the RESULT block; each line names its check in `check`):
     result        completed | rolled_back | failed | failed_needs_operator | restored_stayed_on_old | interrupted
-    code          {"selected": ver, "running": ver|null, "check": "health.version"|...}
-    service       {"state": "running"|"stopped"|"unknown", "since": time|null, "check": ...}
-    archive       {"state": ARCHIVE_STATES name, "check": ..., "at": time, "backup_at": time|null, "damaged_copy": path|null,
-                   "lost_window": [t0, t1]|null}
+    code          {"selected": ver, "running": ver|null, "check": CODE_CHECKS name}
+    service       {"state": "running"|"stopped"|"unknown", "since": time|null, "check": SERVICE_CHECKS name}
+    archive       {"state": ARCHIVE_STATES name, "check": ARCHIVE_CHECKS name|null, "at": time, "backup_at": time|null,
+                   "name": backup file name|null, "damaged_copy": path|null, "lost_window": null (nothing was lost) }
+    CODE_CHECKS     "health.version" | "run state" | "the run stopped before the switch"
+    SERVICE_CHECKS  "health.unit_active" | "systemctl stop" | "run state" | "the run stopped before the switch"
+    ARCHIVE_CHECKS  "archive_after_stop" | "archive_before_start" | "archive_restored"
     next          {"code": reason code, "text": the one next step (same words on every screen)}
     not_checked   [ {"check": name, "why": text} ]
     reference     the run id
+
+summary(events) also returns archive_restored (bool: the archive was put back from this run's backup), backup_name, backup_at and
+archive_state, so the Updates page and Activity can flag a restored run without parsing text.
 """
 
 import json
@@ -79,6 +85,8 @@ import os
 import re
 import stat
 import time
+
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 SCHEMA = 1
 MAX_JSONL = 1024 * 1024
@@ -92,6 +100,9 @@ STEPS = ("validate", "preflight", "pause_writes", "backup", "switch", "stop", "a
          "rollback_switch", "rollback_stop", "rollback_archive_check", "rollback_start", "rollback_health", "bundle", "self_update")
 EVIDENCE = ("backup_this_run", "backup_integrity", "writes_paused", "no_sync_at_backup", "no_write_logged", "chain_heads_equal")
 ARCHIVE_STATES = ("intact", "restored", "damaged_not_restored", "not_checked", "not_touched", "unknown_interrupted")
+CODE_CHECKS = ("health.version", "run state", "the run stopped before the switch")
+SERVICE_CHECKS = ("health.unit_active", "systemctl stop", "run state", "the run stopped before the switch")
+ARCHIVE_CHECKS = ("archive_after_stop", "archive_before_start", "archive_restored")
 RESULTS = ("completed", "rolled_back", "failed", "failed_needs_operator", "restored_stayed_on_old", "interrupted")
 
 EVIDENCE_TEXT = {
@@ -175,8 +186,17 @@ class ReportWriter:
 
     def _open(self):
         try:
-            os.makedirs(self.dir, mode=0o750, exist_ok=True)
-            os.chmod(self.dir, 0o750)
+            parent = os.path.dirname(self.dir)
+            for d in (parent, self.dir):   # one level at a time, each checked BEFORE anything is made inside it: a link is refused
+                try:
+                    os.mkdir(d, 0o750)
+                except FileExistsError:
+                    pass
+                if not stat.S_ISDIR(os.lstat(d).st_mode):
+                    raise OSError("not a plain folder")
+                os.chmod(d, 0o750)
+                if self.gid is not None and hasattr(os, "chown") and os.geteuid() == 0:
+                    os.chown(d, 0, self.gid)
             flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
             self.fd = os.open(self.path, flags, 0o640)
             st = os.fstat(self.fd)
@@ -194,7 +214,7 @@ class ReportWriter:
 
     def _clean(self, value, depth=0):
         if isinstance(value, str):
-            return self.scrub(value)[:MAX_QUOTE * 2]
+            return _CTRL.sub(" ", self.scrub(value[:MAX_QUOTE * 4]))[:MAX_QUOTE * 2]
         if isinstance(value, dict) and depth < 4:
             return {str(k)[:60]: self._clean(v, depth + 1) for k, v in list(value.items())[:60]}
         if isinstance(value, (list, tuple)) and depth < 4:
@@ -325,7 +345,8 @@ def render(events, final=None):
         lines += ["RESULT: " + RESULT_HEAD["interrupted"],
                   "  The updater stopped during \"%s\" at %s UTC. What state the code, the service and the archive are in is not known" %
                   (last.get("step") or "the run", clock(last["t"])),
-                  "  from this record. Run `sudo ocw-updater resume`; it checks the archive before it starts anything."]
+                  "  from this record. The updater finishes or undoes an interrupted run by itself when its service next starts (at boot, or",
+                  "  `sudo systemctl start ocw-upgrade`); it checks the archive before it starts anything. See `sudo ocw-updater status`."]
     lines.append("")
     # WHY
     errs = [e for e in events if e["event"] == "app_error"]
@@ -349,7 +370,7 @@ def render(events, final=None):
         if e["event"] == "step.started":
             open_steps[e.get("step")] = e
         elif e["event"] in ("step.finished", "check"):
-            word = {True: "ok", False: _fail_word(e), None: "done"}[e.get("ok")]
+            word = {True: "ok", False: _fail_word(e), None: _fail_word(e) if _f(e, "verdict") else "done"}[e.get("ok")]
             tail = " (%s)" % human_seconds(e["seconds"]) if e.get("seconds") is not None else ""
             lines.append("  %s  %s ... %s%s" % (clock(e["t"]), _step_label(e), word, tail))
             if _f(e, "detail") and e.get("ok") is False:
@@ -438,8 +459,10 @@ def summary(events):
     fs = next((e for e in reversed(events or []) if e["event"] == "final_state"), None)
     run = (events[0].get("run") if events else "") or ""
     if not fs:
-        return {"result": "interrupted", "code": "", "service": "", "archive": "", "next": "Run `sudo ocw-updater resume`.", "reference": run}
+        return {"result": "interrupted", "code": "", "service": "", "archive": "", "next": "Run `sudo ocw-updater status`.", "reference": run}
     fx = fs["facts"]
-    return {"result": fx.get("result"), "code": _code_line(fx.get("code") or {}), "service": _service_line(fx.get("service") or {}),
+    arch = fx.get("archive") or {}
+    return {"result": fx.get("result"), "archive_restored": arch.get("state") == "restored", "backup_name": arch.get("name"),
+            "backup_at": arch.get("backup_at"), "archive_state": arch.get("state"), "code": _code_line(fx.get("code") or {}), "service": _service_line(fx.get("service") or {}),
             "archive": _archive_line(fx.get("archive") or {}), "next": (fx.get("next") or {}).get("text", ""), "reference": run,
             "why": next((str(_f(e, "quote", "")) for e in events if e["event"] == "app_error"), "")}

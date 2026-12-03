@@ -209,7 +209,21 @@ class SystemHost:
             os.close(fd)
 
     # --- the database tool runs as the application user ------------------------------
-    def db_tool(self, args):
+    def archive_check(self, db, timeout=600):
+        """The check after the application stopped: the archive through SQLite (as the application account), never a raw open of
+        the file. Returns {"verdict": "ok"|"damaged"|"not_checked", "detail", "seconds"}. A tool that cannot run, or runs out of
+        time, is "not_checked": the caller never claims anything then."""
+        t0 = time.time()
+        try:
+            res = self.db_tool(["archive_check", db], timeout=timeout)
+        except HostError as exc:
+            return {"verdict": "not_checked", "detail": str(exc)[:200], "seconds": round(time.time() - t0, 1)}
+        if res.get("verdict") not in ("ok", "damaged", "not_checked"):
+            return {"verdict": "not_checked", "detail": str(res.get("error") or "the check gave no answer")[:200], "seconds": round(time.time() - t0, 1)}
+        res.setdefault("seconds", round(time.time() - t0, 1))
+        return res
+
+    def db_tool(self, args, timeout=3600):
         """Runs `ocw_activate.py _dbtool ...` as the application user (never as
         root: a root SQLite connection could leave root-owned -wal/-shm files
         the application cannot open). Returns the parsed JSON it prints."""
@@ -219,7 +233,7 @@ class SystemHost:
             kwargs = {"user": self.app_uid, "group": self.app_gid, "extra_groups": []}
         try:
             p = subprocess.run([sys.executable, "-I", "-B", script, "_dbtool", *args], stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, text=True, timeout=3600, stdin=subprocess.DEVNULL, **kwargs)
+                               stderr=subprocess.PIPE, text=True, timeout=timeout, stdin=subprocess.DEVNULL, **kwargs)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise HostError(f"database tool failed to run: {exc}")
         try:
@@ -240,6 +254,8 @@ def dbtool_main(argv):
             print(json.dumps(snapshot(argv[1], argv[2] if len(argv) > 2 else None)))
         elif cmd == "backup":
             print(json.dumps(backup(argv[1], argv[2])))
+        elif cmd == "archive_check":
+            print(json.dumps(archive_check(argv[1])))
         elif cmd == "restore":
             print(json.dumps(restore_copy(argv[1], argv[2])))
         else:
@@ -256,6 +272,41 @@ def _ro(db):
     # files the application itself would); a mode=ro connection cannot open a WAL database
     # whose -shm does not exist yet. Only ever called for a database that exists.
     return sqlite3.connect(db, timeout=30)
+
+
+_DAMAGED_WORDS = ("not a database", "malformed", "corrupt", "disk image")
+
+
+def archive_check(db):
+    """The post-stop check (5.60.0). ONLY through SQLite, read-only: never os.open() the archive (closing a raw descriptor
+    drops SQLite's POSIX locks held by the same process, which is what damaged an archive on 2026-12-03). `mode=ro` first; a
+    WAL archive without its -shm cannot be opened that way, so the fallback is a normal connection as the application account
+    (the same open the application itself does). The first page header is checked by SQLite itself: a file that is not a
+    database fails the first statement with "file is not a database". Returns one JSON-able dict."""
+    if not os.path.exists(db):
+        return {"ok": True, "exists": False, "verdict": "ok", "detail": "there is no archive file yet"}
+    last = ""
+    for uri in (f"file:{db}?mode=ro", None):
+        try:
+            conn = sqlite3.connect(uri, uri=True, timeout=30) if uri else sqlite3.connect(db, timeout=30)
+        except sqlite3.Error as exc:
+            last = str(exc)
+            continue
+        try:
+            rows = [str(r[0]) for r in conn.execute("PRAGMA quick_check").fetchmany(5)]
+            if rows == ["ok"]:
+                return {"ok": True, "exists": True, "verdict": "ok", "detail": "quick_check ok", "size": os.path.getsize(db)}
+            return {"ok": False, "exists": True, "verdict": "damaged", "detail": ("quick_check: " + "; ".join(rows))[:300]}
+        except sqlite3.Error as exc:
+            last = str(exc)
+            if any(w in last.lower() for w in _DAMAGED_WORDS):
+                return {"ok": False, "exists": True, "verdict": "damaged", "detail": last[:300]}
+            if uri and "unable to open" in last.lower():
+                continue
+            return {"ok": False, "exists": True, "verdict": "not_checked", "detail": last[:300]}
+        finally:
+            conn.close()
+    return {"ok": False, "exists": True, "verdict": "not_checked", "detail": last[:300]}
 
 
 def snapshot(db, since=None):

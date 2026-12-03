@@ -191,6 +191,7 @@ class FakeHost(ocw_host.SystemHost):
         if cmd == "stop":
             if name in self.units:
                 self.units[name]["ActiveState"] = "inactive"
+                self.serving.pop(name, None)
             return 0, ""
         if cmd == "reload" and rest == ["nginx"]:
             self.reloads += 1
@@ -223,7 +224,7 @@ class FakeHost(ocw_host.SystemHost):
                 return (401, "") if v["ActiveState"] == "active" else (None, "")
         return None, ""
 
-    def db_tool(self, args):
+    def db_tool(self, args, timeout=None):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             ocw_host.dbtool_main(list(args))
