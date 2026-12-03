@@ -76,6 +76,8 @@ ROUTES = {
     ("GET", "path == '/api/banner'"): Route("GET", "/api/banner", "open", None, 200),
     # 5.53.0: the Settings/Updates MFA unlock. status/lock only touch the caller's own window; unlock is one step-up change
     # type (per user, so "open"); the full environment list is behind the unlock, scoped like the public list.
+    ("GET", "path == '/api/diagnostics'"): Route("GET", "/api/diagnostics", "admin", None, 200),  # 5.58.2
+    ("GET", "path == '/api/server_health'"): Route("GET", "/api/server_health", "admin", None, 200),  # 5.58.2
     ("GET", "path == '/api/settings/status'"): Route("GET", "/api/settings/status", "open", None, 200),
     ("GET", "path == '/api/settings/environments'"): Route("GET", "/api/settings/environments", "open", None, 200),
     ("POST", "path == '/api/settings/unlock'"): Route("POST", "/api/settings/unlock", "open", {}, 200, stepup="settings.unlock"),
@@ -361,6 +363,7 @@ def matrix_server(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audi
     monkeypatch.setattr(serve, "_run_evidence_build", lambda *a, **k: started.append(("evidence", a)))
     monkeypatch.setattr(serve._evidence, "_dir_fn", lambda: str(tmp_path / "packages"))
     serve._evidence.reset()
+    serve._diag_last[0] = 0.0  # 5.58.2: the diagnostics rate limit is per process; each test starts fresh
     with serve._sessions_lock:
         serve._seen_owners.clear()
         serve._recorded_identities.clear()  # 5.43.0: each test starts with a fresh DB

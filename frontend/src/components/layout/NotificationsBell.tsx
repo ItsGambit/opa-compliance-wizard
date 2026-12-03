@@ -3,13 +3,13 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, CircleAlert, Download, LockOpen, X } from 'lucide-react'
 import { activateEnvironment, fetchAuditLog } from '../../api/client'
-import { useEnvironments, useWhoami } from '../../api/hooks'
+import { useEnvironments, useServerHealth, useWhoami } from '../../api/hooks'
 import { toast } from '../../hooks/useToast'
-import { countText, deriveNotifications, groupByDay, isUnread, readMarker, writeMarker, type NotificationItem } from '../../utils/notifications'
+import { countText, deriveNotifications, serverHealthNotifications, groupByDay, isUnread, readMarker, writeMarker, type NotificationItem } from '../../utils/notifications'
 import { canAdminFrom } from '../../utils/whoami'
 import { formatDateTimeZone } from '../../utils/format'
 
-const ICONS = { refresh_failed: CircleAlert, update_available: Download, settings_unlocked: LockOpen } as const
+const ICONS = { server_error: CircleAlert, refresh_failed: CircleAlert, update_available: Download, settings_unlocked: LockOpen } as const
 const ICON_TONE = { bad: 'bg-loss-soft text-loss', info: 'bg-accent-dim text-accent-text', neutral: 'bg-neutral-soft text-neutral' } as const
 
 /** The bell in the top bar (5.57.0). Administrators only: for anyone else it renders nothing and fetches nothing. The items come from the newest 200
@@ -32,7 +32,12 @@ export function NotificationsBell() {
     staleTime: 30_000,
     retry: false,
   })
-  const items = useMemo(() => deriveNotifications(entries ?? [], whoami?.email), [entries, whoami?.email])
+  const { data: health } = useServerHealth(canAdmin)
+  const items = useMemo(() => {
+    const base = deriveNotifications(entries ?? [], whoami?.email)
+    const serverItems = serverHealthNotifications(health)
+    return [...serverItems, ...base].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+  }, [entries, whoami?.email, health])
   const unread = items.filter(i => isUnread(i, marker)).length
 
   // Announce a change of the count (politely), but not the first value on load.

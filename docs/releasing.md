@@ -103,11 +103,15 @@ the same way from PowerShell.
 #    write the CHANGELOG entry, run the full test suite (pytest, and in frontend/: npx tsc -b, npm run lint, npm test).
 git commit … && git tag v5.47.0              # releases are built from the TAG only
 python tools/release.py build 5.47.0         # -> release-out/ocw-5.47.0.tar.gz + manifest.json
+python tools/release.py soak release-out/ocw-5.47.0.tar.gz   # 10 minutes of load on every GET route; MUST pass before signing
 python tools/release.py sign release-out/ocw-5.47.0.tar.gz --signer kms --kms-key <key id or alias> \
        --aws-profile <profile> --require-minisign
 ```
 
-`build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
+`soak` (5.58.2) starts the built release's own server, sends it thousands of requests across every GET route from several threads
+for 10 minutes (`--seconds` to change it) and **fails the release** if open files grow by more than 20, threads by more than 5 or memory
+by more than 64 MB after a 20% warm-up, or if at any moment it holds more than 60 files or 40 threads above where it started. It exists because a leak of database connections once ran a server out of file handles after 9
+hours. Do not sign a build that fails it. Run it on Python 3.14 (what production runs) as well as the oldest supported version. `build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
 `manifest.json` (version, commit, build time, `min_upgrade_from`, per-file sha256, changelog excerpt, downtime estimate) and a
 reproducible `.tar.gz`. `sign` makes the four KMS calls (two for the tarball, two for `get-ocw.sh`), writes `ocw-5.47.0.tar.gz.minisig` and `get-ocw.sh.minisig` (trusted comment capped at 4000 bytes),
 and then **verifies its own output** with the app's verifier against `server/release_keys.json` and, with `--require-minisign`, with

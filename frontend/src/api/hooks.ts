@@ -28,6 +28,7 @@ import {
   fetchOverview,
   fetchPeopleList,
   fetchUpgradeNotice,
+  fetchServerHealth,
   fetchUpgradeStatus,
   isSettingsLockedError,
   fetchUserResourceAccess,
@@ -92,6 +93,20 @@ export function useUpgradeStatus(enabled: boolean, pollMs?: number) {
       // 5.53.0: a locked answer is final (retrying it only keeps the page on "Loading…"); anything else gets the usual few tries.
       retry: (count: number, err: unknown) => !isSettingsLockedError(err) && count < 3,
     }),
+  })
+}
+
+/** 5.58.2: the server's health for administrators, every 30 s (nothing is asked of anyone else). */
+export function useServerHealth(enabled: boolean) {
+  return useQuery({
+    queryKey: ['server_health'],
+    queryFn: fetchServerHealth,
+    enabled,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 15_000,
+    retry: false,
   })
 }
 

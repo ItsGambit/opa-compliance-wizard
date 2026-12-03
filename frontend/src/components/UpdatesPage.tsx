@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { ServerHealthPanel } from './ServerHealthPanel'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Download, RefreshCw } from 'lucide-react'
 import { ApiError, checkUpgradeNow, fetchUpgradeStatus, isSettingsLockedError, reviewUpgrade } from '../api/client'
@@ -517,6 +518,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
           <div><button type="button" className="btn-secondary !text-text-dim" onClick={() => { clearRequested(); setRequested(null) }}>Dismiss</button></div>
         </>
       )}
+      <ServerHealthPanel />
       <EvidenceStrip aria-label="Versions" cells={[
         { key: 'installed', label: 'Installed', value: status.installed_version, evidence: status.installed_at ? `installed ${formatDateTime(status.installed_at)}` : undefined },
         { key: 'latest', label: 'Latest stable', value: status.latest?.version ?? 'Not known', na: !status.latest, evidence: state === 'update_available' ? 'An update is available' : undefined },

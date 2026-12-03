@@ -234,6 +234,15 @@ healthy ([Upgrading](upgrading.md#older-servers-that-still-run-from-a-home-direc
 * the units `ocw-stage@.service` (unprivileged staging; optional proxy settings in `/etc/ocw-updater.env`), `ocw-upgrade.path` and
   `ocw-upgrade.service` (root: activate, roll back, resume at boot) are described in [Upgrading](upgrading.md).
 
+### Watching the server's own health (5.58.2)
+
+The server writes one `[health]` line to its log every minute: open files (by kind) against the limit, database connections, threads and
+memory. When one of them keeps rising for five minutes it logs a warning with the rate and, for open files, how long until the server would
+stop answering, and administrators see a banner, a bell item and the Server health card on the Updates page. At start it logs the open-file
+limit and warns when it is below 4096. The shipped service sets `LimitNOFILE=8192` as defence in depth (a slow leak then has far longer to be
+noticed); it is not a fix for a leak. To read the lines: `journalctl -u opa-compliance-wizard | grep '\[health\]'`. Administrators can also
+download a redacted diagnostics file (Updates page, or the red banner) to send to support.
+
 ### Session key and emergency sign-out
 
 `auth_gate.py` signs its cookies with the key at `OPA_SESSION_KEY_PATH` (default `/etc/opa-secrets-wizard-session.key`). The installer

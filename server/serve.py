@@ -48,6 +48,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import create_secret_folders as engine  # noqa: E402
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
+from server import error_tracker as _error_tracker  # noqa: E402
+from server import resource_monitor as _resource_monitor  # noqa: E402
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
 from server.gate_config import SESSION_COOKIE  # noqa: E402
@@ -1059,7 +1061,7 @@ def _deep_verify(environment_id, wait_secs=None):
             }
             _deep_verify_jobs[environment_id] = job
             try:
-                threading.Thread(
+                _DbThread(
                     target=_run_deep_verify, args=(environment_id, job, engine.CORRELATION_ID.get()),
                     daemon=True, name=f"deep-verify-{environment_id[:8]}",
                 ).start()
@@ -1340,7 +1342,7 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
         with _flag_registered("sync", env_id):
             _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, **sync_kwargs)
         return True
-    threading.Thread(
+    _DbThread(
         target=_run_sync_job, args=(env_id, env_name, okta_client, ingestion_scope, owner),
         kwargs=sync_kwargs, daemon=True,
     ).start()
@@ -1499,7 +1501,7 @@ def _start_capture_job(env_id, env_name, owner, kind, model, actor_email, actor_
             return False
         _capture_jobs[env_id] = {"status": "running", "kind": kind, "error": None, "finished_at": None, "started_at": _utc_now_iso()}
     try:
-        threading.Thread(
+        _DbThread(
             target=_run_capture_job,
             args=(env_id, env_name, owner, kind, model, engine.CORRELATION_ID.get(), actor_email, actor_sub, client_ip, user_agent),
             daemon=True,
@@ -1635,7 +1637,7 @@ def _start_refresh_job(env_id, env_name, parts=None, trigger="manual", owner=eng
     try:
         engine.log_audit_event(actor_email, actor_sub, "refresh.started", {"name": env_name, "parts": parts, "trigger": trigger},
                                client_ip=client_ip, user_agent=user_agent)
-        threading.Thread(target=_run_refresh_job, args=(job, ctx), daemon=True, name=f"refresh-{env_id[:8]}").start()
+        _DbThread(target=_run_refresh_job, args=(job, ctx), daemon=True, name=f"refresh-{env_id[:8]}").start()
     except BaseException:
         # The slot was claimed above: never leave it "running" with no thread behind it.
         with _refresh_jobs_lock:
@@ -1685,10 +1687,10 @@ def _run_refresh_job(job, ctx):
     lanes = []  # [(thread, [parts])]
     try:
         if "opa" in job.parts:
-            lanes.append((threading.Thread(target=_run_lane, args=(job, ctx, ["opa"]), daemon=True, name="refresh-opa"), ["opa"]))
+            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, ["opa"]), daemon=True, name="refresh-opa"), ["opa"]))
         okta_lane = [p for p in ("log", "okta") if p in job.parts]
         if okta_lane:
-            lanes.append((threading.Thread(target=_run_lane, args=(job, ctx, okta_lane), daemon=True, name="refresh-okta"), okta_lane))
+            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, okta_lane), daemon=True, name="refresh-okta"), okta_lane))
         for thread, _parts in lanes:
             thread.start()
         _supervise(job, lanes)
@@ -2202,6 +2204,90 @@ def _upgrade_context():
             "sync_hint": Handler._upgrade_sync_hint(), "run": update_service.upgrade_run()}
 
 
+_DIAG_LOCK = threading.Lock()
+_diag_last = [0.0]
+DIAGNOSTICS_MIN_INTERVAL_SECS = 30
+
+
+def _job_state():
+    """5.58.2: the background jobs as counts by status (no environment names or ids), for the diagnostics download."""
+    def counts(jobs, getter):
+        out = {}
+        for job in list(jobs.values()):
+            try:
+                status = str(getter(job))
+            except Exception:
+                status = "unknown"
+            out[status] = out.get(status, 0) + 1
+        return out
+    with _heat_builds_lock:
+        heat = len(_heat_builds)
+    return {
+        "scheduler_thread_alive": any(t.name != "MainThread" and t.is_alive() and getattr(t, "_target", None) is _scheduler_loop for t in threading.enumerate()),
+        "scheduler_stop_requested": _scheduler_stop_event.is_set(),
+        "heat_builds_running": heat,
+        "refresh_jobs": counts(_refresh_jobs, lambda j: getattr(j, "status", None)),
+        "sync_jobs": counts(_sync_jobs, lambda j: j.get("status")),
+        "capture_jobs": counts(_capture_jobs, lambda j: j.get("status")),
+        "access_jobs": counts(_access_jobs, lambda j: j.get("status")),
+        "deep_verify_jobs": counts(_deep_verify_jobs, lambda j: j.get("status")),
+        "threads_by_name": dict(__import__("collections").Counter(t.name.split(" ")[0].split("-")[0] for t in threading.enumerate())),
+    }
+
+
+def _build_diagnostics():
+    from server import diagnostics
+    return diagnostics.build(engine, engine.SCRIPT_VERSION, DEPLOYMENT_MODE, _job_state, _error_tracker.summary)
+
+
+def _server_health():
+    """5.58.2: the body of GET /api/server_health (administrators): the open-handle gauge and the recent errors, with the plain-language
+    messages the bell and the banner show. No names, queries or messages from any request."""
+    import audit_store
+    errors = _error_tracker.summary()
+    pressure = audit_store.file_pressure()
+    process = {"open_database_handles": audit_store.open_connection_count(), "open_files": audit_store.open_file_count(), "file_limit": audit_store.file_limit()}
+    messages = []
+    for label in errors["resource_conditions"]:
+        if label == "open_files" and process["open_files"] and process["file_limit"]:
+            messages.append(f"The server is running out of open files: {process['open_files']} of {process['file_limit']}. Restart it or upgrade.")
+        else:
+            messages.append(f"{_error_tracker.RESOURCE_LABELS[label]} Restart it, and check the server's disk, memory and the Audit Log.")
+    if pressure and "open_files" not in errors["resource_conditions"]:
+        messages.append(f"The server is running out of open files: {pressure['open_files']} of {pressure['limit']}. Restart it or upgrade.")
+    trend = _resource_monitor.alerts()
+    for alert in trend.values():
+        messages.append(_resource_monitor.describe(alert))
+    if errors["warning"]:
+        messages.append(f"The server hit {errors['request_errors_last_hour']} unexpected errors in the last hour. The latest are listed on the Updates page.")
+    return {"process": process, "errors": errors, "messages": messages,
+            "trend": [{k: v for k, v in a.items()} for a in trend.values()],
+            "severity": "critical" if (errors["resource_conditions"] or pressure or any(a["critical"] for a in trend.values()))
+            else ("warning" if (errors["warning"] or trend) else "ok")}
+
+
+def _resource_heartbeat_loop():
+    """5.58.2: every 60 s one INFO line with the server's files, database connections, threads and memory; a figure that keeps rising
+    raises a WARN and the administrators' banner (see server/resource_monitor.py). Never raises, never touches the archive."""
+    while not _scheduler_stop_event.is_set():
+        try:
+            sample = _resource_monitor.take_sample()
+            engine.log("INFO", _resource_monitor.heartbeat_line(sample))
+            _resource_monitor.record(sample, log=engine.log)
+        except Exception as exc:
+            engine.log("WARN", f"[health] The resource heartbeat could not run ({type(exc).__name__}).")
+        _scheduler_stop_event.wait(_resource_monitor.HEARTBEAT_SECONDS)
+
+
+def _warn_if_file_pressure():
+    """5.58.2: one WARN per scheduler poll while the process holds more than half its open-file limit (a leak shows hours early)."""
+    import audit_store
+    pressure = audit_store.file_pressure()
+    if pressure:
+        engine.log("WARN", f"[health] This server has {pressure['open_files']} of {pressure['limit']} open files in use "
+                           f"({pressure['open_database_handles']} database connections). A number that keeps climbing is a leak; restart the service and report it.")
+
+
 def _scheduler_loop():
     """Runs forever in a daemon thread, started once at server boot.
     Every SCHEDULER_POLL_INTERVAL_SECS, checks every saved environment's
@@ -2258,6 +2344,8 @@ def _scheduler_loop():
         update_service.maybe_start(engine.SCRIPT_VERSION)
         # 5.48.0: a scheduled upgrade that has come due is handed to the updater here (or marked missed).
         upgrade_service.tick(engine.SCRIPT_VERSION, _upgrade_context)
+        _warn_if_file_pressure()
+        __import__('audit_store').close_thread_connection()  # 5.58.2: the scheduler holds no connection while it sleeps
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
 
 
@@ -2286,7 +2374,7 @@ def _start_heat_build(env_id, env_name):
             return False
         _heat_builds.add(env_id)
     try:
-        threading.Thread(target=_run_heat_build, args=(env_id, env_name, engine.CORRELATION_ID.get()), daemon=True).start()
+        _DbThread(target=_run_heat_build, args=(env_id, env_name, engine.CORRELATION_ID.get()), daemon=True).start()
     except BaseException:
         with _heat_builds_lock:
             _heat_builds.discard(env_id)
@@ -2392,7 +2480,26 @@ def _scheduler_tick(now_utc):
         )
 
 
+class _DbThread(threading.Thread):
+    """5.58.2: a thread that closes its own audit-database connection when it ends (see audit_store.close_thread_connection)."""
+
+    def run(self):
+        import audit_store
+        try:
+            super().run()
+        finally:
+            audit_store.close_thread_connection()
+
+
 class StrictBindHTTPServer(ThreadingHTTPServer):
+    def process_request_thread(self, request, client_address):
+        # 5.58.2: one connection per request thread, closed here the moment the request is done (never left to the garbage collector).
+        import audit_store
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            audit_store.close_thread_connection()
+
     # http.server.HTTPServer sets allow_reuse_address=True, which on Windows
     # (unlike POSIX) lets a second process silently bind to a port that
     # another process is already actively listening on, instead of raising
@@ -2749,6 +2856,7 @@ class Handler(SimpleHTTPRequestHandler):
         carries a generic message plus the request's correlation id, which
         is on every log line for this request, so an operator can find it."""
         correlation_id = engine.CORRELATION_ID.get()
+        _error_tracker.record(exc, urlparse(self.path).path)  # 5.58.2: counted for the administrators' health view (route template and class only)
         engine.log("ERROR", f"Unhandled {type(exc).__name__} in {self.command} {urlparse(self.path).path}: "
                             f"{exc}\n{traceback.format_exc()}")
         return self._send_json(500, {
@@ -3662,7 +3770,7 @@ class Handler(SimpleHTTPRequestHandler):
                                                                     "gaps_acknowledged": gaps_ack, "mode": ctx["mode"], "outcome": "started",
                                                                     "actor_sub": actor_sub, "client_ip": ctx["client_ip"]}, separators=(",", ":")))
         try:
-            threading.Thread(target=_run_evidence_build, args=(job_id, ctx), daemon=True, name=f"evidence-{job_id[:6]}").start()
+            _DbThread(target=_run_evidence_build, args=(job_id, ctx), daemon=True, name=f"evidence-{job_id[:6]}").start()
         except BaseException:
             _evidence.fail(job_id, "internal", "The build could not be started.")
             raise
@@ -4945,6 +5053,8 @@ class Handler(SimpleHTTPRequestHandler):
                 body = update_service.status(update_service.load(), engine.SCRIPT_VERSION)
                 body["upgrade_run"] = update_service.upgrade_run()  # 5.47.0: the root-owned updater's current/last run
                 body["upgrade"] = self._upgrade_view(qs)  # 5.48.0: everything the in-app flow shows
+                from audit_store import open_connection_count as _open_conns, open_file_count as _open_files, file_limit as _file_limit
+                body["process"] = {"open_database_handles": _open_conns(), "open_files": _open_files(), "file_limit": _file_limit()}  # 5.58.2
                 return self._send_json(200, body)
 
             if path == "/api/upgrade/notice":
@@ -4993,6 +5103,44 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+
+            if path == "/api/diagnostics":
+                # 5.58.2: a redacted diagnostics file for support (see server/diagnostics.py). Administrators only. It does NOT need the Settings
+                # unlock: it must work when the server is in trouble (the unlock is kept in the archive, which may not open), and it holds
+                # no secrets, tokens, tenant data or personal data. Rate-limited; the Audit Log records who, when and how big, never what.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to download diagnostics."})
+                with _DIAG_LOCK:
+                    wait = DIAGNOSTICS_MIN_INTERVAL_SECS - (time.time() - _diag_last[0])
+                    if wait > 0:
+                        return self._send_json(429, {"error": f"Diagnostics were just built. Try again in {int(wait) + 1} seconds."})
+                    _diag_last[0] = time.time()
+                try:
+                    built = _build_diagnostics()
+                except Exception as exc:
+                    engine.log("ERROR", f"Diagnostics could not be built: {type(exc).__name__}")
+                    return self._send_json(500, {"error": "Diagnostics could not be built. The details are in the server log."})
+                data = built["data"]
+                _o, _e, actor_email, actor_sub = self._caller()
+                try:
+                    self._log_audit_event(actor_email, actor_sub, "server.diagnostics_downloaded", {"bytes": len(data), "files": len(built["files"])})
+                except Exception as exc:  # the archive may be the very thing that is broken: never refuse the download for it
+                    engine.log("WARN", f"The diagnostics download could not be recorded in the Audit Log ({type(exc).__name__}).")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition", f'attachment; filename="{built["name"]}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if path == "/api/server_health":
+                # 5.58.2: the server's own health for administrators: open handles against the limit and the latest unhandled errors.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view the server's health."})
+                return self._send_json(200, _server_health())
 
             if path == "/api/audit_log":
                 # Admin-only -- this is every user's activity across every
@@ -6169,7 +6317,10 @@ def main():
     except OSError as exc:
         engine.log("WARN", f"Could not clean the evidence packages folder: {exc}")
 
-    threading.Thread(target=_scheduler_loop, daemon=True).start()
+    _DbThread(target=_scheduler_loop, daemon=True).start()
+    for level, text in _resource_monitor.startup_lines():
+        engine.log(level, text)
+    _DbThread(target=_resource_heartbeat_loop, daemon=True, name="resource-heartbeat").start()
 
     if not FRONTEND_DIST.exists():
         engine.log("WARN", f"{FRONTEND_DIST} does not exist yet -- run 'npm run build' in frontend/ first.")

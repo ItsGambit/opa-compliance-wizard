@@ -1967,3 +1967,12 @@ export interface AdAccountChangesReport {
   still_missing?: string[]
   capture?: CaptureJobState
 }
+
+/** 5.58.2: GET /api/server_health (administrators): open handles and the latest unexpected server errors. No names, queries or messages. */
+export interface ServerHealthError { kind: 'request' | 'resource'; route: string; error_class: string; resource: string | null; count: number; last_at: string }
+export interface ServerHealth {
+  process: { open_database_handles: number; open_files: number | null; file_limit: number | null }
+  errors: { last_hour: number; last_24h: number; request_errors_last_hour: number; resource_conditions: string[]; warning: boolean; entries: ServerHealthError[] }
+  messages: string[]
+  severity: 'ok' | 'warning' | 'critical'
+}

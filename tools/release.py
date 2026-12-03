@@ -854,6 +854,26 @@ def cmd_rotate(a):
     print("(Standby keys can only be changed by a revocation: tools/revoke.py.)")
 
 
+def cmd_soak(a):
+    """5.58.2: runs the built release's own server under load on every GET route and fails when open files, threads or memory
+    grow past the budget in tools/soak.py (a leak shows in minutes here, not hours in production). Run it on every release
+    build before signing."""
+    import soak
+    tar_path = Path(a.tarball)
+    if not tar_path.is_file():
+        raise ReleaseError(f"{tar_path} is not a file")
+    with tempfile.TemporaryDirectory(prefix="opa-soak-release-") as tmp:
+        with tarfile.open(tar_path) as tar:
+            tar.extractall(tmp, filter="data") if sys.version_info >= (3, 12) else tar.extractall(tmp)
+        roots = [p.parent.parent for p in Path(tmp).glob("**/server/serve.py")]
+        if not roots:
+            raise ReleaseError("the tarball has no server/serve.py")
+        code = soak.run(roots[0], seconds=a.seconds, threads=a.threads)
+    if code != 0:
+        raise ReleaseError("the soak check failed: do not sign or publish this build")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--minisign", help="path to the official minisign program for the interop check (default: PATH)")
@@ -866,6 +886,11 @@ def build_parser():
     s.add_argument("--min-upgrade-from", default=DEFAULT_MIN_UPGRADE_FROM)
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
     s.set_defaults(fn=cmd_build)
+    s = sub.add_parser("soak", help="10-minute load check of the built release (files, threads, memory); run before signing")
+    s.add_argument("tarball")
+    s.add_argument("--seconds", type=int, default=600)
+    s.add_argument("--threads", type=int, default=8)
+    s.set_defaults(fn=cmd_soak)
     s = sub.add_parser("sign")
     s.add_argument("tarball")
     s.add_argument("--signer", choices=("kms",), default="kms")

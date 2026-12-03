@@ -31,6 +31,7 @@ import type {
   UpdateFrequency,
   UpgradeStatus,
   UpgradeNotice,
+  ServerHealth,
   UpgradePreview,
   UpgradeRequestBody,
   StepUpRequiredOrResult,
@@ -231,6 +232,31 @@ export function reviewUpgrade(): Promise<{ preview: UpgradePreview }> {
  * (nothing is applied until the MFA approval returns); local mode applies at once. */
 export function requestUpgrade<K extends UpgradeRequestBody>(body: K): Promise<StepUpRequiredOrResult> {
   return apiFetch('/api/upgrade/request', { method: 'POST', body: JSON.stringify(body) })
+}
+
+/** 5.58.2: the server's own health (administrators only). */
+export function fetchServerHealth(): Promise<ServerHealth> {
+  return apiFetch('/api/server_health')
+}
+
+/** 5.58.2: downloads the redacted diagnostics file (administrators). Throws with the server's own message when refused or rate-limited. */
+export async function downloadDiagnostics(): Promise<void> {
+  const resp = await fetch('/api/diagnostics', { credentials: 'same-origin' })
+  if (!resp.ok) {
+    let message = `The server answered ${resp.status}.`
+    try { message = ((await resp.json()) as { error?: string }).error ?? message } catch { /* keep the status */ }
+    throw new Error(message)
+  }
+  const blob = await resp.blob()
+  const match = /filename="([^"]+)"/.exec(resp.headers.get('Content-Disposition') ?? '')
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = match?.[1] ?? 'ocw-diagnostics.tar.gz'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 /** The one-line banner for any signed-in user. */

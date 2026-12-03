@@ -21,6 +21,7 @@ import { CrossChecks } from './components/CrossChecks'
 import { EvidencePackage, type EvidenceResume } from './components/EvidencePackage'
 import { REPORTS_SUB_TABS, SideNav } from './components/SideNav'
 import { UpgradeNoticeBanner } from './components/UpgradeNoticeBanner'
+import { ServerHealthBanner } from './components/ServerHealthBanner'
 import { markBundleRequested, rememberRequested } from './utils/upgradeRequested'
 import { UpdatesPage, type UpdatesHeader } from './components/UpdatesPage'
 import { UpdateKeysPage } from './components/UpdateKeysPage'
@@ -347,6 +348,7 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-dvh">
+      <ServerHealthBanner canAdmin={canAdmin} onOpenHealth={() => setActiveTab('updates')} />
       <AnnouncementBanner />
       <UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} />
       <TopBar onMenu={() => setDrawerOpen(o => !o)} onManageEnvironments={() => openSettings('environments')} />

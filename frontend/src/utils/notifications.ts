@@ -1,8 +1,8 @@
 /** 5.57.0: the notifications panel's items, derived in the browser from audit entries an administrator can already read. Nothing is stored on the
  * server; the only thing kept here is a read marker (an ISO timestamp) in this browser's localStorage. */
-import type { AuditLogEntry } from '../types'
+import type { AuditLogEntry, ServerHealth } from '../types'
 
-export type NotificationKind = 'refresh_failed' | 'update_available' | 'settings_unlocked'
+export type NotificationKind = 'server_error' | 'refresh_failed' | 'update_available' | 'settings_unlocked'
 export type NotificationTone = 'bad' | 'info' | 'neutral'
 
 export interface NotificationItem {
@@ -115,4 +115,16 @@ export function groupByDay(items: readonly NotificationItem[], now: Date = new D
     g.items.push(item)
   }
   return groups
+}
+
+/** 5.58.2: the server's own trouble as bell items: a resource condition (critical) or too many unexpected errors in an hour (warning).
+ * Taken from GET /api/server_health, so it works while the archive cannot be read. The id changes with the message, so a new problem is unread. */
+export function serverHealthNotifications(health: ServerHealth | undefined | null): NotificationItem[] {
+  if (!health || health.severity === 'ok') return []
+  const at = health.errors.entries[0]?.last_at ?? new Date().toISOString()
+  return health.messages.map((m, i) => ({
+    id: `server_error:${health.severity}:${i}:${m}`, kind: 'server_error' as const, tone: health.severity === 'critical' ? 'bad' as const : 'neutral' as const,
+    at, title: health.severity === 'critical' ? 'The server needs attention now' : 'The server is hitting unexpected errors', detail: m,
+    actionLabel: 'See the server health', href: '#/updates' as const,
+  }))
 }

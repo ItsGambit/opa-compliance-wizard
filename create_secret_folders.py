@@ -58,7 +58,7 @@
 #               environment is active in the dashboard. No secrets are ever
 #               written to disk in plaintext by this script.
 #
-# Version     : 5.58.1
+# Version     : 5.58.2
 # =============================================================================
 
 import argparse
@@ -84,7 +84,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-SCRIPT_VERSION = "5.58.1"
+SCRIPT_VERSION = "5.58.2"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 # ENG2-12: OPA's spec documents no pattern or length for a secret-folder
 # name (SecretFolderCreateRequest.name is a bare string); 255 is the limit
@@ -2375,6 +2375,10 @@ def _cancellable_sleep(seconds):
         time.sleep(min(0.5, remaining))
 
 
+import collections as _collections
+LOG_RING = _collections.deque(maxlen=2000)  # 5.58.2: the app's own latest log lines, kept in memory for the diagnostics download (the journal needs root)
+
+
 def log(level, message):
     """Writes one JSON-line log record to stdout (WARN/ERROR to stderr,
     matching this function's pre-Phase-8 stream split) -- machine-
@@ -2394,7 +2398,9 @@ def log(level, message):
     if correlation_id:
         record["correlation_id"] = correlation_id
     stream = sys.stderr if level in ("WARN", "ERROR") else sys.stdout
-    print(json.dumps(record), file=stream)
+    line = json.dumps(record)
+    LOG_RING.append(line)
+    print(line, file=stream)
 
 
 def die(message):

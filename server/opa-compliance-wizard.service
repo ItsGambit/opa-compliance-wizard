@@ -14,6 +14,9 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__APP_UID__/bus
 ExecStart=__APP_DIR__/server/start-headless.sh
 Restart=on-failure
 RestartSec=3
+# 5.58.2: defence in depth only, NOT the fix for the 5.58.0/5.58.1 connection leak (that is fixed in the code): a higher open-file limit
+# gives a slow leak far longer to be noticed. The server logs a heartbeat and warns when it grows (see docs/hosting.md).
+LimitNOFILE=8192
 
 # 5.52.0: __APP_UID__ is the application account's numeric id (server/install.sh fills it from `id -u`; it used to be
 # a hardcoded 1000 that hosting.md asked you to change by hand). The text below says 1000 where it tells the 2026-10-02

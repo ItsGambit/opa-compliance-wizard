@@ -365,6 +365,61 @@ def _restrict_db_file_modes(path):
 
 _db_lock = threading.Lock()
 _thread_local = threading.local()  # holds .conn -- one sqlite3.Connection per thread
+_open_connections = 0  # connections opened by _get_connection and not yet closed (the "open database handles" gauge)
+_open_connections_lock = threading.Lock()
+
+
+def open_connection_count():
+    """5.58.2: how many per-thread connections are open right now (each holds a database and a -wal file handle). A healthy
+    server shows a handful (the scheduler, the running jobs, the request being answered); a number that keeps climbing is a leak."""
+    return _open_connections
+
+
+def open_file_count():
+    """5.58.2: open file handles of this process, or None where the platform does not say (/proc or /dev/fd)."""
+    for folder in ("/proc/self/fd", "/dev/fd"):
+        try:
+            return len(os.listdir(folder))
+        except OSError:
+            continue
+    return None
+
+
+def file_limit():
+    """5.58.2: this process's soft limit on open files, or None where there is none to read (Windows)."""
+    try:
+        import resource
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        return None if soft in (-1, resource.RLIM_INFINITY) else soft
+    except (ImportError, ValueError, OSError):
+        return None
+
+
+def file_pressure(threshold=0.5):
+    """5.58.2: {"open_files", "limit", "open_database_handles"} when this process holds more than `threshold` of its file limit
+    (a leak shows hours before the limit is hit), else None. Cheap: one directory listing."""
+    used, limit = open_file_count(), file_limit()
+    if used is None or not limit or used <= limit * threshold:
+        return None
+    return {"open_files": used, "limit": limit, "open_database_handles": open_connection_count()}
+
+
+def close_thread_connection():
+    """5.58.2: closes this thread's connection, if it has one. Called when a request or a background job ends, so a connection
+    never waits for the garbage collector: an sqlite3 connection sits in a reference cycle (itself and its statement cache), so
+    dropping the thread does NOT free it; only a full collection does, and on a busy server that can be hours away. Safe to call
+    twice, and from a thread that never opened one."""
+    global _open_connections
+    conn = getattr(_thread_local, "conn", None)
+    if conn is None:
+        return
+    _thread_local.conn = None
+    try:
+        conn.close()
+    except sqlite3.Error:
+        pass
+    with _open_connections_lock:
+        _open_connections -= 1
 
 
 def _get_connection():
@@ -386,7 +441,16 @@ def _get_connection():
     Thread object itself instead of a dict entry keyed by a recycled OS
     thread id -- once the (short-lived, one-per-request) thread object is
     garbage collected, its .conn attribute goes with it, with no manual
-    bookkeeping and no way to leak."""
+    bookkeeping and no way to leak.
+
+    5.58.2: THAT WAS WRONG (production incident, 509 leaked connections in
+    9.5 hours). An sqlite3.Connection is part of a reference cycle (it holds
+    an lru_cache of its own statements, which holds the connection), so
+    refcounting never frees it when the thread dies; only the cyclic
+    collector does, and a long-running server runs a full collection rarely.
+    Every thread that opens a connection must now close it when it ends:
+    request threads (StrictBindHTTPServer.process_request_thread) and job
+    threads (serve._DbThread) call close_thread_connection()."""
     conn = getattr(_thread_local, "conn", None)
     if conn is None:
         path = _audit_db_path()
@@ -408,6 +472,9 @@ def _get_connection():
         conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
         _thread_local.conn = conn
+        global _open_connections
+        with _open_connections_lock:
+            _open_connections += 1
     return conn
 
 
