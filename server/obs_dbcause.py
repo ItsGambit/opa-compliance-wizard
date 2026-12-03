@@ -125,11 +125,8 @@ def cause_of_exception(exc):
     return None
 
 
-_SQLITE_HEADER = b"SQLite format 3\x00"
-
-
 def check_file(path=None):
-    """5.59.0 (drill round 3): really OPENS the archive file and reads its first bytes, as this server's account. The per-minute self-check
+    """5.59.0 (drill round 3): really OPENS the archive file and reads its first page, as this server's account (through SQLite: see below). The per-minute self-check
     uses it, because a file made unreadable (owned by root, mode 0000, as after a restore run with sudo) is not noticed by the connections
     the server already holds open, and the next restart would not start. Returns (ok, cause, facts); `facts` has the file mode and
     whether this account owns the file (never a path or an account name). It writes nothing and changes nothing."""
@@ -148,20 +145,31 @@ def check_file(path=None):
         return False, "missing", facts
     except OSError as exc:
         return False, ("permission_denied" if isinstance(exc, PermissionError) else "unknown"), facts
+    # 5.59.2: the file is opened THROUGH SQLite, never with open()/os.open(). On POSIX, closing ANY descriptor of a file drops every
+    # lock this process holds on that file (fcntl locks belong to the process, not the descriptor), SQLite's own included. 5.59.0
+    # opened and closed the archive here every minute; that silently released the locks of the server's connections, and the next
+    # process to open the archive (the updater's backup) then removed the write-ahead log under the running server (the damaged
+    # archive of 2026-12-03). SQLite keeps its own descriptors until no lock is held, so a connection is safe. It is still a real
+    # open(2) as this account, and reading the schema makes SQLite check the file header.
+    conn = None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
-    except PermissionError:
-        return False, "permission_denied", facts
-    except OSError as exc:
-        return False, (cause_of_exception(exc) or "unknown"), facts
-    try:
-        head = os.read(fd, 16)
-    except OSError as exc:
-        return False, (cause_of_exception(exc) or "unknown"), facts
+        uri = "file:%s?mode=rw" % path.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
+        conn = sqlite3.connect(uri, uri=True, timeout=1.0)
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except sqlite3.Error as exc:
+        cause = cause_of_exception(exc)
+        if cause == "locked":
+            pass                                      # busy, so it opened: the lock check reports a long lock, not this one
+        elif not os.access(path, os.R_OK):
+            return False, "permission_denied", facts
+        else:
+            return False, (cause or "unknown"), facts
     finally:
-        os.close(fd)
-    if st.st_size > 0 and head != _SQLITE_HEADER:
-        return False, "corrupt", facts
+        if conn is not None:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
     if not os.access(path, os.W_OK):
         return False, "permission_denied", facts      # readable but not writable: every write would fail
     for suffix in ("-wal", "-shm"):                   # the write-ahead files of an open database must be usable too
