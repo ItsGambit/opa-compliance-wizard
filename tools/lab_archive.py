@@ -133,7 +133,7 @@ def make_batch(seed, n, shape):
 
 
 def _size(db):
-    return sum(os.path.getsize(db + s) for s in ("", "-wal") if os.path.exists(db + s))
+    return os.path.getsize(db) if os.path.exists(db) else 0      # the archive file alone: the write-ahead log is folded in at the end
 
 
 def build(root, db, target_bytes, seed, envs, out=print):
@@ -175,6 +175,8 @@ def build(root, db, target_bytes, seed, envs, out=print):
             if time.time() - last >= 30:
                 last = time.time()
                 out("lab_archive: %6.2f GB, %9d events, %5d batches, %4.0f s" % (_size(db) / 2**30, state["events"], state["batches"], time.time() - t0))
+        if hasattr(audit_store, "init_db"):
+            audit_store.init_db()       # the release's own start-time work (one-time backfills and their markers), as after a first start
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         counts = {t: conn.execute("SELECT count(*) FROM %s" % t).fetchone()[0] for t in ("events", "event_targets")}
         span = conn.execute("SELECT min(published), max(published) FROM events").fetchone()
