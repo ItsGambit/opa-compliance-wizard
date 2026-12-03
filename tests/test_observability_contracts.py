@@ -130,7 +130,10 @@ def test_route_table_equals_the_authorisation_matrix():
         template = obs_routes.template_for(route.method, route.sample)
         assert template not in (obs_routes.OTHER, obs_routes.STATIC), route.sample
         seen.add((route.method, template))
-    assert seen == existing, (seen ^ existing)
+    # Routes the 5.59.0 lanes have built are in the matrix too: every route that existed before 5.59.0 must be there, and anything
+    # else in the matrix must be one the table lists as a 5.59.0 addition.
+    added = {(r.method, r.template) for r in obs_routes.ROUTE_TABLE if r.since is not None}
+    assert existing <= seen and seen - existing <= added, (seen ^ existing)
 
 
 def test_template_for_never_leaks_ids_or_queries():
@@ -280,7 +283,8 @@ def test_stub_scenarios(monkeypatch):
 def test_flag_off_leaves_new_routes_unserved(matrix_server, monkeypatch):
     base, serve = matrix_server
     monkeypatch.delenv(obs_stubs.ENV_FLAG, raising=False)
-    assert requests.get(base + "/api/health/system", timeout=5).status_code == 404
+    r = requests.get(base + "/api/health/system?stub=warning", timeout=5)
+    assert not (r.status_code == 200 and r.json().get("overall") == "warning")        # never the fixture
 
 
 def test_flag_on_serves_fixtures_over_http(matrix_server, monkeypatch):

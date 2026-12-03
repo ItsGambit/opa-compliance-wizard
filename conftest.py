@@ -184,6 +184,21 @@ def reset_serve_module_state(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_alerts(tmp_path):
+    """5.59.0: the alert manager keeps its settings and state in the data directory and its two secrets in the credential
+    store. Every test gets a manager on its own temp folder with an in-memory secret store and no sender, so no test can write
+    alerts.json next to the code, reach the OS keychain or send anything."""
+    from server import obs_alerts
+
+    secrets = {}
+    obs_alerts.install(obs_alerts.AlertManager(
+        str(tmp_path / "alerts-data"), secret_get=secrets.get, secret_set=secrets.__setitem__,
+        secret_delete=lambda name: secrets.pop(name, None), post_fn=lambda url, body: None, mail_fn=lambda *a: None))
+    yield
+    obs_alerts.install(None)
+
+
+@pytest.fixture(autouse=True)
 def isolate_update_check(tmp_path, monkeypatch):
     """5.46.0: the update check's state file, key-list overrides and switches
     live in the test's own temp dir -- no test may read or write the

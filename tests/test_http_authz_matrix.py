@@ -156,6 +156,11 @@ ROUTES = {
     ("GET", "path == '/api/health/system'"): Route("GET", "/api/health/system", "admin", None, 503),
     ("GET", "path == '/api/upgrade/whats_new'"): Route("GET", "/api/upgrade/whats_new", "admin", None, 200),
     ("POST", "path == '/api/health/check_now'"): Route("POST", "/api/health/check_now", "admin", {}, 200),
+    # 5.59.0: alerting settings and the test button: administrators, behind the Settings unlock; a save needs MFA in hosted mode.
+    ("GET", "path == '/api/alerts/settings'"): Route("GET", "/api/alerts/settings", "admin", None, 200),
+    ("POST", "path == '/api/alerts/settings'"):
+        Route("POST", "/api/alerts/settings", "admin", {"settings": {"instance_label": "lab"}}, 200, stepup="alerts.update"),
+    ("POST", "path == '/api/alerts/test'"): Route("POST", "/api/alerts/test", "admin", {"channel": "webhook"}, 409),
     # 5.47.0: a redacted support bundle the root-owned updater built (admin-only, read-only); no such file here -> 404.
     ("GET", "path == '/api/upgrade/bundle'"): Route("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", "admin", None, 404),
     ("POST", "path == '/api/upgrade/settings'"):
@@ -476,7 +481,8 @@ ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 # 5.53.0: admin routes that also need the Settings unlock in hosted mode (reads and checks behind Settings and Updates).
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
                 ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("POST", "/api/upgrade/preview"),
-                ("POST", "/api/upgrade/check")}
+                ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
+                ("POST", "/api/alerts/test")}
 
 
 def _is_unlock_gated(route):
@@ -1591,7 +1597,7 @@ def _stepup_case(serve, route):
         conn.execute("INSERT INTO sync_state (environment_id, total_events_ingested) VALUES (?, 0)", (ORPHAN,))
         conn.commit()
         who, admin = ADMIN, True
-    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update"):
+    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update", "alerts.update"):
         who, admin = ADMIN, True
     elif route.stepup == "upgrade.request":
         who, admin = ADMIN, True
@@ -1623,6 +1629,8 @@ def test_every_environment_change_needs_a_step_up_bound_to_it(matrix_server, mon
     base_url, serve = matrix_server
     env_id, who, admin, sample, body = _stepup_case(serve, route)
     monkeypatch.setattr(serve, "DEPLOYMENT_MODE", "hosted")
+    if route.stepup == "alerts.update":
+        _unlock(serve, who)         # the alert settings sit behind the Settings unlock as well as the approval
     before = _state()
     resp = _call(base_url, route.method, sample, body, _who(who, admin=admin))
     assert resp.status_code == 202, resp.text
@@ -2454,7 +2462,9 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
     gated = [("GET", "path == '/api/access_control'"), ("GET", "path == '/api/shared_permissions'"),
              ("GET", "path == '/api/archives/orphaned'"), ("GET", "path == '/api/upgrade/status'"),
              ("GET", "path == '/api/upgrade/bundle'"), ("POST", "path == '/api/upgrade/preview'"),
-             ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'")]
+             ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
+                 ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
+                 ("POST", "path == '/api/alerts/test'")]
     for key in gated:
         src = ast.unparse(nodes[key])
         assert "self._require_settings_unlock()" in src, key

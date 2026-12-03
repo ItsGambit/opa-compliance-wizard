@@ -15,6 +15,9 @@ obs_copy.py, obs_api.py and docs/CONTRACTS-5.59.md.
 """
 import pytest
 
+from test_obs_alerts_routes_5590 import rig  # noqa: F401  (fixture for V-29)
+from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig builds on)
+
 
 def _pending(lane, area, text):
     return pytest.mark.xfail(run=False, strict=True, reason="[%s/%s] %s" % (lane, area, text))
@@ -120,21 +123,63 @@ def test_v24_activity():
 def test_v25_activity():
     raise NotImplementedError("V-25")
 
-@_pending('server', 'alerting', 'open, remind, resolve; flap damping; quiet hours hold Warning and pass Critical; hourly and daily caps and the held-back message')
-def test_v26_alerting():
-    raise NotImplementedError("V-26")
+def test_v26_alerting(tmp_path):
+    """V-26: open, remind, resolve; flap damping; quiet hours hold Warning and pass Critical; the hourly and daily caps and
+    the held-back message. The cases live in test_obs_alerts_5590.py; this runs each against its own folder."""
+    import test_obs_alerts_5590 as t
+    cases = (t.test_a_critical_item_opens_after_two_checks_in_a_row_not_one, t.test_a_warning_opens_after_15_minutes_not_before,
+             t.test_reminders_critical_hourly_and_warning_every_six_hours,
+             t.test_it_resolves_after_ten_clean_minutes_once_and_a_flapping_check_does_not_chatter,
+             t.test_quiet_hours_hold_warnings_and_pass_critical, t.test_held_warnings_arrive_as_one_summary_when_the_window_ends,
+             t.test_the_hourly_cap_holds_back_and_says_so_once, t.test_the_daily_cap)
+    for i, case in enumerate(cases):
+        folder = tmp_path / ("case%d" % i)
+        folder.mkdir()
+        case(t.Rig(folder)) if case.__code__.co_varnames[:1] == ("rig",) else case(folder)
+
 
 @_pending('lab', 'alerting', 'LAB: with a webhook and a mail server set, the V-12 replay delivers the Warning then the Critical; test buttons work on both; a dead destination shows on System health')
 def test_v27_alerting():
     raise NotImplementedError("V-27")
 
-@_pending('server', 'alerting', "the outbound guard refuses plain HTTP, redirects, loopback, link-local and the app's own ports; the response body is neither shown nor logged; secrets are never returned by any API")
-def test_v28_alerting():
-    raise NotImplementedError("V-28")
+def test_v28_alerting(tmp_path):
+    """V-28: the outbound guard refuses plain HTTP, redirects, loopback, link-local and the app's own ports; the response body
+    is neither shown nor logged; secrets are never returned by any API. Cases in test_obs_outbound_5590.py and
+    test_obs_alerts_5590.py (the API answers are in test_obs_alerts_routes_5590.py)."""
+    import pytest
+    import test_obs_outbound_5590 as o
+    import test_obs_alerts_5590 as t
+    for addr in ("127.0.0.1", "::1", "169.254.169.254", "fe80::1", "::ffff:127.0.0.1"):
+        o.test_refused_addresses(addr)
+    for url, reason in (("http://chat.example.com/h", o.ob.R_SCHEME), ("https://u:p@chat.example.com/h", o.ob.R_USERINFO)):
+        o.test_bad_addresses(url, reason)
+    o.test_the_applications_own_ports_are_refused()
+    o.test_redirects_are_never_followed(302)
+    o.test_an_error_status_is_reported_without_the_body()
+    o.test_the_message_is_capped_at_28_kb()
+    for i, case in enumerate((t.test_settings_view_has_no_secret_and_the_host_only, t.test_secrets_are_only_ever_in_the_credential_store)):
+        folder = tmp_path / ("c%d" % i)
+        folder.mkdir()
+        case(folder)
 
-@_pending('server', 'alerting', 'every alert setting change and every test needs the MFA unlock and is in the Audit Log')
-def test_v29_alerting():
-    raise NotImplementedError("V-29")
+
+def test_v29_alerting(rig):
+    """V-29: every alert setting change and every test needs the MFA unlock and is in the Audit Log (HTTP cases in
+    test_obs_alerts_routes_5590.py; the unlock gate for all three routes is also pinned in test_http_authz_matrix.py)."""
+    import test_obs_alerts_routes_5590 as r
+    r.test_a_bad_save_is_refused_before_any_approval_is_asked_for(rig)
+    r.test_the_settings_answer_never_holds_a_secret(rig)            # the save, its approval and its audit entry
+    import requests
+    import audit_store
+    from test_http_authz_matrix import ADMIN, SESSION_COOKIE_NAME, _who
+    base_url, serve = rig[0], rig[1]
+    fp = serve._session_fingerprint({"Cookie": "%s=session-of-%s" % (SESSION_COOKIE_NAME, ADMIN)})
+    audit_store.delete_settings_unlock(ADMIN, "", fp)               # the unlock is closed: every alert route says so
+    for method, path, body in (("GET", "/api/alerts/settings", None), ("POST", "/api/alerts/settings", {"settings": {}}),
+                               ("POST", "/api/alerts/test", {"channel": "webhook"})):
+        resp = requests.request(method, base_url + path, json=body, headers=_who(ADMIN, admin=True), timeout=10)
+        assert resp.status_code == 403 and resp.json()["reason"] == "settings_locked", path
+
 
 @_pending('server', 'budgets', 'the benchmarks of spec 14.1 pass in CI on the three supported Python versions')
 def test_v30_budgets():

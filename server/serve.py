@@ -49,6 +49,7 @@ import create_secret_folders as engine  # noqa: E402
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import obs_errors, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
+from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
 from server import obs_stubs  # noqa: E402  (5.59.0 contracts: fixture endpoints behind OCW_OBS_STUBS=1)
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
@@ -210,6 +211,9 @@ ENV_CHANGE_ACTION_TYPES = (
     # 5.53.0: the evidence package build. Its approval starts one build and never touches the Settings unlock (it is not in
     # SETTINGS_RENEWING_ACTION_TYPES).
     "evidence_package.build",
+    # 5.59.0: alert destinations and conditions. A save is an MFA-approved change; the webhook address and the mail password are
+    # held in memory for the approval round trip (like the environment form's secrets) and never written to the pending action.
+    "alerts.update",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -2672,6 +2676,7 @@ _ENV_CHANGE_EXECUTORS = {
     "banner.update": "_exec_banner_update",
     "settings.unlock": "_exec_settings_unlock",
     "evidence_package.build": "_exec_evidence_package_build",
+    "alerts.update": "_exec_alerts_update",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -3226,6 +3231,14 @@ class Handler(SimpleHTTPRequestHandler):
                 value = body_in.pop(field, None)
                 if isinstance(value, str) and value.strip():
                     secrets_by_field[field] = value
+        elif action == "alerts.update":
+            body_in = stored.get("body") or {}
+            for field in obs_alerts.SECRET_NAMES:
+                value = body_in.pop(field, None)
+                if isinstance(value, str) and value.strip():
+                    secrets_by_field[field] = value
+                elif value == "":
+                    body_in[field] = ""      # an explicit removal carries no secret
         payload = {"action": action, "params": stored, "secret_fields": sorted(secrets_by_field)}
         action_id = None
         with _pending_env_changes_lock:  # decide under the lock, answer after it (never a socket write inside)
@@ -3705,6 +3718,28 @@ class Handler(SimpleHTTPRequestHandler):
         )
         self._log_audit_event(actor_email, actor_sub, "banner.update", {**config, **({"step_up_verified": True} if via_step_up else {})})
         return 200, config
+
+    def _exec_alerts_update(self, params, dry_run, via_step_up):
+        """5.59.0 (spec 9.1): saves the alert destinations, conditions, quiet hours and limits. Administrators only; in hosted
+        mode the save needed a fresh MFA approval. Secrets (the webhook address, the mail password) go to the credential store
+        and are never returned, logged or written to the audit entry (which lists setting names only)."""
+        owner_key, _e, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to change alerting."}
+        manager = _alert_manager()
+        body = params.get("body") or {}
+        try:
+            if dry_run:
+                manager.check_update(body)
+                return None, None
+            view, changes = manager.apply_update(body)
+        except obs_alerts.AlertError as exc:
+            return exc.status, {"error": str(exc), "reason": exc.reason}
+        details = {"changed": sorted(set(changes))}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._log_audit_event(actor_email, actor_sub, "alerts.update", details)
+        return 200, view
 
     def _exec_evidence_package_build(self, params, dry_run, via_step_up):
         """5.53.0: builds an evidence package of one environment's archive for a period. Needs View archived reports AND
@@ -4471,6 +4506,15 @@ class Handler(SimpleHTTPRequestHandler):
                 if _monitor is None:
                     return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
                 return self._send_json(200, _monitor.system_health())
+
+            if path == "/api/alerts/settings":
+                # 5.59.0: administrators, behind the Settings unlock. The two secrets are never in the answer (the webhook shows
+                # its host only, the mail password whether one is set).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view alerting."})
+                if not self._require_settings_unlock():
+                    return
+                return self._send_json(200, _alert_manager().view())
 
             if path == "/api/upgrade/whats_new":
                 # 5.59.0: the CHANGELOG entries between the version that ran before and the one running now, as plain text, from
@@ -5279,6 +5323,33 @@ class Handler(SimpleHTTPRequestHandler):
                                            _can_admin(owner_key, self.headers), correlation_id)
                 if _stub is not None:
                     return self._send_stub(*_stub)
+
+            if path == "/api/alerts/settings":
+                # 5.59.0: save the alert settings. Settings unlock first; hosted mode then needs a fresh MFA approval (the answer
+                # is 202 and the browser finishes it through /api/environment_changes/save); local mode saves at once.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to change alerting."})
+                if not self._require_settings_unlock():
+                    return
+                if not isinstance(payload, dict):
+                    return self._send_json(400, {"error": "The request must be a JSON object."})
+                return self._environment_change("alerts.update", {"body": payload})
+
+            if path == "/api/alerts/test":
+                # 5.59.0: "Send a test" for one channel. Administrators, behind the Settings unlock; one test per channel per 30 s.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to send a test alert."})
+                if not self._require_settings_unlock():
+                    return
+                channel = payload.get("channel") if isinstance(payload, dict) else None
+                try:
+                    result = _alert_manager().send_test(channel)
+                except obs_alerts.AlertError as exc:
+                    body = {"error": str(exc), "reason": exc.reason}
+                    if exc.retry_after:
+                        body["retry_after"] = exc.retry_after
+                    return self._send_json(exc.status, body)
+                return self._send_json(200, result)
 
             if path == "/api/banner":
                 # SECURITY FIX (external review, 2026-09-30): this had NO admin check at all. 5.53.0: the save is also an
@@ -6366,6 +6437,48 @@ def _make_health_monitor():
     return monitor
 
 
+_APP_PORTS = set()          # the ports this application listens on: alerts are never delivered to them (spec 9.1)
+
+
+def _alerts_log(level, event, msg, **fields):
+    """The alert manager's log writer: structured when the 5.59.0 log (engine.log_event) is present, a plain line otherwise."""
+    log_event = getattr(engine, "log_event", None)
+    if log_event is not None:
+        return log_event(level, "alerts", event, msg, **fields)
+    return engine.log("WARN" if level in ("CRITICAL", "ERROR") else level, msg)
+
+
+def _alerts_audit(action, details):
+    engine.log_audit_event(None, None, action, details)
+
+
+def _alert_secret_get(name):
+    return engine.keyring_get("alerts", name)
+
+
+def _alert_secret_set(name, value):
+    engine.keyring_set("alerts", name, value)
+
+
+def _alert_secret_delete(name):
+    engine.keyring_delete("alerts", name)
+
+
+def _alert_manager():
+    """5.59.0: the process's one alert manager (created on first use; main() starts its thread)."""
+    manager = obs_alerts.get()
+    if manager is None:
+        monitor = obs_health.get()
+        manager = obs_alerts.install(obs_alerts.AlertManager(
+            engine._data_dir(), source=obs_alerts.MonitorSource(monitor) if monitor is not None else None,
+            secret_get=_alert_secret_get, secret_set=_alert_secret_set, secret_delete=_alert_secret_delete,
+            log_fn=_alerts_log, audit_fn=_alerts_audit, own_ports_fn=lambda: tuple(_APP_PORTS),
+            env_site=os.environ.get("DASHBOARD_ORIGIN")))
+        if monitor is not None:
+            monitor.register_provider("alerting", manager.alerting_items)
+    return manager
+
+
 def _sweep_orphaned_scans():
     """5.51.0: removes any stored OPA scan whose environment is gone (an older release's delete, a restored backup), audited."""
     import audit_store
@@ -6422,6 +6535,9 @@ def main():
 
     threading.Thread(target=_scheduler_loop, daemon=True).start()
     monitor.start_thread()
+    _APP_PORTS.add(args.port)
+    alert_manager = _alert_manager()
+    alert_manager.start()
 
     if not FRONTEND_DIST.exists():
         engine.log("WARN", f"{FRONTEND_DIST} does not exist yet -- run 'npm run build' in frontend/ first.")
@@ -6477,6 +6593,7 @@ def main():
         engine.log("INFO", "Stopping.")
         monitor.marker.note_interrupt()
     finally:
+        alert_manager.stop()
         monitor.stop()
         server.server_close()
 
