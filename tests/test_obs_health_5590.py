@@ -656,6 +656,53 @@ def test_settle_check_ignores_the_start_up_warm_up_ramp(tmp_path, monkeypatch):
     m.reserve.release()
 
 
+def _run_memory_curve(tmp_path, monkeypatch, mb_at):
+    m = _upgraded_monitor(tmp_path, monkeypatch, {})
+    minute = {"n": 0}
+    monkeypatch.setattr(gauges, "read_rss_bytes", lambda: int(mb_at(minute["n"]) * 1048576))
+    for i in range(1, 36):
+        minute["n"] = i
+        m.tick(m.clock_obj.advance(60))
+    m.reserve.release()
+    return m.settle
+
+
+def test_settle_check_memory_slowing_curves_pass_and_steady_leaks_fail(tmp_path, monkeypatch):
+    import math
+    cases = [
+        ("owner warm-up curve", lambda n: _interp(_WARMUP_MB, n), True),
+        ("warm-up curve scaled up by 20%", lambda n: 83 + 1.2 * (_interp(_WARMUP_MB, n) - 83), True),
+        ("warm-up curve scaled up by 60%", lambda n: 83 + 1.6 * (_interp(_WARMUP_MB, n) - 83), True),
+        ("levelling off (exponential)", lambda n: 100 + 40 * (1 - math.exp(-n / 12.0)), True),
+        ("one step then flat", lambda n: 100 if n < 20 else 130, True),
+        ("slow leak just below the floor", lambda n: 100 + 0.28 * n, True),
+        ("slow leak just above the floor", lambda n: 100 + 0.40 * n, False),
+        ("steady leak", lambda n: 83 + 2.0 * n, False),
+    ]
+    for name, curve, passes in cases:
+        sub = tmp_path / name.replace(" ", "_").replace("%", "")
+        sub.mkdir()
+        s = _run_memory_curve(sub, monkeypatch, curve)
+        assert ("memory" not in s["reasons"]) == passes, (name, s)
+
+
+def test_sustained_growth_requires_the_recent_slope_to_hold_up(tmp_path, monkeypatch):
+    # edge: a latest-ten-minutes slope that holds up (0.85x) still counts as growth; one that has dropped to 0.4x is levelling off
+    for ratio, grows in ((0.85, True), (0.40, False)):
+        sub = tmp_path / ("r%d" % int(ratio * 100))
+        sub.mkdir()
+        m = _upgraded_monitor(sub, monkeypatch, {})
+        base = m._started
+        for i in range(0, 36):
+            t = base + i * 60
+            # first half climbs at 1.0 MB/min, the last ten minutes at ratio x that
+            v = 100 + (i * 1.0 if i < 25 else 25 + (i - 25) * ratio)
+            m.ring.add("rss_bytes", v * 1048576, t)
+        res = m._sustained_growth("rss_bytes", base + 35 * 60, 0.1 * 1048576 / 60.0)
+        assert (res is not None) == grows, (ratio, res)
+        m.reserve.release()
+
+
 def test_settle_check_fails_a_real_leak_and_gives_the_numbers_everywhere(tmp_path, monkeypatch):
     m = _upgraded_monitor(tmp_path, monkeypatch, {})
     minute = {"n": 0}

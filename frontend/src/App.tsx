@@ -13,6 +13,7 @@ import { DegradedBar } from './components/DegradedBar'
 import { HealthLine } from './components/health/HealthLine'
 import { HealthPage } from './components/health/HealthPage'
 import { LogsPage } from './components/logs/LogsPage'
+import { RegionBoundary } from './components/ErrorBoundaries'
 import { ObsErrorBoundary } from './components/ObsErrorBoundary'
 import { setViewerIsAdmin } from './utils/viewerRole'
 import { ComplianceReports } from './components/ComplianceReports'
@@ -355,10 +356,10 @@ export default function App() {
 
   return (
     <div className="flex flex-col h-dvh">
-      <AnnouncementBanner />
-      <UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} />
+      <RegionBoundary region="announcement banner"><AnnouncementBanner /></RegionBoundary>
+      <RegionBoundary region="upgrade notice"><UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} /></RegionBoundary>
       <TopBar onMenu={() => setDrawerOpen(o => !o)} onManageEnvironments={() => openSettings('environments')} />
-      <DegradedBar />
+      <RegionBoundary region="status bar"><DegradedBar /></RegionBoundary>
       <div className="flex flex-1 min-h-0">
         <SideNav
           activeTab={activeTab}
@@ -378,7 +379,7 @@ export default function App() {
         <main className="min-w-0 flex-1 overflow-y-auto px-3.5 py-4 min-[760px]:px-8 min-[760px]:py-7 flex flex-col gap-4 min-[760px]:gap-[22px]">
           {showGenericHeader && <PageHeader group={generic.group} title={generic.title} subtitle={generic.subtitle} />}
 
-          <SharedEnvironmentNotice />
+          <RegionBoundary region="shared environment notice"><SharedEnvironmentNotice /></RegionBoundary>
 
           {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<>{canAdmin && <HealthLine />}<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} /></>} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
@@ -401,9 +402,9 @@ export default function App() {
             usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
-          {activeTab === 'logs' && canAdmin && <ObsErrorBoundary page="Logs" resetKey={JSON.stringify(route.obsQuery)}><LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} /></ObsErrorBoundary>}
-          {activeTab === 'activity' && canAdmin && <ObsErrorBoundary page="Activity" resetKey={JSON.stringify(route.obsQuery)}><ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} /></ObsErrorBoundary>}
-          {activeTab === 'health' && canAdmin && <ObsErrorBoundary page="System health"><HealthPage /></ObsErrorBoundary>}
+          {activeTab === 'logs' && canAdmin && <ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters" resetKey={JSON.stringify(route.obsQuery)}><LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} /></ObsErrorBoundary>}
+          {activeTab === 'activity' && canAdmin && <ObsErrorBoundary page="Activity" bareHref="#/activity" bareLabel="Open Activity without filters" resetKey={JSON.stringify(route.obsQuery)}><ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} /></ObsErrorBoundary>}
+          {activeTab === 'health' && canAdmin && <ObsErrorBoundary page="System health" bareHref="#/overview" bareLabel="Go to the Overview"><HealthPage /></ObsErrorBoundary>}
           {activeTab === 'settings' && (
             <SettingsPage
               section={route.settingsSection}

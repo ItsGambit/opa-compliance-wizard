@@ -1,6 +1,6 @@
 /** 5.59.1: the Logs page drawn from lines shaped like the ones a real server writes (start-up, self-check, vendor, legacy and request lines,
  * with and without optional fields), and a page that fails while it draws shows a message instead of a blank screen. */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchLogs } from '../api/observability'
 import { renderWithClient } from '../test/renderWithClient'
@@ -74,10 +74,12 @@ function Boom(): never { throw new Error('boom') }
 describe('ObsErrorBoundary', () => {
   it('shows a plain message, a reference and Download diagnostics instead of a blank page, and logs the error', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    render(<ObsErrorBoundary page="Logs"><Boom /></ObsErrorBoundary>)
+    render(<ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters"><Boom /></ObsErrorBoundary>)
     expect(screen.getByRole('alert').textContent).toContain('The Logs page could not be shown')
     expect(screen.getByText(/^[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Download diagnostics/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Logs without filters' }).getAttribute('href')).toBe('#/logs')
+    expect(screen.getByRole('button', { name: 'Reload the page' })).toBeTruthy()
     expect(spy.mock.calls.some(c => String(c[0]).includes('The Logs page failed to draw'))).toBe(true)
   })
 
@@ -85,10 +87,22 @@ describe('ObsErrorBoundary', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     let fail = true
     const Maybe = () => (fail ? <Boom /> : <p>fine</p>)
-    const { rerender } = render(<ObsErrorBoundary page="Logs" resetKey="a"><Maybe /></ObsErrorBoundary>)
+    const { rerender } = render(<ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters" resetKey="a"><Maybe /></ObsErrorBoundary>)
     expect(screen.getByRole('alert')).toBeTruthy()
     fail = false
-    rerender(<ObsErrorBoundary page="Logs" resetKey="b"><Maybe /></ObsErrorBoundary>)
+    rerender(<ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters" resetKey="b"><Maybe /></ObsErrorBoundary>)
+    expect(screen.getByText('fine')).toBeTruthy()
+  })
+})
+
+describe('ObsErrorBoundary: the way out', () => {
+  it('"Open Logs without filters" clears the card and draws the page again', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail = true
+    const Maybe = () => (fail ? <Boom /> : <p>fine</p>)
+    render(<ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters"><Maybe /></ObsErrorBoundary>)
+    fail = false
+    fireEvent.click(screen.getByRole('link', { name: 'Open Logs without filters' }))
     expect(screen.getByText('fine')).toBeTruthy()
   })
 })

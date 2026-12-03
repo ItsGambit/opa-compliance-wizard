@@ -44,6 +44,7 @@ SETTLE_WINDOW_S = 30 * 60
 SETTLE_CHECKPOINTS_S = (60, 5 * 60, 15 * 60, 30 * 60)
 SETTLE_WARMUP_S = 10 * 60      # 5.59.1: a fresh process fills its caches and heap in its first minutes; that is warm-up, not growth
 SETTLE_MIN_SPAN_S = 15 * 60    # ... and a verdict needs at least this much settled history, so an early checkpoint never judges a ramp
+SETTLE_NO_SLOWDOWN = 0.75      # ... and the latest ten minutes must climb at least this share as fast as the whole settled span
 SETTLE_SUSTAIN_S = 10 * 60     # ... and growth only counts when the latest ten minutes are climbing too (a leak does not slow down)
 
 LEAK_CRITICAL_HOURS = 4.0                   # open files: critical when the limit is under this many hours away (same as 5.58.2's growth detector)
@@ -1423,6 +1424,8 @@ class HealthMonitor(object):
             return None
         slope, recent_slope = gauges.slope_per_second(settled), gauges.slope_per_second(recent)
         if slope is None or recent_slope is None or slope <= per_second_limit or recent_slope <= per_second_limit:
+            return None
+        if recent_slope < SETTLE_NO_SLOWDOWN * slope:     # a leak does not slow down: a curve that is levelling off is warm-up
             return None
         return settled[0][1], settled[-1][1]
 
