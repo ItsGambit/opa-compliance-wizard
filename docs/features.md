@@ -588,6 +588,27 @@ by the update check, the updater and `deploy.sh`), and a failed upgrade's entry 
 its redacted support bundle (see [Upgrading](upgrading.md#the-support-bundle)). The log is a plain file with no integrity
 protection of its own; keep it in your backups ([Hosting](hosting.md#backups-and-restore)).
 
+### System health, Logs and alerts (5.59.0)
+
+Three pages for administrators, none of which needs the Settings unlock (the unlock is kept in the archive, and these pages have to work
+when it cannot be opened). They are described in full in [Monitoring OCW](monitoring.md); finding the cause of a problem is in
+[Troubleshooting with the diagnostics bundle](troubleshooting.md).
+
+- **System health** (Admin group). The server's process, archive database, disk, background jobs, Okta and OPA connections, updater,
+  clock, runtime, alert channels and last restart, each as OK, Warning, Critical, Unknown or Off with the reading and what to do. Open
+  files, memory, connections, disk and database size show a 24-hour trend and, when rising toward a limit, the time left at the current
+  rate. "Check now" and "Copy summary" are on the page, and the Overview shows a one-line summary. After an upgrade it shows what changed
+  and the result of the 30-minute settle check.
+- **Logs** (Monitor group). Filter, search by reference, watch live (2-second checks, stops after 15 minutes) and download a redacted
+  copy. Settings > Logging sets the rotation, size, age and level. Viewing and downloading are recorded in the Audit Log.
+- **Activity** (Monitor group). A plain-sentence timeline of what the server did and when, linked to the Audit Log. Arrives in 5.59.1;
+  the page and its two settings are in place but the server does not record the timeline yet.
+- **Alerts** (Settings > Alerting). A message to a chat webhook or by e-mail when something is critical, with quiet hours, limits and a
+  test button. Off until you save a destination.
+- **Error pages and notices.** An error says what happened, whether it is temporary and what to do, with a reference you can search for
+  in Logs. A page that is not found, or a server that is having trouble, shows a branded page instead of a bare error. When part of the
+  app is failing, a bar under the top bar says so for everyone, and pages that do not need that part keep working.
+
 ### Updates page
 
 Administrators see **Updates** in the sidebar. It shows the installed version and the latest stable release the

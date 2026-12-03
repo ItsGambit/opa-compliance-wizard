@@ -14,7 +14,7 @@ body:
     attributes:
       label: Version
       description: Shown in the page footer, or run `ocw-updater status` on a server.
-      placeholder: "5.58.2"
+      placeholder: "5.59.0"
     validations:
       required: true
   - type: dropdown
@@ -28,6 +28,14 @@ body:
         - Other or not sure
     validations:
       required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Reference (if an error showed one)
+      description: Errors in the app end with a reference such as `3f9a-1c2b-77d0`. It lets the maintainer find what happened. Do not paste log lines here; if the diagnostics file is needed you will be asked for it privately.
+      placeholder: "3f9a-1c2b-77d0"
+    validations:
+      required: false
   - type: textarea
     id: what-happened
     attributes:

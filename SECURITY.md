@@ -35,6 +35,50 @@ automatically.** What it holds and what it never holds (the environment
 file, the keyring, the session key, the archive, request bodies, cookies) is
 listed in [Upgrading](docs/upgrading.md#the-support-bundle). Read it before you attach it.
 
+### The application log, System health and alerts (5.59.0)
+
+The server keeps its own log (`logs/app.jsonl` in the data folder, mode 0600 in a 0700 folder), shows System health and can send alerts.
+What they hold, who can read them and what leaves the server:
+
+- **What the log never holds.** Passwords, API tokens, keys, the session key, the proxy secret, webhook addresses, mail passwords; request
+  bodies, query strings, cookies and headers; e-mail addresses, names, logins, Okta subject ids, client IP addresses and user agents (a
+  person who triggered something appears only as `actor_ref`, 8 characters of a keyed hash that cannot be turned back into a person
+  without the Audit Log and a key kept on the server); Okta and OPA host names, team names and key ids; any archived event, report row
+  or person. The same list applies to alerts and to the error pages.
+- **How that is enforced.** Three layers. (1) By construction: a log call takes only named fields from a fixed list, messages are fixed
+  sentences and an address is logged as a route template, never as itself. (2) At write time, the free-text fields (the error text, and
+  the message of calls not yet converted) go through one redactor that removes this server's secret values, `Authorization`, `Cookie`
+  and proxy headers, tokens, long token-like strings, e-mail addresses, Okta ids, IP addresses and the host names, team names and key
+  ids of every environment; it is the same module the support bundle and the diagnostics file use. (3) On a download, everything is
+  scrubbed again and environment names become placeholders unless the administrator ticks "Keep environment names". A test suite seeds
+  marker secrets, e-mails, tokens, hosts and ids into every input the server accepts and fails the build if any marker reaches the
+  log. Redaction by pattern cannot recognise a name that is printed without quotes: read a file
+  before you send it.
+- **Who can see what.** Administrators can read System health, the Logs page and the diagnostics file without the Settings unlock,
+  because the unlock is kept in the archive, which may be what is broken; the content is scrubbed so that connection details (host, team,
+  key id), which stay behind the unlock, are not in it. Other signed-in people see only the notice bar and the references on errors;
+  `/api/status` tells any signed-in person ok, degraded or maintenance and the affected part, with no numbers. Changing log or alert
+  settings, and sending a test alert, needs the Settings unlock and, on a server, a fresh MFA approval. The files on disk are readable by
+  the application account and root only.
+- **Recorded.** Viewing the logs is written to the Audit Log once an hour per administrator, with the filters used; each download with
+  its range, size and SHA-256 and whether names were kept; every settings change and test. If the Audit Log cannot be written, the view
+  still goes ahead and the fact is written to the log itself.
+- **Alerts and outbound connections.** Alerts are off until an administrator saves a destination. A webhook or mail server is the only new
+  outbound destination, chosen by the administrator; nothing is ever sent to the maker. A webhook address is a secret (it often is one in
+  chat tools) and is kept in the credential store, write-only. The outbound guard accepts HTTPS only, does not follow redirects,
+  resolves the address once and connects to that address (so a changed answer cannot redirect it), refuses loopback and link-local
+  addresses (including cloud metadata addresses) and the app's own ports, limits a message to 28 KB and never shows or logs the other
+  side's reply. Private network addresses are allowed, because self-hosted chat tools live there; this is a choice, so do not give the
+  settings screen to anyone who should not be able to point a webhook inside your network. A message holds a severity, a fixed sentence,
+  what to do, a time, a reference and an optional link, never names, e-mail addresses, environment names, hosts other than the link,
+  tokens, log lines or error text; the optional instance label is free text the administrator types and is sent to the destination.
+  Sending is limited to 20 messages an hour and 100 a day.
+- **Personal data.** By design the new files hold none. They are not in an evidence package or the pre-upgrade copy, and are removed with the
+  data folder.
+- **Not covered.** A log file on a server whose disk or account is compromised; the host's own journal, which keeps its own copy of
+  warnings and above under the host's settings; a destination's own retention of the alerts it receives. The logs and diagnostics are
+  not signed or hash-chained, so they are not evidence.
+
 ## Deployment modes
 
 What a report is about depends on how the tool runs. Four situations exist,

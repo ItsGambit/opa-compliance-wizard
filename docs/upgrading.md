@@ -125,6 +125,29 @@ sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard <venv>/bin/python he
 environment's name is written to the Audit Log. On a personal computer run `python heat_rollup.py status` from the app folder. If you rolled
 back to 5.57.0 and upgraded again, the counts are rebuilt automatically at the next start.
 
+### After upgrading to 5.59.0 or newer
+
+Nothing needs to be run first and there is no database change. What is new on disk: a `logs/` folder in the data folder (the
+application log `app.jsonl`, the sign-in gate's `gate.jsonl`, and later the crash file and alert outbox) and two small settings files,
+`observability.json` and `alerts.json`, written the first time they are changed. The pre-upgrade copy does not include the logs folder
+(it is the archive database only) and none of it is needed to restore. The log used to go only to the journal; the journal still gets
+warnings and above, and start, stop and job lines, but the full record is now the file or the Logs page. The level `SUCCESS` is now
+`INFO` with `outcome: "ok"`, and timestamps carry real milliseconds, so check anything that reads the journal.
+
+**The settle check.** After the upgrade administrators see a "what changed" card (the changelog entries between the old and the new
+version, from the file that shipped). For the next 30 minutes the server compares itself with how the old version behaved (open files,
+errors, archive connections, memory, failed jobs) at 1, 5, 15 and 30 minutes. System health says if the new version is not healthy,
+with the advice to roll back from Updates or to restart and watch, and an alert is sent if alerts are on. A restart during the 30
+minutes ends the check without a result. Alerts are off until you save a destination (Settings > Alerting): do that now, and add an
+outside check on `/healthz` ([Monitoring OCW](monitoring.md#alerts)).
+
+**The open-file limit.** The shipped service sets `LimitNOFILE=8192`. An upgrade on the upgrade layout replaces the unit file with the
+release's; on a server you installed by hand, add `LimitNOFILE=8192` to the service, run `sudo systemctl daemon-reload` and restart it
+([Hosting](hosting.md#watching-the-servers-own-health-5582)).
+
+Rolling back to 5.58.2 is safe: the older version ignores the new files and does not read them. A script that checks for a 500 when the disk is full or the
+archive cannot be opened should now also accept 503, which those cases answer from 5.59.0.
+
 ### Roll back, or restore data
 
 #### Rollback is code only; restoring data is a separate, typed decision

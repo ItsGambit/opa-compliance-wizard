@@ -41,3 +41,13 @@
 - **`ocw` account.** On a server, the unprivileged account the application runs as. It owns the data and the keyring.
 - **Linger.** A systemd setting that keeps an account's background services (here, its keyring) running when nobody is logged in. The
   installer turns it on for `ocw`.
+- **Reference.** A short id such as `3f9a-1c2b-77d0` shown with every error. It is also in every log line that request produced, so an
+  administrator can paste it into Logs and see what happened.
+- **System health.** The administrator page that shows the server's own state (process, archive, disk, jobs, connections, clock) as OK,
+  Warning, Critical, Unknown or Off.
+- **Degraded.** The state in which part of the app (the archive, the disk, a vendor connection, the scheduler) is failing. A bar says so
+  on every page, and pages that do not need that part keep working.
+- **Settle check.** The 30 minutes after an upgrade in which the server compares itself with the old version and says if the new one is
+  not healthy.
+- **Activity.** A plain-sentence timeline of what the server did and when (5.59.1). It is not evidence; the Audit Log is the record of
+  who changed what.

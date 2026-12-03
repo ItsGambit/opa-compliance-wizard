@@ -99,7 +99,8 @@ Prerequisites on the releasing computer: Python 3.9+, git, Node.js 20.19+/22.12+
 the same way from PowerShell.
 
 ```bash
-# 1. Finish the change: bump the version in create_secret_folders.py (header "# Version" and SCRIPT_VERSION),
+# 1. Finish the change: bump the version in create_secret_folders.py (header "# Version" and SCRIPT_VERSION) and the version
+#    placeholder in the two issue forms under .github/ISSUE_TEMPLATE/,
 #    write the CHANGELOG entry, run the full test suite (pytest, and in frontend/: npx tsc -b, npm run lint, npm test).
 git commit … && git tag v5.47.0              # releases are built from the TAG only
 python tools/release.py build 5.47.0         # -> release-out/ocw-5.47.0.tar.gz + manifest.json
@@ -111,7 +112,7 @@ python tools/release.py sign release-out/ocw-5.47.0.tar.gz --signer kms --kms-ke
 `soak` (5.58.2) starts the built release's own server, sends it thousands of requests across every GET route from several threads
 for 10 minutes (`--seconds` to change it) and **fails the release** if open files grow by more than 20, threads by more than 5 or memory
 by more than 64 MB after a 20% warm-up, or if at any moment it holds more than 60 files or 40 threads above where it started. It exists because a leak of database connections once ran a server out of file handles after 9
-hours. Do not sign a build that fails it. Run it on Python 3.14 (what production runs) as well as the oldest supported version. `build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
+hours. Do not sign a build that fails it. Run it on Python 3.14 (what production runs) as well as the oldest supported version. Its prerequisites are listed under "Running the soak" below. `build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
 `manifest.json` (version, commit, build time, `min_upgrade_from`, per-file sha256, changelog excerpt, downtime estimate) and a
 reproducible `.tar.gz`. `sign` makes the four KMS calls (two for the tarball, two for `get-ocw.sh`), writes `ocw-5.47.0.tar.gz.minisig` and `get-ocw.sh.minisig` (trusted comment capped at 4000 bytes),
 and then **verifies its own output** with the app's verifier against `server/release_keys.json` and, with `--require-minisign`, with
@@ -183,6 +184,25 @@ requirements.lock`) is generated from it:
 restore the comment header, and check it installs on the oldest supported Python (`python3.9 -m venv v && v/bin/pip install
 --require-hashes -r requirements.lock`). Without `uv`, use `pip-compile --generate-hashes` per platform and merge with environment
 markers.
+
+
+### Running the soak
+
+The soak proves the release does not leak open files, threads or memory, so a run that cannot see the leak is worse than none. It needs:
+
+- **The full source tree**, not only the tarball. It takes the list of routes to hit from `tests/test_http_authz_matrix.py`, which another
+  test pins to the router table, so the tree you run it from must be the tag you built. Run it from a checkout of the tag.
+- **Both requirements files installed** in the environment that runs it: `pip install -r requirements.txt -r requirements-dev.txt`.
+  `requirements.txt` is what the server needs; `requirements-dev.txt` adds `pytest` and `requests`, which the route list's test module
+  imports. Without the second, the soak stops with an import error before it sends a request.
+- **A Python 3.11 or newer virtual environment.** The connection leak the soak guards against only appears on 3.11 and later (the database
+  connection's statement cache refers back to the connection there, so it waits for a full memory clean-up); on 3.9 and 3.10 the same
+  load looks healthy and a pass proves nothing. Use 3.14, which production runs, and also a 3.12 environment. Do not use the system Python
+  of an older machine for the run.
+- A machine that is otherwise quiet (the run takes 10 minutes and measures this process's own open files, threads and memory) and Linux or
+  macOS with `lsof` and `ps`, or `/proc`.
+
+A run that exits 2 "could not run" has not tested anything: fix the cause and run it again rather than signing.
 
 ## What the updater needs from a release (5.47.0)
 
