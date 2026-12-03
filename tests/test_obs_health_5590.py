@@ -880,3 +880,15 @@ def test_summary_text_names_nothing_and_lists_what_is_not_ok(mon):
     text = mon.system_health()["summary_text"]
     assert text.startswith("System health: Critical") and "Open files" in text and "What to do" in text
     assert str(mon.data_dir) not in text
+
+
+def test_alert_channels_show_as_soon_as_the_alert_manager_registers(mon):
+    # Lab finding: after a restart the page said "Alert channels: Off" for up to 15 minutes, because the alert manager
+    # registers after the first self-check and the item was only re-checked at the 15-minute tier.
+    mon.start_up()
+    _run_minutes(mon, 1)
+    assert _item(mon, "alerting.channels")["state"] == "off"
+    mon.register_provider("alerting", lambda: [{"key": "webhook", "label": "Webhook", "state": "ok", "reading": "Last sent: never"}])
+    assert _item(mon, "alerting.webhook")["state"] == "ok"
+    with pytest.raises(KeyError):                            # the "not set up" item is gone
+        _item(mon, "alerting.channels")

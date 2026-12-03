@@ -226,6 +226,13 @@ class HealthMonitor(object):
         self._providers[name] = fn
         if name in gauges.GAUGE_NAMES:
             self.sampler.register(name, fn)
+        if name == "alerting":
+            # The alert manager registers after the first self-check has run; without this the page said "Alert channels: Off"
+            # for up to 15 minutes after every restart (the lab found it). Evaluate it now instead of at the next 15-minute tier.
+            try:
+                self._eval_alerting(self.clock())
+            except Exception:
+                pass
 
     def add_listener(self, fn):
         """fn(key, old_state, new_state, item_dict) on every state change (the alert manager listens here)."""
@@ -1207,6 +1214,9 @@ class HealthMonitor(object):
             self._set("alerting.channels", "Alert channels", "alerting", "off", "Not set up. Alerts are off until a destination is set.",
                       "Set a destination in Settings, then send a test.", now)
             return
+        with self._lock:                                     # the "not set up" item from before the channels were known
+            if self._items.pop("alerting.channels", None) is not None and "alerting.channels" in self._order:
+                self._order.remove("alerting.channels")
         for c in chans:
             self._set("alerting." + c["key"], c["label"], "alerting", c["state"], c["reading"], c.get("what_to_do"), now)
 
