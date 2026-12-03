@@ -13,6 +13,7 @@ import { DegradedBar } from './components/DegradedBar'
 import { HealthLine } from './components/health/HealthLine'
 import { HealthPage } from './components/health/HealthPage'
 import { LogsPage } from './components/logs/LogsPage'
+import { ObsErrorBoundary } from './components/ObsErrorBoundary'
 import { setViewerIsAdmin } from './utils/viewerRole'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
@@ -400,9 +401,9 @@ export default function App() {
             usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
-          {activeTab === 'logs' && canAdmin && <LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} />}
-          {activeTab === 'activity' && canAdmin && <ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} />}
-          {activeTab === 'health' && canAdmin && <HealthPage />}
+          {activeTab === 'logs' && canAdmin && <ObsErrorBoundary page="Logs" resetKey={JSON.stringify(route.obsQuery)}><LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} /></ObsErrorBoundary>}
+          {activeTab === 'activity' && canAdmin && <ObsErrorBoundary page="Activity" resetKey={JSON.stringify(route.obsQuery)}><ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} /></ObsErrorBoundary>}
+          {activeTab === 'health' && canAdmin && <ObsErrorBoundary page="System health"><HealthPage /></ObsErrorBoundary>}
           {activeTab === 'settings' && (
             <SettingsPage
               section={route.settingsSection}

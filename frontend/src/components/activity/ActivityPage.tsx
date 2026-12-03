@@ -3,7 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import { useEnvironments } from '../../api/hooks'
 import { fetchActivity } from '../../api/observability'
 import { COPY, type ActivityEntry, type ActivityPage as ActivityPageData } from '../../types/observability'
-import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL } from '../../utils/obsLabels'
+import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL, labelFor, plain } from '../../utils/obsLabels'
 import type { ObsQuery } from '../../utils/obsRoute'
 import { formatReference, logsHrefForReference, parseReference } from '../../utils/reference'
 import { openAuditLogFor } from '../../utils/upgradeRequested'
@@ -113,9 +113,9 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
               <li key={`${e.ts}-${e.event ?? ''}-${i}`} className="flex flex-col gap-1 px-4 py-3 min-[760px]:flex-row min-[760px]:items-start min-[760px]:gap-4">
                 <time dateTime={e.ts} className="w-28 shrink-0 text-[0.8125rem] tabular-nums text-text-dim">{new Date(e.ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}</time>
                 <div className="min-w-0 flex-1">
-                  <p className="m-0 text-sm text-text [overflow-wrap:anywhere]">{e.text}</p>
+                  <p className="m-0 text-sm text-text [overflow-wrap:anywhere]">{plain(e.text)}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-text-dim">
-                    <Badge tone="outline">{ACTIVITY_KIND_LABEL[e.kind] ?? e.kind}</Badge>
+                    <Badge tone="outline">{labelFor(ACTIVITY_KIND_LABEL, e.kind)}</Badge>
                     {e.outcome && e.outcome !== 'ok' && <Badge tone={e.outcome === 'failed' ? 'bad' : 'warn'}>{OUTCOME_WORD[e.outcome] ?? e.outcome}</Badge>}
                     {e.env && <span>{e.env}</span>}
                     {e.correlation_id && (

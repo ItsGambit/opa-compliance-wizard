@@ -225,6 +225,22 @@ def test_the_installer_command_creates_the_folder_and_writes_the_dropin(m, capsy
     assert not (m.root / "upgrade" / "state.json").exists() or True   # an install run saves no upgrade state
 
 
+def test_the_installer_command_fails_loudly_when_the_release_is_not_installed_or_the_version_is_bad(m, capsys):
+    import ocw_cli          # 5.59.1 (#115)
+
+    class Missing:
+        version = "5.59.1"
+    assert ocw_cli.cmd_service_settings(Missing(), m.cfg(), m.host) == 2
+    err = capsys.readouterr().err
+    assert "release 5.59.1 is not installed" in err and "releases/5.59.1" in err and "--refresh-updater" in err
+    assert not dropin_dir(m).exists()
+    for bad in ("../5.59.0", "5.59", "5.59.0/../x", "", "latest", "5.59.0\n"):
+        class Bad:
+            version = bad
+        assert ocw_cli.cmd_service_settings(Bad(), m.cfg(), m.host) == 2
+        assert "is not a version like" in capsys.readouterr().err
+
+
 def test_the_installer_command_refuses_a_linked_folder(m, tmp_path, capsys):
     import ocw_cli
     d = m.opt / "releases" / "5.59.0" / "server"

@@ -631,6 +631,63 @@ def test_settle_check_flags_a_new_open_file_slope_within_thirty_minutes(tmp_path
     m.reserve.release()
 
 
+# 5.59.1 (#116): the recorded warm-up of a real server (memory 83 MB at start, 90 MB at 2 minutes, then settling to about 107 MB;
+# open files 27 to 33 with no climb) must pass; a real leak must fail, and say so with the numbers.
+_WARMUP_MB = [(0, 83), (2, 90), (10, 98), (20, 104), (30, 107), (40, 105)]
+
+
+def _interp(points, minute):
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t0 <= minute <= t1:
+            return v0 + (v1 - v0) * (minute - t0) / float(t1 - t0)
+    return points[-1][1]
+
+
+def test_settle_check_ignores_the_start_up_warm_up_ramp(tmp_path, monkeypatch):
+    m = _upgraded_monitor(tmp_path, monkeypatch, {})          # no baseline: the first upgrade to 5.59.0
+    minute = {"n": 0}
+    monkeypatch.setattr(gauges, "read_rss_bytes", lambda: int(_interp(_WARMUP_MB, minute["n"]) * 1048576))
+    for i in range(1, 36):
+        minute["n"] = i
+        m.fds["v"] = 27 + min(6, i // 4)                        # 27 to 33, never a climb that lasts
+        m.tick(m.clock_obj.advance(60))
+    assert m.settle["reasons"] == [] and m.settle["state"] == "passed", m._settle
+    assert _item(m, "updater.state")["state"] == "ok"
+    m.reserve.release()
+
+
+def test_settle_check_fails_a_real_leak_and_gives_the_numbers_everywhere(tmp_path, monkeypatch):
+    m = _upgraded_monitor(tmp_path, monkeypatch, {})
+    minute = {"n": 0}
+    monkeypatch.setattr(gauges, "read_rss_bytes", lambda: int((83 + 2.0 * minute["n"]) * 1048576))
+    for i in range(1, 36):
+        minute["n"] = i
+        m.fds["v"] = 100 + 2 * i
+        m.tick(m.clock_obj.advance(60))
+    s = m.settle
+    assert s["state"] == "failed" and {"open_files", "memory"} <= set(s["reasons"])
+    line = [e for e in m.logged if e[1] == "selfcheck.settle"][-1]
+    assert line[0] == "WARN" and line[2]["outcome"] == "failed"
+    assert re.search(r"open files rose from \d+ to \d+", line[2]["reason"]) and re.search(r"memory rose from \d+ MB to \d+ MB", line[2]["reason"])
+    assert len(line[2]["reason"]) <= 200
+    it = _item(m, "updater.state")
+    assert it["state"] == "warning" and "open files rose from" in it["reading"]
+    from server import obs_activity
+    rec = {"v": 1, "ts": "2026-12-03T20:45:00.000Z", "level": "WARN", "component": "selfcheck", "event": "selfcheck.settle",
+           "msg": "Post-upgrade settle check.", "outcome": "failed", "reason": line[2]["reason"]}
+    entry = obs_activity.render_record(rec)
+    assert entry is not None and "open files rose from" in entry["text"]
+    m.reserve.release()
+
+
+def test_settle_check_warm_up_is_counted_from_the_process_start_even_when_the_upgrade_is_noticed_late(tmp_path, monkeypatch):
+    m = _upgraded_monitor(tmp_path, monkeypatch, {})
+    started = m._started
+    settled, _recent = m._settle_points("open_fds", started + 3600)
+    assert all(p[0] >= started + obs_health.SETTLE_WARMUP_S for p in settled)
+    m.reserve.release()
+
+
 def test_settle_check_passes_when_nothing_changed_and_never_rolls_back(tmp_path, monkeypatch):
     m = _upgraded_monitor(tmp_path, monkeypatch, {"fd_slope_per_min": 0.0, "errors_per_hour": 0, "db_connections": 2})
     for _ in range(35):

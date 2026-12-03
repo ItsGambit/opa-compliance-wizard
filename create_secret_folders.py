@@ -58,7 +58,7 @@
 #               environment is active in the dashboard. No secrets are ever
 #               written to disk in plaintext by this script.
 #
-# Version     : 5.59.0
+# Version     : 5.59.1
 # =============================================================================
 
 import argparse
@@ -87,7 +87,7 @@ from datetime import datetime, timedelta, timezone
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
-SCRIPT_VERSION = "5.59.0"
+SCRIPT_VERSION = "5.59.1"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 # ENG2-12: OPA's spec documents no pattern or length for a secret-folder
 # name (SecretFolderCreateRequest.name is a bare string); 255 is the limit

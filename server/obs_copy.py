@@ -226,6 +226,7 @@ ACTIVITY_LINES = {
     "restore_done": "Restored from a backup.",
     "settle_passed": "Settle check passed.",
     "settle_failed": "Settle check found a problem. See System health.",
+    "settle_failed_why": "Settle check found a problem: {why}. See System health.",
     # jobs
     "refresh_done": "Scheduled refresh of {env} finished in {duration}.",
     "sync_done": "System Log sync of {env} finished in {duration}: {rows} events.",

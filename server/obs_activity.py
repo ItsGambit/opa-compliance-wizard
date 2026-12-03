@@ -264,7 +264,8 @@ def render_record(rec, runs=()):
         outcome = "failed" if rec.get("level") in ("ERROR", "CRITICAL") else None
     elif ev == "selfcheck.settle":
         kind = "check"
-        text = L["settle_passed"] if outcome == "ok" else L["settle_failed"]
+        why = rec.get("reason") if isinstance(rec.get("reason"), str) else ""
+        text = L["settle_passed"] if outcome == "ok" else (L["settle_failed_why"].format(why=why.rstrip(".")) if why else L["settle_failed"])
     elif ev == "alerts.opened":
         kind, text = "alert", L["alert_opened"]
     elif ev == "alerts.resolved":

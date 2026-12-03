@@ -4,7 +4,7 @@ import { Check, Copy, Download, Pause, Play, RefreshCw } from 'lucide-react'
 import { fetchLogs, logsDownloadUrl } from '../../api/observability'
 import { COPY, LOG_FIELD_NAMES, type LogRecord, type LogsPage as LogsPageData } from '../../types/observability'
 import { buildLogsQuery, countNewLines, formatLineTime, formatMs, lineKey, type CustomRange } from '../../utils/logsQuery'
-import { COMPONENT_LABEL } from '../../utils/obsLabels'
+import { COMPONENT_LABEL, labelFor, plain } from '../../utils/obsLabels'
 import type { ObsQuery } from '../../utils/obsRoute'
 import { formatReference, logsHrefForReference } from '../../utils/reference'
 import { openAuditLogFor } from '../../utils/upgradeRequested'
@@ -163,12 +163,12 @@ export function LogsPage({ query, onQueryChange }: {
               const id = `log-${i}-${lineKey(line)}`
               return (
                 <ExpandableRow key={id} id={`log-row-${i}`} expanded={open.has(id)} onToggle={() => toggleRow(id)} colSpan={6}
-                  label={`${line.level} ${line.msg}`}
+                  label={`${plain(line.level)} ${plain(line.msg)}`}
                   cells={<>
-                    <TD keep><time dateTime={line.ts} title={`${line.ts} (UTC)`} className="whitespace-nowrap font-mono text-[0.8125rem] text-text">{formatLineTime(line.ts)}</time></TD>
+                    <TD keep><time dateTime={plain(line.ts)} title={`${plain(line.ts)} (UTC)`} className="whitespace-nowrap font-mono text-[0.8125rem] text-text">{formatLineTime(plain(line.ts))}</time></TD>
                     <TD keep><LevelWord level={line.level} /></TD>
-                    <TD>{COMPONENT_LABEL[line.component] ?? line.component}</TD>
-                    <TD keep><span className="[overflow-wrap:anywhere] text-text">{line.msg}</span>{line.repeat ? <span className="ml-2 text-xs text-text-faint">repeated {line.repeat.toLocaleString()} times</span> : null}</TD>
+                    <TD>{labelFor(COMPONENT_LABEL, line.component)}</TD>
+                    <TD keep><span className="[overflow-wrap:anywhere] text-text">{plain(line.msg)}</span>{typeof line.repeat === 'number' && line.repeat > 0 ? <span className="ml-2 text-xs text-text-faint">repeated {line.repeat.toLocaleString()} times</span> : null}</TD>
                     <TD align="right"><span className="whitespace-nowrap tabular-nums">{formatMs(line.ms)}</span></TD>
                   </>}
                   detail={<LineDetail line={line} />} />

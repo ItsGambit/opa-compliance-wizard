@@ -42,6 +42,9 @@ INTEGRITY_LIMIT_S = 120
 INTEGRITY_STALE_S = 8 * 86400
 SETTLE_WINDOW_S = 30 * 60
 SETTLE_CHECKPOINTS_S = (60, 5 * 60, 15 * 60, 30 * 60)
+SETTLE_WARMUP_S = 10 * 60      # 5.59.1: a fresh process fills its caches and heap in its first minutes; that is warm-up, not growth
+SETTLE_MIN_SPAN_S = 15 * 60    # ... and a verdict needs at least this much settled history, so an early checkpoint never judges a ramp
+SETTLE_SUSTAIN_S = 10 * 60     # ... and growth only counts when the latest ten minutes are climbing too (a leak does not slow down)
 
 LEAK_CRITICAL_HOURS = 4.0                   # open files: critical when the limit is under this many hours away (same as 5.58.2's growth detector)
 LEAK_CRITICAL_HOURS_LEAVE = 5.0             # ...and clears only when it is more than this far away
@@ -1201,6 +1204,8 @@ class HealthMonitor(object):
         if self._settle["state"] == "failed" and state == "ok":
             state, todo = "warning", self._settle.get("message") or copy.SETTLE_WARNING
             reading = "The new version did not pass its settle check."
+            if self._settle_reason_text():
+                reading = "The new version did not pass its settle check: %s." % self._settle_reason_text()
         self._set("updater.state", "State", "updater", state, reading, todo, now, logs_filter="component=updater")
         self._eval_service_settings(run, now)
         try:
@@ -1385,7 +1390,8 @@ class HealthMonitor(object):
         else:
             saved = self._persist.get("settle")
             if saved and saved.get("version") == self.version:
-                self._settle = {"state": saved.get("state", "none"), "reasons": saved.get("reasons", []), "checkpoints": []}
+                self._settle = {"state": saved.get("state", "none"), "reasons": saved.get("reasons", []), "checkpoints": [],
+                                "details": saved.get("details", [])}
                 if saved.get("state") == "pending":    # restarted mid-window: it was not finished
                     self._settle["state"] = "none"
 
@@ -1401,35 +1407,70 @@ class HealthMonitor(object):
         if age >= SETTLE_WINDOW_S and self._settle["state"] == "pending":
             self._finish_settle(now, passed=not self._settle["reasons"])
 
+    def _settle_points(self, name, now):
+        """(settled, recent): the gauge's readings after the start-up warm-up, and the last ten minutes of those. The warm-up is counted from
+        the start of this process, which is not always when the settle check began (the upgrade can be noticed up to an hour later)."""
+        started = self._started if self._started is not None else (self._settle_started or now)
+        settled = [p for p in self.ring.series(name, None, now) if p[0] >= started + SETTLE_WARMUP_S]
+        recent = [p for p in settled if p[0] >= now - SETTLE_SUSTAIN_S]
+        return settled, recent
+
+    def _sustained_growth(self, name, now, per_second_limit):
+        """(first, last) when the gauge climbed faster than the limit (units per second) after the warm-up AND over the latest ten
+        minutes; None otherwise (too few readings, flat, settling down, or only the warm-up ramp)."""
+        settled, recent = self._settle_points(name, now)
+        if len(settled) < 2 or settled[-1][0] - settled[0][0] < SETTLE_MIN_SPAN_S:
+            return None
+        slope, recent_slope = gauges.slope_per_second(settled), gauges.slope_per_second(recent)
+        if slope is None or recent_slope is None or slope <= per_second_limit or recent_slope <= per_second_limit:
+            return None
+        return settled[0][1], settled[-1][1]
+
     def _settle_compare(self, now, base):
         reasons = self._settle["reasons"]
-        slope = (gauges.slope_per_second(self.ring.series("open_fds", gauges.SHORT_WINDOW_S, now)) or 0.0) * 60
-        if slope > max(0.5, float(base.get("fd_slope_per_min") or 0) * 3 + 0.5) and "open_files" not in reasons:
-            reasons.append("open_files")
+        details = self._settle.setdefault("details", [])
+
+        def found(reason, sentence):
+            if reason not in reasons:
+                reasons.append(reason)
+                details.append(sentence)
+
+        fd_limit = max(0.5, float(base.get("fd_slope_per_min") or 0) * 3 + 0.5) / 60.0
+        grew = self._sustained_growth("open_fds", now, fd_limit)
+        if grew and "open_files" not in reasons:
+            found("open_files", "open files rose from %d to %d" % (round(grew[0]), round(grew[1])))
             self._settle["message"] = copy.SETTLE_WARNING
         errs = self._errors_last_hour(now)
         if errs > max(5, 3 * float(base.get("errors_per_hour") or 0)) and "errors" not in reasons:
-            reasons.append("errors")
+            found("errors", "%d errors in the last hour" % errs)
         conns = self.ring.latest("db_connections")
         if conns and conns[1] > max(32, 2 * float(base.get("db_connections") or 0)) and "connections" not in reasons:
-            reasons.append("connections")
-        rss = self.ring.series("rss_bytes", 1800, now)
-        rs = gauges.slope_per_second(rss)
-        if rs and rss and rss[-1][1] and rs * 3600 / rss[-1][1] > max(0.20, float(base.get("rss_growth_per_hour") or 0) + 0.20) \
-                and "memory" not in reasons:
-            reasons.append("memory")
+            found("connections", "%d archive connections are open" % conns[1])
+        # memory: growth from the level the process settled at (not from its start), as a share of that level per hour
+        settled, _recent = self._settle_points("rss_bytes", now)
+        if settled and settled[0][1] and "memory" not in reasons:
+            limit = max(0.20, float(base.get("rss_growth_per_hour") or 0) + 0.20) * settled[0][1] / 3600.0
+            grew = self._sustained_growth("rss_bytes", now, limit)
+            if grew:
+                found("memory", "memory rose from %d MB to %d MB" % (round(grew[0] / 1048576), round(grew[1] / 1048576)))
         if getattr(self, "_settle_job_failed", False) and "job" not in reasons:
-            reasons.append("job")
+            found("job", "a scheduled job failed")
         if reasons and "message" not in self._settle:
             self._settle["message"] = copy.SETTLE_MORE.format(what=copy.SETTLE_WHAT.get(reasons[0], "resources"))
+
+    def _settle_reason_text(self):
+        """The numbers behind a failed settle check as one sentence (for the log line, Activity and System health), at most 200 characters."""
+        return ("; ".join(self._settle.get("details") or []))[:200]
 
     def _finish_settle(self, now, passed):
         self._settle["state"] = "passed" if passed else "failed"
         self._persist["settle"] = {"state": self._settle["state"], "version": self.version, "reasons": self._settle["reasons"],
-                                   "finished_at": _iso(now), "from": self._settle.get("from")}
+                                   "finished_at": _iso(now), "from": self._settle.get("from"),
+                                   "details": list(self._settle.get("details") or [])}
         self._save_persist()
+        extra = {} if passed or not self._settle_reason_text() else {"reason": self._settle_reason_text()}
         self.emit("INFO" if passed else "WARN", "selfcheck.settle", "Post-upgrade settle check.",
-                 outcome="ok" if passed else "failed")
+                 outcome="ok" if passed else "failed", **extra)
         self._eval_updater(now)
 
     def installed_info(self):

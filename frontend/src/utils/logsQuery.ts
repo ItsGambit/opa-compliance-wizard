@@ -1,6 +1,7 @@
 // 5.59.0: turns the Logs page's filters (the hash query plus a custom range) into the API query, and reads a log line for display.
 import type { LogLevel, LogRecord, LogsQuery } from '../types/observability'
 import type { ObsQuery } from './obsRoute'
+import { plain } from './obsLabels'
 
 const RANGE_MS: Record<string, number> = { '15m': 15 * 60_000, '1h': 3_600_000, '24h': 24 * 3_600_000 }
 
@@ -29,7 +30,7 @@ export function buildLogsQuery(filters: ObsQuery, custom: CustomRange | null, no
 
 /** A stable identity for a line, to count which lines are new between two polls. */
 export function lineKey(l: LogRecord): string {
-  return [l.ts, l.component, l.event, l.correlation_id ?? '', l.msg].join('|')
+  return [l.ts, l.component, l.event, l.correlation_id ?? '', plain(l.msg)].join('|')
 }
 
 /** How many lines at the top of the new page were not in the old one (both newest first). */
@@ -48,7 +49,7 @@ export function formatLineTime(iso: string, now: Date = new Date()): string {
   return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${time}`
 }
 
-export function formatMs(ms: number | undefined): string {
-  if (ms === undefined) return '—'
+export function formatMs(ms: number | undefined | null): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—'
   return ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s` : `${ms} ms`
 }

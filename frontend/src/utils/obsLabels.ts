@@ -39,3 +39,19 @@ export function formatUptime(seconds: number): string {
   if (seconds < 172800) { const h = Math.round(seconds / 3600); return `${h} ${h === 1 ? 'hour' : 'hours'}` }
   return `${Math.floor(seconds / 86400)} days`
 }
+
+/** 5.59.1: a label looked up by a value that came off the wire. Only the table's own keys count (never `constructor` or `__proto__`),
+ * and the answer is always text, so an unexpected value is shown as itself and can never stop the page from drawing. */
+export function labelFor(labels: Readonly<Record<string, string>>, key: unknown): string {
+  const k = plain(key)
+  return Object.prototype.hasOwnProperty.call(labels, k) ? labels[k] : k
+}
+
+/** Any value off the wire as text for display: text stays as it is, a number or flag is spelled out, anything else (an object, a list)
+ * is shown as compact JSON, and nothing at all is an empty string. */
+export function plain(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'object') { try { return JSON.stringify(value) } catch { return '' } }
+  return String(value)
+}

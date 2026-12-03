@@ -156,6 +156,20 @@ def cmd_service_settings(a, cfg, host):
     """server/install.sh runs this (as root, outside the upgrade sandbox) to create the drop-in folder for the installed service
     and write the managed drop-in from a release's service file: the very function the upgrade runs (Updater.apply_service_settings)."""
     import ocw_activate
+    # 5.59.1: the version must be a plain MAJOR.MINOR.PATCH (it becomes a folder name), and its release must be installed: a refresh run
+    # before the upgrade, or from a newer tarball than the installed releases, used to say "none in this release" and exit 0.
+    try:
+        ocw_trust.version_tuple(a.version)
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", a.version):   # `$` would let a trailing newline through
+            raise ocw_trust.TrustError("bad_version", "not a plain version")
+    except ocw_trust.TrustError:
+        print(f"service settings: {a.version!r} is not a version like 5.59.1. Nothing was changed.", file=sys.stderr)
+        return EXIT_REFUSED
+    if not os.path.isdir(os.path.join(cfg.releases, a.version)):
+        print(f"service settings: release {a.version} is not installed (there is no releases/{a.version} folder), so its settings cannot be "
+              f"applied. Upgrade to {a.version} first (ocw-updater status shows what is installed), then run install.sh --refresh-updater "
+              f"again from that release's folder. Nothing was changed.", file=sys.stderr)
+        return EXIT_REFUSED
     up = ocw_activate.Updater(cfg, host)
     up.st = {}
     up.persist = lambda: None   # an install run has no upgrade state to save
