@@ -46,7 +46,7 @@ their values, and the archive file's mode and whether the service account owns i
 be collected.
 
 **When the server will not start** use the command that works with the server stopped ([Monitoring OCW](monitoring.md#when-the-server-will-not-start)):
-`python3 server/diagnostics_offline.py --out ocw-diagnostics.tar.gz`. The start-up failure message prints it.
+the start-up failure message prints it in full with this server's own folders; it looks like `python3 /opt/opa-compliance-wizard/current/server/diagnostics_offline.py --data-dir /var/lib/opa-compliance-wizard --out /var/lib/opa-compliance-wizard/ocw-diagnostics.tar.gz`, run as the service account.
 
 **It never holds:** passwords, API tokens, keys, the session key, webhook addresses or mail passwords; request bodies, query strings,
 cookies or headers; e-mail addresses, names, logins or Okta subject ids; client addresses; host names, team names or key ids; any
@@ -59,7 +59,8 @@ file (a compressed archive of text files) and read the log part.
 
 On **Logs**, "Download" gives the lines you filtered, or all retained lines, as `.jsonl.gz` (at most 50 MB, one every 30 seconds). It
 is scrubbed once when written and again on the way out. Environment names become placeholders such as `env-3fa9c1` **unless you tick
-"Keep environment names"**; leave it off for anything you send out. The download says how many things were replaced. The Audit Log
+"Keep environment names"**; leave it off for anything you send out. When the download is saved the page says how many lines it holds (and whether the 50 MB cap cut it), or why it could not be made; the
+number of things replaced is in the `X-OCW-Redacted` header of the answer. The Audit Log
 records each download: the range, the lines and bytes, the SHA-256 and whether names were kept.
 
 ### How to send it
@@ -115,7 +116,10 @@ pre-upgrade copy (that copy is the archive database only).
 | File | What it is |
 |---|---|
 | `logs/app.jsonl`, `logs/app-<time>.jsonl.gz` | The application log. |
-| `logs/gate.jsonl` | The sign-in gate's log. |
+| `logs/gate.jsonl` (`gate-<port>.jsonl` for a second gate), `gate-*.jsonl.gz` | The sign-in gate's log and its rotated files. |
+| `logs/activity.jsonl` | The Activity timeline's lines. |
+| `logs/run.json`, `logs/run-history.jsonl` | The run marker (how and when the server last stopped, and the jobs it was running) and the history of starts. |
+| `logs/selfcheck.json` | What the self-checks remember between runs: the upgrade settle check and the first-install date. |
 | `logs/crash.log` | The last exception and thread stacks after a crash (1 MB, the last 5). |
 | `logs/alerts-outbox.jsonl` | Alert messages waiting or recently sent. |
 | `observability.json` | The log settings. |

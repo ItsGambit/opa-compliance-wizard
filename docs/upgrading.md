@@ -134,18 +134,22 @@ application log `app.jsonl`, the sign-in gate's `gate.jsonl`, and later the cras
 warnings and above, and start, stop and job lines, but the full record is now the file or the Logs page. The level `SUCCESS` is now
 `INFO` with `outcome: "ok"`, and timestamps carry real milliseconds, so check anything that reads the journal.
 
-**The settle check.** After the upgrade administrators see a "what changed" card (the changelog entries between the old and the new
-version, from the file that shipped). For the next 30 minutes the server compares itself with how the old version behaved (open files,
+**The settle check.** After the upgrade administrators see a "what changed" card on the Overview (the changelog entries between the old and the new
+version, from the file that shipped; "Dismiss" hides it in that browser). It also works for the upgrade from 5.58.2, which wrote no run marker:
+the server reads the updater's own record of the upgrade instead, and starts the check with no baseline (it then judges against fixed limits). For the next 30 minutes the server compares itself with how the old version behaved (open files,
 errors, archive connections, memory, failed jobs) at 1, 5, 15 and 30 minutes. System health says if the new version is not healthy,
 with the advice to roll back from Updates or to restart and watch, and an alert is sent if alerts are on. A restart during the 30
 minutes ends the check without a result. Alerts are off until you save a destination (Settings > Alerting): do that now, and add an
 outside check on `/healthz` ([Monitoring OCW](monitoring.md#alerts)).
 
-**The open-file limit.** The shipped service sets `LimitNOFILE=8192`. An upgrade on the upgrade layout replaces the unit file with the
-release's; on a server you installed by hand, add `LimitNOFILE=8192` to the service, run `sudo systemctl daemon-reload` and restart it
-([Hosting](hosting.md#watching-the-servers-own-health-5582)).
+**The open-file limit.** 5.59.0 does not change the service file. `LimitNOFILE=8192` came in 5.58.2: a server that upgraded to 5.58.2 through
+the updater already re-ran `install.sh --refresh-updater` (which is what replaces the units) and has it. On a server installed by hand, add
+`LimitNOFILE=8192` to the service, run `sudo systemctl daemon-reload` and restart it ([Hosting](hosting.md#watching-the-servers-own-health-5582)).
 
-Rolling back to 5.58.2 is safe: the older version ignores the new files and does not read them. A script that checks for a 500 when the disk is full or the
+Rolling back to 5.58.2 is safe: the older version ignores the new files and does not read them. They stay where they are: the `logs/` folder,
+`observability.json`, `alerts.json`, and the two alert secrets (the webhook address and the mail password) in the credential store.
+Re-upgrading picks them up again. To remove the secrets for good, delete the `alerts` entries (`webhook_url`, `email_password`) from the
+credential store, or use Remove on the Alerting settings before you roll back. A script that checks for a 500 when the disk is full or the
 archive cannot be opened should now also accept 503, which those cases answer from 5.59.0.
 
 ### Roll back, or restore data

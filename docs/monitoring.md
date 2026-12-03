@@ -51,7 +51,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | | Size and write-ahead file | The write-ahead file over 256 MB for 30 minutes | | A long read is holding it; restart at a quiet time. |
 | | Schema version | | Not the version this release expects | Do not edit the database; finish or roll back the upgrade ([Upgrading](upgrading.md)). |
 | | Integrity check | Older than 8 days, or stopped at its time limit | Failed | Stop refreshes and restore the last good copy ([Backups](hosting.md#backups-and-restore)). |
-| Disk | Free space on the data volume | Under 15% of the volume, or full within 7 days at the current rate | Under 5%, or full within 24 hours | Free space or grow the volume; lower the log retention. |
+| Disk | Free space on the data volume | Under 15% (or 5 GB) of the volume, or full within 7 days at the current rate | Under 5% (or 1 GB), or full within 24 hours | Free space or grow the volume; lower the log retention. |
 | | Logs folder | | | Shows the folder's size against its cap. |
 | Background jobs | Scheduler | | No tick for 3 poll intervals | Restart the service; send diagnostics. |
 | | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed, or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
@@ -174,8 +174,8 @@ The server writes a structured log, so you can ship it, search it and read it wi
 | **Low disk** | Under 1 GB free the writer stops writing Info lines and keeps warnings and errors, and says so once. |
 | **Level** | Info by default. Debug adds detail and switches itself back to Info after 1 hour. |
 | **Request lines** | All requests (default), or only failed and slow (over 2 seconds) ones. Successful health checks and status polls are written as one summary line per route a minute. |
-| **Sign-in gate** | `logs/gate.jsonl`, the same format. Downloadable with the other logs; shown on the Logs page in 5.60.0. |
-| **Journal or console** | The same line for warnings and above and for start, stop and job start and finish. Routine requests and Debug go to the file only, because the host's journal has its own size and rate limits that the app cannot set. |
+| **Sign-in gate** | `logs/gate.jsonl` (a second gate: `gate-<port>.jsonl`), the same format. Downloadable with the other logs; shown on the Logs page in 5.60.0. |
+| **Journal or console** | The same line for warnings and above, for start, stop and job start and finish, and one `[health]` heartbeat line a minute. Routine requests and Debug go to the file only, because the host's journal has its own size and rate limits that the app cannot set. |
 | **Disk use** | Under 150 MB at the defaults. The logs folder is not in the pre-upgrade copy (that copy is the archive database only). |
 
 **Fields** (a line carries only the ones that apply): `v`, `ts` (UTC, milliseconds), `level` (`DEBUG`, `INFO`, `WARN`, `ERROR`,
@@ -286,19 +286,24 @@ start-up with one plain message on the console and in the journal and a `lifecyc
 was changed, what to do, and this command, which builds the diagnostics file **with the server stopped**:
 
 ```bash
-sudo -u opa-compliance-wizard python3 /opt/opa-compliance-wizard/server/diagnostics_offline.py --out ocw-diagnostics.tar.gz
+sudo -u <service account> python3 /opt/opa-compliance-wizard/current/server/diagnostics_offline.py \
+  --data-dir /var/lib/opa-compliance-wizard --out /var/lib/opa-compliance-wizard/ocw-diagnostics.tar.gz
 ```
 
-(Use your install folder, and the service account's name; `--data-dir` and `--db` override the defaults.) It reads the run marker and
+(The start-up message prints this line with this server's own folders; use the service account's name. `--data-dir` is the data folder: when it is
+left out the command looks at `OPA_DATA_DIR`, then at the service's settings file, then at `/var/lib/opa-compliance-wizard`. `--out` should be a
+folder the service account can write: the data folder is. `--env-file` names the settings file, which is read only to remove its secrets.) It reads the run marker and
 history, the self-check state, the tail of the log and the Activity timeline, and checks the archive file **read-only** without changing
 or copying it (present, sizes, mode, whether the service account owns it, whether the folder is writable, free disk, a quick check of
 the main file) and says in `archive.json` which of the causes above it looks like. It is redacted with the same redactor as the in-app
-file and written with mode 0600. Read `MANIFEST.txt` inside before you send it.
+file (environment names and tenant details are replaced too) and written with mode 0600. It opens every file without following links and reads
+only regular files owned by the data folder's owner, so it is safe to run as root. Read `MANIFEST.txt` inside before you send it.
 
 ## After an upgrade
 
-Administrators see **what changed**: the entries of the changelog between the old and the new version, read from the file that shipped
-with the release (nothing is fetched). For the next 30 minutes the server compares itself with how the old version behaved (open files,
+Administrators see **what changed** as a card at the top of the Overview: the entries of the changelog between the old and the new version, read from the file that shipped
+with the release (nothing is fetched), with "Read all changes" and "Dismiss" (remembered in that browser). Upgrading from 5.58.2, which kept no run marker, works too:
+the server reads the updater's record of the upgrade and checks against fixed limits. For the next 30 minutes the server compares itself with how the old version behaved (open files,
 errors, archive connections, memory, failed jobs) at 1, 5, 15 and 30 minutes. If it is using clearly more, System health shows a Warning
 that says to roll back from Updates or restart and watch, and, if alerts are on, one message says the same. A server that restarts
 during the 30 minutes does not finish the check.

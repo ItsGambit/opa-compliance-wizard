@@ -243,7 +243,7 @@ limit and warns when it is below 4096. The shipped service sets `LimitNOFILE=819
 noticed); it is not a fix for a leak. To read the lines: `journalctl -u opa-compliance-wizard | grep '\[health\]'`. Administrators can also
 download a redacted diagnostics file (Updates page, or the red banner) to send to support. From 5.59.0 the same information is on the
 System health page, with trends and warnings before a limit is reached ([Monitoring OCW](monitoring.md)). When the server will not start,
-`python3 server/diagnostics_offline.py --out ocw-diagnostics.tar.gz` (as the service account, with the service stopped) builds the same
+`sudo -u <service account> python3 /opt/opa-compliance-wizard/current/server/diagnostics_offline.py --data-dir /var/lib/opa-compliance-wizard --out /var/lib/opa-compliance-wizard/ocw-diagnostics.tar.gz` (one line; the start-up failure message prints it with this server's own paths; run it as the service account, with the service stopped) builds the same
 kind of file from the data folder; the start-up failure message prints the command ([When the server will not start](monitoring.md#when-the-server-will-not-start)).
 
 ### The application log, System health and alerts (5.59.0)
@@ -251,7 +251,7 @@ kind of file from the data folder; the start-up failure message prints the comma
 **Where the log is.** The server writes its own log to `logs/app.jsonl` in the data folder (`/var/lib/opa-compliance-wizard/logs/` on a
 server made by the installer; the folder is mode 0700 and the file 0600, owned by the application account). It is one JSON line per
 event, with the fields listed in [Monitoring OCW](monitoring.md#the-log). The sign-in gate, a separate process, writes
-`logs/gate.jsonl` the same way. Nothing in the unit file changes for this: the data folder is already writable under the service's
+`logs/gate.jsonl` the same way (a second sign-in gate writes `logs/gate-<port>.jsonl`, so two gates never rotate one file). Nothing in the unit file changes for this: the data folder is already writable under the service's
 sandbox.
 
 **The file or the journal.** The file is the record. The journal (or the console, on a computer install) gets the same line for
@@ -270,7 +270,7 @@ server runs.
 | File in `logs/` | Kept |
 |---|---|
 | `app.jsonl` and `app-<time>.jsonl.gz` | 100 MB, 30 days (settings) |
-| `gate.jsonl` | 20 MB, 30 days |
+| `gate.jsonl` (and `gate-<port>.jsonl` for a second gate) | 20 MB each, 30 days |
 | `crash.log` | 1 MB, the last 5 |
 | `alerts-outbox.jsonl` | up to 200 waiting messages and the last 100 sent; entries older than a day are dropped |
 
@@ -282,7 +282,7 @@ database only); it is not needed to restore. It is deleted with the data folder 
 package.
 
 **The open-file limit.** The service sets `LimitNOFILE=8192`; see "Watching the server's own health" above. After a unit change run
-`sudo systemctl daemon-reload` and restart the service. An upgrade replaces the unit file with the release's own.
+`sudo systemctl daemon-reload` and restart the service. 5.59.0 does not change the unit file: `LimitNOFILE=8192` came in 5.58.2, and a server installed by hand adds the line itself.
 
 **System health and alerts.** System health needs nothing configured. Alerts are off until an administrator saves a destination in
 Settings > Alerting; the webhook address and the mail password go to the credential store, the rest to `alerts.json` in the data folder.
