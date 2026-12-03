@@ -63,7 +63,8 @@ def _texts(rig, **q):
 
 
 # ---- V-22 --------------------------------------------------------------------------------------------------------------------
-def test_v22_each_kind_of_work_reads_as_one_plain_line_with_its_reference(rig):
+def test_v22_each_kind_of_work_reads_as_one_plain_line_with_its_reference(rig, monkeypatch):
+    monkeypatch.setattr(ocwlog.APP, "started", True)
     rig.emit("INFO", "scheduler", "job.finished", "Job finished.", correlation_id="sched-0001", job="scheduled_refresh",
              outcome="ok", ms=130_000, env="Example Env")
     rig.emit("INFO", "scheduler", "job.finished", "Job finished.", correlation_id="job-aa01", job="csv_import",

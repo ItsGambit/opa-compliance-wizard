@@ -2011,7 +2011,7 @@ def _note_settings_change(action):
     try:
         from server import obs_activity
         area = obs_activity.CONFIG_AREAS.get(action)
-        if area:
+        if area and _ocwlog.APP.started:   # a command-line run (no log file) prints nothing extra
             from server import obs_copy
             log_event("INFO", "config", "config.changed", obs_copy.ACTIVITY_LINES["settings_changed"].format(area=area))
     except Exception:
