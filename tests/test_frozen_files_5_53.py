@@ -17,7 +17,7 @@ FROZEN = {
     "server/nginx-opa-secrets-wizard.conf": "3d6ded683d969f64034b8eb9a68c42bf7584b59e22abd5bb32cf6f03f850ac58",
     "server/ocw-stage@.service": "22b2868abe12e61947ec71420d74bee390815f320c4d47a0991c2ca7f61d604f",
     "server/ocw-upgrade-due.service": "73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198",
-    "server/ocw-upgrade.service": "a19c71a02b522240d38e737e6d880eb7e8171802d933d4d358cbbfa524aa940b",  # 5.59.0: ReadWritePaths for the two service drop-in folders added on purpose (the managed drop-in, #112)
+    "server/ocw-upgrade.service": "99e1d8b5cd7b251c44ba918367552dcb5a9d679b3f79ee302955dff036b76c23",
     "server/opa-auth-gate.service": "e4cc2741a10f66539bf9033b4a38b2d32d26952d5141caf110108d1d5251ceca",
     "server/opa-compliance-wizard.service": "62f2e4deaaeb6a59a4b9e11ebd822302ffb04a5958d99e80110facb650c3fad3",  # 5.58.2: LimitNOFILE=8192 and PYTHONUNBUFFERED=1 added on purpose (defence in depth after the connection-leak incident)
 }

@@ -182,16 +182,22 @@ def test_status_shows_the_running_services_open_file_limit(m, capsys):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_the_upgrade_unit_may_write_only_the_two_service_dropin_folders():
+def test_5_59_0_changes_no_updater_unit_so_the_release_tool_asks_for_no_refresh_before_the_upgrade():
+    """A 5.58.2 server upgrades in the app with no extra step: the tool's install_sh_min_version for this tree stays at 5.53.1
+    (tracker issue 114 will add the unit's ReadWritePaths line in the next release that refreshes the units)."""
+    import importlib.util
+    import subprocess
+    import sys
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "refs/tags/v5.58.2"], capture_output=True).returncode != 0:
+        pytest.skip("the v5.58.2 tag is not in this checkout")
+    sys.path.insert(0, str(ROOT / "tools"))
+    spec = importlib.util.spec_from_file_location("release_tool_5590", ROOT / "tools" / "release.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    files = {n: (0o644, (ROOT / n).read_bytes()) for n in tool.INSTALL_SH_FILES if (ROOT / n).is_file()}
+    assert tool._install_sh_min_version(str(ROOT), files, "5.59.0") == "5.53.1"
     unit = (ROOT / "server" / "ocw-upgrade.service").read_text()
-    line = next(ln for ln in unit.splitlines() if ln.startswith("ReadWritePaths="))
-    assert "-/etc/systemd/system/opa-compliance-wizard.service.d" in line.split()
-    assert "-/etc/systemd/system/opa-secrets-wizard.service.d" in line.split()
-    assert "/etc/systemd/system " not in line + " " and "ReadWritePaths=/etc/systemd/system" not in unit
-    assert "ProtectSystem=strict" in unit
-    directives = [ln for ln in unit.splitlines() if ln and not ln.startswith("#")]
-    for blocker in ("RestrictAddressFamilies=", "PrivateNetwork="):
-        assert not any(ln.startswith(blocker) for ln in directives)      # the daemon-reload call (a unix-socket D-Bus request) must stay possible
+    assert "service.d" not in unit and "ProtectSystem=strict" in unit
 
 
 def test_install_sh_writes_the_dropin_through_the_updaters_own_function():
@@ -242,7 +248,7 @@ def test_a_failed_write_is_recorded_in_the_run_and_the_activity_line(m, monkeypa
         raise OSError(errno.EROFS, "Read-only file system")
     monkeypatch.setattr(up, "_put_dropin", deny)
     up.apply_service_settings("5.47.0")
-    assert up.st["service_settings"] == "not applied: Read-only file system"
+    assert up.st["service_settings"] == "not applied: run `sudo ./install.sh --refresh-updater` once to apply the service settings"
 
 
 def test_the_upgrade_finishes_and_the_completed_record_carries_the_warning(m, monkeypatch):
@@ -254,7 +260,7 @@ def test_the_upgrade_finishes_and_the_completed_record_carries_the_warning(m, mo
     monkeypatch.setattr(act.Updater, "_put_dropin", deny)
     up, result = run_apply(m, release=release())
     assert result == "completed"
-    assert up.st["service_settings"] == "not applied: Read-only file system"
+    assert up.st["service_settings"].startswith("not applied: run `sudo ./install.sh --refresh-updater`")
     monkeypatch.setattr(act.Updater, "_put_dropin", real)
 
 

@@ -988,7 +988,10 @@ def _settings_item(m):
     return _item(m, "updater.service_settings")
 
 
-def test_service_settings_item_shows_the_failure_the_command_and_clears_when_the_dropin_exists(mon, tmp_path, monkeypatch):
+def test_service_settings_item_shows_the_failure_the_command_and_clears_when_the_limit_matches(mon, tmp_path, monkeypatch):
+    import resource
+    limit = [1024]
+    monkeypatch.setattr(resource, "getrlimit", lambda *_a: (limit[0], limit[0]))
     mon.systemd_dir = str(tmp_path / "systemd")
     mon.updater_run_fn = lambda: {"result": "completed", "version_to": "5.59.0", "service_settings": "not applied: Read-only file system"}
     mon.start_up()
@@ -1000,7 +1003,13 @@ def test_service_settings_item_shows_the_failure_the_command_and_clears_when_the
     d.mkdir(parents=True)
     (d / "50-ocw-managed.conf").write_text("[Service]\nLimitNOFILE=8192\n")
     mon.tick(mon.clock_obj.advance(900))
+    assert _settings_item(mon)["state"] == "warning"      # the file alone is not enough: the running service has not been restarted
+    limit[0] = 8192
+    mon.tick(mon.clock_obj.advance(900))
     assert _settings_item(mon)["state"] == "ok"
+    (d / "50-ocw-managed.conf").unlink()                  # a hand-made drop-in with the right values gives the same limit: OK
+    mon.tick(mon.clock_obj.advance(900))
+    assert _settings_item(mon)["state"] == "ok" and "8192" in _settings_item(mon)["reading"]
 
 
 def test_service_settings_item_says_not_applied_yet_for_an_upgrade_by_an_older_updater(mon, tmp_path, monkeypatch):
@@ -1011,7 +1020,7 @@ def test_service_settings_item_says_not_applied_yet_for_an_upgrade_by_an_older_u
     mon.start_up()
     _run_minutes(mon, 1)
     it = _settings_item(mon)
-    assert it["state"] == "warning" and it["reading"] == "Service settings: not applied yet."
+    assert it["state"] == "warning" and it["reading"].startswith("Service settings: not applied yet")
     assert "sudo ./install.sh --refresh-updater" in it["what_to_do"]
 
 

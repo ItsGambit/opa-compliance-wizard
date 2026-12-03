@@ -28,9 +28,7 @@ ProtectHome=true
 # the code tree + updater, the data directory, the staging account's downloads (a refused file is renamed there) and the nginx
 # site (the template is baked into it); "-" = ignore a path that does not exist on this server
 # /run and /var/log/nginx: `nginx -t` opens (creates) its pid file and may open its log files even in test mode
-# 5.59.0: the drop-in folders of the application's service (either unit name): the updater keeps the service's open-file limit and
-# unbuffered-log setting there. Only these two folders, not /etc/systemd/system itself; install.sh creates the one in use.
-ReadWritePaths=__OPT_DIR__ __DATA_DIR__ -/var/lib/ocw-updater -/etc/nginx /run -/var/log/nginx -/etc/systemd/system/opa-compliance-wizard.service.d -/etc/systemd/system/opa-secrets-wizard.service.d
+ReadWritePaths=__OPT_DIR__ __DATA_DIR__ -/var/lib/ocw-updater -/etc/nginx /run -/var/log/nginx
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

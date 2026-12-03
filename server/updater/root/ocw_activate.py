@@ -1589,10 +1589,16 @@ class Updater:
             self.st.update(dropin_stage="done", service_settings="applied" if reloaded else "not applied: systemd could not be reloaded")
             self.persist()
         except (OSError, ocw_host.HostError) as exc:
-            self._settings_failed(f"{getattr(exc, 'strerror', None) or type(exc).__name__}")
+            if isinstance(exc, OSError) and exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+                # The upgrade unit's sandbox keeps /etc/systemd/system read-only (5.59.0 left the units unchanged so no upgrade is
+                # blocked); install.sh, run once outside the sandbox, writes the file. Tracker: "let the upgrade unit write the
+                # service drop-in" (tracker issue 114) ships the ReadWritePaths line with the next release that refreshes the units.
+                self._settings_failed("run `sudo ./install.sh --refresh-updater` once to apply the service settings", expected=True)
+            else:
+                self._settings_failed(f"{getattr(exc, 'strerror', None) or type(exc).__name__}")
 
-    def _settings_failed(self, reason):
-        log("WARN", f"service settings not applied: {reason}")
+    def _settings_failed(self, reason, expected=False):
+        log("INFO" if expected else "WARN", f"service settings not applied: {reason}")
         self.audit("upgrade.step", {"step": "service_settings_skipped", "detail": reason})
         self.st["service_settings"] = "not applied: " + reason
         try:
@@ -1861,7 +1867,6 @@ class Updater:
             notes["updater"] = "kept (self-update failed)"
         if str(self.st.get("service_settings") or "").startswith("not applied"):
             notes["service_settings"] = self.st["service_settings"]
-            log("WARN", "the upgrade finished, but " + self.st["service_settings"] + " (System health shows how to fix it)")
         try:
             notes["pruned"] = self.prune(ver)
         except OSError as exc:

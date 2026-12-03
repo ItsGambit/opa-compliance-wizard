@@ -90,9 +90,9 @@ umask 022
 # an updater older than that fails the upgrade and its rollback on a server whose gate is not set up yet, and an old updater
 # cannot be fixed by the upgrade it runs, so every existing install must run --refresh-updater first. Bump it when an existing
 # install needs the new install.sh (docs/releasing.md).
-# 5.59.0: ocw-upgrade.service may now write the installed service's drop-in folder, and install.sh writes the managed drop-in
-# (open-file limit, unbuffered logs): an existing install must run --refresh-updater once before it upgrades to 5.59.0.
-OCW_INSTALL_SH_REQUIRED_SINCE="5.59.0"
+# 5.59.0 changed no updater unit, so the marker stays: install.sh now writes the managed service drop-in (open-file limit,
+# unbuffered logs) on a fresh install and --refresh-updater, which an existing install runs once when System health asks.
+OCW_INSTALL_SH_REQUIRED_SINCE="5.53.1"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"

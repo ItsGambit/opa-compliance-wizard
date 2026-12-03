@@ -1246,29 +1246,29 @@ class HealthMonitor(object):
 
     def _eval_service_settings(self, run, now):
         """The service settings the updater keeps on the installed unit (open-file limit, unbuffered logs). Shown only on a server that
-        has used the updater. Applied once the managed drop-in exists; a failure of the last upgrade to write it is named; a server
-        where nothing has written it yet says so and gives the one command. The file's presence is what counts, so the item clears as
-        soon as the one command has been run."""
+        has used the updater. The running service's own open-file limit is read the way `ocw-updater status` reads it: OK when it
+        matches the release's value (this includes a hand-made drop-in with the right values), Warning with the one command when it is
+        lower. An upgrade that could not write the drop-in names its reason."""
         if not run:
             return
         key, label = "updater.service_settings", "Service settings"
+        try:
+            import resource
+            limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        except Exception:
+            limit = 0
+        if limit >= 8192:
+            how = "Applied" if self._managed_dropin_present() else "Set (by hand or by the host)"
+            self._set(key, label, "updater", "ok", "%s: open-file limit %d." % (how, limit), now=now)
+            return
         said = str(run.get("service_settings") or "")
-        if self._managed_dropin_present():
-            self._set(key, label, "updater", "ok", "Applied.", now=now)
-        elif said.startswith("not applied"):
+        if said.startswith("not applied"):
             reason = said[len("not applied"):].lstrip(": ").strip() or "unknown reason"
             self._set(key, label, "updater", "warning", "Service settings not applied: %s." % reason, TODO["service_settings"], now,
                       logs_filter="component=updater")
         else:
-            try:
-                import resource
-                limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
-            except Exception:
-                limit = 0
-            if limit >= 8192:
-                self._set(key, label, "updater", "ok", "Set by hand (open-file limit %d)." % limit, now=now)
-            else:
-                self._set(key, label, "updater", "warning", "Service settings: not applied yet.", TODO["service_settings"], now)
+            self._set(key, label, "updater", "warning", "Service settings: not applied yet (open-file limit %d)." % limit,
+                      TODO["service_settings"], now)
 
     # -- runtime
     def _eval_runtime(self, now):
