@@ -53,6 +53,7 @@ HEADERS = {"X-Nginx-Proxy-Secret": SECRET, "X-Auth-Sub": "00uGATEADMIN", "X-Auth
 FALLBACK_ROUTES = ["/api/version", "/api/settings/status", "/api/reports", "/api/environments", "/api/archives/orphaned", "/api/audit_log"]
 CHUNK = 250                 # events per writer transaction (a sync page)
 WRITER_PAUSE_S = 0.4
+START_LIMIT_S = 900         # the first start on a large archive runs one-time backfills before the port opens (minutes on a loaded box)
 
 SITECUSTOMIZE = r'''
 import os, sys
@@ -74,6 +75,10 @@ if _db and _log and hasattr(sys, "addaudithook"):
                 finally:
                     _close(fd)
     sys.addaudithook(_hook)
+if os.environ.get("OCW_GATE_STACKS"):
+    import faulthandler                 # where a slow start is spending its time: every thread's stack, 45 s into the process
+    _stacks = open(os.environ["OCW_GATE_STACKS"], "w")
+    faulthandler.dump_traceback_later(45, repeat=False, file=_stacks)
 '''
 
 JOB = r'''
@@ -262,7 +267,8 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
         port = sock.getsockname()[1]
         sock.close()
         env = dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_AUDIT_DB_PATH=db, HOME=work, OPA_DATA_DIR=work, DEPLOYMENT_MODE="hosted",
-                   NGINX_PROXY_SECRET=SECRET, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=hook_dir, OCW_GATE_DB=db, OCW_GATE_OPENLOG=open_log)
+                   NGINX_PROXY_SECRET=SECRET, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=hook_dir, OCW_GATE_DB=db, OCW_GATE_OPENLOG=open_log,
+                   OCW_GATE_STACKS=os.path.join(work, "stacks-at-45s-%02d.txt" % cycle))
         server_log = open(os.path.join(work, "server-%02d.log" % cycle), "wb")
         server = subprocess.Popen([sys.executable, os.path.join(root, "server", "serve.py"), "--port", str(port), "--no-browser"],
                                   env=env, cwd=root, stdout=server_log, stderr=subprocess.STDOUT)
@@ -276,8 +282,9 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
                     urllib.request.urlopen(base + "/api/version", timeout=2).read()
                     break
                 except Exception:
-                    if server.poll() is not None or time.time() - t0 > 180:
-                        failures.append("%s: the server did not start (see %s)" % (label, server_log.name))
+                    if server.poll() is not None or time.time() - t0 > START_LIMIT_S:
+                        failures.append("%s: the server did not answer within %d s of its start (see %s and stacks-at-45s-*.txt beside it)" % (
+                            label, START_LIMIT_S, server_log.name))
                         break
                     time.sleep(0.2)
             if len(failures) > seen:
