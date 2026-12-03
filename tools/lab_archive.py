@@ -133,7 +133,7 @@ def make_batch(seed, n, shape):
 
 
 def _size(db):
-    return sum(os.path.getsize(db + s) for s in ("", "-wal") if os.path.exists(db + s))
+    return os.path.getsize(db) if os.path.exists(db) else 0      # the archive file alone: the write-ahead log is folded in at the end
 
 
 def build(root, db, target_bytes, seed, envs, out=print):

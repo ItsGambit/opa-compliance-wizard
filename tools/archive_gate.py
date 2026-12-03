@@ -110,10 +110,13 @@ else:
     import random
     rnd, n, spills = random.Random(int(sys.argv[7])), 0, 0
     def spilled():
-        try:
-            return sum(1 for f in os.listdir("/proc/self/fd") if "etilqs" in os.readlink("/proc/self/fd/" + f))
-        except OSError:
-            return 0
+        n = 0
+        for f in os.listdir("/proc/self/fd"):
+            try:
+                n += "etilqs" in os.readlink("/proc/self/fd/" + f)       # SQLite's temporary files (already unlinked)
+            except OSError:
+                pass                                                     # the listing's own handle
+        return n
     keys = sorted(audit_store.COMPLIANCE_REPORTS)
     while True:
         env = rnd.choices(shape.envs, shape.env_weights)[0]
@@ -176,8 +179,13 @@ class Watch(threading.Thread):
     def run(self):
         ino = os.stat(self.db).st_ino
         while not self.stop.wait(1.0):
+            links = []
             try:
-                links = [os.readlink("/proc/%d/fd/%s" % (self.pid, f)) for f in os.listdir("/proc/%d/fd" % self.pid)]
+                for f in os.listdir("/proc/%d/fd" % self.pid):
+                    try:
+                        links.append(os.readlink("/proc/%d/fd/%s" % (self.pid, f)))
+                    except OSError:
+                        pass                    # closed since the listing
             except OSError:
                 continue
             for link in links:
@@ -201,7 +209,7 @@ class Watch(threading.Thread):
                 self.worst_run = max(self.worst_run, self.unlocked_run)
 
 
-def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_check", keep=False, out=print):
+def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_check", keep=False, keep_going=False, out=print):
     if not sys.platform.startswith("linux"):
         out("archive_gate: Linux only")
         return 2
@@ -242,9 +250,11 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
     first = verify("before the first start")
     out("archive_gate: lab copy %s ok=%s, %s events, checked in %.0f s" % (check, not failures, first.get("events"), first["seconds"]))
     last_events = first.get("events")
+    hard = []                # failures that end the run even with --keep-going (nothing left to test)
     for cycle in range(1, cycles + 1):
-        if failures:
+        if failures and (hard or not keep_going):
             break
+        seen = len(failures)
         upgrade = cycle % 2 == 0
         label = "cycle %d (%s)" % (cycle, "upgrade: backup by the updater tool, then stop" if upgrade else "plain stop")
         sock = socket.socket()
@@ -270,7 +280,8 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
                         failures.append("%s: the server did not start (see %s)" % (label, server_log.name))
                         break
                     time.sleep(0.2)
-            if failures:
+            if len(failures) > seen:
+                hard.append(1)
                 break
             started_in = time.time() - t0
             watch = Watch(server.pid, db)
@@ -306,7 +317,8 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
                 if dead:
                     failures.append("%s: a %s job failed (see job-*.err in %s)" % (label, dead[0], work))
                     break
-            if failures:
+            if len(failures) > seen:
+                hard.append(1)
                 break
             # ---- the stop, mid-work
             backup_note = ""
@@ -356,7 +368,7 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
                     p.kill()
                     p.wait()
             server_log.close()
-        if failures:
+        if hard:
             break
         # ---- checks
         committed = None
@@ -378,6 +390,7 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
             failures.append("%s: the server kept a deleted %s open: its write-ahead log was removed under it" % (label, " and ".join(sorted(watch.deleted))))
         if os.path.exists(open_log) and os.path.getsize(open_log):
             lines = sorted(set(Path(open_log).read_text().splitlines()))
+            os.remove(open_log)
             failures.append("%s: the server opened the archive outside SQLite (closing such a handle drops SQLite's locks): %s" % (label, "; ".join(lines[:4])))
         res = verify(label)
         if res.get("events") is not None:
@@ -412,8 +425,9 @@ def main():
     parser.add_argument("--work", default=None, help="where the work copy goes (default: beside the lab archive)")
     parser.add_argument("--quick", action="store_true", help="PRAGMA quick_check instead of integrity_check")
     parser.add_argument("--keep", action="store_true", help="keep the work folder after a PASS too")
+    parser.add_argument("--keep-going", action="store_true", help="run the remaining cycles after a failed check (to see what a fault leads to)")
     args = parser.parse_args()
-    sys.exit(run(args.root, args.db, args.cycles, args.seconds, args.work, args.reports, "quick_check" if args.quick else "integrity_check", args.keep))
+    sys.exit(run(args.root, args.db, args.cycles, args.seconds, args.work, args.reports, "quick_check" if args.quick else "integrity_check", args.keep, args.keep_going))
 
 
 if __name__ == "__main__":
