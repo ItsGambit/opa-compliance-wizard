@@ -27,7 +27,7 @@ Every item has exactly one status word, with an icon, so colour is never the onl
 |---|---|
 | **OK** | Checked and within limits. |
 | **Warning** | Working, but heading for trouble or partly failing. Act this week, or today when the page gives a time. |
-| **Critical** | Failing now, or about to (within 2 hours). Act now. |
+| **Critical** | Failing now, or about to (an item with a time to the limit: under 4 hours). Act now. |
 | **Unknown** | It could not be checked. The page says why. |
 | **Off** | A feature you have not turned on. It does not count against the page. |
 
@@ -40,7 +40,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | Section | Item | Warning when | Critical when | What to do |
 |---|---|---|---|---|
 | Process | Uptime, version and start reason | Restarted more than 3 times in an hour | An unexpected stop followed by another within 10 minutes | Open Logs at the time of the stop; download diagnostics. |
-| | Open files | Over 50% of the limit, or projected to reach it within 24 hours | Over 80%, or within 2 hours | Restart the service at a quiet time, check for an update, send diagnostics. |
+| | Open files | Over 50% of the limit, or projected to reach it within 24 hours (clears when more than 30 hours away) | Over 80%, or the limit under 4 hours away while the figure is climbing steadily (it clears when more than 5 hours away; a one-off jump that then stays flat is Warning, not Critical) | Restart the service at a quiet time, check for an update, send diagnostics. |
 | | Archive connections | Over 32, or rising for 30 minutes with no job running | Over 128 | As above. |
 | | Threads | Over 200 (clears at 180) | Over 500 (clears at 450) | As above. |
 | | Memory | Over 1 GB (clears under 0.9 GB), or up more than 20% an hour for 3 hours | Over 90% of the service's memory limit, when one is set (clears under 81%) | Restart at a quiet time; send diagnostics. |

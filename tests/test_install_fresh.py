@@ -255,6 +255,14 @@ def test_a_fresh_install_makes_a_working_server_and_says_what_is_left(world):
     cfg = json.loads((world.opt / "updater" / "config.json").read_text())
     assert cfg["app_user"] == "ocw" and cfg["backend_port"] == world.port and cfg["nginx_site"] == str(world.sites / "opa-secrets-wizard")
     assert cfg["install_sh_version"] == "5.52.0"
+    # 5.59.0: the drop-in folder exists (the upgrade unit makes it writable) and holds the managed drop-in from the release's unit
+    d = world.unit_dir / "opa-compliance-wizard.service.d"
+    assert d.is_dir() and mode(d) == 0o755 and not d.is_symlink()
+    managed = d / "50-ocw-managed.conf"
+    assert "LimitNOFILE=8192" in managed.read_text() and mode(managed) == 0o644
+    # --refresh-updater writes it again through the same function
+    managed.unlink()
+    assert world.run("--yes", "--refresh-updater").returncode == 0 and managed.exists()
 
 
 def test_the_settings_file_has_the_secrets_and_nothing_else_ever_shows_them(world):
@@ -326,7 +334,7 @@ def test_an_ip_address_gets_an_ip_san_and_ipv6_gets_brackets_in_the_origin(world
     for d in (w2.sites, w2.enabled):
         d.mkdir()
     for f in list(w2.unit_dir.iterdir()) + [w2.env_file, w2.key]:
-        f.unlink()
+        shutil.rmtree(f) if f.is_dir() else f.unlink()   # 5.59.0: the unit folder now also holds the service's drop-in folder
     p = world.fresh("--server-name", "2001:db8::10")
     assert p.returncode == 0, p.stderr + p.stdout
     assert env_values(world)["DASHBOARD_ORIGIN"] == "https://[2001:db8::10]" and "subjectAltName=IP:2001:db8::10" in (world.stub / "openssl.calls").read_text()
@@ -365,7 +373,7 @@ def test_no_nginx_skips_the_site_and_says_where_the_template_is(world):
     for d in (world.opt, world.data):
         shutil.rmtree(d)
     for f in list(world.unit_dir.iterdir()) + [world.env_file, world.key]:
-        f.unlink()
+        shutil.rmtree(f) if f.is_dir() else f.unlink()
     p = world.run("--yes", "--create-app-user", "--no-nginx", "--backend-port", str(world.port))
     assert p.returncode == 0 and "DASHBOARD_ORIGIN" in p.stdout and "DASHBOARD_ORIGIN" not in world.env_file.read_text().replace("#", "").split("OKTA")[0]
 

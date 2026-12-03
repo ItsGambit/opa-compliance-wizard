@@ -152,6 +152,20 @@ def _older_than_installed_note(latest, installed):
     return ""
 
 
+def cmd_service_settings(a, cfg, host):
+    """server/install.sh runs this (as root, outside the upgrade sandbox) to create the drop-in folder for the installed service
+    and write the managed drop-in from a release's service file: the very function the upgrade runs (Updater.apply_service_settings)."""
+    import ocw_activate
+    up = ocw_activate.Updater(cfg, host)
+    up.st = {}
+    up.persist = lambda: None   # an install run has no upgrade state to save
+    up.audit = lambda *args, **kw: None
+    up.apply_service_settings(a.version)
+    result = up.st.get("service_settings")
+    print("service settings: " + (result or "none in this release"))
+    return EXIT_REFUSED if str(result or "").startswith("not applied") else EXIT_OK
+
+
 def cmd_status(a, cfg, host):
     s = collect_status(cfg)
     s["service"] = {"unit": cfg.backend_service, "open_file_limit": host.open_file_limit(cfg.backend_service) or None}
@@ -775,6 +789,9 @@ def build_parser():
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("service-settings")
+    s.add_argument("--version", required=True)
+    s.set_defaults(fn=cmd_service_settings)
     s = sub.add_parser("stage")
     s.add_argument("target")
     s.add_argument("--json", action="store_true")

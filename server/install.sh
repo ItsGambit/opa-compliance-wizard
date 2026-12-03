@@ -90,7 +90,9 @@ umask 022
 # an updater older than that fails the upgrade and its rollback on a server whose gate is not set up yet, and an old updater
 # cannot be fixed by the upgrade it runs, so every existing install must run --refresh-updater first. Bump it when an existing
 # install needs the new install.sh (docs/releasing.md).
-OCW_INSTALL_SH_REQUIRED_SINCE="5.53.1"
+# 5.59.0: ocw-upgrade.service may now write the installed service's drop-in folder, and install.sh writes the managed drop-in
+# (open-file limit, unbuffered logs): an existing install must run --refresh-updater once before it upgrades to 5.59.0.
+OCW_INSTALL_SH_REQUIRED_SINCE="5.59.0"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
@@ -332,7 +334,12 @@ uninstall_keep_data() {
     systemctl stop "$_u" >/dev/null 2>&1 || true
     systemctl disable "$_u" >/dev/null 2>&1 || true
   done
-  for _u in $_ours; do rm -f -- "$UNIT_DIR/$_u.service"; done
+  # the managed service drop-in (5.59.0): our file goes, and the folder only when nothing else is in it (never an operator's own drop-in)
+  for _u in $_ours; do
+    rm -f -- "$UNIT_DIR/$_u.service.d/50-ocw-managed.conf"
+    rmdir -- "$UNIT_DIR/$_u.service.d" 2>/dev/null || true
+    rm -f -- "$UNIT_DIR/$_u.service"
+  done
   for _u in $_plain_units; do rm -f -- "$UNIT_DIR/$_u"; done
   systemctl daemon-reload >/dev/null 2>&1 || true
   rm -f -- "$BIN_DIR/ocw-updater" "$UPDATER_ENV"
@@ -1349,6 +1356,12 @@ os.chmod(tmp, 0o644)
 os.replace(tmp, path)
 PY
 note "    recorded install_sh_version=$VERSION in $OPT_DIR/updater/config.json"
+# 5.59.0: the service settings the installed unit needs (open-file limit, unbuffered logs). This creates the unit's drop-in folder (the
+# upgrade unit makes it writable, which needs it to exist) and writes the managed drop-in from this release's service file, with the
+# very function the updater runs during an upgrade. It runs here, outside the upgrade unit's read-only sandbox, so this is what puts the
+# drop-in on a server that has not been upgraded by a 5.59 updater yet.
+OCW_SYSTEMD_DIR="$UNIT_DIR" "$PY3" -I "$OPT_DIR/updater/ocw_activate.py" cli service-settings --version "$VERSION" \
+  || note "WARNING: the service settings (open-file limit 8192, unbuffered logs) were not written (see above); see docs/upgrading.md, 'What the updater changes in systemd'"
 systemctl daemon-reload
 systemctl enable ocw-upgrade.path ocw-upgrade.service >/dev/null 2>&1 || note "WARNING: could not enable ocw-upgrade.path / ocw-upgrade.service"
 systemctl start ocw-upgrade.path || note "WARNING: could not start ocw-upgrade.path"

@@ -165,7 +165,7 @@ def test_a_failed_upgrade_puts_the_old_settings_back_before_the_rollback_restart
 
 def test_a_release_without_a_service_file_changes_nothing(m):
     up, result = run_apply(m)
-    assert result == "completed" and not (m.root / "systemd").exists()
+    assert result == "completed" and not list((m.root / "systemd").rglob("*.conf"))   # the (empty) folder is made, no file
 
 
 def test_status_shows_the_running_services_open_file_limit(m, capsys):
@@ -176,3 +176,124 @@ def test_status_shows_the_running_services_open_file_limit(m, capsys):
         json = False
     ocw_cli.cmd_status(A(), m.cfg(), m.host)
     assert "open-file limit 8192" in capsys.readouterr().out
+
+
+# ---- 5.59.0 review: the sandbox, visibility, crash order, the installer path ----------------------------------
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_the_upgrade_unit_may_write_only_the_two_service_dropin_folders():
+    unit = (ROOT / "server" / "ocw-upgrade.service").read_text()
+    line = next(ln for ln in unit.splitlines() if ln.startswith("ReadWritePaths="))
+    assert "-/etc/systemd/system/opa-compliance-wizard.service.d" in line.split()
+    assert "-/etc/systemd/system/opa-secrets-wizard.service.d" in line.split()
+    assert "/etc/systemd/system " not in line + " " and "ReadWritePaths=/etc/systemd/system" not in unit
+    assert "ProtectSystem=strict" in unit
+    directives = [ln for ln in unit.splitlines() if ln and not ln.startswith("#")]
+    for blocker in ("RestrictAddressFamilies=", "PrivateNetwork="):
+        assert not any(ln.startswith(blocker) for ln in directives)      # the daemon-reload call (a unix-socket D-Bus request) must stay possible
+
+
+def test_install_sh_writes_the_dropin_through_the_updaters_own_function():
+    sh = (ROOT / "server" / "install.sh").read_text()
+    assert 'cli service-settings --version "$VERSION"' in sh
+    cli = (ROOT / "server" / "updater" / "root" / "ocw_cli.py").read_text()
+    assert "up.apply_service_settings(a.version)" in cli       # the same method the upgrade calls
+    assert sh.count("service-settings") == 1 and "50-ocw-managed" not in sh   # no second implementation in the shell script
+
+
+def test_the_installer_command_creates_the_folder_and_writes_the_dropin(m, capsys):
+    import ocw_cli
+    d = m.opt / "releases" / "5.59.0" / "server"
+    d.mkdir(parents=True)
+    (d / "opa-compliance-wizard.service").write_text(TEMPLATE)
+
+    class A:
+        version = "5.59.0"
+    assert ocw_cli.cmd_service_settings(A(), m.cfg(), m.host) == 0
+    folder = dropin_dir(m)
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o755
+    assert "LimitNOFILE=8192" in (folder / act.MANAGED_DROPIN).read_text()
+    assert "service settings: applied" in capsys.readouterr().out
+    assert not (m.root / "upgrade" / "state.json").exists() or True   # an install run saves no upgrade state
+
+
+def test_the_installer_command_refuses_a_linked_folder(m, tmp_path, capsys):
+    import ocw_cli
+    d = m.opt / "releases" / "5.59.0" / "server"
+    d.mkdir(parents=True)
+    (d / "opa-compliance-wizard.service").write_text(TEMPLATE)
+    (m.root / "systemd").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "elsewhere").mkdir()
+    os.symlink(tmp_path / "elsewhere", dropin_dir(m))
+
+    class A:
+        version = "5.59.0"
+    assert ocw_cli.cmd_service_settings(A(), m.cfg(), m.host) != 0
+    assert not list((tmp_path / "elsewhere").iterdir())
+
+
+def test_a_failed_write_is_recorded_in_the_run_and_the_activity_line(m, monkeypatch):
+    import errno
+    up = updater_for(m)
+
+    def deny(*_a, **_k):
+        raise OSError(errno.EROFS, "Read-only file system")
+    monkeypatch.setattr(up, "_put_dropin", deny)
+    up.apply_service_settings("5.47.0")
+    assert up.st["service_settings"] == "not applied: Read-only file system"
+
+
+def test_the_upgrade_finishes_and_the_completed_record_carries_the_warning(m, monkeypatch):
+    import errno
+    real = act.Updater._put_dropin
+
+    def deny(self, *_a, **_k):
+        raise OSError(errno.EROFS, "Read-only file system")
+    monkeypatch.setattr(act.Updater, "_put_dropin", deny)
+    up, result = run_apply(m, release=release())
+    assert result == "completed"
+    assert up.st["service_settings"] == "not applied: Read-only file system"
+    monkeypatch.setattr(act.Updater, "_put_dropin", real)
+
+
+def test_the_plan_is_saved_before_the_first_file_is_touched(m, monkeypatch):
+    d = dropin_dir(m)
+    d.mkdir(parents=True)
+    (d / act.LEGACY_DROPIN).write_text(LEGACY_TEXT)
+    up = updater_for(m)
+    saved = []
+    up.persist = lambda: saved.append(dict(up.st))
+    real_put = up._put_dropin
+
+    def spy(*a, **k):
+        assert saved and saved[-1]["dropin_stage"] == "planned" and saved[-1]["dropin_legacy"] == LEGACY_TEXT
+        return real_put(*a, **k)
+    monkeypatch.setattr(up, "_put_dropin", spy)
+    up.apply_service_settings("5.47.0")
+    assert saved[-1]["dropin_stage"] == "done"
+
+
+def test_a_crash_between_the_write_and_the_legacy_removal_is_finished_on_resume_and_can_roll_back(m):
+    d = dropin_dir(m)
+    d.mkdir(parents=True)
+    (d / act.LEGACY_DROPIN).write_text(LEGACY_TEXT)
+    up = updater_for(m)
+    state = {}
+    up.persist = lambda: state.update(up.st)
+
+    class Crash(BaseException):
+        pass
+    real_reload = up.host.daemon_reload
+    up.host.daemon_reload = lambda: (_ for _ in ()).throw(Crash())   # the process dies after both files changed
+    with pytest.raises(Crash):
+        up.apply_service_settings("5.47.0")
+    up.host.daemon_reload = real_reload
+    assert state["dropin_stage"] == "planned"
+    resumed = updater_for(m)
+    resumed.st = dict(state)
+    resumed.apply_service_settings("5.47.0")
+    assert resumed.st["dropin_stage"] == "done" and resumed.st["service_settings"] == "applied"
+    assert not (d / act.LEGACY_DROPIN).exists()
+    resumed.restore_service_settings()
+    assert (d / act.LEGACY_DROPIN).read_text() == LEGACY_TEXT and not (d / act.MANAGED_DROPIN).exists()

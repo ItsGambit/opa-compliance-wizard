@@ -1501,14 +1501,20 @@ class Updater:
             raise OSError(errno.EINVAL, "not a plain file", path)
         return True, read_regular(path, 64 * 1024).decode("utf-8", "replace")
 
-    def _put_dropin(self, directory, path, text):
-        """Atomic: temp file in the same directory (never follows a link), mode 0644, owner root, then rename."""
+    @staticmethod
+    def _ensure_dropin_dir(directory):
+        """The drop-in folder: root-owned 0755, never a link. ocw-upgrade.service bind-mounts it writable, which needs it to exist."""
         try:
             dst = os.lstat(directory)
             if not stat.S_ISDIR(dst.st_mode):
                 raise OSError(errno.ENOTDIR, "not a directory", directory)
         except FileNotFoundError:
             os.makedirs(directory, mode=0o755)
+            os.chmod(directory, 0o755)   # makedirs' mode is masked by the umask
+
+    def _put_dropin(self, directory, path, text):
+        """Atomic: temp file in the same directory (never follows a link), mode 0644, owner root, then rename."""
+        self._ensure_dropin_dir(directory)
         tmp = f"{path}.tmp-{os.getpid()}"
         try:
             os.unlink(tmp)
@@ -1537,43 +1543,62 @@ class Updater:
     def apply_service_settings(self, version):
         """Before the restart: make the installed unit carry this release's settings through one managed drop-in, remember what was
         there (for a rollback), remove the hand-made 5.58.2 drop-in when it holds only these settings, daemon-reload if anything
-        changed. A problem here is logged and recorded, never a reason to fail the upgrade (the service still runs)."""
-        if self.st.get("dropin_checked"):
+        changed. The plan (what was there, what will be written) is saved BEFORE any file is touched, so a crash part-way is resumed
+        from the record and a rollback can always put things back. A problem here is logged, recorded in the run (`service_settings`:
+        "not applied: <reason>", shown on the Updates page and in System health) and never a reason to fail the upgrade.
+        The same function runs from server/install.sh (`ocw_activate.py cli service-settings`), outside the upgrade sandbox."""
+        resuming = self.st.get("dropin_stage") == "planned"
+        if self.st.get("dropin_checked") and not resuming:
             return  # a resumed run: what was there before the first attempt is already recorded
-        self.st["dropin_checked"] = True
         paths = self._dropin_paths()
         if paths is None:
-            log("WARN", "service settings not applied: the backend service name is not a plain unit name")
+            self.st["dropin_checked"] = True
+            self._settings_failed("the backend service name is not a plain unit name")
             return
         directory, managed, legacy = paths
         try:
-            text = self.release_service_settings(version)
-            if text is None:
-                log("INFO", f"release {version} has no service settings to apply")
-                return
-            had, prev = self._read_plain(managed)
-            had_legacy, legacy_text = self._read_plain(legacy)
-            drop_legacy = had_legacy and self._is_legacy_dropin(legacy_text)
-            changed = False
-            self.st.update(dropin_dir=directory, dropin_had=had, dropin_prev=prev)
-            if not had or prev != text:
-                self._put_dropin(directory, managed, text)
-                self.st["dropin_changed"] = changed = True
+            self._ensure_dropin_dir(directory)
+            if resuming:
+                text, drop_legacy = self.st["dropin_text"], self.st.get("dropin_legacy") is not None
+            else:
+                text = self.release_service_settings(version)
+                if text is None:
+                    self.st["dropin_checked"] = True
+                    log("INFO", f"release {version} has no service settings to apply")
+                    return
+                had, prev = self._read_plain(managed)
+                had_legacy, legacy_text = self._read_plain(legacy)
+                drop_legacy = had_legacy and self._is_legacy_dropin(legacy_text)
+                if had and prev == text and not drop_legacy:
+                    self.st.update(dropin_checked=True, service_settings="unchanged")
+                    return
+                self.st.update(dropin_dir=directory, dropin_had=had, dropin_prev=prev, dropin_text=text,
+                               dropin_legacy=legacy_text if drop_legacy else None, dropin_changed=True,
+                               dropin_stage="planned", dropin_checked=True)
                 self.persist()
-            if drop_legacy:
-                self.st["dropin_legacy"] = legacy_text
+            self._put_dropin(directory, managed, text)
+            if drop_legacy and os.path.lexists(legacy):
+                self._read_plain(legacy)  # refuses a link
                 os.unlink(legacy)
-                self.st["dropin_changed"] = changed = True
-                self.persist()
                 log("INFO", f"removed the hand-made drop-in {legacy}: its settings now live in {managed}")
                 self.audit("upgrade.step", {"step": "service_settings", "detail": "removed the hand-made " + LEGACY_DROPIN})
-            if changed:
-                if not self.host.daemon_reload():
-                    log("WARN", "systemctl daemon-reload failed: the new service settings apply after the next reload")
-                self.audit("upgrade.step", {"step": "service_settings", "detail": "wrote " + MANAGED_DROPIN})
+            reloaded = self.host.daemon_reload()
+            if not reloaded:
+                log("WARN", "systemctl daemon-reload failed: the new service settings apply after the next reload")
+            self.audit("upgrade.step", {"step": "service_settings", "detail": "wrote " + MANAGED_DROPIN})
+            self.st.update(dropin_stage="done", service_settings="applied" if reloaded else "not applied: systemd could not be reloaded")
+            self.persist()
         except (OSError, ocw_host.HostError) as exc:
-            log("WARN", f"service settings not applied: {type(exc).__name__}: {getattr(exc, 'strerror', None) or exc}")
-            self.audit("upgrade.step", {"step": "service_settings_skipped", "detail": f"{type(exc).__name__}"})
+            self._settings_failed(f"{getattr(exc, 'strerror', None) or type(exc).__name__}")
+
+    def _settings_failed(self, reason):
+        log("WARN", f"service settings not applied: {reason}")
+        self.audit("upgrade.step", {"step": "service_settings_skipped", "detail": reason})
+        self.st["service_settings"] = "not applied: " + reason
+        try:
+            self.persist()
+        except OSError:
+            pass
 
     def restore_service_settings(self):
         """A rollback: put the drop-in files back as they were before this run, then daemon-reload."""
@@ -1834,6 +1859,9 @@ class Updater:
         except Exception as exc:  # noqa: BLE001 - a finished upgrade is not undone by housekeeping
             log("WARN", f"self-update skipped: {type(exc).__name__}: {exc}")
             notes["updater"] = "kept (self-update failed)"
+        if str(self.st.get("service_settings") or "").startswith("not applied"):
+            notes["service_settings"] = self.st["service_settings"]
+            log("WARN", "the upgrade finished, but " + self.st["service_settings"] + " (System health shows how to fix it)")
         try:
             notes["pruned"] = self.prune(ver)
         except OSError as exc:
@@ -1852,7 +1880,7 @@ class Updater:
 
     def _history(self):
         line = {k: self.st.get(k) for k in ("correlation_id", "action", "version_from", "version_to", "result", "reason_code",
-                                            "started_at", "updated_at", "action_id", "seconds", "reason_text", "changed", "next_step")}
+                                            "started_at", "updated_at", "action_id", "seconds", "reason_text", "changed", "next_step", "service_settings")}
         line["backup"] = (self.st.get("backup") or {}).get("path")
         line["bundle"] = (self.st.get("bundle") or {}).get("name")
         b = self.st.get("backup") or {}

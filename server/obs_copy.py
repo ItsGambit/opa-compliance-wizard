@@ -310,6 +310,7 @@ HEALTH_TODO = {
     "credentials_okta": "The Okta API token was refused: it was revoked, expired or its account was deactivated. Create a new token in Okta and save it in Settings.",
     "credentials_opa": "The OPA service user's key was refused: it was revoked, expired or rotated. Create a new key in OPA and save it in Settings.",
     "updater": "Open the Updates page.",
+    "service_settings": "From the unpacked release folder run `sudo ./install.sh --refresh-updater`, then restart the service at a quiet time.",
     "update_check": "Check that the server can reach the release host.",
     "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",
     "python": "Install a supported Python (see the guide).",

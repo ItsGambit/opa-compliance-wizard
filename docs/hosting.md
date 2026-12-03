@@ -282,7 +282,7 @@ database only); it is not needed to restore. It is deleted with the data folder 
 package.
 
 **The open-file limit.** The service sets `LimitNOFILE=8192`; see "Watching the server's own health" above. After a unit change run
-`sudo systemctl daemon-reload` and restart the service. From 5.59.0 the updater keeps `LimitNOFILE=8192` and `Environment=PYTHONUNBUFFERED=1` on the installed unit through a drop-in, `/etc/systemd/system/<service>.service.d/50-ocw-managed.conf`, and reloads systemd for you (see [Upgrading](upgrading.md)); `ocw-updater status` shows the limit the running service has. A server installed by hand without the updater adds the lines itself.
+`sudo systemctl daemon-reload` and restart the service. From 5.59.0 `install.sh` (a fresh install or `--refresh-updater`) writes `LimitNOFILE=8192` and `Environment=PYTHONUNBUFFERED=1` into a drop-in on the installed unit, `/etc/systemd/system/<service>.service.d/50-ocw-managed.conf`, and the updater keeps it current on every later upgrade and reloads systemd for you. An existing server gets the file when you run `sudo ./install.sh --refresh-updater` from the 5.59.0 release, which the upgrade to 5.59.0 asks for first (see [Upgrading](upgrading.md)); `ocw-updater status` shows the limit the running service has. A server installed by hand without the updater adds the lines itself.
 
 **System health and alerts.** System health needs nothing configured. Alerts are off until an administrator saves a destination in
 Settings > Alerting; the webhook address and the mail password go to the credential store, the rest to `alerts.json` in the data folder.

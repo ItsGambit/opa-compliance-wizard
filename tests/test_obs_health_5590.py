@@ -138,9 +138,9 @@ def test_open_files_ok_when_steady_and_percent_thresholds(mon):
     mon.start_up()
     _run_minutes(mon, 40)
     assert _item(mon, "process.open_files")["state"] == "ok"
-    mon.fds["v"] = 600                       # 58% of 1024 (the jump also projects the limit under 4 hours: critical, as the leak rule says)
+    mon.fds["v"] = 600                       # 58% of 1024: the jump projects the limit under 4 hours, but it is not a sustained climb
     _run_minutes(mon, 1)
-    assert _item(mon, "process.open_files")["state"] == "critical"
+    assert _item(mon, "process.open_files")["state"] == "warning"
     mon.fds["v"] = 900                       # 88%
     _run_minutes(mon, 1)
     assert _item(mon, "process.open_files")["state"] == "critical"
@@ -944,3 +944,79 @@ def test_the_updater_item_clears_within_a_minute_of_the_completed_record(mon):
     _run_minutes(mon, 1)
     it = _item(mon, "updater.state")
     assert "in progress" not in it["reading"] and "completed" in it["reading"]
+
+
+# ---- 5.59.0 review: a one-off jump is not Critical, a real leak still is -----------------------------------
+def test_a_one_off_jump_in_open_files_is_never_critical_while_it_is_flat_afterwards(mon):
+    mon.start_up()
+    _run_minutes(mon, 40)
+    mon.fds["v"] = 600                       # 200 -> 600 once, then flat (58% of the limit)
+    states = []
+    for _ in range(45):
+        _run_minutes(mon, 1)
+        states.append(_item(mon, "process.open_files")["state"])
+    assert "critical" not in states, states
+    assert states[0] == "warning"
+
+
+def test_a_jump_inside_the_last_ten_minutes_still_needs_both_halves_to_climb(mon):
+    mon.start_up()
+    _run_minutes(mon, 40)
+    for step in range(12):                   # a leak that has been climbing for 12 minutes, then a jump on top of it
+        mon.fds["v"] = 200 + step * 20
+        _run_minutes(mon, 1)
+    assert _item(mon, "process.open_files")["state"] == "critical"   # sustained climb (20 files a minute): critical as before
+    assert mon._sustained_climb("open_fds", mon.clock_obj.t) is True
+
+
+def test_sustained_climb_rejects_a_step_and_accepts_a_slow_leak(mon):
+    mon.start_up()
+    base = mon.clock_obj.t
+    for i in range(11):
+        mon.ring.add("flat_then_jump", 200 if i < 5 else 600, base + i * 60)
+        mon.ring.add("leak", 200 + 1.8 * i, base + i * 60)
+        mon.ring.add("step_plus_noise", 200 if i < 5 else (600 if i < 9 else 601), base + i * 60)
+    now = base + 10 * 60
+    assert mon._sustained_climb("flat_then_jump", now) is False
+    assert mon._sustained_climb("step_plus_noise", now) is False
+    assert mon._sustained_climb("leak", now) is True
+    assert mon._sustained_climb("missing", now) is False
+
+
+# ---- 5.59.0 review: the service settings item -------------------------------------------------------------
+def _settings_item(m):
+    return _item(m, "updater.service_settings")
+
+
+def test_service_settings_item_shows_the_failure_the_command_and_clears_when_the_dropin_exists(mon, tmp_path, monkeypatch):
+    mon.systemd_dir = str(tmp_path / "systemd")
+    mon.updater_run_fn = lambda: {"result": "completed", "version_to": "5.59.0", "service_settings": "not applied: Read-only file system"}
+    mon.start_up()
+    _run_minutes(mon, 1)
+    it = _settings_item(mon)
+    assert it["state"] == "warning" and "not applied: Read-only file system" in it["reading"]
+    assert "--refresh-updater" in it["what_to_do"]
+    d = tmp_path / "systemd" / "opa-compliance-wizard.service.d"
+    d.mkdir(parents=True)
+    (d / "50-ocw-managed.conf").write_text("[Service]\nLimitNOFILE=8192\n")
+    mon.tick(mon.clock_obj.advance(900))
+    assert _settings_item(mon)["state"] == "ok"
+
+
+def test_service_settings_item_says_not_applied_yet_for_an_upgrade_by_an_older_updater(mon, tmp_path, monkeypatch):
+    import resource
+    monkeypatch.setattr(resource, "getrlimit", lambda *_a: (1024, 1024))
+    mon.systemd_dir = str(tmp_path / "none")
+    mon.updater_run_fn = lambda: {"result": "completed", "version_to": "5.59.0"}
+    mon.start_up()
+    _run_minutes(mon, 1)
+    it = _settings_item(mon)
+    assert it["state"] == "warning" and it["reading"] == "Service settings: not applied yet."
+    assert "sudo ./install.sh --refresh-updater" in it["what_to_do"]
+
+
+def test_service_settings_item_is_absent_on_a_server_that_has_not_used_the_updater(mon):
+    mon.start_up()
+    _run_minutes(mon, 1)
+    keys = {i["key"] for s in mon.system_health()["sections"] for i in s["items"]}
+    assert "updater.service_settings" not in keys

@@ -152,6 +152,7 @@ class HealthMonitor(object):
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
+        self.systemd_dir = "/etc/systemd/system"         # where the updater's managed drop-in for the service lives (tests move it)
         self._upgraded_from = None                       # set at start when the updater's own record says this start is an upgrade
 
         self.ring = gauges.GaugeRing()
@@ -658,7 +659,9 @@ class HealthMonitor(object):
                 crit_hold = prev == "critical"
                 warn_hold = prev in ("warning", "critical")
                 if (pct >= crit_pct or (leak is not None and leak.get("critical") and leak_h is None) or (crit_hold and pct >= HYSTERESIS * crit_pct)
-                        or (soonest is not None and (soonest < LEAK_CRITICAL_HOURS or (crit_hold and soonest <= LEAK_CRITICAL_HOURS_LEAVE)))):
+                        or (leak_h is not None and leak_h < LEAK_CRITICAL_HOURS)
+                        or (proj is not None and proj < LEAK_CRITICAL_HOURS and self._sustained_climb("open_fds", now))
+                        or (crit_hold and soonest is not None and soonest <= LEAK_CRITICAL_HOURS_LEAVE)):
                     state = "critical"
                 elif (pct >= warn_pct or (warn_hold and pct >= HYSTERESIS * warn_pct)
                       or (proj is not None and (proj <= 24 or (warn_hold and proj <= 30)))):
@@ -1199,6 +1202,7 @@ class HealthMonitor(object):
             state, todo = "warning", self._settle.get("message") or copy.SETTLE_WARNING
             reading = "The new version did not pass its settle check."
         self._set("updater.state", "State", "updater", state, reading, todo, now, logs_filter="component=updater")
+        self._eval_service_settings(run, now)
         try:
             from server.updater import service
             data = service.load()
@@ -1216,6 +1220,55 @@ class HealthMonitor(object):
         except Exception:
             self._set("updater.update_check", "Update check", "updater", "unknown", "Could not be read.", now=now,
                       reason="The update-check state could not be read.")
+
+    def _sustained_climb(self, name, now):
+        """True when `name` has been climbing through the last 10 minutes: both halves of that window rise, and neither half holds
+        almost all of the rise. A one-off jump (a batch of connections opened and kept) sits in one half, so it cannot make the
+        item Critical through the 30-minute projection that still carries it; a real leak climbs in both."""
+        pts = self.ring.series(name, 600, now)
+        if len(pts) < gauges.MIN_POINTS or pts[-1][0] - pts[0][0] < gauges.MIN_SPAN_S:
+            return False
+        mid = pts[0][0] + (pts[-1][0] - pts[0][0]) / 2.0
+        first = [v for t, v in pts if t <= mid]
+        second = [v for t, v in pts if t > mid]
+        if len(first) < 2 or len(second) < 2:
+            return False
+        r1, r2 = first[-1] - first[0], second[-1] - second[0]
+        if r1 <= 0 or r2 <= 0:
+            return False
+        return 0.2 <= r1 / float(r1 + r2) <= 0.8
+
+    def _managed_dropin_present(self):
+        for unit in ("opa-compliance-wizard", "opa-secrets-wizard"):
+            if os.path.isfile(os.path.join(self.systemd_dir, unit + ".service.d", "50-ocw-managed.conf")):
+                return True
+        return False
+
+    def _eval_service_settings(self, run, now):
+        """The service settings the updater keeps on the installed unit (open-file limit, unbuffered logs). Shown only on a server that
+        has used the updater. Applied once the managed drop-in exists; a failure of the last upgrade to write it is named; a server
+        where nothing has written it yet says so and gives the one command. The file's presence is what counts, so the item clears as
+        soon as the one command has been run."""
+        if not run:
+            return
+        key, label = "updater.service_settings", "Service settings"
+        said = str(run.get("service_settings") or "")
+        if self._managed_dropin_present():
+            self._set(key, label, "updater", "ok", "Applied.", now=now)
+        elif said.startswith("not applied"):
+            reason = said[len("not applied"):].lstrip(": ").strip() or "unknown reason"
+            self._set(key, label, "updater", "warning", "Service settings not applied: %s." % reason, TODO["service_settings"], now,
+                      logs_filter="component=updater")
+        else:
+            try:
+                import resource
+                limit = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+            except Exception:
+                limit = 0
+            if limit >= 8192:
+                self._set(key, label, "updater", "ok", "Set by hand (open-file limit %d)." % limit, now=now)
+            else:
+                self._set(key, label, "updater", "warning", "Service settings: not applied yet.", TODO["service_settings"], now)
 
     # -- runtime
     def _eval_runtime(self, now):
