@@ -235,9 +235,9 @@ def test_the_preflight_quiesces_new_syncs_until_the_end(m):
     seen = {}
     real = m.host.db_tool
 
-    def watch(args):
+    def watch(args, timeout=None):
         seen["file"] = seen.get("file") or (m.data / "upgrade" / "quiesce.json").exists()
-        return real(args)
+        return real(args, timeout)
     m.host.db_tool = watch
     applied(m)
     assert seen["file"] is True or (m.data / "upgrade" / "quiesce.json").exists() is False

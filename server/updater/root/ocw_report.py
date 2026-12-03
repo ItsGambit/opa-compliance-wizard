@@ -27,7 +27,8 @@ EVENTS
     step.started   step begins (facts optional)
     step.finished  step ends. ok=false names the failure; facts.detail is the short reason
     check          a named check and its verdict; facts: check (CHECKS name), verdict ("ok"|"damaged"|"not_checked"|"failed"),
-                   detail, plus per-check facts (see CHECKS)
+                   detail, tier (1 = before start: header, page size/count, free pages, schema, every root page, seconds;
+                   2 = full quick_check after the start, in the background; step "deep_check"), plus per-check facts
     evidence       one line of the auto-restore proof; facts: item (EVIDENCE name), held (bool), source, detail
     app_error      the application's own start-up error; facts: source ("app_log"|"run_marker"|"journal"), unit_version,
                    quote (<= 2 KB, scrubbed), at (time of the quote); at most MAX_QUOTES per run
@@ -51,7 +52,8 @@ STEPS (in the order a forward run uses them; rollback_* repeat the pattern)
     self_update      replaced the updater's own files (only after a completed run)
 
 CHECKS
-    archive_after_stop   facts: verdict, seconds, error (SQLite's own message), writers_seen (bool)
+    archive_full_check   TIER 2 (step deep_check), appended AFTER final_state when the full check ends; verdict ok|damaged|not_checked
+    archive_after_stop   TIER 1. facts: verdict, seconds, error (SQLite's own message), writers_seen (bool)
     archive_before_start (rollback / restore variants use the same shape)
     archive_restored     the restored file's check
     health.<id>          one per HEALTH_CHECKS name
@@ -340,6 +342,9 @@ def render(events, final=None):
         lines.append("  Service:  %s" % _service_line(svc))
         lines.append("  Archive:  %s" % _archive_line(arc))
         lines.append("  Next:     %s" % (nxt.get("text") or "Nothing to do."))
+        deep = [e for e in events if e.get("step") == "deep_check" and e["event"] == "check"]
+        if deep:
+            lines.append("  Full check: %s" % _deep_word(deep[-1]))
     else:
         last = events[-1]
         lines += ["RESULT: " + RESULT_HEAD["interrupted"],
@@ -386,6 +391,8 @@ def render(events, final=None):
     if fs or ev:
         lines.append("ARCHIVE")
         lines.append("  " + _archive_line((fs or {}).get("facts", {}).get("archive") or {}, full=True))
+        for e in [x for x in events if x.get("step") == "deep_check"]:
+            lines.append("  %s  %s" % (clock(e["t"]), _step_label(e)))
         for e in ev:
             lines.append("  - %s: %s%s" % ("held" if _f(e, "held") else "NOT held", EVIDENCE_TEXT.get(_f(e, "item"), _f(e, "item")),
                                           (" (" + str(_f(e, "source")) + ")") if _f(e, "source") else ""))
@@ -405,6 +412,12 @@ def render(events, final=None):
     if len(text) > MAX_TXT:
         text = text[:MAX_TXT - 80].rstrip() + "\n[The report was cut here to keep it small.]\n"
     return text
+
+
+def _deep_word(e):
+    v = _f(e, "verdict")
+    return {"ok": "ok at %s (the whole archive was read after the start)" % clock(e["t"]),
+            "damaged": "FAILED at %s (see ARCHIVE)" % clock(e["t"])}.get(v, "not completed (%s)" % (_f(e, "detail") or v))
 
 
 def _fail_word(e):
@@ -436,7 +449,8 @@ def _archive_line(a, full=False):
     word = ARCHIVE_WORD.get(st, "not known")
     bits = []
     if st == "intact":
-        bits.append("Checked at %s after the previous version stopped." % clock(a.get("at")) if a.get("at") else "")
+        bits.append("Checked at %s before the application started (header, schema, root pages); the full check follows after the start."
+                    % clock(a.get("at")) if a.get("at") else "")
     if st == "restored":
         bits.append("The backup taken at %s was put back; the archive was damaged when checked at %s." % (clock(a.get("backup_at")), clock(a.get("at"))))
         if a.get("damaged_copy"):
@@ -464,5 +478,7 @@ def summary(events):
     arch = fx.get("archive") or {}
     return {"result": fx.get("result"), "archive_restored": arch.get("state") == "restored", "backup_name": arch.get("name"),
             "backup_at": arch.get("backup_at"), "archive_state": arch.get("state"), "code": _code_line(fx.get("code") or {}), "service": _service_line(fx.get("service") or {}),
-            "archive": _archive_line(fx.get("archive") or {}), "next": (fx.get("next") or {}).get("text", ""), "reference": run,
+            "archive": _archive_line(fx.get("archive") or {}),
+            "deep_check": next(({"verdict": _f(e, "verdict"), "at": e["t"]} for e in reversed(events) if e.get("step") == "deep_check" and e["event"] == "check"), None),
+            "next": (fx.get("next") or {}).get("text", ""), "reference": run,
             "why": next((str(_f(e, "quote", "")) for e in events if e["event"] == "app_error"), "")}

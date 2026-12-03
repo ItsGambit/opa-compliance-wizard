@@ -223,6 +223,42 @@ class SystemHost:
         res.setdefault("seconds", round(time.time() - t0, 1))
         return res
 
+    def deep_check(self, db, should_stop=lambda: False, timeout=4 * 3600):
+        """The tier-2 full check as a child at the lowest CPU and I/O priority, as the application account; it is killed at once
+        when `should_stop()` turns true (a request arrived). Returns the tool's dict, or {"verdict": "postponed"} / "not_checked"."""
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocw_activate.py")
+        argv = [sys.executable, "-I", "-B", script, "_dbtool", "archive_check_full", db]
+        for prefix in (["ionice", "-c", "3"], ["nice", "-n", "19"]):
+            if shutil.which(prefix[0]):
+                argv = prefix + argv
+        kwargs = {}
+        if hasattr(os, "geteuid") and os.geteuid() == 0 and self.app_uid is not None:
+            kwargs = {"user": self.app_uid, "group": self.app_gid, "extra_groups": []}
+        t0 = time.time()
+        try:
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, **kwargs)
+        except OSError as exc:
+            return {"verdict": "not_checked", "detail": str(exc)[:200], "seconds": 0}
+        while True:
+            try:
+                out, err = p.communicate(timeout=2)
+                break
+            except subprocess.TimeoutExpired:
+                if should_stop():
+                    p.kill()
+                    p.communicate()
+                    return {"verdict": "postponed", "detail": "a request arrived", "seconds": round(time.time() - t0, 1)}
+                if time.time() - t0 > timeout:
+                    p.kill()
+                    p.communicate()
+                    return {"verdict": "not_checked", "detail": "the full check ran out of time", "seconds": round(time.time() - t0, 1)}
+        try:
+            res = json.loads(out.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            res = {"verdict": "not_checked", "detail": (err or out).strip()[:200]}
+        res["seconds"] = round(time.time() - t0, 1)
+        return res
+
     def db_tool(self, args, timeout=3600):
         """Runs `ocw_activate.py _dbtool ...` as the application user (never as
         root: a root SQLite connection could leave root-owned -wal/-shm files
@@ -256,6 +292,8 @@ def dbtool_main(argv):
             print(json.dumps(backup(argv[1], argv[2])))
         elif cmd == "archive_check":
             print(json.dumps(archive_check(argv[1])))
+        elif cmd == "archive_check_full":
+            print(json.dumps(archive_check_full(argv[1])))
         elif cmd == "restore":
             print(json.dumps(restore_copy(argv[1], argv[2])))
         else:
@@ -277,36 +315,89 @@ def _ro(db):
 _DAMAGED_WORDS = ("not a database", "malformed", "corrupt", "disk image")
 
 
-def archive_check(db):
-    """The post-stop check (5.60.0). ONLY through SQLite, read-only: never os.open() the archive (closing a raw descriptor
-    drops SQLite's POSIX locks held by the same process, which is what damaged an archive on 2026-12-03). `mode=ro` first; a
-    WAL archive without its -shm cannot be opened that way, so the fallback is a normal connection as the application account
-    (the same open the application itself does). The first page header is checked by SQLite itself: a file that is not a
-    database fails the first statement with "file is not a database". Returns one JSON-able dict."""
-    if not os.path.exists(db):
-        return {"ok": True, "exists": False, "verdict": "ok", "detail": "there is no archive file yet"}
+def _open_ro(db):
+    """(connection, error). `mode=ro` first; a WAL archive without its -shm cannot be opened that way, so the fallback is a normal
+    connection as the application account (the same open the application itself does)."""
     last = ""
     for uri in (f"file:{db}?mode=ro", None):
         try:
             conn = sqlite3.connect(uri, uri=True, timeout=30) if uri else sqlite3.connect(db, timeout=30)
+            conn.execute("PRAGMA schema_version").fetchone()   # the first page is read here: a file that is not a database fails now
+            return conn, ""
         except sqlite3.Error as exc:
             last = str(exc)
-            continue
-        try:
-            rows = [str(r[0]) for r in conn.execute("PRAGMA quick_check").fetchmany(5)]
-            if rows == ["ok"]:
-                return {"ok": True, "exists": True, "verdict": "ok", "detail": "quick_check ok", "size": os.path.getsize(db)}
-            return {"ok": False, "exists": True, "verdict": "damaged", "detail": ("quick_check: " + "; ".join(rows))[:300]}
-        except sqlite3.Error as exc:
-            last = str(exc)
-            if any(w in last.lower() for w in _DAMAGED_WORDS):
-                return {"ok": False, "exists": True, "verdict": "damaged", "detail": last[:300]}
             if uri and "unable to open" in last.lower():
                 continue
-            return {"ok": False, "exists": True, "verdict": "not_checked", "detail": last[:300]}
-        finally:
-            conn.close()
-    return {"ok": False, "exists": True, "verdict": "not_checked", "detail": last[:300]}
+            break
+    return None, last
+
+
+def _verdict_of(message):
+    return "damaged" if any(w in message.lower() for w in _DAMAGED_WORDS) else "not_checked"
+
+
+def archive_check(db, max_objects=2000):
+    """TIER 1, between the stop and the start (5.60.0): seconds, even on a multi-gigabyte archive. ONLY through SQLite, read-only:
+    never os.open() the archive (closing a raw descriptor drops SQLite's POSIX locks held by the same process, which is what
+    damaged an archive on 2026-12-03). It checks: the file header (SQLite refuses a file whose first page is not a database
+    header), the page size and page count against the file's size, the free-page count, that sqlite_master reads, and that the
+    root page of every table and index reads. A page deep inside a big table is NOT read here: that is the full check (tier 2),
+    run after the start. Returns one JSON-able dict with `verdict` ok | damaged | not_checked."""
+    if not os.path.exists(db):
+        return {"ok": True, "exists": False, "verdict": "ok", "tier": 1, "detail": "there is no archive file yet"}
+    conn, err = _open_ro(db)
+    if conn is None:
+        return {"ok": False, "exists": True, "verdict": _verdict_of(err), "tier": 1, "detail": err[:300]}
+    try:
+        size = os.path.getsize(db)
+        page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+        free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+        if page_size < 512 or page_size & (page_size - 1):
+            return {"ok": False, "exists": True, "verdict": "damaged", "tier": 1, "detail": f"the page size {page_size} is not valid"}
+        if page_count * page_size > size and not os.path.exists(db + "-wal"):
+            return {"ok": False, "exists": True, "verdict": "damaged", "tier": 1,
+                    "detail": f"the header says {page_count} pages of {page_size} bytes but the file holds {size // page_size}"}
+        if free < 0 or free > page_count:
+            return {"ok": False, "exists": True, "verdict": "damaged", "tier": 1, "detail": f"the free-page count {free} is not valid"}
+        objs = conn.execute("SELECT type, name, tbl_name FROM sqlite_master WHERE type IN ('table','index') AND rootpage > 0").fetchall()
+        read = 0
+        for typ, name, tbl in objs[:max_objects]:
+            qn, qt = '"%s"' % str(name).replace('"', '""'), '"%s"' % str(tbl).replace('"', '""')
+            try:
+                if typ == "table":
+                    conn.execute(f"SELECT 1 FROM {qn} NOT INDEXED LIMIT 1").fetchall()
+                else:
+                    conn.execute(f"SELECT 1 FROM {qt} INDEXED BY {qn} LIMIT 1").fetchall()
+                read += 1
+            except sqlite3.OperationalError as exc:
+                if "no query solution" in str(exc) or "virtual" in str(exc).lower():
+                    continue   # a partial or expression index the planner cannot scan alone: its table was read
+                raise
+        return {"ok": True, "exists": True, "verdict": "ok", "tier": 1, "size": size, "pages": page_count, "root_pages_read": read,
+                "detail": f"header, page size, page count, free pages, schema and {read} root pages read"}
+    except sqlite3.Error as exc:
+        return {"ok": False, "exists": True, "verdict": _verdict_of(str(exc)), "tier": 1, "detail": str(exc)[:300]}
+    finally:
+        conn.close()
+
+
+def archive_check_full(db):
+    """TIER 2, after the start, in the background at low priority: the full PRAGMA quick_check. Minutes on a large archive."""
+    if not os.path.exists(db):
+        return {"ok": True, "verdict": "ok", "tier": 2, "detail": "there is no archive file"}
+    conn, err = _open_ro(db)
+    if conn is None:
+        return {"ok": False, "verdict": _verdict_of(err), "tier": 2, "detail": err[:300]}
+    try:
+        rows = [str(r[0]) for r in conn.execute("PRAGMA quick_check").fetchmany(5)]
+        if rows == ["ok"]:
+            return {"ok": True, "verdict": "ok", "tier": 2, "detail": "quick_check ok"}
+        return {"ok": False, "verdict": "damaged", "tier": 2, "detail": ("quick_check: " + "; ".join(rows))[:300]}
+    except sqlite3.Error as exc:
+        return {"ok": False, "verdict": _verdict_of(str(exc)), "tier": 2, "detail": str(exc)[:300]}
+    finally:
+        conn.close()
 
 
 def snapshot(db, since=None):

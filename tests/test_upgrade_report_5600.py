@@ -147,7 +147,7 @@ def test_replay_damage_at_stop_restores_the_backup_and_stays_on_the_old_version(
     assert "RESULT: Failed. The archive was restored and the previous version is still running." in t
     assert "Archive:  Restored from the backup." in t and "The damaged file is kept at" in t
     assert "damaged when checked at" in t
-    assert "Checked the archive after the application stopped ... DAMAGED" in t
+    assert "Checked the archive before starting the application (header, schema, root pages) ... DAMAGED" in t
     # not blamed: the same version is not blocked
     assert "5.47.0" not in (m.data / "upgrade" / "failures.json").read_text() if (m.data / "upgrade" / "failures.json").exists() else True
 
@@ -237,7 +237,7 @@ def test_a_check_that_cannot_run_claims_nothing_and_the_run_goes_on(m):
     fs = events(m, "upg-bbbb0007")[-1]["facts"]
     assert fs["archive"]["state"] == "not_checked"
     t = text(m, "upg-bbbb0007")
-    assert "Archive:  Not checked." in t and "Could not check the archive after the application stopped ... not checked" in t
+    assert "Archive:  Not checked." in t and "Could not check the archive before starting the application ... not checked" in t
 
 
 def test_the_real_check_runs_through_sqlite_and_never_opens_the_file_itself(m, monkeypatch):
@@ -441,3 +441,106 @@ def test_the_updater_creates_the_reports_folder_itself_and_refuses_a_link(m):
     (m.root / "elsewhere").mkdir()
     _up, res = run_apply(m2, cid="upg-bbbb0023")
     assert res == "completed" and not any((m.root / "elsewhere").iterdir())
+
+
+# --- the two tiers --------------------------------------------------------------------------------------------------------------------
+def _big_archive(path, rows=6000):
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE big (id INTEGER PRIMARY KEY, who TEXT, blob TEXT)")
+    conn.execute("CREATE INDEX big_who ON big (who)")
+    conn.executemany("INSERT INTO big (who, blob) VALUES (?, ?)", [("user%d" % (i % 97), "x" * 300) for i in range(rows)])
+    conn.commit()
+    conn.close()
+
+
+def test_tier_one_catches_todays_page_one_damage_and_passes_a_deep_page_that_only_tier_two_finds(tmp_path):
+    db = str(tmp_path / "a.db")
+    _big_archive(db)
+    assert ocw_host.archive_check(db)["verdict"] == "ok" and ocw_host.archive_check_full(db)["verdict"] == "ok"
+    page = sqlite3.connect(db).execute("PRAGMA page_size").fetchone()[0]
+    pages = sqlite3.connect(db).execute("PRAGMA page_count").fetchone()[0]
+    deep = str(tmp_path / "deep.db")
+    import shutil
+    shutil.copy(db, deep)
+    with open(deep, "r+b") as fh:        # a leaf in the middle of the big table: not a root page, not the first leaf
+        fh.seek(page * (pages // 2))
+        fh.write(os.urandom(page))
+    t1, t2 = ocw_host.archive_check(deep), ocw_host.archive_check_full(deep)
+    assert t1["verdict"] == "ok", t1
+    assert t2["verdict"] == "damaged", t2
+    one = str(tmp_path / "one.db")
+    shutil.copy(db, one)
+    with open(one, "r+b") as fh:         # today's damage: the first page overwritten
+        fh.write(b"\0" * 4096)
+    r = ocw_host.archive_check(one)
+    assert r["verdict"] == "damaged" and r["tier"] == 1
+    trunc = str(tmp_path / "trunc.db")
+    shutil.copy(db, trunc)
+    os.truncate(trunc, page * 5)         # the file is shorter than its header says
+    assert ocw_host.archive_check(trunc)["verdict"] == "damaged"
+    # a table's root page overwritten is also a tier-1 failure
+    root = str(tmp_path / "root.db")
+    shutil.copy(db, root)
+    rp = sqlite3.connect(db).execute("SELECT rootpage FROM sqlite_master WHERE name='big'").fetchone()[0]
+    with open(root, "r+b") as fh:
+        fh.seek(page * (rp - 1))
+        fh.write(b"\xff" * page)
+    assert ocw_host.archive_check(root)["verdict"] == "damaged"
+
+
+def test_tier_one_is_fast_on_a_large_archive(tmp_path):
+    import time
+    db = str(tmp_path / "a.db")
+    _big_archive(db, 60000)
+    t = time.time()
+    assert ocw_host.archive_check(db)["verdict"] == "ok"
+    assert time.time() - t < 2
+
+
+def test_the_full_check_runs_after_the_start_and_is_appended_to_the_report(m):
+    quiet_log(m)
+    _up, res = run_apply(m, cid="upg-bbbb0030")
+    assert res == "completed" and (m.data / "upgrade" / "deep-check.json").exists()
+    m.updater().run_deep_check()
+    assert not (m.data / "upgrade" / "deep-check.json").exists() and not (m.data / "upgrade" / "archive-alert.json").exists()
+    evs = events(m, "upg-bbbb0030")
+    assert evs[-1]["step"] == "deep_check" and evs[-1]["facts"]["tier"] == 2 and evs[-1]["facts"]["verdict"] == "ok"
+    t = text(m, "upg-bbbb0030")
+    assert "Full check: ok at" in t and "Full check after the application started: ok" in t
+    assert "(header, schema, root pages)" in t
+
+
+def test_a_deep_damage_fails_the_full_check_raises_the_alert_and_names_the_restore(m):
+    _big_archive_in(m)
+    quiet_log(m)
+    _up, res = run_apply(m, cid="upg-bbbb0031")
+    assert res == "completed"        # tier 1 passed: the damage is deep
+    db = m.db
+    page = sqlite3.connect(db).execute("PRAGMA page_size").fetchone()[0]
+    pages = sqlite3.connect(db).execute("PRAGMA page_count").fetchone()[0]
+    with open(db, "r+b") as fh:
+        fh.seek(page * (pages // 2))
+        fh.write(os.urandom(page))
+    m.updater().run_deep_check()
+    alert = json.loads((m.data / "upgrade" / "archive-alert.json").read_text())
+    assert alert["run"] == "upg-bbbb0031" and alert["verdict"] == "damaged" and alert["backup_name"].startswith("audit_store-pre-5.47.0-")
+    t = text(m, "upg-bbbb0031")
+    assert "Full check: FAILED" in t and "restore --confirm RESTORE" in t and "would lose anything archived after" in t
+    assert any(e["action"] == "upgrade.archive_check_failed" for e in m.audit_actions())
+    assert ocw_report.summary(events(m, "upg-bbbb0031"))["deep_check"]["verdict"] == "damaged"
+
+
+def test_the_full_check_gives_way_to_a_waiting_request_and_stays_queued(m):
+    quiet_log(m)
+    run_apply(m, cid="upg-bbbb0032")
+    (m.data / "upgrade" / "inbox" / "requests" / "x.json").write_text("{}")
+    assert m.updater().run_deep_check() == "postponed"
+    assert (m.data / "upgrade" / "deep-check.json").exists()
+
+
+def _big_archive_in(m):
+    conn = sqlite3.connect(m.db)
+    conn.execute("CREATE TABLE big (id INTEGER PRIMARY KEY, who TEXT, blob TEXT)")
+    conn.executemany("INSERT INTO big (who, blob) VALUES (?, ?)", [("u%d" % (i % 9), "x" * 300) for i in range(6000)])
+    conn.commit()
+    conn.close()

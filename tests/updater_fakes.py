@@ -224,6 +224,12 @@ class FakeHost(ocw_host.SystemHost):
                 return (401, "") if v["ActiveState"] == "active" else (None, "")
         return None, ""
 
+    def deep_check(self, db, should_stop=lambda: False, timeout=0):
+        self.deep_checks = getattr(self, "deep_checks", 0) + 1
+        if should_stop():
+            return {"verdict": "postponed", "detail": "a request arrived", "seconds": 0}
+        return dict(ocw_host.archive_check_full(db), seconds=0.1)
+
     def db_tool(self, args, timeout=None):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):

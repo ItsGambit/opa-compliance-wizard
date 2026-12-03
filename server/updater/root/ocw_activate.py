@@ -331,6 +331,8 @@ class Cfg:
         self.backups_status = os.path.join(self.upgrade, "backups-status.json")  # names, sizes, dates, integrity (no paths)
         self.work = os.path.join(self.upgrade, "work")
         self.reports = os.path.join(self.upgrade, "reports")                     # <run>/report.jsonl + report.txt (5.60.0)
+        self.deep_check_path = os.path.join(self.upgrade, "deep-check.json")     # a queued tier-2 (full) archive check
+        self.archive_alert_path = os.path.join(self.upgrade, "archive-alert.json")  # written when the full check FAILS (read by the app)
         self.damaged = os.path.join(self.upgrade, "damaged")                     # root-only: <run>/ holds a damaged archive moved aside
         self.done = os.path.join(self.upgrade, "requests-done")
         self.lock_path = os.path.join(self.upgrade, "lock")
@@ -768,6 +770,26 @@ class Updater:
         if not (st.get("archive")):
             facts["archive"]["state"] = "not_touched" if not st.get("switched") else "not_checked"
         self.rec("final_state", None, res in ("completed",), None, facts, ocw_report.RESULT_HEAD.get(facts["result"], ""))
+        self.write_report_txt()
+        self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
+        self.queue_deep_check(facts)
+
+    def queue_deep_check(self, facts):
+        """TIER 2: the full quick_check runs after the start, in the background, at low priority (`run_deep_check`). Queued only
+        for a run that left the service running on an archive that passed the first tier."""
+        res, arch = self.st.get("result"), (facts.get("archive") or {})
+        if res not in ("completed", "rolled_back") or arch.get("state") not in ("intact", "not_checked", "restored"):
+            return
+        b = self.st.get("backup") or {}
+        try:
+            write_json_atomic(self.cfg.deep_check_path, {"run": self.st.get("correlation_id"), "queued_at": iso(self.host.now()),
+                                                          "db": self.cfg.db_path(), "backup": {"name": b.get("name"), "at": b.get("at"),
+                                                                                              "integrity": b.get("integrity")},
+                                                          "archive_state": arch.get("state")})
+        except OSError as exc:
+            log("WARN", f"could not queue the full archive check: {exc.strerror}")
+
+    def write_report_txt(self):
         try:
             events = ocw_report.read_events(self.rep.path)
             text = ocw_report.render(events)
@@ -784,7 +806,6 @@ class Updater:
             os.replace(tmp, os.path.join(directory, "report.txt"))
         except OSError as exc:
             log("WARN", f"could not write report.txt: {exc.strerror}")
-        self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
 
     # maintenance page
     def page(self, mode, step):
@@ -1846,10 +1867,11 @@ class Updater:
         if verdict == "ok" and res.get("exists") is False and (self.st.get("backup") or {}).get("exists"):
             verdict, res = "damaged", dict(res, detail="the archive file is missing")
         at = iso(self.host.now())
-        text = {"ok": "Checked the archive after the application stopped", "damaged": "Checked the archive after the application stopped",
-                "not_checked": "Could not check the archive after the application stopped"}.get(verdict, "Checked the archive")
+        text = {"ok": "Checked the archive before starting the application (header, schema, root pages)",
+                "damaged": "Checked the archive before starting the application (header, schema, root pages)",
+                "not_checked": "Could not check the archive before starting the application"}.get(verdict, "Checked the archive")
         self.rec("check", step, True if verdict == "ok" else (False if verdict == "damaged" else None), res.get("seconds"),
-                 {"check": check, "verdict": verdict, "detail": str(res.get("detail"))[:300], "seconds": res.get("seconds")}, text)
+                 {"check": check, "verdict": verdict, "detail": str(res.get("detail"))[:300], "seconds": res.get("seconds"), "tier": 1}, text)
         prev = self.st.get("archive") or {}
         if verdict == "damaged":
             self.st["archive"] = {"state": "damaged_not_restored", "check": check, "at": at, "detail": str(res.get("detail"))[:200],
@@ -2399,6 +2421,66 @@ class Updater:
         s["stage"] = {k: staged.get(k) for k in ("staged_at", "key_id", "pip_freeze_sha256")}
         s["history"] = self._history_lines()[-10:]
         return s
+
+    def run_deep_check(self):
+        """Tier 2 (5.60.0): the full quick_check of the archive, after the start. Runs only when no request is waiting, is killed the
+        moment one arrives (and stays queued), appends its verdict to the run's report, and on a failure writes the alert file the
+        application turns into an alert and a System health item. Never raises."""
+        c = self.cfg
+        pend = read_json(c.deep_check_path)
+        if not isinstance(pend, dict) or not ocw_report.RUN_ID.match(str(pend.get("run", ""))):
+            if pend is not None:
+                self._unlink(c.deep_check_path)
+            return None
+
+        def waiting():
+            try:
+                return any(os.listdir(d) for d in (c.requests, c.schedule))
+            except OSError:
+                return False
+        if waiting():
+            return "postponed"
+        res = self.host.deep_check(pend.get("db") or c.db_path(), should_stop=waiting)
+        verdict = res.get("verdict")
+        if verdict == "postponed":
+            return "postponed"
+        self._unlink(c.deep_check_path)
+        cid = pend["run"]
+        self.st = {"correlation_id": cid}
+        self.open_report("deep_check")
+        at = iso(self.host.now())
+        b = pend.get("backup") or {}
+        label = {"ok": "Full check after the application started: ok", "damaged": "Full check after the application started: FAILED",
+                 "not_checked": "Full check after the application started: could not be completed"}.get(verdict, "Full check after the start")
+        self.rec("check", "deep_check", True if verdict == "ok" else (False if verdict == "damaged" else None), res.get("seconds"),
+                 {"check": "archive_full_check", "verdict": verdict, "detail": str(res.get("detail"))[:300], "tier": 2, "seconds": res.get("seconds")},
+                 label)
+        if verdict == "damaged":
+            hint = ("The backup taken in this run (%s, %s UTC) is still on the server. A restore from it would lose anything archived after "
+                    "that time: `sudo ocw-updater restore --confirm RESTORE`. Send the support bundle first." % (b.get("name"), ocw_report.clock(b.get("at")))
+                    if b.get("name") else "No backup from this run is left; send the support bundle.")
+            self.rec("decision", "deep_check", None, None, {"decision": "needs_operator", "reason": "archive_damaged"},
+                     "The archive passed the check before the start but the full check found damage deeper in it. " + hint)
+            try:
+                write_json_atomic(c.archive_alert_path, {"run": cid, "at": at, "verdict": "damaged", "detail": str(res.get("detail"))[:300],
+                                                         "backup_name": b.get("name"), "backup_at": b.get("at"), "tier": 2})
+            except OSError as exc:
+                log("WARN", f"could not write the archive alert: {exc.strerror}")
+            self.audit("upgrade.archive_check_failed", {"run": cid, "tier": 2, "detail": str(res.get("detail"))[:200], "backup": b.get("name")})
+            log("CRIT", "THE FULL ARCHIVE CHECK FAILED after the upgrade started the application. Read `sudo ocw-updater status`. " + str(res.get("detail"))[:200])
+        elif verdict == "ok":
+            self._unlink(c.archive_alert_path)
+        if self.rep is not None:
+            self.write_report_txt()
+        self.st = None
+        return verdict
+
+    @staticmethod
+    def _unlink(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
     # --- finishing touches --------------------------------------------------------------------------------------
     def self_update(self, ver):
@@ -2973,6 +3055,10 @@ def run(cfg, host):
             up.publish_backups()
         except OSError as exc:
             log("WARN", f"could not publish the backups status: {exc.strerror}")
+        try:   # last: it can take minutes, and it stops the moment a request arrives
+            up.run_deep_check()
+        except Exception as exc:  # noqa: BLE001 - the full check never fails a run
+            log("WARN", f"the full archive check did not run: {type(exc).__name__}")
         return 0
     finally:
         os.close(fd)
