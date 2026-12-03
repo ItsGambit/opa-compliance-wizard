@@ -49,6 +49,7 @@ import create_secret_folders as engine  # noqa: E402
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import obs_errors, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
+from server import obs_stubs  # noqa: E402  (5.59.0 contracts: fixture endpoints behind OCW_OBS_STUBS=1)
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
 from server.gate_config import SESSION_COOKIE  # noqa: E402
@@ -2769,6 +2770,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_stub(self, status, headers, body):
+        """5.59.0: answers a fixture endpoint (server/obs_stubs.py; only when OCW_OBS_STUBS=1)."""
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_internal_error(self, exc):
         """SRV-03 (external review, 2026-10-05): an unexpected exception used
         to be returned verbatim (`str(exc)` -- filesystem paths, SQLite
@@ -4389,6 +4399,10 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, local_env_name, local_env_id = _session_snapshot(owner_key)
 
         try:
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("GET", path, qs, None, _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
             if path == "/api/version":
                 # Lets the frontend show which version is actually running
                 # without duplicating the number anywhere in frontend
@@ -5260,6 +5274,11 @@ class Handler(SimpleHTTPRequestHandler):
                 _monitor = obs_health.get()
                 started, message = _monitor.check_now() if _monitor is not None else (False, "Health checks are not running.")
                 return self._send_json(200, {"started": started, "message": message})
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("POST", path, parse_qs(urlparse(self.path).query), payload,
+                                           _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
 
             if path == "/api/banner":
                 # SECURITY FIX (external review, 2026-09-30): this had NO admin check at all. 5.53.0: the save is also an
