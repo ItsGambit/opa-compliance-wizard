@@ -108,3 +108,29 @@ def test_download_works_with_the_archive_unavailable(matrix_server, monkeypatch)
     r = requests.get(base_url + "/api/diagnostics", headers=_who(ADMIN, admin=True), timeout=20)
     assert r.status_code == 200
     assert "MANIFEST.txt" in _members(r.content)
+
+
+def test_archive_down_and_no_remembered_names_leaves_the_log_lines_out(monkeypatch):
+    """Review fix: with the archive unreadable the tenant names are unknown, so a WARN line naming one must not be packed."""
+    monkeypatch.setattr(engine, "KNOWN_ENVIRONMENT_VALUES", set())
+    monkeypatch.setattr(engine, "list_all_environments", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("unable to open database file")))
+    members = _members(_build()["data"])
+    assert SEEDS[3] not in "\n".join(members.values())
+    assert "sync failed" not in members["log-tail.txt"] and "left out" in members["log-tail.txt"]
+
+
+def test_archive_down_uses_the_names_remembered_since_start(monkeypatch):
+    monkeypatch.setattr(engine, "KNOWN_ENVIRONMENT_VALUES", set())
+    engine._remember_environment_identifiers({"e1": {"name": SEEDS[3], "base_domain": SEEDS[4]}})
+    monkeypatch.setattr(engine, "list_all_environments", lambda: (_ for _ in ()).throw(sqlite3.OperationalError("unable to open database file")))
+    members = _members(_build()["data"])
+    assert "sync failed" in members["log-tail.txt"]
+    assert SEEDS[3] not in "\n".join(members.values()) and SEEDS[4] not in "\n".join(members.values())
+
+
+def test_quoted_names_in_log_lines_are_replaced(monkeypatch):
+    engine.log("WARN", "Could not fetch groups for user 'jdoe-person': boom")
+    engine.log("ERROR", 'Unhandled KeyError in GET /api/x: "Some Group Name"')
+    tail = _members(_build()["data"])["log-tail.txt"]
+    assert "jdoe-person" not in tail and "Some Group Name" not in tail
+    assert "Could not fetch groups for user" in tail

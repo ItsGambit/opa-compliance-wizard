@@ -34,6 +34,8 @@ describe('the critical server banner (5.58.2)', () => {
     renderWithClient(<ServerHealthBanner canAdmin onOpenHealth={open} />)
     const banner = await screen.findByTestId('server-health-banner')
     expect(banner.textContent).toMatch(/running out of open files: 812 of 1024\. Restart it or upgrade\./)
+    expect(banner.querySelector('strong')?.textContent).toBe('The server is running out of open files: 812 of 1024.')  // the first sentence stands out
+    expect(banner.className).toMatch(/critical-banner/)  // the solid critical-red fill in every theme (index.css)
     expect(screen.queryByRole('button', { name: /dismiss/i })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'See the server health' }))
     expect(open).toHaveBeenCalled()

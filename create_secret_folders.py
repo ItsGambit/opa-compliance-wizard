@@ -849,10 +849,29 @@ def list_all_environments():
     way."""
     import audit_store
     conn = audit_store._get_connection()
-    return {
+    result = {
         row["environment_id"]: _row_to_environment_meta(row)
         for row in conn.execute("SELECT * FROM app_environments")
     }
+    _remember_environment_identifiers(result)
+    return result
+
+
+# 5.58.2 (review): the tenant-identifying values of every environment seen since start, kept in memory so the diagnostics download can
+# still scrub them from log lines when the archive cannot be opened (the moment the download matters most). Never written anywhere.
+KNOWN_ENVIRONMENT_VALUES = set()
+_ENV_IDENTIFYING_FIELDS = ("name", "base_domain", "team_name", "okta_url", "environment_id")
+
+
+def _remember_environment_identifiers(environments):
+    try:
+        for meta in environments.values():
+            for field in _ENV_IDENTIFYING_FIELDS:
+                v = meta.get(field)
+                if isinstance(v, str) and v:
+                    KNOWN_ENVIRONMENT_VALUES.add(v)
+    except Exception:
+        pass
 
 
 def get_active_environment_name(owner):

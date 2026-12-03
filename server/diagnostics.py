@@ -11,6 +11,7 @@ import importlib.util
 import json
 import os
 import platform
+import re
 import sys
 import threading
 import time
@@ -117,26 +118,50 @@ def _secret_values():
 
 
 def _environment_names(engine):
-    """Tenant-identifying values (names, domains, URLs, teams) to be replaced wherever they appear; best effort (needs the archive)."""
-    found = set()
+    """Tenant-identifying values (names, domains, URLs, teams) to be replaced wherever they appear, and whether they are known.
+
+    Read from the archive, plus every value the engine has seen since start (engine.KNOWN_ENVIRONMENT_VALUES), so they are still known
+    while the archive cannot be opened. Returns (values, known): known is False when the archive could not be read AND nothing was
+    remembered, in which case no free-text log line may be packed (it could name a tenant the redactor cannot recognise)."""
+    found = set(getattr(engine, "KNOWN_ENVIRONMENT_VALUES", ()) or ())
+    known = bool(found)
     try:
         for meta in engine.list_all_environments().values():
             for field in ("name", "base_domain", "team_name", "okta_url", "environment_id", "id"):
                 v = meta.get(field)
                 if isinstance(v, str) and v:
                     found.add(v)
-                    if v.startswith(("http://", "https://")):
-                        found.add(v.split("://", 1)[1].split("/", 1)[0])
+        known = True
     except Exception:
         pass
-    return found
+    for v in list(found):
+        if v.startswith(("http://", "https://")):
+            found.add(v.split("://", 1)[1].split("/", 1)[0])
+    return found, known
+
+
+_QUOTED = re.compile(r"'[^'\n]{1,300}'|\"[^\"\n]{1,300}\"")
+
+
+def _scrub_log_line(line):
+    """One JSON log line with every quoted value in its message replaced: the engine quotes the names it logs (users, groups, folders,
+    resources: 'name'), which the redactor cannot recognise as personal. Lines that are not JSON are dropped by filter_app_journal anyway."""
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return line
+    if isinstance(rec, dict) and isinstance(rec.get("msg"), str):
+        rec["msg"] = _QUOTED.sub("'[name]'", rec["msg"])
+        return json.dumps(rec)
+    return line
 
 
 def build(engine, app_version, deployment_mode, job_state, error_summary, now=None):
     """Returns {"name", "data", "manifest"}. `job_state` is a callable giving the background-job summary (counts only)."""
     bundle = _load_bundle_module()
     now = now or time.time()
-    red = bundle.Redactor(secret_values=_secret_values(), env_names=_environment_names(engine))
+    env_names, env_names_known = _environment_names(engine)
+    red = bundle.Redactor(secret_values=_secret_values(), env_names=env_names)
     raw, manifest = {}, []
 
     def part(name, what, fn, as_json=True):
@@ -163,8 +188,12 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
     part("config.json", "configuration summary: names of settings, never secret values", lambda: _config_summary(deployment_mode, {}))
 
     def log_tail():
+        if not env_names_known:
+            return ("(left out: the environment names could not be read from the archive and none were remembered since the server "
+                    "started, so the log lines could not be scrubbed of them)\n")
         lines = list(engine.LOG_RING)[-LOG_LINES:]
         kept = bundle.filter_app_journal("\n".join(lines), cap=LOG_LINES)
+        kept = "\n".join(_scrub_log_line(l) for l in kept.splitlines()) + ("\n" if kept else "")
         return kept or "(no WARN or ERROR lines since the server started)\n"
     part("log-tail.txt", f"the app's own latest log lines at WARN or above, from memory (at most {LOG_LINES}; lower levels hold free text that cannot be scrubbed; "
                          "the system journal needs root and is not included)", log_tail, as_json=False)
@@ -173,8 +202,10 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
     manifest.append("")
     manifest.append("Redacted before packing (counts only): " + ", ".join(f"{k} {v}" for k, v in sorted(red.counts.items())) if red.counts
                     else "Redacted before packing: nothing needed replacing")
-    manifest.append("Never included: passwords, API keys or tokens, the session key, the archive database or any row of it, tenant or environment data, "
-                    "request bodies, cookies, e-mail addresses, host names or IP addresses.")
+    manifest.append("Never included: passwords, API keys or tokens, the session key, the archive database or any row of it, "
+                    "request bodies, cookies, e-mail addresses, host names or IP addresses. Environment names and the quoted names in log lines "
+                    "(users, groups, folders) are replaced; a name the log printed without quotes cannot be recognised, so read log-tail.txt "
+                    "before you send the file.")
     members["MANIFEST.txt"] = red.redact("\n".join(["OPA Compliance Wizard diagnostics", ""] + manifest)) + "\n"
     members["redaction-report.txt"] = red.report()
     data = bundle._tar_bytes(members, now)

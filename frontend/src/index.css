@@ -493,3 +493,15 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
 .xp-flag { color: var(--color-warn, var(--xp-muted)); }
 
 /* Reduced motion (WCAG 2.3.3): spinners hold still and the durations are zero; see styles/motion.css. */
+
+/* 5.58.2: the critical server banner (ServerHealthBanner). One solid danger-red fill in EVERY theme, so it cannot be mistaken for the
+   page: white on #B8242A is 6.3:1 (the light theme's --color-loss, which the dark themes' lighter loss colour cannot carry white text on).
+   The link and the button are white-on-red / red-on-white (both 6.3:1); the focus ring is white so it shows on the red. */
+.critical-banner { background-color: #B8242A; color: #ffffff; border-bottom: 2px solid #7A1418; box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); }
+.critical-banner > svg { color: #ffffff; }
+.critical-banner-link { background: transparent; border: 0; padding: 0; font: inherit; color: #ffffff; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.critical-banner-button { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; font-weight: 600; border-radius: var(--radius);
+  background-color: #ffffff; color: #B8242A; border: 1px solid #ffffff; cursor: pointer; white-space: nowrap; }
+.critical-banner-button:hover { background-color: #FBE6E7; }
+.critical-banner-button:disabled { opacity: 0.75; cursor: progress; }
+.critical-banner :is(button):focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
