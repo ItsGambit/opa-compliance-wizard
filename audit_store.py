@@ -367,6 +367,22 @@ _db_lock = threading.Lock()
 _thread_local = threading.local()  # holds .conn -- one sqlite3.Connection per thread
 _open_connections = 0  # connections opened by _get_connection and not yet closed (the "open database handles" gauge)
 _open_connections_lock = threading.Lock()
+_open_conn_set = set()  # 5.59.0: the same connections, so the lock probe can tell this server's own write from another process's
+
+
+def in_process_writers():
+    """5.59.0: how many of this server's own connections have a write transaction open right now (a long import or refresh). The
+    archive lock probe uses it: a lock held while one of these is open is this server's own long write, not another process."""
+    with _open_connections_lock:
+        conns = list(_open_conn_set)
+    n = 0
+    for c in conns:
+        try:
+            if c.in_transaction:
+                n += 1
+        except sqlite3.Error:
+            pass
+    return n
 
 
 def open_connection_count():
@@ -414,6 +430,8 @@ def close_thread_connection():
     if conn is None:
         return
     _thread_local.conn = None
+    with _open_connections_lock:
+        _open_conn_set.discard(conn)
     try:
         conn.close()
     except sqlite3.Error:
@@ -475,6 +493,7 @@ def _get_connection():
         global _open_connections
         with _open_connections_lock:
             _open_connections += 1
+            _open_conn_set.add(conn)
     return conn
 
 

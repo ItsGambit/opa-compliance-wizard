@@ -2925,9 +2925,44 @@ _ENV_CHANGE_EXECUTORS = {
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
 
+class _ClientWriter:
+    """5.59.0 (round 3): the handler's output stream. A socket error raised while writing to the person's own connection is marked
+    (`_ocw_client_write`), so "the client went away" (499) means exactly that. A reset or broken pipe from an outbound call (the
+    vendor, the webhook, the mail server) is never marked and keeps its own error kind."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def write(self, data):
+        try:
+            return self._inner.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as exc:
+            exc._ocw_client_write = True
+            raise
+
+    def flush(self):
+        try:
+            return self._inner.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as exc:
+            exc._ocw_client_write = True
+            raise
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def from_client_socket(exc):
+    """True only for a connection error raised while writing to the client's own socket (see _ClientWriter)."""
+    return isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)) and bool(getattr(exc, "_ocw_client_write", False))
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(FRONTEND_DIST), **kwargs)
+
+    def setup(self):
+        super().setup()
+        self.wfile = _ClientWriter(self.wfile)
 
     def log_message(self, fmt, *args):
         pass  # keep console output to our own explicit prints
@@ -3038,7 +3073,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         5.59.0: a resource fault (the archive will not open, the disk is full, no open files, no memory) is a 503 with a
         reference and Retry-After instead of a 500, and tells the self-check thread, the reserve handles and the breaker."""
-        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+        if from_client_socket(exc):
             # The person (or the proxy) closed the connection while the answer was being written. That is not a fault of this server:
             # it is not counted as an error, not classed as a bug, and no second answer is attempted on a closed socket (5.59.0, drill
             # round 3; a slow answer that outlives the client's own time limit ends this way).
@@ -3136,9 +3171,9 @@ class Handler(SimpleHTTPRequestHandler):
                 spec = obs_errors.BY_CODE["database_unavailable"]
                 return self._send_json(spec.status, obs_resilience.error_payload("database_unavailable", engine.CORRELATION_ID.get()))
             return inner()
-        except (BrokenPipeError, ConnectionResetError):
-            raise
         except Exception as exc:
+            if from_client_socket(exc):
+                raise   # the person's own connection went away; an outbound call's reset is handled below like any other failure
             if self._ocw_response_started:
                 engine.log_error("http", "request.failed", "Request failed after the response had started.", exc,
                                  route=obs_http.route_for(self.command, self.path), method=self.command if self.command in ("GET", "POST", "DELETE", "HEAD") else "GET",

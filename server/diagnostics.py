@@ -158,21 +158,30 @@ def journal_text(unit=None, run=None):
     return out + "\n"
 
 
+_LIFECYCLE = re.compile(r"Main process exited|status=|code=(?:killed|exited|dumped)|Killed|killed|oom|Out of memory|Failed with result|"
+                        r"Scheduled restart|Started |Starting |Stopped |Stopping |Deactivated successfully|Consumed ", re.I)
+JOURNAL_LINE_CHARS = 400
+_FROM_SERVICE_MANAGER = re.compile(r"^\S+\s+(?:systemd|systemd-[a-z]+)\[\d+\]:")  # the service manager itself, not the app's output
+
+
 def _scrub_journal_text(text):
-    """Journal lines are a time stamp, then either one of this app's JSON log lines or free text from the service manager or a traceback.
-    A JSON line is scrubbed like the log tail; free text has every quoted value blanked, like the engine's own quoted names."""
+    """Only two kinds of journal line are kept, both bounded: this app's own JSON log lines (scrubbed like the log tail) and the service
+    manager's lifecycle lines (started, stopped, killed, exit status, out of memory). Everything else (traceback bodies, other free text)
+    is dropped, because free text can carry a name the redactor cannot recognise. Lifecycle lines also have quoted values blanked, and
+    the whole member then goes through the one redactor."""
     out = []
-    for line in text.splitlines():
+    for line in text.splitlines()[-JOURNAL_LINES:]:
         cut = line.find("{")
         if cut >= 0:
             try:
                 json.loads(line[cut:])
-                out.append(line[:cut] + _scrub_log_line(line[cut:]))
+                out.append((line[:cut] + _scrub_log_line(line[cut:]))[:JOURNAL_LINE_CHARS * 3])
                 continue
             except ValueError:
                 pass
-        out.append(_QUOTED.sub("'[name]'", line))
-    return "\n".join(out) + "\n"
+        if _FROM_SERVICE_MANAGER.search(line) and _LIFECYCLE.search(line):
+            out.append(_QUOTED.sub("'[name]'", line)[:JOURNAL_LINE_CHARS])
+    return "\n".join(out) + "\n" if out else "(no log or lifecycle lines in the journal window)\n"
 
 
 def _secret_values():
@@ -283,8 +292,9 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
             journal = None
     if journal:
         raw["journal-tail.txt"] = _scrub_journal_text(journal)
-        manifest.append(f"journal-tail.txt: the last {JOURNAL_LINES} system-journal lines for this service from the last 24 hours (how the service manager saw it stop), "
-                        "scrubbed like the log lines")
+        manifest.append(f"journal-tail.txt: the last {JOURNAL_LINES} system-journal lines for this service from the last 24 hours, reduced to the app's own JSON log lines "
+                        "(scrubbed like the log tail) and the service manager's start, stop and exit lines (how it saw the server stop); other lines are "
+                        "left out; the whole file then goes through the redactor")
     else:
         manifest.append("journal-tail.txt: not included (the system journal is not readable by the service account). If the server stopped "
                         "without a reason in the log, read it as an administrator and send it too: see 'Abrupt stops' in the troubleshooting guide")

@@ -63,7 +63,7 @@ def _write_line(handler, owner_key_fn):
                 fields["actor_ref"] = ref
         except Exception:
             pass
-    if isinstance(exc, ConnectionError) or getattr(handler, "_ocw_client_gone", False):  # the browser went away mid-answer: not a server fault
+    if getattr(exc, "_ocw_client_write", False) or getattr(handler, "_ocw_client_gone", False):  # the browser went away mid-answer: not a server fault
         fields["status"] = status or 499
         ocwlog.log_event("INFO", "http", "request.completed", "Request completed.", **fields)
         return

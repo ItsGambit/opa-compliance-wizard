@@ -916,6 +916,18 @@ class HealthMonitor(object):
                 except sqlite3.Error:
                     pass
 
+    def _own_writer(self):
+        """None when no write transaction of this server's own is open; otherwise the name of the running job ('' when none is named)."""
+        try:
+            import audit_store
+            if not audit_store.in_process_writers():
+                return None
+        except Exception:
+            return None
+        with self._lock:
+            names = sorted(j for j, v in self._jobs.items() if v.get("running"))
+        return names[0] if names else ""
+
     def _eval_lock(self, now):
         """'Archive locked by another process.' A write lock held by a backup tool, a command-line session or a second copy of the app makes every
         background write fail after its wait, while reads (and System health) look fine. Warning once the lock has been seen for LOCK_WARN_S;
@@ -923,6 +935,14 @@ class HealthMonitor(object):
         if self._file_bad:
             return
         locked_now = self._lock_probe()
+        if locked_now:
+            own = self._own_writer()
+            if own is not None:
+                # 5.59.0 (round 3): this server's own write transaction is open (a large import or refresh), so the lock is not another
+                # process's. Say so, and do not start the "locked by another process" clock.
+                self._set("database.lock", "Archive lock", "database", "ok", "A long write is in progress%s; the archive is busy until it ends." % (
+                    " (%s)" % own if own else ""), now=now)
+                return
         with self._lock:
             if locked_now:
                 self._lock_first = self._lock_first if self._lock_first is not None else now

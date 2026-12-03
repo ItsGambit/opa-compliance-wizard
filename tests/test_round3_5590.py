@@ -354,7 +354,9 @@ def test_f6_the_diagnostics_carry_the_last_journal_lines_scrubbed_when_they_can_
             returncode = 0
             stdout = ("2026-12-03T05:30:01+0000 systemd[1]: opa-compliance-wizard.service: Main process exited, code=killed, status=9/KILL\n"
                       '2026-12-03T05:30:02+0000 python[5]: {"v":1,"msg":"Started refresh of \'Prod Tenant\'","ts":"x"}\n'
-                      "2026-12-03T05:30:03+0000 python[5]: Traceback for 'Prod Tenant' mail person@example.com\n")
+                      "2026-12-03T05:30:03+0000 python[5]: Traceback for 'Prod Tenant' mail person@example.com\n"
+                      "2026-12-03T05:30:03+0000 python[5]:   File \"x.py\", line 3, in f\n"
+                      "2026-12-03T05:30:03+0000 python[5]: ValueError: Killed for Acme Corp status=1\n")
         return Done()
     monkeypatch.setattr(diagnostics.subprocess, "run", run)
     monkeypatch.setattr(diagnostics, "unit_name", lambda: "opa-compliance-wizard.service")
@@ -377,6 +379,16 @@ def test_f6_the_diagnostics_carry_the_last_journal_lines_scrubbed_when_they_can_
     assert "status=9/KILL" in text                                  # the service manager's own words survive
     assert "Prod Tenant" not in text and "person@example.com" not in text
     assert "journal-tail.txt: the last 200" in built["manifest"]
+    # round 3: only JSON log lines and the service manager's lifecycle lines are kept; traceback and other free text are dropped
+    assert "Traceback" not in text and "Acme Corp" not in text and "File " not in text
+    assert '"msg"' in text and len(text.splitlines()) == 2
+    assert "reduced to the app's own JSON log lines" in built["manifest"] and "scrubbed like the log lines" not in built["manifest"]
+
+
+def test_round3_the_journal_lines_are_bounded():
+    lines = "".join("2026-12-03T05:30:%02d+0000 systemd[1]: Started opa-compliance-wizard.service. %s\n" % (i % 60, "x" * 900) for i in range(500))
+    out = diagnostics._scrub_journal_text(lines)
+    assert len(out.splitlines()) <= diagnostics.JOURNAL_LINES and max(len(l) for l in out.splitlines()) <= diagnostics.JOURNAL_LINE_CHARS
 
 
 @pytest.mark.parametrize("failure", ["denied", "missing_tool", "empty"])
@@ -506,8 +518,8 @@ def test_the_host_readings_in_the_fixture_are_fixed_so_a_loaded_runner_cannot_mo
 
 
 # ---- 9 (F9 attempt 1): a client that went away is not a bug ---------------------------------------------------------------------
-def test_f9_a_broken_pipe_from_a_client_that_went_away_is_not_a_bug_and_is_not_counted(tmp_audit_store, tmp_environments_file, fake_keyring,
-                                                                                      tmp_audit_log, monkeypatch):
+def _drive_failing_request(monkeypatch, exc):
+    """Runs one request whose handler raises `exc`; returns (answer bytes, logged errors, bugs, completed log events)."""
     import server.serve as serve
     from server import obs_http
     import audit_store
@@ -521,9 +533,9 @@ def test_f9_a_broken_pipe_from_a_client_that_went_away_is_not_a_bug_and_is_not_c
     monkeypatch.setattr(serve.obs_health, "note_unexpected_error", lambda *a, **k: bugs.append(a))
     error_tracker.reset()
 
-    def writing_fails(*a, **k):
-        raise BrokenPipeError(errno.EPIPE, "Broken pipe")          # the client gave up while the answer was written
-    monkeypatch.setattr(serve, "_can_admin", writing_fails)
+    def fails(*a, **k):
+        raise exc
+    monkeypatch.setattr(serve, "_can_admin", fails)
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -544,10 +556,43 @@ def test_f9_a_broken_pipe_from_a_client_that_went_away_is_not_a_bug_and_is_not_c
     finally:
         srv.shutdown()
         srv.server_close()
+    return answer, errors, bugs, completed
+
+
+def test_f9_a_broken_pipe_from_a_client_that_went_away_is_not_a_bug_and_is_not_counted(tmp_audit_store, tmp_environments_file, fake_keyring,
+                                                                                      tmp_audit_log, monkeypatch):
+    exc = BrokenPipeError(errno.EPIPE, "Broken pipe")
+    exc._ocw_client_write = True                                   # what the handler's output stream sets when the client's own socket fails
+    answer, errors, bugs, completed = _drive_failing_request(monkeypatch, exc)
     assert answer == b""                                          # nothing is written to a closed connection (no 500 on top of the pipe)
     assert errors == [] and bugs == []                            # no request.failed, no "bug", not counted
     assert error_tracker.summary()["request_errors_last_hour"] == 0
     assert [(l, e, f["status"]) for l, e, f in completed if e == "request.completed"] == [("INFO", "request.completed", 499)]
+
+
+@pytest.mark.parametrize("exc", [ConnectionResetError(errno.ECONNRESET, "reset"), BrokenPipeError(errno.EPIPE, "pipe")])
+def test_round3_a_reset_from_an_outbound_call_is_not_a_client_gone_499(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audit_log,
+                                                                        monkeypatch, exc):
+    answer, errors, bugs, completed = _drive_failing_request(monkeypatch, exc)
+    assert answer.startswith(b"HTTP/1.") and b" 500 " in answer.split(b"\r\n", 1)[0] or b" 503 " in answer.split(b"\r\n", 1)[0]
+    assert errors and errors[0][0][2] != "client.gone"            # logged as a failure with its own kind
+    assert error_tracker.summary()["request_errors_last_hour"] == 1
+    assert 499 not in [f["status"] for l, e, f in completed]
+
+
+def test_round3_only_errors_writing_to_the_clients_own_socket_are_marked():
+    import server.serve as serve
+
+    class Raw:
+        def write(self, data):
+            raise BrokenPipeError(errno.EPIPE, "pipe")
+        flush = write
+        closed = False
+    w = serve._ClientWriter(Raw())
+    with pytest.raises(BrokenPipeError) as caught:
+        w.write(b"x")
+    assert serve.from_client_socket(caught.value) and w.closed is False
+    assert not serve.from_client_socket(ConnectionResetError(errno.ECONNRESET, "from an outbound call"))
 
 
 def test_f9_a_request_that_waits_is_named_while_it_waits_with_the_line_it_waits_at(mon):
@@ -581,3 +626,39 @@ def test_f9_a_request_that_waits_is_named_while_it_waits_with_the_line_it_waits_
     mine = [l for l in mon.logged if l[1] == "op.warning" and l[2].get("route") == "/api/environments/:name/activate"]
     assert len(mine) == 1 and mine[0][2]["ms"] >= 90000
     assert mine[0][2]["trace"][0].endswith(":wait") or ".py:" in mine[0][2]["trace"][0]
+
+
+# ---- round 3: the lock probe tells this server's own long write from another process ------------------------------------------------
+def test_round3_the_servers_own_long_write_is_not_reported_as_another_process(mon, monkeypatch):
+    import audit_store
+    holder = sqlite3.connect(mon.db, isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        monkeypatch.setattr(audit_store, "in_process_writers", lambda: 1)       # one of this server's own connections is writing
+        mon._jobs["refresh"] = {"running": True}
+        mon._eval_lock(mon.clock_obj.advance(1))
+        mon._eval_lock(mon.clock_obj.advance(90))
+        item = _item(mon, "database.lock")
+        assert item["state"] == "ok" and "long write is in progress" in item["reading"] and "refresh" in item["reading"]
+        assert "another process" not in item["reading"]
+        monkeypatch.setattr(audit_store, "in_process_writers", lambda: 0)       # nobody of ours is writing: it is another process
+        mon._eval_lock(mon.clock_obj.advance(1))
+        mon._eval_lock(mon.clock_obj.advance(60))
+        assert _item(mon, "database.lock")["state"] == "warning"
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_round3_in_process_writers_counts_open_write_transactions(tmp_audit_store):
+    import audit_store
+    audit_store.run_migrations()
+    conn = audit_store._get_connection()
+    assert audit_store.in_process_writers() == 0
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        assert audit_store.in_process_writers() == 1
+    finally:
+        conn.rollback()
+    assert audit_store.in_process_writers() == 0
+    audit_store.close_thread_connection()
