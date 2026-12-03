@@ -62,7 +62,7 @@ def configured_max_bytes():
     if raw not in _max_bytes_warned:
         _max_bytes_warned.add(raw)
         import create_secret_folders as engine
-        engine.log("WARN", "OPA_EVIDENCE_MAX_BYTES is not a positive whole number; using the default of %d bytes." % DEFAULT_MAX_BYTES)
+        engine.log_event("WARN", "evidence", "op.warning", "OPA_EVIDENCE_MAX_BYTES is not a positive whole number; using the default.")
     return DEFAULT_MAX_BYTES
 
 

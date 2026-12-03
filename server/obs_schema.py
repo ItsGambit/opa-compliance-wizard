@@ -132,7 +132,7 @@ HTTP_METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
 PATTERNS = {
     "ts": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"),
     "event": re.compile(r"^(legacy|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$"),
-    "correlation_id": re.compile(r"^([0-9a-f]{12}|sched-[0-9a-z-]{1,40}|job-[0-9a-z-]{1,40})$"),
+    "correlation_id": re.compile(r"^([0-9a-f]{12}|(sched|job|upd|upg)-[0-9a-z-]{1,40})$"),  # 5.59.0 WP1: upd-/upg- ids exist (update check, upgrades)
     "actor_ref": re.compile(r"^[0-9a-f]{8}$"),
     "err": re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,80}$"),
 }
@@ -212,13 +212,21 @@ EVENTS = {e.code: e for e in (
     _ev("gate.started", "gate", ("INFO",), ("pid", "ver"), False, "Sign-in gate started."),
     _ev("gate.request", "gate", ("INFO", "WARN"), ("route", "method", "status"), False, "Sign-in gate request."),
     _ev("cli.command", "cli", ("INFO", "WARN", "ERROR"), (), False, "Command line action."),
+    # WP1 additions (see the contract-request note): the call-site migration needs these generic codes
+    _ev("op.warning", "*", ("WARN",), (), False, "An operation reported a problem and carried on."),
+    _ev("op.error", "*", ("ERROR", "CRITICAL"), (), False, "An operation failed."),
+    _ev("vendor.retrying", "*", ("WARN",), (), False, "A call to a vendor API is being retried."),
+    _ev("vendor.rate_limited", "*", ("WARN",), (), False, "A vendor API is at or near its rate limit."),
+    _ev("audit.write_failed", "archive", ("ERROR",), ("kind",), False, "The audit log could not be written."),
+    _ev("audit.lock_unavailable", "archive", ("WARN",), (), False, "The audit log's cross-process lock is unavailable."),
+    _ev("lifecycle.bind_failed", "lifecycle", ("ERROR",), (), True, "The server could not take its port."),
     # calls not yet migrated
     _ev("legacy", "*", _ALL, (), False, "(legacy free text; scrubbed at write time)"),
 )}
 ACTIVITY_EVENTS = frozenset(c for c, e in EVENTS.items() if e.activity)
 # V-8: the ratchet. The count of legacy engine.log call sites may only fall.
-# WP1 sets this to the real number after migration; None means "not yet recorded".
-LEGACY_CALL_RATCHET = None
+# Set by WP1 after the migration (the INFO, SUCCESS and dynamic-level calls that remain); lower it when more are migrated.
+LEGACY_CALL_RATCHET = 28
 
 ROUTE_OTHER = ("other", "static")
 

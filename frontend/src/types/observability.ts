@@ -324,6 +324,8 @@ export const LOG_EVENTS = [
   "archive.integrity_checked",
   "archive.pruned",
   "archive.unavailable",
+  "audit.lock_unavailable",
+  "audit.write_failed",
   "auth.denied",
   "cli.command",
   "config.changed",
@@ -336,6 +338,7 @@ export const LOG_EVENTS = [
   "job.late",
   "job.started",
   "legacy",
+  "lifecycle.bind_failed",
   "lifecycle.crash",
   "lifecycle.degraded_start",
   "lifecycle.previous_stop_unclean",
@@ -347,6 +350,8 @@ export const LOG_EVENTS = [
   "logs.downloaded",
   "logs.dropped",
   "logs.viewed",
+  "op.error",
+  "op.warning",
   "refresh.finished",
   "request.completed",
   "request.failed",
@@ -360,7 +365,9 @@ export const LOG_EVENTS = [
   "sync.finished",
   "updater.update_available",
   "updater.upgrade_completed",
-  "updater.upgrade_rolled_back"
+  "updater.upgrade_rolled_back",
+  "vendor.rate_limited",
+  "vendor.retrying"
 ] as const
 
 export const ACTIVITY_EVENTS = [
@@ -378,6 +385,7 @@ export const ACTIVITY_EVENTS = [
   "heatmap.rollup_finished",
   "import.finished",
   "job.finished",
+  "lifecycle.bind_failed",
   "lifecycle.crash",
   "lifecycle.degraded_start",
   "lifecycle.previous_stop_unclean",

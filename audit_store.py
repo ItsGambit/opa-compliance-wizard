@@ -340,7 +340,7 @@ def _warn_if_shared_location():
     notice = shared_location_notice()
     if notice:
         import create_secret_folders as engine
-        engine.log("WARN", notice)
+        engine.log_event("WARN", "archive", "op.warning", notice)
     return notice
 
 
@@ -3008,7 +3008,7 @@ def _sync_okta_events_impl(okta_client, environment_id, ingestion_scope, since=N
     except Exception as recovery_exc:  # never blocks the sync; the integrity check keeps reporting them
         recovered_events = None
         import create_secret_folders
-        create_secret_folders.log("WARN", f"sealing unsealed events of an interrupted run failed: {type(recovery_exc).__name__}")
+        create_secret_folders.log_error("archive", "op.warning", "Sealing the unsealed events of an interrupted run failed.", recovery_exc, level="WARN")
 
     explicit_since = since is not None
     stored = None
@@ -3682,7 +3682,7 @@ def load_opa_model_cache(environment_id):
         if not isinstance(model, dict):
             raise ValueError("not an object")
     except (zlib.error, ValueError, UnicodeDecodeError) as exc:
-        engine.log("WARN", f"The stored OPA scan for an environment could not be read ({type(exc).__name__}); it is ignored until the next scan.")
+        engine.log_error("scan", "op.warning", "The stored OPA scan for an environment could not be read; it is ignored until the next scan.", exc, level="WARN")
         return None
     return {**_cache_info_row(row), "model": model}
 
