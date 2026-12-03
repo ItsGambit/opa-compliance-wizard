@@ -76,9 +76,12 @@ if _db and _log and hasattr(sys, "addaudithook"):
                     _close(fd)
     sys.addaudithook(_hook)
 if os.environ.get("OCW_GATE_STACKS"):
-    import faulthandler                 # where a slow start is spending its time: every thread's stack, 45 s into the process
+    # Where a slow start is spending its time: the gate sends SIGUSR2 once if the server has not answered after 45 s. Only then,
+    # never on a timer: a stack dump of all threads while request threads start and end can crash the interpreter (it did, twice,
+    # in this gate's first version, 36 to 45 s into a loaded server).
+    import faulthandler, signal
     _stacks = open(os.environ["OCW_GATE_STACKS"], "w")
-    faulthandler.dump_traceback_later(45, repeat=False, file=_stacks)
+    faulthandler.register(signal.SIGUSR2, file=_stacks, all_threads=True)
 '''
 
 JOB = r'''
@@ -268,7 +271,7 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
         sock.close()
         env = dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_AUDIT_DB_PATH=db, HOME=work, OPA_DATA_DIR=work, DEPLOYMENT_MODE="hosted",
                    NGINX_PROXY_SECRET=SECRET, PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=hook_dir, OCW_GATE_DB=db, OCW_GATE_OPENLOG=open_log,
-                   OCW_GATE_STACKS=os.path.join(work, "stacks-at-45s-%02d.txt" % cycle))
+                   OCW_GATE_STACKS=os.path.join(work, "slow-start-stacks-%02d.txt" % cycle))
         server_log = open(os.path.join(work, "server-%02d.log" % cycle), "wb")
         server = subprocess.Popen([sys.executable, os.path.join(root, "server", "serve.py"), "--port", str(port), "--no-browser"],
                                   env=env, cwd=root, stdout=server_log, stderr=subprocess.STDOUT)
@@ -276,14 +279,17 @@ def run(root, lab_db, cycles, seconds, work=None, reports=2, check="integrity_ch
         jobs, stop_load, count = [], threading.Event(), [0]
         watch = None
         try:
-            t0 = time.time()
+            t0, asked_stacks = time.time(), False
             while True:
                 try:
                     urllib.request.urlopen(base + "/api/version", timeout=2).read()
                     break
                 except Exception:
+                    if not asked_stacks and time.time() - t0 > 45 and server.poll() is None:
+                        asked_stacks = True
+                        server.send_signal(signal.SIGUSR2)
                     if server.poll() is not None or time.time() - t0 > START_LIMIT_S:
-                        failures.append("%s: the server did not answer within %d s of its start (see %s and stacks-at-45s-*.txt beside it)" % (
+                        failures.append("%s: the server did not answer within %d s of its start (see %s and slow-start-stacks-*.txt beside it)" % (
                             label, START_LIMIT_S, server_log.name))
                         break
                     time.sleep(0.2)
