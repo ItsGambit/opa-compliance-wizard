@@ -69,8 +69,14 @@ _IPV6 = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){4,7}[0-9A-Fa-f]{0,4}
 _HOST = re.compile(r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24})\b")
 
 
+_HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:home|Users)/[^/\s\"'<>:,;)]+")
+
+
 class Redactor:
-    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=()):
+    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), path_roots=()):
+        # 5.58.2: [(absolute directory, label)], longest first: "/opt/app/server/x.py" becomes "<install>/server/x.py".
+        self.path_roots = sorted({(os.path.normpath(p).rstrip("/"), l) for p, l in path_roots
+                                  if isinstance(p, str) and os.path.isabs(p) and len(os.path.normpath(p)) > 1}, key=lambda t: -len(t[0]))
         self.salt = salt or _secrets.token_bytes(16)
         self.include_hosts = bool(include_hosts)
         self.secret_values = sorted({v for v in secret_values if isinstance(v, str) and len(v) >= 6}, key=len, reverse=True)
@@ -96,6 +102,10 @@ class Redactor:
             if value in text:
                 self._count("secrets", text.count(value))
                 text = text.replace(value, "[REDACTED:secret]")
+        for root, label in self.path_roots:
+            pat = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(root) + r"(?![A-Za-z0-9_-])")
+            text = self._sub(pat, lambda m, label=label: label, text, "paths")
+        text = self._sub(_HOME_PATH, lambda m: "<home>", text, "paths")
         text = self._sub(_HEADER, lambda m: m.group(1) + "[REDACTED:header]", text, "headers")
         text = self._sub(_HEADER_JSON, lambda m: m.group(1) + '"[REDACTED:header]"', text, "headers")
         text = self._sub(re.compile(r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|KEY))\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)"),

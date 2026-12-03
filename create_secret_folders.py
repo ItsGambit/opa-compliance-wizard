@@ -2419,7 +2419,7 @@ def log(level, message):
     stream = sys.stderr if level in ("WARN", "ERROR") else sys.stdout
     line = json.dumps(record)
     LOG_RING.append(line)
-    print(line, file=stream)
+    print(line, file=stream, flush=True)  # 5.58.2: under systemd stdout is a pipe; unflushed INFO lines reached the journal hours late
 
 
 def die(message):

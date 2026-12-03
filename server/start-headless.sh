@@ -6,6 +6,7 @@
 # its D-Bus daemon started+unlocked explicitly rather than via a normal login.
 set -euo pipefail
 
+export PYTHONUNBUFFERED=1  # 5.58.2: log lines reach the journal at once, not after 8 KB
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 

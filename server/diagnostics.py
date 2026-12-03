@@ -20,7 +20,12 @@ from pathlib import Path
 
 _BUNDLE_PATH = Path(__file__).resolve().parent / "updater" / "root" / "ocw_bundle.py"
 LOG_LINES = 2000
-_started = time.time()
+_started = time.time()  # overwritten by mark_started() when the server starts (this module is imported lazily)
+
+
+def mark_started():
+    global _started
+    _started = time.time()
 
 
 def _load_bundle_module():
@@ -161,7 +166,12 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
     bundle = _load_bundle_module()
     now = now or time.time()
     env_names, env_names_known = _environment_names(engine)
-    red = bundle.Redactor(secret_values=_secret_values(), env_names=env_names)
+    roots = [(str(Path(__file__).resolve().parent.parent), "<install>")]
+    try:
+        roots.append((str(Path(engine._data_dir()).resolve()), "<data>"))
+    except Exception:
+        pass
+    red = bundle.Redactor(secret_values=_secret_values(), env_names=env_names, path_roots=roots)
     raw, manifest = {}, []
 
     def part(name, what, fn, as_json=True):

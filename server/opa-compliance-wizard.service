@@ -8,6 +8,7 @@ User=__APP_USER__
 WorkingDirectory=__APP_DIR__
 Environment=OPA_DATA_DIR=__DATA_DIR__
 Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=/etc/opa-compliance-wizard.env
 Environment=XDG_RUNTIME_DIR=/run/user/__APP_UID__
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__APP_UID__/bus

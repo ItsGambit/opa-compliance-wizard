@@ -6318,6 +6318,11 @@ def main():
         engine.log("WARN", f"Could not clean the evidence packages folder: {exc}")
 
     _DbThread(target=_scheduler_loop, daemon=True).start()
+    try:
+        from server import diagnostics as _diagnostics
+        _diagnostics.mark_started()
+    except Exception:
+        pass
     for level, text in _resource_monitor.startup_lines():
         engine.log(level, text)
     _DbThread(target=_resource_heartbeat_loop, daemon=True, name="resource-heartbeat").start()

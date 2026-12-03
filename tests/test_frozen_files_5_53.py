@@ -19,7 +19,7 @@ FROZEN = {
     "server/ocw-upgrade-due.service": "73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198",
     "server/ocw-upgrade.service": "99e1d8b5cd7b251c44ba918367552dcb5a9d679b3f79ee302955dff036b76c23",
     "server/opa-auth-gate.service": "e4cc2741a10f66539bf9033b4a38b2d32d26952d5141caf110108d1d5251ceca",
-    "server/opa-compliance-wizard.service": "080e780d5201a6ab3e13f6c37b68adde1f6e5f08713dacdc1ca59b13703f2108",  # 5.58.2: LimitNOFILE=8192 added on purpose (defence in depth after the connection-leak incident)
+    "server/opa-compliance-wizard.service": "62f2e4deaaeb6a59a4b9e11ebd822302ffb04a5958d99e80110facb650c3fad3",  # 5.58.2: LimitNOFILE=8192 and PYTHONUNBUFFERED=1 added on purpose (defence in depth after the connection-leak incident)
 }
 
 FROZEN_DENIED_PREFIXES = (
