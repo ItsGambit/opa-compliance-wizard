@@ -662,3 +662,17 @@ def test_round3_in_process_writers_counts_open_write_transactions(tmp_audit_stor
         conn.rollback()
     assert audit_store.in_process_writers() == 0
     audit_store.close_thread_connection()
+
+
+def test_the_journal_is_read_only_for_this_apps_own_unit(monkeypatch, tmp_path):
+    # CI found it: under a CI runner's service the cgroup names the runner's unit, and its journal was packed.
+    from server import diagnostics as d
+    cg = tmp_path / "cgroup"
+    monkeypatch.setattr(d, "Path", lambda p: cg if p == "/proc/self/cgroup" else __import__("pathlib").Path(p))
+    cg.write_text("0::/system.slice/actions.runner.example.service\n")
+    assert d.unit_name() is None
+    assert d.journal_text(run=lambda *a, **k: (_ for _ in ()).throw(AssertionError("journalctl must not run"))) is None
+    cg.write_text("0::/system.slice/opa-compliance-wizard.service\n")
+    assert d.unit_name() == "opa-compliance-wizard.service"
+    cg.write_text("0::/system.slice/opa-second-site.service\n")
+    assert d.unit_name() == "opa-second-site.service"

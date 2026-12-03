@@ -796,9 +796,15 @@ def test_state_changes_notify_listeners_and_log_once(mon):
     mon.fds["v"] = 900
     _run_minutes(mon, 1)
     assert ("process.open_files", "ok", "critical") in seen
-    n = len([e for e in mon.logged if e[1] == "selfcheck.changed"])
+    # Count only the open-files item. Other checks may take their FIRST reading a minute later on a slow runner (CI showed
+    # process.cpu and database.integrity moving from not-yet-measured to ok in the second minute); that is not a repeat.
+    def changes(key):
+        return [e for e in mon.logged if e[1] == "selfcheck.changed" and e[2].get("check") == key]
+    n = len(changes("process.open_files"))
+    before = len(mon.logged)
     _run_minutes(mon, 1)
-    assert len([e for e in mon.logged if e[1] == "selfcheck.changed"]) == n    # no repeat while it stays critical
+    others = [e for e in mon.logged[before:] if e[1] == "selfcheck.changed"]
+    assert len(changes("process.open_files")) == n, others    # no repeat while it stays critical
 
 
 def test_the_updater_state_drives_its_item_and_the_maintenance_state(mon):

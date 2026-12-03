@@ -24,6 +24,7 @@ LOG_LINES = 2000
 JOURNAL_LINES = 200
 JOURNAL_SINCE = "-24h"
 DEFAULT_UNIT = "opa-compliance-wizard.service"
+_OWN_UNIT = re.compile(r"opa-[A-Za-z0-9_.@-]{1,70}\.service")
 _started = time.time()  # overwritten by mark_started() when the server starts (this module is imported lazily)
 
 
@@ -130,12 +131,15 @@ def _config_summary(deployment_mode, extra):
 
 
 def unit_name():
-    """The systemd unit this server runs in (from its own control group), or the standard name."""
+    """The systemd unit this server runs in (from its own control group); None when it runs under a service that is not this app's
+    (then no journal is read); the standard name when there is no control group information."""
     try:
         for line in Path("/proc/self/cgroup").read_text().splitlines():
             for part in reversed(line.rsplit(":", 1)[-1].split("/")):
                 if re.fullmatch(r"[A-Za-z0-9_.@:-]{1,80}\.service", part) and not part.startswith("user@"):
-                    return part
+                    # Only this app's own unit: a server started under some other service (a CI runner, a wrapper) must not pack
+                    # that service's journal. The app's units are named opa-* (the second site uses its own opa-* name).
+                    return part if _OWN_UNIT.fullmatch(part) else None
     except OSError:
         pass
     return DEFAULT_UNIT
@@ -146,6 +150,8 @@ def journal_text(unit=None, run=None):
     cannot be read: the service account is usually not allowed to (it needs the systemd-journal group), there is no systemd, or the call
     fails. Best effort and silent. This is where the service manager says how a process ended ("killed", "signal 9", "oom-kill")."""
     unit = unit or unit_name()
+    if not unit:
+        return None
     run = run or subprocess.run
     cmd = ["journalctl", "-u", unit, "--no-pager", "--no-hostname", "-o", "short-iso", "--since", JOURNAL_SINCE, "-n", str(JOURNAL_LINES)]
     try:
