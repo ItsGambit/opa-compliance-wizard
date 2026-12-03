@@ -8,8 +8,12 @@ damaged or the folder is not writable. This command builds a file for support fr
 It reads the data folder's own small files (the run marker and history, the self-check state, the tail of the log, the activity
 timeline), checks the archive database WITHOUT changing it (file present, sizes, mode, whether the service account owns it, whether the
 folder is writable, the disk, and a read-only quick check of the main file) and says in plain words which of the known causes it looks
-like. Everything is redacted with the same redactor as the in-app file before it is packed. Nothing is changed or uploaded; the archive is
-opened read-only and never copied. Run it as the service account (or as root, which only matters for reading files that account owns).
+like. Everything is redacted with the same redactor as the in-app file before it is packed: environment names (read from the log lines
+and, when it can be opened, the archive) and the tenant details are replaced, and the secrets of the service's settings file are removed
+when that file can be read. Nothing is changed or uploaded; the archive is opened read-only and never copied.
+
+Run it as the service account. If it is run as root it still reads only regular files owned by the data folder's owner: every input is
+opened without following links, so a link planted inside the data folder cannot make it pack a system file.
 """
 import argparse
 import glob
@@ -20,6 +24,7 @@ import os
 import platform
 import re
 import sqlite3
+import stat
 import sys
 import time
 
@@ -29,6 +34,12 @@ sys.path.insert(0, _ROOT)
 
 LOG_LINES = 2000
 ACTIVITY_LINES = 300
+TAIL_BYTES = 4 * 1024 * 1024        # at most this much of the end of any one file is read
+GZ_MAX_BYTES = 16 * 1024 * 1024     # at most this much of a rotated file, uncompressed
+DEFAULT_ENV_FILE = "/etc/opa-compliance-wizard.env"
+DEFAULT_DATA_DIR = "/var/lib/opa-compliance-wizard"
+_SECRET_NAME = ("SECRET", "TOKEN", "PASSWORD", "KEY")
+_expect_uid = None   # the owner of the data folder: only files owned by it are read
 _QUOTED = re.compile(r"'[^'\n]{1,300}'|\"[^\"\n]{1,300}\"")
 
 
@@ -48,26 +59,81 @@ def _version():
         return "unknown"
 
 
-def default_data_dir():
+def _env_file_values(path=None):
+    """KEY=value pairs of the service's settings file, when it can be read (a person running this by hand usually has not got them in
+    the environment). Never raises."""
+    out = {}
+    try:
+        with open(path or os.environ.get("OCW_ENV_FILE") or DEFAULT_ENV_FILE, encoding="utf-8", errors="replace") as fh:
+            for line in fh.read(200_000).splitlines():
+                m = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+                if m:
+                    out[m.group(1)] = m.group(2).strip().strip("'\"")
+    except OSError:
+        pass
+    return out
+
+
+def default_data_dir(env_file=None):
+    """The data folder a person means when they give none: OPA_DATA_DIR; else the one named in the service's settings file (readable by
+    the service account); else the standard server folder when it exists; else the install folder (a computer install)."""
     override = os.environ.get("OPA_DATA_DIR")
-    return override if override and os.path.isabs(override) else _ROOT
+    if override and os.path.isabs(override):
+        return override
+    named = _env_file_values(env_file).get("OPA_DATA_DIR")
+    if named and os.path.isabs(named) and os.path.isdir(named):
+        return named
+    if os.path.isdir(DEFAULT_DATA_DIR):
+        return DEFAULT_DATA_DIR
+    return _ROOT
 
 
 def _read_json(path, default=None):
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+        text = "".join(_tail_lines(path, 100000, raw=True))
+        return json.loads(text)
     except (OSError, ValueError):
         return default
 
 
-def _tail_lines(path, n):
+def _open_regular(path):
+    """Opens a file for reading without following a link, and only when it is a regular file owned by the data folder's owner.
+    Raises OSError otherwise. Returns a file descriptor."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags)
     try:
-        opener = gzip.open if path.endswith(".gz") else open
-        with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
-        return lines[-n:]
-    except (OSError, EOFError):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a regular file")
+        if _expect_uid is not None and st.st_uid != _expect_uid:
+            raise OSError("not owned by the data folder's owner")
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _tail_lines(path, n, raw=False):
+    """The last `n` lines of a file (a rotated .gz is read up to GZ_MAX_BYTES), at most TAIL_BYTES from the end. `raw` returns the
+    whole text as one item. Anything that is not a plain file of the data folder's owner yields nothing."""
+    try:
+        fd = _open_regular(path)
+    except OSError:
+        return []
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if path.endswith(".gz"):
+                data = gzip.GzipFile(fileobj=fh).read(GZ_MAX_BYTES)
+            else:
+                size = os.fstat(fh.fileno()).st_size
+                if size > TAIL_BYTES:
+                    fh.seek(size - TAIL_BYTES)
+                data = fh.read(TAIL_BYTES)
+        text = data.decode("utf-8", "replace")
+        if raw:
+            return [text]
+        return text.splitlines()[-n:]
+    except (OSError, EOFError, ValueError):
         return []
 
 
@@ -92,15 +158,48 @@ def _log_lines(logs_dir, n, warn_only):
     return out[-n:]
 
 
-def _scrub_line(line):
+def _env_of(line):
     try:
         rec = json.loads(line)
     except ValueError:
         return None
-    if isinstance(rec, dict) and isinstance(rec.get("msg"), str):
-        rec["msg"] = _QUOTED.sub("'[name]'", rec["msg"])
-        return json.dumps(rec)
-    return line
+    return rec.get("env") if isinstance(rec, dict) and isinstance(rec.get("env"), str) else None
+
+
+def _clean_line(line, red):
+    """One JSON log or activity line: the environment is replaced by its placeholder, quoted names in the message are blanked, and
+    the free text is redacted. Lines that are not JSON are dropped."""
+    try:
+        rec = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(rec, dict):
+        return None
+    if isinstance(rec.get("env"), str) and rec["env"]:
+        rec["env"] = "env-" + red.hash_of(rec["env"])
+    for key in ("msg", "err_msg"):
+        if isinstance(rec.get(key), str):
+            rec[key] = red.redact(_QUOTED.sub("'[name]'", rec[key]))
+    return json.dumps(rec)
+
+
+def _archive_tenant_values(db_path):
+    """Environment names and tenant details from the archive, read-only, when it can be opened. ([], []) otherwise."""
+    names, tenants = [], []
+    try:
+        conn = sqlite3.connect("file:%s?mode=ro&immutable=1" % db_path.replace("?", "%3f").replace("#", "%23"), uri=True, timeout=2)
+        try:
+            for name, base, team, url, key_id in conn.execute(
+                    "SELECT display_name, base_domain, team_name, okta_url, key_id FROM app_environments LIMIT 500"):
+                names.append(name)
+                tenants += [base, team, url, key_id]
+                if isinstance(url, str) and "://" in url:
+                    tenants.append(url.split("://", 1)[1].split("/", 1)[0])
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        pass
+    return [n for n in names if isinstance(n, str)], [t for t in tenants if isinstance(t, str)]
 
 
 def archive_report(db_path):
@@ -156,19 +255,40 @@ def archive_report(db_path):
     return info
 
 
-def build_offline(data_dir=None, now=None, db_path=None):
+def _check_folder(path, uid):
+    """The data folder's `logs` folder must be a real folder (not a link) owned by the data folder's owner."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and (uid is None or st.st_uid == uid)
+
+
+def build_offline(data_dir=None, now=None, db_path=None, env_file=None):
     """Returns {"name", "data", "manifest", "files"} like diagnostics.build."""
+    global _expect_uid
     now = now or time.time()
-    data_dir = os.path.abspath(data_dir or default_data_dir())
+    data_dir = os.path.abspath(data_dir or default_data_dir(env_file))
     logs_dir = os.path.join(data_dir, "logs")
+    try:
+        _expect_uid = os.stat(data_dir).st_uid
+    except OSError:
+        _expect_uid = None
+    if not _check_folder(logs_dir, _expect_uid):
+        logs_dir = os.path.join(data_dir, "logs-not-usable")   # a link or a folder of another owner: read nothing from it
     db_path = db_path or os.environ.get("OPA_AUDIT_DB_PATH") or os.path.join(data_dir, "audit_store.db")
     root_dir = os.path.join(_HERE, "updater", "root")
     if root_dir not in sys.path:
         sys.path.insert(0, root_dir)   # ocw_bundle imports the shared redactor (ocw_scrub) by its plain name
     bundle = _load("ocw_bundle_offline", os.path.join(root_dir, "ocw_bundle.py"))
     roots = [(_ROOT, "<install>"), (data_dir, "<data>")]
-    secrets = [v for k, v in os.environ.items() if k.upper().endswith(("SECRET", "TOKEN", "PASSWORD", "KEY")) and v]
-    red = bundle.Redactor(secret_values=secrets, path_roots=roots)
+    file_values = _env_file_values(env_file)
+    secrets = [v for k, v in list(os.environ.items()) + list(file_values.items()) if k.upper().endswith(_SECRET_NAME) and v]
+    log_lines = _log_lines(logs_dir, LOG_LINES, True)
+    activity_lines = _tail_lines(os.path.join(logs_dir, "activity.jsonl"), ACTIVITY_LINES)
+    env_names, tenants = _archive_tenant_values(db_path)
+    env_names += [e for e in (_env_of(l) for l in log_lines + activity_lines) if e]
+    red = bundle.Redactor(secret_values=secrets, path_roots=roots, env_names=env_names, tenant_values=tenants)
     raw, manifest = {}, []
 
     def part(name, what, fn, as_json=True):
@@ -192,9 +312,9 @@ def build_offline(data_dir=None, now=None, db_path=None):
         "settings_present": sorted(k for k in os.environ if k.startswith(("OPA_", "NGINX_", "INTERNAL_", "EXTRA_", "DEPLOYMENT_"))),
         "data_folder_exists": os.path.isdir(data_dir), "logs_folder_exists": os.path.isdir(logs_dir)})
     part("log-tail.txt", "the newest WARN, ERROR and CRITICAL lines of the application log (at most %d); written already scrubbed, scrubbed again here" % LOG_LINES,
-         lambda: "\n".join(x for x in (_scrub_line(l) for l in _log_lines(logs_dir, LOG_LINES, True)) if x) + "\n", as_json=False)
-    part("activity-tail.txt", "the newest %d lines of the Activity timeline" % ACTIVITY_LINES,
-         lambda: "\n".join(_tail_lines(os.path.join(logs_dir, "activity.jsonl"), ACTIVITY_LINES)) + "\n", as_json=False)
+         lambda: "\n".join(x for x in (_clean_line(l, red) for l in log_lines) if x) + "\n", as_json=False)
+    part("activity-tail.txt", "the newest %d lines of the Activity timeline (environment names replaced)" % ACTIVITY_LINES,
+         lambda: "\n".join(x for x in (_clean_line(l, red) for l in activity_lines) if x) + "\n", as_json=False)
 
     def crash():
         path = os.path.join(logs_dir, "crash.log")
@@ -207,7 +327,9 @@ def build_offline(data_dir=None, now=None, db_path=None):
     manifest.append("Redacted before packing (counts only): " + ", ".join("%s %s" % (k, v) for k, v in sorted(red.counts.items())) if red.counts
                     else "Redacted before packing: nothing needed replacing")
     manifest.append("Never included: passwords, API keys or tokens, the session key, the archive database or any row of it, request bodies, "
-                    "cookies, e-mail addresses, host names or IP addresses. The archive was opened read-only and not copied.")
+                    "cookies, e-mail addresses. Host names, IP addresses and environment names are replaced by placeholders, and quoted names in "
+                    "log lines are blanked; a name printed without quotes cannot be recognised, so read the log and crash parts before you send "
+                    "the file. The archive was opened read-only and not copied. Files that are links, or not owned by the data folder's owner, were not read.")
     members["MANIFEST.txt"] = red.redact("\n".join(["OPA Compliance Wizard diagnostics (offline: built with the server stopped)", ""] + manifest)) + "\n"
     members["redaction-report.txt"] = red.report()
     data = bundle._tar_bytes(members, now)
@@ -217,13 +339,20 @@ def build_offline(data_dir=None, now=None, db_path=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the diagnostics file for support without a running server.")
-    ap.add_argument("--data-dir", default=None, help="the data folder (default: OPA_DATA_DIR, else the install folder)")
+    ap.add_argument("--data-dir", default=None, help="the data folder (default: OPA_DATA_DIR, else the one in the service's settings file, "
+                    "else /var/lib/opa-compliance-wizard, else the install folder)")
+    ap.add_argument("--env-file", default=None, help="the service's settings file, read only for the secret values to remove "
+                    "(default: /etc/opa-compliance-wizard.env when it can be read)")
     ap.add_argument("--db", default=None, help="the archive database file (default: OPA_AUDIT_DB_PATH, else audit_store.db in the data folder)")
     ap.add_argument("--out", default=None, help="where to write the file (default: ./ocw-diagnostics-offline-<time>.tar.gz)")
     args = ap.parse_args(argv)
-    built = build_offline(args.data_dir, db_path=args.db)
+    built = build_offline(args.data_dir, db_path=args.db, env_file=args.env_file)
     out = args.out or built["name"]
-    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError as exc:
+        print("Could not create %s (%s). Give --out a path this account can write, for example inside the data folder." % (out, exc.strerror), file=sys.stderr)
+        return 1
     with os.fdopen(fd, "wb") as fh:
         fh.write(built["data"])
     print("Wrote %s (%d bytes). It holds no passwords, tokens or personal data; read MANIFEST.txt inside before you send it." % (out, len(built["data"])))

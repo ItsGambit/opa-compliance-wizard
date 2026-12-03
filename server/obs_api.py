@@ -5,7 +5,7 @@ ONE source of truth. These dataclasses are the shapes of the new endpoints.
 them (and from the registries), and a test fails when the generated file is
 stale, so the Python server and the React pages cannot drift.
 
-Rules for lanes:
+Rules for anyone adding an endpoint:
   * Add a field here (optional, with a default) rather than inventing one in
     a handler. Then run `python tools/gen_obs_types.py`.
   * Times are ISO-8601 UTC strings with a trailing Z. The page shows local
@@ -51,7 +51,7 @@ class ErrorBody(Serializable):
 # ---- GET /api/status (any signed-in person) ----------------------------------
 @dataclass
 class StatusPart(Serializable):
-    key: Literal["database", "disk", "okta", "opa", "scheduler"]
+    key: Literal["database", "disk", "okta", "opa", "scheduler", "errors"]
     state: Literal["ok", "degraded"]
 
 
@@ -94,6 +94,7 @@ class LogsPage(Serializable):
     audit_log_has_entries: bool = False      # links "Audit Log entries with this reference"
     live_poll_ms: int = 2000
     live_max_minutes: int = 15
+    keep_days: int = 30                # how long the log is kept here (the setting), for "kept for N days"
 
 
 @dataclass

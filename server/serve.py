@@ -36,6 +36,7 @@ import sqlite3
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
@@ -2327,6 +2328,9 @@ def _condition_message(label, cause, process):
     return f"{_error_tracker.RESOURCE_LABELS[label]} Restart it, and check the server's disk, memory and the Audit Log."
 
 
+ERRORS_CRITICAL_PER_HOUR = 50      # System health's Unexpected errors turns Critical above this many an hour (obs_health: n > 50)
+
+
 def _server_health():
     """5.58.2: the body of GET /api/server_health (administrators): the open-handle gauge and the recent errors, with the plain-language
     messages the bell and the banner show. No names, queries or messages from any request.
@@ -2365,7 +2369,9 @@ def _server_health():
         messages.append(_resource_monitor.describe(alert))
     if errors["warning"] and not errors["resource_conditions"]:
         n = errors["request_errors_last_hour"]
-        messages.append(f"The server hit {n} unexpected errors in the last hour. The latest are listed on the Updates page.")
+        messages.append(f"The server hit {n} unexpected errors in the last hour. The latest are in Logs, filtered to errors.")
+        if n > ERRORS_CRITICAL_PER_HOUR:
+            critical = True      # a storm of unexpected errors is as plain a failure as a full disk: it puts the red bar on every page
     severity = "critical" if (critical or any(a["critical"] for a in trend.values())) else ("warning" if (warning or errors["warning"] or trend) else "ok")
     return {"process": process, "errors": errors, "messages": messages,
             "trend": [{k: v for k, v in a.items()} for a in trend.values()], "severity": severity}
@@ -2556,6 +2562,7 @@ def _scheduler_tick(now_utc):
         interval_hours = schedule.get("interval_hours")
         if not isinstance(interval_hours, int) or isinstance(interval_hours, bool) or not 1 <= interval_hours <= 168:
             interval_hours = None  # an unreadable stored value means the daily run, never "never"
+        obs_health.expect_job("scheduled_refresh", (interval_hours or 24) * 3600)   # System health shows this job from the first start, late or not
         run_time_str = schedule.get("run_time") or "02:00"
         try:
             run_hour, run_minute = (int(x) for x in run_time_str.split(":"))
@@ -4717,7 +4724,8 @@ class Handler(SimpleHTTPRequestHandler):
                 status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
                 _monitor = obs_health.get()
                 if _monitor is not None:
-                    # 5.59.0: the overall self-check state (ok / warning / critical; unknown counts as ok) for a loopback caller.
+                    # 5.59.0: the overall self-check state (ok / warning / critical; unknown counts as ok), shown to the callers that see `checks`
+                    # (any caller in local mode; in hosted mode one carrying the proxy secret). The public answer is {status} only.
                     checks["self_checks"] = _monitor.overall_state()
                 if DEPLOYMENT_MODE == "hosted" and not _request_is_from_nginx(self.headers):
                     # GATE-06 (external review, 2026-10-05): in hosted mode this
@@ -5597,7 +5605,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(shell)))
                 self.end_headers()
-                self.wfile.write(shell)
+                if self.command != "HEAD":
+                    self.wfile.write(shell)
                 return
 
         super().do_GET()
@@ -6751,7 +6760,8 @@ def _make_health_monitor():
     monitor = obs_health.HealthMonitor(
         data_dir=engine._data_dir(), version=engine.SCRIPT_VERSION, db_path_fn=audit_store._audit_db_path,
         expected_schema_fn=lambda: max(audit_store.MIGRATIONS), log_fn=_health_log,
-        scheduler_poll_s=SCHEDULER_POLL_INTERVAL_SECS)
+        scheduler_poll_s=SCHEDULER_POLL_INTERVAL_SECS,
+        upgrade_history_fn=lambda: upgrade_service.history_view(limit=20))
     engine.VENDOR_OBSERVER = obs_health.note_vendor
     monitor.register_provider("db_connections", audit_store.open_connection_count)
     monitor.register_provider("log_writer", lambda: {"dropped": ocwlog.APP.stats()["dropped_total"], "queue": ocwlog.APP.stats()["queue_depth"],
@@ -6774,6 +6784,18 @@ def _alerts_log(level, event, msg, **fields):
 
 def _alerts_audit(action, details):
     engine.log_audit_event(None, None, action, details)
+
+
+def _alert_redact(text):
+    """Alert text leaves the server: it goes through the same redactor module as the log (this server's secrets, tenant details and
+    environment names) before the alert manager's own URL, address and path removal."""
+    secrets, tenants = ocwlog.APP.scrub_values()
+    known = set(getattr(engine, "KNOWN_ENVIRONMENT_VALUES", ()) or ())
+    red = ocwlog.ocw_scrub.Redactor(secret_values=secrets, tenant_values=list(tenants) + list(known), env_names=known)
+    return red.redact(text)
+
+
+obs_alerts.set_redactor(_alert_redact)
 
 
 def _alert_secret_get(name):
@@ -6852,15 +6874,50 @@ def _start_activity(log_ok):
         ocwlog.APP.on_event = store.on_event
 
 
+def _log_scrub_sources():
+    """5.59.0 (review): (secret values, tenant values) the structured log's write-time scrub removes, whatever shape they appear in.
+    Memory only (the log writer thread must never open the archive or the credential store itself): every secret this process has read
+    from or written to the credential store (the OPA key secrets, Okta tokens, the alert webhook address and SMTP password), the
+    proxy secret, and secret-looking environment variables."""
+    secrets = list(engine.known_secret_values())
+    if NGINX_PROXY_SECRET:
+        secrets.append(NGINX_PROXY_SECRET)
+    return secrets, []
+
+
+def _preload_alert_secrets():
+    """Reads the stored alert secrets once at start, on the main thread, so the log scrub knows them before the first alert."""
+    for name in ("webhook_url", "email_password"):
+        try:
+            engine.keyring_get("alerts", name)
+        except Exception:
+            pass
+
+
 def _start_logging():
     """5.59.0: opens the structured log in the data folder (logs/app.jsonl) and writes the start line. When the folder cannot be
     used the server still starts and logs to the console, as before."""
-    ok = ocwlog.configure(engine._data_dir())
+    ok = ocwlog.configure(engine._data_dir(), scrub_sources=_log_scrub_sources)
+    _preload_alert_secrets()
+    if ok:
+        ocwlog.APP._refresh_scrub(force=True)
     _start_activity(ok)
     engine.log_event("INFO", "lifecycle", "lifecycle.started", "Server started.", pid=os.getpid(), ver=engine.SCRIPT_VERSION)
     if not ok:
         engine.log_event("WARN", "lifecycle", "lifecycle.degraded_start",
                          "The log folder could not be used: logging to the console only.")
+
+
+def offline_diagnostics_command():
+    """The exact command (absolute paths, this server's own data folder) that builds the diagnostics file with the server stopped. Run as the
+    service account; the file is written inside the data folder, which that account can always write."""
+    tool = os.path.join(str(PROJECT_ROOT), "server", "diagnostics_offline.py")
+    try:
+        data = os.path.abspath(engine._data_dir())
+    except Exception:
+        data = str(PROJECT_ROOT)
+    return ("To collect a diagnostics file while the server is stopped, run this as the account the service runs as:\n"
+            "python3 %s --data-dir %s --out %s" % (tool, data, os.path.join(data, "ocw-diagnostics.tar.gz")))
 
 
 def _explain_startup_failure(exc):
@@ -6873,10 +6930,8 @@ def _explain_startup_failure(exc):
             cause = "corrupt"
         why = obs_dbcause.sentence(cause) if cause else "Start-up failed (%s)." % type(exc).__name__
         todo = obs_dbcause.what_to_do(cause) if cause else "Download the diagnostics file with the command below and send it to support."
-        tool = os.path.join(str(PROJECT_ROOT), "server", "diagnostics_offline.py")
-        print("OPA Compliance Wizard %s could not start. %s Nothing has been changed. %s\n"
-              "To collect a diagnostics file while the server is stopped, run: python3 %s --out ocw-diagnostics.tar.gz"
-              % (engine.SCRIPT_VERSION, why, todo, tool), file=sys.stderr, flush=True)
+        print("OPA Compliance Wizard %s could not start. %s Nothing has been changed. %s\n%s"
+              % (engine.SCRIPT_VERSION, why, todo, offline_diagnostics_command()), file=sys.stderr, flush=True)
         engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
         engine.log_error("lifecycle", "lifecycle.crash", "The server could not start. " + why, exc, level="CRITICAL")
         ocwlog.APP.sync(2.0)
@@ -6941,6 +6996,10 @@ def main():
         engine.log_event(level, "lifecycle", "op.warning" if level == "WARN" else "selfcheck.heartbeat", text)
     monitor.start_thread()
     _APP_PORTS.add(args.port)
+    try:
+        _APP_PORTS.add(int(urllib.parse.urlsplit(AUTH_GATE_INTERNAL_URL).port))   # the sign-in gate's port is the application's own too
+    except (ValueError, TypeError):
+        pass
     alert_manager = _alert_manager()
     alert_manager.start()
 

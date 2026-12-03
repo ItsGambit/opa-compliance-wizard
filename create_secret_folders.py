@@ -1089,8 +1089,29 @@ def _require_keyring():
         )
 
 
+# 5.59.0 (review): the secret VALUES this process has read from or written to the credential store, kept in memory only (never written
+# anywhere) so the structured log's write-time scrub and the log download remove the literal values (an OPA key secret, an Okta token, a
+# webhook address, an SMTP password) wherever an exception message echoes them. Bounded; filled by keyring_get and keyring_set, so a
+# value that has never been read cannot be in a message either.
+KNOWN_SECRET_VALUES = set()
+_KNOWN_SECRET_LOCK = threading.Lock()
+
+
+def _remember_secret(value):
+    if isinstance(value, str) and len(value) >= 6:
+        with _KNOWN_SECRET_LOCK:
+            if len(KNOWN_SECRET_VALUES) < 500:
+                KNOWN_SECRET_VALUES.add(value)
+
+
+def known_secret_values():
+    with _KNOWN_SECRET_LOCK:
+        return list(KNOWN_SECRET_VALUES)
+
+
 def keyring_set(storage_name, field, value):
     _require_keyring()
+    _remember_secret(value)
     keyring.set_password(_keyring_service(storage_name), field, value)
 
 
@@ -1139,6 +1160,7 @@ def keyring_get(storage_name, field):
     for prefix in (KEYRING_SERVICE_PREFIX, _LEGACY_KEYRING_SERVICE_PREFIX):
         value = _keyring_get_raw(_keyring_service(storage_name, prefix), field)
         if value is not None:
+            _remember_secret(value)
             return value
     return None
 

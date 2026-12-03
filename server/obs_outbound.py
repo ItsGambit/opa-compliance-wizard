@@ -14,7 +14,8 @@ destination is checked. The rules, in the order they are applied:
 * Redirects are never followed: any 3xx answer is a failed delivery. The response body is never read into a message, shown
   or logged; only the status code is used.
 * SMTP uses the same resolve-once pin and the same refusal of link-local and metadata addresses. It also refuses the
-  application's own ports. Loopback is allowed for mail only (a local mail relay on the same machine is common).
+  application's own ports (the sign-in gate's too). Loopback is allowed for mail only, and only on the mail ports 25, 465 and 587.
+* Every delivery has an absolute deadline (15 s for a webhook, 30 s for mail) as well as a per-read timeout.
 
 Standard library only. Python 3.9 compatible. Network access is injected (`resolver`, `connector`) so every rule is tested
 without a network.
@@ -25,11 +26,17 @@ import re
 import smtplib
 import socket
 import ssl
+import threading
 from urllib.parse import urlsplit
 
 MAX_URL_CHARS = 2048
 MAX_BODY_BYTES = 28 * 1024
 CONNECT_TIMEOUT_S = 5.0
+# The per-read timeout above does not bound a peer that sends one byte every few seconds: each delivery also has an absolute deadline
+# after which its socket is shut down, so the one alert thread can never be held up for longer than this.
+WEBHOOK_DEADLINE_S = 15.0
+MAIL_DEADLINE_S = 30.0
+MAIL_LOOPBACK_PORTS = (25, 465, 587)    # a local mail relay listens on one of these; no other local service is a mail server
 
 # Reasons (closed list). The text a person sees comes from the caller, never from the network.
 R_SCHEME = "not_https"
@@ -164,6 +171,35 @@ def pin(host, port, resolver=None, own_ports=(), allow_loopback=False):
     return chosen
 
 
+class _Deadline:
+    """Shuts a delivery's socket down when its absolute deadline passes, which wakes a blocked read at once (it then fails as a
+    timeout). `get_sock` is called when the timer fires, because the socket may not exist when the delivery starts."""
+
+    def __init__(self, seconds, get_sock):
+        self.fired = False
+        self._get_sock = get_sock
+        self._timer = threading.Timer(seconds, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self):
+        self.fired = True
+        sock = None
+        try:
+            sock = self._get_sock()
+        except Exception:
+            pass
+        if sock is not None:
+            for call in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
+                try:
+                    call()
+                except Exception:
+                    pass
+
+    def cancel(self):
+        self._timer.cancel()
+
+
 def default_connector(ip, port, timeout):
     try:
         return socket.create_connection((ip, port), timeout=timeout)
@@ -194,7 +230,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def post_json(url, body, timeout=CONNECT_TIMEOUT_S, resolver=None, connector=None, context=None, own_ports=(),
-              allow_loopback=False):
+              allow_loopback=False, deadline_s=WEBHOOK_DEADLINE_S):
     """POSTs `body` (bytes, JSON) to a webhook. Returns the HTTP status for a 2xx answer. Raises OutboundError for a
     refused address, a redirect, a non-2xx answer (reason `status`, with the code), a timeout or a network or TLS failure.
     The response body is never read."""
@@ -204,6 +240,7 @@ def post_json(url, body, timeout=CONNECT_TIMEOUT_S, resolver=None, connector=Non
     ip = pin(host, port, resolver, own_ports, allow_loopback)
     ctx = context or ssl.create_default_context()
     conn = _PinnedHTTPSConnection(host, port, ip, timeout, ctx, connector or default_connector)
+    dl = _Deadline(deadline_s, lambda: conn.sock)
     try:
         conn.putrequest("POST", path, skip_host=True, skip_accept_encoding=True)
         conn.putheader("Host", host if port == 443 else "%s:%d" % (host, port))
@@ -219,10 +256,11 @@ def post_json(url, body, timeout=CONNECT_TIMEOUT_S, resolver=None, connector=Non
     except socket.timeout:
         raise OutboundError(R_TIMEOUT)
     except ssl.SSLError:
-        raise OutboundError(R_TLS)
+        raise OutboundError(R_TIMEOUT if dl.fired else R_TLS)
     except (OSError, http.client.HTTPException):
-        raise OutboundError(R_NETWORK)
+        raise OutboundError(R_TIMEOUT if dl.fired else R_NETWORK)
     finally:
+        dl.cancel()
         try:
             conn.close()
         except Exception:
@@ -264,16 +302,29 @@ class _PinnedSMTPSSL(smtplib.SMTP_SSL):
 
 
 def send_mail(host, port, security, username, password, message, timeout=CONNECT_TIMEOUT_S, resolver=None,
-              connector=None, context=None, own_ports=()):
+              connector=None, context=None, own_ports=(), deadline_s=MAIL_DEADLINE_S):
     """Sends one `email.message.EmailMessage`. `security` is 'starttls' or 'tls'. Raises OutboundError (reason only)."""
     if security not in ("starttls", "tls"):
         raise OutboundError(R_URL)
     if not isinstance(host, str) or not host or len(host) > 253 or not re.match(r"^[A-Za-z0-9.:_-]+$", host):
         raise OutboundError(R_URL)
     ip = pin(host, int(port), resolver, own_ports, allow_loopback=True)
+    try:
+        is_loopback = ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        is_loopback = False
+    if is_loopback and int(port) not in MAIL_LOOPBACK_PORTS:
+        raise OutboundError(R_REFUSED)      # a mail relay on this machine, not another local service (a cache, an admin console)
     ctx = context or ssl.create_default_context()
-    conn_fn = connector or default_connector
+    raw_connector = connector or default_connector
+    held = []
+
+    def conn_fn(ip_, port_, timeout_):       # the socket is known to the deadline from the moment it exists (the greeting is read in the constructor)
+        sock_ = raw_connector(ip_, port_, timeout_)
+        held.append(sock_)
+        return sock_
     smtp = None
+    dl = _Deadline(deadline_s, lambda: getattr(smtp, "sock", None) or (held[-1] if held else None))
     try:
         if security == "tls":
             smtp = _PinnedSMTPSSL(host, int(port), ip, timeout, conn_fn, ctx)
@@ -291,15 +342,18 @@ def send_mail(host, port, security, username, password, message, timeout=CONNECT
         raise
     except socket.timeout:
         raise OutboundError(R_TIMEOUT)
+    except smtplib.SMTPServerDisconnected:
+        raise OutboundError(R_TIMEOUT if dl.fired else R_NETWORK)
     except smtplib.SMTPAuthenticationError:
         raise OutboundError(R_STATUS, 535)
     except smtplib.SMTPResponseException as exc:
         raise OutboundError(R_STATUS, exc.smtp_code)
     except ssl.SSLError:
-        raise OutboundError(R_TLS)
+        raise OutboundError(R_TIMEOUT if dl.fired else R_TLS)
     except (OSError, smtplib.SMTPException):
-        raise OutboundError(R_NETWORK)
+        raise OutboundError(R_TIMEOUT if dl.fired else R_NETWORK)
     finally:
+        dl.cancel()
         if smtp is not None:
             try:
                 smtp.quit()

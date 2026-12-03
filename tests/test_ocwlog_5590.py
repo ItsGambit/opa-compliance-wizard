@@ -1,4 +1,4 @@
-"""5.59.0 structured log (WP1): the writer, rotation and retention, storms, the redaction contract, the read API, the legacy
+"""5.59.0 structured log: the writer, rotation and retention, storms, the redaction contract, the read API, the legacy
 ratchet and the enqueue budget. The V-conditions that need the running server (V-2, V-6, V-10, V-11) drive it through the
 authorisation matrix's test server."""
 import ast

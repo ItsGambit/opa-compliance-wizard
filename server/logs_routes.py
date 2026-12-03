@@ -38,7 +38,7 @@ def _audit(handler, actor_email, actor_sub, action, details):
 
 
 def _audit_has_reference(ref):
-    """True when a recent Audit Log entry carries this reference (WP3 adds the id to audit entries; until then none do)."""
+    """True when a recent Audit Log entry carries this reference (an audit entry carries the reference as a top-level field)."""
     try:
         import create_secret_folders as engine
         for entry in engine.read_audit_log(limit=2000):
@@ -60,6 +60,7 @@ def page(handler, qs, actor_email, actor_sub, now=None):
     ocwlog.APP.sync()
     body = ocwlog_read.query(ocwlog.APP, flt, cursor=cursor, limit=limit)
     body["live_poll_ms"] = LIVE_POLL_MS
+    body["keep_days"] = ocwlog.APP.settings.get("keep_days", 30)   # the retention in force, for "kept for N days" in the page
     body["live_max_minutes"] = LIVE_MAX_MINUTES
     body["audit_log_has_entries"] = bool(flt.ref and body.get("reference_found") and _audit_has_reference(flt.ref))
     if not cursor:  # a live-tail poll is not a new view

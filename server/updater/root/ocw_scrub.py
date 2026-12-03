@@ -36,12 +36,23 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _SUB = re.compile(r"\b00[uUgG][A-Za-z0-9]{16,20}\b")
 _SSWS = re.compile(r"\b00[A-Za-z0-9_-]{40}\b")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
-_LONG_RUN = re.compile(r"(?<![A-Za-z0-9=_+-])(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9_+-]{32,}={0,2})(?![A-Za-z0-9=_+-])")
+# A run that follows "=" is still a token (sig=<hex>, code=<hex>, key_id=<hex>): only a letter, digit, "_", "+" or "-" before it
+# means it is the middle of a longer word.
+_LONG_RUN = re.compile(r"(?<![A-Za-z0-9_+-])(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9_+-]{32,}={0,2})(?![A-Za-z0-9=_+-])")
 _HEADER = re.compile(r"(?im)^(\s*(?:authorization|cookie|set-cookie|x-nginx-proxy-secret|proxy-authorization)\s*:\s*).*$")
 _HEADER_JSON = re.compile(r'(?i)("(?:authorization|cookie|set-cookie|x-nginx-proxy-secret)"\s*:\s*)"(?:[^"\\]|\\.)*"')
 # the same names inside one line of free text (an exception message), not only at the start of a header line
-_HEADER_INLINE = re.compile(r"(?i)\b(authorization|proxy-authorization|x-nginx-proxy-secret)\b(\s*[:=]\s*)(?:(?:bearer|basic|ssws|token)\s+)?[^\s,;|\"']+")
-_COOKIE_INLINE = re.compile(r"(?i)\b(set-cookie|cookie)\b(\s*[:=]\s*)[^\n\"|]*")
+# (a Python dict or a JSON object puts a quote between the name and the colon, and one before the value: 'Authorization': 'SSWS 00abc')
+_HEADER_INLINE = re.compile(r"(?i)\b(authorization|proxy-authorization|x-nginx-proxy-secret)\b(['\"]?\s*[:=]\s*['\"]?)(?:(?:bearer|basic|ssws|token)\s+)?[^\s,;|\"']+")
+_COOKIE_INLINE = re.compile(r"(?i)\b(set-cookie|cookie)\b(['\"]?\s*[:=]\s*['\"]?)[^\n\"|]*")
+# "Bearer <anything>", however short or odd the token is
+_BEARER = re.compile(r"(?i)\b(bearer|basic)\s+(?!\[REDACTED)[A-Za-z0-9._~+/=-]+")
+# a secret-looking NAME followed by "=" or ":", in every shape a message carries it: NAME=value, name: value, "name": "value",
+# {'password': 'x'}, client_secret: x, ?sig=...&key_id=...
+_NAMED_SECRET = re.compile(
+    r"(?i)(?<![A-Za-z0-9])([A-Za-z0-9_.-]*(?:secret|token|password|passwd|pwd|key|sig|signature|credential|credentials|assertion)"
+    r"(?:_id|_value|_hash)?)(['\"]?)(\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s,;&)}\]'\"]+)")
+_QUERY_SECRET = re.compile(r"(?i)([?&](?:code|state|assertion|sas|sv|se|sp|spr|skoid)=)[^&\s'\"#]+")
 _IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 _IPV6 = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){4,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
 _HOST = re.compile(r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24})\b")
@@ -50,12 +61,13 @@ _HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:home|Users)/[^/\s\"'<>:,;)]+")
 
 
 class Redactor:
-    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), tenant_values=(), path_roots=()):
+    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), tenant_values=(), path_roots=(), keep_env_names=False):
         # 5.58.2: [(absolute directory, label)], longest first: "/opt/app/server/x.py" becomes "<install>/server/x.py".
         self.path_roots = sorted({(os.path.normpath(p).rstrip("/"), l) for p, l in path_roots
                                   if isinstance(p, str) and os.path.isabs(p) and len(os.path.normpath(p)) > 1}, key=lambda t: -len(t[0]))
         self.salt = salt or _secrets.token_bytes(16)
         self.include_hosts = bool(include_hosts)
+        self.keep_env_names = bool(keep_env_names)    # environment names stay readable but host names and addresses are still replaced
         self.secret_values = sorted({v for v in secret_values if isinstance(v, str) and len(v) >= 6}, key=len, reverse=True)
         self.env_names = sorted({n for n in env_names if isinstance(n, str) and len(n) >= 3}, key=len, reverse=True)
         self.tenant_values = sorted({v for v in tenant_values if isinstance(v, str) and len(v) >= 3}, key=len, reverse=True)
@@ -92,10 +104,9 @@ class Redactor:
         text = self._sub(_HEADER_INLINE, lambda m: m.group(1) + m.group(2) + "[REDACTED:header]", text, "headers")
         text = self._sub(_COOKIE_INLINE, lambda m: m.group(1) + m.group(2) + "[REDACTED:header]", text, "headers")
         text = self._sub(_HEADER_JSON, lambda m: m.group(1) + '"[REDACTED:header]"', text, "headers")
-        text = self._sub(re.compile(r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|KEY))\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)"),
-                         lambda m: f"{m.group(1)}=[REDACTED:secret]", text, "secrets")
-        text = self._sub(re.compile(r'(?i)("[A-Za-z0-9_]*(?:secret|token|password|key)")\s*:\s*"(?:[^"\\]|\\.)*"'),
-                         lambda m: f'{m.group(1)}: "[REDACTED:secret]"', text, "secrets")
+        text = self._sub(_NAMED_SECRET, self._named_secret, text, "secrets")
+        text = self._sub(_QUERY_SECRET, lambda m: m.group(1) + "[REDACTED:secret]", text, "secrets")
+        text = self._sub(_BEARER, lambda m: m.group(1) + " [REDACTED:token]", text, "tokens")
         text = self._sub(_JWT, lambda m: "[REDACTED:token]", text, "tokens")
         text = self._sub(_SSWS, lambda m: "[REDACTED:token]", text, "tokens")
         def email(m):
@@ -106,7 +117,7 @@ class Redactor:
         text = _EMAIL.sub(email, text)
         text = self._sub(_SUB, lambda m: f"sub-{self._h(m.group(0))}", text, "sub_ids")
         if not self.include_hosts:
-            for name in self.env_names:
+            for name in ([] if self.keep_env_names else self.env_names):
                 pat = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])")
                 text = self._sub(pat, lambda m: f"env-{self._h(m.group(0))}", text, "env_names")
             text = self._sub(_IPV4, lambda m: f"host-{self._h(m.group(0))}", text, "hosts")
@@ -119,6 +130,22 @@ class Redactor:
                 return f"host-{self._h(m.group(0).lower())}"
             text = _HOST.sub(host, text)
         return _LONG_RUN.sub(self._long_run, text)
+
+    @staticmethod
+    def _named_secret(m):
+        value = m.group(4)
+        if value.startswith("[REDACTED"):
+            return m.group(0)
+        quote = value[0] if value[0] in "\"'" else ""
+        return m.group(1) + m.group(2) + m.group(3) + quote + "[REDACTED:secret]" + quote
+
+    def add_env_name(self, name):
+        """Teaches the redactor an environment name it meets while it works (a line written between two passes of a download)."""
+        if isinstance(name, str) and len(name) >= 3 and name not in self.env_names:
+            self.env_names = sorted(set(self.env_names) | {name}, key=len, reverse=True)
+
+    def hash_of(self, value):
+        return self._h(value)
 
     def _long_run(self, m):
         run = m.group(0)

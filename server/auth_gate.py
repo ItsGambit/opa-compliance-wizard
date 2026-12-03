@@ -1258,9 +1258,15 @@ def main():
     parser.add_argument("--port", type=int, default=8767)
     args = parser.parse_args()
     if GATE_LOG is not None:
-        GATE_LOG.configure(os.environ.get("OPA_DATA_DIR") or str(Path(__file__).resolve().parent.parent))  # console only if it cannot
+        # Each gate writes its own file (gate.jsonl for the first, gate-<port>.jsonl for a second one): two processes rotating one file
+        # would lose lines. The tenant's own address is a value the log scrub removes wherever it appears.
+        if args.port != 8767:
+            GATE_LOG.name = "gate-%d" % args.port
+        issuer_host = urllib.parse.urlparse(OKTA_ISSUER).hostname or ""
+        GATE_LOG.configure(os.environ.get("OPA_DATA_DIR") or str(Path(__file__).resolve().parent.parent),   # console only if it cannot
+                           scrub_sources=lambda: ([], [v for v in (OKTA_ISSUER, issuer_host) if v]))
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    log("SUCCESS", f"Okta auth gate listening on 127.0.0.1:{args.port}, issuer={OKTA_ISSUER}")
+    log("SUCCESS", f"Okta auth gate listening on 127.0.0.1:{args.port}.")
     server.serve_forever()
 
 

@@ -88,8 +88,8 @@ DEFAULTS = {
     "max_per_day": 100,
 }
 
-# Wording written for this lane (the WP0 copy table has the test, delivered, refused and held-back lines; these cover the
-# rest of the alert text). Fixed sentences only.
+# Wording for the alert text (the copy table in obs_copy has the test, delivered, refused and held-back lines; these cover the
+# rest). Fixed sentences only.
 TEXT = {
     "reminder_prefix": "Still open, {severity}",
     "no_todo": "Open System health.",
@@ -145,12 +145,28 @@ _SCRUBS = (
 )
 
 
+_redact_hook = None
+
+
+def set_redactor(fn):
+    """Installs the server's one redactor for alert text (a callable text -> text that knows this server's secrets, tenant details and
+    environment names: the same module and sources as the log). Alert text leaves the server, so it passes through it after the pattern removal below."""
+    global _redact_hook
+    _redact_hook = fn
+
+
 def scrub_text(text, limit=300):
-    """Defence in depth for any text that comes from another part of the server before it goes outside: removes e-mail
-    addresses, URLs, IP addresses, host names, token-shaped runs and paths, control characters, and caps the length."""
+    """Defence in depth for any text that comes from another part of the server before it goes outside: removes e-mail addresses, URLs,
+    IP addresses, host names, token-shaped runs and paths and control characters, then the server's one redactor (secrets, tenant
+    details, environment names), and caps the length."""
     s = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in str(text or ""))
     for pattern, repl in _SCRUBS:
         s = pattern.sub(repl, s)
+    if _redact_hook is not None:
+        try:
+            s = _redact_hook(s)
+        except Exception:
+            s = ""      # when the redactor fails nothing goes outside
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s[:limit]
 
@@ -295,6 +311,19 @@ def merge_settings(current, update, own_ports=()):
         if not isinstance(s, dict):
             raise AlertError("settings must be an object.")
         _merge_plain(new, s, changes)
+    # The stored mail password belongs to the mail server and account it was entered for: if either changes without a new password in
+    # the same save, it is removed, so it can never be sent to a server somebody else typed in.
+    if "email_password" not in secrets_in and current.get("email", {}).get("password_set") and any(
+            new["email"].get(k) != current["email"].get(k) for k in ("host", "port", "security", "username")):
+        secrets_in["email_password"] = ""
+        new["email"]["password_set"] = False
+        changes.append("email_password_removed")
+    if current.get("email", {}).get("host") and not new["email"].get("host"):
+        changes.append("email_removed")
+        if "email_password" not in secrets_in and current["email"].get("password_set"):
+            secrets_in["email_password"] = ""
+            new["email"]["password_set"] = False
+            changes.append("email_password_removed")
     _finish_email(new)
     return new, changes, secrets_in
 

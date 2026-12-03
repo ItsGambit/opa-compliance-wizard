@@ -412,8 +412,8 @@ def build_download(logger, flt, everything=False, keep_env_names=False, scrub_se
                     continue
                 if isinstance(e, str):
                     env_names.add(e)
-    red = ocw_scrub.Redactor(secret_values=scrub_secrets, include_hosts=keep_env_names, env_names=env_names,
-                             tenant_values=tenant_values)
+    red = ocw_scrub.Redactor(secret_values=scrub_secrets, include_hosts=False, keep_env_names=keep_env_names,
+                             env_names=env_names, tenant_values=tenant_values)
     buf = io.BytesIO()
     count, truncated, written = 0, False, 0
     with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6, mtime=0) as gz:
@@ -424,11 +424,15 @@ def build_download(logger, flt, everything=False, keep_env_names=False, scrub_se
                 continue
             if not isinstance(rec, dict):
                 continue
+            env = rec.get("env")
+            if isinstance(env, str) and env and not keep_env_names:
+                # an environment first seen in this pass (a line written, or a file rotated, since the first pass) is learned now,
+                # and the field is always replaced, never trusted to a name list
+                red.add_env_name(env)
+                rec["env"] = "env-" + red.hash_of(env)
             for key in ("msg", "err_msg"):
                 if isinstance(rec.get(key), str):
                     rec[key] = red.redact(rec[key])
-            if isinstance(rec.get("env"), str) and not keep_env_names:
-                rec["env"] = red.redact(rec["env"])
             out = (json.dumps(rec, separators=(",", ":")) + "\n").encode("utf-8")
             if written + len(out) > max_bytes:
                 truncated = True

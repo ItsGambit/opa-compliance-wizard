@@ -136,7 +136,7 @@ def _stamp(epoch):
     return datetime.fromtimestamp(sec, timezone.utc).strftime("%Y%m%dT%H%M%S") + "%03dZ" % ms
 
 
-_STAMP_RX = re.compile(r"^(?P<base>[a-z]+)-(?P<ts>\d{8}T\d{6}\d{3}Z)\.jsonl(?:\.gz)?$")
+_STAMP_RX = re.compile(r"^(?P<base>[a-z][a-z0-9-]*?)-(?P<ts>\d{8}T\d{6}\d{3}Z)\.jsonl(?:\.gz)?$")
 
 
 def _stamp_epoch(stamp):
@@ -195,12 +195,12 @@ class Logger:
         self.redactor = None
         self._scrub_sources = None             # callable -> (secret_values, tenant_values)
         self._scrub_refreshed = 0.0
-        self._tenant_n = 0
+        self._scrub_fingerprint = None
         self._actor_key = None
         self.on_settings_changed = None        # callable(settings, debug_until): persists the DEBUG revert
         self.error_sink = None                 # callable(record dict): every ERROR-and-above line and every vendor failure, before the queue
         self.line_sink = None                  # callable(str): receives each WARN-and-above line (the diagnostics download's in-memory ring)
-        self.on_event = None                   # callable(record dict): the activity timeline hooks in here (WP3)
+        self.on_event = None                   # callable(record dict): the activity timeline hooks in here
 
     # ---- configuration ----------------------------------------------------------------------------------------------
     @property
@@ -353,24 +353,32 @@ class Logger:
     def _scrubber(self):
         if self.redactor is None:
             self._refresh_scrub(force=True)
+        else:
+            self._refresh_scrub()
         return self.redactor
 
     def _refresh_scrub(self, force=False):
+        """Rebuilds the redactor when the secrets or tenant values it should know have changed. Looked at most once a second (the
+        sources are memory only), so a secret the server has just read is scrubbed from the very next lines."""
         now = time.monotonic()
-        if not force and now - self._scrub_refreshed < 60 and len(_TENANT_VALUES) == self._tenant_n:
+        if not force and now - self._scrub_refreshed < 1.0:
             return
         self._scrub_refreshed = now
-        self._tenant_n = len(_TENANT_VALUES)
         secrets, tenants = [], []
         if self._scrub_sources is not None:
             try:
                 secrets, tenants = self._scrub_sources()
+                secrets, tenants = list(secrets), list(tenants)
             except Exception:
                 secrets, tenants = [], []
-        tenants = list(tenants) + list(_TENANT_VALUES)
+        tenants = tenants + _tenant_snapshot()
         for k, v in os.environ.items():
             if ocw_scrub_sensitive(k) and len(v) >= 6:
                 secrets.append(v)
+        fingerprint = (frozenset(secrets), frozenset(tenants))
+        if self.redactor is not None and fingerprint == self._scrub_fingerprint:
+            return
+        self._scrub_fingerprint = fingerprint
         salt = self.redactor.salt if self.redactor is not None else None
         self.redactor = ocw_scrub.Redactor(salt=salt, secret_values=secrets, include_hosts=False, tenant_values=tenants)
 
@@ -732,20 +740,27 @@ APP = Logger("app")
 
 
 _TENANT_VALUES = set()
+_TENANT_LOCK = threading.Lock()
+
+
+def _tenant_snapshot():
+    with _TENANT_LOCK:
+        return list(_TENANT_VALUES)
 
 
 def note_tenant(*values):
     """Environment connection details (host names, team names, key ids) seen by the engine: their literal values are removed
     from every free-text log field at write time. Bounded; values shorter than 3 characters are ignored."""
-    if len(_TENANT_VALUES) > 4000:
-        return
-    for v in values:
-        if isinstance(v, str) and len(v) >= 3:
-            _TENANT_VALUES.add(v)
-            if "://" in v:
-                host = v.split("://", 1)[1].split("/", 1)[0]
-                if len(host) >= 3:
-                    _TENANT_VALUES.add(host)
+    with _TENANT_LOCK:
+        if len(_TENANT_VALUES) > 4000:
+            return
+        for v in values:
+            if isinstance(v, str) and len(v) >= 3:
+                _TENANT_VALUES.add(v)
+                if "://" in v:
+                    host = v.split("://", 1)[1].split("/", 1)[0]
+                    if len(host) >= 3:
+                        _TENANT_VALUES.add(host)
 
 
 def configure(data_dir, **kw):
