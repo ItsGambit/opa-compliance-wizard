@@ -52,6 +52,7 @@ import shutil
 import sqlite3
 import stat
 import sys
+import html
 import time
 import uuid
 
@@ -63,6 +64,7 @@ import ocw_bundle  # noqa: E402
 import ocw_guard  # noqa: E402
 import ocw_host  # noqa: E402
 import ocw_report  # noqa: E402
+import ocw_surface  # noqa: E402
 import ocw_trust  # noqa: E402
 
 ACTIVATOR_VERSION = "5.53.0"
@@ -92,15 +94,16 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
 # server changed) and next_step (what to do) into the run's state, so the two cannot drift. Every message says all three, in plain
 # words, without alarm for conditions that are not a security finding. `tree_mismatch` stays so state and history written by an
 # earlier release still validate; new runs use release_files_mismatch or environment_unexpected.
-CHANGED_NONE = "Nothing was changed on the server."
-CHANGED_BACK = "The previous release was put back and is running."
+CHANGED_NONE = "The updater refused it before switching the code or stopping the service."
+CHANGED_BACK = "The previous release was put back and passed its health checks."
 CHANGED_UNKNOWN = "Unknown: an operator must check the server."
 ISSUE_STEP = "open an issue on the project's GitHub page"
 BUNDLE_STEP = "Download the support bundle (Audit Log, the upgrade.failed entry) and attach it to an issue on the project's GitHub page."
 INSTALL_STEP = "From the unpacked release folder, run `sudo server/install.sh --refresh-updater`, then try again."
 STATUS_STEP = "`sudo ocw-updater status`"
+LOG_STEP = "`sudo ocw-updater log`"
 # The commands next_step may name (the test checks each against the real command line parser).
-NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
+NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater log", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
                       "sudo server/install.sh --refresh-updater", "sudo server/install.sh")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
@@ -155,9 +158,9 @@ REASON_TEXT = {
     "restart_failed": ("The services did not restart.",
                        "Run " + STATUS_STEP + ". If the previous release is not running, an operator must act on the server."),
     "rollback_failed": ("The automatic rollback failed.",
-                        "On the server, run " + STATUS_STEP + " and follow its instructions. The previous code is still on disk."),
+                        "On the server, run " + LOG_STEP + " to see what happened and what to do. The previous code is still on disk."),
     "needs_operator": ("The automatic rollback failed.",
-                       "On the server, run " + STATUS_STEP + " and follow its instructions. The previous code is still on disk."),
+                       "On the server, run " + LOG_STEP + " to see what happened and what to do. The previous code is still on disk."),
     "interrupted": ("The updater was interrupted (power loss or a kill) before finishing.", "Run " + STATUS_STEP + " on the server."),
     "failed_before": ("This version failed before and is blocked.", "On the server, run `sudo ocw-updater clear-failure`, then request again."),
     "version_failed_before": ("This version failed before and is blocked.", "On the server, run `sudo ocw-updater clear-failure`, then request again."),
@@ -184,7 +187,7 @@ for _code, _what in _HEALTH_WHAT.items():
                           "The previous release is running. " + BUNDLE_STEP + " It includes the failed check's detail.")
 
 
-def describe_reason(code, result=None, detail=None, installed=None):
+def describe_reason(code, result=None, detail=None, installed=None, switched=False):
     """(reason_text, changed, next_step) for a reason code. `changed` follows what the run actually did (result), not the code:
     a refusal before the switch changed nothing, an automatic rollback put the previous release back, and only a rollback that
     failed (or a restore that was interrupted) leaves the server in a state an operator has to check."""
@@ -203,6 +206,8 @@ def describe_reason(code, result=None, detail=None, installed=None):
         changed = CHANGED_UNKNOWN
     elif result == "rolled_back":
         changed = CHANGED_BACK
+    elif switched:   # a refusal is only worded as "before switching" when the record shows no switch step started
+        changed = CHANGED_UNKNOWN
     else:
         changed = CHANGED_NONE
     return text, changed, step
@@ -598,25 +603,17 @@ _LOGO = ('<svg width="20" height="20" viewBox="0 0 32 32" role="img" aria-label=
          'fill="none" stroke="#F59E0B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 
 
-def maintenance_html(mode, started_at, step_no, step_total, expected_seconds):
-    """mode: 'upgrading' | 'rolling_back' | 'needs_operator'. No version numbers (hosted mode keeps the version off the network)."""
-    started = time.strftime("%d %b %Y, %H:%M %Z", time.localtime(started_at))
-    if mode == "needs_operator":
-        title, spin = "Temporarily unavailable", ""
-        body = ("An upgrade failed and could not be rolled back automatically. An operator must run "
-                "<code>ocw-updater status</code> on the server. Your data has not been changed.")
-        facts = f'<span class="lbl">Started</span><span class="v">{started}</span>'
-    else:
-        spin = '<span class="spin" aria-hidden="true"></span>'
-        title = "Upgrading — back in under a minute" if mode == "upgrading" else "Restoring the previous version — back shortly"
-        body = ("An administrator approved an upgrade to a newer version. The service is restarting. You stay signed in; this "
-                "page refreshes itself every 5 seconds and returns you to where you were." if mode == "upgrading" else
-                "The upgrade did not pass its checks, so the previous version is being put back automatically. This page "
-                "refreshes itself every 5 seconds.")
-        facts = (f'<span class="lbl">Started</span><span class="v">{started}</span>'
-                 f'<span class="lbl">Step</span><span class="v">{step_no} of {step_total}</span>'
-                 f'<span class="lbl">Expected</span><span class="v">About {max(10, int(expected_seconds))} seconds</span>')
+def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, reference=None):
+    """mode: one of ocw_surface.MODES. No version numbers (hosted mode keeps the version off the network) and no claim about the
+    stored data: the page says what the service is doing, the run reference and, for an operator, where to read the report."""
+    if mode not in ocw_surface.MODES:
+        mode = "upgrading"
+    title, body = ocw_surface.PAGE_COPY[mode]
+    spin = "" if mode == "needs_operator" else '<span class="spin" aria-hidden="true"></span>'
+    title, body = html.escape(title), html.escape(body)
+    facts = ocw_surface.facts_html(mode, started_at, reference, step_no, step_total, expected_seconds)
     refresh = '<meta http-equiv="refresh" content="5">' if mode != "needs_operator" else ""
+    admin = f"<p>{ocw_surface.ADMIN_LINE}</p>" if mode == "needs_operator" else ""
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">{refresh}<title>OPA Compliance Wizard</title>
@@ -631,7 +628,7 @@ code{{font-family:ui-monospace,Menlo,monospace;font-size:12px}}.note{{font-size:
 .brand{{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#d1d1d6;margin-bottom:18px}}</style></head>
 <body><div class="page"><main class="box" role="main"><div class="brand">{_LOGO}<span>OPA Compliance Wizard <span style="font-weight:400;color:#9a9aa4">· Evidence for OPA audits</span></span></div>
 <h1>{spin}{title}</h1><p>{body}</p><div class="kv">{facts}</div>
-<p>If this page is still here after a few minutes, the upgrade may have been rolled back to the previous version automatically, or an operator may be needed. Administrators: check the Updates page or run <code>ocw-updater status</code> on the server.</p>
+{admin}
 <p class="note">An independent open-source tool. Not affiliated with or endorsed by Okta, Inc.</p></main></div></body></html>
 """
 
@@ -809,11 +806,13 @@ class Updater:
 
     # maintenance page
     def page(self, mode, step):
+        """mode: see ocw_surface.MODES. The run reference is shown so a user can quote it to an administrator."""
         no = STEP_ORDER.index(step) + 1 if step in STEP_ORDER else 7
         try:
             os.makedirs(self.cfg.maintenance_dir, exist_ok=True)
-            html = maintenance_html(mode, parse_iso(self.st["started_at"]) or self.host.now(), no, len(STEP_ORDER),
-                                    self.st.get("downtime_estimate_seconds") or 60)
+            shown_at = self.host.now() if mode == "needs_operator" else (parse_iso(self.st["started_at"]) or self.host.now())  # needs_operator shows when it stopped
+            html = maintenance_html(mode, shown_at, no, len(STEP_ORDER),
+                                    self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"))
             tmp = self.cfg.maintenance_page + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(html)
@@ -2249,7 +2248,9 @@ class Updater:
     # --- failure paths -----------------------------------------------------------------------------------
     def say(self, code, detail=None):
         """Records what the run's outcome means in plain words (reason_text, changed, next_step) once result is set."""
-        text, changed, step = describe_reason(code, self.st.get("result"), detail, self.st.get("version_from"))
+        text, changed, step = describe_reason(code, self.st.get("result"), detail, self.st.get("version_from"),
+                                                   switched=any(d.get("step") in ("switching", "restarting") for d in self.st.get("steps_done") or [])
+                                                   or self.st.get("step") in ("switching", "restarting"))
         self.st.update(reason_text=text, changed=changed, next_step=step)
 
     def fail_before_switch(self, f):
@@ -2342,7 +2343,7 @@ class Updater:
         self.page("needs_operator", "restarting")
         self.persist()
         log("CRIT", ("UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. " if code == "archive_damaged"
-                     else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater status`. " + why[:300])
+                     else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater log`. " + why[:300])
         self.make_bundle()
         if self.st.get("version_to") and code == "rollback_failed":
             self.record_failure(self.st["version_to"], "rollback_failed")
@@ -2379,6 +2380,13 @@ class Updater:
             texts["journal-ocw-stage.txt"] = self.host.journal("ocw-stage@*", 500, since)
             rc, out = self.host.nginx_test()
             texts["nginx-test.txt"] = f"exit {rc}\n{out}"
+            try:   # the report first: the same words as `ocw-updater log`, then its record; both go through the one redactor in build()
+                events = ocw_surface.events_for(c, cid) if cid else []
+                if events:
+                    texts["report.txt"] = ocw_report.render(events)
+                    texts["report.jsonl"] = "".join(json.dumps(e, sort_keys=True, separators=(",", ":")) + "\n" for e in events)
+            except Exception as exc:  # noqa: BLE001 - the bundle never fails for want of the report
+                log("WARN", f"could not add the report to the support bundle: {type(exc).__name__}")
             summary = self._summary()
             frm, to = self.st.get("version_from") or "unknown", self.st.get("version_to") or "unknown"
             stem = f"ocw-support-{frm}-to-{to}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(self.host.now()))}"

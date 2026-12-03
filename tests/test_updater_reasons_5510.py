@@ -117,7 +117,7 @@ def test_a_refusal_records_what_happened_whether_anything_changed_and_what_to_do
     st = m.read_state()
     assert st["reason_code"] == "release_files_mismatch"
     assert st["reason_text"].startswith("The prepared files do not match the signed release")
-    assert st["changed"] == act.CHANGED_NONE == "Nothing was changed on the server."
+    assert st["changed"] == act.CHANGED_NONE == "The updater refused it before switching the code or stopping the service."
     assert "Download the release again" in st["next_step"]
     hist = [json.loads(line) for line in open(m.cfg().history_path) if line.strip()][-1]
     assert hist["reason_text"] == st["reason_text"] and hist["changed"] == st["changed"] and hist["next_step"] == st["next_step"]
@@ -131,7 +131,7 @@ def test_the_environment_message_is_calm_and_names_the_installer_step(m):
 
 
 def test_changed_follows_what_the_run_did_not_the_code():
-    assert act.describe_reason("migration_failed", "rolled_back")[1] == "The previous release was put back and is running."
+    assert act.describe_reason("migration_failed", "rolled_back")[1] == "The previous release was put back and passed its health checks."
     assert act.describe_reason("health_healthz", "rolled_back")[1] == act.CHANGED_BACK
     assert act.describe_reason("signature_invalid", "failed")[1] == act.CHANGED_NONE
     assert act.describe_reason("internal_error", "failed")[1] == act.CHANGED_NONE      # a failure before the switch changed nothing
@@ -139,7 +139,7 @@ def test_changed_follows_what_the_run_did_not_the_code():
     assert act.describe_reason("rollback_failed", "failed_needs_operator")[1] == "Unknown: an operator must check the server."
     assert act.describe_reason("needs_operator")[1] == act.CHANGED_UNKNOWN
     assert {act.CHANGED_NONE, act.CHANGED_BACK, act.CHANGED_UNKNOWN} == {
-        "Nothing was changed on the server.", "The previous release was put back and is running.", "Unknown: an operator must check the server."}
+        "The updater refused it before switching the code or stopping the service.", "The previous release was put back and passed its health checks.", "Unknown: an operator must check the server."}
 
 
 def test_health_reasons_read_in_plain_words_and_disk_space_carries_the_numbers():
@@ -215,7 +215,7 @@ def test_status_prints_the_last_runs_words(m, capsys):
     m.updater().apply(m.request("5.47.0", correlation_id="upg-00000504"))
     assert ocw_cli.main(["status"], m.cfg(), m.host) is not None
     out = capsys.readouterr().out
-    assert "[release_files_mismatch]" in out and "Nothing was changed on the server." in out and "Next: Download the release again" in out
+    assert "[release_files_mismatch]" in out and "The updater refused it before switching the code or stopping the service." in out and "Next: Download the release again" in out
 
 
 def test_status_labels_a_staged_version_that_is_not_the_one_the_last_run_refused(m, capsys):

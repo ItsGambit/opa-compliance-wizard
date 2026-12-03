@@ -6,6 +6,7 @@ updater the moment an upgrade fails (or on request), offered for download from
 the failed upgrade's entry in the Audit Log. It is never uploaded anywhere.
 
 What goes in (the caller passes these; this module only scrubs and packs):
+  report.txt              the plain-language upgrade report (first member), and report.jsonl, its machine-readable twin
   summary.json            versions, reason code, failed step, timings, system
                           versions, free space, the manifest, health results,
                           schema and audit-chain-head comparison, state history
@@ -50,6 +51,7 @@ SENSITIVE_NAME = re.compile(r"(SECRET|TOKEN|PASSWORD|KEY)$", re.I)
 from ocw_scrub import (ENV_KEYS, FILE_LIKE_TLDS, HOST_TLDS, Redactor)  # noqa: E402,F401  one redactor, shared with the application log
 
 
+REPORT_FIRST = ("report.txt", "report.jsonl")
 APP_LOG_LEVELS = ("WARN", "WARNING", "ERROR", "CRIT", "CRITICAL", "FATAL")
 
 
@@ -102,7 +104,8 @@ def truncate_middle(text, limit):
 def _tar_bytes(files, now):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=9) as tar:
-        for name in sorted(files):
+        # the report first (a reader opens the first member), then its machine twin, then the raw files
+        for name in sorted(files, key=lambda n: (REPORT_FIRST.index(n) if n in REPORT_FIRST else len(REPORT_FIRST), n)):
             data = files[name].encode("utf-8")
             info = tarfile.TarInfo(name)
             info.size, info.mtime, info.mode, info.uid, info.gid = len(data), int(now), 0o600, 0, 0
@@ -124,6 +127,8 @@ def build(dest_dir, stem, summary, texts, audit_entries, redactor, now=None, cap
     members[f"audit-{cid}.jsonl"] = redactor.redact(audit_text)
     members["redaction-report.txt"] = redactor.report()
     def shape(name, text, limit):
+        if name in REPORT_FIRST:
+            return truncate_middle(text, max(limit, 256 << 10))
         if name.startswith("journal-"):
             return truncate_middle(text, limit) if limit else f"[omitted: the bundle would exceed {cap} bytes]\n"
         if name.startswith(("status-", "nginx-")):
