@@ -185,7 +185,8 @@ class RunMarker(object):
             self._append_history({
                 "started_at": _iso(now), "version": self.version,
                 "previous": {"classification": self.previous["classification"], "at": self.previous.get("at"),
-                             "version": self.previous.get("previous_version"), "cause": self.previous.get("cause")}})
+                             "version": self.previous.get("previous_version"), "cause": self.previous.get("cause"),
+                             "stop_reason": self.previous.get("stop_reason")}})
         self._doc = {"pid": os.getpid(), "version": self.version, "started_at": _iso(now), "heartbeat_at": _iso(now),
                      "last": {}, "baseline": {}}
         self._write()

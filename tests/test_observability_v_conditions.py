@@ -19,6 +19,7 @@ from test_obs_alerts_routes_5590 import rig  # noqa: F401  (fixture for V-29)
 from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig builds on)
 
 
+# V-22 and V-23 (the Activity timeline, WP3) are built and run in tests/test_obs_activity_5590.py (test_v22_*, test_v23_*).
 # V-1 to V-8, V-10 and V-11 (the structured log and the Logs routes, WP1) are built and run in tests/test_ocwlog_5590.py:
 #   V-1 test_v01_*; V-2 test_v02_*; V-3 test_v03_* (write-time scrub, hostile input) and the property test; V-4 test_v04_*;
 #   V-5 test_v05_* (two tests); V-6 test_v06_* and the no-handles test; V-7 test_v07_*; V-8 test_v08_*; V-10 test_v10_*;
@@ -70,14 +71,6 @@ def test_v20_transparency():
 @_pending('pages', 'transparency', 'screen-reader announcements for the bar (assertive on entering, polite on leaving); focus is not stolen')
 def test_v21_transparency():
     raise NotImplementedError("V-21")
-
-@_pending('server', 'activity', 'a refresh, import, roll-up, prune, settings change, restart and upgrade each produce the expected timeline line with a reference; lines with audit entries link both ways; no line holds an actor')
-def test_v22_activity():
-    raise NotImplementedError("V-22")
-
-@_pending('server', 'activity', "a clean stop, an upgrade restart, a simulated host restart and a kill each classify correctly; the kill shows the last reading and 'likely'")
-def test_v23_activity():
-    raise NotImplementedError("V-23")
 
 @_pending('server', 'activity', 'what-changed returns the entries between two versions from the shipped changelog and nothing from the network')
 def test_v24_activity():

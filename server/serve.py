@@ -50,6 +50,7 @@ from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import obs_errors, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
+from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
 from server import ocwlog  # noqa: E402
 from server import logs_routes  # noqa: E402  (5.59.0: the Logs page's routes)
 from server import obs_http  # noqa: E402  (5.59.0: one structured log line per request)
@@ -5270,6 +5271,16 @@ class Handler(SimpleHTTPRequestHandler):
                 status, body = logs_routes.page(self, qs, actor_email, actor_sub)
                 return self._send_json(status, body)
 
+            if path == "/api/activity":
+                # 5.59.0: what the server did and when (spec 8.1). Administrators only; not behind the MFA unlock (it is built
+                # from files, so it works when the archive database cannot be opened).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view the activity."})
+                if _ACTIVITY is None:
+                    return self._send_json(200, {"entries": [], "next_cursor": None})
+                status, body = obs_activity.page(_ACTIVITY, qs)
+                return self._send_json(status, body)
+
             if path == "/api/logs/download":
                 if not _can_admin(owner_key, self.headers):
                     return self._send_json(403, {"error": "Admin access required to download the logs."})
@@ -6573,10 +6584,43 @@ def _sweep_orphaned_scans():
 obs_http.install(Handler, _owner_key_from_headers)
 
 
+_ACTIVITY = None            # the Activity timeline's store (logs/activity.jsonl); None until the log folder is usable
+
+
+def _audit_tail_lines(n):
+    """The newest `n` lines of the Audit Log (bytes), for the Activity page's "Audit Log" links."""
+    import itertools
+    path = engine._audit_log_path()
+    if not os.path.isfile(path):
+        return iter(())
+    return itertools.islice(engine._audit_log_lines_newest_first(path), n)
+
+
+def _run_history():
+    monitor = obs_health.get()
+    return monitor.marker.history() if monitor is not None else []
+
+
+def _updater_history():
+    return upgrade_service.history_view(limit=obs_activity.HISTORY_WINDOW)
+
+
+def _start_activity(log_ok):
+    """5.59.0: the Activity timeline (logs/activity.jsonl) is fed by the log writer's hook, so it needs the log folder."""
+    global _ACTIVITY
+    store = obs_activity.ActivityStore(
+        engine._data_dir(), settings_fn=lambda: ocwlog.APP.settings, runs_fn=_run_history, history_fn=_updater_history,
+        audit_refs_fn=obs_activity.AuditRefs(_audit_tail_lines))
+    _ACTIVITY = store
+    if log_ok and store.open():
+        ocwlog.APP.on_event = store.on_event
+
+
 def _start_logging():
     """5.59.0: opens the structured log in the data folder (logs/app.jsonl) and writes the start line. When the folder cannot be
     used the server still starts and logs to the console, as before."""
     ok = ocwlog.configure(engine._data_dir())
+    _start_activity(ok)
     engine.log_event("INFO", "lifecycle", "lifecycle.started", "Server started.", pid=os.getpid(), ver=engine.SCRIPT_VERSION)
     if not ok:
         engine.log_event("WARN", "lifecycle", "lifecycle.degraded_start",
@@ -6704,6 +6748,8 @@ def main():
         server.server_close()
         engine.log_event("INFO", "lifecycle", "lifecycle.stopped", "Server stopped.")
         ocwlog.shutdown()
+        if _ACTIVITY is not None:
+            _ACTIVITY.close()
 
 
 if __name__ == "__main__":

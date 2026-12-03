@@ -1981,6 +1981,12 @@ def log_audit_event(actor_email, actor_sub, action, details=None, client_ip=None
         "client_ip": client_ip,
         "user_agent": user_agent,
     }
+    # 5.59.0: the Reference of the request or job that caused this entry, so the Activity page and the Audit Log can link to
+    # each other. Additive: no hash or signature covers an entry's bytes (the file is plain JSON lines, appended and read),
+    # older entries simply have no such key, and an entry written outside a request has none.
+    _cid = CORRELATION_ID.get()
+    if isinstance(_cid, str) and re.fullmatch(r"[0-9a-f]{12}|(?:sched|job|upd|upg)-[0-9a-z-]{1,40}", _cid):
+        entry["correlation_id"] = _cid
     data = (json.dumps(entry, separators=(",", ":")) + "\n").encode("utf-8")
     path = _audit_log_path()
     try:
@@ -1995,7 +2001,21 @@ def log_audit_event(actor_email, actor_sub, action, details=None, client_ip=None
                 os.close(fd)
     except OSError as exc:
         log_error("archive", "audit.write_failed", f"Audit log append FAILED; the action itself completed. Unrecorded action: {action}.", exc, level="ERROR")
+    _note_settings_change(action)
     return entry
+
+
+def _note_settings_change(action):
+    """5.59.0: a settings change is one line on the Activity page ("Settings changed: alerting. See the Audit Log."), with the
+    same Reference as its Audit Log entry. The area is a fixed word, never a value."""
+    try:
+        from server import obs_activity
+        area = obs_activity.CONFIG_AREAS.get(action)
+        if area:
+            from server import obs_copy
+            log_event("INFO", "config", "config.changed", obs_copy.ACTIVITY_LINES["settings_changed"].format(area=area))
+    except Exception:
+        pass
 
 
 def _tighten_to_owner_only(fd):

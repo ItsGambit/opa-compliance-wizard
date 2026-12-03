@@ -153,6 +153,8 @@ ROUTES = {
     ("GET", "path == '/api/logs'"): Route("GET", "/api/logs", "admin", None, 200),
     ("GET", "path == '/api/logs/download'"): Route("GET", "/api/logs/download", "admin", None, 200),
     ("GET", "path == '/api/logs/settings'"): Route("GET", "/api/logs/settings", "admin", None, 200),
+    # 5.59.0: the Activity timeline (administrators only, no unlock: it is built from files).
+    ("GET", "path == '/api/activity'"): Route("GET", "/api/activity", "admin", None, 200),
     ("POST", "path == '/api/logs/settings'"): Route("POST", "/api/logs/settings", "admin", {}, 200),
     # 5.46.0: update-check status (read-only) and its on/off switch.
     ("GET", "path == '/api/upgrade/status'"): Route("GET", "/api/upgrade/status", "admin", None, 200),
