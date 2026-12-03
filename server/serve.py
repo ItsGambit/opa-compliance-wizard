@@ -5477,8 +5477,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(403, {"error": "Admin access required to download the logs."})
                 _o, _e, actor_email, actor_sub = self._caller()
                 status, headers, body = logs_routes.download(self, qs, actor_email, actor_sub)
-                if isinstance(body, dict):  # a refusal (429): JSON, with its Retry-After
-                    headers, body = {**headers, "Content-Type": "application/json"}, json.dumps(body).encode("utf-8")
+                if isinstance(body, dict):  # a refusal (429): JSON in the one error shape, with its Retry-After
+                    body, extra = obs_resilience.normalise_payload(status, body, engine.CORRELATION_ID.get())
+                    headers = {**extra, **headers, "Content-Type": "application/json"}
+                    body = json.dumps(body).encode("utf-8")
                 return self._send_stub(status, headers, body)
 
             if path == "/api/logs/settings":

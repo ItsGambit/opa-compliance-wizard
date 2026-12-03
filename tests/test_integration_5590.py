@@ -147,3 +147,14 @@ def test_the_handler_wraps_are_in_the_one_order(server_url):
     assert serve.Handler.do_GET.__qualname__.endswith("method")            # obs_http's wrapper is the outermost
     assert "guarded" in inspect.getsource(serve._install_request_guard)
     assert "close_thread_connection" in inspect.getsource(serve.StrictBindHTTPServer.process_request_thread)
+
+
+def test_a_refused_log_download_answers_in_the_one_error_shape(server_url, monkeypatch):
+    """The 429 of a second download inside 30 seconds used to be the lane's own two-field body (found by the full run: it only
+    showed when an earlier test had just made a download)."""
+    base, serve = server_url
+    monkeypatch.setattr(serve.logs_routes, "download", lambda *a, **k: (429, {"Retry-After": "16"}, {"error": "A log download was just made.", "retry_after": 16}))
+    r = requests.get(base + "/api/logs/download", headers=HEADERS, timeout=10)
+    body = r.json()
+    assert r.status_code == 429 and r.headers["Retry-After"] == "16"
+    assert {"error", "code", "temporary", "what_to_do", "correlation_id"} <= set(body) and body["retry_after"] == 16
