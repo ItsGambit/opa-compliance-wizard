@@ -1,0 +1,1189 @@
+"""5.59.0 System health: the self-check thread, the items behind `/api/health/system`, the app state behind
+`/api/status`, the post-upgrade settle check, and the safe module-level hooks the rest of the server calls (spec 7, 8.3, 8.4).
+
+Design rules (spec 7.2):
+* One dedicated thread, separate from the scheduler (so a stuck scheduler is detected, not hidden). It keeps no
+  database connection between checks; the ones it opens are closed in a `finally`.
+* Everything the page shows is read from memory. `system_health()` and `status()` never touch the archive
+  database, the log file or the network, so they answer when the database is unreadable and no handle is free.
+* Time is injected (`clock`), so every threshold, projection and tier is tested with a fake clock.
+* Hooks (`note_*`) are safe to call from any thread and do nothing when no monitor is installed (tests, the CLI).
+
+Standard library only. Python 3.9 compatible.
+"""
+import collections
+import json
+import os
+import sqlite3
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+from server import obs_api as api
+from server import obs_copy as copy
+from server import obs_gauges as gauges
+from server import obs_resilience as resilience
+from server import obs_runmark as runmark
+
+STARTUP_BUDGET_S = 5.0
+MINUTE_S = 60
+QUARTER_S = 15 * 60
+LOOP_WAIT_S = 5.0
+SCHEDULER_POLL_S = 300                      # serve.SCHEDULER_POLL_INTERVAL_SECS (passed in by serve.py)
+MIN_PYTHON = (3, 9)
+TESTED_PYTHON_MAX = (3, 14)
+MIN_SQLITE = (3, 35, 0)
+BUILD_EPOCH = 1764547200                    # 2025-12-01: a clock before this is not sane
+INTEGRITY_LIMIT_S = 120
+INTEGRITY_STALE_S = 8 * 86400
+SETTLE_WINDOW_S = 30 * 60
+SETTLE_CHECKPOINTS_S = (60, 5 * 60, 15 * 60, 30 * 60)
+
+RANK = {"ok": 0, "off": -1, "unknown": 1, "warning": 2, "critical": 3}
+
+SECTIONS = (
+    ("process", "Process"), ("database", "Archive database"), ("disk", "Disk"), ("jobs", "Background jobs"),
+    ("integrations", "Okta and OPA connections"), ("updater", "Updater"), ("time", "Time"), ("runtime", "Runtime"),
+    ("alerting", "Alerting"), ("last_restart", "Last restart"),
+)
+
+JOB_LABELS = {
+    "scheduled_refresh": "Scheduled refresh", "syslog_sync": "System Log sync", "opa_scan": "OPA scan",
+    "okta_scan": "Okta scan", "heatmap_rollup": "Heat-map roll-up", "prune": "Pruning",
+    "evidence_package": "Evidence package build", "update_check": "Update check",
+    "scheduled_upgrade": "Scheduled upgrade", "integrity_check": "Integrity check", "self_checks": "Self-checks",
+}
+
+# "What to do" sentences (spec 7.1 table). Not OK items only.
+TODO = {
+    "restart": "Restart the service at a quiet time, check for an update, and send the diagnostics file.",
+    "logs": "Open Logs at the time of the stop and download the diagnostics file.",
+    "db": "Check the disk, the folder's permissions and the open files.",
+    "wal": "A long-running read is holding the write-ahead file. Restart at a quiet time.",
+    "schema": "Do not edit the archive. See the upgrade guide to roll back or finish the upgrade.",
+    "integrity": "Stop refreshes and restore from the last good copy (see the guide).",
+    "integrity_stale": "Run the integrity check at a quiet time (Check now).",
+    "disk": "Free space or grow the volume, and lower retention in Settings.",
+    "scheduler": "Restart the service and send the diagnostics file.",
+    "job": "Open the run in Activity and the matching lines in Logs.",
+    "okta": "Check the token in Settings, and Okta's status page.",
+    "opa": "Check the service user's key in Settings.",
+    "updater": "Open the Updates page.",
+    "update_check": "Check that the server can reach the release host.",
+    "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",
+    "python": "Install a supported Python (see the guide).",
+    "errors": "View in Logs.",
+    "logw": "Check disk space and the logs folder's permissions.",
+    "cpu": "Check which job is running (Background jobs).",
+}
+
+
+def _iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % int((t % 1) * 1000)
+
+
+def _n(v):
+    return "{:,}".format(int(v))
+
+
+def _size(b):
+    b = float(b)
+    for unit, div in (("GB", 1024.0 ** 3), ("MB", 1024.0 ** 2), ("KB", 1024.0)):
+        if b >= div:
+            return ("%.1f %s" if unit == "GB" else "%.0f %s") % (b / div, unit)
+    return "%d B" % b
+
+
+def _duration(seconds):
+    s = int(seconds)
+    if s < 90:
+        return "%d s" % s
+    if s < 5400:
+        return "%d minutes" % round(s / 60.0)
+    if s < 2 * 86400:
+        return "%d hours" % round(s / 3600.0)
+    return "%d days" % round(s / 86400.0)
+
+
+def _about_hours(h):
+    if h < 1:
+        return "about %d minutes" % max(1, int(round(h * 60)))
+    if h < 48:
+        return "about %d hours" % int(round(h))
+    return "about %d days" % int(round(h / 24.0))
+
+
+def worst(states):
+    best = "ok"
+    seen = False
+    for s in states:
+        if s == "off":
+            continue
+        seen = True
+        if RANK[s] > RANK[best]:
+            best = s
+    return best if seen else "ok"
+
+
+def updater_run():
+    """The updater's current or last run (a small file read), or None."""
+    try:
+        from server.updater import service
+        return service.upgrade_run()
+    except Exception:
+        return None
+
+
+def updater_switching(run=None):
+    """True while the updater is switching versions (the app may be restarted by it)."""
+    run = run if run is not None else updater_run()
+    return bool(run and run.get("result") is None and run.get("step") in ("switching", "restarting", "health_check"))
+
+
+class HealthMonitor(object):
+    def __init__(self, data_dir, version, db_path_fn, expected_schema_fn=None, clock=time.time, log_fn=None,
+                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None):
+        self.data_dir = data_dir
+        self.logs_dir = os.path.join(data_dir, "logs")
+        self.version = version
+        self.db_path_fn = db_path_fn
+        self.expected_schema_fn = expected_schema_fn
+        self.clock = clock
+        self._log_fn = log_fn
+        self.settings_fn = settings_fn or (lambda: {})
+        self.updater_run_fn = updater_run_fn or updater_run
+        self.scheduler_poll_s = scheduler_poll_s
+        self.boot_fn = boot_fn
+
+        self.ring = gauges.GaugeRing()
+        self.sampler = gauges.GaugeSampler(self.ring, lambda: self.data_dir, db_path_fn)
+        self.reserve = resilience.ReserveHandles()
+        self.breaker = resilience.ArchiveBreaker(on_change=self._breaker_changed, clock=clock)
+        self.marker = runmark.RunMarker(self.logs_dir, version, clock)
+
+        self._lock = threading.RLock()
+        self._items = {}                 # key -> dict
+        self._order = []
+        self._listeners = []
+        self._stop = threading.Event()
+        self._thread = None
+        self._started = None
+        self.startup_report = None
+        self.degraded_reasons = []       # [{"part": "database", "why": "..."}]
+        self._last_minute = 0.0
+        self._last_quarter = 0.0
+        self._last_daily_date = None
+        self._last_probe = 0.0
+        self._checking = threading.Lock()
+        self._last_check_now = 0.0
+        self.ticks = 0
+
+        self._errors = collections.deque(maxlen=2000)       # (t, kind, resource)
+        self._sched_tick = None
+        self._jobs = {}                                      # job -> dict
+        self._vendors = {}                                   # vendor -> dict
+        self._skew = None                                    # (seconds, at)
+        self._wal_high_since = None
+        self._cpu_hot_since = None
+        self._last_cpu = None
+        self._providers = {}                                 # name -> fn   (log writer, db connections, alerting, ...)
+        self._state_path = os.path.join(self.logs_dir, "selfcheck.json")
+        self._persist = {}
+        self._settle = {"state": "none", "reasons": [], "checkpoints": []}
+        self._settle_started = None
+        self._db_ok = None                                   # None until the first write test
+        self._db_ms = None
+        self._integrity_running = False
+        self._settle_job_failed = False
+
+    # ---------------------------------------------------------------------------------- plumbing
+    def log(self, level, event, msg, **fields):
+        fn = self._log_fn
+        if fn is None:
+            return
+        try:
+            fn(level, event, msg, **fields)
+        except Exception:
+            pass
+
+    def _breaker_changed(self, state):
+        if state == "open":
+            self.log("WARN", "archive.breaker_opened", "Too many archive failures: answering 503 for a short time.")
+        elif state == "closed":
+            self.log("INFO", "archive.breaker_closed", "Archive checks passed: the breaker closed.")
+
+    def register_provider(self, name, fn):
+        """Interface for pieces built elsewhere (5.58.2's heartbeat, the log writer, the alert manager):
+        'db_connections' -> number; 'log_writer' -> {'dropped': n, 'writable': bool, 'queue': n};
+        'alerting' -> list of {'key','label','state','reading','what_to_do'}; any gauge name -> number."""
+        self._providers[name] = fn
+        if name in gauges.GAUGE_NAMES:
+            self.sampler.register(name, fn)
+
+    def add_listener(self, fn):
+        """fn(key, old_state, new_state, item_dict) on every state change (the alert manager listens here)."""
+        self._listeners.append(fn)
+
+    def _provider(self, name):
+        fn = self._providers.get(name)
+        if fn is None:
+            return None
+        try:
+            return fn()
+        except Exception:
+            return None
+
+    def _setting(self, name, default):
+        try:
+            v = (self.settings_fn() or {}).get(name)
+        except Exception:
+            v = None
+        return default if v is None else v
+
+    def _set(self, key, label, section, state, reading, todo=None, now=None, **extra):
+        now = self.clock() if now is None else now
+        item = {"key": key, "label": label, "section": section, "state": state, "reading": reading,
+                "checked_at": _iso(now), "what_to_do": None if state in ("ok", "off") and not todo else todo,
+                "trend": extra.get("trend"), "sparkline": extra.get("sparkline"),
+                "projection_hours": extra.get("projection_hours"), "logs_filter": extra.get("logs_filter"),
+                "reason": extra.get("reason")}
+        if state == "ok":
+            item["what_to_do"] = None
+        with self._lock:
+            old = self._items.get(key)
+            if key not in self._order:
+                self._order.append(key)
+            self._items[key] = item
+        old_state = old["state"] if old else None
+        if (old is not None and old_state != state) or (old is None and state in ("warning", "critical")):
+            self._changed(key, old_state, state, item)
+        return item
+
+    def _changed(self, key, old_state, new_state, item):
+        level = "WARN" if new_state in ("warning", "critical") else "INFO"
+        self.log(level, "selfcheck.changed", "System health changed.")
+        for fn in list(self._listeners):
+            try:
+                fn(key, old_state, new_state, dict(item))
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------------------------------- hooks
+    def note_scheduler_tick(self, now=None):
+        self._sched_tick = self.clock() if now is None else now
+
+    def note_unexpected_error(self, kind="bug", resource=False, now=None):
+        self._errors.append((self.clock() if now is None else now, kind, bool(resource)))
+
+    def note_job(self, job, outcome, ms=None, rows=None, interval_s=None, now=None):
+        now = self.clock() if now is None else now
+        with self._lock:
+            j = self._jobs.setdefault(job, {"fails": 0, "interval_s": None, "results": collections.deque(maxlen=5)})
+            j.update(last_at=now, outcome=outcome, ms=ms, rows=rows)
+            if interval_s:
+                j["interval_s"] = interval_s
+            j["fails"] = j["fails"] + 1 if outcome == "failed" else (0 if outcome in ("ok", "partial") else j["fails"])
+            j["results"].append(outcome)
+        if self._settle_started is not None and outcome == "failed":
+            self._settle_job_failed = True
+
+    def note_vendor(self, vendor, status, date_header=None, now=None):
+        """One real call to Okta ('okta') or OPA ('opa'): the status code, or 'network'. Passive: the health page
+        never calls a vendor itself."""
+        now = self.clock() if now is None else now
+        with self._lock:
+            v = self._vendors.setdefault(vendor, {"recent": collections.deque(maxlen=3), "last_ok": None})
+            ok = isinstance(status, int) and status < 500 and status not in (401, 403, 429)
+            v["recent"].append(status)
+            v["last_at"], v["last_status"] = now, status
+            if ok:
+                v["last_ok"] = now
+        if date_header:
+            try:
+                theirs = parsedate_to_datetime(date_header).timestamp()
+                self._skew = (now - theirs, now)
+            except (TypeError, ValueError, IndexError):
+                pass
+
+    def resource_error(self, exc):
+        """Called when a request failed for a resource reason. Frees the reserve on the first open-files error."""
+        code = resilience.classify_exception(exc, self.fds_nearly_full)
+        if code in ("open_files", "disk_full", "out_of_memory", "database_unavailable"):
+            self.note_unexpected_error(code, resource=True)
+            if code == "open_files":
+                freed = self.reserve.release(self.clock())
+                if freed:
+                    self.log("WARN", "selfcheck.reserve_released", "Reserve open files released.", kind="open_files")
+            if code in ("database_unavailable", "open_files"):
+                self.breaker.note_failure()
+        return code
+
+    def fds_nearly_full(self):
+        lim = gauges.fd_limit()
+        last = self.ring.latest("open_fds")
+        if self.reserve.released_at is not None:
+            return True
+        return bool(lim and last and last[1] >= 0.9 * lim)
+
+    # ---------------------------------------------------------------------------------- persistence
+    def _load_persist(self):
+        try:
+            with open(self._state_path, encoding="utf-8") as fh:
+                d = json.load(fh)
+            self._persist = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            self._persist = {}
+
+    def _save_persist(self):
+        try:
+            os.makedirs(self.logs_dir, mode=0o700, exist_ok=True)
+            runmark._atomic_write(self._state_path, json.dumps(self._persist, sort_keys=True))
+        except OSError:
+            pass
+
+    # ---------------------------------------------------------------------------------- start-up tier
+    def start_up(self, boot=None):
+        """The start-up checks (spec 7.2): at most 5 seconds in total, before the port opens. A failed check never stops
+        the start: it records a degraded reason and says why. Returns the report."""
+        t0 = time.time()
+        now = self.clock()
+        self._started = now
+        checks = []
+        self._load_persist()
+        prev = self.marker.start(boot if boot is not None else (self.boot_fn() if self.boot_fn else None),
+                                 updater_switching(self.updater_run_fn()))
+        inst = self._persist.get("installed") or {}
+        if inst.get("version") != self.version:
+            before = (getattr(self.marker, "previous_marker", None) or {}).get("version") or inst.get("version")
+            self._persist["installed"] = {"version": self.version, "at": _iso(now), "from": before}
+            self._save_persist()
+        # take the reserve first: the other checks may use every handle that is left
+        self.reserve.take()
+
+        def add(key, state, reading, part=None, why=None):
+            checks.append({"key": key, "state": state, "reading": reading})
+            if part and state in ("critical", "warning"):
+                self.degraded_reasons.append({"part": part, "why": why or reading})
+
+        pv, sv = sys.version_info[:3], sqlite3.sqlite_version_info
+        add("python", "ok" if pv[:2] >= MIN_PYTHON else "critical", "Python %s" % ".".join(map(str, pv)))
+        add("sqlite", "ok" if sv >= MIN_SQLITE else "critical", "SQLite %s" % ".".join(map(str, sv)))
+        try:
+            os.makedirs(self.logs_dir, mode=0o700, exist_ok=True)
+            probe = os.path.join(self.logs_dir, ".write-test")
+            with open(probe, "w") as fh:
+                fh.write("ok")
+            os.unlink(probe)
+            add("data_folder", "ok", "The data folder can be written.")
+        except OSError:
+            add("data_folder", "critical", "The data folder or logs folder cannot be written.", "disk",
+                "The data folder cannot be written.")
+        ok, ms, reason = self._db_write_test()
+        add("database", "ok" if ok else "critical", "Opens and writes (%d ms)" % ms if ok else "The archive cannot be opened.",
+            "database", reason)
+        schema_state, schema_reading = self._schema_state()
+        add("schema", schema_state, schema_reading, "database" if schema_state == "critical" else None, schema_reading)
+        free, total, _, _ = gauges.disk_reading(self.data_dir)
+        add("disk", "critical" if (free is not None and free < 1024 ** 3) else "ok",
+            "%s free" % _size(free) if free is not None else "unknown", "disk", "The disk is nearly full.")
+        lim = gauges.fd_limit()
+        add("open_file_limit", "warning" if (lim and lim < 4096) else "ok", "limit %s" % (_n(lim) if lim else "none"))
+        add("clock", "ok" if now >= BUILD_EPOCH else "warning", "The clock reads %d" % time.gmtime(now).tm_year)
+        try:
+            tz = datetime.now().astimezone().utcoffset()
+            add("time_zone", "ok", "UTC%+03d:%02d" % (int(tz.total_seconds() // 3600), abs(int(tz.total_seconds() // 60)) % 60))
+        except Exception:
+            add("time_zone", "warning", "The time zone could not be read.")
+        add("previous_run", "ok" if not prev else ("warning" if prev["classification"] == "unclean" else "ok"),
+            prev["text"] if prev else "First run.")
+        elapsed = time.time() - t0
+        self.startup_report = {"checks": checks, "ms": int(elapsed * 1000), "degraded": bool(self.degraded_reasons)}
+        self.log("WARN" if self.degraded_reasons else "INFO", "selfcheck.startup", "Start-up checks finished.",
+                 ms=int(elapsed * 1000))
+        if self.degraded_reasons:
+            self.log("WARN", "lifecycle.degraded_start", "Started in degraded mode.")
+        if prev and prev["classification"] == "unclean":
+            self.log("WARN", "lifecycle.previous_stop_unclean", "The previous run stopped unexpectedly.")
+        # a first full reading of everything, so the page is never empty after start-up
+        self._minute_tier(now, first=True)
+        self._quarter_tier(now, db_result=(ok, ms, reason))
+        self._last_minute = self._last_quarter = now
+        self._begin_settle(prev, now)
+        return self.startup_report
+
+    # ---------------------------------------------------------------------------------- the thread
+    def start_thread(self):
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, name="ocw-selfcheck", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        while not self._stop.wait(LOOP_WAIT_S):
+            try:
+                self.tick()
+            except Exception as exc:   # the checker must never die
+                self.log("ERROR", "selfcheck.changed", "A self-check failed to run.", err=type(exc).__name__)
+
+    def tick(self, now=None):
+        """Run whatever is due. Called every few seconds by the thread; tests call it with a fake clock."""
+        now = self.clock() if now is None else now
+        self.ticks += 1
+        if self._started is None:
+            self.start_up()
+            return
+        if self.breaker.is_open() and now - self._last_probe >= LOOP_WAIT_S - 0.5:
+            self._last_probe = now
+            ok, ms, reason = self._db_write_test()
+            self._record_db(ok, ms, reason, now)
+            if ok:
+                self.breaker.close()
+        if now - self._last_minute >= MINUTE_S:
+            self._last_minute = now
+            self._minute_tier(now)
+        if now - self._last_quarter >= QUARTER_S:
+            self._last_quarter = now
+            self._quarter_tier(now)
+        self._daily_tier(now)
+
+    def check_now(self, now=None):
+        """'Check now' on the page: the 15-minute checks and the integrity check, on request. One at a time and at most
+        once a minute. Returns (started, message)."""
+        now = self.clock() if now is None else now
+        if now - self._last_check_now < 60:
+            return False, "A check ran a moment ago. Try again in a minute."
+        if not self._checking.acquire(False):
+            return False, "A check is already running."
+        try:
+            self._last_check_now = now
+            self._minute_tier(now)
+            self._quarter_tier(now)
+            self._start_integrity(now)
+        finally:
+            self._checking.release()
+        return True, "Checking now."
+
+    # ---------------------------------------------------------------------------------- minute tier
+    def _minute_tier(self, now, first=False):
+        readings = self.sampler.sample(now)
+        if "disk_free_bytes" in readings:
+            free, total, _, _ = gauges.disk_reading(self.data_dir)
+            if total and free is not None:
+                self.ring.add("disk_used_bytes", total - free, now)
+        self.reserve.retake_if_clear(readings.get("open_fds"), gauges.fd_limit())
+        self._eval_process(now, readings)
+        self._eval_disk_free(now)
+        self._eval_scheduler(now)
+        self._eval_jobs(now)
+        self._eval_vendors(now)
+        self._eval_time(now)
+        if not first:
+            self._settle_tick(now)
+        self.marker.heartbeat(self._marker_readings(readings), self._baseline(now))
+
+    def _marker_readings(self, r):
+        out = {k: r.get(k) for k in ("open_fds", "threads", "rss_bytes", "db_size_bytes", "disk_free_bytes")}
+        out["fd_limit"] = gauges.fd_limit()
+        out["memory_limit"] = gauges.memory_limit_bytes()
+        return out
+
+    def _baseline(self, now):
+        """What this version looked like in steady use; the next version's settle check compares against it."""
+        s = gauges.slope_per_second(self.ring.series("open_fds", gauges.SHORT_WINDOW_S, now))
+        rss = self.ring.series("rss_bytes", gauges.LONG_WINDOW_S, now)
+        rs = gauges.slope_per_second(rss)
+        conns = self.ring.latest("db_connections")
+        return {"fd_slope_per_min": round((s or 0.0) * 60, 3),
+                "errors_per_hour": self._errors_last_hour(now),
+                "db_connections": conns[1] if conns else None,
+                "rss_growth_per_hour": round(((rs or 0.0) * 3600 / rss[-1][1]) if rss and rss[-1][1] else 0.0, 4)}
+
+    def _errors_last_hour(self, now):
+        return sum(1 for t, _, _ in self._errors if now - t <= 3600)
+
+    # -- process
+    def _eval_process(self, now, r):
+        lim = gauges.fd_limit()
+        spark = lambda name: self.ring.sparkline(name, now=now)
+        # uptime / start reason
+        up = now - (self._started or now)
+        prev = self.marker.previous
+        reason = {"clean": "restart", "upgrade": "upgrade", "host": "host restart", "unclean": "unexpected stop"}.get(
+            prev["classification"] if prev else None, "first start")
+        hist = self.marker.history()
+        starts = [runmark._parse_iso(h.get("started_at")) or 0 for h in hist]
+        recent = sum(1 for t in starts if now - t <= 3600) + (0 if hist else 1)
+        state, todo = "ok", None
+        if recent > 3:
+            state, todo = "warning", TODO["logs"]
+        last2 = hist[-2:]
+        if len(last2) == 2 and all((h.get("previous") or {}).get("classification") == "unclean" for h in last2) and \
+                abs(starts[-1] - starts[-2]) <= 600:
+            state, todo = "critical", TODO["logs"]
+        self._set("process.uptime", "Uptime and version", "process", state,
+                  "Up %s. %s. Last start: %s." % (_duration(up), self.version, reason), todo, now)
+        # open files
+        fds = r.get("open_fds")
+        if fds is None:
+            self._set("process.open_files", "Open files", "process", "unknown", "This system does not list open files.", now=now,
+                      reason="This system does not list open files.")
+        else:
+            warn_pct = float(self._setting("open_files_warn_percent", 50))
+            crit_pct = float(self._setting("open_files_critical_percent", 80))
+            proj = gauges.project_hours(self.ring, "open_fds", lim, now) if lim else None
+            trend = gauges.trend_of(self.ring, "open_fds", now, lim)
+            state = "ok"
+            if lim:
+                pct = 100.0 * fds / lim
+                if pct >= crit_pct or (proj is not None and proj <= 2):
+                    state = "critical"
+                elif pct >= warn_pct or (proj is not None and proj <= 24):
+                    state = "warning"
+            reading = ("%s of %s" % (_n(fds), _n(lim)) if lim else "%s" % _n(fds)) + (", %s" % trend if trend else "")
+            if proj is not None and proj <= 24:
+                reading += ": at this rate the limit is reached in %s" % _about_hours(proj)
+            self._set("process.open_files", "Open files", "process", state, reading,
+                      TODO["restart"] if state != "ok" else None, now, trend=trend, sparkline=spark("open_fds"),
+                      projection_hours=proj, logs_filter="component=selfcheck")
+        # database connections
+        conns = r.get("db_connections")
+        about = ""
+        if conns is None and r.get("fds_database") is not None:
+            conns, about = int(round(r["fds_database"] / 3.0)), "about "
+        if conns is None:
+            self._set("process.db_connections", "Archive connections", "process", "unknown", "Not measured yet.", now=now,
+                      reason="This build has no connection counter yet.")
+        else:
+            trend = gauges.trend_of(self.ring, "db_connections", now)
+            busy = any(j.get("running") for j in self._jobs.values())
+            state = "critical" if conns > 128 else "warning" if (conns > 32 or (trend == "rising" and not busy and self._rising_30(now, "db_connections"))) else "ok"
+            self._set("process.db_connections", "Archive connections", "process", state, "%s%d open" % (about, conns),
+                      TODO["restart"] if state != "ok" else None, now, trend=trend, sparkline=spark("db_connections"))
+        # threads
+        th = r.get("threads")
+        state = "critical" if th > 500 else "warning" if th > 200 else "ok"
+        self._set("process.threads", "Threads", "process", state, "%d" % th, TODO["restart"] if state != "ok" else None, now,
+                  trend=gauges.trend_of(self.ring, "threads", now), sparkline=spark("threads"))
+        # memory
+        rss = r.get("rss_bytes")
+        if rss is None:
+            self._set("process.memory", "Memory", "process", "unknown", "This system does not report memory.", now=now,
+                      reason="This system does not report memory.")
+        else:
+            mlim = gauges.memory_limit_bytes()
+            pts = self.ring.series("rss_bytes", 3 * 3600, now)
+            grew = False
+            if pts and pts[-1][0] - pts[0][0] >= 3 * 3600 - 300 and pts[0][1] > 0:
+                grew = (pts[-1][1] / pts[0][1]) ** (1.0 / 3) - 1 > 0.20
+            trend = gauges.trend_of(self.ring, "rss_bytes", now, mlim)
+            state = "ok"
+            if mlim and rss > 0.9 * mlim:
+                state = "critical"
+            elif rss > float(self._setting("memory_warn_bytes", 1024 ** 3)) or grew:
+                state = "warning"
+            self._set("process.memory", "Memory", "process", state,
+                      "%s%s" % (_size(rss), ", " + trend if trend else ""), TODO["restart"] if state != "ok" else None, now,
+                      trend=trend, sparkline=spark("rss_bytes"))
+        # cpu
+        cpu = self.ring.series("cpu_seconds", 600, now)
+        pct = None
+        if len(cpu) >= 2 and cpu[-1][0] > cpu[0][0]:
+            pct = 100.0 * (cpu[-1][1] - cpu[0][1]) / (cpu[-1][0] - cpu[0][0])
+        if pct is None:
+            self._set("process.cpu", "CPU", "process", "unknown", HEALTH_NEVER, now=now, reason="Needs two readings.")
+        else:
+            if pct > 90:
+                self._cpu_hot_since = self._cpu_hot_since or now
+            else:
+                self._cpu_hot_since = None
+            hot = self._cpu_hot_since is not None and now - self._cpu_hot_since >= 15 * 60
+            self._set("process.cpu", "CPU", "process", "warning" if hot else "ok", "%d%% over %d min" % (round(pct), max(1, int((cpu[-1][0] - cpu[0][0]) / 60))),
+                      TODO["cpu"] if hot else None, now)
+        # unexpected errors
+        n = self._errors_last_hour(now)
+        res = any(rs and now - t <= 3600 for t, _, rs in self._errors)
+        state = "critical" if (n > 50 or res) else "warning" if n > 5 else "ok"
+        self._set("process.errors", "Unexpected errors", "process", state, "%d in the last hour" % n,
+                  TODO["errors"] if state != "ok" else None, now, logs_filter="level=ERROR")
+        # log writer
+        lw = self._provider("log_writer")
+        if lw is None:
+            self._set("process.log_writer", "Log writer", "process", "unknown", "Not running in this build.", now=now,
+                      reason="The log writer is not running.")
+        else:
+            dropped = int(lw.get("dropped") or 0)
+            state = "critical" if lw.get("writable") is False else "warning" if dropped else "ok"
+            self._set("process.log_writer", "Log writer", "process", state, "%d lines dropped" % dropped,
+                      TODO["logw"] if state != "ok" else None, now)
+
+    def _rising_30(self, now, name):
+        pts = self.ring.series(name, 1800, now)
+        return len(pts) >= 5 and pts[-1][0] - pts[0][0] >= 1500 and pts[-1][1] > pts[0][1]
+
+    # -- disk
+    def _eval_disk_free(self, now):
+        free, total, ifree, itotal = gauges.disk_reading(self.data_dir)
+        if free is None or not total:
+            self._set("disk.free", "Free space", "disk", "unknown", "The data volume could not be read.", now=now,
+                      reason="The data volume could not be read.")
+            return
+        pct = 100.0 * free / total
+        proj = gauges.project_hours(self.ring, "disk_used_bytes", total, now)
+        warn_pct, crit_pct = float(self._setting("disk_warn_percent", 15)), float(self._setting("disk_critical_percent", 5))
+        state = "ok"
+        if pct < crit_pct or free < 1024 ** 3 or (proj is not None and proj <= 24):
+            state = "critical"
+        elif pct < warn_pct or free < 5 * 1024 ** 3 or (proj is not None and proj <= 24 * 7):
+            state = "warning"
+        if itotal and ifree is not None and itotal > 0:
+            ipct = 100.0 * ifree / itotal
+            if ipct < 3:
+                state = "critical"
+            elif ipct < 10 and state == "ok":
+                state = "warning"
+        reading = "%s free of %s (%d%%)" % (_size(free), _size(total), round(pct))
+        if proj is not None and proj <= 24 * 7:
+            reading += "; full in %s at this rate" % _about_hours(proj)
+        self._set("disk.free", "Free space on the data volume", "disk", state, reading,
+                  TODO["disk"] if state != "ok" else None, now, projection_hours=proj,
+                  sparkline=self.ring.sparkline("disk_free_bytes", now=now))
+
+    # -- jobs
+    def _eval_scheduler(self, now):
+        poll = self.scheduler_poll_s
+        if self._sched_tick is None:
+            grace = (self._started or now) + 3 * poll
+            if now > grace:
+                self._set("jobs.scheduler", "Scheduler", "jobs", "critical", "It has not run since the server started.",
+                          TODO["scheduler"], now)
+            else:
+                self._set("jobs.scheduler", "Scheduler", "jobs", "unknown", copy.HEALTH_NEVER_CHECKED, now=now,
+                          reason="It has not had its first run yet.")
+            return
+        age = now - self._sched_tick
+        state = "critical" if age > 3 * poll else "ok"
+        self._set("jobs.scheduler", "Scheduler", "jobs", state, "Last ran %s ago" % _duration(age),
+                  TODO["scheduler"] if state != "ok" else None, now)
+
+    def _eval_jobs(self, now):
+        with self._lock:
+            jobs = {k: dict(v) for k, v in self._jobs.items()}
+        for job, j in jobs.items():
+            label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
+            late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"]
+            state = "critical" if j["fails"] >= 3 else "warning" if (j["outcome"] == "failed" or late) else "ok"
+            reading = "Last run %s ago, %s" % (_duration(now - j["last_at"]), {"ok": "succeeded", "failed": "failed",
+                      "partial": "partly done", "cancelled": "cancelled", "skipped": "skipped"}.get(j["outcome"], j["outcome"]))
+            if j.get("ms"):
+                reading += " in %s" % _duration(j["ms"] / 1000.0)
+            if late:
+                reading += "; a scheduled run is late"
+            self._set("jobs." + job, label, "jobs", state, reading, TODO["job"] if state != "ok" else None, now,
+                      logs_filter="component=scheduler")
+
+    # -- integrations and time
+    def _eval_vendors(self, now):
+        for vendor, label, todo in (("okta", "Okta API", TODO["okta"]), ("opa", "OPA API", TODO["opa"])):
+            v = self._vendors.get(vendor)
+            key = "integrations." + vendor
+            if not v:
+                self._set(key, label, "integrations", "unknown", "No call since the server started.", now=now,
+                          reason="Status comes from the calls the server makes; none has been made yet.")
+                continue
+            recent = list(v["recent"])
+            refused = len(recent) >= 3 and all(s in (401, 403) for s in recent)
+            ok_last = isinstance(v["last_status"], int) and v["last_status"] < 500 and v["last_status"] not in (401, 403, 429)
+            state = "critical" if refused else "ok" if ok_last else "warning"
+            tail = "(%s)" % v["last_status"] if isinstance(v["last_status"], int) else "(no connection)"
+            word = "answered" if ok_last else "failed"
+            self._set(key, label, "integrations", state, "Last %s %s ago %s" % (word, _duration(now - v["last_at"]), tail),
+                      todo if state != "ok" else None, now)
+
+    def _eval_time(self, now):
+        if self._skew is None:
+            self._set("time.clock", "Clock", "time", "unknown", "No vendor answer yet to compare with.", now=now,
+                      reason="Compared with the Date header of the latest Okta or OPA answer.")
+        else:
+            s = abs(self._skew[0])
+            state = "critical" if s > 300 else "warning" if s > 60 else "ok"
+            self._set("time.clock", "Clock", "time", state,
+                      "Within %d s of the vendor's clock" % max(1, int(round(s))) if state == "ok" else
+                      "%d s away from the vendor's clock" % int(round(s)), TODO["clock"] if state != "ok" else None, now)
+        try:
+            off = datetime.now().astimezone().utcoffset().total_seconds()
+        except Exception:
+            off = 0
+        sign = "+" if off >= 0 else "-"
+        z = "UTC%s%02d:%02d" % (sign, abs(int(off)) // 3600, (abs(int(off)) // 60) % 60)
+        self._set("time.zone", "Time zone", "time", "ok", "Server zone %s. Schedules run in UTC." % z, now=now)
+
+    # ---------------------------------------------------------------------------------- 15-minute tier
+    def _db_write_test(self):
+        """Opens the archive on a private connection, takes and releases the write lock. No schema change; closed at once.
+        Returns (ok, ms, reason)."""
+        t0 = time.time()
+        path = self.db_path_fn()
+        if path == ":memory:":
+            return True, 0, None
+        if not os.path.exists(path):
+            return False, 0, "The archive file does not exist."
+        conn = None
+        try:
+            conn = sqlite3.connect(path, timeout=1.0)
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ROLLBACK")
+            return True, int((time.time() - t0) * 1000), None
+        except (sqlite3.Error, OSError) as exc:
+            code = resilience.classify_exception(exc, self.fds_nearly_full)
+            return False, int((time.time() - t0) * 1000), {"open_files": "Out of open files.", "disk_full": "The disk is full."}.get(code, "The archive could not be opened or written.")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+    def _schema_state(self):
+        path = self.db_path_fn()
+        if path == ":memory:" or not self.expected_schema_fn:
+            return "ok", "Not checked."
+        conn = None
+        try:
+            conn = sqlite3.connect("file:%s?mode=ro" % path.replace("?", "%3f"), uri=True, timeout=1.0)
+            row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+            have = row[0] if row else None
+            want = self.expected_schema_fn()
+            if have == want:
+                return "ok", "%s, as expected" % have
+            return "critical", "%s, this release expects %s" % (have, want)
+        except (sqlite3.Error, OSError):
+            return "unknown", "Could not be read."
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+    def _record_db(self, ok, ms, reason, now):
+        self._db_ok, self._db_ms = ok, ms
+        if ok:
+            state = "warning" if ms > 1000 else "ok"
+            self._set("database.opens_and_writes", "Opens and writes", "database", state, "OK, %d ms" % ms,
+                      TODO["db"] if state != "ok" else None, now, logs_filter="component=archive")
+        else:
+            self._set("database.opens_and_writes", "Opens and writes", "database", "critical",
+                      "Failed: %s" % (reason or "the archive could not be opened"), TODO["db"], now, logs_filter="component=archive")
+
+    def _quarter_tier(self, now, db_result=None):
+        ok, ms, reason = db_result if db_result is not None else self._db_write_test()
+        self._record_db(ok, ms, reason, now)
+        if ok:
+            self.breaker.close()
+        # size and write-ahead file
+        size = self.ring.latest("db_size_bytes")
+        wal = self.ring.latest("db_wal_size_bytes")
+        if size is not None:
+            big = wal is not None and wal[1] > 256 * 1024 ** 2
+            if big:
+                self._wal_high_since = self._wal_high_since or now
+            else:
+                self._wal_high_since = None
+            held = self._wal_high_since is not None and now - self._wal_high_since >= 1800
+            self._set("database.size", "Size and write-ahead file", "database", "warning" if held else "ok",
+                      "%s, WAL %s" % (_size(size[1]), _size(wal[1] if wal else 0)), TODO["wal"] if held else None, now,
+                      sparkline=self.ring.sparkline("db_size_bytes", now=now))
+        state, reading = self._schema_state()
+        self._set("database.schema", "Schema version", "database", state, reading, TODO["schema"] if state == "critical" else None, now)
+        self._eval_integrity(now)
+        # logs folder
+        total = 0
+        try:
+            for f in os.listdir(self.logs_dir):
+                try:
+                    total += os.path.getsize(os.path.join(self.logs_dir, f))
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        cap = int(self._setting("keep_total_mb", 100))
+        self._set("disk.logs_folder", "Logs folder", "disk", "ok", "%s of %d MB" % (_size(total), cap), now=now)
+        self._eval_updater(now)
+        self._eval_runtime(now)
+        self._eval_alerting(now)
+        self._eval_last_restart(now)
+
+    # -- integrity (daily, read-only, time-limited)
+    def _daily_tier(self, now):
+        lt = time.localtime(now)
+        hh, mm = [int(x) for x in str(self._setting("integrity_time", "03:30")).split(":")[:2]]
+        today = (lt.tm_year, lt.tm_mon, lt.tm_mday)
+        if (lt.tm_hour, lt.tm_min) >= (hh, mm) and self._last_daily_date != today:
+            self._last_daily_date = today
+            self._start_integrity(now)
+
+    def _start_integrity(self, now):
+        if self._integrity_running:
+            return False
+        self._integrity_running = True
+        threading.Thread(target=self.run_integrity_check, args=(now,), name="ocw-integrity", daemon=True).start()
+        return True
+
+    def run_integrity_check(self, now=None, limit_s=INTEGRITY_LIMIT_S):
+        """PRAGMA quick_check on a read-only connection with a progress handler that stops it at its time limit.
+        Never takes a write lock, so it never blocks a writer. The result is kept in memory and in selfcheck.json."""
+        self._integrity_running = True
+        t0 = time.time()
+        path = self.db_path_fn()
+        result = {"at": _iso(self.clock() if now is None else now), "ok": None, "stopped": False, "seconds": 0}
+        conn = None
+        try:
+            conn = sqlite3.connect("file:%s?mode=ro" % path.replace("?", "%3f"), uri=True, timeout=1.0)
+            deadline = t0 + limit_s
+            conn.set_progress_handler(lambda: 1 if time.time() > deadline else 0, 1000)
+            rows = conn.execute("PRAGMA quick_check").fetchall()
+            result["ok"] = bool(rows and rows[0][0] == "ok")
+        except sqlite3.OperationalError as exc:
+            if "interrupt" in str(exc).lower():
+                result["stopped"] = True
+            else:
+                result["ok"] = None
+                result["error"] = "unreadable"
+        except (sqlite3.Error, OSError):
+            result["error"] = "unreadable"
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            result["seconds"] = int(time.time() - t0)
+            self._persist["integrity"] = result
+            self._save_persist()
+            self._integrity_running = False
+        self.note_job("integrity_check", "ok" if result["ok"] else ("partial" if result["stopped"] else "failed"),
+                      ms=result["seconds"] * 1000)
+        self._eval_integrity(self.clock())
+        return result
+
+    def _eval_integrity(self, now):
+        r = self._persist.get("integrity")
+        if not r:
+            self._set("database.integrity", "Integrity check", "database", "unknown", copy.HEALTH_NEVER_CHECKED, now=now,
+                      reason="The daily check has not run yet.")
+            return
+        at = runmark._parse_iso(r.get("at")) or now
+        when = datetime.fromtimestamp(at, timezone.utc).strftime("%d %b, %H:%M UTC")
+        if r.get("stopped"):
+            self._set("database.integrity", "Integrity check", "database", "unknown", "Stopped at its time limit (%s)" % when,
+                      TODO["integrity_stale"], now, reason="It stopped at its time limit. Run it by hand at a quiet time.")
+        elif r.get("ok") is False:
+            self._set("database.integrity", "Integrity check", "database", "critical", "Failed on %s" % when, TODO["integrity"], now)
+        elif r.get("ok") is None:
+            self._set("database.integrity", "Integrity check", "database", "unknown", "Could not be read (%s)" % when, now=now,
+                      reason="The archive could not be opened read-only.")
+        elif now - at > INTEGRITY_STALE_S:
+            self._set("database.integrity", "Integrity check", "database", "warning", "Passed %s, over 8 days ago" % when,
+                      TODO["integrity_stale"], now)
+        else:
+            self._set("database.integrity", "Integrity check", "database", "ok",
+                      "Passed %s, took %d s" % (when, r.get("seconds", 0)), now=now)
+
+    # -- updater
+    def _eval_updater(self, now):
+        run = self.updater_run_fn()
+        state, reading, todo = "ok", "Idle.", None
+        if run and run.get("step") is not None and run.get("result") is None:
+            started = runmark._parse_iso(run.get("started_at")) or now
+            stuck = now - started > 1800
+            state = "critical" if stuck else "ok"
+            reading = "An upgrade to %s is in progress (%s)." % (run.get("version_to"), run.get("step"))
+            todo = TODO["updater"] if stuck else None
+        elif run and run.get("result") in ("rolled_back",):
+            state, reading, todo = "warning", "The last upgrade was rolled back.", TODO["updater"]
+        elif run and run.get("result") in ("failed", "failed_needs_operator"):
+            state, reading, todo = "critical", "The last upgrade failed and needs attention.", TODO["updater"]
+        elif run and run.get("result") == "completed":
+            reading = "Idle. Last upgrade to %s: completed." % run.get("version_to")
+        if self._settle["state"] == "failed" and state == "ok":
+            state, todo = "warning", self._settle.get("message") or copy.SETTLE_WARNING
+            reading = "The new version did not pass its settle check."
+        self._set("updater.state", "State", "updater", state, reading, todo, now, logs_filter="component=updater")
+        try:
+            from server.updater import service
+            data = service.load()
+            enabled, _ = service.is_enabled(data)
+            if not enabled:
+                self._set("updater.update_check", "Update check", "updater", "off", "Off.", now=now)
+            else:
+                st = data["state"]
+                fails = st.get("consecutive_failures") or 0
+                since = runmark._parse_iso(st.get("failing_since")) if st.get("failing_since") else None
+                bad = fails and since and now - since > 3 * 86400
+                self._set("updater.update_check", "Update check", "updater", "warning" if bad else "ok",
+                          "On. Last checked %s." % (st.get("last_check_at") or "never"),
+                          TODO["update_check"] if bad else None, now)
+        except Exception:
+            self._set("updater.update_check", "Update check", "updater", "unknown", "Could not be read.", now=now,
+                      reason="The update-check state could not be read.")
+
+    # -- runtime
+    def _eval_runtime(self, now):
+        pv = sys.version_info[:3]
+        pstr = ".".join(map(str, pv))
+        if pv[:2] < MIN_PYTHON:
+            self._set("runtime.python", "Python", "runtime", "critical", "%s, older than the minimum" % pstr, TODO["python"], now)
+        elif pv[:2] > TESTED_PYTHON_MAX:
+            self._set("runtime.python", "Python", "runtime", "warning", "%s, newer than this release was tested on" % pstr, TODO["python"], now)
+        elif pv[:2] == MIN_PYTHON:
+            # D-13: the tested minimum, past its makers' support: OK with a note
+            self._set("runtime.python", "Python", "runtime", "ok", "%s, supported (the oldest supported version; plan to upgrade it)" % pstr, now=now)
+        else:
+            self._set("runtime.python", "Python", "runtime", "ok", "%s, supported" % pstr, now=now)
+        sv = sqlite3.sqlite_version_info
+        sstr = ".".join(map(str, sv))
+        if sv < MIN_SQLITE:
+            self._set("runtime.sqlite", "SQLite", "runtime", "critical", "%s, older than the minimum" % sstr, TODO["python"], now)
+        else:
+            self._set("runtime.sqlite", "SQLite", "runtime", "ok", "%s, supported" % sstr, now=now)
+
+    # -- alerting and last restart
+    def _eval_alerting(self, now):
+        chans = self._provider("alerting")
+        if not chans:
+            self._set("alerting.channels", "Alert channels", "alerting", "off", "Not set up. Alerts are off until a destination is set.",
+                      "Set a destination in Settings, then send a test.", now)
+            return
+        for c in chans:
+            self._set("alerting." + c["key"], c["label"], "alerting", c["state"], c["reading"], c.get("what_to_do"), now)
+
+    def _eval_last_restart(self, now):
+        prev = self.marker.previous
+        if not prev:
+            self._set("last_restart.last", "Last restart", "last_restart", "ok", "First start of this installation.", now=now)
+            return
+        at = runmark._parse_iso(prev.get("at")) or now
+        recent_unclean = prev["classification"] == "unclean" and now - at < 86400
+        self._set("last_restart.last", "Last restart", "last_restart", "warning" if recent_unclean else "ok", prev["text"],
+                  TODO["logs"] if recent_unclean else None, now, logs_filter="component=lifecycle")
+
+    # ---------------------------------------------------------------------------------- settle check (8.3)
+    def _begin_settle(self, prev, now):
+        """First start of a new version: compare against the baseline the previous version wrote to its marker."""
+        pm = getattr(self.marker, "previous_marker", None) or {}
+        if prev and pm.get("version") and pm.get("version") != self.version:
+            self._settle = {"state": "pending", "reasons": [], "checkpoints": [], "from": pm.get("version"),
+                            "baseline": pm.get("baseline") or {}}
+            self._settle_started = now
+            self._settle_job_failed = False
+            self._persist["settle"] = {"state": "pending", "version": self.version, "from": pm.get("version"),
+                                       "started_at": _iso(now)}
+            self._save_persist()
+        else:
+            saved = self._persist.get("settle")
+            if saved and saved.get("version") == self.version:
+                self._settle = {"state": saved.get("state", "none"), "reasons": saved.get("reasons", []), "checkpoints": []}
+                if saved.get("state") == "pending":    # restarted mid-window: it was not finished
+                    self._settle["state"] = "none"
+
+    def _settle_tick(self, now):
+        if self._settle_started is None or self._settle["state"] != "pending":
+            return
+        age = now - self._settle_started
+        base = self._settle.get("baseline") or {}
+        for cp in SETTLE_CHECKPOINTS_S:
+            if age >= cp and cp not in self._settle["checkpoints"]:
+                self._settle["checkpoints"].append(cp)
+                self._settle_compare(now, base)
+        if age >= SETTLE_WINDOW_S and self._settle["state"] == "pending":
+            self._finish_settle(now, passed=not self._settle["reasons"])
+
+    def _settle_compare(self, now, base):
+        reasons = self._settle["reasons"]
+        slope = (gauges.slope_per_second(self.ring.series("open_fds", gauges.SHORT_WINDOW_S, now)) or 0.0) * 60
+        if slope > max(0.5, float(base.get("fd_slope_per_min") or 0) * 3 + 0.5) and "open_files" not in reasons:
+            reasons.append("open_files")
+            self._settle["message"] = copy.SETTLE_WARNING
+        errs = self._errors_last_hour(now)
+        if errs > max(5, 3 * float(base.get("errors_per_hour") or 0)) and "errors" not in reasons:
+            reasons.append("errors")
+        conns = self.ring.latest("db_connections")
+        if conns and conns[1] > max(32, 2 * float(base.get("db_connections") or 0)) and "connections" not in reasons:
+            reasons.append("connections")
+        rss = self.ring.series("rss_bytes", 1800, now)
+        rs = gauges.slope_per_second(rss)
+        if rs and rss and rss[-1][1] and rs * 3600 / rss[-1][1] > max(0.20, float(base.get("rss_growth_per_hour") or 0) + 0.20) \
+                and "memory" not in reasons:
+            reasons.append("memory")
+        if getattr(self, "_settle_job_failed", False) and "job" not in reasons:
+            reasons.append("job")
+        if reasons and "message" not in self._settle:
+            self._settle["message"] = ("The new version is using more %s than before. Roll back from Updates, or restart and watch."
+                                       % {"errors": "errors", "connections": "archive connections", "memory": "memory",
+                                          "job": "failed scheduled work"}.get(reasons[0], "resources"))
+
+    def _finish_settle(self, now, passed):
+        self._settle["state"] = "passed" if passed else "failed"
+        self._persist["settle"] = {"state": self._settle["state"], "version": self.version, "reasons": self._settle["reasons"],
+                                   "finished_at": _iso(now), "from": self._settle.get("from")}
+        self._save_persist()
+        self.log("INFO" if passed else "WARN", "selfcheck.settle", "Post-upgrade settle check.",
+                 outcome="ok" if passed else "failed")
+        self._eval_updater(now)
+
+    def installed_info(self):
+        """{'version', 'at', 'from'}: when this version was first started here, and what ran before it (None if unknown)."""
+        return dict(self._persist.get("installed") or {"version": self.version, "at": None, "from": None})
+
+    @property
+    def settle(self):
+        return {"state": self._settle["state"], "reasons": list(self._settle["reasons"]),
+                "passed": True if self._settle["state"] == "passed" else (False if self._settle["state"] == "failed" else None),
+                "from_version": self._settle.get("from")}
+
+    # ---------------------------------------------------------------------------------- the answers (memory only)
+    def overall_state(self):
+        """ok / warning / critical for /healthz (Unknown and Off count as ok there)."""
+        with self._lock:
+            w = worst([i["state"] for i in self._items.values()])
+        return "ok" if w == "unknown" else w
+
+    def system_health(self, now=None):
+        now = self.clock() if now is None else now
+        with self._lock:
+            items = [dict(self._items[k]) for k in self._order]
+        by_section = {}
+        for it in items:
+            by_section.setdefault(it["section"], []).append(it)
+        sections = []
+        for key, label in SECTIONS:
+            its = by_section.get(key)
+            if not its:
+                continue
+            api_items = [api.HealthItem(key=i["key"], label=i["label"], state=i["state"], reading=i["reading"],
+                                        checked_at=i["checked_at"], what_to_do=i["what_to_do"], trend=i["trend"],
+                                        sparkline=i["sparkline"], projection_hours=i["projection_hours"],
+                                        logs_filter=i["logs_filter"], reason=i["reason"]) for i in its]
+            sections.append(api.HealthSection(key=key, label=label, state=worst([i.state for i in api_items]), items=api_items))
+        states = [i["state"] for i in items]
+        overall = worst(states) if items else "unknown"
+        prev = self.marker.previous
+        last = api.LastRestart(prev["classification"], prev["text"], prev.get("at")) if prev else None
+        warn = sum(1 for s in states if s == "warning")
+        crit = sum(1 for s in states if s == "critical")
+        sh = api.SystemHealth(overall=overall, generated_at=_iso(now), version=self.version,
+                              uptime_seconds=int(now - (self._started or now)), sections=sections, last_restart=last,
+                              warning_count=warn, critical_count=crit, summary_text=self._summary(overall, sections, warn, crit))
+        return sh.to_dict()
+
+    def _summary(self, overall, sections, warn, crit):
+        lines = ["System health: %s (%d warning, %d critical)." % (copy.STATUS_WORDS[overall], warn, crit)]
+        for s in sections:
+            for i in s.items:
+                if i.state in ("ok", "off"):
+                    continue
+                lines.append("%s - %s: %s. %s%s" % (s.label, i.label, copy.STATUS_WORDS[i.state], i.reading,
+                                                    (" What to do: %s" % i.what_to_do) if i.what_to_do else ""))
+        return "\n".join(lines)
+
+    def app_state(self, now=None):
+        """('ok'|'degraded'|'maintenance', [(part, state)], notice) for /api/status. Memory only; no numbers."""
+        now = self.clock() if now is None else now
+        with self._lock:
+            it = dict(self._items)
+        run = self.updater_run_fn()
+        parts = []
+        db_bad = self.breaker.is_open() or self._db_ok is False or any(d["part"] == "database" for d in self.degraded_reasons if self._db_ok is None)
+        parts.append(("database", "degraded" if db_bad else "ok"))
+        disk = it.get("disk.free")
+        parts.append(("disk", "degraded" if disk and disk["state"] == "critical" else "ok"))
+        for v in ("okta", "opa"):
+            i = it.get("integrations." + v)
+            parts.append((v, "degraded" if i and i["state"] in ("warning", "critical") else "ok"))
+        sch = it.get("jobs.scheduler")
+        parts.append(("scheduler", "degraded" if sch and sch["state"] == "critical" else "ok"))
+        if updater_switching(run):
+            return "maintenance", parts, copy_notice_maintenance()
+        bad = [p for p, s in parts if s == "degraded"]
+        if not bad:
+            return "ok", parts, None
+        notice = None
+        if "database" in bad:
+            notice = copy.DEGRADED_BAR["database"]["viewer"]
+        elif "okta" in bad or "opa" in bad:
+            vendor = "Okta" if "okta" in bad else "OPA"
+            v = self._vendors.get("okta" if "okta" in bad else "opa") or {}
+            as_of = _iso(v["last_ok"])[:16].replace("T", ", ") + " UTC" if v.get("last_ok") else "the last successful refresh"
+            notice = copy.DEGRADED_BAR["vendor"]["viewer"].format(vendor=vendor, as_of=as_of)
+        return "degraded", parts, notice
+
+    def status(self, now=None):
+        state, parts, notice = self.app_state(now)
+        alerting = any(c.get("state") in ("ok", "warning") for c in (self._provider("alerting") or []))
+        return api.StatusResponse(state=state, parts=[api.StatusPart(k, s) for k, s in parts], notice=notice,
+                                  alerting_on=alerting).to_dict()
+
+
+HEALTH_NEVER = copy.HEALTH_NEVER_CHECKED
+
+
+def copy_notice_maintenance():
+    from server import obs_errors
+    return obs_errors.BY_CODE["maintenance"].error
+
+
+# ---------------------------------------------------------------------------------- module-level hooks
+MONITOR = None
+
+
+def install(monitor):
+    global MONITOR
+    MONITOR = monitor
+    return monitor
+
+
+def get():
+    return MONITOR
+
+
+def note_scheduler_tick():
+    m = MONITOR
+    if m is not None:
+        m.note_scheduler_tick()
+
+
+def note_job(job, outcome, **kw):
+    m = MONITOR
+    if m is not None:
+        try:
+            m.note_job(job, outcome, **kw)
+        except Exception:
+            pass
+
+
+def note_vendor(vendor, status, date_header=None):
+    m = MONITOR
+    if m is not None:
+        try:
+            m.note_vendor(vendor, status, date_header)
+        except Exception:
+            pass
+
+
+def note_unexpected_error(kind="bug"):
+    m = MONITOR
+    if m is not None:
+        m.note_unexpected_error(kind)
+
+
+def classify_failure(exc):
+    """The closed error code for `exc` (and the side effects: reserve release, breaker, error count), or None for a bug."""
+    m = MONITOR
+    if m is not None:
+        return m.resource_error(exc)
+    return resilience.classify_exception(exc)

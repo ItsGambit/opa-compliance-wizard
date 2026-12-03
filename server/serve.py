@@ -48,6 +48,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import create_secret_folders as engine  # noqa: E402
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
+from server import obs_errors, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
 from server.gate_config import SESSION_COOKIE  # noqa: E402
@@ -478,6 +479,10 @@ def _reject_ambiguous_api_path(handler, path):
 # The two routes reachable without the nginx proxy secret in hosted mode
 # (see _reject_if_hosted_without_nginx's docstring for why each is safe).
 UNAUTHENTICATED_PATHS = frozenset({"/healthz", "/api/version"})
+# 5.59.0: while the archive breaker is open, an /api/ route that needs the archive answers 503 at once. These need none.
+API_PREFIX = "/api/"
+STATIC_INDEX_PATHS = ("/", "/index.html")   # served from memory (5.59.0), so the app shell loads with no free file handle
+BREAKER_EXEMPT_PATHS = frozenset({"/healthz", "/api/version", "/api/status", "/api/health/system", "/api/health/check_now"})
 
 
 def _reject_if_hosted_without_nginx(handler, path):
@@ -2238,6 +2243,7 @@ def _scheduler_loop():
     loop itself, previously only a print() that's easy to miss in
     systemd's journal, now also gets a real audit_log.jsonl entry)."""
     while not _scheduler_stop_event.is_set():
+        obs_health.note_scheduler_tick()  # 5.59.0: the self-check thread shows Critical when this stops
         # No HTTP request exists to correlate this tick with (see
         # engine.CORRELATION_ID's own docstring) -- a "sched-" prefixed
         # id, regenerated every poll, still ties together every sync
@@ -2406,6 +2412,17 @@ class StrictBindHTTPServer(ThreadingHTTPServer):
     # `systemctl restart` under traffic crash-looped until those expired and
     # deploy.sh's 5-second version check failed the deploy (seen live, 5.39.0).
     allow_reuse_address = os.name != "nt"
+
+    def get_request(self):
+        """5.59.0: out of open files while accepting a connection. Free the 16 reserve handles (the error page, the alert and
+        the diagnostics file need them), then accept once more; without this the accept loop spins on the error."""
+        try:
+            return super().get_request()
+        except OSError as exc:
+            if exc.errno in (errno.EMFILE, errno.ENFILE):
+                obs_health.classify_failure(exc)
+                return super().get_request()
+            raise
 
 
 # 5.53.0: the entry fields only the Settings unlock may read (see GET /api/settings/environments).
@@ -2731,13 +2748,24 @@ class Handler(SimpleHTTPRequestHandler):
             "Access-Control-Allow-Origin",
             origin if origin and origin in self._allowed_origins() else DEV_FRONTEND_ORIGIN,
         )
+        # 5.59.0: every response carries its reference, so a person can quote it and an administrator can find the log lines.
+        reference = engine.CORRELATION_ID.get()
+        if reference and not any(b.lower().startswith(b"x-ocw-reference:") for b in getattr(self, "_headers_buffer", [])):
+            self.send_header(obs_errors.REFERENCE_HEADER, reference)
         super().end_headers()
 
     def _send_json(self, status, payload):
+        # 5.59.0: every API error answers in the one shape (error, code, temporary, what_to_do, correlation_id) and a
+        # 503 says when to retry. `error` keeps its old meaning, so older front-end code keeps working.
+        extra = {}
+        if status >= 400:
+            payload, extra = obs_resilience.normalise_payload(status, payload, engine.CORRELATION_ID.get())
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for k, v in extra.items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -2747,14 +2775,105 @@ class Handler(SimpleHTTPRequestHandler):
         errors, KeyError internals) to any authenticated caller. The detail
         (with traceback) now goes to the server log only; the response
         carries a generic message plus the request's correlation id, which
-        is on every log line for this request, so an operator can find it."""
+        is on every log line for this request, so an operator can find it.
+
+        5.59.0: a resource fault (the archive will not open, the disk is full, no open files, no memory) is a 503 with a
+        reference and Retry-After instead of a 500, and tells the self-check thread, the reserve handles and the breaker."""
         correlation_id = engine.CORRELATION_ID.get()
+        code = obs_health.classify_failure(exc)
+        if code is None:
+            obs_health.note_unexpected_error("bug")
         engine.log("ERROR", f"Unhandled {type(exc).__name__} in {self.command} {urlparse(self.path).path}: "
                             f"{exc}\n{traceback.format_exc()}")
-        return self._send_json(500, {
-            "error": f"Internal server error (reference {correlation_id}). The details are in the server log.",
-            "correlation_id": correlation_id,
-        })
+        code = code or "internal"
+        spec = obs_errors.BY_CODE[code]
+        return self._send_json(spec.status, obs_resilience.error_payload(code, correlation_id))
+
+    def send_response(self, code, message=None):
+        self._ocw_response_started = True
+        super().send_response(code, message)
+
+    def send_error(self, code, message=None, explain=None):
+        """5.59.0: no person ever sees Python's bare "404 File not found". An /api/ path gets the one JSON error shape;
+        anything else gets a branded page served from memory (no file is opened to send it)."""
+        if not engine.CORRELATION_ID.get():
+            engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+        reference = engine.CORRELATION_ID.get()
+        path = urlparse(getattr(self, "path", "") or "").path
+        if code == 404 and message == "File not found" and self._static_exists(path):
+            code = 503   # the file is there but could not be opened: a resource fault, not a missing page
+            obs_health.classify_failure(OSError(errno.EMFILE, "open"))
+        self.log_error("code %d, message %s", code, message)
+        if path.startswith(API_PREFIX):
+            ecode = obs_errors.code_for_status(code)
+            if code == 503:
+                ecode = "open_files"
+            payload = obs_resilience.error_payload(ecode, reference)
+            body = json.dumps(payload).encode("utf-8")
+            headers = {"Content-Type": "application/json", obs_errors.REFERENCE_HEADER: reference}
+            status = code
+            if status == 503:
+                headers["Retry-After"] = str(obs_errors.RETRY_AFTER_S)
+        else:
+            kind = obs_resilience.page_kind_for_status(code)
+            status, headers, body = obs_resilience.render_error_page(
+                kind, reference, datetime.now(timezone.utc), evidence_unaffected=(code != 500),
+                is_admin=self._page_viewer_is_admin())
+            status = code if kind == "request" else status
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+    def _page_viewer_is_admin(self):
+        """Whether the error page shows the "Download diagnostics" link. Uses only the request's verified admin claim (the
+        sign-in gate's X-Auth-Is-Admin, honoured only when nginx's proxy secret matches) or, on a computer install, the local
+        operator. Nothing here reads the archive, so it works while the archive is down."""
+        headers = getattr(self, "headers", None)
+        if headers is None:
+            return False
+        try:
+            return bool(_can_admin(_owner_key_from_headers(headers), headers))
+        except Exception:
+            return False
+
+    def _static_exists(self, url_path):
+        try:
+            return os.path.exists(self.translate_path(url_path))
+        except Exception:
+            return False
+
+    def _guarded(self, inner):
+        """Runs a do_* method. A failure before or outside a route's own handlers (for example the archive refusing to
+        open while the session is set up) still answers with the error shape; while the archive breaker is open, routes
+        that need the archive answer 503 at once instead of trying again."""
+        self._ocw_response_started = False
+        try:
+            path = urlparse(self.path).path
+            monitor = obs_health.get()
+            if (monitor is not None and path.startswith(API_PREFIX) and path not in BREAKER_EXEMPT_PATHS
+                    and monitor.breaker.is_open() and not monitor.breaker.allow()):
+                if not engine.CORRELATION_ID.get():
+                    engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+                spec = obs_errors.BY_CODE["database_unavailable"]
+                return self._send_json(spec.status, obs_resilience.error_payload("database_unavailable", engine.CORRELATION_ID.get()))
+            return inner()
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except Exception as exc:
+            if self._ocw_response_started:
+                engine.log("ERROR", f"Unhandled {type(exc).__name__} after the response had started: {exc}")
+                return None
+            if not engine.CORRELATION_ID.get():
+                engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+            return self._send_internal_error(exc)
 
     def _allowed_hosts(self):
         """5.53.0: the Host header values a local-mode request may carry: the
@@ -4307,6 +4426,10 @@ class Handler(SimpleHTTPRequestHandler):
                     engine.log("WARN", f"healthz: archive check failed: {exc}")
                     checks["archive_writable"] = "error"
                 status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
+                _monitor = obs_health.get()
+                if _monitor is not None:
+                    # 5.59.0: the overall self-check state (ok / warning / critical; unknown counts as ok) for a loopback caller.
+                    checks["self_checks"] = _monitor.overall_state()
                 if DEPLOYMENT_MODE == "hosted" and not _request_is_from_nginx(self.headers):
                     # GATE-06 (external review, 2026-10-05): in hosted mode this
                     # is reachable by anyone who can reach the HTTPS port (nginx
@@ -4316,6 +4439,40 @@ class Handler(SimpleHTTPRequestHandler):
                     # the WARN lines above in the journal have them.
                     return self._send_json(200, {"status": status})
                 return self._send_json(200, {"status": status, "version": engine.SCRIPT_VERSION, "checks": checks})
+
+            if path == "/api/status":
+                # 5.59.0: any signed-in person. State only, no numbers and no detail; built from memory, so it answers
+                # while the archive is down. The page reads it every 30 seconds for the "something is wrong" bar.
+                _monitor = obs_health.get()
+                if _monitor is None:
+                    return self._send_json(200, {"state": "ok", "parts": [], "notice": None, "alerting_on": False})
+                return self._send_json(200, _monitor.status())
+
+            if path == "/api/health/system":
+                # 5.59.0: administrators only, no Settings unlock (the unlock is kept in the archive, and this page has to work
+                # when the archive cannot be opened). Memory only.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view System health."})
+                _monitor = obs_health.get()
+                if _monitor is None:
+                    return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
+                return self._send_json(200, _monitor.system_health())
+
+            if path == "/api/upgrade/whats_new":
+                # 5.59.0: the CHANGELOG entries between the version that ran before and the one running now, as plain text, from
+                # the file that ships with the release (nothing is fetched). Administrators only.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to read what changed."})
+                from server import obs_whats_new
+                _monitor = obs_health.get()
+                _info = _monitor.installed_info() if _monitor is not None else {"at": None, "from": None}
+                try:
+                    _text = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+                except OSError:
+                    _text = ""
+                return self._send_json(200, obs_whats_new.whats_new(
+                    _text, _info.get("from"), engine.SCRIPT_VERSION, _info.get("at"),
+                    _monitor.settle["passed"] if _monitor is not None else None))
 
             if path == "/api/whoami":
                 # Lets the frontend show who's logged in without decoding
@@ -4335,6 +4492,8 @@ class Handler(SimpleHTTPRequestHandler):
                 import audit_store
                 return self._send_json(200, {
                     "email": email, "is_local": email is None,
+                    # 5.59.0: when this version was first started here (Settings > About shows it to everyone who can sign in).
+                    "installed_at": (obs_health.get().installed_info().get("at") if obs_health.get() is not None else None),
                     "is_admin": _is_admin_from_headers(self.headers),
                     "can_admin": _can_admin(owner_key, self.headers),
                     # 5.51.0: on Windows, a data folder other users of the computer may read (None everywhere else); shown in About
@@ -5057,6 +5216,17 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             return self._send_internal_error(exc)
 
+        if path in STATIC_INDEX_PATHS:
+            shell = _index_html.get()
+            if shell is not None:
+                # 5.59.0: the app shell comes from memory (re-read when the file changes), so it loads when no handle is free.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(shell)))
+                self.end_headers()
+                self.wfile.write(shell)
+                return
+
         super().do_GET()
 
     # -----------------------------------------------------------------
@@ -5082,6 +5252,14 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, _local_env_name, _local_env_id = _session_snapshot(owner_key)
         try:
             payload = self._read_json_body()
+
+            if path == "/api/health/check_now":
+                # 5.59.0: "Check now" on System health: the 15-minute checks and the integrity check, on request.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to run a health check."})
+                _monitor = obs_health.get()
+                started, message = _monitor.check_now() if _monitor is not None else (False, "Health checks are not running.")
+                return self._send_json(200, {"started": started, "message": message})
 
             if path == "/api/banner":
                 # SECURITY FIX (external review, 2026-09-30): this had NO admin check at all. 5.53.0: the save is also an
@@ -6112,6 +6290,27 @@ def _remember_identity(owner_key, headers):
         engine.log("WARN", f"Could not record the identity of owner '{owner_key}': {type(exc).__name__}")
 
 
+
+_index_html = obs_resilience.StaticMemory(lambda: str(FRONTEND_DIST / "index.html"))
+
+
+def _install_request_guard():
+    """5.59.0: every do_* dispatcher runs inside Handler._guarded (the one error shape, the archive breaker). Wrapped here, not
+    renamed, so the route dispatchers keep their names (the authorisation matrix reads them)."""
+    def wrap(name):
+        inner = getattr(Handler, name)
+
+        def guarded(self):
+            return self._guarded(lambda: inner(self))
+        guarded.__name__ = name
+        return guarded
+    for name in ("do_GET", "do_POST", "do_DELETE", "do_HEAD"):
+        setattr(Handler, name, wrap(name))
+
+
+_install_request_guard()
+
+
 def _ensure_session_initialized(owner_key, headers=None):
     """Lazily runs _try_activate_saved_environment for an owner the first
     time any request from them arrives in this process -- avoids requiring
@@ -6125,6 +6324,27 @@ def _ensure_session_initialized(owner_key, headers=None):
         _seen_owners.add(owner_key)
     if not already_seen:
         _try_activate_saved_environment(owner_key)
+
+
+def _health_log(level, event, msg, **fields):
+    """The health code's log writer: structured when the 5.59.0 log (engine.log_event) is present, a plain line otherwise."""
+    component = event.split(".")[0] if "." in event else "selfcheck"
+    log_event = getattr(engine, "log_event", None)
+    if log_event is not None:
+        return log_event(level, {"archive": "archive", "lifecycle": "lifecycle"}.get(component, "selfcheck"), event, msg, **fields)
+    return engine.log("WARN" if level == "CRITICAL" else level, msg)
+
+
+def _make_health_monitor():
+    """5.59.0: the self-check thread's state (nothing runs until start_up / start_thread)."""
+    import audit_store
+    monitor = obs_health.HealthMonitor(
+        data_dir=engine._data_dir(), version=engine.SCRIPT_VERSION, db_path_fn=audit_store._audit_db_path,
+        expected_schema_fn=lambda: max(audit_store.MIGRATIONS), log_fn=_health_log,
+        scheduler_poll_s=SCHEDULER_POLL_INTERVAL_SECS)
+    engine.VENDOR_OBSERVER = obs_health.note_vendor
+    obs_health.install(monitor)
+    return monitor
 
 
 def _sweep_orphaned_scans():
@@ -6152,7 +6372,19 @@ def main():
     # Python process; a real fresh process start (every systemd restart)
     # crash-looped with "no such table: active_environments."
     import audit_store
-    audit_store.init_db()
+    monitor = _make_health_monitor()
+    try:
+        audit_store.init_db()
+    except Exception as exc:
+        # 5.59.0: an archive that cannot be opened (not a failed migration) no longer ends the process: it starts in degraded
+        # mode, says why on every page, and the self-check thread keeps trying. Anything else stops the start, as before.
+        if obs_resilience.classify_exception(exc) not in ("database_unavailable", "disk_full", "open_files"):
+            raise
+        engine.log("ERROR", f"The archive could not be opened at start-up ({type(exc).__name__}). Starting in degraded mode.")
+        monitor.degraded_reasons.append({"part": "database", "why": "The archive could not be opened at start-up."})
+        monitor.breaker.note_failure(); monitor.breaker.note_failure(); monitor.breaker.note_failure()
+    monitor.start_up()
+    monitor.marker.install_hooks(log_fn=_health_log, updater_switching_fn=obs_health.updater_switching)
     _sweep_orphaned_scans()
     audit_store._warn_if_shared_location()
 
@@ -6170,6 +6402,7 @@ def main():
         engine.log("WARN", f"Could not clean the evidence packages folder: {exc}")
 
     threading.Thread(target=_scheduler_loop, daemon=True).start()
+    monitor.start_thread()
 
     if not FRONTEND_DIST.exists():
         engine.log("WARN", f"{FRONTEND_DIST} does not exist yet -- run 'npm run build' in frontend/ first.")
@@ -6223,7 +6456,9 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         engine.log("INFO", "Stopping.")
+        monitor.marker.note_interrupt()
     finally:
+        monitor.stop()
         server.server_close()
 
 

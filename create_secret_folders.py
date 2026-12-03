@@ -2723,6 +2723,21 @@ def _is_connect_phase_error(reason):
     return isinstance(reason, (ConnectionRefusedError, socket.gaierror))
 
 
+# 5.59.0: System health learns how the vendors answer from the calls the app already makes (no extra call is ever made):
+# serve.py sets this to a function (vendor, status, date_header). It never raises and never sees a body or a URL.
+VENDOR_OBSERVER = None
+
+
+def _observe_vendor(error_cls, status, headers=None):
+    observer = VENDOR_OBSERVER
+    if observer is None:
+        return
+    try:
+        observer("okta" if error_cls is OktaApiError else "opa", status, headers.get("Date") if headers is not None else None)
+    except Exception:
+        pass
+
+
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
                       idempotent=None, rate_limit_wait=True):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
@@ -2789,8 +2804,10 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                 _record_rate_limit(url, resp.headers)
                 resp_headers = resp.headers
                 raw = resp.read()
+                _observe_vendor(error_cls, getattr(resp, "status", 200), resp_headers)
         except urllib.error.HTTPError as e:
             _record_rate_limit(url, e.headers)
+            _observe_vendor(error_cls, e.code, e.headers)
             try:
                 raw_body = e.read().decode("utf-8", errors="replace")
             except (OSError, http.client.HTTPException):
@@ -2826,6 +2843,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                     log("WARN", f"{method} {url} -> network error ({e.reason!r}), retrying ({error_attempt}/{MAX_RETRIES})...")
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
+            _observe_vendor(error_cls, "network")
             raise error_cls(API_STATUS_NETWORK, url, f"{type(e.reason).__name__}: {e.reason}") from e
         except (OSError, http.client.HTTPException) as e:
             # Raised while READING the response (timeout, reset, truncated
