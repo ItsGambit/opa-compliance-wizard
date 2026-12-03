@@ -149,6 +149,11 @@ ROUTES = {
     ("GET", "path == '/api/csv'"): Route("GET", "/api/csv?file=folders_template.csv", "open", None, 200),
     ("GET", "path == '/api/audit_log'"): Route("GET", "/api/audit_log", "admin", None, 200),
     ("GET", "path == '/api/access_control'"): Route("GET", "/api/access_control", "admin", None, 200),
+    # 5.59.0: the structured log (administrators only; reads are not behind the MFA unlock, a settings change is).
+    ("GET", "path == '/api/logs'"): Route("GET", "/api/logs", "admin", None, 200),
+    ("GET", "path == '/api/logs/download'"): Route("GET", "/api/logs/download", "admin", None, 200),
+    ("GET", "path == '/api/logs/settings'"): Route("GET", "/api/logs/settings", "admin", None, 200),
+    ("POST", "path == '/api/logs/settings'"): Route("POST", "/api/logs/settings", "admin", {}, 200),
     # 5.46.0: update-check status (read-only) and its on/off switch.
     ("GET", "path == '/api/upgrade/status'"): Route("GET", "/api/upgrade/status", "admin", None, 200),
     # 5.59.0: System health. /api/status is for any signed-in person; the page and "Check now" are administrators only.
@@ -416,6 +421,14 @@ def _who(sub, admin=False, session=None):
             "Cookie": f"{SESSION_COOKIE_NAME}={session or 'session-of-' + sub}"}
 
 
+@pytest.fixture(autouse=True)
+def _reset_log_rate_limits():
+    """5.59.0: the log download is limited to one per 30 seconds per administrator; every test starts with a clean slate."""
+    from server import logs_routes
+    logs_routes._last_download.clear()
+    logs_routes._last_view.clear()
+
+
 def _unlock(serve, sub, session=None, issuer="", ttl=600):
     """Opens the Settings unlock for this user's (default) session the way a completed MFA does, without the round trip."""
     fingerprint = serve._session_fingerprint({"Cookie": f"{SESSION_COOKIE_NAME}={session or 'session-of-' + sub}"})
@@ -482,7 +495,7 @@ ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
                 ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("POST", "/api/upgrade/preview"),
                 ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
-                ("POST", "/api/alerts/test")}
+                ("POST", "/api/alerts/test"), ("POST", "/api/logs/settings")}
 
 
 def _is_unlock_gated(route):
@@ -875,6 +888,9 @@ def test_unhandled_exceptions_return_a_generic_message_with_a_reference(matrix_s
     logged = []
     real_log = engine.log
     monkeypatch.setattr(engine, "log", lambda level, msg: (logged.append((level, msg)), real_log(level, msg)))
+    real_log_error = engine.log_error  # 5.59.0: the detail goes to the structured log as an error line (scrubbed when written)
+    monkeypatch.setattr(engine, "log_error", lambda comp, event, msg, exc, **kw: (
+        logged.append(("ERROR", str(exc))), real_log_error(comp, event, msg, exc, **kw)))
     monkeypatch.setattr(engine, "get_banner_config", boom)
     monkeypatch.setattr(engine, "set_banner_config", boom)
     monkeypatch.setattr(engine, "delete_environment", boom)
@@ -2016,7 +2032,7 @@ UNLOCK_READS = [
     ("GET", "/api/access_control", None), ("GET", "/api/shared_permissions", None), ("GET", "/api/archives/orphaned", None),
     ("GET", "/api/upgrade/status", None),
     ("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", None),
-    ("POST", "/api/upgrade/preview", {}), ("POST", "/api/upgrade/check", {}),
+    ("POST", "/api/upgrade/preview", {}), ("POST", "/api/upgrade/check", {}), ("POST", "/api/logs/settings", {}),
 ]
 
 
@@ -2464,7 +2480,7 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
              ("GET", "path == '/api/upgrade/bundle'"), ("POST", "path == '/api/upgrade/preview'"),
              ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
                  ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
-                 ("POST", "path == '/api/alerts/test'")]
+                 ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'")]
     for key in gated:
         src = ast.unparse(nodes[key])
         assert "self._require_settings_unlock()" in src, key

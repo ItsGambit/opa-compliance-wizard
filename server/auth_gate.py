@@ -204,20 +204,31 @@ except ImportError:  # imported as server.auth_gate
 # this is a wholly separate process with no existing import relationship
 # to the engine module, and introducing one just for logging would be a
 # bigger structural change than this phase needs.
-CORRELATION_ID = contextvars.ContextVar("correlation_id", default=None)
+try:  # 5.59.0: the gate writes the same structured log as the app, to logs/gate.jsonl (server/ocwlog.py)
+    try:
+        from server import ocwlog
+    except ImportError:  # run as a script: server/ is on the path, not its parent
+        import ocwlog
+except Exception:  # noqa: BLE001  logging must never stop the gate from starting
+    ocwlog = None
+
+CORRELATION_ID = ocwlog.CORRELATION_ID if ocwlog is not None else contextvars.ContextVar("correlation_id", default=None)
+GATE_LOG = ocwlog.Logger("gate", rotate_mb=5, keep_total_mb=20) if ocwlog is not None else None
 
 
 def log(level, message):
-    record = {
-        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        "level": level,
-        "msg": message,
-    }
-    correlation_id = CORRELATION_ID.get()
-    if correlation_id:
-        record["correlation_id"] = correlation_id
-    stream = sys.stderr if level in ("WARN", "ERROR") else sys.stdout
-    print(json.dumps(record), file=stream)
+    """One call shape for the gate's 17 call sites: WARN and ERROR become typed events, the rest `legacy`; the free text is
+    scrubbed when it is written (it names Okta subject ids)."""
+    if GATE_LOG is None:  # the shared module could not be loaded: the old console line
+        record = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), "level": level, "msg": message}
+        correlation_id = CORRELATION_ID.get()
+        if correlation_id:
+            record["correlation_id"] = correlation_id
+        print(json.dumps(record), file=sys.stderr if level in ("WARN", "ERROR") else sys.stdout)
+        return
+    lvl = ocwlog.normalise_level(level)
+    event = "op.warning" if lvl == "WARN" else "op.error" if lvl in ("ERROR", "CRITICAL") else "legacy"
+    GATE_LOG.emit(lvl, "gate", event, message, {"outcome": "ok"} if level == "SUCCESS" else {})
 
 
 # Every value below is deployment-specific -- which Okta org, which OIDC
@@ -1246,6 +1257,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8767)
     args = parser.parse_args()
+    if GATE_LOG is not None:
+        GATE_LOG.configure(os.environ.get("OPA_DATA_DIR") or str(Path(__file__).resolve().parent.parent))  # console only if it cannot
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     log("SUCCESS", f"Okta auth gate listening on 127.0.0.1:{args.port}, issuer={OKTA_ISSUER}")
     server.serve_forever()

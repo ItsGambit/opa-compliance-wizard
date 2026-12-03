@@ -1037,7 +1037,8 @@ def test_verify_stepup_refuses_a_malformed_action_id_in_a_valid_cookie(gate_serv
 def test_refused_next_link_logs_only_the_host(gate, capsys):
     assert gate._next_link('<https://other.okta.example/api/v1/a?after=SECRETCURSOR>; rel="next"') is gate._FOREIGN_LINK
     err = capsys.readouterr().err
-    assert "other.okta.example" in err and "SECRETCURSOR" not in err
+    # 5.59.0: the line is scrubbed when written (spec 10.2): the host is replaced by a placeholder, the cursor never appears
+    assert "refused a Link" in err and "SECRETCURSOR" not in err and "other.okta.example" not in err
 
 
 def test_jwks_client_timeout_fits_inside_nginx_proxy_timeout(gate):

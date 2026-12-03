@@ -84,6 +84,8 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+from server import ocwlog as _ocwlog
+
 SCRIPT_VERSION = "5.58.1"
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 # ENG2-12: OPA's spec documents no pattern or length for a secret-folder
@@ -764,6 +766,7 @@ def _row_to_environment_meta(row):
         "okta_url": row["okta_url"] or "",
         "shared": bool(row["shared"]),
     }
+    _ocwlog.note_tenant(meta["base_domain"], meta["team_name"], meta["key_id"], meta["okta_url"])  # the log scrubs these literals
     schedule_row = conn.execute(
         "SELECT * FROM sync_schedules WHERE environment_id = ?", (row["environment_id"],)
     ).fetchone()
@@ -1150,7 +1153,7 @@ def _undo_keyring_writes(written):
             else:
                 keyring_set(env_id, field, previous)
         except Exception as exc:
-            log("ERROR", f"Could not undo a credential write for environment {env_id} ({field}): {type(exc).__name__}")
+            log_error("config", "op.error", "Could not undo a credential write for an environment.", exc, level="ERROR")
 
 
 def _resolve_environment_target(conn, name, owner, is_admin, environment_id):
@@ -1275,7 +1278,7 @@ def _undo_environment_row(conn, target_id, is_create, previous, written):
             conn.commit()
         except Exception as exc:
             conn.rollback()
-            log("ERROR", f"Could not undo the environment row for {target_id}: {type(exc).__name__}")
+            log_error("config", "op.error", "Could not undo an environment row.", exc, level="ERROR")
 
 
 class EnvironmentTargetChanged(Exception):
@@ -1546,7 +1549,7 @@ def delete_environment(name, owner=LOCAL_OWNER_KEY, is_admin=False, environment_
     try:
         cache_removed = audit_store.delete_opa_model_cache(target_id)
     except Exception as exc:
-        log("WARN", f"The stored OPA scan of a deleted environment could not be removed now ({type(exc).__name__}); the next start-up removes it.")
+        log_error("archive", "op.warning", "The stored OPA scan of a deleted environment could not be removed now; the next start-up removes it.", exc, level="WARN")
     archive_counts = audit_store.purge_environment_archive(target_id) if purge_archive else None
     return {"was_active": was_active, "environment_id": target_id, "archive": archive_counts, "opa_scan_removed": cache_removed}
 
@@ -1801,9 +1804,7 @@ def migrate_legacy_environments_json():
                 if len(credentialed) == 1:
                     resolved_id = credentialed[0]
                 else:
-                    log("WARN", f"Archive collision for '{bare_name}': {len(candidate_ids)} candidate environment_ids, "
-                                 f"{len(credentialed)} with a stored credential -- using the first candidate "
-                                 f"({candidate_ids[0]}) rather than guessing further. Verify this is correct.")
+                    log_event("WARN", "archive", "op.warning", "An archive name matched several environments; the first candidate was used. Verify that it is the right one.")
                     resolved_id = candidate_ids[0]
             before_events = conn.execute("SELECT COUNT(*) FROM events WHERE environment_id = ?", (bare_name,)).fetchone()[0]
             before_sync_state = conn.execute("SELECT COUNT(*) FROM sync_state WHERE environment_id = ?", (bare_name,)).fetchone()[0]
@@ -1901,8 +1902,7 @@ def _audit_log_exclusive(path, require_os_lock=False):
                         f"({type(exc).__name__}); check its owner and permissions."
                     ) from exc
                 _audit_os_lock_down_until = time.monotonic() + AUDIT_LOG_LOCK_RETRY_AFTER_SECS
-                log("WARN", f"Audit log: cross-process lock unavailable ({type(exc).__name__}); using the "
-                            f"in-process lock only for the next {AUDIT_LOG_LOCK_RETRY_AFTER_SECS} s.")
+                log_error("archive", "audit.lock_unavailable", "Audit log: cross-process lock unavailable; using the in-process lock only for a short time.", exc, level="WARN")
         try:
             yield
         finally:
@@ -1994,8 +1994,7 @@ def log_audit_event(actor_email, actor_sub, action, details=None, client_ip=None
             finally:
                 os.close(fd)
     except OSError as exc:
-        log("ERROR", f"Audit log append FAILED ({type(exc).__name__}: {exc.strerror}); the action itself completed. "
-                     f"Unrecorded entry: action={action} actor_sub={actor_sub} at={entry['timestamp']}")
+        log_error("archive", "audit.write_failed", f"Audit log append FAILED; the action itself completed. Unrecorded action: {action}.", exc, level="ERROR")
     return entry
 
 
@@ -2245,10 +2244,10 @@ def _backfill_mfa_log_events_locked(lookup_fn, max_lookups, now):
         try:
             found = lookup_fn(entry["actor_sub"], entry["timestamp"])
         except MfaLookupEntryRejected as exc:
-            log("WARN", f"MFA log backfill: lookup refused for the entry at {entry['timestamp']}: {exc}")
+            log_error("auth", "op.warning", "MFA log backfill: a lookup was refused for one entry.", exc, level="WARN")
             found, rejected = None, True
         except Exception as exc:  # MfaLookupUnavailable, or a transport error the caller didn't map
-            log("WARN", f"MFA log backfill stopped: lookup unavailable ({type(exc).__name__}: {exc})")
+            log_error("auth", "op.warning", "MFA log backfill stopped: the lookup is unavailable.", exc, level="WARN")
             break
         details = dict(entry["details"])
         if found is not None:
@@ -2330,7 +2329,7 @@ _rate_limit_state = {}  # host -> {"remaining": int, "reset": int}
 # there's no request to correlate with at all (CLI usage, this script's
 # own module-level warnings, a scheduler tick before it's generated its
 # own id -- see server/serve.py's _scheduler_loop).
-CORRELATION_ID = contextvars.ContextVar("correlation_id", default=None)
+CORRELATION_ID = _ocwlog.CORRELATION_ID  # one context variable for the engine and the structured log (server/ocwlog.py)
 
 
 # 5.51.0: cooperative cancellation for the long background jobs (the OPA scan, the System Log sync, the Okta captures).
@@ -2376,29 +2375,29 @@ def _cancellable_sleep(seconds):
 
 
 def log(level, message):
-    """Writes one JSON-line log record to stdout (WARN/ERROR to stderr,
-    matching this function's pre-Phase-8 stream split) -- machine-
-    parseable (one `json.loads` per line) instead of the previous
-    colorized `[timestamp] [LEVEL] message` plaintext, so a real log
-    aggregator (or just `jq`) can filter/group by level or
-    correlation_id without regex. Signature is UNCHANGED from before
-    this phase (still just `log(level, message)`) -- every existing
-    call site across this file/audit_store.py needed zero changes; only
-    this function's own body did."""
-    record = {
-        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        "level": level,
-        "msg": message,
-    }
-    correlation_id = CORRELATION_ID.get()
-    if correlation_id:
-        record["correlation_id"] = correlation_id
-    stream = sys.stderr if level in ("WARN", "ERROR") else sys.stdout
-    print(json.dumps(record), file=stream)
+    """The old one-line log call (signature unchanged). Since 5.59.0 it goes to the structured log as a `legacy` event
+    (server/ocwlog.py): written to the log file by a background writer when one is configured, to the console in the
+    same JSON-line shape when not. The free text is scrubbed at write time. New call sites use log_event."""
+    _ocwlog.log_legacy(level, message)
+
+
+def log_event(level, component, event, msg, **fields):
+    """The typed log call (5.59.0): `event` is a code from the registry in server/obs_schema.py, `fields` only names in that
+    schema (anything else raises in tests and is dropped in production). Never blocks; never raises in production."""
+    _ocwlog.log_event(level, component, event, msg, **fields)
+
+
+logged_job = _ocwlog.logged_job
+job_outcome = _ocwlog.job_outcome  # a job's own failure, partial or cancel path tells the log what really happened
+
+
+def log_error(component, event, msg, exc, level="ERROR", **fields):
+    """An error line with the exception's class, a fixed kind label, the scrubbed text and file:line:function frames."""
+    _ocwlog.log_event(level, component, event, msg, **{**_ocwlog.error_fields(exc), **fields})
 
 
 def die(message):
-    log("ERROR", message)
+    log_event("ERROR", "cli", "cli.command", message)
     sys.exit(1)
 
 
@@ -2516,8 +2515,7 @@ def _wait_if_rate_limited(url):
         return
     wait_secs = _clamp_wait(state["reset_monotonic"] - time.monotonic()) + RATE_LIMIT_WAIT_BUFFER_SECS
     if wait_secs > RATE_LIMIT_WAIT_BUFFER_SECS:
-        log("WARN", f"Rate limit nearly exhausted for {_rate_limit_host(url)} "
-                     f"({state['remaining']} request(s) left) -- waiting {wait_secs:.0f}s for the window to reset...")
+        log_event("WARN", None, "vendor.rate_limited", "A vendor API is nearly out of requests for this window; waiting for it to reset.")
         _cancellable_sleep(wait_secs)
         return wait_secs
     return 0.0
@@ -2665,8 +2663,7 @@ def _next_page_path(base_url, headers, seen, error_cls, what):
                             "a pagination link to another origin points at a different collection")
         if _CROSS_ORIGIN_WARNED not in seen:
             seen.add(_CROSS_ORIGIN_WARNED)
-            log("WARN", f"{what}: pagination link names another origin ({target.netloc or '?'}); "
-                         "following its path on the configured origin only.")
+            log_event("WARN", None, "op.warning", "A pagination link names another origin; following its path on the configured origin only.")
     if path in seen:
         raise error_cls(API_STATUS_INVALID_RESPONSE, what, "pagination loop: the next-page link repeats a page")
     if len(seen) > MAX_LIST_PAGES:
@@ -2817,9 +2814,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                 wait_secs = _retry_after_secs(e.headers)
                 if (rate_limit_wait and rate_limit_attempt <= MAX_RATE_LIMIT_RETRIES
                         and waited + wait_secs <= RATE_LIMIT_TOTAL_BUDGET_SECS):
-                    log("WARN", f"{method} {url} -> HTTP 429 (rate limited); "
-                                f"waiting {wait_secs:.0f}s before retry "
-                                f"({rate_limit_attempt}/{MAX_RATE_LIMIT_RETRIES})...")
+                    log_event("WARN", None, "vendor.retrying", "A vendor API answered 429 (rate limited); waiting before the retry.", status=429)
                     _cancellable_sleep(wait_secs)
                     waited += wait_secs
                     continue
@@ -2832,7 +2827,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
             if e.code in RETRYABLE_STATUS_CODES and idempotent:
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log("WARN", f"{method} {url} -> HTTP {e.code}, retrying ({error_attempt}/{MAX_RETRIES})...")
+                    log_event("WARN", None, "vendor.retrying", "A vendor API answered with an error status; retrying.", status=e.code if isinstance(e.code, int) and 100 <= e.code <= 599 else 500)
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
             raise error_cls(e.code, url, raw_body) from None
@@ -2840,7 +2835,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
             if idempotent or _is_connect_phase_error(e.reason):
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log("WARN", f"{method} {url} -> network error ({e.reason!r}), retrying ({error_attempt}/{MAX_RETRIES})...")
+                    log_event("WARN", None, "vendor.retrying", "A vendor API call hit a network error; retrying.", err=type(e).__name__)
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
             _observe_vendor(error_cls, "network")
@@ -2851,8 +2846,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
             if idempotent:
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
-                    log("WARN", f"{method} {url} -> {type(e).__name__} reading the response, retrying "
-                                f"({error_attempt}/{MAX_RETRIES})...")
+                    log_event("WARN", None, "vendor.retrying", "A vendor API reply could not be read; retrying.", err=type(e).__name__)
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
             raise error_cls(API_STATUS_NETWORK, url, f"{type(e).__name__} while reading the response") from e
@@ -2922,7 +2916,7 @@ class OpaClient:
             # token can't fix that, so don't spend a token exchange and a
             # second request on it.
             if e.status == 401 and not _retried_auth and "missing capability" not in str(e.body).lower():
-                log("WARN", "Bearer token rejected (401); refreshing and retrying once...")
+                log_event("WARN", None, "vendor.retrying", "A bearer token was rejected (401); refreshing it and retrying once.")
                 with self._token_lock:
                     if self.bearer_token == token_used:
                         self._fetch_token()
@@ -2956,8 +2950,7 @@ class OpaClient:
                 items.extend(resp[LIST_ENVELOPE_KEY])
             else:
                 # The shape only: the body can carry tenant data (ENG1-09).
-                log("WARN", f"Unexpected list response shape from {path.split('?')[0]} "
-                             f"({type(resp).__name__}), treating the page as empty.")
+                log_event("WARN", None, "op.warning", "A vendor list reply had an unexpected shape; treating the page as empty.")
             next_path = _next_page_path(self.base_url, headers, seen, OpaApiError, path.split("?")[0])
         return items
 
@@ -3649,8 +3642,7 @@ class OktaClient:
             pages += 1
         complete = not next_path
         if not complete:
-            log("WARN", f"get_system_log hit max_pages={max_pages} with more pages remaining; "
-                         f"results are truncated to the first {len(events)} events.")
+            log_event("WARN", None, "op.warning", "The System Log read hit its page limit with more pages remaining; the results are truncated.", rows=len(events))
         return events, complete
 
 
@@ -3681,17 +3673,17 @@ def parse_rows(rows, warn=True):
         raw_path = (row.get("path") or "").strip()
         if not raw_path:
             if warn:
-                log("WARN", f"Row {row_num}: empty path, skipping.")
+                log_event("WARN", "cli", "cli.command", f"Row {row_num}: empty path, skipping.")
             continue
         segments = tuple(seg.strip() for seg in raw_path.split("/") if seg.strip())
         if not segments:
             if warn:
-                log("WARN", f"Row {row_num}: path '{raw_path}' has no usable segments, skipping.")
+                log_event("WARN", "cli", "cli.command", f"Row {row_num}: path '{raw_path}' has no usable segments, skipping.")
             continue
 
         description = (row.get("description") or "").strip()
         if segments in seen_paths and description and warn:
-            log("WARN", f"Row {row_num}: duplicate path '{'/'.join(segments)}', keeping first description.")
+            log_event("WARN", "cli", "cli.command", f"Row {row_num}: duplicate path '{'/'.join(segments)}', keeping first description.")
         seen_paths.add(segments)
         if description and segments not in descriptions:
             descriptions[segments] = description
@@ -3742,10 +3734,9 @@ def validate_names(ordered_paths):
     that aborts whatever hasn't been created yet."""
     invalid = [path for path in ordered_paths if not is_valid_folder_name(path[-1])]
     if invalid:
-        log("ERROR", "These folder names will be rejected (only A-Z a-z 0-9 . _ - are allowed, "
-                     f"at most {FOLDER_NAME_MAX_LEN} characters, and not '.' or '..'):")
+        log_event("ERROR", "cli", "cli.command", "These folder names will be rejected (only A-Z a-z 0-9 . _ - are allowed, " f"at most {FOLDER_NAME_MAX_LEN} characters, and not '.' or '..'):")
         for path in invalid:
-            log("ERROR", f"  '{path[-1]}' (from path '{'/'.join(path)}')")
+            log_event("ERROR", "cli", "cli.command", f" '{path[-1]}' (from path '{'/'.join(path)}')")
         die("Fix the CSV and re-run.")
 
 
@@ -5280,7 +5271,7 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             except OktaApiError as exc:
                 if status != "ok":
                     raise
-                log("WARN", f"Access evidence: live top-up failed ({type(exc).__name__}); using the archive only.")
+                log_error("scan", "op.warning", "Access evidence: the live top-up failed; using the archive only.", exc, level="WARN")
                 record["live_error"] = "the live System Log could not be read"
                 record["live_complete"] = False
         fetched[key] = record
@@ -5431,12 +5422,12 @@ def _merged_sync_schedule(meta):
     # rejects such values outright now.
     hours = merged.get("interval_hours")
     if hours is not None and (isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= 168):
-        log("WARN", f"sync schedule for '{meta.get('name')}' has an invalid stored interval_hours={hours!r}; using the daily run")
+        log_event("WARN", "config", "op.warning", "A stored sync schedule has an invalid interval; using the daily run.")
         merged["interval_hours"] = None
     for field in ("retention_days", "retention_max_size_mb"):
         value = merged.get(field)
         if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value < 1):
-            log("WARN", f"sync schedule for '{meta.get('name')}' has an invalid stored {field}={value!r}; treating it as no limit")
+            log_event("WARN", "config", "op.warning", "A stored sync schedule has an invalid limit; treating it as no limit.")
             merged[field] = None
     return merged
 
@@ -6332,8 +6323,7 @@ def build_service_accounts_report_from_archive(client, environment_id, rotation_
             # saas and okta) -- surfaced as a count and logged, never
             # silently resolved. The roster stays authoritative.
             warnings["conflicting_family_markers"] += 1
-            log("WARN", f"service_accounts_report: conflicting family markers {sorted(voted)} "
-                        f"(roster says {roster_kind!r}) for one account id")
+            log_event("WARN", "scan", "op.warning", "The service-accounts report found conflicting family markers for one account id.")
         if roster_kind:
             return roster_kind
         for kind in ("saas", "okta"):
@@ -6582,7 +6572,7 @@ def build_access_model(client, okta_client=None, on_progress=None):
             if exc.status in (401, 403, 404):
                 warnings.append({"section": label, "status": exc.status,
                                  "message": f"{label}: not available to this service key (HTTP {exc.status}); shown as empty."})
-                log("WARN", f"Access model: {label} unavailable (HTTP {exc.status}); continuing without it.")
+                log_event("WARN", "scan", "op.warning", f"Access model: {label} unavailable; continuing without it.", err=type(exc).__name__)
                 return []
             raise
 
@@ -6782,7 +6772,7 @@ def build_access_model(client, okta_client=None, on_progress=None):
         try:
             return client.list_user_groups(user.get("name"))
         except OpaApiError as exc:
-            log("WARN", f"Could not fetch groups for user '{user.get('name')}': {exc}")
+            log_error(None, "op.warning", "Could not fetch the groups of one user.", exc, level="WARN")
             return None  # not []: "no groups" and "could not be read" must differ (5.45.0)
 
     # ENG2-08 (external review, 2026-10-05): one call per user, independent
@@ -7212,7 +7202,7 @@ def resolve_existing_folders(client, resource_group_id, project_id, ordered_path
         if path is None:
             continue
         if path in path_to_id:
-            log("WARN", f"Tenant already has more than one folder at '{'/'.join(path)}'; using the first one found.")
+            log_event("WARN", "cli", "cli.command", f"Tenant already has more than one folder at '{'/'.join(path)}'; using the first one found.")
             continue
         path_to_id[path] = fid
         paths_by_name.setdefault(path[-1].casefold(), []).append(path)
@@ -7234,15 +7224,15 @@ def resolve_existing_folders(client, resource_group_id, project_id, ordered_path
 def print_plan(ordered_paths, existing, collisions, name_in_use=None, case_variants=None):
     name_in_use = name_in_use or {}
     if collisions:
-        log("WARN", "Name collisions detected -- OPA requires folder names to be unique per project:")
+        log_event("WARN", "cli", "cli.command", "Name collisions detected -- OPA requires folder names to be unique per project:")
         for name, paths in collisions.items():
             where = ", ".join("/".join(p) for p in paths)
-            log("WARN", f"  '{name}' is used at multiple positions: {where}")
-        log("WARN", "Only the first folder created with each name will succeed; the rest will error with 409.")
+            log_event("WARN", "cli", "cli.command", f" '{name}' is used at multiple positions: {where}")
+        log_event("WARN", "cli", "cli.command", "Only the first folder created with each name will succeed; the rest will error with 409.")
     if case_variants:
-        log("WARN", "Names that differ only by letter case (OPA may treat them as the same name):")
+        log_event("WARN", "cli", "cli.command", "Names that differ only by letter case (OPA may treat them as the same name):")
         for _key, paths in case_variants.items():
-            log("WARN", f"  {', '.join('/'.join(p) for p in paths)}")
+            log_event("WARN", "cli", "cli.command", f" {', '.join('/'.join(p) for p in paths)}")
 
     log("INFO", "Planned folder tree:")
     for path in ordered_paths:
@@ -7287,7 +7277,7 @@ def execute_plan(client, resource_group_id, project_id, ordered_paths, descripti
         parent_id = folder_ids.get(path[:-1]) if len(path) > 1 else None
         if len(path) > 1 and not parent_id:
             msg = f"Parent path '{'/'.join(path[:-1])}' was not created successfully; skipping."
-            log("ERROR", msg)
+            log_event("ERROR", "cli", "cli.command", msg)
             results.append((path, "", "error", msg))
             continue
 
@@ -7304,7 +7294,7 @@ def execute_plan(client, resource_group_id, project_id, ordered_paths, descripti
             results.append((path, new_id, "created", ""))
             log("SUCCESS", f"Created '{'/'.join(path)}' (id={new_id})")
         except OpaApiError as e:
-            log("ERROR", f"Failed to create '{'/'.join(path)}': {e}")
+            log_event("ERROR", "cli", "cli.command", f"Failed to create '{'/'.join(path)}': {e}")
             results.append((path, "", "error", str(e)))
             if _is_network_error(e):
                 network_failed = True

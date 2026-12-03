@@ -19,53 +19,17 @@ from test_obs_alerts_routes_5590 import rig  # noqa: F401  (fixture for V-29)
 from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig builds on)
 
 
+# V-1 to V-8, V-10 and V-11 (the structured log and the Logs routes, WP1) are built and run in tests/test_ocwlog_5590.py:
+#   V-1 test_v01_*; V-2 test_v02_*; V-3 test_v03_* (write-time scrub, hostile input) and the property test; V-4 test_v04_*;
+#   V-5 test_v05_* (two tests); V-6 test_v06_* and the no-handles test; V-7 test_v07_*; V-8 test_v08_*; V-10 test_v10_*;
+#   V-11 test_v11_*; the enqueue budget (the log part of V-30) is test_enqueue_costs_at_most_50us_median_and_200us_p99.
 def _pending(lane, area, text):
     return pytest.mark.xfail(run=False, strict=True, reason="[%s/%s] %s" % (lane, area, text))
 
 
-@_pending('server', 'log', 'every log line parses as JSON, has v, ts with real milliseconds, level, component, event, msg, and only schema fields (use obs_schema.validate_line)')
-def test_v01_log():
-    raise NotImplementedError("V-1")
-
-@_pending('server', 'log', 'every route in the authorisation matrix has a template; a request to each writes exactly one request line with that template, status and duration; no query string or path id in any line')
-def test_v02_log():
-    raise NotImplementedError("V-2")
-
-@_pending('server', 'log', 'the redaction suite finds no seeded marker in any log, activity, outbox, metrics, alert or error-page output')
-def test_v03_log():
-    raise NotImplementedError("V-3")
-
-@_pending('server', 'log', 'with the writer queue full, requests are not delayed, lines are dropped and counted, and the count shows on System health')
-def test_v04_log():
-    raise NotImplementedError("V-4")
-
-@_pending('server', 'log', 'rotation and retention by size and by age with a fake clock; total never exceeds the cap; DEBUG reverts after an hour')
-def test_v05_log():
-    raise NotImplementedError("V-5")
-
-@_pending('server', 'log', 'with the archive database unreadable and the handle limit reached, log lines are still written, the Logs API answers and the error page is served')
-def test_v06_log():
-    raise NotImplementedError("V-6")
-
-@_pending('server', 'log', '300 identical errors in 60 seconds produce at most 8 lines and a correct repeat total')
-def test_v07_log():
-    raise NotImplementedError("V-7")
-
-@_pending('server', 'log', 'the count of legacy engine.log calls is not above obs_schema.LEGACY_CALL_RATCHET')
-def test_v08_log():
-    raise NotImplementedError("V-8")
-
 @_pending('pages', 'logs_page', 'an administrator can filter by level, component, time and reference; a viewer gets 403 from every logs, health and activity route and sees no navigation entry')
 def test_v09_logs_page():
     raise NotImplementedError("V-9")
-
-@_pending('server', 'logs_page', 'a reference shown on an error page finds its request line and its error line in one search')
-def test_v10_logs_page():
-    raise NotImplementedError("V-10")
-
-@_pending('server', 'logs_page', 'a download is redacted, capped, rate-limited and recorded (logs.downloaded with a matching SHA-256); viewing is recorded once per hour')
-def test_v11_logs_page():
-    raise NotImplementedError("V-11")
 
 @_pending('server', 'health', 'replay of the 2026-12-02 leak rate with a fake clock: Warning with a projection within 30 minutes of start; Critical at least 2 hours before the limit (lab replay is separate)')
 def test_v12_health():

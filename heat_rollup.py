@@ -341,6 +341,7 @@ def build_job(environment_id, environment_name=None, trigger="scheduled", actor_
     import create_secret_folders as engine
     lock = _lock_for(environment_id)
     if not lock.acquire(blocking=False):
+        engine.job_outcome("skipped")
         return {"events_counted": 0, "chunks": 0, "ready": False, "busy": True}
     try:
         detail = {"name": environment_name, "trigger": trigger}
@@ -348,12 +349,15 @@ def build_job(environment_id, environment_name=None, trigger="scheduled", actor_
         try:
             result = _refresh_locked(environment_id)
         except engine.JobCancelled:
+            engine.job_outcome("cancelled")
             engine.log_audit_event(actor_email, actor_sub, "heat_map.build_stopped", detail)
             return {"events_counted": 0, "chunks": 0, "ready": False, "stopped": True}
         except Exception as exc:
+            engine.job_outcome("failed", exc)
             retry = record_failure(environment_id, exc)
             engine.log_audit_event(actor_email, actor_sub, "heat_map.build_failed", {**detail, "error": type(exc).__name__, "retry_at": retry})
             return {"events_counted": 0, "chunks": 0, "ready": False, "failed": True, "error": _reason(exc), "retry_at": retry}
+        engine.job_outcome("ok", rows=result.get("events_counted"))
         engine.log_audit_event(actor_email, actor_sub, "heat_map.build_finished",
                                {**detail, "events_counted": result["events_counted"], "chunks": result["chunks"], "max_lock_ms": result["max_lock_ms"]})
         return result

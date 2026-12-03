@@ -465,12 +465,18 @@ def _revocation_step(st, installed_user_agent):
     return outcomes
 
 
-def run_check(installed_version, now=None, force=False, trigger="scheduler", actor=None, channel=None):
+def run_check(*args, **kwargs):
+    """One full check (see _run_check); 5.59.0: written to the structured log as the job `update_check`."""
+    return _engine().logged_job("update_check", "updater")(_run_check)(*args, **kwargs)
+
+
+def _run_check(installed_version, now=None, force=False, trigger="scheduler", actor=None, channel=None):
     """One full check, persisted and audited. Never raises. Safe to call from
     a thread; a second concurrent call returns None. `force` runs it although
     the check is off (the CLI's --force; recorded as such) -- but never when
     OPA_UPDATE_CHECK=off, which always wins."""
     if _running.is_set():
+        _engine().job_outcome("skipped")
         return None
     _running.set()
     try:
@@ -566,7 +572,8 @@ def run_check(installed_version, now=None, force=False, trigger="scheduler", act
         return details
     except Exception as exc:  # noqa: BLE001 - the check must never take the scheduler down
         try:
-            _engine().log("ERROR", f"update check crashed: {type(exc).__name__}")
+            _engine().job_outcome("failed", exc)
+            _engine().log_error("updater", "op.error", "The update check failed.", exc)
         except Exception:  # noqa: BLE001
             pass
         return None
