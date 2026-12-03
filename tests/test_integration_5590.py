@@ -158,3 +158,64 @@ def test_a_refused_log_download_answers_in_the_one_error_shape(server_url, monke
     body = r.json()
     assert r.status_code == 429 and r.headers["Retry-After"] == "16"
     assert {"error", "code", "temporary", "what_to_do", "correlation_id"} <= set(body) and body["retry_after"] == 16
+
+
+def test_a_log_download_holds_a_small_part_of_a_big_log_in_memory(tmp_path):
+    """The release soak found memory climbing by hundreds of MB every 30 seconds: the download read the whole retained log (up to 100 MB)
+    into a list, several times over. It now streams: a 30 MB log is read with a few MB of memory, and the answer stays under its cap."""
+    import json
+    import tracemalloc
+    from server import ocwlog, ocwlog_read
+    logger = ocwlog.Logger("app", mirror=False)
+    assert logger.configure(str(tmp_path), autostart=False)
+    line = json.dumps({"v": 1, "ts": "2026-12-03T05:09:31.482Z", "level": "INFO", "component": "http", "event": "request.completed", "msg": "Request completed.",
+                       "route": "/api/overview", "method": "GET", "status": 200, "ms": 3, "correlation_id": "3f9a1c2b77d0"}, separators=(",", ":")) + "\n"
+    with open(logger.path, "a", encoding="utf-8") as fh:
+        for _ in range(int(30 * 1024 * 1024 / len(line))):
+            fh.write(line)
+    tracemalloc.start()
+    try:
+        data, summary = ocwlog_read.build_download(logger, ocwlog_read.Filter(), everything=True, max_bytes=8 * 1024 * 1024)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        logger.stop()
+    assert summary["truncated"] is True and summary["lines"] > 1000
+    assert peak < 20 * 1024 * 1024, "the download held %d MB of a 30 MB log" % (peak // (1024 * 1024))
+
+
+def test_reading_a_file_newest_first_gives_every_line_across_block_boundaries(tmp_path, monkeypatch):
+    from server import ocwlog_read
+    path = tmp_path / "app.jsonl"
+    lines = ["line-%03d-%s" % (i, "x" * (i % 17)) for i in range(120)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for chunk in (1, 7, 64, 4096):
+        monkeypatch.setattr(ocwlog_read, "_REVERSE_CHUNK", chunk)
+        assert list(ocwlog_read._iter_lines_newest_first(str(path))) == list(reversed(lines)), chunk
+    path.write_text("no newline at the end", encoding="utf-8")
+    assert list(ocwlog_read._iter_lines_newest_first(str(path))) == ["no newline at the end"]
+    path.write_text("", encoding="utf-8")
+    assert list(ocwlog_read._iter_lines_newest_first(str(path))) == []
+
+
+def test_a_page_of_the_logs_holds_a_small_part_of_a_big_log_in_memory(tmp_path):
+    """The soak's other finding: each Logs request read the whole current file (10 to 100 MB) into a list."""
+    import json
+    import tracemalloc
+    from server import ocwlog, ocwlog_read
+    logger = ocwlog.Logger("app", mirror=False)
+    assert logger.configure(str(tmp_path), autostart=False)
+    line = json.dumps({"v": 1, "ts": "2026-12-03T05:09:31.482Z", "level": "INFO", "component": "http", "event": "request.completed", "msg": "Request completed.",
+                       "route": "/api/overview", "method": "GET", "status": 200, "ms": 3, "correlation_id": "3f9a1c2b77d0"}, separators=(",", ":")) + "\n"
+    with open(logger.path, "a", encoding="utf-8") as fh:
+        for _ in range(int(30 * 1024 * 1024 / len(line))):
+            fh.write(line)
+    tracemalloc.start()
+    try:
+        page = ocwlog_read.query(logger, ocwlog_read.Filter(), limit=100)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+        logger.stop()
+    assert len(page["lines"]) == 100
+    assert peak < 6 * 1024 * 1024, "a page of the logs held %d MB of a 30 MB file" % (peak // (1024 * 1024))

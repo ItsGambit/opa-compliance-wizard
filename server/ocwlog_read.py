@@ -27,6 +27,7 @@ MAX_LIMIT = 500
 TAIL_MAX_BYTES = 64 * 1024
 SEARCH_BUDGET_S = 5.0
 DOWNLOAD_MAX_BYTES = 50 * 1024 * 1024
+_ENV_RX = re.compile(r'"env":"((?:[^"\\]|\\.)*)"')
 _TS_AT = 13   # `{"v":1,"ts":"` is 13 characters; the time that follows is always 24 (obs_schema ts pattern)
 _TS_RX = re.compile(r'"ts":"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)"')
 _REF_RX = re.compile(r"^[0-9a-f]{12}$")
@@ -158,6 +159,42 @@ def _read_lines(path):
     return data.decode("utf-8", "replace").splitlines()
 
 
+def _iter_lines(path):
+    """The lines of one file, one at a time (gz or plain): a download of a 100 MB log must not hold the log in memory."""
+    opener = gzip.open if path.endswith(".gz") else open
+    with opener(path, "rb") as fh:
+        for raw in fh:
+            yield raw.decode("utf-8", "replace").rstrip("\r\n")
+
+
+_REVERSE_CHUNK = 256 * 1024
+
+
+def _iter_lines_newest_first(path):
+    """The lines of one file, newest first, without holding the file: a plain file is read from its end in blocks, so a page of the Logs
+    costs a block or two however large the file is (the release soak caught each Logs request reading the whole 10 to 100 MB file and the
+    server's memory climbing by hundreds of MB). A compressed file (an older, closed one) has to be read forward, so it is read whole."""
+    if path.endswith(".gz"):
+        for line in reversed(list(_iter_lines(path))):
+            yield line
+        return
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        pos = fh.tell()
+        carry = b""
+        while pos > 0:
+            step = min(_REVERSE_CHUNK, pos)
+            pos -= step
+            fh.seek(pos)
+            parts = (fh.read(step) + carry).split(b"\n")
+            carry = parts[0]          # may be the end of a line that began in the previous block
+            for raw in reversed(parts[1:]):
+                if raw:
+                    yield raw.decode("utf-8", "replace").rstrip("\r")
+        if carry:
+            yield carry.decode("utf-8", "replace").rstrip("\r")
+
+
 def _first_ts(path):
     try:
         opener = gzip.open if path.endswith(".gz") else open
@@ -237,28 +274,27 @@ def _newest(logger, flt, limit, t_end, result):
         if not os.path.exists(path):
             continue
         try:
-            raw = _read_lines(path)
+            for line in _iter_lines_newest_first(path):
+                if flt.until:
+                    ts = _line_ts(line)
+                    if ts and ts > flt.until:
+                        continue
+                if since:
+                    ts = _line_ts(line)
+                    if ts and ts < since:
+                        break
+                rec = flt.match(line)
+                if rec is not None:
+                    lines.append(rec)
+                    if len(lines) >= limit:
+                        break
+                elif time.monotonic() > t_end:
+                    result["stopped_at"] = _oldest_ts(lines) or _iso(time.time())
+                    break
         except (OSError, EOFError):
             if path == logger.path:
                 raise
             continue
-        for line in reversed(raw):
-            if flt.until:
-                ts = _line_ts(line)
-                if ts and ts > flt.until:
-                    continue
-            if since:
-                ts = _line_ts(line)
-                if ts and ts < since:
-                    break
-            rec = flt.match(line)
-            if rec is not None:
-                lines.append(rec)
-                if len(lines) >= limit:
-                    break
-            elif time.monotonic() > t_end:
-                result["stopped_at"] = _oldest_ts(lines) or _iso(time.time())
-                break
         if result["stopped_at"]:
             break
     result["lines"] = lines
@@ -347,16 +383,15 @@ def _iter_oldest_first(logger, flt, everything):
         if not os.path.exists(path):
             continue
         try:
-            raw = _read_lines(path)
+            for line in _iter_lines(path):
+                if everything:
+                    yield line
+                else:
+                    rec = flt.match(line)
+                    if rec is not None:
+                        yield line
         except (OSError, EOFError):
             continue
-        for line in raw:
-            if everything:
-                yield line
-            else:
-                rec = flt.match(line)
-                if rec is not None:
-                    yield line
 
 
 def build_download(logger, flt, everything=False, keep_env_names=False, scrub_secrets=(), tenant_values=(), max_bytes=DOWNLOAD_MAX_BYTES):
@@ -364,42 +399,43 @@ def build_download(logger, flt, everything=False, keep_env_names=False, scrub_se
     text become salted placeholders unless `keep_env_names`; the secrets and tenant details of this server are removed either way.
     summary = {lines, bytes, sha256, truncated, kept_env_names, redaction: {kind: n}}."""
     from server.ocwlog import ocw_scrub
+    # Memory stays flat however large the log is (a soak found a 100 MB log held whole, several times over): two passes that stream the
+    # files line by line, and the answer is compressed as it is written (at most `max_bytes` of text goes in).
     env_names = set()
-    matched = list(_iter_oldest_first(logger, flt, everything))
-    for line in matched:
+    for line in _iter_oldest_first(logger, flt, everything):
         if '"env":' in line:
-            try:
-                e = json.loads(line).get("env")
-            except ValueError:
-                continue
-            if isinstance(e, str):
-                env_names.add(e)
+            m = _ENV_RX.search(line)
+            if m:
+                try:
+                    e = json.loads('"' + m.group(1) + '"')
+                except ValueError:
+                    continue
+                if isinstance(e, str):
+                    env_names.add(e)
     red = ocw_scrub.Redactor(secret_values=scrub_secrets, include_hosts=keep_env_names, env_names=env_names,
                              tenant_values=tenant_values)
-    plain = io.BytesIO()
-    count, truncated = 0, False
-    for line in matched:
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        for key in ("msg", "err_msg"):
-            if isinstance(rec.get(key), str):
-                rec[key] = red.redact(rec[key])
-        if isinstance(rec.get("env"), str) and not keep_env_names:
-            rec["env"] = red.redact(rec["env"])
-        out = (json.dumps(rec, separators=(",", ":")) + "\n").encode("utf-8")
-        if plain.tell() + len(out) > max_bytes:
-            truncated = True
-            break
-        plain.write(out)
-        count += 1
-    raw = plain.getvalue()
     buf = io.BytesIO()
+    count, truncated, written = 0, False, 0
     with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6, mtime=0) as gz:
-        gz.write(raw)
+        for line in _iter_oldest_first(logger, flt, everything):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            for key in ("msg", "err_msg"):
+                if isinstance(rec.get(key), str):
+                    rec[key] = red.redact(rec[key])
+            if isinstance(rec.get("env"), str) and not keep_env_names:
+                rec["env"] = red.redact(rec["env"])
+            out = (json.dumps(rec, separators=(",", ":")) + "\n").encode("utf-8")
+            if written + len(out) > max_bytes:
+                truncated = True
+                break
+            gz.write(out)
+            written += len(out)
+            count += 1
     data = buf.getvalue()
     return data, {"lines": count, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "truncated": truncated,
                   "kept_env_names": bool(keep_env_names), "redaction": dict(red.counts)}
