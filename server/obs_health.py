@@ -43,6 +43,8 @@ INTEGRITY_STALE_S = 8 * 86400
 SETTLE_WINDOW_S = 30 * 60
 SETTLE_CHECKPOINTS_S = (60, 5 * 60, 15 * 60, 30 * 60)
 
+LEAK_CRITICAL_HOURS = 4.0                   # open files: critical when the limit is under this many hours away (same as 5.58.2's growth detector)
+LEAK_CRITICAL_HOURS_LEAVE = 5.0             # ...and clears only when it is more than this far away
 HYSTERESIS = 0.9                            # a state set by a threshold clears only when the reading is 10% inside it (thread, memory and disk rules)
 LOCK_WARN_S = 30                            # archive locked by another process for this long: warning (writes lost in that time: critical)
 LOCK_CLEAR_S = 120                          # a lock failure this old, with the lock probe clear, ends the condition
@@ -552,6 +554,7 @@ class HealthMonitor(object):
         self._eval_time(now)
         self._eval_archive_file(now)
         self._eval_lock(now)
+        self._eval_updater_while_running(now)
         self._watch_slow_requests()
         if not first:
             self._late_upgrade_check(now)
@@ -641,16 +644,29 @@ class HealthMonitor(object):
             crit_pct = float(self._setting("open_files_critical_percent", 80))
             proj = gauges.project_hours(self.ring, "open_fds", lim, now) if lim else None
             trend = gauges.trend_of(self.ring, "open_fds", now, lim)
+            # One rule set for the share of the limit, the projection and 5.58.2's growth detector (which says critical under
+            # LEAK_CRITICAL_HOURS). Each state is entered at its threshold and left only past a margin, so a projection that
+            # jitters around a threshold cannot flap the item (the lab saw warning <-> critical every minute during a steady leak).
+            prev = self._prev_state("process.open_files")
+            leak = self._leak_alert("files")
+            leak_h = leak.get("hours_left") if leak else None
+            hours = [h for h in (proj, leak_h) if h is not None]
+            soonest = min(hours) if hours else None
             state = "ok"
             if lim:
                 pct = 100.0 * fds / lim
-                if pct >= crit_pct or (proj is not None and proj <= 2):
+                crit_hold = prev == "critical"
+                warn_hold = prev in ("warning", "critical")
+                if (pct >= crit_pct or (leak is not None and leak.get("critical") and leak_h is None) or (crit_hold and pct >= HYSTERESIS * crit_pct)
+                        or (soonest is not None and (soonest < LEAK_CRITICAL_HOURS or (crit_hold and soonest <= LEAK_CRITICAL_HOURS_LEAVE)))):
                     state = "critical"
-                elif pct >= warn_pct or (proj is not None and proj <= 24):
+                elif (pct >= warn_pct or (warn_hold and pct >= HYSTERESIS * warn_pct)
+                      or (proj is not None and (proj <= 24 or (warn_hold and proj <= 30)))):
                     state = "warning"
-            leak = self._leak_alert("files")
             if leak is not None and state != "critical":   # 5.58.2's growth detector: one condition, one item
-                state = "critical" if leak.get("critical") else "warning"
+                state = "warning"
+                if leak.get("critical") and not lim:
+                    state = "critical"
             reading = ("%s of %s" % (_n(fds), _n(lim)) if lim else "%s" % _n(fds)) + (", %s" % trend if trend else "")
             if proj is not None and proj <= 24:
                 reading += ": at this rate the limit is reached in %s" % _about_hours(proj)
@@ -1150,6 +1166,20 @@ class HealthMonitor(object):
                       "Passed %s, took %d s" % (when, r.get("seconds", 0)), now=now)
 
     # -- updater
+    def _eval_updater_while_running(self, now):
+        """The updater item is a 15-minute check, but an upgrade in progress changes in seconds: while a run is going, or while the
+        item still says one is, look again every minute so it clears within a minute of the completed record."""
+        with self._lock:
+            it = self._items.get("updater.state")
+        shown = bool(it and "in progress" in (it.get("reading") or ""))
+        try:
+            run = self.updater_run_fn()
+        except Exception:
+            return
+        going = bool(run and run.get("step") is not None and run.get("result") is None)
+        if going or shown:
+            self._eval_updater(now)
+
     def _eval_updater(self, now):
         run = self.updater_run_fn()
         state, reading, todo = "ok", "Idle.", None

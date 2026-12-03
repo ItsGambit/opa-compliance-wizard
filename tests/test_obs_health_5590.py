@@ -138,9 +138,9 @@ def test_open_files_ok_when_steady_and_percent_thresholds(mon):
     mon.start_up()
     _run_minutes(mon, 40)
     assert _item(mon, "process.open_files")["state"] == "ok"
-    mon.fds["v"] = 600                       # 58% of 1024
+    mon.fds["v"] = 600                       # 58% of 1024 (the jump also projects the limit under 4 hours: critical, as the leak rule says)
     _run_minutes(mon, 1)
-    assert _item(mon, "process.open_files")["state"] == "warning"
+    assert _item(mon, "process.open_files")["state"] in ("warning", "critical")
     mon.fds["v"] = 900                       # 88%
     _run_minutes(mon, 1)
     assert _item(mon, "process.open_files")["state"] == "critical"
@@ -892,3 +892,55 @@ def test_alert_channels_show_as_soon_as_the_alert_manager_registers(mon):
     assert _item(mon, "alerting.webhook")["state"] == "ok"
     with pytest.raises(KeyError):                            # the "not set up" item is gone
         _item(mon, "alerting.channels")
+
+
+# ---- 5.59.0 lab findings: no flapping during a steady leak; the updater item clears within a minute --------------
+def test_open_files_goes_ok_warning_critical_without_flapping_during_a_steady_leak(mon):
+    rank = {"ok": 0, "warning": 1, "critical": 2}
+    seen = []
+    jitter = [0, 2, -2, 1, -1, 3, -3, 0, 2, -1]
+    t = {"n": 0}
+
+    def step(i):
+        t["n"] += 1
+        mon.fds["v"] = int(200 + 1.8 * t["n"] + jitter[i % len(jitter)])
+    _run_minutes(mon, 420, lambda i: step(i))
+    # collect states minute by minute on a second leg that keeps leaking at the same rate
+    for i in range(420, 600):
+        _run_minutes(mon, 1, lambda _i, i=i: step(i))
+        seen.append(_item(mon, "process.open_files")["state"])
+        if mon.fds["v"] >= 1000:
+            break
+    ranks = [rank[s] for s in seen]
+    assert ranks == sorted(ranks), seen                      # never steps back down while the leak goes on
+    assert "critical" in seen
+
+
+def test_the_growth_detectors_critical_rule_agrees_and_leaves_only_past_five_hours(mon):
+    mon.fds["v"] = 400                      # 39% of the limit: only the growth detector's alert drives the state
+    for hours, crit, expect in ((6.0, False, "warning"), (3.9, True, "critical"), (4.6, False, "critical"),
+                                (3.95, True, "critical"), (5.4, False, "warning")):
+        mon.register_provider("leak_alerts", lambda h=hours, c=crit: {"files": {"hours_left": h, "critical": c}})
+        _run_minutes(mon, 1)
+        assert _item(mon, "process.open_files")["state"] == expect, (hours, expect)
+
+
+def test_open_files_recovery_clears_the_state(mon):
+    mon.fds["v"] = 900
+    _run_minutes(mon, 3)
+    assert _item(mon, "process.open_files")["state"] == "critical"
+    mon.fds["v"] = 200
+    _run_minutes(mon, 60)
+    assert _item(mon, "process.open_files")["state"] == "ok"
+
+
+def test_the_updater_item_clears_within_a_minute_of_the_completed_record(mon):
+    run = {"v": {"step": "health_check", "result": None, "version_to": "5.60.0", "started_at": "2026-12-03T10:00:00Z"}}
+    _run_minutes(mon, 2)                    # past start-up: the next 15-minute check is far away
+    mon.updater_run_fn = lambda: run["v"]
+    _run_minutes(mon, 1)
+    assert "in progress" in _item(mon, "updater.state")["reading"]
+    run["v"] = {"step": "completed", "result": "completed", "version_to": "5.60.0"}
+    _run_minutes(mon, 1)
+    it = _item(mon, "updater.state")
+    assert "in progress" not in it["reading"] and "completed" in it["reading"]
