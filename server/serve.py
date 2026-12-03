@@ -6991,7 +6991,7 @@ def _explain_startup_failure(exc):
             cause = "corrupt"
         why = obs_dbcause.sentence(cause) if cause else "Start-up failed (%s)." % type(exc).__name__
         todo = obs_dbcause.what_to_do(cause) if cause else "Download the diagnostics file with the command below and send it to support."
-        print("OPA Compliance Wizard %s could not start. %s Nothing has been changed. %s\n%s"
+        print("OPA Compliance Wizard %s could not start. %s %s\n%s"
               % (engine.SCRIPT_VERSION, why, todo, offline_diagnostics_command()), file=sys.stderr, flush=True)
         engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
         engine.log_error("lifecycle", "lifecycle.crash", "The server could not start. " + why, exc, level="CRITICAL")

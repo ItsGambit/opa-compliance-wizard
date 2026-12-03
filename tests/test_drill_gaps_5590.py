@@ -505,7 +505,7 @@ def test_a_start_up_failure_says_why_in_plain_words_and_names_the_offline_comman
     monkeypatch.setattr(ocwlog.APP, "sync", lambda *a, **k: None)
     serve._explain_startup_failure(sqlite3.DatabaseError("database disk image is malformed"))
     text = capsys.readouterr().err
-    assert "could not start" in text and "damaged" in text and "Nothing has been changed" in text
+    assert "could not start" in text and "damaged" in text and "Nothing has been changed" not in text
     assert "diagnostics_offline.py" in text and "restore the newest good backup" in text.lower()
     assert seen == [("lifecycle", "lifecycle.crash", "CRITICAL", "The server could not start. The archive database file is damaged.")]
 

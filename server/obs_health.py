@@ -126,6 +126,23 @@ STORM_ROUTES = 2
 STORM_WINDOW_S = 300
 
 
+def _load_surface():
+    """The alert wording lives with the report (server/updater/root/ocw_surface.py); loaded by path like ocw_scrub."""
+    import importlib.util
+    mod = sys.modules.get("ocw_surface")
+    if mod is not None:
+        return mod
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updater", "root")
+    for name in ("ocw_report", "ocw_surface"):
+        if name in sys.modules:
+            continue
+        spec = importlib.util.spec_from_file_location(name, os.path.join(root, name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+    return sys.modules["ocw_surface"]
+
+
 def updater_run():
     """The updater's current or last run (a small file read), or None."""
     try:
@@ -1187,6 +1204,18 @@ class HealthMonitor(object):
         if going or shown:
             self._eval_updater(now)
 
+    @staticmethod
+    def _upgrade_failure_text(run, reading, todo):
+        """5.60.0: a failed upgrade's alert says what happened, the run reference and the next step (no report body)."""
+        try:
+            t = _load_surface().alert_texts(run)
+        except Exception:
+            t = None
+        if not t:
+            return reading, todo
+        what, nxt = t
+        return what, nxt
+
     def _eval_updater(self, now):
         run = self.updater_run_fn()
         state, reading, todo = "ok", "Idle.", None
@@ -1198,8 +1227,10 @@ class HealthMonitor(object):
             todo = TODO["updater"] if stuck else None
         elif run and run.get("result") in ("rolled_back",):
             state, reading, todo = "warning", "The last upgrade was rolled back.", TODO["updater"]
+            reading, todo = self._upgrade_failure_text(run, reading, todo)
         elif run and run.get("result") in ("failed", "failed_needs_operator"):
             state, reading, todo = "critical", "The last upgrade failed and needs attention.", TODO["updater"]
+            reading, todo = self._upgrade_failure_text(run, reading, todo)
         elif run and run.get("result") == "completed":
             reading = "Idle. Last upgrade to %s: completed." % run.get("version_to")
         if self._settle["state"] == "failed" and state == "ok":

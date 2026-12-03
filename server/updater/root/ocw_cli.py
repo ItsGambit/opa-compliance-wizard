@@ -33,6 +33,8 @@ import time
 import uuid
 
 import ocw_activate as act
+import ocw_report
+import ocw_surface
 import ocw_trust
 
 EXIT_OK, EXIT_REFUSED, EXIT_ROLLED_BACK, EXIT_OPERATOR = 0, 2, 3, 4
@@ -152,6 +154,40 @@ def _older_than_installed_note(latest, installed):
     return ""
 
 
+def cmd_log(a, cfg, host):
+    """The plain-language report of an upgrade run (the last one, or the one named). Works with the application stopped.
+    Exit codes: 0 the run completed, 2 it was refused before anything was switched, 3 it failed and the previous version is
+    running, 4 an operator is needed or the run did not finish, 1 nothing to show."""
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    if a.list:
+        runs = ocw_surface.list_runs(cfg)
+        if a.json:
+            print(json.dumps({"runs": runs}, default=str))
+        else:
+            sys.stdout.write(ocw_surface.list_text(runs))
+        return EXIT_OK
+    run = a.run if a.run and a.run != "--last" else ocw_surface.newest_run(cfg)
+    if a.run and not ocw_surface.RUN_ARG.match(a.run):
+        print("That is not a run reference. `sudo ocw-updater log --list` shows them.", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        secrets = [v for k, v in cfg.env_values().items() if act.ocw_bundle.SENSITIVE_NAME.search(k)]
+        scrub = act.ocw_bundle.Redactor(secret_values=secrets, include_hosts=True).redact
+    except Exception:  # noqa: BLE001 - never print unscrubbed text if the redactor could not be built
+        scrub = None
+    events = ocw_surface.events_for(cfg, run, scrub) if run and scrub else []
+    if not events:
+        print("No upgrade report was found." + (" `sudo ocw-updater log --list` shows the runs on this server." if run else
+                                                " No upgrade has been run on this server."), file=sys.stderr)
+        return 1
+    if a.json:
+        print(json.dumps({"run": run, "summary": ocw_report.summary(events), "events": events}, default=str))
+    else:
+        sys.stdout.write(ocw_report.render(events))
+    return ocw_surface.log_exit_code(events)
+
+
 def cmd_service_settings(a, cfg, host):
     """server/install.sh runs this (as root, outside the upgrade sandbox) to create the drop-in folder for the installed service
     and write the managed drop-in from a release's service file: the very function the upgrade runs (Updater.apply_service_settings)."""
@@ -224,6 +260,8 @@ def cmd_status(a, cfg, host):
             print(f"               {st['reason_text']} {st.get('changed')} Next: {st.get('next_step')}")
         if st.get("result") == "failed_needs_operator":
             print(f"               AN OPERATOR IS NEEDED: {st.get('operator_reason')}")
+        if st.get("correlation_id") and (st.get("result") or st.get("step")):
+            print(f"               Report: sudo ocw-updater log {st['correlation_id']}")
         if st.get("bundle"):
             print(f"               support bundle: {st['bundle']['name']} ({st['bundle']['size'] / 1e6:.1f} MB) in {cfg.bundles}")
     fails = {v: r for v, r in (s["failures"] or {}).get("versions", {}).items() if r.get("count")}
@@ -501,7 +539,7 @@ def finish_report(a, cfg, st):
             print(f"failed before anything was switched: {st.get('reason_code')} — {st.get('error')}")
     else:
         print(f"FAILED and could not be rolled back automatically: {st.get('operator_reason')}")
-        print("An operator must act: see `ocw-updater status`. The previous code is still on disk.")
+        print("An operator must act: run `sudo ocw-updater log` to see what happened and what to do.")
     return {"completed": EXIT_OK, "rolled_back": EXIT_ROLLED_BACK, "failed": EXIT_REFUSED}.get(res, EXIT_OPERATOR)
 
 
@@ -803,6 +841,12 @@ def build_parser():
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("log")
+    s.add_argument("run", nargs="?", help="a run reference such as upg-1a2b3c4d (default: the last run)")
+    s.add_argument("--last", action="store_true", help="the last run (the default)")
+    s.add_argument("--list", action="store_true", help="list the runs instead")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_log)
     s = sub.add_parser("service-settings")
     s.add_argument("--version", required=True)
     s.set_defaults(fn=cmd_service_settings)
@@ -864,7 +908,7 @@ def build_parser():
     return p
 
 
-JSON_SELF = ("status",)
+JSON_SELF = ("status", "log")
 
 
 def main(argv, cfg, host):
