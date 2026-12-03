@@ -48,6 +48,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import create_secret_folders as engine  # noqa: E402
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
+from server import obs_stubs  # noqa: E402  (5.59.0 contracts: fixture endpoints behind OCW_OBS_STUBS=1)
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
 from server.gate_config import SESSION_COOKIE  # noqa: E402
@@ -2741,6 +2742,15 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_stub(self, status, headers, body):
+        """5.59.0: answers a fixture endpoint (server/obs_stubs.py; only when OCW_OBS_STUBS=1)."""
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_internal_error(self, exc):
         """SRV-03 (external review, 2026-10-05): an unexpected exception used
         to be returned verbatim (`str(exc)` -- filesystem paths, SQLite
@@ -4270,6 +4280,10 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, local_env_name, local_env_id = _session_snapshot(owner_key)
 
         try:
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("GET", path, qs, None, _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
             if path == "/api/version":
                 # Lets the frontend show which version is actually running
                 # without duplicating the number anywhere in frontend
@@ -5082,6 +5096,12 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, _local_env_name, _local_env_id = _session_snapshot(owner_key)
         try:
             payload = self._read_json_body()
+
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("POST", path, parse_qs(urlparse(self.path).query), payload,
+                                           _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
 
             if path == "/api/banner":
                 # SECURITY FIX (external review, 2026-09-30): this had NO admin check at all. 5.53.0: the save is also an
