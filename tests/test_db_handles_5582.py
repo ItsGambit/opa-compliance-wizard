@@ -62,6 +62,7 @@ def hosted_server(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audi
 def test_request_threads_leave_no_open_database_handles(hosted_server):
     base, db_path = hosted_server
     gc.collect()
+    base_conns = audit_store.open_connection_count() if hasattr(audit_store, "open_connection_count") else 0
     gc.disable()  # the leak is "only the collector frees them"; prove the fix without leaning on it
     try:
         for i in range(300):
@@ -70,7 +71,7 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
         handles = _handles_on(db_path)
         assert handles <= 5, f"{handles} open handles on the archive database after 300 requests (leak)"
         if hasattr(audit_store, "open_connection_count"):
-            assert audit_store.open_connection_count() <= 3
+            assert audit_store.open_connection_count() <= base_conns + 3   # relative: other tests in this process may hold connections
     finally:
         gc.enable()
 

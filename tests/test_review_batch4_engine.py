@@ -1567,7 +1567,7 @@ def test_a_thread_that_cannot_start_leaves_no_running_job(serve_module, monkeypa
         def start(self):
             raise RuntimeError("can't start new thread")
 
-    monkeypatch.setattr(serve_module.threading, "Thread", NoThread)
+    monkeypatch.setattr(serve_module, "_DbThread", NoThread)  # 5.58.2: jobs start as _DbThread (closes its connection when it ends)
     with pytest.raises(RuntimeError):
         serve_module._deep_verify(ENV, wait_secs=0.1)
     assert ENV not in serve_module._deep_verify_jobs

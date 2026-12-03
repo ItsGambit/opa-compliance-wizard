@@ -309,7 +309,7 @@ def test_the_heat_build_runner_builds_without_credentials_and_frees_its_slot(db,
 def test_a_running_heat_build_does_not_make_capture_now_say_a_capture_is_running(db, monkeypatch):
     from server import serve
     serve._capture_jobs.clear()
-    monkeypatch.setattr(serve.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setattr(serve, "_DbThread", lambda *a, **k: type("T", (), {"start": lambda self: None})())
     with serve._heat_builds_lock:
         serve._heat_builds.add(ENV)
     try:
