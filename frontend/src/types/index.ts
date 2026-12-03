@@ -614,6 +614,8 @@ export interface UpgradeHistoryRow {
   bundle: string | null
   /** 5.60.0: true when the updater kept a report for this run (older runs have none). */
   report?: boolean
+  report_result?: string | null
+  archive_state?: string | null
 }
 
 export interface UpgradeView {

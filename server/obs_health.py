@@ -152,6 +152,15 @@ def updater_run():
         return None
 
 
+def archive_alert():
+    """The failure left by the updater's full archive check after an upgrade, or None (a small file read)."""
+    try:
+        from server.updater import service
+        return service.archive_alert()
+    except Exception:
+        return None
+
+
 def updater_switching(run=None):
     """True while the updater is switching versions (the app may be restarted by it)."""
     run = run if run is not None else updater_run()
@@ -160,7 +169,7 @@ def updater_switching(run=None):
 
 class HealthMonitor(object):
     def __init__(self, data_dir, version, db_path_fn, expected_schema_fn=None, clock=time.time, log_fn=None,
-                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None, upgrade_history_fn=None):
+                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None, upgrade_history_fn=None, archive_alert_fn=None):
         self.data_dir = data_dir
         self.logs_dir = os.path.join(data_dir, "logs")
         self.version = version
@@ -170,6 +179,7 @@ class HealthMonitor(object):
         self._log_fn = log_fn
         self.settings_fn = settings_fn or (lambda: {})
         self.updater_run_fn = updater_run_fn or updater_run
+        self.archive_alert_fn = archive_alert_fn or archive_alert
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
@@ -1216,6 +1226,20 @@ class HealthMonitor(object):
         what, nxt = t
         return what, nxt
 
+    def _eval_archive_alert(self, now):
+        """5.60.0: the updater's full archive check, run after the application started, found damage. Critical until the updater removes
+        its file (a later full check passed, or an operator dealt with it): the item and the alert then clear on their own."""
+        try:
+            texts = _load_surface().archive_alert_texts(self.archive_alert_fn())
+        except Exception:
+            texts = None
+        if texts:
+            what, todo = texts
+            self._set("updater.archive_check", "Archive check after upgrade", "updater", "critical", what, todo, now,
+                      logs_filter="component=updater")
+        else:
+            self._set("updater.archive_check", "Archive check after upgrade", "updater", "ok", "Nothing found.", now=now)
+
     def _eval_updater(self, now):
         run = self.updater_run_fn()
         state, reading, todo = "ok", "Idle.", None
@@ -1239,6 +1263,7 @@ class HealthMonitor(object):
             if self._settle_reason_text():
                 reading = "The new version did not pass its settle check: %s." % self._settle_reason_text()
         self._set("updater.state", "State", "updater", state, reading, todo, now, logs_filter="component=updater")
+        self._eval_archive_alert(now)
         self._eval_service_settings(run, now)
         try:
             from server.updater import service

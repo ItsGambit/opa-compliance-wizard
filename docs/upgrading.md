@@ -85,8 +85,9 @@ What happens, with every step in the Audit Log and in the [upgrade report](#read
    archive, so the copy taken next is the archive as it was.
 4. **Backup** of the archive (SQLite's online backup, integrity-checked, readable by root only, never deleted automatically).
 5. **Switch** the code to the new version (an atomic link change).
-6. **Stop** the running version, then **check the archive while nothing has it open** (the first bytes of the file, then SQLite's
-   quick check, run through SQLite as the application's account). The report records the time and the result.
+6. **Stop** the running version, then **check the archive while nothing has it open**. This first check takes seconds even on a very
+   large archive: the file's header, the schema and the root pages of every table, run through SQLite as the application's account.
+   It catches the damage this release was made for. The report records the time and the result, and names the check.
    - **Intact:** the new version is started.
    - **Damaged:** no version is started on it. If the updater can show that the backup from step 4 is from this run, passed its
      own check and that nothing was written after it, it puts the backup back, checks the restored archive, and starts the
@@ -214,8 +215,7 @@ is carried out by the old updater, which does not check the archive after the st
    they exist) together to a folder only root can read, then check the copy as described in
    [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) (step 5, run on the copy).
 2. **Start the service again** (`sudo systemctl start opa-compliance-wizard`) and run the upgrade as usual, or upgrade with the service
-   stopped if the Updates page is not needed. [CONFIRM before release: whether `ocw-updater apply` is accepted with the service
-   stopped, and the exact wording of this step.]
+   stopped if the Updates page is not needed: `sudo ocw-updater apply` works with the application stopped.
 3. **After the upgrade, read the result.** If the server does not start and the journal says "file is not a database", the archive is
    damaged: follow [If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade).
 
@@ -229,12 +229,12 @@ it checked. It exists even if the updater is stopped part way (for example by a 
 
 **Where to read it**
 
-- **On the Updates page** (administrators): **View report** on the last run, and on each run in the history; **Download report** saves
-  it as a text file to attach to a ticket.
+- **On the Updates page** (administrators): **Run details** on the last run, and on each run in the history, opens the report; **Download report** saves
+  it as a text file to attach to a ticket (**Download data (JSON)** and **Copy report** are beside it).
 - **On the server:** `sudo ocw-updater log` prints the report of the last run. It works when the web application is down.
   `sudo ocw-updater log <reference>` prints a named run, `sudo ocw-updater log --list` lists the runs with their result and reference,
   and `sudo ocw-updater log --json` prints the same facts in a form a script can read. `ocw-updater status` ends with the command for
-  the last run. [IN PROGRESS: the `log` subcommand and the `status` line are not in the updater CLI yet; confirm the final flags at merge.]
+  the last run (a "Report:" line).
 - **In the support bundle:** the report is the first file in it.
 - **On disk:** `<data folder>/upgrade/reports/<reference>/` holds `report.txt` and `report.jsonl` (root-owned, group-readable by the
   application account only). The newest 50 reports are kept, and any report whose backup or damaged copy still exists.
@@ -262,9 +262,17 @@ succeeded has one too, with the archive check and the eight health checks in it.
 ### The archive check and the automatic restore
 
 **After the old version stops, nothing has the archive open.** That is the only moment the file can be checked without the server
-changing it. The updater checks it there (first bytes, then SQLite's quick check, as the application's account so that no root-owned
-side file appears) and records the time. A WAL file left by a clean stop is part of the database and is read normally. The check has
-a time limit; a very large archive can take a few minutes.
+changing it. The check is in two parts, and the report says which one a result comes from:
+
+1. **Before the new version starts (seconds).** The file's header, the schema and the root pages, read through SQLite as the
+   application's account so that no root-owned side file appears. A WAL file left by a clean stop is part of the database and is read
+   normally. This is the check that decides whether to start, restore or stop.
+2. **After the new version starts (minutes on a large archive).** SQLite's full quick check runs in the background, at low priority,
+   and yields to requests. Its result is added to the same report. If it finds damage, the updater writes
+   `<data folder>/upgrade/archive-alert.json`; the application then raises a **critical alert** (if alerts are on) and a critical
+   item, **Archive check after upgrade**, on System health. Both give the run reference and the next step, and clear when the file
+   is gone (a later full check passed, or an operator dealt with it). On a 3 GB archive the full check took about nine minutes in
+   our lab.
 
 When the check finds damage, the updater **never starts a version on it**, and decides between two outcomes:
 

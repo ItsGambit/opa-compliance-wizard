@@ -404,7 +404,7 @@ def render(events, final=None):
             lines.append("  - %s: %s" % (item.get("check"), item.get("why")))
         lines.append("")
     if start:
-        lines += ["FOR SUPPORT", "  Signature: %s, key %s, sha256 %s. Updater %s. Schema before %s." %
+        lines += ["FOR SUPPORT", "  Release signature was %s; signing key %s; sha256 %s. Updater %s. Schema before %s." %
                   (_f(start, "signature", "?"), _f(start, "key_id", "?"), _f(start, "sha256_prefix", "?"),
                    _f(start, "updater_version", "?"), _f(start, "schema_before", "?")),
                   "  Machine-readable twin: reports/%s/report.jsonl" % run]

@@ -186,6 +186,31 @@ def _open_report_file(run, fname, cap):
                 pass
 
 
+def archive_alert():
+    """The failure left by the updater's full archive check (upgrade/archive-alert.json), or None when there is none. Read as data:
+    a plain file only, no links, size-capped; the updater removes it when a later full check passes."""
+    import json
+    import stat as _stat
+    try:
+        fd = os.open(str(upgrade_dir() / "archive-alert.json"), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > 16 * 1024:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            raw = fh.read(16 * 1024 + 1)
+        obj = json.loads(raw.decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    if not isinstance(obj, dict) or obj.get("verdict") != "damaged":
+        return None
+    return {k: _clip(obj.get(k), 120) for k in ("run", "at", "verdict", "backup_name", "backup_at", "tier")}
+
+
 def report_runs():
     """The run references that have a report on disk (a set; empty when this install has none, e.g. older runs)."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)

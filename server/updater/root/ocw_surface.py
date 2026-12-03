@@ -209,9 +209,24 @@ def alert_texts(run):
     head = {"failed_needs_operator": "The last upgrade failed and an operator is needed.",
             "failed": "The last upgrade failed and nothing was switched.",
             "rolled_back": "The last upgrade failed and was rolled back."}[res]
+    if res == "rolled_back" and run.get("reason_code") == "archive_restored":
+        head = "The last upgrade failed. The archive was restored and the previous version is still running."
     what = head + (" Reference %s." % ref if ref else "")
     nxt = run.get("next_step") if isinstance(run.get("next_step"), str) else ""
-    todo = nxt[:200] if nxt else "On the server, run `sudo ocw-updater log`."
-    if res == "failed_needs_operator" and "ocw-updater log" not in todo:
-        todo = "On the server, run `sudo ocw-updater log` and follow it. " + todo
+    todo = nxt[:600] if nxt else "On the server, run `sudo ocw-updater log`."   # the same sentence the report, the page and the CLI give
     return what, todo
+
+
+ARCHIVE_ALERT_NEXT = ("On the server, run `sudo ocw-updater log`. Send the support bundle before you put back the backup from that "
+                      "upgrade (`sudo ocw-updater restore --confirm RESTORE`): anything archived after the backup would be lost.")
+
+
+def archive_alert_texts(alert):
+    """(what, todo) for the full archive check that failed after an upgrade (the file the updater leaves in upgrade/archive-alert.json).
+    A summary, the reference and the next step; never the free-text detail. None when `alert` is not a failed check."""
+    if not isinstance(alert, dict) or alert.get("verdict") != "damaged":
+        return None
+    ref = alert.get("run")
+    ref = ref if isinstance(ref, str) and RUN_ARG.match(ref) else None
+    what = "The full check of the archive, run after the last upgrade started the application, found damage." + (" Reference %s." % ref if ref else "")
+    return what, ARCHIVE_ALERT_NEXT

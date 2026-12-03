@@ -307,6 +307,8 @@ def render_history(h):
         corr = None
     if action == "apply" and result == "completed":
         text, outcome = L["upgrade_done"].format(from_v=frm, to_v=to, duration=duration((secs or 0) * 1000)), "ok"
+    elif action == "apply" and result == "rolled_back" and h.get("archive_state") == "restored":
+        text, outcome = L["upgrade_restored"].format(from_v=frm, to_v=to), "failed"
     elif action == "apply" and result == "rolled_back":
         text, outcome = L["upgrade_rolled_back"].format(from_v=frm, to_v=to), "failed"
     elif action == "apply" and result in ("failed", "failed_needs_operator"):

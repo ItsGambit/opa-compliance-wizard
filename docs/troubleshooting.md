@@ -89,7 +89,7 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 ## Reading an upgrade report
 
 Every upgrade run by the 5.60.0 updater or newer writes a report. Print it with `sudo ocw-updater log` (the last run; `--list` lists
-runs; a reference such as `upg-1a2b3c4d` names one), or open **View report** on the Updates page. How it is laid out is in
+runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on the Updates page. How it is laid out is in
 [Upgrading](upgrading.md#read-the-upgrade-report). To read one:
 
 1. **Read the RESULT block first.** Four lines: **Code**, **Service**, **Archive**, **Next**. Each rests on a check that the step list
@@ -111,7 +111,7 @@ runs; a reference such as `upg-1a2b3c4d` names one), or open **View report** on 
 5. **Next** is the single step to take. It is the same sentence on the Updates page, in the alert and on the maintenance page.
 
 A report that ends with "The updater stopped during ..." and no RESULT means the updater was interrupted (a power cut, a killed
-process). Run `sudo ocw-updater resume`; it checks the archive before it starts anything. [CONFIRM at merge: `resume` is the word the report prints; the installed CLI has no such subcommand yet, the boot-time service resumes.]
+process). Run `sudo systemctl start ocw-upgrade`: the updater picks the run up again and checks the archive before it starts anything. Then read `sudo ocw-updater log` again.
 
 ## An operator is needed
 

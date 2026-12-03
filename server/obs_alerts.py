@@ -920,7 +920,7 @@ class AlertManager(object):
             return
         label, reading = scrub_text(it.get("label"), 60), scrub_text(it.get("reading"), 200)
         what = "%s: %s" % (label, reading) if reading else label
-        todo = scrub_text(it.get("what_to_do"), 250) or None
+        todo = scrub_text(it.get("what_to_do"), 600 if key.startswith("updater.") else 250) or None
         chk = it.get("checked_at")
         if key == "database.opens_and_writes":
             if state == "critical" and self._cond_on("archive_unavailable"):
@@ -931,6 +931,10 @@ class AlertManager(object):
             if self._cond_on("unexpected_errors"):
                 bad["unexpected_errors"] = Candidate("unexpected_errors", "unexpected_errors",
                                                      "Critical" if state == "critical" else "Warning", what, todo, "now")
+            return
+        if key == "updater.archive_check":
+            if self._cond_on("upgrade_failed"):
+                bad["upgrade_failed|archive"] = Candidate("upgrade_failed|archive", "upgrade_failed", "Critical", what, todo, "now")
             return
         if key == "updater.state":
             if reading.startswith("The last upgrade"):

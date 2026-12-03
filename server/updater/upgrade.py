@@ -764,6 +764,10 @@ def run_view():
     return out
 
 
+_REPORT_RESULTS = ("completed", "rolled_back", "restored_stayed_on_old", "failed", "failed_needs_operator", "interrupted")
+_ARCHIVE_STATES = ("intact", "restored", "damaged_not_restored", "not_checked", "not_touched", "unknown_interrupted")
+
+
 def history_view(limit=10):
     out = []
     have_reports = service.report_runs()
@@ -786,7 +790,9 @@ def history_view(limit=10):
                         "next_step": str(h["next_step"])[:600] if isinstance(h.get("next_step"), str) else None,
                         "started_at": h.get("started_at"), "updated_at": h.get("updated_at"), "seconds": h.get("seconds"),
                         "backup": os.path.basename(b) if isinstance(b, str) else None, "bundle": h.get("bundle"),
-                        "report": h.get("correlation_id") in have_reports})
+                        "report": h.get("correlation_id") in have_reports,
+                        "report_result": h.get("report_result") if h.get("report_result") in _REPORT_RESULTS else None,
+                        "archive_state": h.get("archive_state") if h.get("archive_state") in _ARCHIVE_STATES else None})
     return out[-limit:][::-1]
 
 
