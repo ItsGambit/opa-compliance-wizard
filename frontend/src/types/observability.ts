@@ -871,6 +871,7 @@ export const ACTIVITY_LINE_COPY = {
   "upgrade_done": "Upgrade {from_v} → {to_v} completed in {duration}.",
   "upgrade_rolled_back": "Upgrade {from_v} → {to_v} was rolled back. Updates says why.",
   "upgrade_failed": "Upgrade {from_v} → {to_v} did not complete. See Updates.",
+  "upgrade_restored": "Upgrade {from_v} → {to_v} was stopped: the archive was damaged, the backup taken for it was put back, and {from_v} is still running. Updates has the report.",
   "rollback_done": "Rolled back from {from_v} to {to_v}.",
   "restore_done": "Restored from a backup.",
   "settle_passed": "Settle check passed.",

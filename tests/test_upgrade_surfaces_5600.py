@@ -46,8 +46,8 @@ def test_log_prints_the_report_of_a_failed_run_and_exits_with_the_operator_code(
     out = capsys.readouterr().out
     assert out.startswith("Upgrade report: ") and cid in out
     assert "An operator is needed" in out
-    assert "Archive:  Not checked." in out                    # no check is recorded for this run, so none is claimed
-    assert "is not a database" not in out and "intact" not in out.lower().replace("not intact", "")
+    assert "Archive:  Intact. Checked at" in out and "(check: archive_before_start)" in out    # a named check backs the claim
+    assert "is not a database" not in out
     for phrase in BANNED:
         assert phrase not in out
     assert cli(m, "log", cid) == ocw_cli.EXIT_OPERATOR and capsys.readouterr().out == out
@@ -66,7 +66,7 @@ def test_log_json_and_list_and_bad_reference(m, capsys):
     assert "No upgrade report was found" in capsys.readouterr().err
 
 
-def test_log_of_a_completed_run_exits_zero_and_says_the_archive_was_not_checked(m, capsys):
+def test_log_of_a_completed_run_exits_zero_and_names_the_archive_check(m, capsys):
     m.build_release("5.47.0")
     m.put_artifacts("5.47.0")
     m.host.schema_on_start["5.47.0"] = 10
@@ -74,7 +74,7 @@ def test_log_of_a_completed_run_exits_zero_and_says_the_archive_was_not_checked(
     capsys.readouterr()
     assert cli(m, "log") == 0
     out = capsys.readouterr().out
-    assert "RESULT: Completed." in out and "Archive:  Not checked." in out
+    assert "RESULT: Completed." in out and "Archive:  Intact. Checked at" in out
 
 
 def test_log_reads_a_real_record_when_there_is_one_and_never_prints_a_secret(m, capsys):
