@@ -2,7 +2,8 @@
 
 Every release is signed. An upgrade checks the signature against keys your install already trusts, **before** it unpacks
 anything, and refuses a file that is unsigned, altered, older than what you run, or built for another version. Your data is
-backed up first, and a server rolls back by itself if the new version does not come up healthy.
+backed up first, the archive is checked again after the old version stops, and a server rolls back by itself if the new version does
+not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked.
 
 Find your case:
 
@@ -12,6 +13,9 @@ Find your case:
 | On your own computer, from a downloaded release | [Upgrade a computer install](#upgrade-a-computer-install) |
 | On a server set up by hand before the one-line installer existed | [Older servers](#older-servers-that-still-run-from-a-home-directory) |
 | With no internet access | [Without internet access](#without-internet-access-offline) |
+
+**Running 5.59.0 or 5.59.1?** Read [Upgrading from 5.59.0 or 5.59.1](#upgrading-from-5590-or-5591) before you upgrade or restart.
+Those two versions can damage the archive.
 
 Nothing here changes by itself: the update check is **off** until you turn it on, and nothing is installed until you approve it.
 
@@ -24,7 +28,9 @@ Nothing here changes by itself: the update check is **off** until you turn it on
 3. There is free space under `/opt` and `/var/lib` for a second release and a copy of the archive.
 4. You have a recent full backup ([Backups and restore](hosting.md#backups-and-restore)). The automatic pre-upgrade copy covers the
    archive only, not the settings file, the keyring or the session key.
-5. Other users will see a maintenance page while the version switches (a few minutes); tell them the time.
+5. Other users will see a maintenance page from the moment the backup starts until the new version is up. Allow about 2 extra
+   minutes for every 1.5 GB of archive (the backup is a copy, and nothing may write to the archive while it is made); tell them the
+   time. From 5.60.0 on the upgrade shows this estimate before you approve.
 
 Then do these in order.
 
@@ -69,20 +75,36 @@ sudo ocw-updater apply 5.53.0     # shows what changes, asks you to type the ver
 (`sudo ocw-updater apply <version> --at "YYYY-MM-DD HH:MM" --tz Europe/London` schedules it.) `ocw-updater status` shows what is
 installed, staged and scheduled.
 
-What happens, with every step in the Audit Log:
+What happens, with every step in the Audit Log and in the [upgrade report](#read-the-upgrade-report) (the steps below are those of
+5.60.0 and newer; [which upgrade has which](#which-protections-apply-from-which-upgrade) is further down):
 
 1. Request accepted and checked. The staged release is **re-verified by root** (signature, version, every file against the signed
    manifest).
 2. Preflight: free space on both volumes, no archive sync running, the nginx template valid.
-3. **Backup** of the archive (SQLite's online backup, integrity-checked, readable by root only, never deleted automatically).
-4. **Switch** to the new version (an atomic link change, while nginx shows a maintenance page), and restart.
-5. **Eight health checks:** the service is active with no restarts; `/api/version` answers the new version from a new process;
-   `/healthz` is not worse than before; the login gate answers 401; the archive's quick check; the schema version; the audit chain
-   heads are unchanged; an authenticated read works.
-6. If any check fails, it rolls back **once, automatically**.
+3. **The maintenance page goes up and syncs are paused.** From here until the new version is healthy, nobody can write to the
+   archive, so the copy taken next is the archive as it was.
+4. **Backup** of the archive (SQLite's online backup, integrity-checked, readable by root only, never deleted automatically).
+5. **Switch** the code to the new version (an atomic link change).
+6. **Stop** the running version, then **check the archive while nothing has it open** (the first bytes of the file, then SQLite's
+   quick check, run through SQLite as the application's account). The report records the time and the result.
+   - **Intact:** the new version is started.
+   - **Damaged:** no version is started on it. If the updater can show that the backup from step 4 is from this run, passed its
+     own check and that nothing was written after it, it puts the backup back, checks the restored archive, and starts the
+     **previous** version on it (the upgrade counts as failed and you stay on the old version). Otherwise it stops with the
+     service down and says an operator is needed ([If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade)).
+   - **Could not be checked** (the tool is missing, or it took too long): nothing is claimed. The new version is started and the
+     health checks run; the report says the archive was not checked after the stop, and why.
+7. **Start** the new version, then **eight health checks:** the service is active with no restarts; `/api/version` answers the new
+   version from a new process; `/healthz` is not worse than before; the login gate answers 401; the archive's quick check; the schema
+   version; the audit chain heads are unchanged; an authenticated read works.
+8. If any check fails, it rolls back **once, automatically**: it stops the new version, checks the archive again, and starts the
+   previous version.
+9. The report is finished and the maintenance page comes down. A failed run also builds the support bundle, and an alert is sent if
+   alerts are on.
 
 Exit codes of `ocw-updater`: `0` ok, `2` refused (signature, version, key, a sync running, another upgrade in flight, bad usage),
-`3` failed and rolled back, `4` failed and an operator is needed.
+`3` failed and rolled back (this includes a run that put the backup back and stayed on the previous version), `4` failed and an
+operator is needed.
 
 ### After upgrading to 5.53.0 or newer
 
@@ -150,6 +172,127 @@ Re-upgrading picks them up again. To remove the secrets for good, delete the `al
 credential store, or use Remove on the Alerting settings before you roll back. A script that checks for a 500 when the disk is full or the
 archive cannot be opened should now also accept 503, which those cases answer from 5.59.0.
 
+### After upgrading to 5.60.0 or newer
+
+There is no database change, and nothing needs to be run first. **5.60.0 fixes a fault in 5.59.0 and 5.59.1 that could damage the
+archive** (the fault, who is affected and what to do are in the [changelog](../CHANGELOG.md) and under
+[Upgrading from 5.59.0 or 5.59.1](#upgrading-from-5590-or-5591)). New in the upgrade itself: the report, the archive check after the
+old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
+in the sections that follow. The **update check, the signature check and rollback work as before**.
+
+### Which protections apply from which upgrade
+
+The updater is a separate, root-owned program. It replaces itself only after an upgrade has completed successfully. So **the
+upgrade that installs 5.60.0 is carried out by the updater you already have, and the first upgrade carried out by the 5.60.0
+updater is the next one.**
+
+| Upgrade | Run by | Report | Archive check after the old version stops | Automatic restore | Maintenance page from the backup start |
+|---|---|---|---|---|---|
+| From 5.58.2 or older to 5.60.0 | the old updater | No | No | No | No |
+| From 5.59.0 or 5.59.1 to 5.60.0 | the old updater | No | No | No | No |
+| From 5.60.0 to a newer version | the 5.60.0 updater | Yes | Yes | Yes (when it is provably safe) | Yes |
+
+What the run that installs 5.60.0 **does** have: the signature and manifest checks, the preflight, the backup with its integrity
+check, the eight health checks, one automatic rollback, the support bundle on failure, and the 5.60.0 server itself, whose archive
+check no longer releases SQLite's locks. What it **does not** have: a report of its own (it writes the same short record and support
+bundle as before), a check of the archive between the old version's stop and the new version's start, an automatic restore, and a
+maintenance page before the backup starts. **Your recovery from a damaged archive in that run is therefore the pre-upgrade copy and
+the steps in [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand).** The new updater is installed when the run
+completes, and `ocw-updater log` works from then on.
+
+A server on 5.58.2 or older never had the fault, and its old version is safe to stop. The case that needs care is a server that is
+running 5.59.0 or 5.59.1.
+
+### Upgrading from 5.59.0 or 5.59.1
+
+5.59.0 and 5.59.1 contain a fault that can damage the archive when an upgrade or a restart follows (the details are in the
+[changelog](../CHANGELOG.md)). The running server holds the fault until it is stopped and replaced, and the upgrade that installs 5.60.0
+is carried out by the old updater, which does not check the archive after the stop. Do this first:
+
+1. **Make your own copy while the service is stopped.** A stopped, cleanly shut down server leaves a whole archive on disk.
+   `sudo systemctl stop opa-compliance-wizard`, then copy `audit_store.db` (and `audit_store.db-wal` and `audit_store.db-shm` if
+   they exist) together to a folder only root can read, then check the copy as described in
+   [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) (step 5, run on the copy).
+2. **Start the service again** (`sudo systemctl start opa-compliance-wizard`) and run the upgrade as usual, or upgrade with the service
+   stopped if the Updates page is not needed. [CONFIRM before release: whether `ocw-updater apply` is accepted with the service
+   stopped, and the exact wording of this step.]
+3. **After the upgrade, read the result.** If the server does not start and the journal says "file is not a database", the archive is
+   damaged: follow [If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade).
+
+Do not keep 5.59.0 or 5.59.1 running longer than you must, and never start one of them on a real archive again (see the
+[troubleshooting guide](troubleshooting.md#restore-a-backup-by-hand)).
+
+### Read the upgrade report
+
+Every upgrade started by the 5.60.0 updater or newer writes a report of what it did, step by step, with the time of each step and what
+it checked. It exists even if the updater is stopped part way (for example by a power cut): it is written as each step starts.
+
+**Where to read it**
+
+- **On the Updates page** (administrators): **View report** on the last run, and on each run in the history; **Download report** saves
+  it as a text file to attach to a ticket.
+- **On the server:** `sudo ocw-updater log` prints the report of the last run. It works when the web application is down.
+  `sudo ocw-updater log <reference>` prints a named run, `sudo ocw-updater log --list` lists the runs with their result and reference,
+  and `sudo ocw-updater log --json` prints the same facts in a form a script can read. `ocw-updater status` ends with the command for
+  the last run. [IN PROGRESS: the `log` subcommand and the `status` line are not in the updater CLI yet; confirm the final flags at merge.]
+- **In the support bundle:** the report is the first file in it.
+- **On disk:** `<data folder>/upgrade/reports/<reference>/` holds `report.txt` and `report.jsonl` (root-owned, group-readable by the
+  application account only). The newest 50 reports are kept, and any report whose backup or damaged copy still exists.
+
+**How it is laid out.** The same text is shown everywhere, so a page, a download and the command agree.
+
+| Section | What it tells you |
+|---|---|
+| The title | The two versions and the reference (`upg-` and eight characters) to quote to support. Times are UTC. |
+| **RESULT** | Four lines, always in this order: **Code** (which version is selected, and whether it runs), **Service** (running or stopped, since when), **Archive** (intact, restored, damaged or not checked) and **Next** (the one thing to do). |
+| **WHY IT FAILED** | Only on a failed run. The reason, and the start-up error the application itself reported, quoted with its time. |
+| **WHAT HAPPENED, STEP BY STEP** | Each step with its time, what it did, the result (`ok`, `FAILED`, `DAMAGED`, `skipped` or `not reached`) and how long it took. |
+| **ARCHIVE** | What was checked, when, and with what result. After a restore, the backup used and the reasons it was safe to use. |
+| **WHAT WAS NOT CHECKED** | Every check that did not run, and why. |
+| **FOR SUPPORT** | The signature verdict, the schema versions, the updater version and the name of the support bundle. |
+
+**How to read it.** Start with RESULT. Every statement there names the check it rests on and when it ran. If a line says the archive
+was "not checked", the report does not know whether the archive is intact; it never fills the gap with a guess. Read **Next** and do
+that. If you need support, attach the report (or the support bundle, which holds it); the report is redacted, but read it first
+([What to send](troubleshooting.md#what-to-send)).
+
+An upgrade that was refused before anything changed has a short report whose Archive line says it was not touched. A run that
+succeeded has one too, with the archive check and the eight health checks in it.
+
+### The archive check and the automatic restore
+
+**After the old version stops, nothing has the archive open.** That is the only moment the file can be checked without the server
+changing it. The updater checks it there (first bytes, then SQLite's quick check, as the application's account so that no root-owned
+side file appears) and records the time. A WAL file left by a clean stop is part of the database and is read normally. The check has
+a time limit; a very large archive can take a few minutes.
+
+When the check finds damage, the updater **never starts a version on it**, and decides between two outcomes:
+
+- **Restored automatically.** Only when all of this is true: the backup is from this run and passed its own integrity check;
+  syncs were paused before the backup started and stayed paused (the maintenance page is up from then); no sync or job was
+  running when the backup started; no write was logged between the backup and the stop; and the backup's audit chain heads equal
+  the ones read before the backup. The damaged file is moved aside (never deleted) to `<data folder>/upgrade/damaged/<reference>/`,
+  the backup is copied in as the application's account with mode 0600, the restored file is checked, and the **previous** version is
+  started on it. **The upgrade counts as failed and you stay on the old version.** The report states the backup's time and says that
+  nothing archived after that time was lost, with the reasons. Keep the damaged copy until support says it can go.
+- **Not restored: an operator is needed.** If any of that cannot be shown, the service stays stopped so nothing writes to the file, the
+  maintenance page stays up, and the run ends as `failed_needs_operator` with the reason `archive_damaged`. The report names what was
+  missing and what a restore would lose.
+
+The archive check is also made when the updater rolls back, so the report says whether the archive was intact before the previous
+version was started again.
+
+### If the archive is damaged during an upgrade
+
+1. Run `sudo ocw-updater log` and read RESULT and ARCHIVE. If they say the archive was **restored**, you have nothing to do: the
+   previous version is running on the backup taken at the start of the upgrade, and the report says what that means. Keep the
+   damaged copy.
+2. If they say **damaged, not restored**, the service is stopped on purpose. Do not start it. Follow
+   [An operator is needed](troubleshooting.md#an-operator-is-needed) and
+   [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand). Build a support bundle first (`sudo ocw-updater bundle`).
+3. After a restore, events stored in the last moments before the backup may be missing; the next sync fetches them again where the
+   vendor still holds them, which for Okta is the last 90 days.
+
 ### Roll back, or restore data
 
 #### Rollback is code only; restoring data is a separate, typed decision
@@ -158,10 +301,13 @@ archive cannot be opened should now also accept 503, which those cases answer fr
   the *code* back to the previous release and restarts. **Data is never touched.** A newer release may have changed the archive's
   schema; the old code can run on it only when the change was *rollback-safe*. `ocw-updater apply` tells you before you approve.
 - **Restore** (`sudo ocw-updater restore --confirm RESTORE`) replaces the archive with the copy taken before the last upgrade. It
-  **loses every event archived since**, and is never automatic. The Updates page offers it too, naming the exact copy; the database
+  **loses every event archived since**, and is a typed operator decision. (The one exception, from 5.60.0 on: if the archive is
+found damaged right after the old version stops, the updater may put back the copy it took minutes earlier, only when it can show
+that nothing was written in between; see [The archive check and the automatic restore](#the-archive-check-and-the-automatic-restore).) The Updates page offers it too, naming the exact copy; the database
   it replaces is moved aside, never deleted. Do this only if the maintainers tell you to, and after you have the support bundle.
 - If the rollback itself fails, nginx shows a page saying an operator is needed, a `CRIT` line goes to the journal, `upgrade.failed` is
-  written to the Audit Log, the state is `failed_needs_operator`, and a bundle is written. `ocw-updater status` says what to do. Only
+  written to the Audit Log, the state is `failed_needs_operator`, and a bundle is written. `sudo ocw-updater log` says what happened
+and what to do (from 5.60.0), and so does `ocw-updater status`. Only
   `sudo ocw-updater clear-failure` on the server ends that state; the Updates page does not offer it.
 - A version that failed is not tried again until `sudo ocw-updater clear-failure`; after two failures it stays off.
 - Deleting old pre-upgrade backups is command-line only: `sudo ocw-updater prune-backups --keep N --confirm PRUNE` (never the newest
@@ -170,7 +316,7 @@ archive cannot be opened should now also accept 503, which those cases answer fr
 ### The support bundle
 
 When an upgrade fails, the updater builds a redacted bundle (`ocw-support-<from>-to-<to>-<time>-<id>.tar.gz`, at most 5 MB) before
-anyone asks. An administrator can download it from the failed upgrade's Audit Log entry, or from a shell: `sudo ocw-updater bundle`
+anyone asks. From 5.60.0 its first file is the [upgrade report](#read-the-upgrade-report) (`report.txt`, then `report.jsonl`). An administrator can download it from the failed upgrade's Audit Log entry, or from a shell: `sudo ocw-updater bundle`
 (`--include-hosts` keeps host and environment names). Attach it to a **private** report as [SECURITY.md](../SECURITY.md) describes.
 **Nothing is ever sent automatically.**
 
@@ -188,7 +334,8 @@ anyone asks. An administrator can download it from the failed upgrade's Audit Lo
 
 | Command | What it does |
 |---|---|
-| `status [--json]` | Installed, staged, scheduled, updater health, keys, backups, last run. Reads only. |
+| `status [--json]` | Installed, staged, scheduled, updater health, keys, backups, last run, and the command to read its report. Reads only. |
+| `log [<reference>] [--json] [--list]` | The [upgrade report](#read-the-upgrade-report) of the last run or a named one; `--list` lists runs; `--json` prints the machine-readable twin. Works with the web application stopped (5.60.0). |
 | `stage <file or version>` | Verify and stage a release (root). |
 | `apply <version> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]`, `cancel` | Install now or schedule it (typed confirmation); `cancel` removes a schedule. |
 | `rollback`, `restore --confirm RESTORE` | Code-only rollback; archive restore (above). |

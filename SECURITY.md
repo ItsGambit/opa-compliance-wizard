@@ -35,6 +35,19 @@ automatically.** What it holds and what it never holds (the environment
 file, the keyring, the session key, the archive, request bodies, cookies) is
 listed in [Upgrading](docs/upgrading.md#the-support-bundle). Read it before you attach it.
 
+### The upgrade report (5.60.0)
+
+Every upgrade writes a report (`report.txt` and a machine-readable `report.jsonl`) under the data folder's `upgrade/reports/` folder.
+It holds versions, step names and times, check results and the application's own start-up error, quoted. It goes through the same
+single redactor as the support bundle, at write time: the values of this server's secrets, tokens, e-mail addresses, Okta ids, IP
+addresses and host, team and key names do not reach it. It is capped in size (a cut is recorded in the report, never silent), written
+by root without following links, readable by administrators on the Updates page and by root with `ocw-updater log`. It is the first
+file in the support bundle. Nothing is sent anywhere automatically. Read it before you attach it to a report; redaction by pattern
+cannot recognise a name printed without quotes.
+
+The pre-upgrade backup and the damaged copy kept after an automatic restore are archive files: they hold people's names and e-mails.
+They are root-owned, never deleted automatically, and never part of the report or the bundle. Treat them like the archive.
+
 ### The application log, System health and alerts (5.59.0)
 
 The server keeps its own log (`logs/app.jsonl` in the data folder, mode 0600 in a 0700 folder), shows System health and can send alerts.

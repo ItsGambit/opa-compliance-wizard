@@ -420,6 +420,16 @@ folder and the keyring in the application account's `~/.local/share/keyrings`.
 | Each additional login gate (`setup-second-gate.sh`) | `/etc/opa-compliance-wizard-<name>.env`, the folder `/etc/opa-auth-gate-<name>/` (its session key), `/etc/nginx/sites-available/opa-<name>` | That gate has to be set up again | Plain copy |
 | Older installs only | `environments.json`, `update_check.json` in the data directory | `environments.json` was imported into the database and deleted by an older release; `update_check.json` is re-made by the next check | Plain copy if present |
 
+**Before an upgrade.** The updater takes its own copy of the archive (SQLite's online backup, integrity-checked) with the maintenance page
+up and syncs paused, so nothing writes while it is made; allow about 2 extra minutes of downtime for every 1.5 GB. It is a copy of the
+archive only. From 5.60.0 the updater may put that copy back by itself, and only when it can show that nothing was written to the archive
+after it was made ([Upgrading](upgrading.md#the-archive-check-and-the-automatic-restore)). Every upgrade writes a report; read it with
+`sudo ocw-updater log` ([Upgrading](upgrading.md#read-the-upgrade-report)). To restore by hand, use the steps below or
+[Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand), which has them in order for a damaged archive.
+
+**Never start 5.59.0 or 5.59.1 on a real archive.** Both can damage it (see the [changelog](../CHANGELOG.md)). If a server runs one, stop
+it, make your own copy while it is stopped, and upgrade to 5.60.0 ([Upgrading](upgrading.md#upgrading-from-5590-or-5591)).
+
 Not needed: `/opt/opa-compliance-wizard` (the installed releases and the root-owned
 updater: install the release again), the `upgrade/` folder of the data directory (the updater's own
 pre-upgrade copies and bundles; large; not a substitute for the backup above), the `packages/` folder

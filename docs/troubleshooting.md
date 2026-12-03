@@ -86,6 +86,95 @@ This is an example, not a real line. `route` is the template of the address, nev
 function of each frame, with no source text and no values. A line with `repeat: 40` stands for 40 of the same error in the window (the
 first five are written in full). The full field list is in [Monitoring OCW](monitoring.md#the-log).
 
+## Reading an upgrade report
+
+Every upgrade run by the 5.60.0 updater or newer writes a report. Print it with `sudo ocw-updater log` (the last run; `--list` lists
+runs; a reference such as `upg-1a2b3c4d` names one), or open **View report** on the Updates page. How it is laid out is in
+[Upgrading](upgrading.md#read-the-upgrade-report). To read one:
+
+1. **Read the RESULT block first.** Four lines: **Code**, **Service**, **Archive**, **Next**. Each rests on a check that the step list
+   names. A line that says "not checked" means the report does not know; nothing is assumed.
+2. **Read Archive.**
+
+   | The Archive line says | It means | What to do |
+   |---|---|---|
+   | intact | The archive passed the check after the old version stopped, and the health checks | Nothing |
+   | restored from the backup | The archive was damaged when checked; the backup from this upgrade was put back and the previous version is running on it | Nothing. Keep the damaged copy it names until support says it can go |
+   | damaged, not restored | The archive is damaged and the updater could not show that a restore would lose nothing. The service is stopped on purpose | [An operator is needed](#an-operator-is-needed) |
+   | not checked | The check could not run (the reason is given), or the updater stopped before it | Read the reason. If the service is up, run **System health > Archive database > Check now** |
+   | not touched | The upgrade was refused before anything stopped | Nothing; read WHY |
+
+3. **WHY IT FAILED** quotes the application's own start-up error, with its source and time (its log, its run marker or the journal), and
+   says which version reported it. That quote is the cause. A message that says the archive file "is not a database" or "is damaged"
+   is an archive problem; anything else is a problem with the release or the server, and the archive may be fine.
+4. **WHAT WAS NOT CHECKED** lists the health checks that never ran because an earlier one failed.
+5. **Next** is the single step to take. It is the same sentence on the Updates page, in the alert and on the maintenance page.
+
+A report that ends with "The updater stopped during ..." and no RESULT means the updater was interrupted (a power cut, a killed
+process). Run `sudo ocw-updater resume`; it checks the archive before it starts anything. [CONFIRM at merge: `resume` is the word the report prints; the installed CLI has no such subcommand yet, the boot-time service resumes.]
+
+## An operator is needed
+
+The service is stopped, the maintenance page is up, and the state is `failed_needs_operator`. Work in this order and do not start the
+service until step 4.
+
+```bash
+sudo ocw-updater status                 # state, reason, and the reference of the run
+sudo ocw-updater log                    # the report: read RESULT, WHY IT FAILED and ARCHIVE
+sudo ocw-updater bundle                 # build the redacted support bundle (it holds the report)
+```
+
+1. **The Archive line says "damaged, not restored".** The updater could not prove that putting back the backup would lose nothing.
+   Read ARCHIVE: it lists the backup, its time, and what could not be shown. If events archived after that time do not matter (they
+   are fetched again by the next sync where Okta still holds them, up to 90 days), restore the backup. The command is
+   `sudo ocw-updater restore --confirm RESTORE`; it moves the damaged file aside and never deletes it. If you want to do the steps
+   yourself, use [Restore a backup by hand](#restore-a-backup-by-hand). If you are unsure, send the support bundle first.
+2. **The Archive line says "intact" or "not checked" and the Code line says the previous version is not running.** The release or the
+   server failed, not the archive. Read WHY IT FAILED, fix the cause it names (disk space, a missing package, a permission), and start
+   the service: `sudo systemctl start opa-compliance-wizard`.
+3. When the service is healthy, end the state: `sudo ocw-updater clear-failure`. That also allows the failed version to be tried again.
+4. Check: `systemctl is-active opa-compliance-wizard`, `curl -s http://127.0.0.1:8766/api/version`, then System health.
+
+## Restore a backup by hand
+
+Use this when the archive no longer opens and you have a good copy: the updater's pre-upgrade copy
+(`<data folder>/upgrade/backups/`, `audit_store-pre-<version>-<time>.db`) or your own backup
+([Backups and restore](hosting.md#backups-and-restore)). Paths are those of a server made by the installer; `ocw` is the application
+account and `sqlite3` is the command-line tool (`sudo apt-get install sqlite3`).
+
+**Never start 5.59.0 or 5.59.1 on a real archive, to look at it or for any other reason.** Both contain the fault that damaged it
+(see the [changelog](../CHANGELOG.md)). Use 5.60.0 or 5.58.2.
+
+```bash
+D=/var/lib/opa-compliance-wizard
+GOOD=<the backup file you chose>
+
+# 1. Stop everything that can open the archive.
+sudo systemctl stop opa-compliance-wizard opa-auth-gate     # and every opa-auth-gate-<name> you run
+
+# 2. Move the current files aside. Never delete them: support may need them.
+sudo mkdir -p /root/ocw-damaged && sudo mv "$D"/audit_store.db* /root/ocw-damaged/
+
+# 3. Copy the good file in, as the application's account, so SQLite's side files get the right owner.
+sudo install -o ocw -g ocw -m 0600 "$GOOD" "$D/audit_store.db"
+
+# 4. Check the owner and the mode.
+sudo ls -l "$D"/audit_store.db*            # owner ocw:ocw, mode -rw-------, and no -wal or -shm file yet
+
+# 5. Check the file through SQLite, as the same account (never with a plain read of the file). It must print: ok
+sudo -u ocw sqlite3 "$D/audit_store.db" "PRAGMA integrity_check"
+
+# 6. Start once, and watch.
+sudo systemctl start opa-compliance-wizard opa-auth-gate
+sudo journalctl -u opa-compliance-wizard -n 50 --no-pager
+curl -s http://127.0.0.1:8766/api/version
+```
+
+If step 5 prints anything but `ok`, do not start the service. Try the next older backup from step 2 on, and send the support bundle.
+Start the service **once**: if it fails again, stop it and read the journal before you try again. After the restore, run **Sync now** on each
+environment; events stored between the backup and the failure are fetched again where Okta still holds them. If `ocw-updater` said
+the state is `failed_needs_operator`, finish with `sudo ocw-updater clear-failure`.
+
 ## Common conditions
 
 | What you see | The health item | Likely cause | What to do |
@@ -97,7 +186,8 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 | Refreshes and syncs stop | Background jobs > Scheduler and each job | The scheduler stopped, or a job keeps failing | Open Logs filtered to the `scheduler` part at that time; restart the service; send diagnostics. |
 | Sign-in or time windows fail | Time > Clock | The server's clock is far from real time | Turn on time sync on the server. |
 | An upgrade finished but things are slower or failing | Updater, and a Warning that the settle check did not pass | The new version uses more open files, errors, connections or memory than the old one did | Roll back from Updates, or restart and watch. Send diagnostics. |
-| An upgrade rolled back | Updater > State | A step failed and the old version was restored | Download the support bundle from the failed upgrade's Audit Log entry ([Upgrading](upgrading.md#the-support-bundle)). |
+| An upgrade rolled back, or an operator is needed | Updater > State | A step failed and the old version was restored, or the archive was found damaged | Read the [upgrade report](#reading-an-upgrade-report) (`sudo ocw-updater log`), then [the support bundle](upgrading.md#the-support-bundle) if you need help. |
+| The server will not start and the journal says "file is not a database" | None (the app is down) | The archive file is damaged; on 5.59.0 or 5.59.1 an upgrade or restart can cause it | [Restore a backup by hand](#restore-a-backup-by-hand). |
 | "The last stop was abrupt (killed or crashed)" | Last restart | A crash, a machine restart or a killed process | The next start writes a warning with the same words, how long it ran, and says which job was running ("The scheduled refresh then running was interrupted"). The app cannot see why from the inside: see [Abrupt stops](#abrupt-stops). |
 | A line says `vendor.failed`, with a `category` | Okta and OPA connections | See the table in [When Okta or OPA fails](monitoring.md#when-okta-or-opa-fails) | `credentials_rejected` means replace the key or token; `service_error` means the vendor is down; `cannot_connect` means look at the network. |
 | "Archive locked by another process" | Archive database > Archive lock; the log says `cause: locked` | Something else holds the archive's write lock (a backup tool, a command-line session, a second copy) | Find it (`sudo fuser -v <data folder>/audit_store.db`) and stop it. It is a warning after 30 seconds of waiting writes and Critical (with the bar) once writes were lost; the jobs that lost them finish as **incomplete** and say so. |
