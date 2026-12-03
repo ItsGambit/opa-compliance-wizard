@@ -33,6 +33,12 @@ export function pageMeta({ tab, reportsSubTab, updatesSubtitle }: PageMetaInput)
       return { group: 'Build', title: 'Folder Builder', subtitle: 'Pick or create a resource group and project, build the folder tree, then preview and create.' }
     case 'audit_log':
       return { group: 'Monitor', title: 'Audit Log', subtitle: 'Every write action across every environment and user. Admin-only, for compliance visibility.' }
+    case 'logs':
+      return { group: 'Monitor', title: 'Logs', subtitle: 'What the server wrote about itself: requests, jobs, errors and restarts. Administrators only.' }
+    case 'activity':
+      return { group: 'Monitor', title: 'Activity', subtitle: "What the server did and when, in plain sentences. It is not evidence: who did what is in the Audit Log. Administrators only." }
+    case 'health':
+      return { group: 'Admin', title: 'System health', subtitle: 'Whether the server is working and whether it is heading for trouble. Administrators only.' }
     case 'updates':
       return { group: 'Admin', title: 'Updates', subtitle: updatesSubtitle ?? 'Check for signed releases, upgrade now or on a schedule, and see every upgrade step in the audit log. Admin-only.' }
     case 'update_keys':

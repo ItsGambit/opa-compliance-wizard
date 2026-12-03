@@ -15,10 +15,12 @@ export interface NotificationItem {
   detail: string
   actionLabel: string
   /** A hash route for the action; only these fixed values are ever produced. */
-  href: '#/overview' | '#/updates' | '#/audit_log'
+  href: `#/${string}`
   /** For a refresh notification: the environment it names (the id when the entry recorded one), so Open can switch to it first. */
   environmentName?: string
   environmentId?: string
+  /** 5.59.0: for an item that came from a server error (the error ring of 5.58.2): its Reference, so the bell can link to the Logs by it. */
+  reference?: string
 }
 
 /** Which refresh part states count as a failed part. A part the person stopped ("cancelled") is not a failure. */

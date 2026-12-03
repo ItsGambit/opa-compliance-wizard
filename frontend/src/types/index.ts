@@ -835,6 +835,11 @@ export interface ExecuteResponse {
 
 export interface ApiErrorBody {
   error: string
+  /** 5.59.0: the one error shape (spec 11.1). Older servers send only `error`. */
+  code?: string
+  temporary?: boolean
+  what_to_do?: string
+  correlation_id?: string
   invalid_names?: InvalidName[]
   /** 502 "Saved, but could not connect": the record WAS written (FE-11). */
   saved?: boolean

@@ -12,6 +12,8 @@ vi.mock('../api/client', async importOriginal => ({
   downloadDiagnostics: vi.fn(), fetchServerHealth: vi.fn(), fetchAuditLog: vi.fn(), fetchWhoami: vi.fn(), fetchEnvironments: vi.fn(),
 }))
 
+vi.mock('../api/observability', async importOriginal => ({ ...(await importOriginal<typeof import('../api/observability')>()), fetchAppStatus: vi.fn() }))
+
 const base: ServerHealth = {
   process: { open_database_handles: 4, open_files: 812, file_limit: 1024 },
   errors: { last_hour: 1, last_24h: 1, request_errors_last_hour: 0, resource_conditions: ['open_files'], warning: false,
@@ -99,5 +101,22 @@ describe('the health panel and the bell', () => {
     await new Promise(r => setTimeout(r, 50))
     expect(screen.queryByRole('button', { name: /Notifications/ })).toBeNull()
     expect(fetchServerHealth).not.toHaveBeenCalled()
+  })
+})
+
+describe('one bar, never two (5.59.0)', () => {
+  it('shows the red critical bar in place of the amber notice bar for an administrator, and the amber one when nothing is critical', async () => {
+    const { DegradedBar } = await import('./DegradedBar')
+    const { fetchAppStatus: fetchStatus } = await import('../api/observability')
+    vi.mocked(fetchStatus).mockResolvedValue({ state: 'degraded', parts: [{ key: 'database', state: 'degraded' }], notice: null, alerting_on: false } as never)
+    vi.mocked(fetchServerHealth).mockResolvedValue(base)
+    const { unmount } = renderWithClient(<DegradedBar />)
+    await screen.findByTestId('server-health-banner')
+    expect(screen.queryByTestId('degraded-bar')).toBeNull()
+    unmount()
+    vi.mocked(fetchServerHealth).mockResolvedValue({ ...base, severity: 'ok', messages: [] })
+    renderWithClient(<DegradedBar />)
+    await screen.findByTestId('degraded-bar')
+    expect(screen.queryByTestId('server-health-banner')).toBeNull()
   })
 })

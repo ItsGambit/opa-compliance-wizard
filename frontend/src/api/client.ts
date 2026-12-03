@@ -158,7 +158,7 @@ async function apiRequest(path: string, init?: RequestInit, { notifySessionExpir
   return res
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit, options: ApiFetchOptions = {}): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit, options: ApiFetchOptions = {}): Promise<T> {
   const res = await apiRequest(path, init, options)
   return res.json() as Promise<T>
 }

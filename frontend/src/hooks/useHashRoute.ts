@@ -40,6 +40,7 @@ export function useHashRoute(vocab: RouteVocabulary) {
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.reportKey = null
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.criterion = null
       if (next.tab !== 'access' || next.accessSubTab !== 'users') next.statuses = []
+      if (next.tab !== 'logs' && next.tab !== 'activity') next.obsQuery = {}
       if (next.tab !== 'settings' || next.settingsSection !== 'environments') next.settingsEnv = null
       const hash = routeToHash(next, vocab)
       // Pushes a history entry; the hashchange listener above updates
