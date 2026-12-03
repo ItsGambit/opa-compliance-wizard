@@ -3,7 +3,7 @@
 
 THIS FILE RUNS AS ROOT. It is installed by server/install.sh into
 /opt/opa-compliance-wizard/updater/ (root:root, not writable by anyone else)
-together with ocw_crypto.py, ocw_trust.py, ocw_host.py, ocw_bundle.py,
+together with ocw_crypto.py, ocw_trust.py, ocw_host.py, ocw_bundle.py, ocw_scrub.py,
 ocw_cli.py and nginx_bake.py, and it imports ONLY those and the Python
 standard library. Root never executes anything from a release tree, the
 application's virtualenv or the data directory.

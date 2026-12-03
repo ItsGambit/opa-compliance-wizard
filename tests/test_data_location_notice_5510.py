@@ -30,7 +30,7 @@ def test_other_systems_get_no_notice_and_the_ProgramData_variable_is_honoured():
 def test_the_start_up_check_logs_a_warning_and_whoami_carries_the_notice(monkeypatch, tmp_path):
     import create_secret_folders as engine
     lines = []
-    monkeypatch.setattr(engine, "log", lambda level, msg: lines.append((level, msg)))
+    monkeypatch.setattr(engine, "log_event", lambda level, component, event, msg, **fields: lines.append((level, msg)))  # 5.59.0: a typed line
     monkeypatch.setattr(audit_store, "shared_location_notice", lambda *a, **k: "The archive is in a location other users of this computer may read: X.")
     assert audit_store._warn_if_shared_location() and lines and lines[0][0] == "WARN"
     monkeypatch.setattr(audit_store, "shared_location_notice", lambda *a, **k: None)

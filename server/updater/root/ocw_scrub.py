@@ -1,0 +1,141 @@
+"""One redactor for the support bundle and the application log (stdlib only).
+
+The support bundle (ocw_bundle.py, built by the root-owned updater) and the structured application log
+(server/ocwlog.py: write-time scrub of free text, export-time scrub of downloads) must not drift apart, so the
+patterns and the Redactor live here once. This file is imported by both; it has no I/O and no dependencies.
+
+Redaction (applied to a text):
+  * the literal values of this server's secrets, wherever they appear, and `NAME=value` / `"name": "value"` forms of
+    secret-looking names;
+  * Authorization / Cookie / Set-Cookie / X-Nginx-Proxy-Secret header values;
+  * Okta SSWS tokens, JWT-shaped strings, and any 32+ character base64/hex run;
+  * e-mail addresses -> user-<hash6>@redacted; Okta subject ids -> sub-<hash6>;
+  * tenant connection details (`tenant_values`: host names, team names, key ids) -> [REDACTED:tenant], always;
+  * absolute install/data directories (`path_roots`) -> <install>/<data>, and home directories -> <home>;
+  * host names and IP addresses -> host-<hash6>, and environment names -> env-<hash6>, UNLESS include_hosts.
+The hash uses a salt: the same value maps to the same placeholder inside one Redactor but cannot be linked across salts.
+"""
+
+import hashlib
+import os
+import re
+import secrets as _secrets
+
+ENV_KEYS = ("environment", "environment_name", "env", "env_name", "tenant", "team_name", "base_domain", "org_url",
+            "okta_url", "domain", "environment_id")
+# A dotted name is treated as a host only when its last label is a real top-level domain: audit action names
+# ("upgrade.step"), unit names and file names are dotted too and must stay readable.
+HOST_TLDS = frozenset(
+    "com net org io dev edu gov mil int info biz co app cloud tech xyz online site store us uk de fr nl se no fi dk es it pl cz ch at be ie "
+    "eu ca au nz jp cn in br mx za ru ua tr il ae sg hk kr tw local internal lan corp intranet home localdomain test example invalid".split())
+FILE_LIKE_TLDS = frozenset(
+    "py db json jsonl service path timer socket target conf sh txt log lock gz html js md pyc so key pem yml yaml cfg ini "
+    "tar minisig css map png svg ico csv sqlite wal shm bak tmp new old staging staged rejected pid".split())
+
+_EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+_SUB = re.compile(r"\b00[uUgG][A-Za-z0-9]{16,20}\b")
+_SSWS = re.compile(r"\b00[A-Za-z0-9_-]{40}\b")
+_JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
+_LONG_RUN = re.compile(r"(?<![A-Za-z0-9=_+-])(?:[A-Fa-f0-9]{32,}|[A-Za-z0-9_+-]{32,}={0,2})(?![A-Za-z0-9=_+-])")
+_HEADER = re.compile(r"(?im)^(\s*(?:authorization|cookie|set-cookie|x-nginx-proxy-secret|proxy-authorization)\s*:\s*).*$")
+_HEADER_JSON = re.compile(r'(?i)("(?:authorization|cookie|set-cookie|x-nginx-proxy-secret)"\s*:\s*)"(?:[^"\\]|\\.)*"')
+# the same names inside one line of free text (an exception message), not only at the start of a header line
+_HEADER_INLINE = re.compile(r"(?i)\b(authorization|proxy-authorization|x-nginx-proxy-secret)\b(\s*[:=]\s*)(?:(?:bearer|basic|ssws|token)\s+)?[^\s,;|\"']+")
+_COOKIE_INLINE = re.compile(r"(?i)\b(set-cookie|cookie)\b(\s*[:=]\s*)[^\n\"|]*")
+_IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+_IPV6 = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){4,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
+_HOST = re.compile(r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24})\b")
+
+_HOME_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:home|Users)/[^/\s\"'<>:,;)]+")
+
+
+class Redactor:
+    def __init__(self, salt=None, secret_values=(), include_hosts=False, env_names=(), tenant_values=(), path_roots=()):
+        # 5.58.2: [(absolute directory, label)], longest first: "/opt/app/server/x.py" becomes "<install>/server/x.py".
+        self.path_roots = sorted({(os.path.normpath(p).rstrip("/"), l) for p, l in path_roots
+                                  if isinstance(p, str) and os.path.isabs(p) and len(os.path.normpath(p)) > 1}, key=lambda t: -len(t[0]))
+        self.salt = salt or _secrets.token_bytes(16)
+        self.include_hosts = bool(include_hosts)
+        self.secret_values = sorted({v for v in secret_values if isinstance(v, str) and len(v) >= 6}, key=len, reverse=True)
+        self.env_names = sorted({n for n in env_names if isinstance(n, str) and len(n) >= 3}, key=len, reverse=True)
+        self.tenant_values = sorted({v for v in tenant_values if isinstance(v, str) and len(v) >= 3}, key=len, reverse=True)
+        self.counts = {}
+
+    def _h(self, value):
+        return hashlib.sha256(self.salt + value.encode("utf-8", "replace")).hexdigest()[:6]
+
+    def _count(self, kind, n=1):
+        self.counts[kind] = self.counts.get(kind, 0) + n
+
+    def _sub(self, pattern, repl, text, kind):
+        def fn(m):
+            self._count(kind)
+            return repl(m)
+        return pattern.sub(fn, text)
+
+    def redact(self, text):
+        if not isinstance(text, str):
+            text = str(text)
+        for value in self.secret_values:
+            if value in text:
+                self._count("secrets", text.count(value))
+                text = text.replace(value, "[REDACTED:secret]")
+        for value in self.tenant_values:
+            if value in text:
+                self._count("tenant", text.count(value))
+                text = text.replace(value, "[REDACTED:tenant]")
+        for root, label in self.path_roots:
+            pat = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(root) + r"(?![A-Za-z0-9_-])")
+            text = self._sub(pat, lambda m, label=label: label, text, "paths")
+        text = self._sub(_HOME_PATH, lambda m: "<home>", text, "paths")
+        text = self._sub(_HEADER, lambda m: m.group(1) + "[REDACTED:header]", text, "headers")
+        text = self._sub(_HEADER_INLINE, lambda m: m.group(1) + m.group(2) + "[REDACTED:header]", text, "headers")
+        text = self._sub(_COOKIE_INLINE, lambda m: m.group(1) + m.group(2) + "[REDACTED:header]", text, "headers")
+        text = self._sub(_HEADER_JSON, lambda m: m.group(1) + '"[REDACTED:header]"', text, "headers")
+        text = self._sub(re.compile(r"(?i)\b([A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|KEY))\s*=\s*(\"[^\"]*\"|'[^']*'|\S+)"),
+                         lambda m: f"{m.group(1)}=[REDACTED:secret]", text, "secrets")
+        text = self._sub(re.compile(r'(?i)("[A-Za-z0-9_]*(?:secret|token|password|key)")\s*:\s*"(?:[^"\\]|\\.)*"'),
+                         lambda m: f'{m.group(1)}: "[REDACTED:secret]"', text, "secrets")
+        text = self._sub(_JWT, lambda m: "[REDACTED:token]", text, "tokens")
+        text = self._sub(_SSWS, lambda m: "[REDACTED:token]", text, "tokens")
+        def email(m):
+            if m.group(0).rsplit(".", 1)[-1].lower() in FILE_LIKE_TLDS or not m.group(0).rsplit(".", 1)[-1].isalpha():
+                return m.group(0)  # ocw-stage@5.47.0.service is a unit instance, not an address
+            self._count("emails")
+            return f"user-{self._h(m.group(0).lower())}@redacted"
+        text = _EMAIL.sub(email, text)
+        text = self._sub(_SUB, lambda m: f"sub-{self._h(m.group(0))}", text, "sub_ids")
+        if not self.include_hosts:
+            for name in self.env_names:
+                pat = re.compile(r"(?<![A-Za-z0-9])" + re.escape(name) + r"(?![A-Za-z0-9])")
+                text = self._sub(pat, lambda m: f"env-{self._h(m.group(0))}", text, "env_names")
+            text = self._sub(_IPV4, lambda m: f"host-{self._h(m.group(0))}", text, "hosts")
+            text = self._sub(_IPV6, lambda m: f"host-{self._h(m.group(0))}", text, "hosts")
+
+            def host(m):
+                if m.group(1).lower() not in HOST_TLDS:
+                    return m.group(0)
+                self._count("hosts")
+                return f"host-{self._h(m.group(0).lower())}"
+            text = _HOST.sub(host, text)
+        return _LONG_RUN.sub(self._long_run, text)
+
+    def _long_run(self, m):
+        run = m.group(0)
+        # Words joined by hyphens (a unit or file name) are not secrets; a long run
+        # with a digit and at most two separators is treated as one.
+        if len(re.findall(r"[-_]", run)) >= 3 and not re.fullmatch(r"[A-Fa-f0-9]+", run):
+            return run
+        if not re.search(r"\d", run):
+            return run
+        self._count("tokens")
+        return "[REDACTED:token]"
+
+    def report(self):
+        lines = ["Redaction report (counts only; the values are not recorded)", ""]
+        for kind in ("secrets", "headers", "tokens", "emails", "sub_ids", "hosts", "env_names", "tenant"):
+            lines.append(f"{kind:10} {self.counts.get(kind, 0)}")
+        lines += ["", "host names / IP addresses / environment names: " +
+                  ("INCLUDED unredacted (the administrator chose this)" if self.include_hosts else "replaced by host-xxxxxx / env-xxxxxx"),
+                  "The hash salt is random per bundle: placeholders cannot be linked to another bundle."]
+        return "\n".join(lines) + "\n"

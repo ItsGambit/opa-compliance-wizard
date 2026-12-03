@@ -151,8 +151,25 @@ ROUTES = {
     ("GET", "path == '/api/csv'"): Route("GET", "/api/csv?file=folders_template.csv", "open", None, 200),
     ("GET", "path == '/api/audit_log'"): Route("GET", "/api/audit_log", "admin", None, 200),
     ("GET", "path == '/api/access_control'"): Route("GET", "/api/access_control", "admin", None, 200),
+    # 5.59.0: the structured log (administrators only; reads are not behind the MFA unlock, a settings change is).
+    ("GET", "path == '/api/logs'"): Route("GET", "/api/logs", "admin", None, 200),
+    ("GET", "path == '/api/logs/download'"): Route("GET", "/api/logs/download", "admin", None, 200),
+    ("GET", "path == '/api/logs/settings'"): Route("GET", "/api/logs/settings", "admin", None, 200),
+    # 5.59.0: the Activity timeline (administrators only, no unlock: it is built from files).
+    ("GET", "path == '/api/activity'"): Route("GET", "/api/activity", "admin", None, 200),
+    ("POST", "path == '/api/logs/settings'"): Route("POST", "/api/logs/settings", "admin", {}, 200),
     # 5.46.0: update-check status (read-only) and its on/off switch.
     ("GET", "path == '/api/upgrade/status'"): Route("GET", "/api/upgrade/status", "admin", None, 200),
+    # 5.59.0: System health. /api/status is for any signed-in person; the page and "Check now" are administrators only.
+    ("GET", "path == '/api/status'"): Route("GET", "/api/status", "open", None, 200),
+    ("GET", "path == '/api/health/system'"): Route("GET", "/api/health/system", "admin", None, 503),
+    ("GET", "path == '/api/upgrade/whats_new'"): Route("GET", "/api/upgrade/whats_new", "admin", None, 200),
+    ("POST", "path == '/api/health/check_now'"): Route("POST", "/api/health/check_now", "admin", {}, 200),
+    # 5.59.0: alerting settings and the test button: administrators, behind the Settings unlock; a save needs MFA in hosted mode.
+    ("GET", "path == '/api/alerts/settings'"): Route("GET", "/api/alerts/settings", "admin", None, 200),
+    ("POST", "path == '/api/alerts/settings'"):
+        Route("POST", "/api/alerts/settings", "admin", {"settings": {"instance_label": "lab"}}, 200, stepup="alerts.update"),
+    ("POST", "path == '/api/alerts/test'"): Route("POST", "/api/alerts/test", "admin", {"channel": "webhook"}, 409),
     # 5.47.0: a redacted support bundle the root-owned updater built (admin-only, read-only); no such file here -> 404.
     ("GET", "path == '/api/upgrade/bundle'"): Route("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", "admin", None, 404),
     ("POST", "path == '/api/upgrade/settings'"):
@@ -390,6 +407,12 @@ def matrix_server(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audi
         serve._recorded_identities.clear()  # 5.43.0: each test starts with a fresh DB
 
 
+def _core(body):
+    """5.59.0: every API error also carries code, temporary, what_to_do and correlation_id (additive). The route's own fields are
+    what these older assertions pin, so compare them without the shared ones."""
+    return {k: v for k, v in body.items() if k not in ("code", "temporary", "what_to_do", "correlation_id")}
+
+
 REAL_JOB_BODIES = {}  # the unpatched job functions, for tests that run one synchronously
 
 
@@ -401,6 +424,14 @@ def _who(sub, admin=False, session=None):
     application, which only hashes it for the Settings unlock)."""
     return {"X-Nginx-Proxy-Secret": SECRET, "X-Auth-Sub": sub, "X-Auth-Is-Admin": "true" if admin else "false",
             "Cookie": f"{SESSION_COOKIE_NAME}={session or 'session-of-' + sub}"}
+
+
+@pytest.fixture(autouse=True)
+def _reset_log_rate_limits():
+    """5.59.0: the log download is limited to one per 30 seconds per administrator; every test starts with a clean slate."""
+    from server import logs_routes
+    logs_routes._last_download.clear()
+    logs_routes._last_view.clear()
 
 
 def _unlock(serve, sub, session=None, issuer="", ttl=600):
@@ -468,7 +499,8 @@ ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 # 5.53.0: admin routes that also need the Settings unlock in hosted mode (reads and checks behind Settings and Updates).
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
                 ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("POST", "/api/upgrade/preview"),
-                ("POST", "/api/upgrade/check")}
+                ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
+                ("POST", "/api/alerts/test"), ("POST", "/api/logs/settings")}
 
 
 def _is_unlock_gated(route):
@@ -485,7 +517,7 @@ def test_admin_routes_refuse_non_admins_and_admit_admins(matrix_server, monkeypa
     assert refused.status_code == 403, refused.text
     if hosted and _is_unlock_gated(route):
         locked = _call(base_url, route.method, route.sample, route.body, _who(ADMIN, admin=True))
-        assert locked.status_code == 403 and locked.json() == {
+        assert locked.status_code == 403 and _core(locked.json()) == {
             "error": "Unlock Settings with MFA to view this.", "step_up_required": True, "scope": "settings",
             "reason": "settings_locked"}, locked.text
         _unlock(serve, ADMIN)
@@ -861,6 +893,9 @@ def test_unhandled_exceptions_return_a_generic_message_with_a_reference(matrix_s
     logged = []
     real_log = engine.log
     monkeypatch.setattr(engine, "log", lambda level, msg: (logged.append((level, msg)), real_log(level, msg)))
+    real_log_error = engine.log_error  # 5.59.0: the detail goes to the structured log as an error line (scrubbed when written)
+    monkeypatch.setattr(engine, "log_error", lambda comp, event, msg, exc, **kw: (
+        logged.append(("ERROR", str(exc))), real_log_error(comp, event, msg, exc, **kw)))
     monkeypatch.setattr(engine, "get_banner_config", boom)
     monkeypatch.setattr(engine, "set_banner_config", boom)
     monkeypatch.setattr(engine, "delete_environment", boom)
@@ -870,7 +905,9 @@ def test_unhandled_exceptions_return_a_generic_message_with_a_reference(matrix_s
         assert resp.status_code == 500
         payload = resp.json()
         assert secret_detail not in resp.text
-        assert payload["correlation_id"] and payload["correlation_id"] in payload["error"]
+        # 5.59.0: the one error shape (spec 11.1): a code, "temporary", what to do, and the reference (also in the header).
+        assert payload["code"] == "internal" and payload["temporary"] is False and payload["what_to_do"]
+        assert payload["correlation_id"] and resp.headers["X-OCW-Reference"] == payload["correlation_id"]
         assert any(level == "ERROR" and secret_detail in msg for level, msg in logged)
 
 
@@ -1581,7 +1618,7 @@ def _stepup_case(serve, route):
         conn.execute("INSERT INTO sync_state (environment_id, total_events_ingested) VALUES (?, 0)", (ORPHAN,))
         conn.commit()
         who, admin = ADMIN, True
-    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update"):
+    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update", "alerts.update"):
         who, admin = ADMIN, True
     elif route.stepup == "upgrade.request":
         who, admin = ADMIN, True
@@ -1613,6 +1650,8 @@ def test_every_environment_change_needs_a_step_up_bound_to_it(matrix_server, mon
     base_url, serve = matrix_server
     env_id, who, admin, sample, body = _stepup_case(serve, route)
     monkeypatch.setattr(serve, "DEPLOYMENT_MODE", "hosted")
+    if route.stepup == "alerts.update":
+        _unlock(serve, who)         # the alert settings sit behind the Settings unlock as well as the approval
     before = _state()
     resp = _call(base_url, route.method, sample, body, _who(who, admin=admin))
     assert resp.status_code == 202, resp.text
@@ -1998,7 +2037,7 @@ UNLOCK_READS = [
     ("GET", "/api/access_control", None), ("GET", "/api/shared_permissions", None), ("GET", "/api/archives/orphaned", None),
     ("GET", "/api/upgrade/status", None),
     ("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", None),
-    ("POST", "/api/upgrade/preview", {}), ("POST", "/api/upgrade/check", {}),
+    ("POST", "/api/upgrade/preview", {}), ("POST", "/api/upgrade/check", {}), ("POST", "/api/logs/settings", {}),
 ]
 
 
@@ -2033,9 +2072,9 @@ def test_every_read_behind_settings_answers_the_locked_body_and_leaks_nothing(ma
         assert refused.status_code == 403 and "Admin access required" in refused.json()["error"], (sample, refused.text)
         assert "step_up_required" not in refused.json()
         locked = _call(base_url, method, sample, body, _who(ADMIN, admin=True))
-        assert locked.status_code == 403 and locked.json() == LOCKED_BODY, (sample, locked.text)
+        assert locked.status_code == 403 and _core(locked.json()) == LOCKED_BODY, (sample, locked.text)
     locked = _call(base_url, "GET", "/api/settings/environments", None, _who(OWNER_A))
-    assert locked.status_code == 403 and locked.json() == LOCKED_BODY
+    assert locked.status_code == 403 and _core(locked.json()) == LOCKED_BODY
     assert _unlock_rows() == []
 
 
@@ -2047,7 +2086,7 @@ def test_the_unlock_is_per_session_and_per_issuer(matrix_server, monkeypatch):
     assert ok.status_code == 200
     # Another login session of the same user (a new sign-in) is locked.
     other = requests.get(base_url + "/api/access_control", headers=_who(ADMIN, admin=True, session="a-newer-session"), timeout=10)
-    assert other.status_code == 403 and other.json() == LOCKED_BODY
+    assert other.status_code == 403 and _core(other.json()) == LOCKED_BODY
     # The same session reaching the app through a gate that vouches for an issuer is a different key.
     issued = requests.get(base_url + "/api/access_control", headers={**_who(ADMIN, admin=True), "X-Auth-Issuer": PERSONAL_ISS,
                                                                      "X-Nginx-Issuer-Forwarded": SECRET}, timeout=10)
@@ -2123,7 +2162,7 @@ def test_expiry_closes_the_reads_and_is_recorded_once(matrix_server, monkeypatch
     assert requests.get(base_url + "/api/settings/status", headers=me, timeout=10).json()["unlocked"] is False
     for _ in range(3):
         resp = requests.get(base_url + "/api/access_control", headers=me, timeout=10)
-        assert resp.status_code == 403 and resp.json() == LOCKED_BODY
+        assert resp.status_code == 403 and _core(resp.json()) == LOCKED_BODY
     locked = [e for e in _audit_entries(tmp_audit_log) if e["action"] == "settings.locked"]
     assert len(locked) == 1 and locked[0]["details"]["reason"] == "expired"
     assert locked[0]["details"]["expired_at"] == "2000-01-01T00:00:00.000Z"
@@ -2329,7 +2368,7 @@ def test_hosted_mode_never_takes_the_local_path(matrix_server, monkeypatch, tmp_
     forged = {**_who(ADMIN, admin=True), "X-Nginx-Stepup-Location": SECRET, "X-Auth-Action-Id": "a" * 43}
     status = requests.get(base_url + "/api/settings/status?area=settings", headers=forged, timeout=10).json()
     assert status["mode"] == "hosted" and status["mfa"] is True and status["unlocked"] is False and status["local_notice"] is None
-    assert requests.get(base_url + "/api/access_control", headers=forged, timeout=10).json() == LOCKED_BODY
+    assert _core(requests.get(base_url + "/api/access_control", headers=forged, timeout=10).json()) == LOCKED_BODY
     assert requests.post(base_url + "/api/settings/unlock", json={}, headers=forged, timeout=10).status_code == 202
     assert _unlock_rows() == []
     assert not [e for e in _audit_entries(tmp_audit_log) if e["action"] == "settings.access_without_mfa_local"]
@@ -2444,7 +2483,9 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
     gated = [("GET", "path == '/api/access_control'"), ("GET", "path == '/api/shared_permissions'"),
              ("GET", "path == '/api/archives/orphaned'"), ("GET", "path == '/api/upgrade/status'"),
              ("GET", "path == '/api/upgrade/bundle'"), ("POST", "path == '/api/upgrade/preview'"),
-             ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'")]
+             ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
+                 ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
+                 ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'")]
     for key in gated:
         src = ast.unparse(nodes[key])
         assert "self._require_settings_unlock()" in src, key

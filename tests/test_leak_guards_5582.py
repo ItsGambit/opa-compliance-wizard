@@ -178,15 +178,18 @@ def test_file_pressure_reports_only_above_half_the_limit(monkeypatch):
     assert audit_store.file_pressure() is None
 
 
-def test_the_scheduler_warns_when_files_run_short(monkeypatch):
-    import server.serve as serve
+def test_the_health_check_warns_when_files_run_short(tmp_path, monkeypatch):
+    """5.59.0: the per-poll scheduler WARN of 5.58.2 became the System health 'Open files' item (one WARN when it changes, over 50%)."""
+    from server import obs_gauges, obs_health
     logged = []
-    monkeypatch.setattr(engine, "log", lambda level, msg, *a, **k: logged.append((level, msg)))
-    monkeypatch.setattr(audit_store, "file_limit", lambda: 100)
-    monkeypatch.setattr(audit_store, "open_file_count", lambda: 60)
-    serve._warn_if_file_pressure()
-    assert logged and logged[0][0] == "WARN" and "60 of 100 open files" in logged[0][1]
-    logged.clear()
-    monkeypatch.setattr(audit_store, "open_file_count", lambda: 10)
-    serve._warn_if_file_pressure()
-    assert not logged
+    monkeypatch.setattr(obs_gauges, "fd_limit", lambda: 100)
+    mon = obs_health.HealthMonitor(str(tmp_path), "5.59.0", lambda: ":memory:", log_fn=lambda level, event, msg, **f: logged.append((level, event)),
+                                   updater_run_fn=lambda: None, boot_fn=lambda: None)
+    mon.register_provider("open_fds", lambda: 60)
+    mon._minute_tier(1_000_000.0, first=True)
+    item = next(i for i in mon._items.values() if i["key"] == "process.open_files")
+    assert item["state"] == "warning" and "60 of 100" in item["reading"]
+    assert ("WARN", "selfcheck.changed") in logged
+    mon.register_provider("open_fds", lambda: 10)
+    mon._minute_tier(1_000_060.0)
+    assert mon._items["process.open_files"]["state"] == "ok"

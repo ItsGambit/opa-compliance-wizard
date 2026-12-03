@@ -96,11 +96,28 @@ def take_sample(now=None):
             "pct": round(100.0 * files / soft, 1) if files is not None and soft else None}
 
 
+def sample_from_readings(r, now=None, limit=None):
+    """5.59.0: a sample built from the health monitor's one reading (server/obs_gauges.py), so the server has ONE sampler. The monitor
+    takes the readings every minute; this only reshapes them for the leak detector and the heartbeat line."""
+    files = r.get("open_fds")
+    if limit is None:
+        limit = file_limits()[0]
+    kinds = None
+    if files is not None and "fds_socket" in r:
+        kinds = {"db": r.get("fds_database") or 0, "socket": r.get("fds_socket") or 0,
+                 "other": (r.get("fds_file") or 0) + (r.get("fds_pipe") or 0) + (r.get("fds_other") or 0)}
+    rss = r.get("rss_bytes")
+    return {"t": now if now is not None else time.time(), "files": files, "kinds": kinds, "db_conns": r.get("db_connections"),
+            "threads": r.get("threads"), "rss_mb": round(rss / (1024 * 1024), 1) if rss is not None else None, "limit": limit,
+            "pct": round(100.0 * files / limit, 1) if files is not None and limit else None}
+
+
 def heartbeat_line(s):
     text = f"[health] open files {s['files']}"
     if s["kinds"]:
         k = s["kinds"]
-        text += f" (database {k['db']}, wal {k['wal']}, shm {k['shm']}, sockets {k['socket']}, other {k['other']})"
+        names = (("db", "database"), ("wal", "wal"), ("shm", "shm"), ("socket", "sockets"), ("other", "other"))
+        text += " (" + ", ".join(f"{label} {k[key]}" for key, label in names if key in k) + ")"
     if s["limit"]:
         text += f" of {s['limit']} ({s['pct']}% used)"
     return text + f"; database connections {s['db_conns']}; threads {s['threads']}; memory {s['rss_mb']} MB"
@@ -174,8 +191,9 @@ def record(sample, log=None, now=None):
             if now - _last_warn.get(f, -1e12) >= REWARN_SECONDS:
                 _last_warn[f] = now
     if log:
+        emit = log
         for text in to_warn:
-            log("WARN", "[health] " + text)
+            emit("WARN", "[health] " + text)
     return found
 
 

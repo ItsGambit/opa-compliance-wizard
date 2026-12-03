@@ -660,6 +660,7 @@ def tick(installed_version, ctx_fn, now=None):
                 _audit("upgrade.missed", {"correlation_id": entry.get("correlation_id"), "version": entry.get("version"),
                                           "when_utc": entry.get("when_utc"), "reason_code": "app_not_running",
                                           "detail": "the application was not running at the scheduled time; the upgrade was not run late"})
+                _engine().log_event("WARN", "scheduler", "job.finished", "Job finished.", job="scheduled_upgrade", outcome="skipped", ms=0)
                 return "missed"
             ctx = ctx_fn()
             if (ctx.get("sync_running") or ctx.get("evidence_build_running")) and now - when < WAIT_FOR_SYNC:
@@ -694,10 +695,12 @@ def tick(installed_version, ctx_fn, now=None):
             save_schedule(data)
             _audit("upgrade.started_by_schedule", {"correlation_id": entry["correlation_id"], "version": entry["version"],
                                                     "sha256": entry["sha256"], "when_utc": entry["when_utc"]})
+            _engine().log_event("INFO", "scheduler", "job.started", "Job started.", job="scheduled_upgrade")
+            _engine().log_event("INFO", "scheduler", "job.finished", "Job finished.", job="scheduled_upgrade", outcome="ok", ms=0)
             return "started"
     except Exception as exc:  # noqa: BLE001 - a schedule problem must never take the scheduler loop down
         try:
-            _engine().log("ERROR", f"upgrade schedule tick failed: {type(exc).__name__}: {exc}")
+            _engine().log_error("scheduler", "op.error", "The scheduled-upgrade check failed.", exc)
         except Exception:  # noqa: BLE001
             pass
         return None

@@ -50,6 +50,13 @@ from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import error_tracker as _error_tracker  # noqa: E402
 from server import resource_monitor as _resource_monitor  # noqa: E402
+from server import obs_errors, obs_gauges, obs_health, obs_resilience  # noqa: E402  (5.59.0: system health, error shape, branded pages)
+from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
+from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
+from server import ocwlog  # noqa: E402
+from server import logs_routes  # noqa: E402  (5.59.0: the Logs page's routes)
+from server import obs_http  # noqa: E402  (5.59.0: one structured log line per request)
+from server import obs_stubs  # noqa: E402  (5.59.0 contracts: fixture endpoints behind OCW_OBS_STUBS=1)
 from server.updater import service as update_service  # noqa: E402
 from server.updater import upgrade as upgrade_service  # noqa: E402
 from server.gate_config import SESSION_COOKIE  # noqa: E402
@@ -210,6 +217,9 @@ ENV_CHANGE_ACTION_TYPES = (
     # 5.53.0: the evidence package build. Its approval starts one build and never touches the Settings unlock (it is not in
     # SETTINGS_RENEWING_ACTION_TYPES).
     "evidence_package.build",
+    # 5.59.0: alert destinations and conditions. A save is an MFA-approved change; the webhook address and the mail password are
+    # held in memory for the approval round trip (like the environment form's secrets) and never written to the pending action.
+    "alerts.update",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -480,6 +490,10 @@ def _reject_ambiguous_api_path(handler, path):
 # The two routes reachable without the nginx proxy secret in hosted mode
 # (see _reject_if_hosted_without_nginx's docstring for why each is safe).
 UNAUTHENTICATED_PATHS = frozenset({"/healthz", "/api/version"})
+# 5.59.0: while the archive breaker is open, an /api/ route that needs the archive answers 503 at once. These need none.
+API_PREFIX = "/api/"
+STATIC_INDEX_PATHS = ("/", "/index.html")   # served from memory (5.59.0), so the app shell loads with no free file handle
+BREAKER_EXEMPT_PATHS = frozenset({"/healthz", "/api/version", "/api/status", "/api/health/system", "/api/health/check_now"})
 
 
 def _reject_if_hosted_without_nginx(handler, path):
@@ -701,7 +715,7 @@ def _job_error_message(exc):
     ):
         return str(exc)
     correlation_id = engine.CORRELATION_ID.get()
-    engine.log("ERROR", f"Background job failed with {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+    engine.log_error("sync", "op.error", "A background job failed.", exc)
     return f"Internal error (reference {correlation_id}). The details are in the server log."
 
 
@@ -737,7 +751,7 @@ def _seal_access_state(environment_id, model, built_at, audit_ctx):
     try:
         snap = opa_access_state.capture_if_due(environment_id, model, built_at=built_at)
     except Exception as exc:
-        engine.log("WARN", f"Today's OPA access state could not be sealed ({type(exc).__name__}); the scan itself is kept.")
+        engine.log_error("scan", "op.warning", "Today's OPA access state could not be sealed; the scan itself is kept.", exc, level="WARN")
         _audit_for(audit_ctx, "okta_snapshot.failed", {"kind": opa_access_state.KIND, "error": _failure_summary(exc)})
         return {"state": "error", "error": _failure_summary(exc)}
     if snap is None:
@@ -747,6 +761,7 @@ def _seal_access_state(environment_id, model, built_at, audit_ctx):
     return {"state": "sealed", "snapshot_id": snap["snapshot_id"], "items": snap["item_count"]}
 
 
+@ocwlog.logged_job("opa_scan", "scan")
 def _run_access_job(storage_name, job_client, job_okta_client, correlation_id=None, audit_ctx=None):
     """The OPA scan: build the model, strip it for storage (a credential-shaped value fails the scan and nothing is
     stored), replace the stored scan, and publish the result to _access_jobs. The previous result stays readable
@@ -778,7 +793,7 @@ def _run_access_job(storage_name, job_client, job_okta_client, correlation_id=No
                 store_problem = put["reason"]
         except Exception as store_exc:  # the scan is still good in memory: say so rather than fail it
             store_problem = type(store_exc).__name__
-            engine.log("WARN", f"The OPA scan could not be stored ({store_problem}); it stays in memory until the next scan.")
+            engine.log_event("WARN", "scan", "op.warning", "The OPA scan could not be stored; it stays in memory until the next scan.", err_msg=str(store_problem))
         counts = audit_store.opa_model_counts(redacted)
         warnings = _unreadable_sections(redacted)  # sections the key cannot read; values hidden under name fields are counted apart (hidden)
         hidden = len(redacted_paths)
@@ -791,12 +806,15 @@ def _run_access_job(storage_name, job_client, job_okta_client, correlation_id=No
         _audit_for(audit_ctx, "access_scan.completed", {"seconds": duration, **counts, "warnings": warnings, "stored": stored,
                                                         **({"snapshot_id": snapshot["snapshot_id"]} if snapshot.get("snapshot_id") else {})})
     except engine.JobCancelled:
+        ocwlog.job_outcome("cancelled")
         _record_access_failure(storage_name, "The scan was stopped before it finished.", "cancelled", None, audit_ctx, None)
         _audit_for(audit_ctx, "access_scan.failed", {"reason": "cancelled"})
     except engine.ModelRedactionError as exc:
+        ocwlog.job_outcome("failed", exc)
         _record_access_failure(storage_name, str(exc), "redaction", None, audit_ctx, exc)
         _audit_for(audit_ctx, "access_scan.failed", {"error": _failure_summary(exc), "reason": "redaction", "key_path": exc.key_path})
     except Exception as exc:
+        ocwlog.job_outcome("failed", exc)
         status = getattr(exc, "status", None)
         kind = "refused" if isinstance(exc, engine.OpaApiError) and status in (401, 403) else "error"
         _record_access_failure(storage_name, _job_error_message(exc), kind, status, audit_ctx, exc)
@@ -837,7 +855,7 @@ def _access_model_view(environment_id, hydrate=True):
     try:
         cached = audit_store.load_opa_model_cache(environment_id)
     except Exception as exc:
-        engine.log("WARN", f"The stored OPA scan could not be read ({type(exc).__name__}).")
+        engine.log_error("scan", "op.warning", "The stored OPA scan could not be read.", exc, level="WARN")
         cached = None
     if cached is None:
         return None
@@ -884,7 +902,7 @@ def _patch_scan_member_removed(environment_id, group_id, user_name):
                 if patched:
                     audit_store.update_opa_model_cache(environment_id, cached["model"], modified_at=stamp)
     except Exception as exc:
-        engine.log("WARN", f"The stored OPA scan could not be updated after a group change ({type(exc).__name__}); the next scan corrects it.")
+        engine.log_error("scan", "op.warning", "The stored OPA scan could not be updated after a group change; the next scan corrects it.", exc, level="WARN")
     return patched
 
 
@@ -966,6 +984,8 @@ def _evidence_log(ctx, action, details, level="INFO"):
     engine.log(level, action + " " + json.dumps({k: v for k, v in journal.items() if v is not None}, separators=(",", ":")))
 
 
+@ocwlog.logged_job("evidence_package", "evidence", corr_from=lambda b: (b.get("ctx") or {}).get("correlation_id"),
+                  env_from=lambda b: (b.get("ctx") or {}).get("environment_name"))
 def _run_evidence_build(job_id, ctx):
     """The worker thread of one build. Re-checks the caller's permission first, builds, and records the outcome."""
     engine.CORRELATION_ID.set(ctx.get("correlation_id"))
@@ -977,6 +997,7 @@ def _run_evidence_build(job_id, ctx):
     try:
         refusal = _evidence_caller_refusal(ctx["environment_id"], ctx["engine_owner"], ctx.get("issuer"))
         if refusal:
+            ocwlog.job_outcome("skipped")
             _evidence.fail(job_id, "permission_withdrawn", refusal[1]["error"])
             _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused", "reason": "permission_withdrawn"}, "WARN")
             return
@@ -994,12 +1015,14 @@ def _run_evidence_build(job_id, ctx):
             "gap_days": result["gap_days"], "zero_days": result["zero_days"], "pruned_days": result["pruned_days"],
             "coverage_pct": result["coverage_pct"], "files": result["files"]})
     except evidence_package.PackageError as exc:
+        ocwlog.job_outcome("skipped" if exc.reason in ("no_coverage", "gaps_unacknowledged") else "failed", exc)
         _evidence.fail(job_id, exc.reason, str(exc))
         _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused" if exc.reason in (
             "no_coverage", "gaps_unacknowledged") else "failed", "reason": exc.reason, "seconds": round(time.monotonic() - started, 1)}, "WARN")
     except OSError as exc:
+        ocwlog.job_outcome("failed", exc)
         if exc.errno not in _DISK_FULL_ERRNOS:
-            engine.log("ERROR", f"Evidence package build {job_id[:6]} failed with {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+            engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
             _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
             _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
                                                                   "seconds": round(time.monotonic() - started, 1)}, "ERROR")
@@ -1009,7 +1032,8 @@ def _run_evidence_build(job_id, ctx):
         _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "disk_space",
                                                               "seconds": round(time.monotonic() - started, 1)}, "WARN")
     except Exception as exc:  # the person sees a generic sentence; the detail stays in the server log
-        engine.log("ERROR", f"Evidence package build {job_id[:6]} failed with {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+        ocwlog.job_outcome("failed", exc)
+        engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
         _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
         _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
                                                               "seconds": round(time.monotonic() - started, 1)}, "ERROR")
@@ -1023,6 +1047,7 @@ def _utc_now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+@ocwlog.logged_job("integrity_check", "archive")
 def _run_deep_verify(environment_id, job, correlation_id):
     engine.CORRELATION_ID.set(correlation_id)
     import audit_store
@@ -1032,6 +1057,7 @@ def _run_deep_verify(environment_id, job, correlation_id):
         # a sync running right now has events it has not sealed yet (it seals once, at its end): pending, not a break
         result, error = audit_store.verify_ingestion_chain(environment_id, deep=True, **({"sync_in_progress": True} if syncing else {})), None
     except Exception as exc:
+        ocwlog.job_outcome("failed", exc)
         result, error = None, _job_error_message(exc)
     with _deep_verify_lock:
         job.update({
@@ -1128,6 +1154,7 @@ def _sync_job_progress(storage_name):
     return _progress
 
 
+@ocwlog.logged_job("system_log_sync", "sync", env_arg="env_name")
 def _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, trigger="manual", actor_email=None, actor_sub=None, client_ip=None, user_agent=None, correlation_id=None):
     """Previously, a sync's actual outcome (success -- how many events,
     how long it took -- or failure -- what broke) lived ONLY in the
@@ -1182,6 +1209,7 @@ def _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, trigger
                 _sync_jobs[storage_name]["partial"] = True  # progress is saved; the next run continues (5.51.0: the refresh reports it as such)
                 if result.get("cancelled"):
                     _sync_jobs[storage_name]["cancelled"] = True
+            ocwlog.job_outcome("cancelled" if result.get("cancelled") else "partial", rows=result.get("inserted"))
             engine.log_audit_event(
                 # a Stop is audited as cancelled, not as a failure (the saved position carries on)
                 actor_email, actor_sub, f"{action_prefix}_{'cancelled' if result.get('cancelled') else 'failed'}", {"name": env_name, **result},
@@ -1199,6 +1227,10 @@ def _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, trigger
         with _sync_jobs_lock:
             _sync_jobs[storage_name]["status"] = "done"
             _sync_jobs[storage_name]["result"] = {**result, **prune_result}
+        ocwlog.job_outcome("ok", rows=result.get("inserted"))
+        if prune_result.get("pruned"):
+            engine.log_event("INFO", "archive", "archive.pruned", "Old events pruned.", job="pruning", outcome="ok",
+                             rows=int(prune_result["pruned"]), env=env_name)
         engine.log_audit_event(
             actor_email, actor_sub, f"{action_prefix}_completed", {"name": env_name, **result, **prune_result},
             client_ip=client_ip, user_agent=user_agent,
@@ -1207,6 +1239,7 @@ def _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, trigger
         # figures no longer run inside this thread, unseen: they are the refresh job's `okta` part (_refresh_part_okta), which
         # reports each of them. A sync started on its own (the footer's Sync now, the legacy route) is the log part only.
     except Exception as exc:
+        ocwlog.job_outcome("failed", exc)
         with _sync_jobs_lock:
             _sync_jobs[storage_name]["status"] = "error"
             _sync_jobs[storage_name]["error"] = _job_error_message(exc)
@@ -1292,7 +1325,7 @@ def _start_sync_job(env_id, env_name, ingestion_scope, owner=engine.LOCAL_OWNER_
                 last_sync_status="error", last_sync_error=error_msg,
             )
         except Exception as exc:
-            engine.log("WARN", f"could not record the failed sync attempt for '{env_name}': {exc}")
+            engine.log_error("sync", "op.warning", "Could not record the failed sync attempt.", exc, level="WARN", env=env_name)
         engine.log_audit_event(actor_email, actor_sub, f"{action_prefix}_failed", {"name": env_name, "error": error_msg}, client_ip=client_ip, user_agent=user_agent)
         return False
 
@@ -1447,6 +1480,7 @@ def _access_model_for(environment_id):
     return view["model"] if view else None
 
 
+@ocwlog.logged_job("okta_scan", "scan", env_arg="env_name")
 def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor_email, actor_sub, client_ip, user_agent):
     import audit_store
     import okta_admins
@@ -1487,6 +1521,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
             "item_count": snap["item_count"], "error_code": (snap.get("meta") or {}).get("error_code"), "trigger": "manual",
         }, client_ip=client_ip, user_agent=user_agent)
     except Exception as exc:
+        ocwlog.job_outcome("failed", exc)
         message = _job_error_message(exc)
         with _capture_jobs_lock:
             _capture_jobs[env_id] = {"status": "error", "kind": kind, "error": message, "finished_at": _utc_now_iso()}
@@ -1682,6 +1717,8 @@ def _forget_environment_jobs(environment_id):
 
 
 # -- the supervisor ----------------------------------------------------------------------------------------------------
+@ocwlog.logged_job("scheduled_refresh", "refresh", corr_from=lambda b: (b.get("ctx") or {}).get("correlation_id"),
+                  env_from=lambda b: (b.get("ctx") or {}).get("env_name"))
 def _run_refresh_job(job, ctx):
     engine.CORRELATION_ID.set(ctx.get("correlation_id"))
     lanes = []  # [(thread, [parts])]
@@ -1695,7 +1732,7 @@ def _run_refresh_job(job, ctx):
             thread.start()
         _supervise(job, lanes)
     except BaseException as exc:  # a failure of the conductor itself must still end every part and the job
-        engine.log("ERROR", f"Refresh supervisor failed with {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+        engine.log_error("refresh", "op.error", "The refresh supervisor failed.", exc)
         for part in job.parts:
             job.finish(part, "error", f"Internal error (reference {engine.CORRELATION_ID.get()}). The details are in the server log.")
     finally:
@@ -1741,13 +1778,24 @@ def _run_lane(job, ctx, parts):
         except engine.JobCancelled:
             _finish_cancelled(job, part)
         except BaseException as exc:
-            engine.log("ERROR", f"Refresh part '{part}' failed with {type(exc).__name__}: {exc}\n{traceback.format_exc()}")
+            engine.log_error("refresh", "op.error", "A refresh part failed.", exc)
             job.finish(part, "error", f"Internal error (reference {engine.CORRELATION_ID.get()}). The details are in the server log.")
 
 
 def _finish_cancelled(job, part):
     """A part that stopped at a checkpoint: a deadline already recorded timed_out (then this is a no-op); a Stop is cancelled."""
     job.finish(part, "cancelled", rj.cancelled_message() if job.is_cancelled() else "Stopped.")
+
+
+def _refresh_job_outcome(parts):
+    """The one word the log gives a whole refresh: ok, partial (some parts failed or timed out), failed (all did), cancelled."""
+    states = set(parts.values())
+    bad = {"error", "timed_out"} & states
+    if bad:
+        return "partial" if states - bad - {"skipped", "cancelled"} else "failed"
+    if states == {"cancelled"} or ("cancelled" in states and "ok" not in states):
+        return "cancelled"
+    return "partial" if "cancelled" in states else "ok"
 
 
 def _conclude_refresh(job, ctx):
@@ -1758,16 +1806,17 @@ def _conclude_refresh(job, ctx):
         if _refresh_current(job) and engine.environment_owner(job.environment_id)[0]:
             _persist_last_refresh(job, finished_at)
     except Exception as exc:
-        engine.log("WARN", f"The refresh outcome could not be recorded ({type(exc).__name__}).")
+        engine.log_error("refresh", "op.warning", "The refresh outcome could not be recorded.", exc, level="WARN")
     job.conclude()
     outcome = job.outcome()
+    ocwlog.job_outcome(_refresh_job_outcome(outcome))
     seconds = round(time.monotonic() - job.started_mono, 1)
     try:
         engine.log_audit_event(ctx.get("actor_email"), ctx.get("actor_sub"), "refresh.completed",
                                {"name": ctx["env_name"], "environment_id": job.environment_id, "trigger": job.trigger, "seconds": seconds, "outcome": outcome},
                                client_ip=ctx.get("client_ip"), user_agent=ctx.get("user_agent"))
     except Exception as exc:
-        engine.log("WARN", f"The refresh outcome could not be written to the audit log ({type(exc).__name__}).")
+        engine.log_error("refresh", "op.warning", "The refresh outcome could not be written to the audit log.", exc, level="WARN")
 
 
 def _persist_last_refresh(job, finished_at=None):
@@ -1882,7 +1931,7 @@ def _refresh_part_opa(job, ctx):
         refused = isinstance(exc, engine.OpaApiError) and exc.status in (401, 403)
         state, message = rj.opa_failure("refused" if refused else "error", getattr(exc, "status", None), "key_exchange", previous_at,
                                         type(exc).__name__)
-        engine.log("WARN", f"OPA key exchange for '{ctx['env_name']}' failed: {type(exc).__name__}")
+        engine.log_error("refresh", "op.warning", "The OPA key exchange failed.", exc, level="WARN", env=ctx['env_name'])
         _audit_for(_refresh_audit(job, ctx), "access_scan.failed", {"error": _failure_summary(exc)})
         job.finish(part, state, message, previous_built_at=previous_at, audit_line=rj.audit_line("refused" if refused else "error", type(exc).__name__))
         return
@@ -2054,7 +2103,7 @@ def _refresh_part_okta(job, ctx):
         except Exception as exc:
             message_out = _job_error_message(exc) if isinstance(exc, ValueError) else f"{rj.OKTA_SUB_LABELS[sub]} failed ({rj.plain_error(_failure_summary(exc))}). Nothing was changed."
             _release_capture(env_id, kind, message_out)
-            engine.log("WARN", f"Okta {sub} capture for '{ctx['env_name']}' failed: {type(exc).__name__}")
+            engine.log_error("scan", "op.warning", "An Okta capture failed.", exc, level="WARN", env=ctx['env_name'])
             _audit_for(audit, "okta_snapshot.failed", {"kind": kind, "error": _failure_summary(exc)})
             if okta_admins.is_refused(exc):
                 job.set_sub(sub, "refused", message_out)
@@ -2266,26 +2315,13 @@ def _server_health():
             else ("warning" if (errors["warning"] or trend) else "ok")}
 
 
-def _resource_heartbeat_loop():
-    """5.58.2: every 60 s one INFO line with the server's files, database connections, threads and memory; a figure that keeps rising
-    raises a WARN and the administrators' banner (see server/resource_monitor.py). Never raises, never touches the archive."""
-    while not _scheduler_stop_event.is_set():
-        try:
-            sample = _resource_monitor.take_sample()
-            engine.log("INFO", _resource_monitor.heartbeat_line(sample))
-            _resource_monitor.record(sample, log=engine.log)
-        except Exception as exc:
-            engine.log("WARN", f"[health] The resource heartbeat could not run ({type(exc).__name__}).")
-        _scheduler_stop_event.wait(_resource_monitor.HEARTBEAT_SECONDS)
-
-
-def _warn_if_file_pressure():
-    """5.58.2: one WARN per scheduler poll while the process holds more than half its open-file limit (a leak shows hours early)."""
-    import audit_store
-    pressure = audit_store.file_pressure()
-    if pressure:
-        engine.log("WARN", f"[health] This server has {pressure['open_files']} of {pressure['limit']} open files in use "
-                           f"({pressure['open_database_handles']} database connections). A number that keeps climbing is a leak; restart the service and report it.")
+def _resource_heartbeat(readings, now):
+    """5.58.2's heartbeat and growth detector, fed by the health monitor's ONE sampler once a minute (5.59.0; it used to read the same
+    counters on its own thread). One INFO line with the server's files, database connections, threads and memory; a figure that keeps
+    rising raises a WARN (server/resource_monitor.py). Never raises, never touches the archive."""
+    sample = _resource_monitor.sample_from_readings(readings, now, limit=obs_gauges.fd_limit())
+    engine.log_event("INFO", "selfcheck", "selfcheck.heartbeat", _resource_monitor.heartbeat_line(sample))
+    _resource_monitor.record(sample, log=lambda level, text: engine.log_event(level, "selfcheck", "op.warning", text))
 
 
 def _scheduler_loop():
@@ -2324,6 +2360,7 @@ def _scheduler_loop():
     loop itself, previously only a print() that's easy to miss in
     systemd's journal, now also gets a real audit_log.jsonl entry)."""
     while not _scheduler_stop_event.is_set():
+        obs_health.note_scheduler_tick()  # 5.59.0: the self-check thread shows Critical when this stops
         # No HTTP request exists to correlate this tick with (see
         # engine.CORRELATION_ID's own docstring) -- a "sched-" prefixed
         # id, regenerated every poll, still ties together every sync
@@ -2333,18 +2370,17 @@ def _scheduler_loop():
         try:
             _scheduler_tick(datetime.now(timezone.utc))
         except Exception as exc:
-            engine.log("ERROR", f"[scheduler] Unexpected error in scheduler loop: {exc}")
+            engine.log_error("scheduler", "op.error", "Unexpected error in the scheduler loop.", exc, level="ERROR")
             engine.log_audit_event(None, None, "sync.scheduler_error", {"error": str(exc)})
         try:
             _heat_map_tick()
         except Exception as exc:  # never lets the heat map stop the scheduler
-            engine.log("ERROR", f"[scheduler] Heat-map build check failed: {type(exc).__name__}")
+            engine.log_error("scheduler", "op.error", "The heat-map build check failed.", exc, level="ERROR")
         # 5.46.0: the opt-in update check (own thread; a failure here never
         # affects syncs, and update_service.maybe_start never raises).
         update_service.maybe_start(engine.SCRIPT_VERSION)
         # 5.48.0: a scheduled upgrade that has come due is handed to the updater here (or marked missed).
         upgrade_service.tick(engine.SCRIPT_VERSION, _upgrade_context)
-        _warn_if_file_pressure()
         __import__('audit_store').close_thread_connection()  # 5.58.2: the scheduler holds no connection while it sleeps
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
 
@@ -2353,13 +2389,14 @@ _heat_builds_lock = threading.Lock()
 _heat_builds = set()  # environment ids whose heat-map build is running in this process
 
 
+@ocwlog.logged_job("heatmap_rollup", "heatmap", env_arg="env_name")
 def _run_heat_build(env_id, env_name, correlation_id):
     import heat_rollup
     engine.CORRELATION_ID.set(correlation_id)
     try:
         heat_rollup.build_job(env_id, env_name, trigger="after upgrade")  # logs its own start, finish, stop or failure; never raises for a failed build
     except Exception as exc:  # only something outside the build itself (a full disk while logging)
-        engine.log("ERROR", f"[heat map] The history build could not run: {type(exc).__name__}")
+        engine.log_error("heatmap", "op.error", "The heat-map history build could not run.", exc, level="ERROR")
     finally:
         with _heat_builds_lock:
             _heat_builds.discard(env_id)
@@ -2513,6 +2550,17 @@ class StrictBindHTTPServer(ThreadingHTTPServer):
     # `systemctl restart` under traffic crash-looped until those expired and
     # deploy.sh's 5-second version check failed the deploy (seen live, 5.39.0).
     allow_reuse_address = os.name != "nt"
+
+    def get_request(self):
+        """5.59.0: out of open files while accepting a connection. Free the 16 reserve handles (the error page, the alert and
+        the diagnostics file need them), then accept once more; without this the accept loop spins on the error."""
+        try:
+            return super().get_request()
+        except OSError as exc:
+            if exc.errno in (errno.EMFILE, errno.ENFILE):
+                obs_health.classify_failure(exc)
+                return super().get_request()
+            raise
 
 
 # 5.53.0: the entry fields only the Settings unlock may read (see GET /api/settings/environments).
@@ -2761,6 +2809,7 @@ _ENV_CHANGE_EXECUTORS = {
     "banner.update": "_exec_banner_update",
     "settings.unlock": "_exec_settings_unlock",
     "evidence_package.build": "_exec_evidence_package_build",
+    "alerts.update": "_exec_alerts_update",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -2838,12 +2887,32 @@ class Handler(SimpleHTTPRequestHandler):
             "Access-Control-Allow-Origin",
             origin if origin and origin in self._allowed_origins() else DEV_FRONTEND_ORIGIN,
         )
+        # 5.59.0: every response carries its reference, so a person can quote it and an administrator can find the log lines.
+        reference = engine.CORRELATION_ID.get()
+        if reference and not any(b.lower().startswith(b"x-ocw-reference:") for b in getattr(self, "_headers_buffer", [])):
+            self.send_header(obs_errors.REFERENCE_HEADER, reference)
         super().end_headers()
 
     def _send_json(self, status, payload):
+        # 5.59.0: every API error answers in the one shape (error, code, temporary, what_to_do, correlation_id) and a
+        # 503 says when to retry. `error` keeps its old meaning, so older front-end code keeps working.
+        extra = {}
+        if status >= 400:
+            payload, extra = obs_resilience.normalise_payload(status, payload, engine.CORRELATION_ID.get())
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in extra.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_stub(self, status, headers, body):
+        """5.59.0: answers a fixture endpoint (server/obs_stubs.py; only when OCW_OBS_STUBS=1)."""
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -2854,15 +2923,110 @@ class Handler(SimpleHTTPRequestHandler):
         errors, KeyError internals) to any authenticated caller. The detail
         (with traceback) now goes to the server log only; the response
         carries a generic message plus the request's correlation id, which
-        is on every log line for this request, so an operator can find it."""
+        is on every log line for this request, so an operator can find it.
+
+        5.59.0: a resource fault (the archive will not open, the disk is full, no open files, no memory) is a 503 with a
+        reference and Retry-After instead of a 500, and tells the self-check thread, the reserve handles and the breaker."""
         correlation_id = engine.CORRELATION_ID.get()
         _error_tracker.record(exc, urlparse(self.path).path)  # 5.58.2: counted for the administrators' health view (route template and class only)
-        engine.log("ERROR", f"Unhandled {type(exc).__name__} in {self.command} {urlparse(self.path).path}: "
-                            f"{exc}\n{traceback.format_exc()}")
-        return self._send_json(500, {
-            "error": f"Internal server error (reference {correlation_id}). The details are in the server log.",
-            "correlation_id": correlation_id,
-        })
+        code = obs_health.classify_failure(exc)
+        if code is None:
+            obs_health.note_unexpected_error("bug")
+        engine.log_error("http", "request.failed", "Request failed.", exc, route=obs_http.route_for(self.command, self.path),
+                         method=self.command if self.command in ("GET", "POST", "DELETE", "HEAD") else "GET", status=500,
+                         ms=obs_http.elapsed_ms(self))
+        code = code or "internal"
+        spec = obs_errors.BY_CODE[code]
+        return self._send_json(spec.status, obs_resilience.error_payload(code, correlation_id))
+
+    def send_response(self, code, message=None):
+        self._ocw_response_started = True
+        super().send_response(code, message)
+
+    def send_error(self, code, message=None, explain=None):
+        """5.59.0: no person ever sees Python's bare "404 File not found". An /api/ path gets the one JSON error shape;
+        anything else gets a branded page served from memory (no file is opened to send it)."""
+        if not engine.CORRELATION_ID.get():
+            engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+        reference = engine.CORRELATION_ID.get()
+        path = urlparse(getattr(self, "path", "") or "").path
+        if code == 404 and message == "File not found" and self._static_exists(path):
+            code = 503   # the file is there but could not be opened: a resource fault, not a missing page
+            obs_health.classify_failure(OSError(errno.EMFILE, "open"))
+        self.log_error("code %d, message %s", code, message)
+        if path.startswith(API_PREFIX):
+            ecode = obs_errors.code_for_status(code)
+            if code == 503:
+                ecode = "open_files"
+            payload = obs_resilience.error_payload(ecode, reference)
+            body = json.dumps(payload).encode("utf-8")
+            headers = {"Content-Type": "application/json", obs_errors.REFERENCE_HEADER: reference}
+            status = code
+            if status == 503:
+                headers["Retry-After"] = str(obs_errors.RETRY_AFTER_S)
+        else:
+            kind = obs_resilience.page_kind_for_status(code)
+            status, headers, body = obs_resilience.render_error_page(
+                kind, reference, datetime.now(timezone.utc), evidence_unaffected=(code != 500),
+                is_admin=self._page_viewer_is_admin())
+            status = code if kind == "request" else status
+        self.send_response(status)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+    def _page_viewer_is_admin(self):
+        """Whether the error page shows the "Download diagnostics" link. Uses only the request's verified admin claim (the
+        sign-in gate's X-Auth-Is-Admin, honoured only when nginx's proxy secret matches) or, on a computer install, the local
+        operator. Nothing here reads the archive, so it works while the archive is down."""
+        headers = getattr(self, "headers", None)
+        if headers is None:
+            return False
+        try:
+            return bool(_can_admin(_owner_key_from_headers(headers), headers))
+        except Exception:
+            return False
+
+    def _static_exists(self, url_path):
+        try:
+            return os.path.exists(self.translate_path(url_path))
+        except Exception:
+            return False
+
+    def _guarded(self, inner):
+        """Runs a do_* method. A failure before or outside a route's own handlers (for example the archive refusing to
+        open while the session is set up) still answers with the error shape; while the archive breaker is open, routes
+        that need the archive answer 503 at once instead of trying again."""
+        self._ocw_response_started = False
+        try:
+            path = urlparse(self.path).path
+            monitor = obs_health.get()
+            if (monitor is not None and path.startswith(API_PREFIX) and path not in BREAKER_EXEMPT_PATHS
+                    and monitor.breaker.is_open() and not monitor.breaker.allow()):
+                if not engine.CORRELATION_ID.get():
+                    engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+                spec = obs_errors.BY_CODE["database_unavailable"]
+                return self._send_json(spec.status, obs_resilience.error_payload("database_unavailable", engine.CORRELATION_ID.get()))
+            return inner()
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except Exception as exc:
+            if self._ocw_response_started:
+                engine.log_error("http", "request.failed", "Request failed after the response had started.", exc,
+                                 route=obs_http.route_for(self.command, self.path), method=self.command if self.command in ("GET", "POST", "DELETE", "HEAD") else "GET",
+                                 status=500, ms=obs_http.elapsed_ms(self))
+                self._ocw_error_logged = True
+                return None
+            if not engine.CORRELATION_ID.get():
+                engine.CORRELATION_ID.set(uuid.uuid4().hex[:12])
+            return self._send_internal_error(exc)
 
     def _allowed_hosts(self):
         """5.53.0: the Host header values a local-mode request may carry: the
@@ -3034,7 +3198,7 @@ class Handler(SimpleHTTPRequestHandler):
             os.makedirs(tmp_dir, mode=0o700, exist_ok=True)
             free = _free_bytes(tmp_dir)
         except OSError as exc:
-            engine.log("WARN", f"report csv export: temporary folder unusable: {exc}")
+            engine.log_error("http", "op.warning", "Report CSV export: the temporary folder is unusable.", exc, level="WARN")
             return self._send_json(507, {"error": "The server has no usable temporary space for this export."})
         if free < EXPORT_MIN_FREE_BYTES:
             return self._send_json(507, {"error": (
@@ -3065,7 +3229,7 @@ class Handler(SimpleHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
         except evidence_core.EvidenceError as exc:
-            engine.log("WARN", f"report csv export: {exc}")
+            engine.log_error("http", "op.warning", "Report CSV export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
 
     def _environment_from_tail(self, path, tail, engine_owner):
@@ -3205,6 +3369,14 @@ class Handler(SimpleHTTPRequestHandler):
                 value = body_in.pop(field, None)
                 if isinstance(value, str) and value.strip():
                     secrets_by_field[field] = value
+        elif action == "alerts.update":
+            body_in = stored.get("body") or {}
+            for field in obs_alerts.SECRET_NAMES:
+                value = body_in.pop(field, None)
+                if isinstance(value, str) and value.strip():
+                    secrets_by_field[field] = value
+                elif value == "":
+                    body_in[field] = ""      # an explicit removal carries no secret
         payload = {"action": action, "params": stored, "secret_fields": sorted(secrets_by_field)}
         action_id = None
         with _pending_env_changes_lock:  # decide under the lock, answer after it (never a socket write inside)
@@ -3549,12 +3721,22 @@ class Handler(SimpleHTTPRequestHandler):
                 return 409, {"error": "A sync is running for this environment; import the CSV after it finishes."}
             previous_job = _sync_jobs.get(env_id)
             _sync_jobs[env_id] = {"status": "running", "steps": [], "error": None, "kind": "csv_import"}
+        _csv_t0 = time.monotonic()
+        ocwlog.job_started("csv_import", env=name)
+        _csv_outcome, _csv_rows, _csv_exc = "failed", None, None
         try:
             try:
                 result = audit_store.import_from_csv(str(csv_path), env_id, ingestion_scope)
+                _csv_outcome, _csv_rows = "ok", result.get("inserted")
             except ValueError as exc:
+                _csv_outcome, _csv_exc = "skipped", exc
                 return 400, {"error": str(exc)}
+            except BaseException as exc:
+                _csv_exc = exc
+                raise
         finally:
+            ocwlog.job_finished("csv_import", _csv_outcome, (time.monotonic() - _csv_t0) * 1000, env=name, rows=_csv_rows,
+                                exc=_csv_exc if _csv_outcome == "failed" else None)
             with _sync_jobs_lock:
                 if previous_job is None:
                     _sync_jobs.pop(env_id, None)
@@ -3685,6 +3867,28 @@ class Handler(SimpleHTTPRequestHandler):
         self._log_audit_event(actor_email, actor_sub, "banner.update", {**config, **({"step_up_verified": True} if via_step_up else {})})
         return 200, config
 
+    def _exec_alerts_update(self, params, dry_run, via_step_up):
+        """5.59.0 (spec 9.1): saves the alert destinations, conditions, quiet hours and limits. Administrators only; in hosted
+        mode the save needed a fresh MFA approval. Secrets (the webhook address, the mail password) go to the credential store
+        and are never returned, logged or written to the audit entry (which lists setting names only)."""
+        owner_key, _e, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to change alerting."}
+        manager = _alert_manager()
+        body = params.get("body") or {}
+        try:
+            if dry_run:
+                manager.check_update(body)
+                return None, None
+            view, changes = manager.apply_update(body)
+        except obs_alerts.AlertError as exc:
+            return exc.status, {"error": str(exc), "reason": exc.reason}
+        details = {"changed": sorted(set(changes))}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._log_audit_event(actor_email, actor_sub, "alerts.update", details)
+        return 200, view
+
     def _exec_evidence_package_build(self, params, dry_run, via_step_up):
         """5.53.0: builds an evidence package of one environment's archive for a period. Needs View archived reports AND
         Build evidence packages on the environment (owners always pass). Hosted mode: POST /api/evidence_packages/prepare
@@ -3756,7 +3960,7 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_jobs.Busy as exc:
             return 409, {"error": str(exc), "reason": exc.reason}
         except OSError as exc:
-            engine.log("WARN", f"Evidence package not started: the packages folder cannot be used ({exc.strerror or type(exc).__name__}).")
+            engine.log_error("evidence", "op.warning", "The evidence package was not started: the packages folder cannot be used.", exc, level="WARN")
             return 500, {"error": "The packages folder could not be created. Check the data folder's permissions and free space.", "reason": "packages_dir"}
         ctx["job_id"] = job_id
         details = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"],
@@ -4378,6 +4582,10 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, local_env_name, local_env_id = _session_snapshot(owner_key)
 
         try:
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("GET", path, qs, None, _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
             if path == "/api/version":
                 # Lets the frontend show which version is actually running
                 # without duplicating the number anywhere in frontend
@@ -4405,16 +4613,20 @@ class Handler(SimpleHTTPRequestHandler):
                 except Exception as exc:
                     # SRV-03: /healthz is unauthenticated -- the detail goes
                     # to the log, never into the response.
-                    engine.log("WARN", f"healthz: active environment credentials check failed: {exc}")
+                    engine.log_error("http", "op.warning", "The health check of the active environment's credentials failed.", exc, level="WARN")
                     checks["active_environment_credentials"] = "error"
                 try:
                     import audit_store
                     audit_store._get_connection().execute("SELECT 1")
                     checks["archive_writable"] = "ok"
                 except Exception as exc:
-                    engine.log("WARN", f"healthz: archive check failed: {exc}")
+                    engine.log_error("http", "op.warning", "The health check of the archive failed.", exc, level="WARN")
                     checks["archive_writable"] = "error"
                 status = "ok" if all(v == "ok" for v in checks.values()) else "degraded"
+                _monitor = obs_health.get()
+                if _monitor is not None:
+                    # 5.59.0: the overall self-check state (ok / warning / critical; unknown counts as ok) for a loopback caller.
+                    checks["self_checks"] = _monitor.overall_state()
                 if DEPLOYMENT_MODE == "hosted" and not _request_is_from_nginx(self.headers):
                     # GATE-06 (external review, 2026-10-05): in hosted mode this
                     # is reachable by anyone who can reach the HTTPS port (nginx
@@ -4424,6 +4636,49 @@ class Handler(SimpleHTTPRequestHandler):
                     # the WARN lines above in the journal have them.
                     return self._send_json(200, {"status": status})
                 return self._send_json(200, {"status": status, "version": engine.SCRIPT_VERSION, "checks": checks})
+
+            if path == "/api/status":
+                # 5.59.0: any signed-in person. State only, no numbers and no detail; built from memory, so it answers
+                # while the archive is down. The page reads it every 30 seconds for the "something is wrong" bar.
+                _monitor = obs_health.get()
+                if _monitor is None:
+                    return self._send_json(200, {"state": "ok", "parts": [], "notice": None, "alerting_on": False})
+                return self._send_json(200, _monitor.status())
+
+            if path == "/api/health/system":
+                # 5.59.0: administrators only, no Settings unlock (the unlock is kept in the archive, and this page has to work
+                # when the archive cannot be opened). Memory only.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view System health."})
+                _monitor = obs_health.get()
+                if _monitor is None:
+                    return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
+                return self._send_json(200, _monitor.system_health())
+
+            if path == "/api/alerts/settings":
+                # 5.59.0: administrators, behind the Settings unlock. The two secrets are never in the answer (the webhook shows
+                # its host only, the mail password whether one is set).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view alerting."})
+                if not self._require_settings_unlock():
+                    return
+                return self._send_json(200, _alert_manager().view())
+
+            if path == "/api/upgrade/whats_new":
+                # 5.59.0: the CHANGELOG entries between the version that ran before and the one running now, as plain text, from
+                # the file that ships with the release (nothing is fetched). Administrators only.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to read what changed."})
+                from server import obs_whats_new
+                _monitor = obs_health.get()
+                _info = _monitor.installed_info() if _monitor is not None else {"at": None, "from": None}
+                try:
+                    _text = (PROJECT_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+                except OSError:
+                    _text = ""
+                return self._send_json(200, obs_whats_new.whats_new(
+                    _text, _info.get("from"), engine.SCRIPT_VERSION, _info.get("at"),
+                    _monitor.settle["passed"] if _monitor is not None else None))
 
             if path == "/api/whoami":
                 # Lets the frontend show who's logged in without decoding
@@ -4443,6 +4698,8 @@ class Handler(SimpleHTTPRequestHandler):
                 import audit_store
                 return self._send_json(200, {
                     "email": email, "is_local": email is None,
+                    # 5.59.0: when this version was first started here (Settings > About shows it to everyone who can sign in).
+                    "installed_at": (obs_health.get().installed_info().get("at") if obs_health.get() is not None else None),
                     "is_admin": _is_admin_from_headers(self.headers),
                     "can_admin": _can_admin(owner_key, self.headers),
                     # 5.51.0: on Windows, a data folder other users of the computer may read (None everywhere else); shown in About
@@ -4935,7 +5192,7 @@ class Handler(SimpleHTTPRequestHandler):
                         local_client, local_env_id, rotation_limit=rotation_limit
                     )
                 except json.JSONDecodeError as exc:
-                    engine.log("ERROR", f"service_accounts_report: corrupt raw_json row in the archive: {exc}")
+                    engine.log_error("http", "op.error", "The service-accounts report found a corrupt stored row.", exc, level="ERROR")
                     return self._send_json(500, {"error": "A stored event in the compliance archive could not be parsed."})
                 summary = report["summary"]
                 engine.log("INFO", (
@@ -5104,6 +5361,39 @@ class Handler(SimpleHTTPRequestHandler):
                 self.wfile.write(data)
                 return
 
+            if path == "/api/logs":
+                # 5.59.0: the structured application log (spec 6.3). Administrators only; not behind the MFA unlock (it must work
+                # when the archive database cannot be opened; the content is scrubbed when it is written).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view the logs."})
+                _o, _e, actor_email, actor_sub = self._caller()
+                status, body = logs_routes.page(self, qs, actor_email, actor_sub)
+                return self._send_json(status, body)
+
+            if path == "/api/activity":
+                # 5.59.0: what the server did and when (spec 8.1). Administrators only; not behind the MFA unlock (it is built
+                # from files, so it works when the archive database cannot be opened).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view the activity."})
+                if _ACTIVITY is None:
+                    return self._send_json(200, {"entries": [], "next_cursor": None})
+                status, body = obs_activity.page(_ACTIVITY, qs)
+                return self._send_json(status, body)
+
+            if path == "/api/logs/download":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to download the logs."})
+                _o, _e, actor_email, actor_sub = self._caller()
+                status, headers, body = logs_routes.download(self, qs, actor_email, actor_sub)
+                if isinstance(body, dict):  # a refusal (429): JSON, with its Retry-After
+                    headers, body = {**headers, "Content-Type": "application/json"}, json.dumps(body).encode("utf-8")
+                return self._send_stub(status, headers, body)
+
+            if path == "/api/logs/settings":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view the log settings."})
+                return self._send_json(200, logs_routes.settings_view())
+
             if path == "/api/diagnostics":
                 # 5.58.2: a redacted diagnostics file for support (see server/diagnostics.py). Administrators only. It does NOT need the Settings
                 # unlock: it must work when the server is in trouble (the unlock is kept in the archive, which may not open), and it holds
@@ -5118,14 +5408,14 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     built = _build_diagnostics()
                 except Exception as exc:
-                    engine.log("ERROR", f"Diagnostics could not be built: {type(exc).__name__}")
+                    engine.log_error("http", "op.error", "The diagnostics file could not be built.", exc)
                     return self._send_json(500, {"error": "Diagnostics could not be built. The details are in the server log."})
                 data = built["data"]
                 _o, _e, actor_email, actor_sub = self._caller()
                 try:
                     self._log_audit_event(actor_email, actor_sub, "server.diagnostics_downloaded", {"bytes": len(data), "files": len(built["files"])})
                 except Exception as exc:  # the archive may be the very thing that is broken: never refuse the download for it
-                    engine.log("WARN", f"The diagnostics download could not be recorded in the Audit Log ({type(exc).__name__}).")
+                    engine.log_error("http", "op.warning", "The diagnostics download could not be recorded in the Audit Log.", exc, level="WARN")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/gzip")
                 self.send_header("Content-Length", str(len(data)))
@@ -5205,6 +5495,17 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             return self._send_internal_error(exc)
 
+        if path in STATIC_INDEX_PATHS:
+            shell = _index_html.get()
+            if shell is not None:
+                # 5.59.0: the app shell comes from memory (re-read when the file changes), so it loads when no handle is free.
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(shell)))
+                self.end_headers()
+                self.wfile.write(shell)
+                return
+
         super().do_GET()
 
     # -----------------------------------------------------------------
@@ -5230,6 +5531,46 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, _local_env_name, _local_env_id = _session_snapshot(owner_key)
         try:
             payload = self._read_json_body()
+
+            if path == "/api/health/check_now":
+                # 5.59.0: "Check now" on System health: the 15-minute checks and the integrity check, on request.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to run a health check."})
+                _monitor = obs_health.get()
+                started, message = _monitor.check_now() if _monitor is not None else (False, "Health checks are not running.")
+                return self._send_json(200, {"started": started, "message": message})
+            if obs_stubs.enabled():
+                _stub = obs_stubs.dispatch("POST", path, parse_qs(urlparse(self.path).query), payload,
+                                           _can_admin(owner_key, self.headers), correlation_id)
+                if _stub is not None:
+                    return self._send_stub(*_stub)
+
+            if path == "/api/alerts/settings":
+                # 5.59.0: save the alert settings. Settings unlock first; hosted mode then needs a fresh MFA approval (the answer
+                # is 202 and the browser finishes it through /api/environment_changes/save); local mode saves at once.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to change alerting."})
+                if not self._require_settings_unlock():
+                    return
+                if not isinstance(payload, dict):
+                    return self._send_json(400, {"error": "The request must be a JSON object."})
+                return self._environment_change("alerts.update", {"body": payload})
+
+            if path == "/api/alerts/test":
+                # 5.59.0: "Send a test" for one channel. Administrators, behind the Settings unlock; one test per channel per 30 s.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to send a test alert."})
+                if not self._require_settings_unlock():
+                    return
+                channel = payload.get("channel") if isinstance(payload, dict) else None
+                try:
+                    result = _alert_manager().send_test(channel)
+                except obs_alerts.AlertError as exc:
+                    body = {"error": str(exc), "reason": exc.reason}
+                    if exc.retry_after:
+                        body["retry_after"] = exc.retry_after
+                    return self._send_json(exc.status, body)
+                return self._send_json(200, result)
 
             if path == "/api/banner":
                 # SECURITY FIX (external review, 2026-09-30): this had NO admin check at all. 5.53.0: the save is also an
@@ -5264,6 +5605,15 @@ class Handler(SimpleHTTPRequestHandler):
                         self._log_audit_event(actor_email, actor_sub, "settings.locked", {
                             "reason": "manual", "unlocked_at": gone["unlocked_at"], "expired_at": gone["expires_at"]})
                 return self._send_json(200, {"locked": True})
+
+            if path == "/api/logs/settings":
+                # 5.59.0: log size, retention and level. Administrators only and behind the MFA unlock; every change is audited.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to change the log settings."})
+                if not self._require_settings_unlock():
+                    return
+                status, body = logs_routes.settings_change(self, payload, actor_email, actor_sub)
+                return self._send_json(status, body)
 
             if path == "/api/upgrade/settings":
                 # 5.46.0: switch the update check on/off and choose whether it
@@ -6041,8 +6391,7 @@ class Handler(SimpleHTTPRequestHandler):
                     engine.log("INFO", f"Execute complete: results written to {output_file}")
                 except OSError as exc:
                     output_file = None
-                    engine.log("ERROR", f"Execute complete, but the results file could not be written "
-                                        f"({type(exc).__name__}: {exc.strerror or exc}).")
+                    engine.log_error("http", "op.error", "The execute finished, but its results file could not be written.", exc, level="ERROR")
                 self._log_audit_event(actor_email, actor_sub, "folders.execute", {
                     "env_name": _local_env_name, "resource_group_id": rg_id, "project_id": proj_id,
                     "output_file": output_file, "folder_count": len(results),
@@ -6226,9 +6575,9 @@ def _try_activate_saved_environment(owner_key):
         # request try again instead of staying un-activated until restart.
         with _sessions_lock:
             _seen_owners.discard(owner_key)
-        engine.log("WARN", f"Could not auto-activate the saved environment for owner '{owner_key}': {exc}")
+        engine.log_error("config", "op.warning", "Could not activate the saved environment for a signed-in owner.", exc, level="WARN")
     except Exception as exc:
-        engine.log("WARN", f"Could not auto-activate the saved environment for owner '{owner_key}': {exc}")
+        engine.log_error("config", "op.warning", "Could not activate the saved environment for a signed-in owner.", exc, level="WARN")
 
 
 def _remember_identity(owner_key, headers):
@@ -6257,7 +6606,28 @@ def _remember_identity(owner_key, headers):
     except Exception as exc:
         with _sessions_lock:
             _recorded_identities.discard(key)
-        engine.log("WARN", f"Could not record the identity of owner '{owner_key}': {type(exc).__name__}")
+        engine.log_error("auth", "op.warning", "Could not record the identity of a signed-in owner.", exc, level="WARN")
+
+
+
+_index_html = obs_resilience.StaticMemory(lambda: str(FRONTEND_DIST / "index.html"))
+
+
+def _install_request_guard():
+    """5.59.0: every do_* dispatcher runs inside Handler._guarded (the one error shape, the archive breaker). Wrapped here, not
+    renamed, so the route dispatchers keep their names (the authorisation matrix reads them)."""
+    def wrap(name):
+        inner = getattr(Handler, name)
+
+        def guarded(self):
+            return self._guarded(lambda: inner(self))
+        guarded.__name__ = name
+        return guarded
+    for name in ("do_GET", "do_POST", "do_DELETE", "do_HEAD"):
+        setattr(Handler, name, wrap(name))
+
+
+_install_request_guard()
 
 
 def _ensure_session_initialized(owner_key, headers=None):
@@ -6275,6 +6645,69 @@ def _ensure_session_initialized(owner_key, headers=None):
         _try_activate_saved_environment(owner_key)
 
 
+def _health_log(level, event, msg, **fields):
+    """The health code's log writer (the structured log)."""
+    component = event.split(".")[0] if "." in event else "selfcheck"
+    return engine.log_event(level, {"archive": "archive", "lifecycle": "lifecycle"}.get(component, "selfcheck"), event, msg, **fields)
+
+
+def _make_health_monitor():
+    """5.59.0: the self-check thread's state (nothing runs until start_up / start_thread)."""
+    import audit_store
+    monitor = obs_health.HealthMonitor(
+        data_dir=engine._data_dir(), version=engine.SCRIPT_VERSION, db_path_fn=audit_store._audit_db_path,
+        expected_schema_fn=lambda: max(audit_store.MIGRATIONS), log_fn=_health_log,
+        scheduler_poll_s=SCHEDULER_POLL_INTERVAL_SECS)
+    engine.VENDOR_OBSERVER = obs_health.note_vendor
+    monitor.register_provider("db_connections", audit_store.open_connection_count)
+    monitor.register_provider("log_writer", lambda: {"dropped": ocwlog.APP.stats()["dropped_total"], "queue": ocwlog.APP.stats()["queue_depth"],
+                                                    "writable": ocwlog.APP.stats()["write_errors"] == 0})
+    monitor.register_provider("log_queue", lambda: ocwlog.APP.stats()["queue_depth"])
+    monitor.register_provider("heartbeat", _resource_heartbeat)
+    monitor.register_provider("leak_alerts", _resource_monitor.alerts)
+    obs_health.install(monitor)
+    return monitor
+
+
+_APP_PORTS = set()          # the ports this application listens on: alerts are never delivered to them (spec 9.1)
+
+
+def _alerts_log(level, event, msg, **fields):
+    """The alert manager's log writer (the structured log)."""
+    return engine.log_event(level, "alerts", event, msg, **fields)
+
+
+def _alerts_audit(action, details):
+    engine.log_audit_event(None, None, action, details)
+
+
+def _alert_secret_get(name):
+    return engine.keyring_get("alerts", name)
+
+
+def _alert_secret_set(name, value):
+    engine.keyring_set("alerts", name, value)
+
+
+def _alert_secret_delete(name):
+    engine.keyring_delete("alerts", name)
+
+
+def _alert_manager():
+    """5.59.0: the process's one alert manager (created on first use; main() starts its thread)."""
+    manager = obs_alerts.get()
+    if manager is None:
+        monitor = obs_health.get()
+        manager = obs_alerts.install(obs_alerts.AlertManager(
+            engine._data_dir(), source=obs_alerts.MonitorSource(monitor) if monitor is not None else None,
+            secret_get=_alert_secret_get, secret_set=_alert_secret_set, secret_delete=_alert_secret_delete,
+            log_fn=_alerts_log, audit_fn=_alerts_audit, own_ports_fn=lambda: tuple(_APP_PORTS),
+            env_site=os.environ.get("DASHBOARD_ORIGIN")))
+        if monitor is not None:
+            monitor.register_provider("alerting", manager.alerting_items)
+    return manager
+
+
 def _sweep_orphaned_scans():
     """5.51.0: removes any stored OPA scan whose environment is gone (an older release's delete, a restored backup), audited."""
     import audit_store
@@ -6282,7 +6715,53 @@ def _sweep_orphaned_scans():
         for environment_id in audit_store.sweep_orphaned_opa_model_caches():
             engine.log_audit_event(None, None, "access_scan.cache_purged", {"environment_id": environment_id, "reason": "orphan"})
     except Exception as exc:
-        engine.log("WARN", f"The stored-scan clean-up at start-up failed ({type(exc).__name__}); it is tried again at the next start.")
+        engine.log_error("lifecycle", "op.warning", "The stored-scan clean-up at start-up failed; it is tried again at the next start.", exc, level="WARN")
+
+
+obs_http.install(Handler, _owner_key_from_headers)
+
+
+_ACTIVITY = None            # the Activity timeline's store (logs/activity.jsonl); None until the log folder is usable
+
+
+def _audit_tail_lines(n):
+    """The newest `n` lines of the Audit Log (bytes), for the Activity page's "Audit Log" links."""
+    import itertools
+    path = engine._audit_log_path()
+    if not os.path.isfile(path):
+        return iter(())
+    return itertools.islice(engine._audit_log_lines_newest_first(path), n)
+
+
+def _run_history():
+    monitor = obs_health.get()
+    return monitor.marker.history() if monitor is not None else []
+
+
+def _updater_history():
+    return upgrade_service.history_view(limit=obs_activity.HISTORY_WINDOW)
+
+
+def _start_activity(log_ok):
+    """5.59.0: the Activity timeline (logs/activity.jsonl) is fed by the log writer's hook, so it needs the log folder."""
+    global _ACTIVITY
+    store = obs_activity.ActivityStore(
+        engine._data_dir(), settings_fn=lambda: ocwlog.APP.settings, runs_fn=_run_history, history_fn=_updater_history,
+        audit_refs_fn=obs_activity.AuditRefs(_audit_tail_lines))
+    _ACTIVITY = store
+    if log_ok and store.open():
+        ocwlog.APP.on_event = store.on_event
+
+
+def _start_logging():
+    """5.59.0: opens the structured log in the data folder (logs/app.jsonl) and writes the start line. When the folder cannot be
+    used the server still starts and logs to the console, as before."""
+    ok = ocwlog.configure(engine._data_dir())
+    _start_activity(ok)
+    engine.log_event("INFO", "lifecycle", "lifecycle.started", "Server started.", pid=os.getpid(), ver=engine.SCRIPT_VERSION)
+    if not ok:
+        engine.log_event("WARN", "lifecycle", "lifecycle.degraded_start",
+                         "The log folder could not be used: logging to the console only.")
 
 
 def main():
@@ -6290,6 +6769,7 @@ def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
+    _start_logging()
 
     # BUG FIX (found live deploying Phase 2's SQLite migration to the
     # Ubuntu server, 2026-10-01): init_db() must run BEFORE anything
@@ -6300,7 +6780,19 @@ def main():
     # Python process; a real fresh process start (every systemd restart)
     # crash-looped with "no such table: active_environments."
     import audit_store
-    audit_store.init_db()
+    monitor = _make_health_monitor()
+    try:
+        audit_store.init_db()
+    except Exception as exc:
+        # 5.59.0: an archive that cannot be opened (not a failed migration) no longer ends the process: it starts in degraded
+        # mode, says why on every page, and the self-check thread keeps trying. Anything else stops the start, as before.
+        if obs_resilience.classify_exception(exc) not in ("database_unavailable", "disk_full", "open_files"):
+            raise
+        engine.log_error("lifecycle", "lifecycle.degraded_start", "The archive could not be opened at start-up: starting in degraded mode.", exc, level="ERROR")
+        monitor.degraded_reasons.append({"part": "database", "why": "The archive could not be opened at start-up."})
+        monitor.breaker.note_failure(); monitor.breaker.note_failure(); monitor.breaker.note_failure()
+    monitor.start_up()
+    monitor.marker.install_hooks(log_fn=_health_log, updater_switching_fn=obs_health.updater_switching)
     _sweep_orphaned_scans()
     audit_store._warn_if_shared_location()
 
@@ -6311,11 +6803,11 @@ def main():
     try:
         removed = _evidence.cleanup_startup()
         if _evidence.startup_skipped:
-            engine.log("WARN", f"Evidence packages folder not cleaned: {_evidence.startup_skipped}.")
+            engine.log_event("WARN", "evidence", "op.warning", "The evidence packages folder was not cleaned at start-up.", err_msg=str(_evidence.startup_skipped))
         if removed:
             engine.log("INFO", f"Deleted {removed} evidence package folder(s) left from an earlier run.")
     except OSError as exc:
-        engine.log("WARN", f"Could not clean the evidence packages folder: {exc}")
+        engine.log_error("evidence", "op.warning", "Could not clean the evidence packages folder.", exc, level="WARN")
 
     _DbThread(target=_scheduler_loop, daemon=True).start()
     try:
@@ -6324,11 +6816,14 @@ def main():
     except Exception:
         pass
     for level, text in _resource_monitor.startup_lines():
-        engine.log(level, text)
-    _DbThread(target=_resource_heartbeat_loop, daemon=True, name="resource-heartbeat").start()
+        engine.log_event(level, "lifecycle", "op.warning" if level == "WARN" else "selfcheck.heartbeat", text)
+    monitor.start_thread()
+    _APP_PORTS.add(args.port)
+    alert_manager = _alert_manager()
+    alert_manager.start()
 
     if not FRONTEND_DIST.exists():
-        engine.log("WARN", f"{FRONTEND_DIST} does not exist yet -- run 'npm run build' in frontend/ first.")
+        engine.log_event("WARN", "lifecycle", "op.warning", "The front-end build is missing: run \'npm run build\' in frontend/ first.")
 
     # FIX (confirmed live, 2026-10-01): on the hosted Linux server, a
     # `systemctl restart` can start this new process before the OS has
@@ -6361,9 +6856,10 @@ def main():
             if attempt < max_bind_attempts:
                 time.sleep(bind_retry_delay_secs)
     if server is None:
-        engine.log("ERROR", f"Could not bind 127.0.0.1:{args.port} ({last_exc}) after {max_bind_attempts} attempts. "
-                             "Likely an existing server is already running on this port -- stop it (Ctrl+C in its "
-                             "window, or close it) and try again, or run with --port <other_port>.")
+        engine.log_event("ERROR", "lifecycle", "lifecycle.bind_failed",
+                         "Could not take the port after several attempts: another server is probably already running on it.",
+                         err=type(last_exc).__name__, kind="bug", err_msg=str(last_exc))
+        ocwlog.shutdown()
         sys.exit(1)
 
     url = f"http://127.0.0.1:{args.port}/"
@@ -6376,11 +6872,28 @@ def main():
         webbrowser.open(url)
 
     try:
+        import signal
+
+        def _stop_on_sigterm(_signum, _frame):  # 5.59.0: a service stop is a clean stop (the log is drained and says so)
+            raise KeyboardInterrupt
+        signal.signal(signal.SIGTERM, _stop_on_sigterm)
+    except (ValueError, OSError):  # not the main thread, or no such signal here
+        pass
+
+    try:
         server.serve_forever()
     except KeyboardInterrupt:
         engine.log("INFO", "Stopping.")
+        monitor.marker.note_interrupt()
     finally:
+        alert_manager.stop()
+        monitor.stop()
+        engine.log_event("INFO", "lifecycle", "lifecycle.stopping", "Server is stopping.")
         server.server_close()
+        engine.log_event("INFO", "lifecycle", "lifecycle.stopped", "Server stopped.")
+        ocwlog.shutdown()
+        if _ACTIVITY is not None:
+            _ACTIVITY.close()
 
 
 if __name__ == "__main__":

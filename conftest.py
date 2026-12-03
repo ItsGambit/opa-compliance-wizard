@@ -184,6 +184,42 @@ def reset_serve_module_state(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_alerts(tmp_path):
+    """5.59.0: the alert manager keeps its settings and state in the data directory and its two secrets in the credential
+    store. Every test gets a manager on its own temp folder with an in-memory secret store and no sender, so no test can write
+    alerts.json next to the code, reach the OS keychain or send anything."""
+    from server import obs_alerts
+
+    secrets = {}
+    obs_alerts.install(obs_alerts.AlertManager(
+        str(tmp_path / "alerts-data"), secret_get=secrets.get, secret_set=secrets.__setitem__,
+        secret_delete=lambda name: secrets.pop(name, None), post_fn=lambda url, body: None, mail_fn=lambda *a: None))
+    yield
+    obs_alerts.install(None)
+
+
+@pytest.fixture(autouse=True)
+def reset_server_health_memory():
+    """5.58.2/5.59.0: the in-memory error list and the growth detector are process-wide; a test that made the server fail on purpose
+    (an archive that will not open, a full disk) must not leave a critical banner for the next test."""
+    from server import error_tracker, resource_monitor
+    error_tracker.reset()
+    resource_monitor.reset()
+    yield
+    error_tracker.reset()
+    resource_monitor.reset()
+
+
+@pytest.fixture(autouse=True)
+def hermetic_disk_reading(monkeypatch):
+    """5.59.0: the System health disk item reads the volume the test's data folder is on. A developer's laptop can have 5% free
+    (APFS shares one container), which would turn every "all items ok" test critical. Every test sees a roomy volume unless it
+    patches gauges.disk_reading itself (the disk tests do)."""
+    from server import obs_gauges
+    monkeypatch.setattr(obs_gauges, "disk_reading", lambda path: (500 * 1024 ** 3, 1000 * 1024 ** 3, 5_000_000, 10_000_000))
+
+
+@pytest.fixture(autouse=True)
 def isolate_update_check(tmp_path, monkeypatch):
     """5.46.0: the update check's state file, key-list overrides and switches
     live in the test's own temp dir -- no test may read or write the
