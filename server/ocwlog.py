@@ -296,6 +296,15 @@ class Logger:
         now = self.clock()
         if correlation_id is None:
             correlation_id = CORRELATION_ID.get()
+        if lvl >= _WARN:
+            job_state = JOB_STATE.get()
+            if job_state is not None:
+                try:
+                    reason = problem_of(event, level, fields)
+                    if reason:
+                        job_state.add_problem(reason)
+                except Exception:
+                    pass
         if self.error_sink is not None and (lvl >= _ERROR or event == "vendor.failed"):
             try:   # the in-app error list sees what the log sees, even when the queue is full or the file cannot be written
                 self.error_sink({"event": event, "component": component, "level": level, "fields": fields, "correlation_id": correlation_id})
@@ -891,11 +900,60 @@ def error_fields(exc):
 
 # ---- jobs: one start line and one finish line ------------------------------------------------------------------------------
 class JobState:
-    """What a running job reports about itself; the outcome defaults to ok."""
-    __slots__ = ("outcome", "rows", "exc", "t0")
+    """What a running job reports about itself; the outcome defaults to ok.
 
-    def __init__(self):
+    5.59.0 (drill round 3): `problems` is what went wrong INSIDE the job without stopping it (a vendor call that gave up, a result or an
+    audit entry that could not be stored). A job that finishes `ok` with problems is written as `partial`, with the reasons, so a
+    capture that is silently incomplete is never reported as complete. A job started inside another (a part of a refresh) also tells
+    its parent."""
+    __slots__ = ("outcome", "rows", "exc", "t0", "problems", "parent")
+    MAX_REASONS = 4
+
+    def __init__(self, parent=None):
         self.outcome, self.rows, self.exc, self.t0 = "ok", None, None, time.monotonic()
+        self.problems = {}          # reason sentence -> count
+        self.parent = parent
+
+    def add_problem(self, reason):
+        st, seen = self, 0
+        while st is not None and seen < 4:
+            if reason in st.problems or len(st.problems) < self.MAX_REASONS:
+                st.problems[reason] = st.problems.get(reason, 0) + 1
+            st, seen = st.parent, seen + 1
+
+    def problem_count(self):
+        return sum(self.problems.values())
+
+    def reason_text(self):
+        return "; ".join("%s (%d)" % (r, n) if n > 1 else r for r, n in sorted(self.problems.items(), key=lambda kv: -kv[1]))[:200]
+
+
+# Why a log line makes the running job incomplete: (fixed sentences; never a name, URL or id).
+_VENDOR_NAME = {"okta": "Okta", "opa": "OPA"}
+_STORE_KINDS = ("database_unavailable", "disk_full", "open_files", "out_of_memory")
+
+
+def problem_of(event, level, fields):
+    """The reason a log line gives for the job it is written in being incomplete, or None when it does not."""
+    if event == "vendor.failed":
+        if fields.get("category") == "not_found":
+            return None                     # a missing optional resource is not an incomplete capture
+        return "%s calls failed" % _VENDOR_NAME.get(fields.get("vendor"), "Vendor")
+    if event == "audit.write_failed":
+        return "audit entries could not be written"
+    if level in ("WARN", "ERROR", "CRITICAL") and event in ("op.warning", "op.error", "legacy") and fields.get("kind") in _STORE_KINDS:
+        cause = fields.get("cause")
+        return "results could not be stored (%s)" % {"locked": "the archive is locked", "disk_full": "the disk is full",
+                                                     "permission_denied": "the archive file is not usable by this account"}.get(
+            cause or fields.get("kind"), "the archive could not be written")
+    return None
+
+
+def note_problem(reason):
+    """Tells the running job (and the jobs it belongs to) that part of its work did not happen."""
+    st = JOB_STATE.get()
+    if st is not None and reason:
+        st.add_problem(reason)
 
 
 JOB_STATE = contextvars.ContextVar("log_job_state", default=None)
@@ -920,6 +978,7 @@ def job_outcome(outcome, exc=None, rows=None):
 _RUNNING = collections.Counter()
 _RUNNING_LOCK = threading.Lock()
 JOB_HOOK = None
+JOB_FINISHED_HOOK = None   # callable(job, outcome, ms, rows, reason): the health monitor learns how each job ended (set by server/serve.py)
 
 
 def running_jobs():
@@ -945,13 +1004,19 @@ def job_started(job, env=None, **fields):
     APP.emit("INFO", "scheduler", "job.started", "Job started.", {"job": job, **fields})
 
 
-def job_finished(job, outcome, ms, env=None, rows=None, exc=None, **fields):
+def job_finished(job, outcome, ms, env=None, rows=None, exc=None, state=None, **fields):
     with _RUNNING_LOCK:
         if _RUNNING[job] > 0:
             _RUNNING[job] -= 1
     _jobs_changed()
+    problems = state.problem_count() if state is not None else 0
+    if problems and outcome == "ok":
+        outcome = "partial"                 # it finished, but part of what it was for did not happen
     level = "ERROR" if outcome == "failed" else "WARN" if outcome == "partial" else "INFO"
     f = {"job": job, "outcome": outcome, "ms": int(ms)}
+    if problems and outcome in ("partial", "failed"):
+        f["problems"] = problems
+        f["reason"] = state.reason_text()
     if env:
         f["env"] = env
     if rows is not None:
@@ -960,6 +1025,12 @@ def job_finished(job, outcome, ms, env=None, rows=None, exc=None, **fields):
         f.update(error_fields(exc))
     f.update(fields)
     APP.emit(level, "scheduler", "job.finished", "Job finished.", f)
+    hook = JOB_FINISHED_HOOK
+    if hook is not None:
+        try:
+            hook(job, outcome, int(ms), rows, f.get("reason"))
+        except Exception:
+            pass
 
 
 def logged_job(job, component, env_arg=None, corr_arg="correlation_id", corr_from=None, env_from=None):
@@ -981,7 +1052,7 @@ def logged_job(job, component, env_arg=None, corr_arg="correlation_id", corr_fro
             if corr:
                 CORRELATION_ID.set(corr)
             env = env_from(bound) if env_from else (bound.get(env_arg) if env_arg else None)
-            st = JobState()
+            st = JobState(parent=JOB_STATE.get())
             tok_state, tok_comp = JOB_STATE.set(st), COMPONENT.set(component)
             job_started(job, env=env if isinstance(env, str) else None)
             try:
@@ -992,7 +1063,7 @@ def logged_job(job, component, env_arg=None, corr_arg="correlation_id", corr_fro
                 raise
             finally:
                 job_finished(job, st.outcome, (time.monotonic() - st.t0) * 1000, env=env if isinstance(env, str) else None,
-                             rows=st.rows, exc=st.exc if st.outcome == "failed" else None)
+                             rows=st.rows, exc=st.exc if st.outcome == "failed" else None, state=st)
                 JOB_STATE.reset(tok_state)
                 COMPONENT.reset(tok_comp)
         return wrapper

@@ -125,6 +125,72 @@ def cause_of_exception(exc):
     return None
 
 
+_SQLITE_HEADER = b"SQLite format 3\x00"
+
+
+def check_file(path=None):
+    """5.59.0 (drill round 3): really OPENS the archive file and reads its first bytes, as this server's account. The per-minute self-check
+    uses it, because a file made unreadable (owned by root, mode 0000, as after a restore run with sudo) is not noticed by the connections
+    the server already holds open, and the next restart would not start. Returns (ok, cause, facts); `facts` has the file mode and
+    whether this account owns the file (never a path or an account name). It writes nothing and changes nothing."""
+    path = path or _db_path()
+    facts = {}
+    if not path or path == ":memory:":
+        return True, None, facts
+    try:
+        st = os.stat(path)
+        facts["file_mode"] = "%04o" % (st.st_mode & 0o7777)
+        euid = _euid()
+        if euid is not None:
+            facts["file_owner_is_service_account"] = (st.st_uid == euid)
+    except FileNotFoundError:
+        facts["folder_exists"] = os.path.isdir(os.path.dirname(path) or ".")
+        return False, "missing", facts
+    except OSError as exc:
+        return False, ("permission_denied" if isinstance(exc, PermissionError) else "unknown"), facts
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NONBLOCK", 0))
+    except PermissionError:
+        return False, "permission_denied", facts
+    except OSError as exc:
+        return False, (cause_of_exception(exc) or "unknown"), facts
+    try:
+        head = os.read(fd, 16)
+    except OSError as exc:
+        return False, (cause_of_exception(exc) or "unknown"), facts
+    finally:
+        os.close(fd)
+    if st.st_size > 0 and head != _SQLITE_HEADER:
+        return False, "corrupt", facts
+    if not os.access(path, os.W_OK):
+        return False, "permission_denied", facts      # readable but not writable: every write would fail
+    for suffix in ("-wal", "-shm"):                   # the write-ahead files of an open database must be usable too
+        side = path + suffix
+        if os.path.exists(side) and not os.access(side, os.R_OK | os.W_OK):
+            facts["side_file_not_usable"] = suffix[1:]
+            return False, "permission_denied", facts
+    return True, None, facts
+
+
+def file_sentence(cause, facts):
+    """The reading for a failed file check: the cause in plain words, with what is wrong with the file (owner and mode against this account)."""
+    base = {
+        "permission_denied": "The archive file cannot be read or written by this server's account",
+        "missing": "The archive file is missing",
+        "corrupt": "The archive file is not a valid database",
+    }.get(cause) or "The archive file cannot be opened (%s)" % (cause or "unknown")
+    bits = []
+    if facts.get("file_owner_is_service_account") is False:
+        bits.append("owned by another account")
+    elif facts.get("file_owner_is_service_account") is True and cause == "permission_denied":
+        bits.append("owned by this account")
+    if facts.get("file_mode"):
+        bits.append("mode %s" % facts["file_mode"])
+    if facts.get("side_file_not_usable"):
+        bits.append("its %s file cannot be used" % facts["side_file_not_usable"])
+    return base + (" (%s)" % ", ".join(bits) if bits else "") + ". It is read by the next start and by every new connection."
+
+
 def sentence(cause):
     return CAUSE_TEXT.get(cause, CAUSE_TEXT["unknown"])
 

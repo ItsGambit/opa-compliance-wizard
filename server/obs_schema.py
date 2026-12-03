@@ -126,6 +126,8 @@ FIELDS = (
     FieldSpec("job", "enum:job", False, "job", "From JOBS."),
     FieldSpec("outcome", "enum:outcome", False, "job", "ok, failed, partial, cancelled, skipped."),
     FieldSpec("rows", "int", False, "job", "Rows or events handled."),
+    FieldSpec("problems", "int", False, "job", "job.finished only: how many parts of the job's work did not happen (failed vendor calls, results not stored)."),
+    FieldSpec("reason", "str", False, "job", "job.finished only: the fixed sentences that say what was incomplete (max 200 chars)."),
     FieldSpec("env", "str", False, "env", "The environment's display name (max 80 chars)."),
     FieldSpec("actor_ref", "pattern:actor_ref", False, "actor", "8 hex: keyed hash of the subject id. Never an e-mail or name."),
     FieldSpec("err", "pattern:err", False, "error", "Exception CLASS name only."),
@@ -161,7 +163,7 @@ PATTERNS = {
     "check": re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$"),
     "endpoint": re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){0,6}$"),
 }
-MAX_LEN = {"msg": 600, "err_msg": 2000, "env": 80, "ver": 40}
+MAX_LEN = {"msg": 600, "err_msg": 2000, "env": 80, "ver": 40, "reason": 200}
 MAX_TRACE_FRAMES = 40
 TRACE_FRAME = re.compile(r"^[A-Za-z0-9_.\-]+\.py:\d+:[A-Za-z0-9_<>.]+$")
 

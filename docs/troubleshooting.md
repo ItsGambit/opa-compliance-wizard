@@ -98,15 +98,35 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 | Sign-in or time windows fail | Time > Clock | The server's clock is far from real time | Turn on time sync on the server. |
 | An upgrade finished but things are slower or failing | Updater, and a Warning that the settle check did not pass | The new version uses more open files, errors, connections or memory than the old one did | Roll back from Updates, or restart and watch. Send diagnostics. |
 | An upgrade rolled back | Updater > State | A step failed and the old version was restored | Download the support bundle from the failed upgrade's Audit Log entry ([Upgrading](upgrading.md#the-support-bundle)). |
-| "The server stopped unexpectedly" | Last restart | A crash, a machine restart or a killed process | The next start writes a warning ("The previous run stopped unexpectedly ...", how long it ran) and one line for each job it interrupted. Open Logs at the time of the stop and read `logs/crash.log` for the last exception and thread stacks. |
+| "The last stop was abrupt (killed or crashed)" | Last restart | A crash, a machine restart or a killed process | The next start writes a warning with the same words, how long it ran, and says which job was running ("The scheduled refresh then running was interrupted"). The app cannot see why from the inside: see [Abrupt stops](#abrupt-stops). |
 | A line says `vendor.failed`, with a `category` | Okta and OPA connections | See the table in [When Okta or OPA fails](monitoring.md#when-okta-or-opa-fails) | `credentials_rejected` means replace the key or token; `service_error` means the vendor is down; `cannot_connect` means look at the network. |
-| The log says `cause: locked` | Archive database > Opens and writes | Something else holds the archive's write lock (a backup tool, a command-line session, a second copy) | Find it and stop it; the writes that failed in the meantime are named in the job lines. |
+| "Archive locked by another process" | Archive database > Archive lock; the log says `cause: locked` | Something else holds the archive's write lock (a backup tool, a command-line session, a second copy) | Find it (`sudo fuser -v <data folder>/audit_store.db`) and stop it. It is a warning after 30 seconds of waiting writes and Critical (with the bar) once writes were lost; the jobs that lost them finish as **incomplete** and say so. |
+| "The archive file cannot be read or written by this server's account (owned by another account, mode 0000)" | Archive database > Opens and writes (checked every minute) | The file's owner or mode was changed while the server ran, for example by a restore run with `sudo` | The running server still works on the handles it has open, but the next start would fail. Give the service account ownership of the file and its `-wal` and `-shm` files and restore mode 0600, then Check now. |
+| A job reads **incomplete** (Activity: "... is incomplete: Okta calls failed"; System health > Background jobs) | Background jobs > the job | Part of its work did not happen: calls to Okta or OPA gave up, or results could not be stored (a lock, a full disk) | The reason is on the line. Fix the cause (the vendor's status page, the lock, the disk) and refresh again; an incomplete capture is never reported as complete. |
+| "Credentials rejected: rotate the token / key" | Okta and OPA connections (Critical) | The vendor answered 401 or 403 to the token or key | Create a new Okta API token or a new OPA service-user key and save it in Settings. The same rule applies to both. |
 | The red bar names a cause: file missing, not allowed to use the file, folder not writable, volume read-only, damaged | Archive database > Opens and writes | See [Why the archive would not open](monitoring.md#why-the-archive-would-not-open) | Do what the bar says; the bar goes away by itself when the archive opens again. |
 | Alerts do not arrive | Alerting > the channel | The destination refuses, the address is wrong, or it points at a refused address (loopback and link-local are never allowed) | Send a test from Settings > Alerting. It says what happened, such as "The server answered 403. Check the address." or "No answer within 5 seconds." |
 | Alerts stopped during a busy spell | Alerting | The limit (20 an hour, 100 a day) was reached; one message said so | Open System health to see what is open. |
 | A page "can't be found" | None | The address is mistyped or the page moved | The page says so and offers "Go to the Overview"; nothing is wrong with the account or the data. |
 
 If a condition is not here, search the reference in Logs and send the diagnostics file.
+
+## Abrupt stops
+
+When the server was killed (the out-of-memory killer, `kill -9`, a power loss, a crash that left no traceback) nothing inside the process
+can say why: it was gone before it could write a line. The next start says that **the last stop was abrupt (killed or crashed)** and which
+job was running, and shows the last readings it took (open files, memory, disk), which often point to the cause. The service manager is
+the one that knows how the process ended, so ask it. On the server, as an administrator:
+
+```
+sudo journalctl -u opa-compliance-wizard --since "2 hours ago" --no-pager | tail -200
+sudo journalctl -k --since "2 hours ago" | grep -i -E "oom|killed process"
+```
+
+Look for `Main process exited, code=killed, status=9/KILL` (killed: an out-of-memory kill or a person), `status=11/SEGV` (crashed) or
+`oom-kill` (out of memory). Send those lines with the diagnostics file. The diagnostics file includes the last 200 journal lines for the
+service by itself when the service account is allowed to read the journal (add it to the `systemd-journal` group, or ignore this and send the
+lines by hand); when it is not allowed the manifest says so and nothing else changes. The lines are scrubbed with the same redactor as the log.
 
 ## Where the files are
 

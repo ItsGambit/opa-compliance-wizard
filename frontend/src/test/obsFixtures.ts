@@ -18,7 +18,7 @@ const item = (o: Partial<HealthItem> & Pick<HealthItem, 'key' | 'label' | 'state
 export const HEALTH: SystemHealth = {
   overall: 'critical', generated_at: '2026-12-02T21:10:30.000Z', version: '5.59.0', uptime_seconds: 3 * 86400 + 600, warning_count: 1, critical_count: 1,
   summary_text: 'OPA Compliance Wizard 5.59.0: Critical (1 critical, 1 warning).',
-  last_restart: { classification: 'unclean', text: 'Stopped unexpectedly between 03:11 and 03:12. Last reading: 1,019 of 1,024 open files, 2.1 GB memory. Likely cause: out of open files.', at: '2026-12-02T11:12:00.000Z' },
+  last_restart: { classification: 'unclean', text: 'The last stop was abrupt (killed or crashed), between 03:11 and 03:12. Last reading: 1,019 of 1,024 open files, 2.1 GB memory. Likely cause: out of open files.', at: '2026-12-02T11:12:00.000Z' },
   sections: [
     { key: 'process', label: 'Process', state: 'critical', items: [
       item({ key: 'uptime', label: 'Uptime and version', state: 'ok', reading: 'Up 3 days. 5.59.0. Last start: upgrade.' }),
@@ -42,7 +42,7 @@ export const ACTIVITY: ActivityPage = {
   entries: [
     { ts: '2026-12-02T21:05:00.000Z', kind: 'upgrade', text: 'Upgrade 5.58.2 → 5.59.0 completed in 48 s. Settle check passed after 30 min.', outcome: 'ok', correlation_id: REF, has_audit_entries: true, event: 'updater.upgrade_completed' },
     { ts: '2026-12-02T20:00:00.000Z', kind: 'job', text: 'Scheduled refresh of example-env finished in 2 min 10 s.', outcome: 'failed', env: 'example-env', correlation_id: 'bbbbbbbbbbbb' },
-    { ts: '2026-12-01T03:12:00.000Z', kind: 'lifecycle', text: 'Started after stopping unexpectedly at 03:12.' },
+    { ts: '2026-12-01T03:12:00.000Z', kind: 'lifecycle', text: 'Started after an abrupt stop at 03:12 (killed or crashed).' },
   ],
   next_cursor: null,
 }

@@ -23,6 +23,7 @@ from email.utils import parsedate_to_datetime
 
 from server import obs_api as api
 from server import obs_copy as copy
+from server import obs_dbcause as dbcause
 from server import obs_gauges as gauges
 from server import obs_resilience as resilience
 from server import obs_schema
@@ -42,6 +43,10 @@ INTEGRITY_STALE_S = 8 * 86400
 SETTLE_WINDOW_S = 30 * 60
 SETTLE_CHECKPOINTS_S = (60, 5 * 60, 15 * 60, 30 * 60)
 
+HYSTERESIS = 0.9                            # a state set by a threshold clears only when the reading is 10% inside it (thread, memory and disk rules)
+LOCK_WARN_S = 30                            # archive locked by another process for this long: warning (writes lost in that time: critical)
+LOCK_CLEAR_S = 120                          # a lock failure this old, with the lock probe clear, ends the condition
+
 RANK = {"ok": 0, "off": -1, "unknown": 1, "warning": 2, "critical": 3}
 
 SECTIONS = (
@@ -51,8 +56,8 @@ SECTIONS = (
 )
 
 JOB_LABELS = {
-    "scheduled_refresh": "Scheduled refresh", "syslog_sync": "System Log sync", "opa_scan": "OPA scan",
-    "okta_scan": "Okta scan", "heatmap_rollup": "Heat-map roll-up", "prune": "Pruning",
+    "scheduled_refresh": "Scheduled refresh", "syslog_sync": "System Log sync", "system_log_sync": "System Log sync", "opa_scan": "OPA scan",
+    "okta_scan": "Okta scan", "heatmap_rollup": "Heat-map roll-up", "prune": "Pruning", "pruning": "Pruning", "csv_import": "CSV import",
     "evidence_package": "Evidence package build", "update_check": "Update check",
     "scheduled_upgrade": "Scheduled upgrade", "integrity_check": "Integrity check", "self_checks": "Self-checks",
 }
@@ -188,6 +193,13 @@ class HealthMonitor(object):
         self._db_ms = None
         self._integrity_running = False
         self._settle_job_failed = False
+        self._file_bad = None                                # cause of the last failed archive-file check (None: the file opened and read)
+        self._file_bad_logged = 0.0
+        self._lock_first = None                              # when the archive was first seen locked by another process (this episode)
+        self._lock_last = None                               # the last sign of it (a failed write or a probe that found it locked)
+        self._lock_lost = 0                                  # writes that failed because of it in this episode
+        self._lock_logged = 0.0
+        self._write_failures = collections.deque(maxlen=2000)   # (t, cause): a write to the archive or the audit log that did not happen
 
     # ---------------------------------------------------------------------------------- plumbing
     def emit(self, level, event, msg, **fields):
@@ -270,6 +282,30 @@ class HealthMonitor(object):
     def note_unexpected_error(self, kind="bug", resource=False, now=None, route=None):
         self._errors.append((self.clock() if now is None else now, kind, bool(resource), str(route or "")[:120]))
 
+    def note_write_failure(self, cause=None, now=None):
+        """A write to the archive or the audit log failed (a full disk, a lock, a file the account cannot write). Counted with the unexpected
+        errors, so "0 errors" is never shown while writes are being lost; a lock also feeds the lock condition."""
+        now = self.clock() if now is None else now
+        self._write_failures.append((now, cause or ""))
+        if cause == "locked":
+            with self._lock:
+                self._lock_first = self._lock_first if self._lock_first is not None else now
+                self._lock_last = now
+                self._lock_lost += 1
+
+    def note_log_record(self, rec, now=None):
+        """The structured log's error sink: every ERROR-and-above line. Write failures are picked out of it here."""
+        try:
+            event = rec.get("event") or ""
+            if event in ("request.failed", "request.completed"):
+                return
+            fields = rec.get("fields") or {}
+            kind, cause = fields.get("kind") or "", fields.get("cause") or ""
+            if event == "audit.write_failed" or kind in ("disk_full", "database_unavailable") or cause == "locked":
+                self.note_write_failure(cause or ("disk_full" if kind == "disk_full" else ""), now)
+        except Exception:
+            pass
+
     def expect_job(self, job, interval_s):
         """The scheduler says a job is scheduled and how often it should run, so a job that never runs shows on System health (late) instead
         of not showing at all. Called on every scheduler tick for each scheduled job; the shortest interval wins."""
@@ -282,11 +318,11 @@ class HealthMonitor(object):
         with self._lock:
             self._expected_jobs.clear()
 
-    def note_job(self, job, outcome, ms=None, rows=None, interval_s=None, now=None):
+    def note_job(self, job, outcome, ms=None, rows=None, interval_s=None, now=None, reason=None):
         now = self.clock() if now is None else now
         with self._lock:
             j = self._jobs.setdefault(job, {"fails": 0, "interval_s": None, "results": collections.deque(maxlen=5)})
-            j.update(last_at=now, outcome=outcome, ms=ms, rows=rows)
+            j.update(last_at=now, outcome=outcome, ms=ms, rows=rows, reason=reason)
             if interval_s:
                 j["interval_s"] = interval_s
             j["fails"] = j["fails"] + 1 if outcome == "failed" else (0 if outcome in ("ok", "partial") else j["fails"])
@@ -317,6 +353,9 @@ class HealthMonitor(object):
         code = resilience.classify_exception(exc, self.fds_nearly_full)
         if code in ("open_files", "disk_full", "out_of_memory", "database_unavailable"):
             self.note_unexpected_error(code, resource=True)
+            cause = dbcause.cause_of_exception(exc)
+            if code == "disk_full" or cause in ("locked", "disk_full"):
+                self.note_write_failure(cause or code)
             if code == "open_files":
                 freed = self.reserve.release(self.clock())
                 if freed:
@@ -504,6 +543,9 @@ class HealthMonitor(object):
         self._eval_jobs(now)
         self._eval_vendors(now)
         self._eval_time(now)
+        self._eval_archive_file(now)
+        self._eval_lock(now)
+        self._watch_slow_requests()
         if not first:
             self._late_upgrade_check(now)
             self._settle_tick(now)
@@ -544,13 +586,22 @@ class HealthMonitor(object):
 
     def _errors_last_hour(self, now):
         """Unexpected errors in the last hour. Resource errors (full disk, no open files, ...) have their own conditions and do not count."""
-        return sum(1 for t, _, rs, _r in self._errors if now - t <= 3600 and not rs)
+        return sum(1 for t, _, rs, _r in self._errors if now - t <= 3600 and not rs) + self._write_failures_last_hour(now)
+
+    def _write_failures_last_hour(self, now):
+        return sum(1 for t, _c in list(self._write_failures) if now - t <= 3600)
 
     def _error_storm(self, now):
         """A storm is STORM_ERRORS or more unexpected errors from at least STORM_ROUTES different routes in the last STORM_WINDOW_S seconds,
         so it clears that long after the errors stop."""
         recent = [r for t, _, rs, r in self._errors if now - t <= STORM_WINDOW_S and not rs]
         return len(recent) >= STORM_ERRORS and len(set(recent)) >= STORM_ROUTES
+
+    def _prev_state(self, key):
+        """The state this item had at the last check (None before the first), for the rules that clear with a margin."""
+        with self._lock:
+            it = self._items.get(key)
+        return it["state"] if it else None
 
     # -- process
     def _eval_process(self, now, r):
@@ -618,7 +669,10 @@ class HealthMonitor(object):
                       TODO["restart"] if state != "ok" else None, now, trend=trend, sparkline=spark("db_connections"))
         # threads
         th = r.get("threads")
-        state = "critical" if th > 500 else "warning" if th > 200 else "ok"
+        was = self._prev_state("process.threads")
+        h_w = HYSTERESIS if was in ("warning", "critical") else 1.0       # once over a limit, it must fall 10% under it to clear
+        h_c = HYSTERESIS if was == "critical" else 1.0
+        state = "critical" if th > 500 * h_c else "warning" if th > 200 * h_w else "ok"
         self._set("process.threads", "Threads", "process", state, "%d" % th, TODO["restart"] if state != "ok" else None, now,
                   trend=gauges.trend_of(self.ring, "threads", now), sparkline=spark("threads"))
         # memory
@@ -629,14 +683,17 @@ class HealthMonitor(object):
         else:
             mlim = gauges.memory_limit_bytes()
             pts = self.ring.series("rss_bytes", 3 * 3600, now)
+            was = self._prev_state("process.memory")
+            h_w = HYSTERESIS if was in ("warning", "critical") else 1.0
+            h_c = HYSTERESIS if was == "critical" else 1.0
             grew = False
             if pts and pts[-1][0] - pts[0][0] >= 3 * 3600 - 300 and pts[0][1] > 0:
-                grew = (pts[-1][1] / pts[0][1]) ** (1.0 / 3) - 1 > 0.20
+                grew = (pts[-1][1] / pts[0][1]) ** (1.0 / 3) - 1 > 0.20 * h_w
             trend = gauges.trend_of(self.ring, "rss_bytes", now, mlim)
             state = "ok"
-            if mlim and rss > 0.9 * mlim:
+            if mlim and rss > 0.9 * h_c * mlim:
                 state = "critical"
-            elif rss > float(self._setting("memory_warn_bytes", 1024 ** 3)) or grew:
+            elif rss > float(self._setting("memory_warn_bytes", 1024 ** 3)) * h_w or grew:
                 state = "warning"
             self._set("process.memory", "Memory", "process", state,
                       "%s%s" % (_size(rss), ", " + trend if trend else ""), TODO["restart"] if state != "ok" else None, now,
@@ -659,7 +716,11 @@ class HealthMonitor(object):
         # unexpected errors
         n = self._errors_last_hour(now)
         state = "critical" if self._error_storm(now) else "warning" if n > 5 else "ok"
-        self._set("process.errors", "Unexpected errors", "process", state, "%d in the last hour" % n,
+        lost = self._write_failures_last_hour(now)
+        if lost >= 10 and state == "ok":
+            state = "warning"          # writes are being lost: never "0 errors", never quietly OK
+        self._set("process.errors", "Unexpected errors", "process", state,
+                  "%d in the last hour%s" % (n, " (%d of them writes to the archive or the Audit Log that failed)" % lost if lost else ""),
                   TODO["errors"] if state != "ok" else None, now, logs_filter="level=ERROR")
         # log writer
         lw = self._provider("log_writer")
@@ -686,16 +747,19 @@ class HealthMonitor(object):
         pct = 100.0 * free / total
         proj = gauges.project_hours(self.ring, "disk_used_bytes", total, now)
         warn_pct, crit_pct = float(self._setting("disk_warn_percent", 15)), float(self._setting("disk_critical_percent", 5))
+        was = self._prev_state("disk.free")
+        wide_w = 1.0 / HYSTERESIS if was in ("warning", "critical") else 1.0   # a floor it has dropped under is cleared only 10% above it
+        wide_c = 1.0 / HYSTERESIS if was == "critical" else 1.0
         state = "ok"
-        if pct < crit_pct or free < 1024 ** 3 or (proj is not None and proj <= 24):
+        if pct < crit_pct * wide_c or free < 1024 ** 3 * wide_c or (proj is not None and proj <= 24 * wide_c):
             state = "critical"
-        elif pct < warn_pct or free < 5 * 1024 ** 3 or (proj is not None and proj <= 24 * 7):
+        elif pct < warn_pct * wide_w or free < 5 * 1024 ** 3 * wide_w or (proj is not None and proj <= 24 * 7 * wide_w):
             state = "warning"
         if itotal and ifree is not None and itotal > 0:
             ipct = 100.0 * ifree / itotal
-            if ipct < 3:
+            if ipct < 3 * wide_c:
                 state = "critical"
-            elif ipct < 10 and state == "ok":
+            elif ipct < 10 * wide_w and state == "ok":
                 state = "warning"
         reading = "%s free of %s (%d%%)" % (_size(free), _size(total), round(pct))
         if proj is not None and proj <= 24 * 7:
@@ -738,11 +802,13 @@ class HealthMonitor(object):
         for job, j in jobs.items():
             label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
             late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"]
-            state = "critical" if j["fails"] >= 3 else "warning" if (j["outcome"] == "failed" or late) else "ok"
+            state = "critical" if j["fails"] >= 3 else "warning" if (j["outcome"] in ("failed", "partial") or late) else "ok"
             reading = "Last run %s ago, %s" % (_duration(now - j["last_at"]), {"ok": "succeeded", "failed": "failed",
-                      "partial": "partly done", "cancelled": "cancelled", "skipped": "skipped"}.get(j["outcome"], j["outcome"]))
+                      "partial": "incomplete", "cancelled": "cancelled", "skipped": "skipped"}.get(j["outcome"], j["outcome"]))
             if j.get("ms"):
                 reading += " in %s" % _duration(j["ms"] / 1000.0)
+            if j["outcome"] in ("partial", "failed") and j.get("reason"):
+                reading += ": " + str(j["reason"])
             if late:
                 reading += "; a scheduled run is late"
             self._set("jobs." + job, label, "jobs", state, reading, TODO["job"] if state != "ok" else None, now,
@@ -757,14 +823,18 @@ class HealthMonitor(object):
                 self._set(key, label, "integrations", "unknown", "No call since the server started.", now=now,
                           reason="Status comes from the calls the server makes; none has been made yet.")
                 continue
-            recent = list(v["recent"])
-            refused = len(recent) >= 3 and all(s in (401, 403) for s in recent)
             ok_last = isinstance(v["last_status"], int) and v["last_status"] < 500 and v["last_status"] not in (401, 403, 429)
+            # One rule for both vendors (5.59.0, drill round 3): a refused credential (401 or 403) is Critical at once and says so; the same
+            # answer used to be Critical for Okta (three in a row) and only a warning for OPA.
+            refused = isinstance(v["last_status"], int) and v["last_status"] in (401, 403)
             state = "critical" if refused else "ok" if ok_last else "warning"
             tail = "(%s)" % v["last_status"] if isinstance(v["last_status"], int) else "(no connection)"
             word = "answered" if ok_last else "failed"
-            self._set(key, label, "integrations", state, "Last %s %s ago %s" % (word, _duration(now - v["last_at"]), tail),
-                      todo if state != "ok" else None, now)
+            reading = "Last %s %s ago %s" % (word, _duration(now - v["last_at"]), tail)
+            if refused:
+                reading = "Credentials rejected: rotate the %s. Last answer %s ago %s" % (
+                    "token" if vendor == "okta" else "key", _duration(now - v["last_at"]), tail)
+            self._set(key, label, "integrations", state, reading, copy.HEALTH_TODO["credentials_" + vendor] if refused else (todo if state != "ok" else None), now)
 
     def _eval_time(self, now):
         if self._skew is None:
@@ -784,6 +854,100 @@ class HealthMonitor(object):
         z = "UTC%s%02d:%02d" % (sign, abs(int(off)) // 3600, (abs(int(off)) // 60) % 60)
         self._set("time.zone", "Time zone", "time", "ok", "Server zone %s. Schedules run in UTC." % z, now=now)
 
+    def _watch_slow_requests(self):
+        """A request still running after SLOW_AFTER_S is named once, with the route template and the line its thread is waiting at, so a
+        stall (a lock, a credential store, a disk that stopped answering) is visible while it lasts and says where it waits."""
+        fn = self._providers.get("inflight")
+        if fn is None:
+            return
+        try:
+            slow = fn()
+        except Exception:
+            return
+        for _rid, route, seconds, where in slow:
+            extra = {"trace": [where]} if where and obs_schema.TRACE_FRAME.match(where) else {}
+            self.emit("WARN", "op.warning", "A request has been running for %d seconds and is still waiting%s." % (
+                int(seconds), (" at " + where) if extra else ""), route=route, ms=int(seconds * 1000), **extra)
+
+    # -- the archive file and its lock: every minute (a fault in either is silent until the next restart, or until a write is lost)
+    def _eval_archive_file(self, now):
+        """Opens and reads the archive file as this server's account. The connections the server already holds keep working after the file is
+        made unreadable (owned by another account, mode 0000), so no request fails and nothing else notices; the next restart would not start.
+        A failure is Critical with the cause named, puts the archive bar on, and writes an ERROR line (again every 4 minutes while it lasts, so
+        the in-app error list keeps showing it)."""
+        path = self.db_path_fn()
+        if path == ":memory:":
+            return
+        ok, cause, facts = dbcause.check_file(path)
+        if not ok:
+            was = self._file_bad
+            self._file_bad = cause
+            reason = dbcause.file_sentence(cause, facts)
+            self._record_db(False, 0, reason, now, todo=dbcause.what_to_do(cause))
+            if was != cause or now - self._file_bad_logged >= 240:
+                self._file_bad_logged = now
+                self.emit("ERROR", "archive.unavailable", "The archive database became unavailable.", kind="database_unavailable", cause=cause)
+        elif self._file_bad is not None:
+            self._file_bad = None
+            ok2, ms, why = self._db_write_test()
+            self._record_db(ok2, ms, why, now)
+            if ok2:
+                self.emit("INFO", "archive.available", "The archive database is available again.")
+
+    def _lock_probe(self):
+        """True when another process holds the archive's write lock right now (a quick BEGIN IMMEDIATE that waits 0.25 s). Never raises."""
+        path = self.db_path_fn()
+        if path == ":memory:" or not os.path.exists(path):
+            return False
+        conn = None
+        try:
+            conn = sqlite3.connect(path, timeout=0.25)
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("ROLLBACK")
+            return False
+        except sqlite3.OperationalError as exc:
+            return dbcause.cause_of_exception(exc) == "locked"
+        except (sqlite3.Error, OSError):
+            return False
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+
+    def _eval_lock(self, now):
+        """'Archive locked by another process.' A write lock held by a backup tool, a command-line session or a second copy of the app makes every
+        background write fail after its wait, while reads (and System health) look fine. Warning once the lock has been seen for LOCK_WARN_S;
+        Critical once writes were lost to it in that time. It ends LOCK_CLEAR_S after the last sign, when a probe finds the archive free."""
+        if self._file_bad:
+            return
+        locked_now = self._lock_probe()
+        with self._lock:
+            if locked_now:
+                self._lock_first = self._lock_first if self._lock_first is not None else now
+                self._lock_last = now
+            first, last, lost = self._lock_first, self._lock_last, self._lock_lost
+            if first is not None and not locked_now and now - last >= LOCK_CLEAR_S:
+                self._lock_first = self._lock_last = None
+                self._lock_lost = 0
+                first = None
+        if first is None:
+            self._set("database.lock", "Archive lock", "database", "ok", "Not held by another process.", now=now)
+            return
+        held = max(0, now - first)
+        if held < LOCK_WARN_S and not lost:
+            self._set("database.lock", "Archive lock", "database", "ok", "Not held by another process.", now=now)
+            return
+        state = "critical" if lost else "warning"
+        reading = "Archive locked by another process for %s%s" % (
+            _duration(held), ": %d write%s lost" % (lost, "" if lost == 1 else "s") if lost else "; writes are waiting")
+        self._set("database.lock", "Archive lock", "database", state, reading, dbcause.what_to_do("locked"), now,
+                  logs_filter="component=archive")
+        if lost and now - self._lock_logged >= 240:    # the in-app error list keeps the condition while it lasts
+            self._lock_logged = now
+            self.emit("ERROR", "archive.unavailable", "The archive database became unavailable.", kind="database_unavailable", cause="locked")
+
     # ---------------------------------------------------------------------------------- 15-minute tier
     def _db_write_test(self):
         """Opens the archive on a private connection, takes and releases the write lock. No schema change; closed at once.
@@ -802,6 +966,8 @@ class HealthMonitor(object):
             return True, int((time.time() - t0) * 1000), None
         except (sqlite3.Error, OSError) as exc:
             code = resilience.classify_exception(exc, self.fds_nearly_full)
+            if dbcause.cause_of_exception(exc) == "locked":
+                return False, int((time.time() - t0) * 1000), "The archive is locked by another process."
             return False, int((time.time() - t0) * 1000), {"open_files": "Out of open files.", "disk_full": "The disk is full."}.get(code, "The archive could not be opened or written.")
         finally:
             if conn is not None:
@@ -832,7 +998,7 @@ class HealthMonitor(object):
                 except sqlite3.Error:
                     pass
 
-    def _record_db(self, ok, ms, reason, now):
+    def _record_db(self, ok, ms, reason, now, todo=None):
         self._db_ok, self._db_ms = ok, ms
         if ok:
             state = "warning" if ms > 1000 else "ok"
@@ -840,7 +1006,7 @@ class HealthMonitor(object):
                       TODO["db"] if state != "ok" else None, now, logs_filter="component=archive")
         else:
             self._set("database.opens_and_writes", "Opens and writes", "database", "critical",
-                      "Failed: %s" % (reason or "the archive could not be opened"), TODO["db"], now, logs_filter="component=archive")
+                      "Failed: %s" % (reason or "the archive could not be opened"), todo or TODO["db"], now, logs_filter="component=archive")
 
     def _quarter_tier(self, now, db_result=None):
         ok, ms, reason = db_result if db_result is not None else self._db_write_test()
@@ -1215,7 +1381,10 @@ class HealthMonitor(object):
             it = dict(self._items)
         run = self.updater_run_fn()
         parts = []
-        db_bad = self.breaker.is_open() or self._db_ok is False or any(d["part"] == "database" for d in self.degraded_reasons if self._db_ok is None)
+        lock = it.get("database.lock")
+        db_bad = (self.breaker.is_open() or self._db_ok is False or bool(self._file_bad)
+                  or bool(lock and lock["state"] == "critical")
+                  or any(d["part"] == "database" for d in self.degraded_reasons if self._db_ok is None))
         parts.append(("database", "degraded" if db_bad else "ok"))
         disk = it.get("disk.free")
         parts.append(("disk", "degraded" if disk and disk["state"] == "critical" else "ok"))

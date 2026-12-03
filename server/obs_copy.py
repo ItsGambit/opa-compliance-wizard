@@ -199,7 +199,8 @@ LAST_RESTART = {
     "clean": "Stopped normally ({reason}) at {time}. Started again {gap} later.",
     "upgrade": "Restarted by an upgrade to {version}.",
     "host": "The server restarted (the machine was rebooted or lost power).",
-    "unclean": "Stopped unexpectedly between {t1} and {t2}. Last reading: {reading}.",
+    "unclean": "The last stop was abrupt (killed or crashed), between {t1} and {t2}. Last reading: {reading}.",
+    "interrupted": "The {jobs} then running was interrupted.",     # {jobs}: job names joined with " and "
     "likely": "Likely cause: {cause}.",          # the word "likely" is always shown
 }
 ACTIVITY_LINES = {
@@ -207,7 +208,7 @@ ACTIVITY_LINES = {
     "start_upgrade": "Started ({version}) after an upgrade.",
     "start_clean": "Started ({version}) after a normal stop.",
     "start_host": "Started ({version}) after the machine restarted.",
-    "start_after_unclean": "Started after stopping unexpectedly at {time}.",
+    "start_after_unclean": "Started after an abrupt stop at {time} (killed or crashed).",
     "start_plain": "Started ({version}).",
     "stop_requested": "Stopped: service restart requested.",
     "stop_upgrade": "Stopped for an upgrade.",
@@ -239,6 +240,7 @@ ACTIVITY_LINES = {
     "integrity_failed": "Integrity check found a problem ({duration}).",
     "job_failed": "{what} failed after {duration}.",
     "job_partial": "{what} finished in {duration} with some problems.",
+    "job_partial_why": "{what} finished in {duration} but is incomplete: {reason}.",
     "job_cancelled": "{what} was stopped after {duration}.",
     "job_skipped": "{what} was skipped.",
     # checks, alerts, configuration, degraded mode, updates
@@ -305,6 +307,8 @@ HEALTH_TODO = {
     "job": "Open the run in Activity and the matching lines in Logs.",
     "okta": "Check the token in Settings, and Okta's status page.",
     "opa": "Check the service user's key in Settings.",
+    "credentials_okta": "The Okta API token was refused: it was revoked, expired or its account was deactivated. Create a new token in Okta and save it in Settings.",
+    "credentials_opa": "The OPA service user's key was refused: it was revoked, expired or rotated. Create a new key in OPA and save it in Settings.",
     "updater": "Open the Updates page.",
     "update_check": "Check that the server can reach the release host.",
     "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",

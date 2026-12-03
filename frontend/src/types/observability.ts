@@ -27,6 +27,8 @@ export interface LogRecord {
   job?: string
   outcome?: string
   rows?: number
+  problems?: number
+  reason?: string
   env?: string
   actor_ref?: string
   err?: string
@@ -467,6 +469,8 @@ export const LOG_FIELD_NAMES = [
   "job",
   "outcome",
   "rows",
+  "problems",
+  "reason",
   "env",
   "actor_ref",
   "err",
@@ -852,7 +856,7 @@ export const ACTIVITY_LINE_COPY = {
   "start_upgrade": "Started ({version}) after an upgrade.",
   "start_clean": "Started ({version}) after a normal stop.",
   "start_host": "Started ({version}) after the machine restarted.",
-  "start_after_unclean": "Started after stopping unexpectedly at {time}.",
+  "start_after_unclean": "Started after an abrupt stop at {time} (killed or crashed).",
   "start_plain": "Started ({version}).",
   "stop_requested": "Stopped: service restart requested.",
   "stop_upgrade": "Stopped for an upgrade.",
@@ -882,6 +886,7 @@ export const ACTIVITY_LINE_COPY = {
   "integrity_failed": "Integrity check found a problem ({duration}).",
   "job_failed": "{what} failed after {duration}.",
   "job_partial": "{what} finished in {duration} with some problems.",
+  "job_partial_why": "{what} finished in {duration} but is incomplete: {reason}.",
   "job_cancelled": "{what} was stopped after {duration}.",
   "job_skipped": "{what} was skipped.",
   "health_changed": "System health changed: {item} is now {state}.",

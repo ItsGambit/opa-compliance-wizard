@@ -185,6 +185,9 @@ def _job_text(rec):
             return L["integrity_failed"].format(duration=dur)
         return L["job_failed"].format(what=what, duration=dur)
     if outcome == "partial":
+        reason = rec.get("reason")
+        if isinstance(reason, str) and reason:
+            return L["job_partial_why"].format(what=what, duration=dur, reason=reason.rstrip("."))
         return L["job_partial"].format(what=what, duration=dur)
     if outcome == "cancelled":
         return L["job_cancelled"].format(what=what, duration=dur)

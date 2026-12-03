@@ -74,18 +74,62 @@ def _env_file_values(path=None):
     return out
 
 
-def default_data_dir(env_file=None):
-    """The data folder a person means when they give none: OPA_DATA_DIR; else the one named in the service's settings file (readable by
-    the service account); else the standard server folder when it exists; else the install folder (a computer install)."""
+UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system")
+UNIT_NAME = "opa-compliance-wizard.service"
+
+
+def _unit_values(unit_dirs=None, unit_name=UNIT_NAME):
+    """KEY=value pairs the service's systemd unit sets (`Environment=` lines, and the `EnvironmentFile=` files they point to), from the
+    unit file and its drop-ins, whichever the account running this can read. A person on the server with no settings of their own is
+    usually in the shell, not in the service, so the unit is where the data folder is written down. Never raises."""
+    out = {}
+    files = []
+    for d in (unit_dirs or UNIT_DIRS):
+        files.append(os.path.join(d, unit_name))
+        files += sorted(glob.glob(os.path.join(d, unit_name + ".d", "*.conf")))
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read(200_000)
+        except OSError:
+            continue
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("Environment="):
+                for token in re.findall(r'"([^"]*)"|(\S+)', line[len("Environment="):]):
+                    pair = token[0] or token[1]
+                    key, _, value = pair.partition("=")
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                        out[key] = value.strip("'\"")
+            elif line.startswith("EnvironmentFile="):
+                target = line[len("EnvironmentFile="):].strip().lstrip("-")
+                if os.path.isabs(target):
+                    for k, v in _env_file_values(target).items():
+                        out.setdefault(k, v)
+    return out
+
+
+def data_dir_source(env_file=None, unit_dirs=None):
+    """(folder, where it came from) for the data folder a person means when they give none: OPA_DATA_DIR in the environment; else the one
+    in the service's settings file; else the one in the service's unit file; else the standard server folder when it exists; else the
+    install folder (a computer install)."""
     override = os.environ.get("OPA_DATA_DIR")
     if override and os.path.isabs(override):
-        return override
+        return override, "the OPA_DATA_DIR setting of this shell"
     named = _env_file_values(env_file).get("OPA_DATA_DIR")
     if named and os.path.isabs(named) and os.path.isdir(named):
-        return named
+        return named, "the service's settings file"
+    unit = _unit_values(unit_dirs).get("OPA_DATA_DIR")
+    if unit and os.path.isabs(unit) and os.path.isdir(unit):
+        return unit, "the service's unit file"
     if os.path.isdir(DEFAULT_DATA_DIR):
-        return DEFAULT_DATA_DIR
-    return _ROOT
+        return DEFAULT_DATA_DIR, "the standard server folder"
+    return _ROOT, "the install folder (no data folder was named or found)"
+
+
+def default_data_dir(env_file=None, unit_dirs=None):
+    """The data folder a person means when they give none (see data_dir_source)."""
+    return data_dir_source(env_file, unit_dirs)[0]
 
 
 def _read_json(path, default=None):
@@ -202,7 +246,16 @@ def _archive_tenant_values(db_path):
     return [n for n in names if isinstance(n, str)], [t for t in tenants if isinstance(t, str)]
 
 
-def archive_report(db_path):
+def not_found_text(db_path, source=None):
+    """What to say when there is no archive file where this command looked: where it looked and how to point it elsewhere. It never says only
+    'missing': on a server whose data folder is not the standard one, a person who gave no --data-dir would otherwise be told the archive is gone."""
+    where = " (the folder came from %s)" % source if source else ""
+    return ("Not found at %s%s. If the data folder is elsewhere, pass --data-dir <folder>: the folder is named as OPA_DATA_DIR in the service's "
+            "unit file (systemctl cat %s) or in its settings file. If this is the right folder, the archive file really is missing: restore it "
+            "from a backup (Backups and restore in the hosting guide)." % (db_path, where, UNIT_NAME))
+
+
+def archive_report(db_path, source=None):
     """Facts about the archive file, gathered with stat/access calls and one read-only quick check. Never changes anything."""
     info = {"file_name": os.path.basename(db_path)}
     for suffix in ("", "-wal", "-shm"):
@@ -252,6 +305,9 @@ def archive_report(db_path):
             info["looks_like_text"] = obs_dbcause.sentence("corrupt") + " " + obs_dbcause.what_to_do("corrupt")
     except Exception as exc:  # pragma: no cover
         info["looks_like"] = "could not be worked out (%s)" % type(exc).__name__
+    if not info["present"] and info.get("looks_like") == "missing":
+        info["looks_like_text"] = not_found_text(db_path, source)
+        info["not_found_at"] = db_path
     return info
 
 
@@ -268,7 +324,10 @@ def build_offline(data_dir=None, now=None, db_path=None, env_file=None):
     """Returns {"name", "data", "manifest", "files"} like diagnostics.build."""
     global _expect_uid
     now = now or time.time()
-    data_dir = os.path.abspath(data_dir or default_data_dir(env_file))
+    source = "the --data-dir you gave" if data_dir else None
+    if not data_dir:
+        data_dir, source = data_dir_source(env_file)
+    data_dir = os.path.abspath(data_dir)
     logs_dir = os.path.join(data_dir, "logs")
     try:
         _expect_uid = os.stat(data_dir).st_uid
@@ -304,7 +363,7 @@ def build_offline(data_dir=None, now=None, db_path=None, env_file=None):
         "machine": platform.machine(), "collected_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "server_running": "not checked",
         "sqlite": sqlite3.sqlite_version})
     part("archive.json", "the archive database checked without changing it: present, sizes, mode, owner, folder, disk, quick check and what it looks like",
-         lambda: archive_report(db_path))
+         lambda: archive_report(db_path, source))
     part("run.json", "the run marker: when the last run started, its last readings and the jobs it was running", lambda: _read_json(os.path.join(logs_dir, "run.json"), {}))
     part("run-history.json", "the last starts and how each previous run ended", lambda: [json.loads(l) for l in _tail_lines(os.path.join(logs_dir, "run-history.jsonl"), 50) if l.strip().startswith("{")])
     part("selfcheck.json", "the self-check state saved by the last run", lambda: _read_json(os.path.join(logs_dir, "selfcheck.json"), {}))
@@ -334,7 +393,10 @@ def build_offline(data_dir=None, now=None, db_path=None, env_file=None):
     members["redaction-report.txt"] = red.report()
     data = bundle._tar_bytes(members, now)
     name = time.strftime("ocw-diagnostics-offline-%Y%m%dT%H%M%SZ", time.gmtime(now)) + ".tar.gz"
-    return {"name": name, "data": data, "manifest": members["MANIFEST.txt"], "files": sorted(members)}
+    result = {"name": name, "data": data, "manifest": members["MANIFEST.txt"], "files": sorted(members)}
+    if not os.path.exists(db_path):
+        result["not_found"] = not_found_text(db_path, source)
+    return result
 
 
 def main(argv=None):
@@ -348,6 +410,9 @@ def main(argv=None):
     args = ap.parse_args(argv)
     built = build_offline(args.data_dir, db_path=args.db, env_file=args.env_file)
     out = args.out or built["name"]
+    not_found = built.get("not_found")
+    if not_found:
+        print(not_found, file=sys.stderr)
     try:
         fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except OSError as exc:

@@ -392,7 +392,10 @@ def test_the_running_server_registers_the_recovery_checks_and_the_error_sink(mon
     error_tracker._probes.clear()
     serve._install_health_hooks()
     assert set(error_tracker._probes) == {"open_files", "disk_full", "database_unreadable", "database_locked"}
-    assert ocwlog.APP.error_sink == error_tracker.record_log
+    error_tracker.reset()
+    ocwlog.APP.error_sink({"event": "op.error", "component": "sync", "level": "ERROR", "fields": {"kind": "disk_full"}, "correlation_id": None})
+    assert error_tracker.summary()["last_hour"] == 1       # the sink feeds the in-app error list (and System health, when a monitor runs)
+    error_tracker.reset()
     error_tracker._probes.clear()
     monkeypatch.setattr(ocwlog.APP, "error_sink", None)
 

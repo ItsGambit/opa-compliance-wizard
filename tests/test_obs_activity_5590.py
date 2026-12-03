@@ -216,11 +216,11 @@ def test_v23_a_clean_stop_an_upgrade_a_host_restart_and_a_kill_each_read_right_o
     restart("5.59.0", "host")                         # the machine was restarted: no stop mark, the boot is later than the last beat
     texts = _texts(rig)
     assert texts == ["Started (5.59.0) after the machine restarted.",                 # the host restart
-                     "Started after stopping unexpectedly at 08:03 UTC.",              # the kill
+                     "Started after an abrupt stop at 08:03 UTC (killed or crashed).",  # the kill
                      "Started (5.59.0) after an upgrade.", "Stopped for an upgrade.",  # the upgrade restart
                      "Started (5.58.2) after a normal stop.", "Stopped: service restart requested.",   # the clean stop
                      "Started (5.58.2)."]                                              # the first run: nothing before it
-    kill = [e for e in rig.store.query(limit=50)["entries"] if e["text"].startswith("Started after stopping")][0]
+    kill = [e for e in rig.store.query(limit=50)["entries"] if e["text"].startswith("Started after an abrupt stop")][0]
     assert kill["outcome"] == "failed"
     # the classification behind the lines, including the kill's last reading and the word "likely"
     assert [h["previous"]["classification"] for h in rig.runs] == ["clean", "upgrade", "unclean", "host"]

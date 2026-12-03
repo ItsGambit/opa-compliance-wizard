@@ -212,6 +212,16 @@ def fd_limit():
     return int(soft)
 
 
+def thread_count():
+    """Live threads in this process (a function of its own so a test can fix the host-dependent reading)."""
+    return threading.active_count()
+
+
+def cpu_seconds():
+    """CPU time this process has used (a function of its own so a test can fix the host-dependent reading)."""
+    return time.process_time()
+
+
 def read_rss_bytes():
     try:
         with open("/proc/self/statm") as fh:
@@ -288,10 +298,10 @@ class GaugeSampler(object):
             readings["open_fds"] = total
             for k, v in kinds.items():
                 readings["fds_" + k] = v
-        readings["threads"] = threading.active_count()
+        readings["threads"] = thread_count()
         readings["rss_bytes"] = read_rss_bytes()
         try:
-            readings["cpu_seconds"] = time.process_time()
+            readings["cpu_seconds"] = cpu_seconds()
         except OSError:
             pass
         if self._db_path_fn:

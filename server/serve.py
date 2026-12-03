@@ -1724,12 +1724,13 @@ def _forget_environment_jobs(environment_id):
 def _run_refresh_job(job, ctx):
     engine.CORRELATION_ID.set(ctx.get("correlation_id"))
     lanes = []  # [(thread, [parts])]
+    job_state = ocwlog.JOB_STATE.get()   # the lanes run on threads of their own: they tell this job what did not get done (5.59.0)
     try:
         if "opa" in job.parts:
-            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, ["opa"]), daemon=True, name="refresh-opa"), ["opa"]))
+            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, ["opa"], job_state), daemon=True, name="refresh-opa"), ["opa"]))
         okta_lane = [p for p in ("log", "okta") if p in job.parts]
         if okta_lane:
-            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, okta_lane), daemon=True, name="refresh-okta"), okta_lane))
+            lanes.append((_DbThread(target=_run_lane, args=(job, ctx, okta_lane, job_state), daemon=True, name="refresh-okta"), okta_lane))
         for thread, _parts in lanes:
             thread.start()
         _supervise(job, lanes)
@@ -1769,8 +1770,10 @@ def _supervise(job, lanes):
                        rj.cancelled_message() if job.is_cancelled() else "Did not run: an earlier part of this refresh did not finish.")
 
 
-def _run_lane(job, ctx, parts):
+def _run_lane(job, ctx, parts, job_state=None):
     engine.CORRELATION_ID.set(ctx.get("correlation_id"))
+    if job_state is not None:
+        ocwlog.JOB_STATE.set(job_state)
     runners = {"opa": _refresh_part_opa, "log": _refresh_part_log, "okta": _refresh_part_okta}
     for part in parts:
         if not _refresh_current(job):
@@ -2402,7 +2405,12 @@ def _install_health_hooks():
     """5.59.0: what the in-app error list needs from the running server: the log feeds it every ERROR and vendor failure, and each
     resource condition ends the moment its own check says the server is healthy again (the banner used to stay for an hour)."""
     import audit_store
-    ocwlog.APP.error_sink = _error_tracker.record_log
+    def _error_sink(rec):
+        _error_tracker.record_log(rec)
+        monitor = obs_health.get()
+        if monitor is not None:
+            monitor.note_log_record(rec)    # a lost write (full disk, lock, unusable file) counts as an error on System health
+    ocwlog.APP.error_sink = _error_sink
     _error_tracker.set_recovery_probe("open_files", lambda: not audit_store.file_pressure())
     _error_tracker.set_recovery_probe("disk_full", lambda: (_disk_condition() or ("ok",))[0] != "critical")
     _error_tracker.set_recovery_probe("database_unreadable", _archive_opens)
@@ -2632,6 +2640,13 @@ class StrictBindHTTPServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             audit_store.close_thread_connection()
+
+    def handle_error(self, request, client_address):
+        """A client that closed its connection (a broken pipe, a reset) is not an error of this server and prints no traceback; the request's
+        own log line already says 499. Anything else is still printed by the base class (5.59.0, drill round 3)."""
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
 
     # http.server.HTTPServer sets allow_reuse_address=True, which on Windows
     # (unlike POSIX) lets a second process silently bind to a port that
@@ -3023,6 +3038,14 @@ class Handler(SimpleHTTPRequestHandler):
 
         5.59.0: a resource fault (the archive will not open, the disk is full, no open files, no memory) is a 503 with a
         reference and Retry-After instead of a 500, and tells the self-check thread, the reserve handles and the breaker."""
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            # The person (or the proxy) closed the connection while the answer was being written. That is not a fault of this server:
+            # it is not counted as an error, not classed as a bug, and no second answer is attempted on a closed socket (5.59.0, drill
+            # round 3; a slow answer that outlives the client's own time limit ends this way).
+            self._ocw_client_gone = True
+            self._ocw_status = 499
+            self.close_connection = True
+            return None
         correlation_id = engine.CORRELATION_ID.get()
         _error_tracker.record(exc, urlparse(self.path).path, reference=correlation_id)  # 5.58.2: counted for the administrators' health view (route template, class and reference only)
         code = obs_health.classify_failure(exc)
@@ -6766,7 +6789,9 @@ def _make_health_monitor():
     monitor.register_provider("log_writer", lambda: {"dropped": ocwlog.APP.stats()["dropped_total"], "queue": ocwlog.APP.stats()["queue_depth"],
                                                     "writable": ocwlog.APP.stats()["write_errors"] == 0})
     monitor.register_provider("log_queue", lambda: ocwlog.APP.stats()["queue_depth"])
+    monitor.register_provider("inflight", obs_http.inflight_over)   # a request that waits more than 30 s is named while it waits
     ocwlog.JOB_HOOK = monitor.marker.note_jobs   # a stop names the jobs it interrupted (logs/run.json carries the running list)
+    ocwlog.JOB_FINISHED_HOOK = lambda job, outcome, ms, rows, reason: monitor.note_job(job, outcome, ms=ms, rows=rows, reason=reason)   # System health shows how each job really ended
     monitor.register_provider("heartbeat", _resource_heartbeat)
     monitor.register_provider("leak_alerts", _resource_monitor.alerts)
     obs_health.install(monitor)

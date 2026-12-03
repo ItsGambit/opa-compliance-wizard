@@ -41,6 +41,14 @@ def mon(tmp_path, monkeypatch):
     clock = Clock()
     logged = []
     monkeypatch.setattr(gauges, "fd_limit", lambda: 1024)
+    # The host's own readings must not move a test: the pytest process late in a full run has hundreds of leftover threads and a
+    # few hundred MB, and a loaded runner can cross a threshold (a CI failure of 3 == 2). Every host reading is fixed here; a test
+    # that needs another value registers its own provider.
+    monkeypatch.setattr(gauges, "thread_count", lambda: 6)
+    monkeypatch.setattr(gauges, "read_rss_bytes", lambda: 100 * 1024 ** 2)
+    monkeypatch.setattr(gauges, "memory_limit_bytes", lambda: None)
+    monkeypatch.setattr(gauges, "cpu_seconds", lambda: 0.0)
+    monkeypatch.setattr(gauges, "read_fds", lambda: (200, {"file": 150, "socket": 5, "pipe": 0, "database": 5, "other": 40}))
     m = obs_health.HealthMonitor(
         str(tmp_path), "5.59.0", lambda: db, expected_schema_fn=lambda: 15, clock=clock,
         log_fn=lambda level, event, msg, **f: logged.append((level, event, f)),
@@ -577,7 +585,7 @@ def test_unclean_stop_shows_on_system_health_for_24_hours(tmp_path, monkeypatch)
                                       boot_fn=lambda: clock.t - 86400)
     second.start_up()
     it = _item(second, "last_restart.last")
-    assert it["state"] == "warning" and "stopped unexpectedly" in it["reading"].lower()
+    assert it["state"] == "warning" and "abrupt" in it["reading"].lower()
     assert second.system_health()["last_restart"]["classification"] == "unclean"
     clock.advance(90000)
     second._minute_tier(clock.t)

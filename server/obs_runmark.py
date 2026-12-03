@@ -42,6 +42,13 @@ def _hhmm(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%H:%M UTC")
 
 
+JOB_NAMES = {   # how a job reads in a sentence
+    "scheduled_refresh": "scheduled refresh", "system_log_sync": "System Log sync", "opa_scan": "OPA scan", "okta_scan": "Okta scan",
+    "heatmap_rollup": "heat-map roll-up", "pruning": "pruning", "evidence_package": "evidence package build", "csv_import": "CSV import",
+    "update_check": "update check", "scheduled_upgrade": "scheduled upgrade", "integrity_check": "integrity check", "self_checks": "self-checks",
+}
+
+
 def gap_text(seconds):
     """How long a server was stopped, in words: '3 s', '12 min', 'about 2 hours', 'about 3 days'."""
     s = max(0, int(seconds))
@@ -154,6 +161,10 @@ def classify(prev, version, boot, updater_switching=False, now=None):
     last = prev.get("last") or {}
     t1 = beat_t
     text = copy.LAST_RESTART["unclean"].format(t1=_hhmm(t1), t2=_hhmm(t1 + 60), reading=describe_reading(last))
+    running = [JOB_NAMES[j] for j in (prev.get("jobs") or []) if isinstance(j, str) and j in JOB_NAMES]
+    if running:
+        text += " " + copy.LAST_RESTART["interrupted"].format(jobs=" and ".join(dict.fromkeys(running)))
+        out["interrupted"] = running
     cause = likely_cause(last)
     if cause:
         text += " " + copy.LAST_RESTART["likely"].format(cause=cause)

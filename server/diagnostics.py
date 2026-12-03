@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -20,6 +21,9 @@ from pathlib import Path
 
 _BUNDLE_PATH = Path(__file__).resolve().parent / "updater" / "root" / "ocw_bundle.py"
 LOG_LINES = 2000
+JOURNAL_LINES = 200
+JOURNAL_SINCE = "-24h"
+DEFAULT_UNIT = "opa-compliance-wizard.service"
 _started = time.time()  # overwritten by mark_started() when the server starts (this module is imported lazily)
 
 
@@ -125,6 +129,52 @@ def _config_summary(deployment_mode, extra):
     return out
 
 
+def unit_name():
+    """The systemd unit this server runs in (from its own control group), or the standard name."""
+    try:
+        for line in Path("/proc/self/cgroup").read_text().splitlines():
+            for part in reversed(line.rsplit(":", 1)[-1].split("/")):
+                if re.fullmatch(r"[A-Za-z0-9_.@:-]{1,80}\.service", part) and not part.startswith("user@"):
+                    return part
+    except OSError:
+        pass
+    return DEFAULT_UNIT
+
+
+def journal_text(unit=None, run=None):
+    """The last JOURNAL_LINES lines the system journal holds for this service (`journalctl -u <unit> --since -24h -n 200`), or None when they
+    cannot be read: the service account is usually not allowed to (it needs the systemd-journal group), there is no systemd, or the call
+    fails. Best effort and silent. This is where the service manager says how a process ended ("killed", "signal 9", "oom-kill")."""
+    unit = unit or unit_name()
+    run = run or subprocess.run
+    cmd = ["journalctl", "-u", unit, "--no-pager", "--no-hostname", "-o", "short-iso", "--since", JOURNAL_SINCE, "-n", str(JOURNAL_LINES)]
+    try:
+        done = run(cmd, capture_output=True, text=True, timeout=8, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    out = (getattr(done, "stdout", "") or "").strip()
+    if getattr(done, "returncode", 1) != 0 or not out or out.startswith("-- No entries --"):
+        return None
+    return out + "\n"
+
+
+def _scrub_journal_text(text):
+    """Journal lines are a time stamp, then either one of this app's JSON log lines or free text from the service manager or a traceback.
+    A JSON line is scrubbed like the log tail; free text has every quoted value blanked, like the engine's own quoted names."""
+    out = []
+    for line in text.splitlines():
+        cut = line.find("{")
+        if cut >= 0:
+            try:
+                json.loads(line[cut:])
+                out.append(line[:cut] + _scrub_log_line(line[cut:]))
+                continue
+            except ValueError:
+                pass
+        out.append(_QUOTED.sub("'[name]'", line))
+    return "\n".join(out) + "\n"
+
+
 def _secret_values():
     found = [v for k, v in os.environ.items() if k.upper().endswith(("SECRET", "TOKEN", "PASSWORD", "KEY")) and v]
     try:
@@ -174,7 +224,7 @@ def _scrub_log_line(line):
     return line
 
 
-def build(engine, app_version, deployment_mode, job_state, error_summary, now=None, extra_parts=None):
+def build(engine, app_version, deployment_mode, job_state, error_summary, now=None, extra_parts=None, journal_fn=None):
     """Returns {"name", "data", "manifest"}. `job_state` is a callable giving the background-job summary (counts only).
     `extra_parts` (5.59.0) is {file name: callable} for parts the server adds: run history, the System health items, vendor state."""
     bundle = _load_bundle_module()
@@ -224,6 +274,20 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
         return kept or "(no WARN or ERROR lines since the server started)\n"
     part("log-tail.txt", f"the app's own latest log lines at WARN or above, from memory (at most {LOG_LINES}; lower levels hold free text that cannot be scrubbed; "
                          "the system journal needs root and is not included)", log_tail, as_json=False)
+
+    journal = None
+    if env_names_known:   # the same rule as the log lines: no free text is packed when tenant names could not be recognised
+        try:
+            journal = (journal_fn or journal_text)()
+        except Exception:
+            journal = None
+    if journal:
+        raw["journal-tail.txt"] = _scrub_journal_text(journal)
+        manifest.append(f"journal-tail.txt: the last {JOURNAL_LINES} system-journal lines for this service from the last 24 hours (how the service manager saw it stop), "
+                        "scrubbed like the log lines")
+    else:
+        manifest.append("journal-tail.txt: not included (the system journal is not readable by the service account). If the server stopped "
+                        "without a reason in the log, read it as an administrator and send it too: see 'Abrupt stops' in the troubleshooting guide")
 
     members = {name: red.redact(text) for name, text in raw.items()}
     manifest.append("")

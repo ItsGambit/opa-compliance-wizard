@@ -42,20 +42,21 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | Process | Uptime, version and start reason | Restarted more than 3 times in an hour | An unexpected stop followed by another within 10 minutes | Open Logs at the time of the stop; download diagnostics. |
 | | Open files | Over 50% of the limit, or projected to reach it within 24 hours | Over 80%, or within 2 hours | Restart the service at a quiet time, check for an update, send diagnostics. |
 | | Archive connections | Over 32, or rising for 30 minutes with no job running | Over 128 | As above. |
-| | Threads | Over 200 | Over 500 | As above. |
-| | Memory | Over 1 GB, or up more than 20% an hour for 3 hours | Over 90% of the service's memory limit, when one is set | Restart at a quiet time; send diagnostics. |
+| | Threads | Over 200 (clears at 180) | Over 500 (clears at 450) | As above. |
+| | Memory | Over 1 GB (clears under 0.9 GB), or up more than 20% an hour for 3 hours | Over 90% of the service's memory limit, when one is set (clears under 81%) | Restart at a quiet time; send diagnostics. |
 | | CPU | Over 90% for 15 minutes | | See which job is running (Background jobs). |
-| | Unexpected errors | More than 5 in an hour | More than 50 in an hour, or any resource error | Open Logs filtered to errors. |
+| | Unexpected errors | More than 5 in an hour. **Writes to the archive or the Audit Log that failed (a full disk, a lock) are counted here too**, and the reading says how many | A storm of errors from several routes | Open Logs filtered to errors. |
 | | Log writer | Any line dropped | The log file cannot be written | Check free disk and the logs folder's permissions. |
-| Archive database | Opens and writes | Slower than 1 second | Fails | Check disk, permissions and open files. |
+| Archive database | Opens and writes | Slower than 1 second | Fails. **Checked every minute by really opening and reading the archive file as the service account**: a file whose owner or mode was changed while the server ran (owned by root, mode 0000) is Critical at once, with the cause named ("owned by another account, mode 0000"), the red bar, the bell and an ERROR line, although the connections already open still work | Check disk, permissions and open files. |
+| | Archive lock | Another process has held the archive's write lock for 30 seconds or more (writes are waiting). Clears 2 minutes after the last sign | Writes were lost to it | Find the holder (a backup tool, a command-line session, a second copy of the app) with `fuser -v` on the file and stop it. |
 | | Size and write-ahead file | The write-ahead file over 256 MB for 30 minutes | | A long read is holding it; restart at a quiet time. |
 | | Schema version | | Not the version this release expects | Do not edit the database; finish or roll back the upgrade ([Upgrading](upgrading.md)). |
 | | Integrity check | Older than 8 days, or stopped at its time limit | Failed | Stop refreshes and restore the last good copy ([Backups](hosting.md#backups-and-restore)). |
-| Disk | Free space on the data volume | Under 15% (or 5 GB) of the volume, or full within 7 days at the current rate | Under 5% (or 1 GB), or full within 24 hours | Free space or grow the volume; lower the log retention. |
+| Disk | Free space on the data volume | Under 15% (or 5 GB) of the volume, or full within 7 days at the current rate (clears 10% above the floor) | Under 5% (or 1 GB), or full within 24 hours (clears 10% above the floor) | Free space or grow the volume; lower the log retention. |
 | | Logs folder | | | Shows the folder's size against its cap. |
 | Background jobs | Scheduler | | No tick for 3 poll intervals | Restart the service; send diagnostics. |
-| | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed, or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
-| Okta and OPA connections | One item per vendor | The last call failed | Sign-in refused on the last 3 calls | Check the credential in Settings, and the vendor's status page. |
+| | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed or **incomplete** (the reading gives the reason, for example "Okta calls failed (3)"), or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
+| Okta and OPA connections | One item per vendor | The last call failed | **The same rule for both**: the last answer was a refused credential (401 or 403). The reading says "Credentials rejected: rotate the token" (Okta) or "key" (OPA) | Check the credential in Settings, and the vendor's status page. |
 | Updater | State | The last upgrade rolled back | An upgrade stuck over 30 minutes, or a failed rollback | See [Upgrading](upgrading.md). |
 | | Update check | Failing for 3 days | | Check outbound access to the release host. |
 | Time | Clock | Over 60 seconds from the vendor's clock | Over 300 seconds | Turn on time sync on the server. Sign-in fails with a wrong clock. |
@@ -185,7 +186,7 @@ sentence), `correlation_id` (the **reference**), `route`, `method`, `status`, `m
 Audit Log says who), `err`, `kind`, `cause` (why the archive failed, see [Why the archive would not open](#why-the-archive-would-not-open)),
 `err_msg`, `trace` (file, line and function, no source text), `vendor` (`okta` or `opa`), `category`, `endpoint` and `attempts` (see
 [When Okta or OPA fails](#when-okta-or-opa-fails)), `check` and `state` (the System health item that changed and what it changed to),
-`channel` (`webhook` or `email`, on alert lines), `repeat`, `repeat_window_s`, `pid` and `ver`. `route` is always a **route template** (`/api/environments/:name/okta_admins`), never the address or query. `kind` is one of
+`channel` (`webhook` or `email`, on alert lines), `problems` and `reason` (on a job's finish line when it was incomplete), `repeat`, `repeat_window_s`, `pid` and `ver`. `route` is always a **route template** (`/api/environments/:name/okta_admins`), never the address or query. `kind` is one of
 `database_unavailable`, `open_files`, `disk_full`, `out_of_memory`, `vendor_api`, `timeout` or `bug`. The same error more than 5 times
 in 60 seconds is written 5 times and then once a minute with `repeat: N`.
 
@@ -267,8 +268,36 @@ it has no open files left) and names the cause in the log's `cause` field, in th
 | `corrupt` | "Database disk image is malformed" or "file is not a database" | Stop the service and restore the newest good backup. |
 | `locked` | Another process holds the write lock past this server's 30-second wait | Find the holder (a backup tool, a command-line session, a second copy) and stop it. |
 
-A locked archive shows as a **warning** (reads keep working; background writes wait and fail), the others as critical. The log line says
-which job or request waited, and the job's finish line says it failed.
+A locked archive shows on System health as **Archive lock**: a warning once another process has held the lock for 30 seconds (reads keep
+working; background writes wait), Critical with the red bar once writes were lost to it. It ends 2 minutes after the last sign. The others are
+critical. The log line says which job or request waited, and the job's finish line says it failed or is incomplete.
+
+The file itself is checked **every minute**: the server opens the archive file and reads its first bytes as its own account. A file that was
+made unreadable while the server ran (for example owned by root with mode 0000 after a restore run with `sudo`) does not stop the connections
+that are already open, so nothing fails until the next start; this check makes it Critical at once, names the owner and mode, and writes
+an `archive.unavailable` ERROR line (again every 4 minutes while it lasts, so the error list keeps it).
+
+## Jobs that did not finish their work
+
+A job's finish line (`job.finished`) says `ok` only when all of its work happened. When part of it did not (calls to Okta or OPA that gave up,
+results or audit entries that could not be stored because of a lock or a full disk) the job finishes as `partial`, with `problems` (how many)
+and `reason` (a fixed sentence such as "Okta calls failed (2)"), at WARN. Activity says "... finished in 2 min but is incomplete: Okta calls
+failed (2).", and Background jobs on System health reads "Last run 5 minutes ago, incomplete in 3 min: Okta calls failed (2)". A part that
+does not exist in the vendor (HTTP 404 on an optional endpoint) is not counted. A job that fails outright is `failed` and carries the same
+reason.
+
+## Abrupt stops and requests that wait
+
+A server that was killed or crashed cannot say why. The next start writes a warning and shows on System health (Last restart): **"The last
+stop was abrupt (killed or crashed), between 03:11 and 03:12. Last reading: ... The scheduled refresh then running was interrupted."**, one
+`job.interrupted` line per job, and the last readings it took. The reason is with the service manager: the diagnostics file includes the last
+200 `journalctl` lines for the service when the service account may read them, and [Troubleshooting](troubleshooting.md#abrupt-stops) gives
+the commands to read them by hand.
+
+A request that has been running for 30 seconds is named once in the log (`op.warning`: the route template, the seconds, and the file, line
+and function its thread is waiting at), while it is still waiting, so a stall (a lock, the credential store, a disk that stopped answering)
+shows where it waits. A browser or proxy that gives up while the answer is written is not a server error: the request line says status 499 at
+INFO and nothing is counted.
 
 ## The error list
 
@@ -291,7 +320,9 @@ sudo -u <service account> python3 /opt/opa-compliance-wizard/current/server/diag
 ```
 
 (The start-up message prints this line with this server's own folders; use the service account's name. `--data-dir` is the data folder: when it is
-left out the command looks at `OPA_DATA_DIR`, then at the service's settings file, then at `/var/lib/opa-compliance-wizard`. `--out` should be a
+left out the command looks at `OPA_DATA_DIR`, then at the service's settings file, then at the `Environment=` lines of the service's unit file and
+drop-ins (and the settings files they name), then at `/var/lib/opa-compliance-wizard`. If it finds no archive there it says **"Not found at <path>: if the
+data folder is elsewhere, pass --data-dir"** with where the folder came from, and never only "missing". `--out` should be a
 folder the service account can write: the data folder is. `--env-file` names the settings file, which is read only to remove its secrets.) It reads the run marker and
 history, the self-check state, the tail of the log and the Activity timeline, and checks the archive file **read-only** without changing
 or copying it (present, sizes, mode, whether the service account owns it, whether the folder is writable, free disk, a quick check of
