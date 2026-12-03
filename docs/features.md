@@ -601,8 +601,9 @@ when it cannot be opened). They are described in full in [Monitoring OCW](monito
   and the result of the 30-minute settle check.
 - **Logs** (Monitor group). Filter, search by reference, watch live (2-second checks, stops after 15 minutes) and download a redacted
   copy. Settings > Logging sets the rotation, size, age and level. Viewing and downloading are recorded in the Audit Log.
-- **Activity** (Monitor group). A plain-sentence timeline of what the server did and when, linked to the Audit Log. Arrives in 5.59.1;
-  the page and its two settings are in place but the server does not record the timeline yet.
+- **Activity** (Monitor group). A plain-sentence timeline of what the server did and when (starts and stops and why, jobs, upgrades, health
+  changes, alerts, settings changes), linked to the Audit Log by reference. It is not evidence. Filter by kind, environment, outcome and
+  time; its file keeps 400 days or 20 MB (Settings > Logging).
 - **Alerts** (Settings > Alerting). A message to a chat webhook or by e-mail when something is critical, with quiet hours, limits and a
   test button. Off until you save a destination.
 - **Error pages and notices.** An error says what happened, whether it is temporary and what to do, with a reference you can search for

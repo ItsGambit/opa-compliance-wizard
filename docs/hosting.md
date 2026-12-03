@@ -242,7 +242,9 @@ stop answering, and administrators see a banner, a bell item and the Server heal
 limit and warns when it is below 4096. The shipped service sets `LimitNOFILE=8192` as defence in depth (a slow leak then has far longer to be
 noticed); it is not a fix for a leak. To read the lines: `journalctl -u opa-compliance-wizard | grep '\[health\]'`. Administrators can also
 download a redacted diagnostics file (Updates page, or the red banner) to send to support. From 5.59.0 the same information is on the
-System health page, with trends and warnings before a limit is reached ([Monitoring OCW](monitoring.md)).
+System health page, with trends and warnings before a limit is reached ([Monitoring OCW](monitoring.md)). When the server will not start,
+`python3 server/diagnostics_offline.py --out ocw-diagnostics.tar.gz` (as the service account, with the service stopped) builds the same
+kind of file from the data folder; the start-up failure message prints the command ([When the server will not start](monitoring.md#when-the-server-will-not-start)).
 
 ### The application log, System health and alerts (5.59.0)
 
@@ -272,8 +274,8 @@ server runs.
 | `crash.log` | 1 MB, the last 5 |
 | `alerts-outbox.jsonl` | up to 200 waiting messages and the last 100 sent; entries older than a day are dropped |
 
-The Activity timeline's own file and its two settings (400 days, 20 MB) are in the settings screen but the timeline itself arrives in
-5.59.1.
+The Activity timeline's own file (`logs/activity.jsonl`) is kept for 400 days or 20 MB, whichever comes first (both are settings, 1 to
+200 MB); it is not in the table above because it has its own limits.
 
 **Backups.** The logs folder is not part of the backup set and is not copied before an upgrade (the pre-upgrade copy is the archive
 database only); it is not needed to restore. It is deleted with the data folder when you uninstall, and none of it is in an evidence

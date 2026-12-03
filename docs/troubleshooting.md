@@ -22,8 +22,8 @@ administrator the reference.
    came from. A link, "Audit Log entries with this reference", shows who did what when the Audit Log has entries for it.
 3. If there is no reference, filter by level (Warning and up) and the time you were told about. Or start from **System health > Last
    restart**, which says why the server last started.
-4. The **Activity** timeline (what the server did and when, in plain sentences, linked to the Audit Log by the same reference) arrives
-   in 5.59.1.
+4. The **Activity** timeline (Monitor > Activity: what the server did and when, in plain sentences, linked to the Audit Log by the same
+   reference) shows the restart, the job that was running when it stopped, the health change and the alert around the time.
 5. If you cannot fix it, send the diagnostics file and, if asked, a log download ([What to send](#what-to-send)).
 
 These pages work when the archive database does not: Logs and System health read the server's memory and its own log file, not the
@@ -38,10 +38,15 @@ the "having trouble" and "something went wrong" pages, which show a **Download d
 moment you ask, needs no archive access and works while the archive is down. It can be made once every 30 seconds. The Audit Log
 records who made it and how big it was, never what was in it. It is not sent anywhere.
 
-**It holds:** versions and uptime; open-file, thread and memory gauges; open files by kind (file names only); the recent unexpected
-errors by route and error type; the app's recent warning and error log lines; a stack summary of every thread; the state of the
-background jobs; a summary of the configuration (names of settings, never their values); and a manifest of what it holds and what could
-not be collected.
+**It holds:** versions and uptime; open-file, thread and memory gauges; open files by kind (file names only); the recent errors by route,
+kind and error class (with the cause of an archive failure); the app's recent warning and error log lines; a stack summary of every
+thread; the state of the background jobs; the last starts and how each previous run ended, with the jobs it interrupted; the System health
+items (state and reading, no names); whether Okta or OPA calls are failing; a summary of the configuration (names of settings, never
+their values, and the archive file's mode and whether the service account owns it); and a manifest of what it holds and what could not
+be collected.
+
+**When the server will not start** use the command that works with the server stopped ([Monitoring OCW](monitoring.md#when-the-server-will-not-start)):
+`python3 server/diagnostics_offline.py --out ocw-diagnostics.tar.gz`. The start-up failure message prints it.
 
 **It never holds:** passwords, API tokens, keys, the session key, webhook addresses or mail passwords; request bodies, query strings,
 cookies or headers; e-mail addresses, names, logins or Okta subject ids; client addresses; host names, team names or key ids; any
@@ -86,13 +91,16 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 |---|---|---|---|
 | "OPA Compliance Wizard is having trouble right now"; errors mention "unable to open database file" or "too many open files" | Process > Open files (Warning or Critical); Archive database > Opens and writes | The server ran out of open files, or the archive's file or folder cannot be opened | Restart the service. Look at the **Open files** trend: rising means a leak, so upgrade and send diagnostics. Confirm the service has `LimitNOFILE=8192` ([Hosting](hosting.md#watching-the-servers-own-health-5582)). |
 | "The archive database can't be opened" bar for administrators | Archive database > Opens and writes | Permissions, a full disk or a damaged file | Check disk space and who owns the data folder. If the integrity check also fails, stop refreshes and restore the last good copy ([Backups](hosting.md#backups-and-restore)). |
-| "The server's disk is nearly full" bar | Disk > Free space | The data volume is nearly full | Free space or grow the volume; lower the log retention in Settings > Logging. Under 1 GB free the log stops writing Info lines. |
+| "The server's disk is nearly full" bar (under 1 GB or 5% free), or "getting full" | Disk > Free space | The data volume is nearly full, or audit entries could not be written | Free space or grow the volume; lower the log retention in Settings > Logging; then run the integrity check. Under 1 GB free the log stops writing Info lines. Entries that could not be written are named in the log (`audit.write_failed`). |
 | Data from Okta or OPA is "as of" an earlier time | Okta and OPA connections | The vendor refused the call (401 or 403: the token or key is wrong or expired) or could not be reached | Replace the credential in Settings, then Check now. Okta removes a token that is unused for 30 days; the item says when it last worked. |
 | Refreshes and syncs stop | Background jobs > Scheduler and each job | The scheduler stopped, or a job keeps failing | Open Logs filtered to the `scheduler` part at that time; restart the service; send diagnostics. |
 | Sign-in or time windows fail | Time > Clock | The server's clock is far from real time | Turn on time sync on the server. |
 | An upgrade finished but things are slower or failing | Updater, and a Warning that the settle check did not pass | The new version uses more open files, errors, connections or memory than the old one did | Roll back from Updates, or restart and watch. Send diagnostics. |
 | An upgrade rolled back | Updater > State | A step failed and the old version was restored | Download the support bundle from the failed upgrade's Audit Log entry ([Upgrading](upgrading.md#the-support-bundle)). |
-| "The server stopped unexpectedly" | Last restart | A crash, a machine restart or a killed process | Open Logs at the time of the stop and read `logs/crash.log` for the last exception and thread stacks. |
+| "The server stopped unexpectedly" | Last restart | A crash, a machine restart or a killed process | The next start writes a warning ("The previous run stopped unexpectedly ...", how long it ran) and one line for each job it interrupted. Open Logs at the time of the stop and read `logs/crash.log` for the last exception and thread stacks. |
+| A line says `vendor.failed`, with a `category` | Okta and OPA connections | See the table in [When Okta or OPA fails](monitoring.md#when-okta-or-opa-fails) | `credentials_rejected` means replace the key or token; `service_error` means the vendor is down; `cannot_connect` means look at the network. |
+| The log says `cause: locked` | Archive database > Opens and writes | Something else holds the archive's write lock (a backup tool, a command-line session, a second copy) | Find it and stop it; the writes that failed in the meantime are named in the job lines. |
+| The red bar names a cause: file missing, not allowed to use the file, folder not writable, volume read-only, damaged | Archive database > Opens and writes | See [Why the archive would not open](monitoring.md#why-the-archive-would-not-open) | Do what the bar says; the bar goes away by itself when the archive opens again. |
 | Alerts do not arrive | Alerting > the channel | The destination refuses, the address is wrong, or it points at a refused address (loopback and link-local are never allowed) | Send a test from Settings > Alerting. It says what happened, such as "The server answered 403. Check the address." or "No answer within 5 seconds." |
 | Alerts stopped during a busy spell | Alerting | The limit (20 an hour, 100 a day) was reached; one message said so | Open System health to see what is open. |
 | A page "can't be found" | None | The address is mistyped or the page moved | The page says so and offers "Go to the Overview"; nothing is wrong with the account or the data. |

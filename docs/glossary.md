@@ -49,5 +49,5 @@
   on every page, and pages that do not need that part keep working.
 - **Settle check.** The 30 minutes after an upgrade in which the server compares itself with the old version and says if the new one is
   not healthy.
-- **Activity.** A plain-sentence timeline of what the server did and when (5.59.1). It is not evidence; the Audit Log is the record of
+- **Activity.** A plain-sentence timeline of what the server did and when (5.59.0). It is not evidence; the Audit Log is the record of
   who changed what.

@@ -86,10 +86,22 @@ error page, send an alert and build the diagnostics file at that moment; it take
 caught by the **trend**, hours earlier: with open files rising it shows as Warning in the first hour. The shipped service sets the
 limit to 8,192 (`LimitNOFILE=8192`), which gives a leak days instead of hours; it does not replace the warning.
 
+### What the open-files and memory warnings do and do not say
+
+The server logs one `[health]` line a minute (open files by kind against the limit, database connections, threads, memory). A rising
+figure is only called a leak when it matters: nothing is judged in the first 10 minutes after a start (a server that has just started
+loads its caches and grows for a while); open files and database connections warn only when the limit would be reached within 24 hours
+or use is over 80%; memory must keep rising for 15 minutes, by at least 100 MB. If the open-file limit of the running server changes
+(a resource-limit tool, a service override), one warning says from what to what. The open-files item itself warns over 50% of the limit
+and is critical over 80%, whatever the trend, and the red bar shows the same figure.
+
 ## The bar under the top bar
 
 When part of the app cannot work (the archive cannot be opened, the disk is nearly full, a vendor cannot be reached, the scheduler has
-stopped) a bar under the top bar says so on every page, for everyone, in words that fit the reader. Viewers see that parts are not
+stopped) a bar under the top bar says so on every page, for everyone, in words that fit the reader. For an administrator, while the
+server reports a critical condition (out of open files, the archive would not open, a full disk, out of memory) the bar is the red bar of
+5.58.2, with the **Download diagnostics** button: one bar, never two. A condition ends as soon as the server is healthy again (the disk has
+room, the open files are back under half the limit, the archive opens), and in any case five minutes after its last error. Viewers see that parts are not
 working and that evidence is not affected; administrators see the cause and a link to System health. It stays while the problem does,
 and says "Everything is working again." for ten seconds when it clears. Pages that do not need the failing part keep working; pages
 that do show a panel that loads by itself when the part is back. The browser reads `/api/status` every 30 seconds while the page is open.
@@ -170,8 +182,10 @@ The server writes a structured log, so you can ship it, search it and read it wi
 `CRITICAL`), `component`, `event` (a stable code such as `request.completed`; calls not yet converted use `legacy`), `msg` (a plain
 sentence), `correlation_id` (the **reference**), `route`, `method`, `status`, `ms`, `job`, `outcome` (`ok`, `failed`, `partial`,
 `cancelled`, `skipped`), `rows`, `env` (the environment's display name), `actor_ref` (8 hex characters, a keyed hash of the person; the
-Audit Log says who), `err`, `kind`, `err_msg`, `trace` (file, line and function, no source text), `repeat`, `repeat_window_s`, `pid`
-and `ver`. `route` is always a **route template** (`/api/environments/:name/okta_admins`), never the address or query. `kind` is one of
+Audit Log says who), `err`, `kind`, `cause` (why the archive failed, see [Why the archive would not open](#why-the-archive-would-not-open)),
+`err_msg`, `trace` (file, line and function, no source text), `vendor` (`okta` or `opa`), `category`, `endpoint` and `attempts` (see
+[When Okta or OPA fails](#when-okta-or-opa-fails)), `check` and `state` (the System health item that changed and what it changed to),
+`channel` (`webhook` or `email`, on alert lines), `repeat`, `repeat_window_s`, `pid` and `ver`. `route` is always a **route template** (`/api/environments/:name/okta_admins`), never the address or query. `kind` is one of
 `database_unavailable`, `open_files`, `disk_full`, `out_of_memory`, `vendor_api`, `timeout` or `bug`. The same error more than 5 times
 in 60 seconds is written 5 times and then once a minute with `repeat: N`.
 
@@ -200,6 +214,87 @@ with the range, the number of lines and bytes, its SHA-256 and whether names wer
 written, the view or download still goes ahead and the fact is written to the log itself. A **Reference** in any in-app error notice
 links here for administrators and is plain text, with a Copy button, for everyone else.
 
+## Activity
+
+Menu: Monitor > Activity (administrators; no Settings unlock). A plain-sentence timeline of what the server did and when, newest first:
+starts and stops (and why: an upgrade, a restart, an unexpected stop), refreshes, System Log syncs, scans, imports, heat-map history,
+pruning, evidence package builds, integrity checks, upgrades and rollbacks, System health changes, alerts raised, resolved or sent, and
+settings changes. A job that was running when the server stopped says so ("Scheduled refresh was running when the server stopped, so it
+did not finish."). Filter by kind, environment, outcome and time range; paste a reference to find one line; page with "Load older".
+
+It is **not evidence**: the Audit Log is the record of who changed what, and the page says so. A line that has Audit Log entries links to
+them, and an Audit Log entry links back, by the same reference. Lines hold no person, error text or trace (a failure says that it
+failed and links to the reference in Logs). The timeline is a file, `logs/activity.jsonl`, written by the log writer and merged at read
+time with the updater's history and the run history, so it does not need the archive. It keeps the newest 400 days or 20 MB, whichever
+comes first (Settings > Logging sets both; 1 to 200 MB). `GET /api/activity` is administrators only.
+
+## When Okta or OPA fails
+
+Every failed call to Okta or OPA ends with one line (`vendor.failed`) that says which service, what kind of call, the HTTP status when
+there was one, how many tries it made and why, as one of these categories. The kind of call is words only (`users.roles`,
+`service_token`): never an id, a name or a host.
+
+| Category | Means | What to do |
+|---|---|---|
+| `credentials_rejected` | HTTP 401: the key or token is wrong, expired or revoked | Replace it in Settings > Environments. |
+| `not_permitted` | HTTP 403, or OPA's "missing capability": valid, but not allowed to do this | Check the role the credential holds. |
+| `rate_limited` | HTTP 429 and the call gave up waiting | Wait; check other tools using the same token. |
+| `service_error` | HTTP 5xx after the retries | Check the vendor's status page; nothing is wrong on this server. |
+| `cannot_connect` | No answer (DNS, refused, timeout, reset) | Check outbound access, proxy and DNS. |
+| `certificate` | The vendor's certificate could not be verified | Check the clock and any TLS inspection in between. |
+| `invalid_response` | An answer this version cannot read (a proxy page) | Check what sits between the server and the vendor. |
+| `not_found` / `client_error` | HTTP 404, or another 4xx | Send the diagnostics file. |
+
+Each retry is a `vendor.retrying` line with the same fields and the number of the try (the same condition more than 5 times in a minute is
+collapsed into one line with a repeat count). When a vendor that was failing answers again, one `vendor.recovered` line says how many
+calls were hurt and for how long. A job that failed because of a vendor carries the same `vendor`, `status`, `category` and `endpoint` on
+its finish line, and the error list and the red bar show a vendor that is failing now ("Okta has been failing to answer since 08:37 UTC
+(27 calls affected)"). An OPA call that gets a 401 is retried once with a fresh token before it counts as a rejection.
+
+## Why the archive would not open
+
+SQLite says "unable to open database file" for several different problems. The server now looks (with file checks only, so it works when
+it has no open files left) and names the cause in the log's `cause` field, in the red bar and in the diagnostics file:
+
+| Cause | Looks like | What to do |
+|---|---|---|
+| `missing` | The file or its folder is not there | Restore from a backup, or check that the data folder is mounted. |
+| `permission_denied` | The file exists but the service account cannot read or write it (owner or mode) | Give the service account ownership of the database and its `-wal` and `-shm` files. |
+| `folder_not_writable` | The folder cannot be written, so SQLite cannot make its journal files | Make the data folder writable by the service account. |
+| `read_only_volume` | The volume is mounted read-only | Check the disk, then remount read-write. |
+| `out_of_files` | The server is within 10% of its open-file limit | Restart, and find what lowered the limit. |
+| `disk_full` | No space left | Free space; run the integrity check. |
+| `corrupt` | "Database disk image is malformed" or "file is not a database" | Stop the service and restore the newest good backup. |
+| `locked` | Another process holds the write lock past this server's 30-second wait | Find the holder (a backup tool, a command-line session, a second copy) and stop it. |
+
+A locked archive shows as a **warning** (reads keep working; background writes wait and fail), the others as critical. The log line says
+which job or request waited, and the job's finish line says it failed.
+
+## The error list
+
+The red bar, the bell and the Server health card on the Updates page read a list of recent errors that is kept in the server's memory
+only (it starts empty after a restart). Besides unexpected request errors it now lists what the log reports at ERROR: background jobs
+that failed, audit entries that could not be written, vendor failures and archive faults, by kind and class only (never a message), with
+the reference of the latest one so the bell can open the Logs at it. Its **warning** flag is set whenever a resource condition is active
+or more than 5 errors happened in the last hour. A resource condition clears when the server is healthy again, and after 5 minutes at the
+most.
+
+## When the server will not start
+
+The Download diagnostics button needs a running server. When the archive is damaged or its folder cannot be used the server stops at
+start-up with one plain message on the console and in the journal and a `lifecycle.crash` line in the log: what is wrong, that nothing
+was changed, what to do, and this command, which builds the diagnostics file **with the server stopped**:
+
+```bash
+sudo -u opa-compliance-wizard python3 /opt/opa-compliance-wizard/server/diagnostics_offline.py --out ocw-diagnostics.tar.gz
+```
+
+(Use your install folder, and the service account's name; `--data-dir` and `--db` override the defaults.) It reads the run marker and
+history, the self-check state, the tail of the log and the Activity timeline, and checks the archive file **read-only** without changing
+or copying it (present, sizes, mode, whether the service account owns it, whether the folder is writable, free disk, a quick check of
+the main file) and says in `archive.json` which of the causes above it looks like. It is redacted with the same redactor as the in-app
+file and written with mode 0600. Read `MANIFEST.txt` inside before you send it.
+
 ## After an upgrade
 
 Administrators see **what changed**: the entries of the changelog between the old and the new version, read from the file that shipped
@@ -210,7 +305,6 @@ during the 30 minutes does not finish the check.
 
 ## Planned, not in this version
 
-- **5.59.1:** the Activity timeline (what the server did and when, linked to the Audit Log).
 - **5.60.0:** a metrics endpoint for Prometheus-style tools (off by default, bearer token), syslog, the "not answering" page, certificate,
   rate-limit and token-age items, settable thresholds, hourly history on disk.
 - **5.61.0:** a "still alive" ping, a service-failure hook.

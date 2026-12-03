@@ -60,6 +60,10 @@ What they hold, who can read them and what leaves the server:
   `/api/status` tells any signed-in person ok, degraded or maintenance and the affected part, with no numbers. Changing log or alert
   settings, and sending a test alert, needs the Settings unlock and, on a server, a fresh MFA approval. The files on disk are readable by
   the application account and root only.
+- **Diagnostics with the server stopped.** `server/diagnostics_offline.py` builds the diagnostics file from the data folder when the server will
+  not start. It runs as the account that runs the command (use the service account), opens the archive **read-only** without copying or
+  changing it, never reads a row of it, redacts with the same redactor, and writes its output with mode 0600. Vendor failures are logged
+  with the vendor (`okta` or `opa`), the HTTP status, a fixed category and the kind of call as words only: never a host, id, URL or body.
 - **Recorded.** Viewing the logs is written to the Audit Log once an hour per administrator, with the filters used; each download with
   its range, size and SHA-256 and whether names were kept; every settings change and test. If the Audit Log cannot be written, the view
   still goes ahead and the fact is written to the log itself.
