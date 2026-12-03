@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth } from './observability'
+import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth, fetchWhatsNew } from './observability'
 import { STATUS_POLL_SECONDS } from '../types/observability'
 import type { AuditLogEntry } from '../types'
 import {
@@ -497,6 +497,11 @@ export function useAppStatus() {
     staleTime: 10_000,
     retry: false,
   })
+}
+
+/** What changed after an upgrade (spec 8.2): read once per session by administrators. */
+export function useWhatsNew(enabled: boolean) {
+  return useQuery({ queryKey: ['whats_new'], queryFn: fetchWhatsNew, enabled, staleTime: 5 * 60_000, retry: false })
 }
 
 /** The whole System health page as data. Administrators only; not behind the Settings unlock (spec 7.1). */

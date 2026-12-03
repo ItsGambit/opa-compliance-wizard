@@ -2,7 +2,7 @@
 // server's contract files: never hand-write a response type here.
 import type {
   ActivityPage, AlertSettings, AlertSettingsUpdate, AlertTestRequest, AlertTestResult, CheckNowResult, LogSettings, LogsPage, LogsQuery,
-  StatusResponse, SystemHealth,
+  StatusResponse, SystemHealth, WhatsNew,
 } from '../types/observability'
 import type { StepUpRequired } from '../types'
 import { apiFetch } from './client'
@@ -28,10 +28,13 @@ export function logsDownloadUrl(query: LogsQuery, keepEnvNames: boolean, all: bo
   return `/api/logs/download${qs({ ...filter, all, keep_env_names: keepEnvNames })}`
 }
 
+/** Administrators only: the changelog entries between the version that ran before and the one running now. */
+export function fetchWhatsNew(): Promise<WhatsNew> { return apiFetch('/api/upgrade/whats_new') }
+
 export function fetchSystemHealth(): Promise<SystemHealth> { return apiFetch('/api/health/system') }
 export function checkHealthNow(): Promise<CheckNowResult> { return apiFetch('/api/health/check_now', { method: 'POST', body: JSON.stringify({}) }) }
 
-export interface ActivityQuery { kind?: string | null; env?: string | null; outcome?: string | null; since?: string | null; until?: string | null; cursor?: string | null; limit?: number }
+export interface ActivityQuery { kind?: string | null; env?: string | null; ref?: string | null; outcome?: string | null; since?: string | null; until?: string | null; cursor?: string | null; limit?: number }
 export function fetchActivity(query: ActivityQuery): Promise<ActivityPage> { return apiFetch(`/api/activity${qs({ ...query })}`) }
 
 export function fetchLogSettings(): Promise<LogSettings> { return apiFetch('/api/logs/settings') }

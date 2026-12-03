@@ -1,4 +1,4 @@
-/** 5.59.0 WP0: the generated observability contract is usable and consistent.
+/** 5.59.0: the generated observability contract is usable and consistent.
  * The file under test is generated from server/obs_*.py (tools/gen_obs_types.py);
  * a Python test fails when it is stale. */
 import { describe, expect, it } from 'vitest'

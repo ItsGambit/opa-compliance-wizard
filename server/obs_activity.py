@@ -140,10 +140,10 @@ def _line_id(raw):
 
 # ---- rendering: one stored record (or updater history line) -> one timeline entry --------------------------------------------
 def _health_text(rec):
-    """'System health changed: Open files is now critical.' when the line names the item and its state, else the plain sentence."""
+    """'System health changed: Open files is now Critical.' when the line names the item and its state, else the plain sentence."""
     L = copy.ACTIVITY_LINES
     label = copy.HEALTH_ITEM_LABELS.get(rec.get("check") or "")
-    state = copy.STATE_WORDS.get(rec.get("state") or "")
+    state = copy.STATUS_WORDS.get(rec.get("state") or "")   # the status words are whole strings ("Warning"), never built by joining
     if label and state:
         return L["health_changed"].format(item=label, state=state)
     return L["health_changed_plain"]
@@ -304,7 +304,7 @@ def render_history(h):
     if action == "apply" and result == "completed":
         text, outcome = L["upgrade_done"].format(from_v=frm, to_v=to, duration=duration((secs or 0) * 1000)), "ok"
     elif action == "apply" and result == "rolled_back":
-        text, outcome = L["upgrade_rolled_back"], "failed"
+        text, outcome = L["upgrade_rolled_back"].format(from_v=frm, to_v=to), "failed"
     elif action == "apply" and result in ("failed", "failed_needs_operator"):
         text, outcome = L["upgrade_failed"].format(from_v=frm, to_v=to), "failed"
     elif action == "rollback" and result == "completed":

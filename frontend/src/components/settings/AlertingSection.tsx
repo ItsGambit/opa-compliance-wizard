@@ -37,6 +37,8 @@ export function AlertingSection() {
   const [replacingWebhook, setReplacingWebhook] = useState(false)
   const [emailPassword, setEmailPassword] = useState('')
   const [replacingPassword, setReplacingPassword] = useState(false)
+  const [removeWebhook, setRemoveWebhook] = useState(false)
+  const [removeEmail, setRemoveEmail] = useState(false)
   const [email, setEmail] = useState({ host: '', port: '587', security: 'starttls', username: '', from_address: '', recipients: '' })
   const [conditions, setConditions] = useState<AlertCondition[]>([])
   const [quiet, setQuiet] = useState({ enabled: false, start: '22:00', end: '07:00', zone: '', days: [0, 1, 2, 3, 4, 5, 6] as number[], critical_ignores: true })
@@ -44,7 +46,7 @@ export function AlertingSection() {
   const seeded = useRef(false)
 
   const seed = (s: AlertSettings) => {
-    setWebhookFormat(s.webhook?.format ?? 'generic'); setWebhookUrl(''); setReplacingWebhook(false)
+    setWebhookFormat(s.webhook?.format ?? 'generic'); setWebhookUrl(''); setReplacingWebhook(false); setRemoveWebhook(false); setRemoveEmail(false)
     setEmailPassword(''); setReplacingPassword(false)
     setEmail({
       host: s.email?.host ?? '', port: String(s.email?.port ?? 587), security: s.email?.security ?? 'starttls', username: s.email?.username ?? '',
@@ -72,11 +74,13 @@ export function AlertingSection() {
 
   const save = useMutation({
     mutationFn: () => saveAlertSettings({
-      webhook_url: replacingWebhook && webhookUrl.trim() ? webhookUrl.trim() : null,
+      webhook_url: removeWebhook ? '' : replacingWebhook && webhookUrl.trim() ? webhookUrl.trim() : null,
       webhook_format: webhookFormat,
-      email_password: replacingPassword && emailPassword ? emailPassword : null,
+      email_password: removeEmail ? '' : replacingPassword && emailPassword ? emailPassword : null,
       settings: {
-        email: { host: email.host.trim(), port: Number(email.port), security: email.security as 'starttls' | 'tls', username: email.username.trim(), from_address: email.from_address.trim(), recipients: recipients.list },
+        email: removeEmail
+          ? { host: '', port: Number(email.port), security: email.security as 'starttls' | 'tls', username: '', from_address: '', recipients: [] }
+          : { host: email.host.trim(), port: Number(email.port), security: email.security as 'starttls' | 'tls', username: email.username.trim(), from_address: email.from_address.trim(), recipients: recipients.list },
         conditions: conditions.map(c => ({ key: c.key, enabled: c.enabled, threshold: c.threshold ?? null })),
         quiet_hours: quiet,
         instance_label: misc.instance_label.slice(0, 40), include_link: misc.include_link, site_address: misc.site_address.trim(),
@@ -89,7 +93,9 @@ export function AlertingSection() {
         beginStepUp(resp.action_id, { kind: 'environment_change', action: resp.action, label: 'Alerting settings', startedAt: Date.now(), reopen: 'alerting' })
         return
       }
-      toast({ title: 'Alerting settings saved', description: COPY.alert_saved, variant: 'success' })
+      // the stored mail password belongs to the server and account it was entered for: the server removes it when either changes
+      const passwordDropped = !!data?.email?.password_set && !resp.email?.password_set && !removeEmail && !(replacingPassword && emailPassword)
+      toast({ title: 'Alerting settings saved', description: passwordDropped ? `${COPY.alert_saved} The stored mail password was removed because the mail server or user name changed. Enter it again.` : COPY.alert_saved, variant: 'success' })
       queryClient.setQueryData(['alert_settings'], resp)
       seed(resp)
     },
@@ -108,7 +114,7 @@ export function AlertingSection() {
         {anyChannel
           ? 'Alerts are on. They go to the channels below when a condition opens, as reminders while it stays open, and once when it resolves.'
           : 'Alerting is off until a channel is set up. Nothing is sent anywhere now.'}
-        {' '}A server that has stopped cannot send an alert: also point an outside check at its health address.
+        {' '}A server that has stopped cannot send an alert: also point an outside check at its /healthz address.
       </Note>
 
       <div className="card p-5">
@@ -118,7 +124,12 @@ export function AlertingSection() {
           {data.webhook?.configured && !replacingWebhook ? (
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-sm text-text">{data.webhook.host ?? 'set'}</span>
-              <button type="button" className="btn-secondary btn-sm" onClick={() => setReplacingWebhook(true)}>Replace</button>
+              {removeWebhook ? (
+                <><span className="text-sm text-text-dim">Will be removed when you save.</span><button type="button" className="btn-secondary btn-sm" onClick={() => setRemoveWebhook(false)}>Undo</button></>
+              ) : (
+                <><button type="button" className="btn-secondary btn-sm" onClick={() => setReplacingWebhook(true)}>Replace</button>
+                  <button type="button" className="btn-secondary btn-sm" onClick={() => setRemoveWebhook(true)}>Remove</button></>
+              )}
             </div>
           ) : (
             <input id="wh-url" type="password" autoComplete="off" aria-label="Webhook address" aria-describedby="wh-address-desc" placeholder="https://" className="text-input w-full max-w-xl" value={webhookUrl}
@@ -156,6 +167,13 @@ export function AlertingSection() {
           <textarea id="em-recipients" aria-describedby="em-to-desc" className="text-input min-h-20 w-full max-w-sm resize-y" value={email.recipients} aria-invalid={!!(email.host && recipients.error)} onChange={e => setEmail(v => ({ ...v, recipients: e.target.value }))} />
           {email.host.trim() && recipients.error && <p role="alert" className="mt-1 text-xs text-loss">{recipients.error}</p>}
         </SettingsRow>
+        {(data.email?.configured || data.email?.password_set) && (
+          <SettingsRow title="Remove" description="Stops e-mail alerts and removes the stored password. Takes effect when you save.">
+            {removeEmail
+              ? <div className="flex items-center gap-3"><span className="text-sm text-text-dim">The e-mail channel will be removed when you save.</span><button type="button" className="btn-secondary btn-sm" onClick={() => setRemoveEmail(false)}>Undo</button></div>
+              : <button type="button" className="btn-secondary btn-sm" onClick={() => setRemoveEmail(true)}>Remove the e-mail channel</button>}
+          </SettingsRow>
+        )}
         <TestRow channel="email" disabled={!data.email?.configured} last={data.email?.last_result} />
       </div>
 

@@ -21,6 +21,11 @@ const DEFAULT_POLL_MS = 2000
 const DEFAULT_LIVE_MINUTES = 15
 const PAGE_SIZE = 100
 
+/** The zone the Time column is shown in (the browser's own), so a time is never read as the server's. */
+function localZone(): string {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time' } catch { return 'local time' }
+}
+
 /** The Logs page (spec 6.3), administrators only; not behind the Settings unlock, so it still works when the archive cannot be opened.
  * Filters live in the hash (`query`), so a link, Back and reload all land on the same view. Live is a poll with a cursor every two
  * seconds while the tab is visible; it stops by itself after 15 minutes. New lines are announced as a count, never line by line. */
@@ -91,10 +96,10 @@ export function LogsPage({ query, onQueryChange }: {
   const stoppedAt = first?.stopped_at ? formatDateTimeZone(first.stopped_at) : null
 
   const liveButton = (
-    <button type="button" role="switch" aria-checked={live} onClick={() => toggleLive(!live)} className="btn-secondary">
+    <button type="button" role="switch" aria-checked={live} aria-label={live && livePaused ? 'Live (paused)' : 'Live'} onClick={() => toggleLive(!live)} className="btn-secondary">
       {live && !livePaused ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
       Live
-      <span className="text-text-dim">{live ? (livePaused ? 'paused' : 'on') : 'off'}</span>
+      <span aria-hidden="true" className="text-text-dim">{live ? (livePaused ? 'paused' : 'on') : 'off'}</span>
     </button>
   )
   const actions = (
@@ -126,7 +131,7 @@ export function LogsPage({ query, onQueryChange }: {
 
       {isError && <ErrorNotice title="Could not load the logs" error={error} onRetry={() => void refetch()} retrying={isFetching} />}
       {unreadable && <Note tone="warn" role="alert">{COPY.logs_unreadable}</Note>}
-      {refMissing && !unreadable && <Note tone="warn">{COPY.logs_ref_not_found}</Note>}
+      {refMissing && !unreadable && <Note tone="warn">{COPY.logs_ref_not_found.replace('{days}', String(first?.keep_days ?? 30))}</Note>}
       {query.ref && first?.audit_log_has_entries && (
         <p className="text-sm">
           <a href="#/audit_log" className="text-accent-text underline" onClick={e => { e.preventDefault(); openAuditLogFor(formatReference(query.ref)) }}>Audit Log entries with this reference</a>
@@ -146,7 +151,7 @@ export function LogsPage({ query, onQueryChange }: {
           <thead>
             <tr>
               <th scope="col" className="w-10 bg-bg-subtle px-2 py-2.5"><span className="sr-only">Show every field</span></th>
-              <TH keep>Time</TH>
+              <TH keep>{`Time (${localZone()})`}</TH>
               <TH keep>Level</TH>
               <TH>Component</TH>
               <TH keep>Message</TH>

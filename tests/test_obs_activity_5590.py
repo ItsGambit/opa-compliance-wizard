@@ -143,7 +143,7 @@ def test_v22_an_upgrade_reads_from_the_updater_history(rig):
         {"correlation_id": "upg-00000000", "action": "clear_failure", "result": "completed", "updated_at": "2026-12-01T00:00:00Z"},
     ]
     got = rig.store.query(kind="upgrade", limit=10)["entries"]
-    assert [e["text"] for e in got] == ["Upgrade rolled back: a health check failed after the restart.",
+    assert [e["text"] for e in got] == ["Upgrade 5.59.0 → 5.60.0 was rolled back. Updates says why.",
                                         "Upgrade 5.58.2 → 5.59.0 completed in 48 s."]
     assert got[0]["outcome"] == "failed" and got[1]["outcome"] == "ok" and got[1]["correlation_id"] == "upg-00000001"
     assert got[1]["ts"] == "2026-12-03T03:59:48.000Z"

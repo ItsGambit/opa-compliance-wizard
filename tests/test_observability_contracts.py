@@ -1,8 +1,8 @@
-"""5.59.0 WP0: the contracts hold together.
+"""5.59.0: the contracts hold together.
 
 These tests pin the registries, the route table, the error and copy tables,
 the API shapes, the stub endpoints and the generated TypeScript types. They
-pass now; the lanes keep them green while they build the real thing.
+stay green as the real handlers change.
 """
 import dataclasses
 import gzip
@@ -130,7 +130,7 @@ def test_route_table_equals_the_authorisation_matrix():
         template = obs_routes.template_for(route.method, route.sample)
         assert template not in (obs_routes.OTHER, obs_routes.STATIC), route.sample
         seen.add((route.method, template))
-    # Routes the 5.59.0 lanes have built are in the matrix too: every route that existed before 5.59.0 must be there, and anything
+    # Routes added in 5.59.0 are in the matrix too: every route that existed before 5.59.0 must be there, and anything
     # else in the matrix must be one the table lists as a 5.59.0 addition.
     added = {(r.method, r.template) for r in obs_routes.ROUTE_TABLE if r.since is not None}
     assert existing <= seen and seen - existing <= added, (seen ^ existing)

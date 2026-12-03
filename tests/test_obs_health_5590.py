@@ -1,4 +1,4 @@
-"""5.59.0 System health lane (WP2): gauges and projections, the self-check thread, reserve handles, the run marker,
+"""5.59.0 System health: gauges and projections, the self-check thread, reserve handles, the run marker,
 the error shape, the circuit breaker, the branded pages and the health routes. V-numbers are the spec's (section 14.2).
 Time is a fake clock throughout, so thresholds and tiers are exact."""
 import errno
@@ -186,7 +186,7 @@ def test_status_has_no_numbers_or_detail(mon):
     st = mon.status()
     assert set(st) == {"state", "parts", "notice", "alerting_on"}
     assert st["state"] == "ok" and st["notice"] is None
-    assert {p["key"] for p in st["parts"]} == {"database", "disk", "okta", "opa", "scheduler"}
+    assert {p["key"] for p in st["parts"]} == {"database", "disk", "okta", "opa", "scheduler", "errors"}
 
 
 # ---- V-15: a stopped scheduler is Critical within 3 poll intervals -------------------------------------
@@ -204,7 +204,7 @@ def test_v15_stopped_scheduler_is_critical_within_three_poll_intervals(mon):
         mon.tick(mon.clock_obj.advance(60))
     it = _item(mon, "jobs.scheduler")
     assert it["state"] == "critical" and it["what_to_do"]
-    assert mon.status()["parts"][-1] == {"key": "scheduler", "state": "degraded"}
+    assert {"key": "scheduler", "state": "degraded"} in mon.status()["parts"]
 
 
 def test_scheduler_that_never_ticks_is_unknown_then_critical(mon):

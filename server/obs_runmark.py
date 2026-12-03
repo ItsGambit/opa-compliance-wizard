@@ -38,7 +38,20 @@ def _parse_iso(s):
 
 
 def _hhmm(t):
-    return datetime.fromtimestamp(t, timezone.utc).strftime("%H:%M")
+    """A clock time with its zone: the copy rule is that a time always says which zone it is in."""
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%H:%M UTC")
+
+
+def gap_text(seconds):
+    """How long a server was stopped, in words: '3 s', '12 min', 'about 2 hours', 'about 3 days'."""
+    s = max(0, int(seconds))
+    if s < 90:
+        return "%d s" % s
+    if s < 5400:
+        return "%d min" % round(s / 60.0)
+    if s < 36 * 3600:
+        return "about %d hours" % round(s / 3600.0)
+    return "about %d days" % round(s / 86400.0)
 
 
 def boot_time():
@@ -104,7 +117,7 @@ def likely_cause(last):
     return None
 
 
-def classify(prev, version, boot, updater_switching=False):
+def classify(prev, version, boot, updater_switching=False, now=None):
     """Classify the previous run from its marker.
 
     Returns None when there was no previous run, else a dict:
@@ -127,8 +140,9 @@ def classify(prev, version, boot, updater_switching=False):
         else:
             out["classification"] = "clean"
             shown = {"signal": "service restart", "interrupt": "stopped by the person running it"}.get(reason, "the server was stopped")
-            out["text"] = copy.LAST_RESTART["clean"].format(
-                reason=shown, time=_hhmm(_parse_iso(stopped) or beat_t), gap="a moment")
+            stopped_t = _parse_iso(stopped) or beat_t
+            gap = gap_text(now - stopped_t) if now is not None and now >= stopped_t else "a moment"
+            out["text"] = copy.LAST_RESTART["clean"].format(reason=shown, time=_hhmm(stopped_t), gap=gap)
         return out
     if boot and boot > beat_t:
         out["classification"] = "host"
@@ -189,7 +203,7 @@ class RunMarker(object):
             t1 = _parse_iso(prev.get("stopped_at") or prev.get("heartbeat_at"))
             if t0 and t1 and t1 >= t0:
                 self.previous_ran_ms = int((t1 - t0) * 1000)
-        self.previous = classify(prev, self.version, boot if boot is not None else boot_time(), updater_switching)
+        self.previous = classify(prev, self.version, boot if boot is not None else boot_time(), updater_switching, now=now)
         if self.previous is not None:
             self._append_history({
                 "started_at": _iso(now), "version": self.version,

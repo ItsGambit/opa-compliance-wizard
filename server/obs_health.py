@@ -125,7 +125,7 @@ def updater_switching(run=None):
 
 class HealthMonitor(object):
     def __init__(self, data_dir, version, db_path_fn, expected_schema_fn=None, clock=time.time, log_fn=None,
-                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None):
+                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None, upgrade_history_fn=None):
         self.data_dir = data_dir
         self.logs_dir = os.path.join(data_dir, "logs")
         self.version = version
@@ -137,6 +137,8 @@ class HealthMonitor(object):
         self.updater_run_fn = updater_run_fn or updater_run
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
+        self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
+        self._upgraded_from = None                       # set at start when the updater's own record says this start is an upgrade
 
         self.ring = gauges.GaugeRing()
         self.sampler = gauges.GaugeSampler(self.ring, lambda: self.data_dir, db_path_fn)
@@ -164,6 +166,7 @@ class HealthMonitor(object):
         self._errors = collections.deque(maxlen=2000)       # (t, kind, resource)
         self._sched_tick = None
         self._jobs = {}                                      # job -> dict
+        self._expected_jobs = {}                             # job -> expected interval in seconds (registered by the scheduler)
         self._vendors = {}                                   # vendor -> dict
         self._skew = None                                    # (seconds, at)
         self._wal_high_since = None
@@ -260,6 +263,18 @@ class HealthMonitor(object):
     def note_unexpected_error(self, kind="bug", resource=False, now=None):
         self._errors.append((self.clock() if now is None else now, kind, bool(resource)))
 
+    def expect_job(self, job, interval_s):
+        """The scheduler says a job is scheduled and how often it should run, so a job that never runs shows on System health (late) instead
+        of not showing at all. Called on every scheduler tick for each scheduled job; the shortest interval wins."""
+        if job in obs_schema.JOBS and isinstance(interval_s, (int, float)) and interval_s > 0:
+            with self._lock:
+                cur = self._expected_jobs.get(job)
+                self._expected_jobs[job] = min(cur, interval_s) if cur else interval_s
+
+    def forget_expected_jobs(self):
+        with self._lock:
+            self._expected_jobs.clear()
+
     def note_job(self, job, outcome, ms=None, rows=None, interval_s=None, now=None):
         now = self.clock() if now is None else now
         with self._lock:
@@ -347,8 +362,10 @@ class HealthMonitor(object):
         prev = self.marker.start(boot if boot is not None else (self.boot_fn() if self.boot_fn else None),
                                  updater_switching(self.updater_run_fn()))
         inst = self._persist.get("installed") or {}
+        self._upgraded_from = self._upgrade_from_history(now)
         if inst.get("version") != self.version:
-            before = (getattr(self.marker, "previous_marker", None) or {}).get("version") or inst.get("version")
+            before = ((getattr(self.marker, "previous_marker", None) or {}).get("version") or inst.get("version")
+                      or self._upgraded_from)
             self._persist["installed"] = {"version": self.version, "at": _iso(now), "from": before}
             self._save_persist()
         # take the reserve first: the other checks may use every handle that is left
@@ -692,6 +709,17 @@ class HealthMonitor(object):
     def _eval_jobs(self, now):
         with self._lock:
             jobs = {k: dict(v) for k, v in self._jobs.items()}
+            expected = dict(self._expected_jobs)
+        for job, interval in expected.items():
+            if job in jobs:
+                if not jobs[job].get("interval_s"):
+                    jobs[job]["interval_s"] = interval
+                continue
+            label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
+            late = now - (self._started or now) > 2 * interval
+            self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
+                      "Not run since the server started. It is scheduled about every %s%s" % (_duration(interval), "; a scheduled run is late." if late else "."),
+                      TODO["job"] if late else None, now, logs_filter="component=scheduler")
         for job, j in jobs.items():
             label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
             late = bool(j.get("interval_s")) and now - j["last_at"] > 2 * j["interval_s"]
@@ -984,7 +1012,11 @@ class HealthMonitor(object):
     def _eval_last_restart(self, now):
         prev = self.marker.previous
         if not prev:
-            self._set("last_restart.last", "Last restart", "last_restart", "ok", "First start of this installation.", now=now)
+            if self._upgraded_from:
+                self._set("last_restart.last", "Last restart", "last_restart", "ok",
+                          copy.LAST_RESTART["upgrade"].format(version=self.version), now=now)
+            else:
+                self._set("last_restart.last", "Last restart", "last_restart", "ok", "First start of this installation.", now=now)
             return
         at = runmark._parse_iso(prev.get("at")) or now
         recent_unclean = prev["classification"] == "unclean" and now - at < 86400
@@ -992,15 +1024,35 @@ class HealthMonitor(object):
                   TODO["logs"] if recent_unclean else None, now, logs_filter="component=lifecycle")
 
     # ---------------------------------------------------------------------------------- settle check (8.3)
+    def _upgrade_from_history(self, now):
+        """The version we upgraded from, when the updater's own record says it completed an upgrade to THIS version within the last hour
+        and the run marker could not say so (the version being replaced wrote no marker: the first upgrade to 5.59.0). None otherwise."""
+        if self.upgrade_history_fn is None:
+            return None
+        try:
+            for h in self.upgrade_history_fn() or []:
+                if h.get("action") != "apply" or h.get("result") != "completed" or h.get("version_to") != self.version:
+                    continue
+                at = runmark._parse_iso(h.get("updated_at") or h.get("started_at"))
+                if at is not None and 0 <= now - at <= 3600 and h.get("version_from") and h.get("version_from") != self.version:
+                    return str(h["version_from"])[:30]
+        except Exception:
+            pass
+        return None
+
     def _begin_settle(self, prev, now):
-        """First start of a new version: compare against the baseline the previous version wrote to its marker."""
+        """First start of a new version: compare against the baseline the previous version wrote to its marker. A previous version that
+        wrote no marker (5.58.2 and earlier) is known from the updater's record instead; with no baseline the check uses its floors."""
         pm = getattr(self.marker, "previous_marker", None) or {}
-        if prev and pm.get("version") and pm.get("version") != self.version:
-            self._settle = {"state": "pending", "reasons": [], "checkpoints": [], "from": pm.get("version"),
+        upgraded_from = pm.get("version") if (prev and pm.get("version") and pm.get("version") != self.version) else None
+        if upgraded_from is None and not pm.get("version"):
+            upgraded_from = self._upgraded_from
+        if upgraded_from:
+            self._settle = {"state": "pending", "reasons": [], "checkpoints": [], "from": upgraded_from,
                             "baseline": pm.get("baseline") or {}}
             self._settle_started = now
             self._settle_job_failed = False
-            self._persist["settle"] = {"state": "pending", "version": self.version, "from": pm.get("version"),
+            self._persist["settle"] = {"state": "pending", "version": self.version, "from": upgraded_from,
                                        "started_at": _iso(now)}
             self._save_persist()
         else:
@@ -1124,6 +1176,8 @@ class HealthMonitor(object):
             parts.append((v, "degraded" if i and i["state"] in ("warning", "critical") else "ok"))
         sch = it.get("jobs.scheduler")
         parts.append(("scheduler", "degraded" if sch and sch["state"] == "critical" else "ok"))
+        err = it.get("process.errors")      # a storm of unexpected errors (more than 50 an hour, or a resource one) puts a bar on the site
+        parts.append(("errors", "degraded" if err and err["state"] == "critical" else "ok"))
         if updater_switching(run):
             return "maintenance", parts, copy_notice_maintenance()
         bad = [p for p, s in parts if s == "degraded"]
@@ -1185,6 +1239,15 @@ def note_scheduler_tick():
     m = MONITOR
     if m is not None:
         m.note_scheduler_tick()
+
+
+def expect_job(job, interval_s):
+    m = MONITOR
+    if m is not None:
+        try:
+            m.expect_job(job, interval_s)
+        except Exception:
+            pass
 
 
 def note_job(job, outcome, **kw):

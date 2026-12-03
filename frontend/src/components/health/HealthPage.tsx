@@ -4,10 +4,11 @@ import { Check, ClipboardCopy, RefreshCw } from 'lucide-react'
 import { checkHealthNow } from '../../api/observability'
 import { useSystemHealth } from '../../api/hooks'
 import { toast } from '../../hooks/useToast'
-import { HEALTH_NEVER_CHECKED, STATUS_MEANINGS, STATUS_WORDS, type HealthItem, type HealthSection, type SystemHealth } from '../../types/observability'
+import { HEALTH_NEVER_CHECKED, STATUS_MEANINGS, type HealthItem, type HealthSection, type SystemHealth } from '../../types/observability'
 import { formatDateTimeZone } from '../../utils/format'
 import { approxDuration, formatUptime } from '../../utils/obsLabels'
 import { pickObsQuery } from '../../utils/obsRoute'
+import { DiagnosticsButton } from '../DiagnosticsButton'
 import { ErrorNotice } from '../ErrorNotice'
 import { Table, TD, TH } from '../ui/DataTable'
 import { PageHeader } from '../ui/PageHeader'
@@ -64,18 +65,64 @@ function ItemRow({ item }: { item: HealthItem }) {
 
 function Section({ section }: { section: HealthSection }) {
   const id = `health-${section.key}`
+  const items = section.items ?? []
+  const table = (
+    <Table caption={`${section.label}: items, status, reading and what to do`} compact="hide">
+      <thead>
+        <tr><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
+      </thead>
+      <tbody>{items.map(item => <ItemRow key={item.key} item={item} />)}</tbody>
+    </Table>
+  )
+  // A section with nothing to read into (every item OK or Off) starts collapsed, so what needs attention is not buried (spec 17).
+  if (section.state === 'ok' || section.state === 'off') {
+    return (
+      <details data-testid={`health-collapsed-${section.key}`} className="flex flex-col gap-2">
+        <summary className="flex cursor-pointer flex-wrap items-center gap-3">
+          <h2 id={id} className="inline text-[1.0625rem] font-semibold text-text">{section.label}</h2>
+          <StatusWord state={section.state} />
+          <span className="text-[0.8125rem] text-text-dim">{items.length} {items.length === 1 ? 'item' : 'items'}</span>
+        </summary>
+        <div className="mt-2">{table}</div>
+      </details>
+    )
+  }
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
         <h2 id={id} className="text-[1.0625rem] font-semibold text-text">{section.label}</h2>
         <StatusWord state={section.state} />
       </div>
-      <Table caption={`${section.label}: items, status, reading and what to do`} compact="hide">
-        <thead>
-          <tr><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
-        </thead>
-        <tbody>{(section.items ?? []).map(item => <ItemRow key={item.key} item={item} />)}</tbody>
-      </Table>
+      {table}
+    </section>
+  )
+}
+
+/** "Needs attention, worst first": every Warning and Critical item with its reading, what to do and a link to its lines, above the
+ * sections, so a Critical item is never below the fold. */
+function NeedsAttention({ health }: { health: SystemHealth }) {
+  const rows = (health.sections ?? []).flatMap(s => (s.items ?? []).filter(i => i.state === 'critical' || i.state === 'warning').map(i => ({ section: s.label, item: i })))
+    .sort((a, b) => (a.item.state === b.item.state ? 0 : a.item.state === 'critical' ? -1 : 1))
+  if (rows.length === 0) return null
+  return (
+    <section aria-labelledby="health-needs-attention" data-testid="health-needs-attention" className="card flex flex-col gap-2 border-warn/40 p-4">
+      <h2 id="health-needs-attention" className="m-0 text-[1.0625rem] font-semibold text-text">Needs attention</h2>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {rows.map(({ section, item }) => {
+          const link = logsLinkFor(item.logs_filter)
+          return (
+            <li key={`${section}-${item.key}`} className="flex flex-col gap-0.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <StatusWord state={item.state} />
+                <span className="text-sm font-semibold text-text">{section}: {item.label}</span>
+                <span className="text-sm text-text-dim">{item.reading}</span>
+              </div>
+              {item.what_to_do && <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>}
+              {link && <a href={link} className="text-[0.8125rem] text-accent-text underline">View in Logs</a>}
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }
@@ -111,6 +158,7 @@ export function HealthPage() {
           <button type="button" className="btn-secondary" onClick={() => check.mutate()} disabled={check.isPending}>
             <RefreshCw size={14} aria-hidden="true" className={check.isPending ? 'animate-spin' : ''} />Check now
           </button>
+          <DiagnosticsButton className="btn-secondary" showHelp={false} />
           <button type="button" className="btn-secondary" disabled={!health} onClick={async () => { if (health && await copySummary(health)) { setCopied(true); setTimeout(() => setCopied(false), 2000) } }}>
             {copied ? <Check size={14} aria-hidden="true" /> : <ClipboardCopy size={14} aria-hidden="true" />}{copied ? 'Copied' : 'Copy summary'}
           </button>
@@ -122,7 +170,7 @@ export function HealthPage() {
 
       {health && (
         <>
-          <div className="card flex flex-col gap-3 p-4" aria-label="Overall state">
+          <div className="card flex flex-col gap-3 p-4" role="group" aria-label="Overall state">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="text-sm font-semibold text-text">Overall</span>
               <StatusWord state={health.overall} />
@@ -140,17 +188,19 @@ export function HealthPage() {
             )}
           </div>
 
+          <NeedsAttention health={health} />
+
           {(health.sections ?? []).filter(s => s.key !== 'last_restart' || (s.items ?? []).length > 0).map(s => <Section key={s.key} section={s} />)}
 
           <p className="m-0 text-sm text-text-dim" data-testid="health-updates-link">
-            The server&apos;s open handles and its latest unexpected errors are also on the <a href="#/updates" className="text-accent-text underline">Updates page</a> (Server health). The diagnostics file for support is there too.
+            The diagnostics file for support (the button above) and the list of recent errors are also on the <a href="#/updates" className="text-accent-text underline">Updates page</a> (Server health).
           </p>
 
           <details className="card p-3.5 text-sm text-text-dim">
             <summary className="cursor-pointer font-semibold text-text">What the words mean</summary>
             <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-2 min-[760px]:grid-cols-[auto_1fr]">
               {(['ok', 'warning', 'critical', 'unknown', 'off'] as const).map(s => (
-                <div key={s} className="contents"><dt><StatusWord state={s} /><span className="sr-only"> ({STATUS_WORDS[s]})</span></dt><dd className="m-0">{STATUS_MEANINGS[s]}</dd></div>
+                <div key={s} className="contents"><dt><StatusWord state={s} /></dt><dd className="m-0">{STATUS_MEANINGS[s]}</dd></div>
               ))}
             </dl>
           </details>

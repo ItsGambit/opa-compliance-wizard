@@ -12,6 +12,7 @@ Standard library only. Python 3.9 compatible. Nothing here touches the archive d
 """
 import errno
 import html
+import re
 import os
 import sqlite3
 import threading
@@ -223,15 +224,19 @@ _CSS = (":root{color-scheme:light dark}body{margin:0;font:16px/1.5 system-ui,-ap
         "background:#f6f7f9;color:#1b1f24}main{max-width:34rem;margin:12vh auto;padding:2rem;background:#fff;"
         "border:1px solid #d5d9df;border-radius:12px}h1{font-size:1.5rem;margin:1rem 0 .5rem}p{margin:.5rem 0}"
         ".btn{display:inline-block;margin-top:1rem;padding:.6rem 1.1rem;border-radius:8px;background:#1b4fd8;"
-        "color:#fff;text-decoration:none;font-weight:600}.btn:focus{outline:3px solid #f5a623;outline-offset:2px}"
+        "color:#fff;text-decoration:none;font-weight:600}.btn:focus,a:focus{outline:3px solid #1b1f24;outline-offset:2px}"
         "footer{margin-top:1.5rem;font-size:.85rem;color:#4a525c}.logo{color:#1b4fd8}"
         "@media (prefers-color-scheme:dark){body{background:#12151a;color:#e8eaee}main{background:#1b2027;"
-        "border-color:#333b46}.btn{background:#6c8fff;color:#0b0e14}.logo{color:#6c8fff}footer{color:#a7afbb}}")
+        "border-color:#333b46}.btn{background:#6c8fff;color:#0b0e14}.logo{color:#6c8fff}footer{color:#a7afbb}"
+        ".btn:focus,a:focus{outline-color:#f5a623}}")
+# Focus ring: 3px #1b1f24 on the white card in light (more than 3:1); the amber ring only in dark, where it is 8:1 on the card.
+# The trouble page reloads itself every 30 seconds (a Refresh header). That is a decision, not an oversight: the page exists to
+# come back by itself when the archive does, its text says so, and "Try again" is a button for a person who would rather not wait.
 
 # One policy for every branded page: nothing external, no script, inline style only.
 PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-# 5.59.0 owner addition: on the trouble and fault pages an administrator gets a "Download diagnostics" link (a plain anchor,
+# 5.59.0: on the trouble and fault pages an administrator gets a "Download diagnostics" link (a plain anchor,
 # no script); everyone else is told to ask an administrator. Wording is looked up in obs_copy when the contract has it.
 DIAGNOSTICS_COPY = copy.ERROR_PAGE_DIAGNOSTICS
 DIAGNOSTICS_URL = "/api/diagnostics"
@@ -293,6 +298,9 @@ def render_error_page(kind, reference, now_dt, evidence_unaffected=True, is_admi
     if is_admin:
         diag = ('<p>%s</p><p><a class="btn" href="%s" download>%s</a></p>'
                 % (html.escape(DIAGNOSTICS_COPY["admin_hint"]), DIAGNOSTICS_URL, html.escape(DIAGNOSTICS_COPY["button"])))
+        ref12 = re.sub(r"[^0-9a-f]", "", (reference or "").lower())
+        if len(ref12) == 12:   # a plain link, no script: the Logs page opens on this reference (it works without the archive)
+            diag += '<p><a href="/#/logs?ref=%s">%s</a></p>' % (ref12, html.escape(DIAGNOSTICS_COPY["logs_link"]))
     else:
         diag = "<p>%s</p>" % html.escape(DIAGNOSTICS_COPY["other"])
     text = _TEMPLATES[kind].replace("{{DIAG}}", diag).replace("{{BODY}}", html.escape(body_text)).replace("{{FOOTER}}", html.escape(footer))

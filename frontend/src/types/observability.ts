@@ -56,7 +56,7 @@ export interface ErrorBody {
 }
 
 export interface StatusPart {
-  key: "database" | "disk" | "okta" | "opa" | "scheduler"
+  key: "database" | "disk" | "okta" | "opa" | "scheduler" | "errors"
   state: "ok" | "degraded"
 }
 
@@ -93,6 +93,7 @@ export interface LogsPage {
   audit_log_has_entries?: boolean
   live_poll_ms?: number
   live_max_minutes?: number
+  keep_days?: number
 }
 
 export interface LogsDownloadQuery {
@@ -772,7 +773,7 @@ export const ERROR_TABLE = {
 export const COPY = {
   "logs_empty": "No log lines match. Try a wider time range or fewer filters.",
   "logs_empty_button": "Clear filters",
-  "logs_ref_not_found": "Nothing in the log has this reference. Logs are kept for 30 days; it may be older than that, or mistyped.",
+  "logs_ref_not_found": "Nothing in the log has this reference. Logs are kept for {days} days here; it may be older than that, or mistyped.",
   "logs_unreadable": "The log file can't be read right now. The server is still writing to the system journal.",
   "logs_search_stopped": "Search stopped at {when}. Narrow the time range to go further.",
   "logs_live_paused": "Live view paused.",
@@ -818,6 +819,11 @@ export const DEGRADED_BAR = {
     "admin": "Scheduled refreshes have stopped.",
     "admin_action": "Open System health"
   },
+  "errors": {
+    "viewer": null,
+    "admin": "The server is hitting many unexpected errors. Some pages may fail until the cause is fixed.",
+    "admin_action": "Open Logs"
+  },
   "recovered": {
     "viewer": "Everything is working again.",
     "admin": "Everything is working again.",
@@ -857,7 +863,7 @@ export const ACTIVITY_LINE_COPY = {
   "degraded_start": "Started in degraded mode.",
   "scheduler_stalled": "The scheduler stopped ticking.",
   "upgrade_done": "Upgrade {from_v} → {to_v} completed in {duration}.",
-  "upgrade_rolled_back": "Upgrade rolled back: a health check failed after the restart.",
+  "upgrade_rolled_back": "Upgrade {from_v} → {to_v} was rolled back. Updates says why.",
   "upgrade_failed": "Upgrade {from_v} → {to_v} did not complete. See Updates.",
   "rollback_done": "Rolled back from {from_v} to {to_v}.",
   "restore_done": "Restored from a backup.",

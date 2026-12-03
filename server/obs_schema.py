@@ -1,7 +1,7 @@
 """5.59.0 observability contract, part 1: the structured log schema (`v: 1`).
 
 This module is DATA plus a validator. It holds no I/O and imports only the
-standard library, so the writer (server/ocwlog.py, lane "server core"), the
+standard library, so the writer (server/ocwlog.py), the
 tests and the front-end type generator all read the same registries.
 
 What lives here (ADR-1 and spec section 6.1 and 10.2):
@@ -155,7 +155,7 @@ HTTP_METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
 PATTERNS = {
     "ts": re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"),
     "event": re.compile(r"^(legacy|[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+)$"),
-    "correlation_id": re.compile(r"^([0-9a-f]{12}|(sched|job|upd|upg)-[0-9a-z-]{1,40})$"),  # 5.59.0 WP1: upd-/upg- ids exist (update check, upgrades)
+    "correlation_id": re.compile(r"^([0-9a-f]{12}|(sched|job|upd|upg)-[0-9a-z-]{1,40})$"),  # 5.59.0: upd-/upg- ids exist (update check, upgrades)
     "actor_ref": re.compile(r"^[0-9a-f]{8}$"),
     "err": re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,80}$"),
     "check": re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$"),
@@ -238,7 +238,7 @@ EVENTS = {e.code: e for e in (
     _ev("gate.started", "gate", ("INFO",), ("pid", "ver"), False, "Sign-in gate started."),
     _ev("gate.request", "gate", ("INFO", "WARN"), ("route", "method", "status"), False, "Sign-in gate request."),
     _ev("cli.command", "cli", ("INFO", "WARN", "ERROR"), (), False, "Command line action."),
-    # WP1 additions (see the contract-request note): the call-site migration needs these generic codes
+    # generic codes for the call sites that were moved to the structured log
     _ev("op.warning", "*", ("WARN",), (), False, "An operation reported a problem and carried on."),
     _ev("op.error", "*", ("ERROR", "CRITICAL"), (), False, "An operation failed."),
     _ev("vendor.retrying", "*", ("WARN",), (), False, "A call to a vendor API is being retried."),
@@ -256,7 +256,7 @@ EVENTS = {e.code: e for e in (
 )}
 ACTIVITY_EVENTS = frozenset(c for c, e in EVENTS.items() if e.activity)
 # V-8: the ratchet. The count of legacy engine.log call sites may only fall.
-# Set by WP1 after the migration (the INFO, SUCCESS and dynamic-level calls that remain); lower it when more are migrated.
+# Set after the migration of the call sites (the INFO, SUCCESS and dynamic-level calls that remain); lower it when more are migrated.
 LEGACY_CALL_RATCHET = 28
 
 ROUTE_OTHER = ("other", "static")

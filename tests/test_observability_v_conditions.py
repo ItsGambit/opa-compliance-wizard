@@ -1,17 +1,14 @@
-"""5.59.0 acceptance conditions (spec section 14.2) as named, not-yet-run tests.
+"""5.59.0 acceptance conditions (spec section 14.2).
 
-One test per V-condition. Each is marked xfail(run=False, strict=True): it is
-REPORTED but does not run. The lane that owns the condition builds the
-feature, writes the body, and DELETES the xfail mark in the same change. The
-reason text starts with the owning lane:
+One test per V-condition. A condition that cannot run in the unit suite (it needs a lab, a real mail server or a release build) is
+marked xfail(run=False, strict=True): it is REPORTED but does not run, and the mark is deleted when its test is written. The reason text
+starts with where it is checked:
 
-  server  - the server lanes (WP1 log core, WP2 self-checks and errors,
-            WP3 activity, WP4 alerting)
-  pages   - the pages lane (WP5)
-  lab     - the manager's lab pass (WP7), kept here only so the list is whole
+  server  - the server's own tests or the release soak
+  pages   - the front end's tests or the bundle build
+  lab     - a lab pass on a real install, kept here only so the list is whole
 
-Contracts they build on: server/obs_schema.py, obs_routes.py, obs_errors.py,
-obs_copy.py, obs_api.py and docs/CONTRACTS-5.59.md.
+The contracts they build on: server/obs_schema.py, obs_routes.py, obs_errors.py, obs_copy.py and obs_api.py.
 """
 import pytest
 
@@ -19,8 +16,8 @@ from test_obs_alerts_routes_5590 import rig  # noqa: F401  (fixture for V-29)
 from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig builds on)
 
 
-# V-22 and V-23 (the Activity timeline, WP3) are built and run in tests/test_obs_activity_5590.py (test_v22_*, test_v23_*).
-# V-1 to V-8, V-10 and V-11 (the structured log and the Logs routes, WP1) are built and run in tests/test_ocwlog_5590.py:
+# V-22 and V-23 (the Activity timeline) are built and run in tests/test_obs_activity_5590.py (test_v22_*, test_v23_*).
+# V-1 to V-8, V-10 and V-11 (the structured log and the Logs routes) are built and run in tests/test_ocwlog_5590.py:
 #   V-1 test_v01_*; V-2 test_v02_*; V-3 test_v03_* (write-time scrub, hostile input) and the property test; V-4 test_v04_*;
 #   V-5 test_v05_* (two tests); V-6 test_v06_* and the no-handles test; V-7 test_v07_*; V-8 test_v08_*; V-10 test_v10_*;
 #   V-11 test_v11_*; the enqueue budget (the log part of V-30) is test_enqueue_costs_at_most_50us_median_and_200us_p99.
@@ -28,13 +25,30 @@ from test_http_authz_matrix import matrix_server  # noqa: F401  (fixture the rig
 # V-12 to V-17 and V-19 (System health, start-up checks, branded pages) are test_v12_* .. test_v17_* and test_v19_* in tests/test_obs_health_5590.py.
 # V-18, V-20 and V-24 (the one error shape on every route, the archive unreadable, what changed after an upgrade) are test_v18_*, test_v20_* and
 # test_v24_* in tests/test_obs_health_routes_5590.py. 5.59.0 integration: tests/test_integration_5590.py and tests/test_drill_gaps_5590.py.
-def _pending(lane, area, text):
-    return pytest.mark.xfail(run=False, strict=True, reason="[%s/%s] %s" % (lane, area, text))
+def _pending(where, area, text):
+    return pytest.mark.xfail(run=False, strict=True, reason="[%s/%s] %s" % (where, area, text))
 
 
-@_pending('pages', 'transparency', 'screen-reader announcements for the bar (assertive on entering, polite on leaving); focus is not stolen')
 def test_v21_transparency():
-    raise NotImplementedError("V-21")
+    """V-21: the bar's announcements are reliable (an assertive region on entering a degraded state, a polite one on leaving) and the bar
+    never takes focus. The regions are in the page from the start and only their content changes: a region that appears together with its
+    text is often missed by screen readers. The behaviour is tested in the front end (vitest, 'V-21'); this checks the structure in the
+    source and runs that test when the front end's packages are installed."""
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    src = (root / "frontend" / "src" / "components" / "DegradedBar.tsx").read_text()
+    body = src[src.index("export function DegradedBar"):]
+    assert re.search(r'<div role="alert" data-testid="degraded-bar-alert">\s*\{bad && !critical && \(', body), "the assertive region must always be mounted"
+    assert re.search(r'<div role="status" aria-live="polite" data-testid="degraded-bar-status">\s*\{recovered', body), "the polite region must always be mounted"
+    assert ".focus(" not in body and "autoFocus" not in body, "the bar must never take focus"
+    npx, modules = shutil.which("npx"), root / "frontend" / "node_modules"
+    if npx and modules.is_dir():
+        run = subprocess.run([npx, "vitest", "run", "src/components/reviewFixes5590.test.tsx", "-t", "V-21"], cwd=str(root / "frontend"),
+                             capture_output=True, text=True, timeout=300)
+        assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
 
 @_pending('lab', 'activity', 'LAB: upgrade 5.58.2 to 5.59.0 and roll back: new files ignored by 5.58.2, nothing breaks, the settle check reports')
 def test_v25_activity():

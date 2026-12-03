@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Download } from 'lucide-react'
+import { downloadLogFile } from '../../api/client'
+import { toast } from '../../hooks/useToast'
 import { COPY } from '../../types/observability'
 import { DialogCloseButton } from '../DialogCloseButton'
 
-/** "Download log lines" (spec 6.3 and 11.4): says what is removed, offers the one tick box, and hands the browser a plain GET so the
- * file comes straight from the server. The server redacts at export, caps the size and rate-limits; nothing here touches the lines. */
+/** "Download log lines" (spec 6.3 and 11.4): says what is removed, offers the one tick box, and saves the file from the server's answer and
+ * says how many lines it holds, or why it could not be made. The server redacts at export, caps the size and rate-limits; nothing here touches the lines. */
 export function DownloadDialog({ open, onOpenChange, filteredUrl, allUrl, onStarted }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -16,15 +18,19 @@ export function DownloadDialog({ open, onOpenChange, filteredUrl, allUrl, onStar
 }) {
   const [keep, setKeep] = useState(false)
   const [scope, setScope] = useState<'filtered' | 'all'>('filtered')
-  const go = () => {
-    const a = document.createElement('a')
-    a.href = scope === 'all' ? allUrl(keep) : filteredUrl(keep)
-    a.download = ''
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    onStarted?.(scope)
-    onOpenChange(false)
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true)
+    try {
+      const done = await downloadLogFile(scope === 'all' ? allUrl(keep) : filteredUrl(keep))
+      toast({ title: 'Logs downloaded', description: `${done.lines.toLocaleString()} ${done.lines === 1 ? 'line' : 'lines'}${done.truncated ? ' (the file was cut at 50 MB; narrow the filters for the rest)' : ''}.`, variant: 'success' })
+      onStarted?.(scope)
+      onOpenChange(false)
+    } catch (err) {
+      toast({ title: 'Could not download the logs', description: err instanceof Error ? err.message : 'Try again in a minute.', variant: 'error' })
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -54,7 +60,7 @@ export function DownloadDialog({ open, onOpenChange, filteredUrl, allUrl, onStar
           <p className="mt-2 text-xs text-text-dim">The file is a compressed .jsonl, up to 50 MB. One download every 30 seconds.</p>
           <div className="mt-5 flex justify-end gap-2">
             <button type="button" className="btn-secondary" onClick={() => onOpenChange(false)}>{COPY.download_cancel}</button>
-            <button type="button" className="btn-primary" onClick={go}><Download size={14} aria-hidden="true" />{COPY.download_button}</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => void go()}><Download size={14} aria-hidden="true" />{COPY.download_button}</button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

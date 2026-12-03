@@ -32,6 +32,7 @@ import { PageHeader } from './ui/PageHeader'
 import { pageMeta } from '../utils/pageMeta'
 import { Legend, Sparkline, TimeChart } from './TimeChart'
 import { EvidenceTrends } from './EvidenceTrends'
+import { WhatsNewCard } from './WhatsNewCard'
 
 // The Overview (5.50.0): Okta and OPA privileged access on one page -- where each figure comes from and when,
 // a paragraph written from the figures, six tiles, three trends, the cross-checks, sign-ins and MFA, inventory over
@@ -708,6 +709,7 @@ export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaA
           ]}
         />}
       />
+      <WhatsNewCard />
       {afterHeader}
       {running && (
         <span className="-mt-3 text-xs text-text-faint">Started by {refresh?.started_by ?? 'you'} at {formatTimeOnly(refresh?.started_at)}. A second click attaches to this run; nothing is started twice.</span>

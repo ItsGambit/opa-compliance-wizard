@@ -1,10 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
+import { useEnvironments } from '../../api/hooks'
 import { fetchActivity } from '../../api/observability'
 import { COPY, type ActivityEntry, type ActivityPage as ActivityPageData } from '../../types/observability'
 import { ACTIVITY_KINDS, ACTIVITY_KIND_LABEL } from '../../utils/obsLabels'
 import type { ObsQuery } from '../../utils/obsRoute'
-import { formatReference, logsHrefForReference } from '../../utils/reference'
+import { formatReference, logsHrefForReference, parseReference } from '../../utils/reference'
 import { openAuditLogFor } from '../../utils/upgradeRequested'
 import { ErrorNotice } from '../ErrorNotice'
 import { Badge } from '../ui/Badge'
@@ -35,7 +36,7 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
   const { data, isLoading, isError, error, refetch, isFetching, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery<ActivityPageData, Error>({
     queryKey: ['activity', JSON.stringify(query)],
     queryFn: ({ pageParam }) => fetchActivity({
-      kind: query.kind, env: query.env, outcome: query.outcome, cursor: pageParam as string | null, limit: 50,
+      kind: query.kind, env: query.env, ref: query.ref, outcome: query.outcome, cursor: pageParam as string | null, limit: 50,
       since: new Date(Date.now() - (RANGE_HOURS[range] ?? 168) * 3_600_000).toISOString(),
     }),
     initialPageParam: null as string | null,
@@ -53,7 +54,11 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
     }
     return out
   }, [entries])
-  const filtered = !!(query.kind || query.env || query.outcome)
+  const filtered = !!(query.kind || query.env || query.outcome || query.ref)
+  const { data: envs } = useEnvironments()
+  const envNames = useMemo(() => Array.from(new Set([...(envs?.environments ?? []).map(e => e.name), ...(query.env ? [query.env] : [])])).sort(), [envs, query.env])
+  const [refDraft, setRefDraft] = useState(query.ref ?? '')
+  const refInvalid = refDraft.trim() !== '' && !parseReference(refDraft)
 
   return (
     <div className="flex flex-col gap-4">
@@ -68,7 +73,19 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
           </select>
         </label>
         <label className="flex flex-col gap-1 text-[0.8125rem] font-semibold text-text">Environment
-          <input className="text-input font-normal" maxLength={64} value={query.env ?? ''} onChange={e => patch({ env: /^[A-Za-z0-9 _.-]{1,64}$/.test(e.target.value) ? e.target.value : null })} />
+          <select className="text-input min-w-[11rem] font-normal" value={query.env ?? ''} onChange={e => patch({ env: e.target.value || null })}>
+            <option value="">All environments</option>
+            {envNames.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[0.8125rem] font-semibold text-text">Reference
+          <input className="text-input w-44 font-mono font-normal" maxLength={20} placeholder="3f9a-1c2b-77d0" aria-invalid={refInvalid} aria-describedby={refInvalid ? 'activity-ref-error' : undefined}
+            value={refDraft} onChange={e => {
+              setRefDraft(e.target.value)
+              const parsed = parseReference(e.target.value)
+              if (parsed) patch({ ref: parsed }); else if (e.target.value.trim() === '') patch({ ref: null })
+            }} />
+          {refInvalid && <span id="activity-ref-error" className="text-xs font-normal text-loss">A reference looks like 3f9a-1c2b-77d0.</span>}
         </label>
         <label className="inline-flex h-9 cursor-pointer items-center gap-2 text-sm text-text">
           <input type="checkbox" className="accent-accent h-4 w-4" checked={query.outcome === 'failed'} onChange={e => patch({ outcome: e.target.checked ? 'failed' : null })} />
@@ -79,7 +96,7 @@ export function ActivityPage({ query, onQueryChange }: { query: ObsQuery; onQuer
           <Segmented label="Time range" value={range} onChange={v => patch({ range: v })}
             options={[{ value: '1h', label: '1 hour' }, { value: '24h', label: '24 hours' }, { value: '7d', label: '7 days' }, { value: '30d', label: '30 days' }]} />
         </div>
-        {filtered && <button type="button" className="btn-secondary btn-sm ml-auto" onClick={() => onQueryChange({})}>Clear filters</button>}
+        {filtered && <button type="button" className="btn-secondary btn-sm ml-auto" onClick={() => { setRefDraft(''); onQueryChange({}) }}>Clear filters</button>}
       </div>
 
       {isError && <ErrorNotice title="Could not load the activity" error={error} onRetry={() => void refetch()} retrying={isFetching} />}

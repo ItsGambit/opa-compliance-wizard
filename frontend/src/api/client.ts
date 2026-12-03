@@ -259,6 +259,28 @@ export async function downloadDiagnostics(): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
+/** 5.59.0: saves the redacted log download and says what came of it. The server answers 429 (one every 30 seconds) or an error in the one
+ * error shape; those are thrown as messages instead of being saved as a file. Returns the line count and whether the 50 MB cap cut it. */
+export async function downloadLogFile(url: string): Promise<{ lines: number; truncated: boolean }> {
+  const resp = await fetch(url, { credentials: 'same-origin' })
+  if (!resp.ok) {
+    let message = `The server answered ${resp.status}.`
+    try { message = ((await resp.json()) as { error?: string }).error ?? message } catch { /* keep the status */ }
+    throw new Error(message)
+  }
+  const blob = await resp.blob()
+  const match = /filename="([^"]+)"/.exec(resp.headers.get('Content-Disposition') ?? '')
+  const href = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = href
+  a.download = match?.[1] ?? 'ocw-logs.jsonl.gz'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 10_000)
+  return { lines: Number(resp.headers.get('X-OCW-Lines') ?? 0) || 0, truncated: resp.headers.get('X-OCW-Truncated') === '1' }
+}
+
 /** The one-line banner for any signed-in user. */
 export function fetchUpgradeNotice(): Promise<UpgradeNotice> {
   return apiFetch('/api/upgrade/notice')

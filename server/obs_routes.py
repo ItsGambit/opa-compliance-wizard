@@ -11,7 +11,7 @@ routes are the ones in tests/test_http_authz_matrix.py (the test
 tests/test_observability_contracts.py asserts the two lists agree, so a new
 route cannot ship without a template). `since` says when a route appears:
 None (already shipped), "5.58.2" (the leak-fix release this one is rebased
-onto) or "5.59.0" (new, served by a stub until its lane builds it).
+onto) or "5.59.0" (new in this release).
 
 Plain data and one matcher; standard library only.
 """

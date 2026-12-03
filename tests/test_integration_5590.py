@@ -1,4 +1,4 @@
-"""5.59.0 integration: the pieces built on 5.58.2 and by the 5.59.0 lanes compose (one request wrapper, one redactor, one sampler)."""
+"""5.59.0 integration: the pieces built on 5.58.2 and by the 5.59.0 pieces compose (one request wrapper, one redactor, one sampler)."""
 import gc
 import socket
 import sys
@@ -150,7 +150,7 @@ def test_the_handler_wraps_are_in_the_one_order(server_url):
 
 
 def test_a_refused_log_download_answers_in_the_one_error_shape(server_url, monkeypatch):
-    """The 429 of a second download inside 30 seconds used to be the lane's own two-field body (found by the full run: it only
+    """The 429 of a second download inside 30 seconds used to be a two-field body of its own (found by the full run: it only
     showed when an earlier test had just made a download)."""
     base, serve = server_url
     monkeypatch.setattr(serve.logs_routes, "download", lambda *a, **k: (429, {"Retry-After": "16"}, {"error": "A log download was just made.", "retry_after": 16}))

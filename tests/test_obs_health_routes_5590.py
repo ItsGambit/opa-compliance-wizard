@@ -1,4 +1,4 @@
-"""5.59.0 System health lane, over real HTTP: the health routes, the one error shape on every route (V-18), the branded
+"""5.59.0 System health, over real HTTP: the health routes, the one error shape on every route (V-18), the branded
 pages (V-19), and the archive-unreadable behaviour (V-6 error page part, V-20). Uses the authorisation matrix's server."""
 import errno
 import json
@@ -280,7 +280,7 @@ def test_the_app_shell_is_served_from_memory_when_no_file_can_be_opened(hosted, 
     assert r.status_code == 200 and "shell" in r.text and "shell" in r2.text
 
 
-# ---- owner addition: "Download diagnostics" on the trouble page, for signed-in administrators only ---------------
+# ---- "Download diagnostics" on the trouble page, for signed-in administrators only ---------------
 def _unopenable_page(base_url, serve, tmp_path, monkeypatch, headers):
     dist = tmp_path / "dist3"
     dist.mkdir(exist_ok=True)

@@ -12,8 +12,7 @@ UI), "archive" or "archive database" (never "DB", "SQLite"), "open files"
 durations as "about 2 hours"; status words are separate strings, never built
 by joining.
 
-Strings marked `# drafted` are NOT in the spec: they fill a gap the lanes
-need and go through the ux-copy review.
+Strings marked `# drafted` are not in the design text: they fill a gap and go through the wording review.
 """
 
 # --- status words (7.1): one string each, never joined ---------------------
@@ -62,7 +61,7 @@ ERROR_PAGES = {
         "retry_line": "If this lasts more than a few minutes, tell your administrator and give them the reference below.",
         "refresh_s": None,
     },
-    # the other 4xx answers (a request the server refuses); owned here since 5.59.0 (it was drafted in obs_resilience)
+    # the other 4xx answers (a request the server refuses); owned here since 5.59.0
     "request": {
         "status": 400,
         "heading": "We couldn't open that",
@@ -87,6 +86,7 @@ MAINTENANCE_PAGE_REFERENCE_LINE = True
 ERROR_PAGE_DIAGNOSTICS = {
     "button": "Download diagnostics",
     "admin_hint": "Download the diagnostics file and send it with the reference below.",
+    "logs_link": "Open Logs at this reference",
     "other": "Ask your administrator to download the diagnostics from this page, and give them the reference below.",
 }
 ERROR_PAGE_FOOTER = "Reference {reference} · {date}"   # "Reference 3f9a-1c2b-77d0 · 2 Dec 2026, 21:10 UTC"
@@ -126,6 +126,11 @@ DEGRADED_BAR = {
         "admin": "Scheduled refreshes have stopped.",
         "admin_action": "Open System health",
     },
+    "errors": {
+        "viewer": None,
+        "admin": "The server is hitting many unexpected errors. Some pages may fail until the cause is fixed.",
+        "admin_action": "Open Logs",
+    },
     "recovered": {
         "viewer": "Everything is working again.",   # shown 10 seconds, announced politely
         "admin": "Everything is working again.",
@@ -140,7 +145,7 @@ STATUS_POLL_SECONDS = 30
 COPY = {
     "logs_empty": "No log lines match. Try a wider time range or fewer filters.",
     "logs_empty_button": "Clear filters",
-    "logs_ref_not_found": "Nothing in the log has this reference. Logs are kept for 30 days; it may be older than that, or mistyped.",
+    "logs_ref_not_found": "Nothing in the log has this reference. Logs are kept for {days} days here; it may be older than that, or mistyped.",
     "logs_unreadable": "The log file can't be read right now. The server is still writing to the system journal.",
     "logs_search_stopped": "Search stopped at {when}. Narrow the time range to go further.",
     "logs_live_paused": "Live view paused.",
@@ -214,7 +219,7 @@ ACTIVITY_LINES = {
     "scheduler_stalled": "The scheduler stopped ticking.",
     # upgrades (from the updater's history)
     "upgrade_done": "Upgrade {from_v} \u2192 {to_v} completed in {duration}.",
-    "upgrade_rolled_back": "Upgrade rolled back: a health check failed after the restart.",
+    "upgrade_rolled_back": "Upgrade {from_v} \u2192 {to_v} was rolled back. Updates says why.",   # the cause is not known here (a failed health check, step or backup)
     "upgrade_failed": "Upgrade {from_v} \u2192 {to_v} did not complete. See Updates.",
     "rollback_done": "Rolled back from {from_v} to {to_v}.",
     "restore_done": "Restored from a backup.",
@@ -265,7 +270,6 @@ HEALTH_ITEM_LABELS = {
     "updater.update_check": "Update check", "integrations.okta": "Okta", "integrations.opa": "OPA",
 }
 CHANNEL_WORDS = {"webhook": "the chat webhook", "email": "e-mail"}
-STATE_WORDS = {"ok": "OK", "warning": "a warning", "critical": "critical", "unknown": "unknown", "off": "off"}
 
 # Fixed vocabulary (the guide and the UI both use these).
 TERMS = ("Reference", "archive", "archive database", "open files", "System health",

@@ -1,11 +1,10 @@
 """5.59.0 stub endpoints: fixture data behind a feature flag.
 
-The pages lane builds against these while the server lanes build the real
-handlers. Nothing here reads the database, the log or any real state.
+The pages were built against these while the real handlers were written. Nothing here reads the database, the log or any real state.
 
 Turn them on with the environment variable OCW_OBS_STUBS=1 (off by default,
 so a normal install answers 404 for these routes exactly as 5.58.x does).
-A lane replaces a stub by building the real handler and removing the route
+A stub is replaced by building the real handler and removing the route
 from STUB_ROUTES; the contract test then checks the real answer against the
 same shape.
 
