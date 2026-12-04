@@ -213,19 +213,25 @@ describe('Logs', () => {
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(JSON.stringify(LINES[0])))
   })
   it('Live polls with the server interval, announces a count (not lines), and pauses itself after the limit', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
+    // Real timers while the page loads; fake ones only from the moment Live is switched on, so the clock is the test's own and
+    // nothing waits on real time (a loaded machine used to time this out).
     renderWithClient(<LogsPage query={{}} onQueryChange={noop} />)
     await screen.findByRole('table')
     expect(fetchLogs).toHaveBeenCalledTimes(1)
     const next = [{ ...LINES[0], ts: '2026-12-02T21:10:09.000Z', msg: 'Another.' }, { ...LINES[0], ts: '2026-12-02T21:10:08.000Z', msg: 'One more.' }, ...LINES]
     vi.mocked(fetchLogs).mockResolvedValue({ ...LOGS_PAGE, lines: next })
-    fireEvent.click(screen.getByRole('switch', { name: /Live/ }))
-    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
-    await waitFor(() => expect(document.body.textContent).toContain('2 new lines'))
-    expect(screen.queryByText('Another.')).toBeTruthy()
-    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000) })
-    expect(await screen.findByText(/Live view paused\./)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('switch', { name: /Live/ }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+      expect(document.body.textContent).toContain('2 new lines')
+      expect(screen.queryByText('Another.')).toBeTruthy()
+      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000) })
+      expect(screen.getByText(/Live view paused\./)).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('the download dialog says what is removed and offers the tick box, off by default', async () => {
     renderWithClient(<LogsPage query={{}} onQueryChange={noop} />)
