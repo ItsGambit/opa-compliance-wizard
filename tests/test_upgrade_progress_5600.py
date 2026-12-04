@@ -43,7 +43,9 @@ def test_the_page_lists_every_step_with_its_state_and_time():
     assert [x[0] for x in r] == ["done"] * 6 + ["now"] + ["later"] * 2
     assert [x[2] for x in r] == ["done"] * 6 + ["in progress"] + ["waiting"] * 2          # the state is in words, not only a mark
     assert r[0][3] == "1.5 s" and r[5][3] == "6.5 s" and r[6][3] == "since 22:07:31 UTC" and r[7][3] == ""
-    assert '<meta http-equiv="refresh" content="5">' in page                              # how the list moves: no script runs
+    # how the list moves: no script. The refresh names "/" (no fragment): a refresh to an address with a fragment, which every
+    # page of the application has, loads nothing in a browser, so the page would never change.
+    assert '<meta http-equiv="refresh" content="5; url=/">' in page and 'content="5">' not in page
     assert "<script>" not in page and "<script src" not in page and "onload" not in page and "http" not in page.replace("http-equiv", "")
 
 

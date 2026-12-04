@@ -845,7 +845,11 @@ def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, re
     spin = "" if mode == "needs_operator" else '<span class="spin" aria-hidden="true"></span>'
     title, body = html.escape(title), html.escape(body)
     facts = ocw_surface.facts_html(mode, started_at, reference, step_no, step_total, expected_seconds, _progress_public(progress))
-    refresh = '<meta http-equiv="refresh" content="5">' if mode != "needs_operator" else ""
+    # The refresh names the address WITHOUT a fragment. Every page of the application has one (/#/overview), and a refresh to the
+    # same address with its fragment is a same-document navigation: the browser loads nothing and the page never changes (found in
+    # the lab with a real browser). "/" has no fragment, so each refresh is a real request; when the upgrade ends it opens the
+    # application's start page.
+    refresh = '<meta http-equiv="refresh" content="5; url=/">' if mode != "needs_operator" else ""
     admin = f"<p>{ocw_surface.ADMIN_LINE}</p>" if mode == "needs_operator" else ""
     steps_list = _steps_list_html(steps, step, step_started_at) if mode != "needs_operator" else ""
     progress_data = _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at, progress)
