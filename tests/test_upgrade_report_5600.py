@@ -277,14 +277,14 @@ def test_the_apps_start_up_error_is_quoted_near_the_top(m):
     def start(unit):
         if unit == "opa-compliance-wizard" and uf._installed(m.opt_current()) == "5.47.0":
             app_log(m, [{"ts": stamp(m, 1), "event": "lifecycle.crash", "level": "CRITICAL",
-                         "msg": "The server could not start. The archive database file is damaged.", "err": "DatabaseError"}])
+                         "msg": "The server could not start. A required setting is missing.", "err": "ConfigError"}])
         return real(unit)
     m.host._start_unit = start
     _up, res = run_apply(m, cid="upg-bbbb0009")
     assert res == "rolled_back"
     t = text(m, "upg-bbbb0009")
     head = "\n".join(t.splitlines()[:14])
-    assert '"The server could not start. The archive database file is damaged. (DatabaseError)"' in head
+    assert '"The server could not start. A required setting is missing. (ConfigError)"' in head
     assert "WHY IT FAILED" in head
 
 

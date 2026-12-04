@@ -578,3 +578,85 @@ def test_the_manual_restore_steps_end_with_taking_the_page_down():
     text = (Path(__file__).resolve().parent.parent / "docs" / "troubleshooting.md").read_text()
     section = text.split("## Restore a backup by hand", 1)[1].split("## Common conditions", 1)[0]
     assert "sudo ocw-updater clear-failure" in section and "signed-in page" in section and "maintenance page" in section
+
+
+# 11. damage deeper than the first check reads: the application's own start-up error outvotes "intact" ---------------------------
+
+def _big(m):
+    conn = sqlite3.connect(m.db)
+    conn.execute("CREATE TABLE big (id INTEGER PRIMARY KEY, who TEXT, blob TEXT)")
+    conn.executemany("INSERT INTO big (who, blob) VALUES (?, ?)", [("u%d" % (i % 9), "x" * 300) for i in range(6000)])
+    conn.commit()
+    conn.close()
+
+
+def _deep_run(m, cid):
+    m.env["OCW_UPDATER_FAULT"] = "deep_damage_on_stop"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    return m.updater().apply(m.request("5.47.0", correlation_id=cid))
+
+
+def _all_surfaces(m, cid, capsys, monkeypatch):
+    from server.updater import service
+    from server import obs_health
+    monkeypatch.setenv("OPA_UPGRADE_DIR", str(m.data / "upgrade"))
+    capsys.readouterr()
+    ocw_cli.main(["status", "--report", cid], m.cfg(), m.host)
+    cli = capsys.readouterr().out
+    report = _text(m, cid)
+    up = m.updater()
+    up.st = act.read_json(m.cfg().state_path)
+    info = up.make_bundle(record=False)
+    with tarfile.open(info["path"]) as tar:
+        bundle = tar.extractfile("report.txt").read().decode()
+    code, view = service.read_report(cid, "view")
+    st = m.read_state()
+    what, todo = obs_health.HealthMonitor._upgrade_failure_text({k: st.get(k) for k in ("result", "correlation_id", "next_step", "reason_code")}, "x", "y")
+    return {"report": report, "cli": cli, "bundle": bundle, "view": view["text"], "summary_archive": view["summary"]["archive"], "alert": what + " " + todo}
+
+
+def test_deep_damage_without_the_evidence_says_damaged_everywhere_never_intact(m, capsys, monkeypatch):
+    _big(m)
+    m.quiet_app(marker_ago=None)                      # no write record: an automatic restore is not allowed
+    assert _deep_run(m, "upg-00005640") == "failed_needs_operator"
+    s = _all_surfaces(m, "upg-00005640", capsys, monkeypatch)
+    for name in ("report", "cli", "bundle", "view", "summary_archive", "alert"):
+        assert "intact" not in s[name].lower(), name
+    assert s["report"] == s["cli"].strip() + "\n" or s["report"].strip() == s["cli"].strip()
+    assert s["summary_archive"].startswith("Damaged, not restored.")
+    assert "The application reported the damage when it started" in s["report"] and "deeper in the file" in s["report"]
+    assert "header, schema, root pages" in s["report"]
+    assert m.read_state()["archive"]["state"] == "damaged_not_restored"
+
+
+def test_deep_damage_with_the_evidence_is_restored_checked_in_full_and_stays_on_the_old_version(m, capsys, monkeypatch):
+    _big(m)
+    m.quiet_app()
+    assert _deep_run(m, "upg-00005641") == "rolled_back"
+    st = m.read_state()
+    assert st["reason_code"] == "archive_restored" and st["archive"]["state"] == "restored" and os.readlink(m.opt / "current") == "releases/5.46.0"
+    s = _all_surfaces(m, "upg-00005641", capsys, monkeypatch)
+    for name in ("report", "cli", "bundle", "view", "summary_archive", "alert"):
+        assert "intact" not in s[name].lower(), name
+    assert s["summary_archive"].startswith("Restored from the backup.")
+    assert "damaged when the application started" in s["report"] and "The full check of the restored file passed." in s["report"]
+    ev = _events(m, "upg-00005641")
+    assert any(e["event"] == "check" and e["step"] == "restore" and e["facts"].get("check") == "archive_full_check" and e["ok"] for e in ev)
+    assert sqlite3.connect(m.db).execute("PRAGMA quick_check").fetchone()[0] == "ok"
+
+
+def test_the_full_check_of_a_restored_file_that_cannot_finish_in_its_budget_is_pending(m, monkeypatch):
+    _big(m)
+    m.quiet_app()
+    monkeypatch.setattr(m.host, "deep_check", lambda db, should_stop=lambda: False, timeout=None: {"verdict": "not_checked", "detail": "the full check ran out of time", "seconds": 90})
+    assert _deep_run(m, "upg-00005642") == "rolled_back"
+    t = _text(m, "upg-00005642")
+    assert "The full check of the restored file is pending" in t and "pending (it did not finish within" in t
+    assert (m.data / "upgrade" / "deep-check.json").exists()       # and it is queued to run after the start
+
+
+def test_no_next_step_names_the_old_log_command():
+    root = Path(__file__).resolve().parent.parent
+    for p in list((root / "server").rglob("*.py")) + list((root / "docs").rglob("*.md")) + [root / "CHANGELOG.md", root / "SECURITY.md"]:
+        assert "ocw-updater log" not in p.read_text(), str(p)

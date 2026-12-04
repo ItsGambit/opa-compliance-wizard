@@ -467,7 +467,8 @@ def _archive_line(a, full=False):
         bits.append("Checked at %s before the application started (header, schema, root pages); the full check follows after the start."
                     % clock(a.get("at")) if a.get("at") else "")
     if st == "restored":
-        bits.append("The backup taken at %s was put back; the archive was damaged when checked at %s." % (clock(a.get("backup_at")), clock(a.get("at"))))
+        bits.append("The backup taken at %s was put back; the archive was damaged when %s at %s." % (
+            clock(a.get("backup_at")), "the application started" if a.get("found_by") == "app_start" else "checked", clock(a.get("at"))))
         if a.get("damaged_copy"):
             bits.append("The damaged file is kept at %s." % a["damaged_copy"])
         if a.get("lost_window") is None:
@@ -476,6 +477,13 @@ def _archive_line(a, full=False):
                 how = ": syncs were paused from %s (the pause file), and the application log shows no write between %s and %s" % (
                     clock(a.get("paused_from") or a.get("window_from")), clock(a["window_from"]), clock(a["window_to"]))
             bits.append("Nothing archived after %s was lost%s (evidence below)." % (clock(a.get("backup_at")), how))
+    if a.get("found_by") == "app_start":
+        bits.append("The application reported the damage when it started%s; the check before the start passed (header, schema, root pages), "
+                    "so the damage is deeper in the file." % ((" (at %s)" % clock(a.get("app_reported_at") or a.get("at"))) if (a.get("app_reported_at") or a.get("at")) else ""))
+    if st == "restored" and a.get("deep_check") == "pending":
+        bits.append("The full check of the restored file is pending; it runs after the start.")
+    if st == "restored" and a.get("deep_check") == "ok":
+        bits.append("The full check of the restored file passed.")
     if st == "damaged_not_restored" and a.get("backup_at"):
         bits.append("A restore from the %s backup would lose anything archived after it; that could not be ruled out." % clock(a["backup_at"]))
     if st == "not_touched":

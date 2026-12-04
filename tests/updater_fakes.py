@@ -106,6 +106,17 @@ class FakeHost(ocw_host.SystemHost):
                     os.chmod(p, os.lstat(p).st_mode & ~0o022)
 
     # --- the machine
+    def _archive_unreadable(self):
+        """What the application's start-up would find: the archive does not pass SQLite's own check."""
+        try:
+            conn = sqlite3.connect(self.m.db)
+            try:
+                return conn.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return True
+
     def _start_unit(self, unit):
         u = self.units[unit]
         if unit in self.restart_fail_units:
@@ -119,6 +130,13 @@ class FakeHost(ocw_host.SystemHost):
                 return True
             if ver in self.fail_migration and ver in self.schema_on_start:
                 u.update(ActiveState="activating", NRestarts="1")
+                return True
+            if self._archive_unreadable():     # the real application opens the archive at start and says why it cannot
+                with open(os.path.join(self.m.data, "logs", "app.jsonl"), "a") as fh:
+                    fh.write(json.dumps({"ts": act.iso(self.now()), "level": "CRITICAL", "event": "lifecycle.crash",
+                                         "msg": "The archive database file is damaged.", "err": "DatabaseError"}) + "\n")
+                u.update(ActiveState="activating", NRestarts="1")
+                self.serving.pop(unit, None)
                 return True
             n = self.schema_on_start.get(ver)
             if n is not None:

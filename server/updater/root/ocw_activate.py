@@ -794,6 +794,11 @@ class Updater:
         facts = ocw_guard.final_facts(st, selected, running, svc, since, checks, len(HEALTH_CHECKS), len(health) if health else None)
         if not (st.get("archive")):
             facts["archive"]["state"] = "not_touched" if not st.get("switched") else "not_checked"
+        ad_ = st.get("app_damage")
+        if ad_ and facts["archive"].get("state") in ("intact", "not_checked", "not_touched"):
+            # the application's own start-up error says the archive is damaged: no earlier check can make it "intact"
+            facts["archive"] = dict(facts["archive"], state="damaged_not_restored", found_by="app_start", app_reported_at=ad_.get("at"),
+                                    tier1_passed_at=facts["archive"].get("at"))
         facts["support"] = {"signature": "verified" if st.get("signed_by") else "not checked", "key_id": st.get("signed_by"),
                             "sha256_prefix": (st.get("sha256") or "")[:12] or None, "updater_version": ACTIVATOR_VERSION,
                             "schema_before": st.get("schema_before")}
@@ -1897,6 +1902,9 @@ class Updater:
         if self.fault("damage_on_stop") and label == "upgrade":   # test mode only (cfg.faults is empty outside it): one shot
             self.cfg.faults.discard("damage_on_stop")
             self._damage_archive()
+        if self.fault("deep_damage_on_stop") and label == "upgrade":    # test mode only: a page deep in the file, which the first check does not read
+            self.cfg.faults.discard("deep_damage_on_stop")
+            self._damage_archive_deep()
         self.check_archive(pre + "archive_check", "archive_after_stop" if label == "upgrade" else "archive_before_start", label)
         t1 = self.host.now()
         self.rec("step.started", pre + "start", text="Starting the application")
@@ -1916,6 +1924,14 @@ class Updater:
             return "did not stop"
         res = self.host.unit_prop(unit, "Result")
         return {"success": "clean stop", "timeout": "timed out and was killed"}.get(res, "stopped" if not res else "stopped, result " + res[:30])
+
+    def _damage_archive_deep(self):
+        """Test fault only: overwrite one page in the middle of the archive."""
+        db = self.cfg.db_path()
+        size = os.path.getsize(db)
+        with open(db, "r+b") as fh:
+            fh.seek((size // 2) // 4096 * 4096)
+            fh.write(os.urandom(4096))
 
     def _damage_archive(self):
         """Test fault only: overwrite the archive's first page, as the incident did."""
@@ -2026,13 +2042,39 @@ class Updater:
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(db, self.uid, self.gid)
+        deep_state = None
         chk = self.host.archive_check(db, timeout=60 if c.fast else 600)
         self.rec("check", "restore", chk.get("verdict") == "ok", chk.get("seconds"),
                  {"check": "archive_restored", "verdict": chk.get("verdict"), "detail": str(chk.get("detail"))[:200]},
                  "Checked the restored archive")
         if chk.get("verdict") != "ok":
             raise StepFailed("backup_failed", "the restored archive did not pass its check: " + str(chk.get("detail"))[:200])
+        # The full check of the restored file too, within a budget that grows with its size; the page is up and waiting. When it cannot
+        # finish in the budget the report says it is pending and the check runs after the start, as for any other run.
+        try:
+            gb = os.path.getsize(db) / float(1 << 30)
+        except OSError:
+            gb = 0.0
+        budget = 90 + int(gb * 20)
+        deep = self.host.deep_check(db, timeout=budget)
+        dv = deep.get("verdict")
+        if dv == "ok":
+            deep_state = "ok"
+            self.rec("check", "restore", True, deep.get("seconds"), {"check": "archive_full_check", "verdict": "ok", "tier": 2, "seconds": deep.get("seconds"),
+                                                                        "detail": str(deep.get("detail"))[:200]}, "Full check of the restored archive: ok")
+        elif dv == "damaged":
+            self.rec("check", "restore", False, deep.get("seconds"), {"check": "archive_full_check", "verdict": "damaged", "tier": 2, "seconds": deep.get("seconds"),
+                                                                         "detail": str(deep.get("detail"))[:200]}, "Full check of the restored archive")
+            raise StepFailed("backup_failed", "the restored archive failed the full check: " + str(deep.get("detail"))[:200])
+        else:
+            deep_state = "pending"
+            self.rec("check", "restore", None, deep.get("seconds"), {"check": "archive_full_check", "verdict": "pending", "tier": 2, "seconds": deep.get("seconds"),
+                                                                        "detail": "did not finish within %d s: it runs after the start" % budget},
+                     "Full check of the restored archive: pending (it did not finish within %d s; it runs after the start)" % budget)
+        prev_arch = self.st.get("archive") or {}
+        found_by = prev_arch.get("found_by")
         self.st["archive"] = {"state": "restored", "check": "archive_restored", "at": stop_iso, "backup_at": b.get("at"),
+                              "found_by": found_by, "tier1_passed_at": prev_arch.get("tier1_passed_at"), "deep_check": deep_state,
                               "damaged_copy": os.path.dirname(aside), "lost_window": None, "name": b.get("name"),
                               "paused_from": self.st.get("writes_paused_from"), "window_from": b.get("started_at"), "window_to": stop_iso}
         self.st["damaged_aside"]["done"] = True
@@ -2055,16 +2097,23 @@ class Updater:
             log("WARN", f"could not select the previous release: {exc}")
         return self.needs_operator((str(ad) + " " + extra).strip(), code="archive_damaged")
 
+    DAMAGE_WORDS = ("damaged", "not a database", "malformed", "corrupt", "disk image")
+
     def capture_app_errors(self, since_iso, version_label, step="health"):
-        """The application's own reason for a failed start, quoted (scrubbed by the writer)."""
+        """The application's own reason for a failed start, quoted (scrubbed by the writer). Returns the quotes. When one of them says the
+        archive is damaged or unreadable, that is evidence about the archive that no earlier check can outvote: it is kept in the run's
+        state (`app_damage`) for the report and for the decision about a restore."""
         try:
             found = ocw_guard.app_errors(self.cfg, self.host, since_iso, self.cfg.backend_service, read_json)
         except Exception as exc:  # noqa: BLE001
             log("WARN", f"could not read the application's start-up error: {type(exc).__name__}")
-            return
+            return []
         for e in found:
             self.rec("app_error", step, False, None, {"source": e["source"], "quote": e["quote"], "at": e["at"], "unit_version": version_label},
                      "The %s version reported: %s" % (version_label, e["quote"][:200]))
+            if any(w in e["quote"].lower() for w in self.DAMAGE_WORDS) and not self.st.get("app_damage"):
+                self.st["app_damage"] = {"at": e["at"], "version": version_label, "step": step}
+        return found
 
     # --- health -----------------------------------------------------------------------------------
     def wait_for(self, fn, seconds, every=1):
@@ -2364,6 +2413,19 @@ class Updater:
         if self.st.get("restarted_at") and f.code != "archive_restored":
             self.capture_app_errors(self.st.get("stopped_at") or self.st["started_at"], "new", "health")
             self.rec("step.finished", "health", False, None, {"detail": str(f)[:300], "check": f.code}, "The new version did not pass: " + str(f)[:200])
+            if self.st.get("app_damage") and not self.st.get("app_damage_handled") and (self.st.get("backup") or {}).get("exists"):
+                # The check before the start passed, but the application says the archive is damaged: deeper than that check reads.
+                # Treated exactly like a damaged result of that check: nothing runs on the file, the restore evidence decides.
+                self.st["app_damage_handled"] = True
+                be = self.cfg.backend_service
+                ok, _out = self.host.stop(be)
+                self.st["stopped_at"] = iso(self.host.now())
+                prev = self.st.get("archive") or {}
+                self.st["archive"] = {"state": "damaged_not_restored", "check": "app_start_error", "at": self.st["app_damage"]["at"],
+                                      "found_by": "app_start", "tier1_passed_at": prev.get("at"), "backup_at": (self.st.get("backup") or {}).get("at")}
+                self.persist()
+                if ok:
+                    return self.archive_damaged_forward(ArchiveDamaged("upgrade", {"detail": "the application reported the archive damaged when it started"}, "app_start"))
         try:
             return self.rollback(trigger="automatic", failure=f)
         except Killed:
