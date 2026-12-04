@@ -1,7 +1,7 @@
 """The upgrade report: one per-run record (JSON lines) and the one renderer that turns it into plain language (5.60.0).
 
 Runs as ROOT inside the updater (stdlib only, imports nothing from the release or the data directory) and is also loaded by the
-application (like ocw_scrub) so the Updates page, `ocw-updater log`, the maintenance page, alerts and the support bundle all show
+application (like ocw_scrub) so the Updates page, `ocw-updater status --report`, the maintenance page, alerts and the support bundle all show
 the words of THIS module and none words its own version.
 
 RECORD  <data>/upgrade/reports/<run>/report.jsonl   (one JSON object per line, appended and fsynced as each event happens, so a

@@ -1,4 +1,4 @@
-"""5.60.0: one upgrade, every place that talks about it. The report text, `ocw-updater log`, the maintenance page, the alert and System
+"""5.60.0: one upgrade, every place that talks about it. The report text, `ocw-updater status --report`, the maintenance page, the alert and System
 health item, the support bundle and the Updates page's report view must say the same thing: the same result, the same reference,
 the same archive state and the same next step, and none of them may use a phrase the report forbids."""
 
@@ -128,7 +128,7 @@ def test_the_full_check_alert_and_health_item_appear_and_clear_with_the_file(tmp
                                  archive_alert_fn=lambda: state["v"])
     h._eval_archive_alert(1000.0)
     item = h._items["updater.archive_check"]
-    assert item["state"] == "critical" and "upg-00001205" in item["reading"] and "ocw-updater log" in item["what_to_do"]
+    assert item["state"] == "critical" and "upg-00001205" in item["reading"] and "ocw-updater status --report" in item["what_to_do"]
     assert "/secret/path" not in item["reading"] + item["what_to_do"]
     for phrase in BANNED:
         assert phrase not in item["reading"] + item["what_to_do"]

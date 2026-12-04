@@ -186,6 +186,25 @@ def _open_report_file(run, fname, cap):
                 pass
 
 
+def maintenance_flag():
+    """The ISO time the updater's maintenance page was put up, or None when it is not up (or this install has no updater layout).
+    Read only: the flag is a root-owned file under the install folder, beside the releases."""
+    opt = os.environ.get("OPA_OPT_DIR")
+    if not opt:
+        root = Path(keylib.REPO_ROOT).resolve()
+        if root.parent.name != "releases":
+            return None
+        opt = str(root.parent.parent)
+    path = os.path.join(opt, "maintenance", "active.html")
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    import stat as _stat
+    import time as _time
+    return _time.strftime("%Y-%m-%dT%H:%M:%SZ", _time.gmtime(st.st_mtime)) if _stat.S_ISREG(st.st_mode) else None
+
+
 def archive_alert():
     """The failure left by the updater's full archive check (upgrade/archive-alert.json), or None when there is none. Read as data:
     a plain file only, no links, size-capped; the updater removes it when a later full check passes."""

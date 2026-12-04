@@ -11,6 +11,7 @@ import sqlite3
 import tarfile
 
 import pytest
+from pathlib import Path
 
 import updater_fakes as uf
 import ocw_host
@@ -397,3 +398,183 @@ def test_the_application_records_the_time_of_its_last_archive_write(tmp_audit_st
     conn.commit()      # nothing changed: the record keeps its time
     assert json.loads(marker.read_text()) == after
     audit_store.close_thread_connection()
+
+
+def test_a_log_deleted_and_recreated_after_the_backup_started_is_not_restored(m):
+    # the application's log was removed during the backup and the application recreated it later, starting with lifecycle.started
+    (m.data / "logs").mkdir(exist_ok=True)
+    recs = [{"ts": act.iso(m.host.now() + 120), "event": "lifecycle.started", "level": "INFO"}] + _beats(m, 180, 700)
+    (m.data / "logs" / "app.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (m.data / "last-write.json").write_text(json.dumps({"last_write_at": act.iso(m.host.now() - 3600)}))
+    assert _damaged_run(m, "upg-00005616") == "failed_needs_operator"
+    e = _held(m, "upg-00005616")
+    assert not e["held"] and "does not reach back to the start of the backup" in e["detail"]
+
+
+def test_a_late_starting_log_with_no_rotated_file_is_not_restored_even_with_a_clean_record(tmp_path):
+    import ocw_guard
+
+    class C:
+        data = str(tmp_path)
+    (tmp_path / "logs").mkdir()
+    base = 1_800_000_000.0
+    (tmp_path / "logs" / "app.jsonl").write_text("".join(json.dumps({"ts": act.iso(base + k), "event": "selfcheck.heartbeat"}) + "\n" for k in range(30, 400, 60)))
+    held, detail = ocw_guard.write_window(C, act.iso(base), act.iso(base + 300))
+    assert not held and "does not reach back" in detail
+    # a small clock tolerance is not granted: one second late is still doubt
+    (tmp_path / "logs" / "app.jsonl").write_text("".join(json.dumps({"ts": act.iso(base + 1 + k), "event": "selfcheck.heartbeat"}) + "\n" for k in range(0, 400, 60)))
+    assert not ocw_guard.write_window(C, act.iso(base), act.iso(base + 300))[0]
+
+
+# 9. every command a user is told to run exists, in the parser AND in the root wrapper's list ---------------------------------
+
+APP_COMMANDS = {"check", "enable-check", "disable-check", "verify", "audit", "keys"}   # run by the wrapper as the application account
+
+
+def _wrapper_commands():
+    text = (Path(__file__).resolve().parent.parent / "server" / "ocw-updater.sh").read_text()
+    names = set()
+    for m_ in re.finditer(r'^\s+([a-z][a-z |-]*)\)\s*$', text, re.M):
+        names.update(n for n in re.split(r"\s*\|\s*", m_.group(1).strip()) if re.match(r"^[a-z][a-z-]*$", n))
+    return names
+
+
+def test_every_ocw_updater_command_named_to_a_user_is_in_the_parser_and_the_wrapper():
+    parser = ocw_cli.build_parser()
+    subs = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices)
+    wrapper = _wrapper_commands()
+    assert {"status", "apply", "bundle", "restore"} <= wrapper
+    root = Path(__file__).resolve().parent.parent
+    texts = {}
+    for name in ("ocw_report.py", "ocw_surface.py", "ocw_activate.py", "ocw_cli.py"):
+        texts[name] = (root / "server" / "updater" / "root" / name).read_text()
+    for name in ("docs/upgrading.md", "docs/troubleshooting.md", "docs/hosting.md", "SECURITY.md"):
+        texts[name] = (root / name).read_text()
+    changelog = (root / "CHANGELOG.md").read_text()
+    texts["CHANGELOG.md (5.60.0)"] = changelog.split("\n5.59.1 ", 1)[0]
+    for p in (root / "frontend" / "src").rglob("*.ts*"):
+        if ".test." not in p.name and "ocw-updater" in p.read_text():
+            texts[str(p.relative_to(root))] = p.read_text()
+    seen = {}
+    for name, body in texts.items():
+        for cmd in re.findall(r"(?:sudo |`)ocw-updater ([a-z][a-z-]*)", body):
+            seen.setdefault(cmd, set()).add(name)
+    assert "status" in seen
+    for cmd, where in sorted(seen.items()):
+        assert cmd in subs or cmd in APP_COMMANDS, "ocw-updater %s is named in %s but the command line has no such command" % (cmd, sorted(where))
+        assert cmd in wrapper, "ocw-updater %s is named in %s but the root wrapper does not forward it" % (cmd, sorted(where))
+    assert "log" not in seen, "`ocw-updater log` is not forwarded by installed wrappers; name `status --report` instead"
+
+
+def test_status_report_is_the_report_command_with_the_same_exit_codes(m, capsys):
+    cid = "upg-00005620"
+    m.quiet_app()
+    assert _damaged_run(m, cid) == "rolled_back"
+    capsys.readouterr()
+    rc_status = ocw_cli.main(["status", "--report"], m.cfg(), m.host)
+    out_status = capsys.readouterr().out
+    rc_log = ocw_cli.main(["log"], m.cfg(), m.host)
+    out_log = capsys.readouterr().out
+    assert rc_status == rc_log == 3 and out_status == out_log and cid in out_status
+    assert ocw_cli.main(["status", "--report", cid], m.cfg(), m.host) == 3 and capsys.readouterr().out == out_log
+    assert ocw_cli.main(["status", "--report", "--list"], m.cfg(), m.host) == 0 and cid in capsys.readouterr().out
+    assert ocw_cli.main(["status", "--report", "--json"], m.cfg(), m.host) == 3 and json.loads(capsys.readouterr().out)
+    assert ocw_cli.main(["status", cid], m.cfg(), m.host) != 0     # a reference without --report is refused, not guessed at
+    assert "status --report" in capsys.readouterr().err
+    assert "Report: sudo ocw-updater status --report " + cid in _status_text(m, capsys)
+
+
+def _status_text(m, capsys):
+    capsys.readouterr()
+    ocw_cli.main(["status"], m.cfg(), m.host)
+    return capsys.readouterr().out
+
+
+# 10. the maintenance page does not outlive the failure --------------------------------------------------------------------------
+
+def _flag(m):
+    return m.opt / "maintenance" / "active.html"
+
+
+def test_clear_failure_removes_the_page_when_the_application_is_healthy_and_says_so(m, capsys):
+    m.quiet_app(marker_ago=None)
+    assert _damaged_run(m, "upg-00005630") == "failed_needs_operator"
+    assert _flag(m).exists()
+    m.host.start_unit_for_test = None
+    capsys.readouterr()
+    assert ocw_cli.main(["clear-failure"], m.cfg(), m.host) == 0
+    out = capsys.readouterr().out
+    # the service is stopped on purpose after a damaged archive: the page is left up and the command says why
+    assert _flag(m).exists() and "does not answer /healthz" in out
+    m.host.units["opa-compliance-wizard"]["ActiveState"] = "active"
+    m.host.serving["opa-compliance-wizard"] = "5.46.0"
+    capsys.readouterr()
+    assert ocw_cli.main(["clear-failure"], m.cfg(), m.host) == 0
+    out = capsys.readouterr().out
+    assert not _flag(m).exists() and "The maintenance page was removed" in out and "signed-in page" in out
+    assert any(e["action"] == "upgrade.maintenance_removed" for e in m.audit_actions())
+    capsys.readouterr()
+    ocw_cli.main(["clear-failure"], m.cfg(), m.host)
+    assert "not up" in capsys.readouterr().out
+
+
+def test_clear_failure_leaves_the_page_while_a_run_is_in_progress(m, capsys):
+    _flag(m).parent.mkdir(exist_ok=True)
+    _flag(m).write_text("<html></html>")
+    st = {"correlation_id": "upg-00005631", "step": "backup", "result": None}
+    (m.data / "upgrade").mkdir(exist_ok=True)
+    (m.data / "upgrade" / "state.json").write_text(json.dumps(st))
+    capsys.readouterr()
+    assert ocw_cli.main(["clear-failure"], m.cfg(), m.host) == 0
+    assert _flag(m).exists() and "in progress" in capsys.readouterr().out
+
+
+def test_status_shows_the_page_and_calls_it_a_problem_when_the_application_is_healthy(m, capsys):
+    capsys.readouterr()
+    ocw_cli.main(["status"], m.cfg(), m.host)
+    assert "Maintenance page: off" in capsys.readouterr().out
+    _flag(m).parent.mkdir(exist_ok=True)
+    _flag(m).write_text("<html></html>")
+    m.host.units["opa-compliance-wizard"]["ActiveState"] = "active"
+    m.host.serving["opa-compliance-wizard"] = "5.46.0"
+    ocw_cli.main(["status"], m.cfg(), m.host)
+    out = capsys.readouterr().out
+    assert "Maintenance page: ON (since" in out and "PROBLEM" in out and "clear-failure" in out
+    ocw_cli.main(["status", "--json"], m.cfg(), m.host)
+    j = json.loads(capsys.readouterr().out)
+    assert j["maintenance_page"]["on"] and j["maintenance_page"]["problem"]
+
+
+def test_system_health_has_an_item_for_a_page_left_up():
+    from server import obs_health
+    state = {"flag": "2026-12-03T22:00:00Z", "run": None}
+    h = obs_health.HealthMonitor("/tmp", "5.60.0", lambda: "/tmp/db", updater_run_fn=lambda: state["run"],
+                                 maintenance_fn=lambda: state["flag"])
+    h._eval_maintenance_flag(state["run"], 1000.0)
+    it = h._items["updater.maintenance_page"]
+    assert it["state"] == "critical" and "no upgrade is running" in it["reading"] and "clear-failure" in it["what_to_do"]
+    state["run"] = {"step": "backup", "result": None}
+    h._eval_maintenance_flag(state["run"], 1100.0)
+    assert h._items["updater.maintenance_page"]["state"] == "ok"
+    state["flag"], state["run"] = None, None
+    h._eval_maintenance_flag(None, 1200.0)
+    assert h._items["updater.maintenance_page"]["state"] == "ok" and h._items["updater.maintenance_page"]["reading"] == "Off."
+
+
+def test_the_app_reads_the_flag_without_touching_it(tmp_path, monkeypatch):
+    from server.updater import service
+    monkeypatch.setenv("OPA_OPT_DIR", str(tmp_path))
+    assert service.maintenance_flag() is None
+    (tmp_path / "maintenance").mkdir()
+    (tmp_path / "maintenance" / "active.html").write_text("x")
+    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$", service.maintenance_flag())
+    (tmp_path / "maintenance" / "active.html").unlink()
+    (tmp_path / "real").write_text("x")
+    (tmp_path / "maintenance" / "active.html").symlink_to(tmp_path / "real")
+    assert service.maintenance_flag() is None        # a link is not the flag
+
+
+def test_the_manual_restore_steps_end_with_taking_the_page_down():
+    text = (Path(__file__).resolve().parent.parent / "docs" / "troubleshooting.md").read_text()
+    section = text.split("## Restore a backup by hand", 1)[1].split("## Common conditions", 1)[0]
+    assert "sudo ocw-updater clear-failure" in section and "signed-in page" in section and "maintenance page" in section

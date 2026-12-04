@@ -199,7 +199,7 @@ check no longer releases SQLite's locks. What it **does not** have: a report of 
 bundle as before), a check of the archive between the old version's stop and the new version's start, an automatic restore, and a
 maintenance page before the backup starts. **Your recovery from a damaged archive in that run is therefore the pre-upgrade copy and
 the steps in [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand).** The new updater is installed when the run
-completes, and `ocw-updater log` works from then on.
+completes, and `ocw-updater status --report` works from then on.
 
 A server on 5.58.2 or older never had the fault, and its old version is safe to stop. The case that needs care is a server that is
 running 5.59.0 or 5.59.1.
@@ -231,9 +231,9 @@ it checked. It exists even if the updater is stopped part way (for example by a 
 
 - **On the Updates page** (administrators): **Run details** on the last run, and on each run in the history, opens the report; **Download report** saves
   it as a text file to attach to a ticket (**Download data (JSON)** and **Copy report** are beside it).
-- **On the server:** `sudo ocw-updater log` prints the report of the last run. It works when the web application is down.
-  `sudo ocw-updater log <reference>` prints a named run, `sudo ocw-updater log --list` lists the runs with their result and reference,
-  and `sudo ocw-updater log --json` prints the same facts in a form a script can read. `ocw-updater status` ends with the command for
+- **On the server:** `sudo ocw-updater status --report` prints the report of the last run. It works when the web application is down.
+  `sudo ocw-updater status --report <reference>` prints a named run, `sudo ocw-updater status --report --list` lists the runs with their result and reference,
+  and `sudo ocw-updater status --report --json` prints the same facts in a form a script can read. `ocw-updater status` ends with the command for
   the last run (a "Report:" line).
 - **In the support bundle:** the report is the first file in it.
 - **On disk:** `<data folder>/upgrade/reports/<reference>/` holds `report.txt` and `report.jsonl` (root-owned, group-readable by the
@@ -301,7 +301,7 @@ version was started again.
 
 ### If the archive is damaged during an upgrade
 
-1. Run `sudo ocw-updater log` and read RESULT and ARCHIVE. If they say the archive was **restored**, you have nothing to do: the
+1. Run `sudo ocw-updater status --report` and read RESULT and ARCHIVE. If they say the archive was **restored**, you have nothing to do: the
    previous version is running on the backup taken at the start of the upgrade, and the report says what that means. Keep the
    damaged copy.
 2. If they say **damaged, not restored**, the service is stopped on purpose. Do not start it. Follow
@@ -323,7 +323,7 @@ found damaged right after the old version stops, the updater may put back the co
 that nothing was written in between; see [The archive check and the automatic restore](#the-archive-check-and-the-automatic-restore).) The Updates page offers it too, naming the exact copy; the database
   it replaces is moved aside, never deleted. Do this only if the maintainers tell you to, and after you have the support bundle.
 - If the rollback itself fails, nginx shows a page saying an operator is needed, a `CRIT` line goes to the journal, `upgrade.failed` is
-  written to the Audit Log, the state is `failed_needs_operator`, and a bundle is written. `sudo ocw-updater log` says what happened
+  written to the Audit Log, the state is `failed_needs_operator`, and a bundle is written. `sudo ocw-updater status --report` says what happened
 and what to do (from 5.60.0), and so does `ocw-updater status`. Only
   `sudo ocw-updater clear-failure` on the server ends that state; the Updates page does not offer it.
 - A version that failed is not tried again until `sudo ocw-updater clear-failure`; after two failures it stays off.

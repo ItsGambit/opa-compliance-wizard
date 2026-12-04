@@ -144,7 +144,7 @@ def test_rollback_failure_leaves_maintenance_page_state_and_bundle(m):
     st = m.read_state()
     assert result == "failed_needs_operator" and st["result"] == "failed_needs_operator"
     page = (m.opt / "maintenance" / "active.html").read_text()
-    assert "ocw-updater log" in page and "5.47" not in page
+    assert "ocw-updater status --report" in page and "5.47" not in page
     assert st["bundle"]
     failed = [e for e in m.audit_actions() if e["action"] == "upgrade.failed"][-1]["details"]
     assert failed["reason_code"] == "rollback_failed" and failed["rollback"].startswith("failed")

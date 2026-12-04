@@ -106,7 +106,7 @@ def test_a_record_cut_off_by_a_kill_says_the_updater_stopped(m, capsys):
 def test_status_points_to_the_report(m, capsys):
     cid = failed_run(m)
     cli(m, "status")
-    assert f"Report: sudo ocw-updater log {cid}" in capsys.readouterr().out
+    assert f"Report: sudo ocw-updater status --report {cid}" in capsys.readouterr().out
 
 
 # --- the maintenance page -----------------------------------------------------------------------------------------------------
@@ -114,7 +114,7 @@ def test_status_points_to_the_report(m, capsys):
 def test_the_page_for_a_failed_run_has_the_reference_the_next_step_and_no_data_claim(m):
     cid = failed_run(m)
     page = open(m.cfg().maintenance_page, encoding="utf-8").read()
-    assert cid in page and "sudo ocw-updater log" in page and "An administrator needs to act" in page
+    assert cid in page and "sudo ocw-updater status --report" in page and "An administrator needs to act" in page
     assert "refresh" not in page.lower().split("<style>")[0]          # it does not claim to be about to finish
     for phrase in BANNED:
         assert phrase not in page
@@ -130,7 +130,7 @@ def test_every_page_state_is_short_true_and_free_of_banned_phrases(mode):
         assert phrase not in text
     refresh = 'http-equiv="refresh"' in html
     assert refresh == (mode != "needs_operator")
-    assert ("sudo ocw-updater log" in html) == (mode == "needs_operator")
+    assert ("sudo ocw-updater status --report" in html) == (mode == "needs_operator")
     assert len(ocw_surface.PAGE_COPY[mode][1]) < 220
 
 
@@ -150,11 +150,11 @@ def test_the_startup_message_makes_no_claim_about_the_data():
 # --- alerts -----------------------------------------------------------------------------------------------------------------------
 
 def test_alert_text_has_a_summary_the_reference_and_the_next_step_only():
-    run = {"result": "failed_needs_operator", "correlation_id": "upg-00000301", "next_step": "On the server, run `sudo ocw-updater log` to see what happened.",
+    run = {"result": "failed_needs_operator", "correlation_id": "upg-00000301", "next_step": "On the server, run `sudo ocw-updater status --report` to see what happened.",
            "operator_reason": "secret-token-123 /opt/x", "reason_text": "x"}
     what, todo = ocw_surface.alert_texts(run)
     assert what.startswith("The last upgrade failed") and "operator is needed" in what and "upg-00000301" in what
-    assert "ocw-updater log" in todo
+    assert "ocw-updater status --report" in todo
     assert "secret-token-123" not in what + todo and "/opt" not in what + todo
     assert ocw_surface.alert_texts({"result": "completed"}) is None
     assert "upg-" not in ocw_surface.alert_texts({"result": "failed", "correlation_id": "bad id!"})[0]
