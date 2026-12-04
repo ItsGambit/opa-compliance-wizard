@@ -630,7 +630,56 @@ _LOGO = ('<svg width="20" height="20" viewBox="0 0 32 32" role="img" aria-label=
          'fill="none" stroke="#F59E0B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 
 
-def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, reference=None):
+def _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at=None):
+    """The run's progress as a data block inside the maintenance page. While the page is up nginx answers every request with it
+    (status 503), so the Updates page of an administrator who is watching reads its steps from here and keeps them moving while the
+    application is stopped. It is data, not a program: a JSON block in a type no browser runs, so the page's "no scripts" policy
+    holds and nothing is fetched. Step names, times and the run reference only: no version, no path, no host, no reason text."""
+    done = []
+    for d in (steps or [])[:24]:
+        if isinstance(d, dict) and isinstance(d.get("step"), str) and d["step"] in STEP_ORDER:
+            sec = d.get("seconds")
+            at = d.get("at")
+            done.append({"step": d["step"], "at": at if isinstance(at, str) and _ISO_Z.match(at) else None,
+                         "seconds": sec if isinstance(sec, (int, float)) and not isinstance(sec, bool) else None})
+    data = {"v": 1, "mode": mode, "step": step if step in STEP_ORDER else None, "step_no": step_no, "step_total": step_total,
+            "expected_seconds": int(expected_seconds or 0), "started_at": iso(started_at) if isinstance(started_at, (int, float)) else None,
+            "step_started_at": step_started_at if isinstance(step_started_at, str) and _ISO_Z.match(step_started_at) else None,
+            "reference": reference if reference and ocw_surface.RUN_ARG.match(reference) else None, "steps_done": done}
+    return ('<script type="application/json" id="ocw-progress">%s</script>'
+            % json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
+
+
+_ISO_Z = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$")
+
+
+def _steps_list_html(steps, current, step_started_at=None):
+    """Every step of the run with its state and time, for whoever sees the maintenance page instead of the application. The page
+    reloads itself every 5 seconds, so the list moves without a script."""
+    if not steps and not current:
+        return ""
+    done = {d.get("step"): d for d in steps or [] if isinstance(d, dict)}
+    since = ""
+    if isinstance(step_started_at, str) and _ISO_Z.match(step_started_at):
+        since = "since %s UTC" % step_started_at[11:19]
+    rows = []
+    for sid in STEP_ORDER:
+        d = done.get(sid)
+        if d:
+            sec = d.get("seconds")
+            mark, state = "&#10003;", "done"
+            tail = ocw_report.human_seconds(sec) if isinstance(sec, (int, float)) and not isinstance(sec, bool) else ""
+        elif sid == current:
+            mark, state, tail = "&#9679;", "now", since
+        else:
+            mark, state, tail = "&#9675;", "later", ""
+        rows.append('<li class="%s"><span aria-hidden="true">%s</span><span>%s <span class="st">(%s)</span></span><span class="t">%s</span></li>'
+                    % (state, mark, html.escape(STEP_LABEL.get(sid, sid)), {"done": "done", "now": "in progress", "later": "waiting"}[state],
+                       html.escape(tail)))
+    return '<h2 class="sh">Steps</h2><ol class="steps">%s</ol>' % "".join(rows)
+
+
+def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, reference=None, steps=None, step=None, step_started_at=None):
     """mode: one of ocw_surface.MODES. No version numbers (hosted mode keeps the version off the network) and no claim about the
     stored data: the page says what the service is doing, the run reference and, for an operator, where to read the report."""
     if mode not in ocw_surface.MODES:
@@ -641,6 +690,8 @@ def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, re
     facts = ocw_surface.facts_html(mode, started_at, reference, step_no, step_total, expected_seconds)
     refresh = '<meta http-equiv="refresh" content="5">' if mode != "needs_operator" else ""
     admin = f"<p>{ocw_surface.ADMIN_LINE}</p>" if mode == "needs_operator" else ""
+    steps_list = _steps_list_html(steps, step, step_started_at) if mode != "needs_operator" else ""
+    progress = _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">{refresh}<title>OPA Compliance Wizard</title>
@@ -652,11 +703,13 @@ h1{{margin:0 0 8px;font-size:18px;font-weight:600;display:flex;align-items:cente
 .kv{{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12px;margin:14px 0;padding:12px;background:#111114;border:1px solid #2a2a30;border-radius:8px}}
 code{{font-family:ui-monospace,Menlo,monospace;font-size:12px}}.note{{font-size:12px;color:#9a9aa4;margin:0}}
 .spin{{display:inline-block;width:14px;height:14px;border-radius:999px;border:2px solid #1662DD;border-top-color:transparent;flex:none}}
+.sh{{margin:0 0 4px;font-size:12px;font-weight:600;color:#d1d1d6}}.steps{{list-style:none;margin:0 0 14px;padding:0;font-size:12px}}
+.steps li{{display:flex;gap:8px;padding:3px 0;color:#9a9aa4}}.steps li.done{{color:#d1d1d6}}.steps li.now{{color:#f4f4f5;font-weight:600}}.steps .t{{margin-left:auto;white-space:nowrap}}
 .brand{{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:#d1d1d6;margin-bottom:18px}}</style></head>
 <body><div class="page"><main class="box" role="main"><div class="brand">{_LOGO}<span>OPA Compliance Wizard <span style="font-weight:400;color:#9a9aa4">· Evidence for OPA audits</span></span></div>
 <h1>{spin}{title}</h1><p>{body}</p><div class="kv">{facts}</div>
 {admin}
-<p class="note">An independent open-source tool. Not affiliated with or endorsed by Okta, Inc.</p></main></div></body></html>
+{steps_list}<p class="note">An independent open-source tool. Not affiliated with or endorsed by Okta, Inc.</p></main></div>{progress}</body></html>
 """
 
 
@@ -859,7 +912,10 @@ class Updater:
             os.makedirs(self.cfg.maintenance_dir, exist_ok=True)
             shown_at = self.host.now() if mode == "needs_operator" else (parse_iso(self.st["started_at"]) or self.host.now())  # needs_operator shows when it stopped
             html = maintenance_html(mode, shown_at, no, len(STEP_ORDER),
-                                    expected or self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"))
+                                    expected or self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"),
+                                    steps=self.st.get("steps_done"), step=step,
+                                    # the page is written as its step begins (the backup's page just before the step is recorded)
+                                    step_started_at=self.st.get("step_started_at") if self.st.get("step") == step else iso(self.host.now()))
             tmp = self.cfg.maintenance_page + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(html)

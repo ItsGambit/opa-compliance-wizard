@@ -2,7 +2,27 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, XCircle } from 'lucide-react'
 import type { UpgradeRun } from '../../types'
 import { HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, UPGRADE_STEPS, clockIn, formatDuration } from '../../utils/upgradeFlow'
+import { useQuery } from '@tanstack/react-query'
+import { ApiError, fetchUpgradeReport } from '../../api/client'
 import { Badge, CARD_TITLE, KV, Row } from './parts'
+import { RUN_DETAILS_COPY, RunDetailsBody } from './RunDetails'
+
+/** 5.60.0: the run's report, open, under the result of an upgrade the admin has just watched (the same report as "Run details" in
+ * the history). It loads by itself and never takes the keyboard focus. Renders nothing without a run reference. */
+export function RunReportCard({ run }: { run: string | null | undefined }) {
+  const q = useQuery({ queryKey: ['upgrade_report', run], queryFn: () => fetchUpgradeReport(run!), enabled: !!run, retry: 2, staleTime: 60_000 })
+  if (!run) return null
+  const missing = q.error instanceof ApiError && q.error.status === 404
+  return (
+    <section className="card p-4" aria-labelledby="t-report">
+      <h2 className={CARD_TITLE} id="t-report">Upgrade report</h2>
+      {q.isPending && <p className="text-xs text-text-dim mt-2 mb-0" role="status">{RUN_DETAILS_COPY.loading}</p>}
+      {missing && <p className="text-xs text-text-dim mt-2 mb-0">{RUN_DETAILS_COPY.none}</p>}
+      {q.isError && !missing && <p className="text-xs text-loss mt-2 mb-0" role="alert">{RUN_DETAILS_COPY.failed}</p>}
+      {q.data && <RunDetailsBody report={q.data} run={run} />}
+    </section>
+  )
+}
 
 /** 5.53.0: every step of a run with what became of it and when (the same list the progress card showed live), then the health checks.
  * Works from the progress-only run too: times and pass or fail, no step details. */
@@ -83,17 +103,22 @@ export function UpgradeFinishedCard({ run, zone, autoReloadSeconds = 10, onReloa
           <Row label="Health checks">{checks.length > 0 ? `${passed} of ${HEALTH_CHECK_ORDER.length} passed` : 'passed (the updater only finishes an upgrade when they do)'}</Row>
           <Row label="Correlation"><code className="font-mono text-xs">{run.correlation_id}</code></Row>
         </div>
-        <div className="flex items-center gap-3 flex-wrap mt-3" role="status">
+        {/* Said once when the result appears; the countdown below changes every second and is not announced. */}
+        <p className="sr-only" role="status">
+          Upgraded to {run.version_to}. Every step and the report are below.{Number.isFinite(autoReloadSeconds) ? ` This page reloads in ${autoReloadSeconds} seconds unless you choose Keep this summary open.` : ''}
+        </p>
+        <div className="flex items-center gap-3 flex-wrap mt-3">
           <button type="button" className="btn-primary" onClick={onReload}>Reload on {run.version_to} now</button>
           {!kept && Number.isFinite(autoReloadSeconds)
             ? <>
-              <span className="text-xs text-text-dim">Reloading by itself in {Math.max(left, 0)} s so this page runs the new version.</span>
+              <span className="text-xs text-text-dim">Reloading by itself in {Math.max(left, 0)} s so this page runs the new version. The steps and the report stay under Upgrade history.</span>
               <button type="button" className="btn-secondary !text-text-dim" onClick={() => setKept(true)}>Keep this summary open</button>
             </>
             : <span className="text-xs text-text-dim">This page still runs the old version until you reload.</span>}
         </div>
       </section>
       <StepSummary run={run} zone={zone} />
+      <RunReportCard run={run.correlation_id} />
     </div>
   )
 }

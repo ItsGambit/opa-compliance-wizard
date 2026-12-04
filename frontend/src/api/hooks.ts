@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth, fetchWhatsNew } from './observability'
+import { ApiError } from './client'
+import { pollStreak, retryDelayMs } from '../utils/upgradeOutage'
 import { STATUS_POLL_SECONDS } from '../types/observability'
 import type { AuditLogEntry } from '../types'
 import {
@@ -79,18 +81,29 @@ export function useSettingsStatus(area: 'settings' | 'updates', enabled = true) 
   })
 }
 
+/** Counts the asks in a row that got nothing usable, for the back-off below. An answer from the application (also a refusal) and
+ * the maintenance page with its progress both count as answers: the page is served at once and its steps are worth reading every 2 s. */
+function withStreak<T>(p: Promise<T>): Promise<T> {
+  return p.then(v => { pollStreak.ok(); return v }, e => {
+    if (e instanceof ApiError && ((e.status > 0 && e.status < 500) || e.maintenance)) pollStreak.ok()
+    else pollStreak.fail()
+    throw e
+  })
+}
+
 /** 5.46.0: the update-check status. Admin-only on the server, so it is only
  * asked for when the caller can admin; refreshed gently (the check itself
  * runs once a day on the server). */
 export function useUpgradeStatus(enabled: boolean, pollMs?: number) {
   return useQuery({
     queryKey: ['upgrade_status'],
-    queryFn: () => fetchUpgradeStatus(),
+    queryFn: () => withStreak(fetchUpgradeStatus()),
     enabled,
     staleTime: pollMs ? 0 : 60_000,
     // 5.48.0: while an upgrade is starting or running the page polls (2 s). The server restarts underneath it, so a failed
     // poll is not retried here (the next tick is the retry) and the last good answer stays on screen.
-    refetchInterval: pollMs ?? 10 * 60_000,
+    // 5.60.0: slower asks while nothing answers at all (2 s, then up to 8 s), back to 2 s at the first answer or maintenance page.
+    refetchInterval: pollMs ? () => retryDelayMs(pollStreak.get()) : 10 * 60_000,
     ...(pollMs ? { retry: false, refetchIntervalInBackground: true } : {
       // 5.53.0: a locked answer is final (retrying it only keeps the page on "Loading…"); anything else gets the usual few tries.
       retry: (count: number, err: unknown) => !isSettingsLockedError(err) && count < 3,
@@ -116,7 +129,7 @@ export function useServerHealth(enabled: boolean) {
 export function useUpgradeNotice(pollMs?: number) {
   return useQuery({
     queryKey: ['upgrade_notice'],
-    queryFn: fetchUpgradeNotice,
+    queryFn: () => fetchUpgradeNotice(),
     refetchOnWindowFocus: true,
     staleTime: pollMs ? 0 : 30_000,
     // 5.53.0: the Updates page asks every 2 s while an upgrade runs, so its step list keeps moving when the status is locked.

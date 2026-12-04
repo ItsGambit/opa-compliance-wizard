@@ -1,7 +1,9 @@
 /** 5.53.0: the upgrade's steps stay on screen through the restart, and the page shows the result before it reloads. */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, fetchAuditLog, fetchUpgradeNotice, fetchUpgradeStatus, fetchVersion, fetchWhoami } from '../api/client'
+import { ApiError, fetchAuditLog, fetchUpgradeNotice, fetchUpgradeReport, fetchUpgradeStatus, fetchVersion, fetchWhoami } from '../api/client'
+import { FAILED_REPLAY } from '../test/upgradeReportFixture'
+import type { MaintenanceProgress } from '../utils/upgradeOutage'
 import { renderWithClient } from '../test/renderWithClient'
 import { makePreview, makeRun, makeStatus, makeUpgrade, NEWER } from '../test/upgradeFixtures'
 import type { UpgradeNotice, UpgradeNoticeRun } from '../types'
@@ -10,7 +12,7 @@ import { UpdatesPage } from './UpdatesPage'
 vi.mock('../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../api/client')>()),
   fetchUpgradeStatus: vi.fn(), checkUpgradeNow: vi.fn(), fetchAuditLog: vi.fn(), backfillMfaLogEvents: vi.fn(),
-  fetchWhoami: vi.fn(), fetchVersion: vi.fn(), reviewUpgrade: vi.fn(), fetchUpgradeNotice: vi.fn(),
+  fetchWhoami: vi.fn(), fetchVersion: vi.fn(), reviewUpgrade: vi.fn(), fetchUpgradeNotice: vi.fn(), fetchUpgradeReport: vi.fn(),
 }))
 vi.mock('../hooks/useToast', () => ({ toast: vi.fn() }))
 
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.mocked(fetchVersion).mockResolvedValue({ version: '5.46.0' })           // this browser loaded the OLD interface
   vi.mocked(fetchUpgradeNotice).mockResolvedValue({ kind: 'none' } as UpgradeNotice)
   vi.mocked(fetchAuditLog).mockResolvedValue({ entries: [] })
+  vi.mocked(fetchUpgradeReport).mockRejectedValue(new ApiError('Not found', 404))
 })
 
 /** Advance fake time in whole seconds, one act() each, so React commits between the ticks (the countdown re-arms itself after every render). */
@@ -73,12 +76,12 @@ describe('through the restart', () => {
       expect(states()).toEqual(['done', 'done', 'done', 'done', 'done', 'done', 'current', 'todo', 'todo'])
 
       await seconds(2)                                                                           // the poll fails
-      expect((await screen.findAllByText(/Restarting — this normally takes under a minute/)).length).toBeGreaterThan(0)
+      expect((await screen.findAllByText(/The server is not answering: step 7 of 9, restarting\./)).length).toBeGreaterThan(0)
       expect(screen.getByText('Upgrading to 5.48.0')).toBeTruthy()                               // the steps are still there, not a bare spinner
       expect(states()).toEqual(['done', 'done', 'done', 'done', 'done', 'done', 'current', 'todo', 'todo'])
       expect(screen.queryByText(/Upgraded to/)).toBeNull()
 
-      await seconds(9)                                                                           // more failures, then the new version answers
+      await seconds(16)                                                                          // more failures (asked again more slowly), then the new version answers
       expect(await screen.findByRole('heading', { name: /Upgraded to 5\.48\.0 in 52 seconds/ })).toBeTruthy()
       expect(screen.getByText('5.46.0 → 5.48.0')).toBeTruthy()
       expect(screen.getAllByText('8 of 8 passed').length).toBeGreaterThan(0)
@@ -191,5 +194,102 @@ describe('Updates locked while the upgrade runs (403 settings_locked)', () => {
       expect(screen.getByText(/Updates locked again/)).toBeTruthy()
       expect(screen.getByText(/Maintenance page in place; current → releases\/5\.48\.0/)).toBeTruthy()   // the detail from the earlier status survives
     } finally { vi.useRealTimers() }
+  })
+})
+
+/** 5.60.0: from the backup onwards nginx answers every request with the maintenance page (503). The page used to sit on "Backup"
+ * until the new version answered; now it reads the steps out of that page and shows each one as it happens. */
+describe('every step through the outage', () => {
+  const maintenance = (n: number, over: Partial<MaintenanceProgress> = {}) => {
+    const err = new ApiError('Request failed with status 503', 503)
+    err.maintenance = { mode: 'upgrading', step: IDS[n - 1], step_no: n, step_total: 9, expected_seconds: 60, started_at: '2026-10-21T02:30:02Z',
+      step_started_at: '2026-10-21T02:30:30Z', reference: 'upg-7f3a9c2e', steps_done: stepsDone(n - 1), ...over }
+    return err
+  }
+  /** The page has switched to its 2-second poll, where a failed ask is not retried by itself. */
+  const polling = (client: { getQueryCache: () => { find: (f: { queryKey: string[] }) => { options: { retry?: unknown } } | undefined } }) =>
+    waitFor(() => expect(client.getQueryCache().find({ queryKey: ['upgrade_status'] })!.options.retry).toBe(false))
+  const expectStates = (doneCount: number) => expect(states()).toEqual([...Array(doneCount).fill('done'), 'current', ...Array(8 - doneCount).fill('todo')])
+  const announced = () => screen.getAllByRole('status').map(el => el.textContent).join(' | ')
+
+  it('shows the backup, the switch, the restart and the health checks one after another, then the result with the report', async () => {
+    const BACKUP = makeRun({ result: null, step: 'backup', seconds: null, updated_at: '2026-10-21T02:30:20Z', step_started_at: '2026-10-21T02:30:18Z', steps_done: stepsDone(4), health: [] })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(statusWith(BACKUP, '5.46.0'))
+    vi.mocked(fetchUpgradeReport).mockResolvedValue(FAILED_REPLAY)
+    const { client } = renderWithClient(<UpdatesPage onOpenKeys={() => {}} reloadAfterSeconds={Infinity} />)
+    const next = async (answer: unknown) => {
+      if (answer instanceof Error) vi.mocked(fetchUpgradeStatus).mockRejectedValueOnce(answer)
+      else vi.mocked(fetchUpgradeStatus).mockResolvedValueOnce(answer as never)
+      await act(async () => { await client.refetchQueries({ queryKey: ['upgrade_status'] }) })
+      if (answer instanceof Error) await waitFor(() => expect(client.getQueryState(['upgrade_status'])!.error).toBe(answer))
+    }
+    await screen.findByText('Upgrading to 5.48.0')
+    await polling(client)
+    expectStates(4)
+    expect(announced()).toContain('Upgrading: step 5 of 9, Backup.')
+
+    await next(maintenance(5, { mode: 'backing_up', expected_seconds: 240 }))
+    expectStates(4)
+    expect(announced()).toContain('The server is paused while the updater makes a safety copy of the stored data: step 5 of 9, backup.')
+    expect(screen.getByText(/Estimated from the archive's size: about 4 minutes\. It has run for /)).toBeTruthy()
+
+    await next(maintenance(6))
+    expectStates(5)
+    expect(announced()).toContain('The server is restarting: step 6 of 9, switching.')
+
+    await next(new ApiError('Bad Gateway', 502))                                // one ask with nothing usable: nothing moves back
+    expectStates(5)
+    await next(new TypeError('Failed to fetch'))
+    expectStates(5)
+
+    await next(maintenance(7))
+    expectStates(6)
+    expect(announced()).toContain('step 7 of 9, restarting.')
+    await next(maintenance(8))
+    expectStates(7)
+    expect(announced()).toContain('step 8 of 9, health checks.')
+    expect(screen.queryByText(/Upgraded to/)).toBeNull()
+
+    // the announcement is one short sentence; the clock that changes every second is not inside any live region
+    for (const el of screen.getAllByRole('status')) expect(el.textContent).not.toMatch(/elapsed|It has run for/)
+
+    await next(statusWith(COMPLETED, '5.48.0'))
+    expect(await screen.findByRole('heading', { name: /Upgraded to 5\.48\.0 in 52 seconds/ })).toBeTruthy()
+    expect(states()).toEqual(Array(9).fill('done'))
+    const steps = screen.getAllByRole('listitem').filter(li => li.getAttribute('data-state'))
+    expect(steps[4].textContent).toMatch(/Backup.*\d\d:\d\d:\d\d · 7 s/)
+    // the run's report is open under the result, and the keyboard focus was left alone
+    expect(await screen.findByRole('heading', { name: 'Upgrade report' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: /step by step/ })).toBeTruthy()
+    expect(vi.mocked(fetchUpgradeReport)).toHaveBeenCalledWith('upg-7f3a9c2e')
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('after the reload the history entry of the run opens with its report', async () => {
+    const reload = vi.fn()
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...window.location, reload } })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(statusWith(COMPLETED, '5.48.0'))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} reloadAfterSeconds={Infinity} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reload on 5.48.0 now' }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem('opa.upgradeRunDetails')).toBe('upg-7f3a9c2e')
+  })
+
+  it('a run that ends rolled back shows the failure and its report, not a bare result', async () => {
+    const ROLLED = makeRun({ result: 'rolled_back', step: 'rolled_back', failed_step: 'health_check', reason_code: 'health_healthz', rolled_back_to: '5.46.0', steps_done: stepsDone(7), updated_at: new Date().toISOString() })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(statusWith(makeRun({ result: null, step: 'health_check', seconds: null, steps_done: stepsDone(7), health: [] }), '5.46.0'))
+    vi.mocked(fetchUpgradeReport).mockResolvedValue(FAILED_REPLAY)
+    const { client } = renderWithClient(<UpdatesPage onOpenKeys={() => {}} reloadAfterSeconds={Infinity} />)
+    await screen.findByText('Upgrading to 5.48.0')
+    await polling(client)
+    vi.mocked(fetchUpgradeStatus).mockRejectedValueOnce(maintenance(7, { mode: 'rolling_back' }))
+    await act(async () => { await client.refetchQueries({ queryKey: ['upgrade_status'] }) })
+    await waitFor(() => expect(screen.getAllByRole('status').map(el => el.textContent).join(' ')).toMatch(/did not pass its checks\. The server is restarting on the previous version/))
+    const failed = statusWith(ROLLED, '5.46.0')
+    failed.upgrade!.failures = { '5.48.0': { count: 1, last_code: 'health_healthz' } }
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(failed)
+    await act(async () => { await client.refetchQueries({ queryKey: ['upgrade_status'] }) })
+    expect(await screen.findByRole('heading', { name: 'Upgrade report' })).toBeTruthy()
+    expect(screen.queryByText('Upgrading to 5.48.0')).toBeNull()
   })
 })

@@ -1,3 +1,4 @@
+import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upgradeOutage'
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
 import type {
   AccessControlConfig,
@@ -69,6 +70,8 @@ import { browserZone } from '../utils/upgradeFlow'
 export class ApiError extends Error {
   status: number
   body?: ApiErrorBody
+  /** 5.60.0: the upgrade progress inside a maintenance answer (the app is down and nginx answers with its page). */
+  maintenance?: MaintenanceProgress | null
   constructor(message: string, status: number, body?: ApiErrorBody) {
     super(message)
     this.name = 'ApiError'
@@ -137,9 +140,12 @@ async function apiRequest(path: string, init?: RequestInit, { notifySessionExpir
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
   })
   let body: ApiErrorBody | null = null
+  let maintenance: MaintenanceProgress | null = null
   if (!res.ok && res.type !== 'opaqueredirect') {
     try {
-      body = await res.json()
+      // The body is read as text once: JSON is the application's own error; anything else on a 503 may be nginx's maintenance page.
+      const text = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json())
+      try { body = JSON.parse(text) } catch { if (res.status === 503) maintenance = parseMaintenanceProgress(text) }
     } catch {
       // ignore — fall through to generic message
     }
@@ -154,7 +160,9 @@ async function apiRequest(path: string, init?: RequestInit, { notifySessionExpir
     throw err
   }
   if (!res.ok) {
-    throw new ApiError(body?.error || `Request failed with status ${res.status}`, res.status, body ?? undefined)
+    const err = new ApiError(body?.error || `Request failed with status ${res.status}`, res.status, body ?? undefined)
+    err.maintenance = maintenance
+    throw err
   }
   return res
 }
