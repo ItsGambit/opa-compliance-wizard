@@ -31,7 +31,7 @@ const RESULT_TONE: Record<string, 'ok' | 'warn' | 'err'> = {
   completed: 'ok', rolled_back: 'warn', restored_stayed_on_old: 'warn', failed: 'err', failed_needs_operator: 'err', interrupted: 'err',
 }
 const RESULT_WORD: Record<string, string> = {
-  completed: 'Completed', rolled_back: 'Rolled back', restored_stayed_on_old: 'Restored, previous version running', failed: 'Failed, nothing switched',
+  completed: 'Completed', rolled_back: 'Rolled back', restored_stayed_on_old: 'Restored, previous version running', failed: 'Failed',
   failed_needs_operator: 'Failed, operator needed', interrupted: 'Interrupted',
 }
 

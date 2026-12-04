@@ -194,7 +194,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                 )}
                 {run.reason_code === 'archive_restored'
                   ? <li><strong className="text-text">The archive was restored from the backup taken for this upgrade.</strong> Run details names the checks and what the restore means for the data. Syncs continue.</li>
-                  : <li><strong className="text-text">The rollback switched the code back only; it did not change the archive.</strong> Syncs continue.</li>}
+                  : <li><strong className="text-text">The rollback put the previous code back.</strong> What the checks found about the archive is on the Archive line in Run details. Syncs continue.</li>}
                 <li>{run.version_to} will not be retried until an admin clears this failure. {total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: contact the maintainers with the bundle.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
               </ul>
             )}

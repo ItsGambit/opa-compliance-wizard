@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DOWNTIME_NO_SIZE } from '../../utils/upgradeDowntime'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, Play, X } from 'lucide-react'
@@ -99,7 +100,7 @@ export function ScheduledCard({ status, onReschedule, onRunNow, now = Date.now }
           {sched.version} · <Badge tone="ok">Signed hash approved</Badge> sha256 <code className="font-mono text-xs">{shortSha(sched.sha256)}</code>{sched.key_id && <> · key <KeyId id={sched.key_id} /></>}.
           The updater downloads it, verifies it again and refuses it if anything differs from what you approved.
         </Row>
-        <Row label="At the time">Preflight re-runs (disk, no sync running); a running sync finishes first and no new sync starts. Expected downtime about a minute.</Row>
+        <Row label="At the time">Preflight re-runs (disk, no sync running); a running sync finishes first and no new sync starts. Expected downtime: {DOWNTIME_NO_SIZE}; other users see the maintenance page from the start of the backup.</Row>
         <Row label="If the app is down">The upgrade is marked <strong>missed</strong>, shown here, and does not run late. Schedule it again.</Row>
         <Row label="Correlation"><code className="font-mono text-xs">{sched.correlation_id}</code></Row>
       </div>

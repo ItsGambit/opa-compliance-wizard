@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { DOWNTIME_NO_SIZE } from '../../utils/upgradeDowntime'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Info } from 'lucide-react'
 import type { UpgradeStatus } from '../../types'
@@ -164,7 +165,7 @@ export function ScheduleDialog({ open, onOpenChange, status, version, initialMs,
               ) : runTimes.length ? (
                 <>
                   {lastSync && <>Last sync finished {lastSync.toISOString().slice(11, 16)} UTC; </>}a sync runs daily at {runTimes.join(', ')} UTC. The upgrade waits for a running
-                  sync to finish and refuses to start one{suggestion && <>, so <strong>{suggestion} UTC</strong> (after the sync, about a minute of downtime) is a quiet slot</>}.{' '}
+                  sync to finish and refuses to start one{suggestion && <>, so <strong>{suggestion} UTC</strong> (after the sync; downtime is {DOWNTIME_NO_SIZE}) is a quiet slot</>}.{' '}
                   {suggestion && <button type="button" className="btn-secondary !text-xs !py-0.5 !px-2 ml-1" onClick={useSuggestion}>Use {suggestion} UTC</button>}
                 </>
               ) : <>No daily sync is scheduled, so any time is quiet. A running sync would finish first, and no new sync starts during the upgrade.</>}

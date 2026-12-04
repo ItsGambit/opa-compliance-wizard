@@ -54,7 +54,8 @@ describe('03 available, reviewed', () => {
     expect(screen.getByText(/min_upgrade_from/)).toBeTruthy()
     expect(screen.getByText(/Migration 11 is not rollback-safe/)).toBeTruthy()
     expect(screen.getByText('All passed')).toBeTruthy()
-    expect(screen.getByText(/About 50 seconds\./)).toBeTruthy()
+    expect(screen.getByText(/About 2 minutes\./)).toBeTruthy()   // 1.1 GB archive: the backup (88 s) plus the restart (50 s)
+    expect(screen.getByText(/Most of it is the backup/)).toBeTruthy()
     expect((screen.getByRole('button', { name: /Upgrade now/ }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: /Schedule/ }) as HTMLButtonElement).disabled).toBe(false)
   })
@@ -421,7 +422,8 @@ describe('09 success and 10 failure', () => {
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByText('The upgrade to 5.48.0 failed and was rolled back automatically')).toBeTruthy()
     expect(screen.getByText(/health_healthz/, { selector: 'code' })).toBeTruthy()
-    expect(screen.getByText(/The rollback switched the code back only/)).toBeTruthy()
+    expect(screen.getByText(/The rollback put the previous code back\./)).toBeTruthy()
+    expect(screen.queryByText(/did not change the archive/)).toBeNull()   // no claim about the archive without a check
     const link = screen.getByRole('link', { name: /Download support bundle/ }) as HTMLAnchorElement
     expect(link.getAttribute('href')).toBe('/api/upgrade/bundle?name=ocw-support-5.46.0-to-5.48.0-20261021T023158Z-k4q9.tar.gz')
     expect(screen.getByText(/Nothing is sent automatically/)).toBeTruthy()

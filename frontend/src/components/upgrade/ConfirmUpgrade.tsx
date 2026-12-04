@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { downtimeDetail, downtimeEstimate, downtimeShort } from '../../utils/upgradeDowntime'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, ShieldCheck, Users } from 'lucide-react'
 import { isStepUpRequired, requestUpgrade } from '../../api/client'
@@ -7,7 +8,7 @@ import type { UpgradePreview, UpgradeRequestBody, UpgradeStatus } from '../../ty
 import { formatDateTime } from '../../utils/format'
 import { beginStepUp } from '../../utils/stepUp'
 import { rememberRequested } from '../../utils/upgradeRequested'
-import { agoText, browserZone, formatDuration, formatInZone, formatUtc, serverZoneOf, shortSha, toIsoUtc } from '../../utils/upgradeFlow'
+import { agoText, browserZone, formatInZone, formatUtc, serverZoneOf, shortSha, toIsoUtc } from '../../utils/upgradeFlow'
 import { README_ROLLBACK_URL } from '../../utils/links'
 import { useEnvironments } from '../../api/hooks'
 import { formatBytes } from '../../utils/upgrade'
@@ -47,7 +48,7 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
   const schemaFrom = status.upgrade?.run?.schema_after ?? null
   const lastRun = u?.history.find(h => h.action === 'apply' && h.result === 'completed')
   const downtime = m.downtime_estimate_seconds ?? 60
-  const approxDown = Math.max(downtime + 5, 30)
+  const est = downtimeEstimate(m.downtime_estimate_seconds, preview.db_bytes)
   const twoPerson = !!status.check.second_approval && !isLocal && !second
   const whenMs = second && pending?.when_utc ? Date.parse(pending.when_utc) : choice?.whenMs ?? null
   const isScheduled = (mode === 'schedule' || mode === 'reschedule' || (second && pending && pending.kind !== 'apply')) && whenMs != null
@@ -139,9 +140,9 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
           <Row label="Upgrade"><strong className="text-text text-sm">{preview.installed_version} → {preview.version}</strong>{preview.crosses && preview.crosses.length > 0 && <> (crosses {preview.crosses.join(', ')})</>}</Row>
           <Row label="When">
             {isScheduled && whenMs != null ? (
-              <><Badge tone="warn">Scheduled</Badge>{' '}{serverZone ? formatInZone(whenMs, serverZone) : formatInZone(whenMs, browserZone())} · UTC {formatUtc(whenMs)} · about {formatDuration(approxDown)} of downtime</>
+              <><Badge tone="warn">Scheduled</Badge>{' '}{serverZone ? formatInZone(whenMs, serverZone) : formatInZone(whenMs, browserZone())} · UTC {formatUtc(whenMs)} · {downtimeShort(est)} of downtime</>
             ) : (
-              <><Badge tone="neu">Now</Badge> {second ? 'after the second approval' : 'starts as soon as the MFA approval returns'} · about {formatDuration(approxDown)} of downtime</>
+              <><Badge tone="neu">Now</Badge> {second ? 'after the second approval' : 'starts as soon as the MFA approval returns'} · {downtimeShort(est)} of downtime</>
             )}
           </Row>
           <Row label="Artifact"><code className="font-mono text-xs">{preview.file}</code>{preview.size ? ` · ${formatBytes(preview.size)}` : ''}</Row>
@@ -210,7 +211,7 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
         <div className={SEC}>
           <h4 className={`${SEC_LABEL} m-0 mb-2`}>Downtime</h4>
           <p className="text-xs text-text-dim m-0 max-w-[80ch]">
-            About {formatDuration(approxDown)} (manifest estimate {downtime} s{lastRun?.seconds != null ? `; last upgrade here took ${Math.round(lastRun.seconds)} s` : ''}).
+            <strong className="text-text">{downtimeShort(est).replace(/^a/, 'A')}.</strong> {downtimeDetail(est)} (The release's own estimate for the switch and the restart is {downtime} s{lastRun?.seconds != null ? `; the last upgrade here took ${Math.round(lastRun.seconds)} s in all` : ''}.)
             Signed-in users stay signed in and see a short "upgrading" page; a report being generated during the switch fails and must be re-run; a running sync finishes first and no new sync starts.
           </p>
         </div>

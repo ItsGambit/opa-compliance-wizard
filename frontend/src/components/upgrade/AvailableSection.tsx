@@ -1,8 +1,9 @@
 import { AlertTriangle, CalendarClock, CheckCircle2, Download, RefreshCw, ShieldCheck } from 'lucide-react'
+import { downtimeDetail, downtimeEstimate, downtimeShort } from '../../utils/upgradeDowntime'
 import type { UpgradeStatus } from '../../types'
 import { formatDateTime } from '../../utils/format'
 import { activeReleaseKey, formatBytes } from '../../utils/upgrade'
-import { agoText, blockReason, formatDuration, shortSha } from '../../utils/upgradeFlow'
+import { agoText, blockReason, shortSha } from '../../utils/upgradeFlow'
 import { Badge, CARD_TITLE, CommandBlock, Excerpt, KV, Row } from './parts'
 
 interface Props {
@@ -30,7 +31,7 @@ export function AvailableSection({ status, isLocal, reviewing, reviewError, onRe
   const migrations = m?.migrations ?? []
   const lastRun = u?.history.find(h => h.action === 'apply' && h.result === 'completed')
   const downtime = m?.downtime_estimate_seconds
-  const approx = downtime != null ? Math.max(downtime + 5, 30) : null
+  const est = m ? downtimeEstimate(downtime, preview?.db_bytes) : null
   return (
     <>
       <section className="card p-4 border-accent/50" aria-labelledby="t-avail">
@@ -183,8 +184,8 @@ export function AvailableSection({ status, isLocal, reviewing, reviewError, onRe
             <section className="card p-4" aria-labelledby="t-down">
               <h2 className={CARD_TITLE} id="t-down">Downtime</h2>
               <p className="text-xs text-text-dim mt-0 mb-2">
-                <strong className="text-text text-sm">{approx != null ? `About ${formatDuration(approx)}.` : 'A short restart.'}</strong>{' '}
-                {downtime != null && <>Manifest estimate {downtime} s</>}{lastRun?.seconds != null && <>; the last upgrade on this host took {Math.round(lastRun.seconds)} s</>}.
+                <strong className="text-text text-sm">{est ? `${downtimeShort(est).replace(/^a/, 'A')}.` : 'The backup of the archive, then a short restart.'}</strong>{' '}
+                {est && <>{downtimeDetail(est)} </>}{downtime != null && <>The release's own estimate for the switch and the restart is {downtime} s</>}{lastRun?.seconds != null && <>; the last upgrade on this host took {Math.round(lastRun.seconds)} s</>}.
               </p>
               <ul className="m-0 p-0 list-none flex flex-col gap-1.5 text-xs text-text-dim">
                 {['Signed-in users stay signed in; other users see a short "upgrading" page meanwhile.',

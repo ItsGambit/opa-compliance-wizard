@@ -67,7 +67,7 @@ export function UpgradeNoticeBanner({ canAdmin = false, onOpenUpdates }: { canAd
         <CalendarClock size={14} className="shrink-0 text-warn" aria-hidden="true" />
         <span className="flex-1">
           Scheduled maintenance: OPA Compliance Wizard will upgrade to {notice.version} on {maintenanceWhen(ms, browserZone())}.
-          Expect about {down <= 75 ? 'one minute' : `${Math.round(down / 60)} minutes`} of downtime.
+          Expect about {down <= 75 ? 'one minute' : `${Math.round(down / 60)} minutes`} of downtime, plus the time to back up the stored data first (a few minutes when there is a lot of it).
         </span>
         <button type="button" className="shrink-0 opacity-70 hover:opacity-100" title="Dismiss" aria-label="Dismiss announcement" onClick={() => { writeDismissed(key); setDismissed(key) }}>
           <X size={13} aria-hidden="true" />

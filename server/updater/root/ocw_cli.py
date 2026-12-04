@@ -375,7 +375,30 @@ def cmd_stage(a, cfg, host):
 # --- apply / cancel -------------------------------------------------------------------------------------
 
 
-def _summary_line(manifest, installed, version, schema_now=None):
+def _archive_bytes(cfg):
+    """The archive's size from its directory entry (a stat: the file is never opened here)."""
+    try:
+        return os.lstat(cfg.db_path()).st_size
+    except OSError:
+        return None
+
+
+BACKUP_SECONDS_PER_GB = 80   # the guide's figure: about 2 minutes for every 1.5 GB of archive
+
+
+def _downtime_text(manifest, db_bytes):
+    """The downtime to expect, with the backup in it: the maintenance page is up from the start of the backup."""
+    restart = int(manifest.get("downtime_estimate_seconds") or 60)
+    if not db_bytes or db_bytes <= 0:
+        return f"~{restart} s downtime for the switch and the restart, plus the backup (about 2 minutes for every 1.5 GB of archive)."
+    backup = int(-(-db_bytes * BACKUP_SECONDS_PER_GB // 1_000_000_000))
+    total = restart + backup
+    shown = f"~{total} s" if total < 90 else f"about {round(total / 60)} min"
+    return (f"{shown} downtime: ~{backup} s for the backup (estimated from the archive's size, {db_bytes / 1e9:.1f} GB) and ~{restart} s for the switch "
+            "and the restart. A slow disk takes longer.")
+
+
+def _summary_line(manifest, installed, version, schema_now=None, db_bytes=None):
     migs = [m for m in (manifest.get("migrations") or []) if schema_now is None or m.get("version", 0) > schema_now]
     parts = f"This upgrades {installed} → {version}"
     if migs:
@@ -384,7 +407,7 @@ def _summary_line(manifest, installed, version, schema_now=None):
         parts += f", applies migration{'s' if len(names) > 1 else ''} {' and '.join(names)}"
         if unsafe:
             parts += f" ({', '.join(unsafe)} {'is' if len(unsafe) == 1 else 'are'} NOT rollback-safe)"
-    return parts + f", ~{manifest.get('downtime_estimate_seconds') or 60} s downtime."
+    return parts + ". Expect " + _downtime_text(manifest, db_bytes)
 
 
 def _local_to_utc(text, tz):
@@ -433,7 +456,7 @@ def cmd_apply(a, cfg, host):
         print(f"refused: {exc}", file=sys.stderr)
         return EXIT_REFUSED
     snap = host.db_tool(["snapshot", cfg.db_path()])
-    _say(a, _summary_line(info["manifest"], installed, version, snap.get("schema_version") if snap.get("ok") else None))
+    _say(a, _summary_line(info["manifest"], installed, version, snap.get("schema_version") if snap.get("ok") else None, _archive_bytes(cfg)))
     if not _confirm(a, "Type the version to confirm: ", version):
         print("not confirmed; nothing was changed.", file=sys.stderr)
         return EXIT_REFUSED

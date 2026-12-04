@@ -227,3 +227,25 @@ def test_no_operator_needed_step_points_at_a_page(m):
     for code in ("rollback_failed", "archive_damaged", "needs_operator"):
         _t, _c, step = act.describe_reason(code, "failed_needs_operator")
         assert "Audit Log" not in step.replace(act.BUNDLE_STEP, act.BUNDLE_STEP_SERVER), code
+
+
+def test_the_command_line_downtime_includes_the_backup_from_the_archive_size():
+    import ocw_cli
+    line = ocw_cli._summary_line({"downtime_estimate_seconds": 35}, "5.59.1", "5.60.0", db_bytes=3_000_000_000)
+    assert "about 5 min downtime" in line and "~240 s for the backup" in line and "estimated from the archive's size, 3.0 GB" in line
+    small = ocw_cli._summary_line({"downtime_estimate_seconds": 35}, "5.59.1", "5.60.0", db_bytes=10_000_000)
+    assert "~36 s downtime" in small
+    unknown = ocw_cli._summary_line({"downtime_estimate_seconds": 35}, "5.59.1", "5.60.0")
+    assert "plus the backup" in unknown and "about 2 minutes for every 1.5 GB" in unknown
+
+
+def test_the_approval_screens_do_not_quote_the_release_estimate_as_the_downtime():
+    src = ROOT / "frontend" / "src" / "components"
+    for name in ("upgrade/ConfirmUpgrade.tsx", "upgrade/AvailableSection.tsx"):
+        body = (src / name).read_text()
+        assert "downtimeEstimate(" in body and "approxDown" not in body, name
+    for name in ("upgrade/ScheduledCard.tsx", "upgrade/ScheduleDialog.tsx"):
+        body = (src / name).read_text()
+        assert "DOWNTIME_NO_SIZE" in body and "about a minute of downtime" not in body and "downtime about a minute" not in body, name
+    assert "did not change the archive" not in (src / "upgrade" / "ResultCards.tsx").read_text()
+    assert "nothing switched" not in (src / "upgrade" / "RunDetails.tsx").read_text()

@@ -69,7 +69,7 @@ def test_stage_from_a_file_then_apply_completes_with_the_artboard_steps(m, capsy
     rc = cli(m, "apply", "5.47.0", "--confirm-text", "5.47.0")
     out = capsys.readouterr().out
     assert rc == 0, out
-    assert "This upgrades 5.46.0 → 5.47.0" in out and "~45 s downtime" in out
+    assert "This upgrades 5.46.0 → 5.47.0" in out and "s for the backup (estimated from the archive's size" in out and "~45 s for the switch" in out
     for token in ("✓ received   ✓ validated", "✓ staged (re-verified)", "✓ preflight", "✓ backup ", "(integrity ok)", "✓ switching", "✓ restarting (",
                   "✓ health 8/8", "✓ completed in "):
         assert token in out, token
