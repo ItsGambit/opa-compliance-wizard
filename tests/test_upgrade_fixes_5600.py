@@ -1055,3 +1055,17 @@ def test_the_running_notice_carries_the_step_name_and_nothing_else_new(tmp_path,
     for step, want in (("backup", "backup"), ("restarting", "restarting"), ("something <b>odd</b>", None)):
         monkeypatch.setattr(app_side, "_read_state", lambda s=step: {"result": None, "step": s, "version_to": "5.60.0", "started_at": "2026-01-01T00:00:00Z"})
         assert app_side.notice("5.59.9", False) == {"kind": "running", "version": "5.60.0", "started_at": "2026-01-01T00:00:00Z", "step": want}
+
+
+def test_the_run_records_how_long_the_maintenance_page_was_up(m):
+    # The result card said "unavailable for 19 s" (the restart) while everyone saw the maintenance page for 94 s. The updater now
+    # records the page's time for the run, and the application passes it to the page.
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005680")) == "completed"
+    st = m.read_state()
+    assert isinstance(st.get("maintenance_seconds"), (int, float)) and st["maintenance_seconds"] >= 0
+    assert "maintenance_page_since" not in st
+    from server.updater import upgrade
+    assert "maintenance_seconds" in upgrade.RUN_EXTRA

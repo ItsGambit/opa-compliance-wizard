@@ -726,7 +726,7 @@ def _step_detail(d):
 
 
 RUN_EXTRA = ("steps_done", "health", "rollback_health", "rolled_back_to", "rollback_seconds", "failure", "signed_by", "sha256",
-             "requested_by", "schema_before", "schema_after", "backup", "manifest", "downtime_estimate_seconds", "step_started_at", "progress")
+             "requested_by", "schema_before", "schema_after", "backup", "manifest", "downtime_estimate_seconds", "step_started_at", "progress", "maintenance_seconds")
 
 
 def _read_state():

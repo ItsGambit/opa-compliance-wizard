@@ -1203,7 +1203,11 @@ class Updater:
     def page_off(self):
         self.unquiesce()
         if isinstance(self.st, dict):
-            self.st.pop("maintenance_page_since", None)
+            since = parse_iso(self.st.pop("maintenance_page_since", None))
+            if since is not None:
+                # how long users saw the maintenance page in this run (from the start of the backup): the result card says it,
+                # beside the shorter time the application itself was restarting
+                self.st["maintenance_seconds"] = round(max(0.0, self.host.now() - since), 1)
         try:
             os.unlink(self.cfg.maintenance_page)
         except FileNotFoundError:

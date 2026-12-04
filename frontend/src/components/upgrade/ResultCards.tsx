@@ -47,6 +47,9 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
   const completed = firstRow(rows, 'upgrade.completed')
   const trigger = String(started?.details?.trigger_kind ?? '')
   const outage = (run.steps_done ?? []).filter(s => ['switching', 'restarting', 'health_check'].includes(s.step)).reduce((n, s) => n + (s.seconds || 0), 0)
+  // What people saw: from 5.60.0 the updater records how long the maintenance page was up (from the start of the backup), which is
+  // longer than the restart alone. Both are said, each with what it measures. An older updater recorded only the restart.
+  const pageSeconds = typeof run.maintenance_seconds === 'number' ? Math.round(run.maintenance_seconds) : null
   const notes = (completed?.details?.notes ?? {}) as { updater?: string }
   const migText = migrationsText(run)
   const finished = run.updated_at ? Date.parse(run.updated_at) : null
@@ -57,7 +60,7 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
           <CheckCircle2 size={24} className="text-win" aria-hidden="true" />Upgraded to {run.version_to} in {formatDuration(run.seconds)}
         </h2>
         <p className="text-xs text-text-dim mt-2 mb-0 max-w-[90ch]">
-          {finished && <>Finished {dateTimeIn(finished, zone)}. </>}{outage > 0 && <>The service was unavailable for {Math.round(outage)} s. </>}{migText}Nothing else to do.
+          {finished && <>Finished {dateTimeIn(finished, zone)}. </>}{pageSeconds != null && pageSeconds > outage ? <>People saw the maintenance page for {formatDuration(pageSeconds)}, from the start of the backup; the application itself was restarting for {Math.round(outage)} s. </> : outage > 0 && <>The application was restarting for {Math.round(outage)} s. </>}{migText}Nothing else to do.
         </p>
         <div className="grid gap-5 md:grid-cols-2 mt-3">
           <div className={KV}>

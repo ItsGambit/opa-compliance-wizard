@@ -719,7 +719,7 @@ describe('mockup fidelity (round 3)', () => {
     expect(await screen.findByText('Upgraded to 5.48.0 in 52 seconds')).toBeTruthy()
     expect(await screen.findByText(/admin@example.com · .* · step-up MFA verified/)).toBeTruthy()
     expect(screen.getByText(/scheduled for .*· started /)).toBeTruthy()
-    expect(screen.getByText(/The service was unavailable for 41 s\./)).toBeTruthy()
+    expect(screen.getByText(/The application was restarting for 41 s\./)).toBeTruthy()   // an older updater's run: only the restart is known
     expect(screen.getByText('Activator updated itself to 5.48.0 after re-verifying the release')).toBeTruthy()
     expect(screen.getByText('upgrade/backups/audit_store-pre-5.48.0-20261021T023005Z.db')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Check now/ })).toBeTruthy()              // the result leads; the installed-version card (Check now) follows it

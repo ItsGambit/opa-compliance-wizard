@@ -278,12 +278,12 @@ export function stepText(step: string, d: Record<string, string | number | boole
   switch (step) {
     case 'validated': return `Request ${d.request ?? ''} accepted by the updater: schema, version ${run.version_to} > ${run.version_from}, sha256 matches, action id unseen, one in flight.`
     case 'downloaded': return d.source === 'staged earlier' ? 'Done earlier: the release was already on this server.' : `Done: ${d.source ?? 'fetched'}.`
-    case 'staged': return `Signature by key ${d.signed_by ?? run.signed_by ?? ''} valid; ${d.files_verified ?? '?'} file hashes match the manifest; Python packages installed with hash pinning. Re-verified by root.`
+    case 'staged': return `Signature by key ${d.signed_by ?? run.signed_by ?? ''} valid; ${d.files_verified != null ? `${d.files_verified} ` : ''}file hashes match the manifest; Python packages installed with hash pinning. Re-verified by root.`
     case 'preflight': return `Free space ok on both volumes${freeSpaceNote(gb(d.free_opt_mb), gb(d.free_data_mb))}; no sync running${typeof d.sync_waited_s === 'number' && d.sync_waited_s > 0 ? ` (waited ${d.sync_waited_s} s for one)` : ''}; nginx config ${d.nginx_template_changed ? 'updated by this release' : 'unchanged by this release'}.`
     case 'backup': {
       const bytes = typeof d.size === 'number' ? d.size : null
       const size = bytes == null ? '' : bytes >= 1e9 ? ` ${(bytes / 1e9).toFixed(1)} GB,` : ` ${(bytes / 1e6).toFixed(1)} MB,`
-      return `${d.name ?? 'backup'}${size} integrity check ${d.integrity ?? '?'}; audit_log.jsonl and access_control.json copied${run.chain_heads_recorded != null ? `; chain heads of ${run.chain_heads_recorded} environment${run.chain_heads_recorded === 1 ? '' : 's'} recorded` : ''}.`
+      return `${d.name ?? 'backup'}${size}${d.integrity ? ` integrity check ${d.integrity}` : ''}; audit_log.jsonl and access_control.json copied${run.chain_heads_recorded != null ? `; chain heads of ${run.chain_heads_recorded} environment${run.chain_heads_recorded === 1 ? '' : 's'} recorded` : ''}.`
     }
     case 'switching': return `Maintenance page in place; current → releases/${d.current ?? run.version_to}, previous → releases/${d.previous ?? run.version_from} (atomic rename).`
     case 'restarting': return `Restarted ${Array.isArray(d.units) ? d.units.join(', ') : 'the app and its gates'}. Migrations run on start-up.`

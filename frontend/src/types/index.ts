@@ -529,6 +529,8 @@ export interface UpgradeRun {
   schema_before: number | null
   schema_after: number | null
   steps_done?: { step: string; at: string; seconds: number; detail?: Record<string, string | number | boolean | string[]> }[] | null
+  /** 5.60.0: how long the maintenance page was up in this run, in seconds (absent for runs by an older updater). */
+  maintenance_seconds?: number | null
   chain_heads_recorded?: number | null
   step_started_at?: string | null
   /** 5.60.0: how far the backup (or putting a backup back) is, measured by the updater. */

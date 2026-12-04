@@ -252,3 +252,11 @@ describe('progress inside a long step', () => {
     expect(phaseNote('backup', mp, 20)).toBe('Backup: copying 40 %. It has run for 20 s.')
   })
 })
+
+describe('a measured progress belongs to its own step (lab finding)', () => {
+  it("does not print the backup's last progress under a later step", () => {
+    const stale = { phase: 'backup', stage: 'check', pct: null, elapsed_s: 58 }
+    expect(phaseNote('health_check', null, 6, stale)).not.toMatch(/Backup/)
+    expect(phaseNote('backup', null, 6, stale)).toMatch(/Backup: checking the copy/)
+  })
+})

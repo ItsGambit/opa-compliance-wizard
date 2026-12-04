@@ -160,7 +160,11 @@ function spent(seconds: number): string {
  * backup and putting a backup back), the updater's estimate. No estimate is shown for any other step: there is none to quote. */
 export function phaseNote(step: string | null | undefined, mp: MaintenanceProgress | null, elapsedSeconds: number | null, progress?: StepProgress | null): string {
   if (!step || !SLOW_STEPS.has(step)) return ''
-  const measured = progressText(progress ?? mp?.progress)
+  // A measured progress belongs to the step that produced it. The backup's last progress stays in the run state after the step
+  // ends, and must not be printed under a later step (the lab saw "Backup: checking the copy" under the health checks).
+  const raw = progress ?? mp?.progress
+  const mine = raw && (raw.phase === 'backup' ? step === 'backup' : true) ? raw : null
+  const measured = progressText(mine)
   if (measured) return `${measured}. ${elapsedSeconds == null ? '' : `It has run for ${spent(elapsedSeconds)}.`}`.trim()
   const ran = elapsedSeconds == null ? '' : `It has run for ${spent(elapsedSeconds)}.`
   const expected = mp && SIZED.has(mp.mode) && mp.step === step ? mp.expected_seconds : 0
