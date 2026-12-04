@@ -181,7 +181,8 @@ def test_root_refuses_clear_failure_from_the_inbox_while_the_run_needs_an_operat
     assert process(m) == ["rejected"] and rejection(m)["code"] == "needs_operator"
     assert json.loads((m.data / "upgrade" / "failures.json").read_text())["versions"]
     assert ocw_cli.main(["clear-failure"], m.cfg(), m.host) == 0                      # the command line still works
-    assert m.read_state()["result"] == "failed"
+    st = m.read_state()
+    assert st["result"] == "failed_needs_operator" and st["operator_closed_at"]            # the run keeps its true result and is marked closed
 
 
 # --- replay protection reads the newest ids ----------------------------------------------------------------------------
