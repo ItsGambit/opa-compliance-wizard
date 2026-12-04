@@ -816,3 +816,94 @@ def test_the_banner_lasts_48_hours_and_claims_nothing_unproven(m, monkeypatch):
     # an archive that was touched
     sp.write_text(json.dumps(dict(base, steps_done=[], step="preflight", archive={"state": "damaged_not_restored"})))
     assert _notice(m, monkeypatch, now=t + timedelta(hours=1))["nothing_changed"] is False
+
+
+# 14. the start gets time in proportion to the archive; the write pause cannot lapse mid-step ------------------------------------
+
+def _sized(m, gb):
+    with open(m.db, "r+b") as fh:
+        fh.truncate(int(gb * (1 << 30)))
+    return m.updater()
+
+
+def test_the_health_budget_grows_with_the_archive_and_with_a_scan_still_to_run(m, monkeypatch):
+    up = _sized(m, 3.5)
+    up.st = {"correlation_id": "upg-00005670", "steps_done": []}
+    up.rep = None
+    monkeypatch.setattr(up.host, "db_tool", lambda args, **k: {"ok": True, "pending": True} if args[0] == "backfill_pending" else {"ok": True})
+    with_scan = up.health_budget({"migration_time_estimate_seconds": 30})
+    assert with_scan == 60 + 30 + int(3.5 * 40) + int(3.5 * 30) and with_scan > 121 + 24          # above the slowest cold start measured
+    monkeypatch.setattr(up.host, "db_tool", lambda args, **k: {"ok": True, "pending": False})
+    up._budget_recorded = None
+    assert up.health_budget({"migration_time_estimate_seconds": 30}) == 60 + 30 + int(3.5 * 40)
+    assert up.health_budget({}, rollback=True) == 60 + int(3.5 * 40)                               # the previous version needs no scan
+    small = m.updater()
+    small.st = {"correlation_id": "upg-00005671", "steps_done": []}
+    assert small.health_budget({}, rollback=True) >= 60
+
+
+def test_the_report_states_the_wait_it_allowed_for_the_start(m):
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005672")) == "completed"
+    t = _text(m, "upg-00005672")
+    assert re.search(r"Decision: Allowed up to \d+ s for the new version to start and answer \(the archive is \d\.\d GB", t)
+    assert m.read_state()["health_budget_seconds"] >= 60
+
+
+def test_the_backfill_tool_reads_the_marker_through_sqlite(tmp_path):
+    db = tmp_path / "a.db"
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE backfill_markers (name TEXT PRIMARY KEY)")
+    c.commit()
+    c.close()
+    assert ocw_host.backfill_pending(str(db)) == {"ok": True, "pending": True}
+    c = sqlite3.connect(db)
+    c.execute("INSERT INTO backfill_markers VALUES ('event_correlation_columns')")
+    c.commit()
+    c.close()
+    assert ocw_host.backfill_pending(str(db)) == {"ok": True, "pending": False}
+    c = sqlite3.connect(tmp_path / "old.db")
+    c.execute("CREATE TABLE t (x)")
+    c.commit()
+    c.close()
+    assert ocw_host.backfill_pending(str(tmp_path / "old.db"))["pending"] is True               # no table yet: the migration has not run
+    assert ocw_host.backfill_pending(str(tmp_path / "none.db"))["pending"] is False
+
+
+def test_the_unit_that_runs_the_application_has_no_start_timeout_that_could_bind():
+    unit = (Path(__file__).resolve().parent.parent / "server" / "opa-compliance-wizard.service").read_text()
+    assert "Type=simple" in unit and "TimeoutStartSec" not in unit      # a simple service is started as soon as it is forked
+
+
+def test_the_write_pause_scales_with_the_archive_and_is_renewed_while_a_step_makes_progress(m):
+    up = _sized(m, 3.5)
+    assert up.quiesce_seconds() == 300 + int(3.5 * 300) > 480 * 2                                  # far above the 8-minute backups seen
+    small = m.updater()
+    assert small.quiesce_seconds() >= act.QUIESCE_SECONDS
+    up.st = {"correlation_id": "upg-00005673", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
+    act._cid[0] = "upg-00005673"
+    up.progress_tick("backup", 1, 100, now=m.host.now())
+    first = json.loads((m.data / "upgrade" / "quiesce.json").read_text())["until"]
+    m.host.clock += 40
+    up.progress_tick("backup", 50, 100, now=m.host.now())
+    renewed = json.loads((m.data / "upgrade" / "quiesce.json").read_text())["until"]
+    assert renewed > first                                                                           # renewed by the progress, not only by a new step
+
+
+def test_a_pause_that_ran_out_before_the_stop_fails_the_evidence_closed(m):
+    import ocw_guard
+    m.quiet_app()
+    stop = act.iso(m.host.now() + 30)
+    st = {"correlation_id": "upg-00005674", "writes_paused_from": act.iso(m.host.now() - 100),
+          "backup": {"run": "upg-00005674", "exists": True, "path": str(m.db), "integrity": "ok", "started_at": act.iso(m.host.now() - 90),
+                     "sync_running_at_start": False, "chain_heads": {}}, "chain_heads_before": {}}
+    (m.data / "upgrade").mkdir(exist_ok=True)
+    cfg = m.cfg()
+    (m.data / "upgrade" / "quiesce.json").write_text(json.dumps({"until": act.iso(m.host.now() + 600), "correlation_id": "upg-00005674"}))
+    ev = {e["item"]: e for e in ocw_guard.restore_evidence(cfg, st, stop, act.read_json)}
+    assert ev["writes_paused"]["held"]
+    (m.data / "upgrade" / "quiesce.json").write_text(json.dumps({"until": act.iso(m.host.now() + 10), "correlation_id": "upg-00005674"}))
+    ev = {e["item"]: e for e in ocw_guard.restore_evidence(cfg, st, stop, act.read_json)}
+    assert not ev["writes_paused"]["held"] and "had run out before the stop" in ev["writes_paused"]["detail"]

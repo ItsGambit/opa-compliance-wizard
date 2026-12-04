@@ -307,6 +307,8 @@ def dbtool_main(argv):
             print(json.dumps(archive_check(argv[1])))
         elif cmd == "archive_check_full":
             print(json.dumps(archive_check_full(argv[1])))
+        elif cmd == "backfill_pending":
+            print(json.dumps(backfill_pending(argv[1])))
         elif cmd == "restore":
             print(json.dumps(restore_copy(argv[1], argv[2], argv[3] if len(argv) > 3 and argv[3] else None)))
         else:
@@ -391,6 +393,26 @@ def archive_check(db, max_objects=2000):
                 "detail": f"header, page size, page count, free pages, schema and {read} root pages read"}
     except sqlite3.Error as exc:
         return {"ok": False, "exists": True, "verdict": _verdict_of(str(exc)), "tier": 1, "detail": str(exc)[:300]}
+    finally:
+        conn.close()
+
+
+def backfill_pending(db):
+    """Whether the one-time scan that fills the event correlation columns (a new version runs it at its first start) is still to do:
+    read through SQLite, read-only. A table that is not there yet means the migration has not run: pending."""
+    if not os.path.exists(db):
+        return {"ok": True, "pending": False}
+    conn, err = _open_ro(db)
+    if conn is None:
+        return {"ok": False, "pending": None, "detail": err[:200]}
+    try:
+        try:
+            row = conn.execute("SELECT 1 FROM backfill_markers WHERE name = 'event_correlation_columns'").fetchone()
+        except sqlite3.OperationalError:
+            return {"ok": True, "pending": True}
+        return {"ok": True, "pending": row is None}
+    except sqlite3.Error as exc:
+        return {"ok": False, "pending": None, "detail": str(exc)[:200]}
     finally:
         conn.close()
 

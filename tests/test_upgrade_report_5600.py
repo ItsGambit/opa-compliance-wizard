@@ -138,7 +138,7 @@ def test_replay_damage_at_stop_restores_the_backup_and_stays_on_the_old_version(
     assert kept.is_dir() and oct(kept.stat().st_mode & 0o777) == "0o700" and (kept / "audit_store.db").exists()
     # the report says exactly that
     evs = events(m, "upg-bbbb0003")
-    assert [e["facts"]["decision"] for e in evs if e["event"] == "decision"] == ["auto_restore", "stay_on_old_version"]
+    assert [e["facts"]["decision"] for e in evs if e["event"] == "decision" and e["facts"]["decision"] != "health_budget"] == ["auto_restore", "stay_on_old_version"]
     assert all(e["facts"]["held"] for e in evs if e["event"] == "evidence") and len([e for e in evs if e["event"] == "evidence"]) == 6
     fs = evs[-1]["facts"]
     assert fs["result"] == "restored_stayed_on_old" and fs["archive"]["state"] == "restored"

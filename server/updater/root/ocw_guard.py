@@ -233,9 +233,11 @@ def restore_evidence(cfg, st, stop_iso, read_json):
         "run state", "the backup %s" % (b.get("name") or "was not found"))
     add("backup_integrity", b.get("integrity") == "ok", "backup step", "integrity check: %s" % b.get("integrity"))
     q = read_json(cfg.quiesce_path) or {}
+    until, stop_e = _epoch(q.get("until")), _epoch(stop_iso)
+    unlapsed = until is not None and stop_e is not None and until >= stop_e       # a pause that ran out before the stop proves nothing
     add("writes_paused", bool(st.get("writes_paused_from") and b.get("started_at") and st["writes_paused_from"] <= b["started_at"]
-                              and q.get("correlation_id") == cid),
-        "pause file", "syncs paused from %s" % (st.get("writes_paused_from") or "never"))
+                              and q.get("correlation_id") == cid and unlapsed),
+        "pause file", "syncs paused from %s%s" % (st.get("writes_paused_from") or "never", "" if unlapsed else ", and the pause had run out before the stop"))
     add("no_sync_at_backup", b.get("sync_running_at_start") is False, "snapshot before the backup", "")
     if b.get("started_at"):
         held_log, d_log = write_window(cfg, b["started_at"], stop_iso)

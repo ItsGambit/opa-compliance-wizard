@@ -963,6 +963,9 @@ class Updater:
                 if now - p.get("last_write", -1e9) >= 1.0 or done >= total:
                     p["last_write"] = now
                     self.persist()
+                    if now - p.get("last_quiesce", -1e9) >= 30.0:
+                        p["last_quiesce"] = now
+                        self.quiesce()      # the write pause is renewed while the step makes progress: it cannot lapse mid-copy
                     mode_step = self.PROGRESS_MODE.get(phase)
                     if mode_step:
                         self.page(mode_step[0], mode_step[1])
@@ -2277,6 +2280,34 @@ class Updater:
             if os.path.exists(self.cfg.quiesce_path):
                 self.quiesce()
 
+    HEALTH_SECONDS_PER_GB = 40       # a cold start on 3.5 GB took 85 to 121 s on the slowest lab disk, including the one-time scan
+    BACKFILL_SECONDS_PER_GB = 30
+
+    def health_budget(self, manifest, rollback=False):
+        """Seconds the new version may take to start and answer: 60, the release's own migration estimate, and time that grows with the
+        archive (its start reads it), more when the one-time correlation scan has still to run. Recorded in the report. The unit's own
+        start timeout does not bind (it is a simple service: systemd calls it started at once)."""
+        try:
+            gb = os.path.getsize(self.cfg.db_path()) / float(1 << 30)
+        except OSError:
+            gb = 0.0
+        pending = False
+        if not rollback:
+            try:
+                pending = bool(self.host.db_tool(["backfill_pending", self.cfg.db_path()]).get("pending"))
+            except (OSError, ocw_host.HostError):
+                pending = True    # cannot tell: allow for it
+        budget = 60 + int(manifest.get("migration_time_estimate_seconds") or 0) + int(gb * self.HEALTH_SECONDS_PER_GB)
+        if pending:
+            budget += int(gb * self.BACKFILL_SECONDS_PER_GB)
+        if not getattr(self, "_budget_recorded", None) == (rollback, budget):
+            self._budget_recorded = (rollback, budget)
+            self.st["health_budget_seconds"] = budget
+            self.rec("decision", None, None, None, {"decision": "health_budget", "seconds": budget, "archive_gb": round(gb, 2), "scan_pending": pending},
+                     "Allowed up to %d s for the %s version to start and answer (the archive is %.1f GB%s)" % (
+                         budget, "previous" if rollback else "new", gb, ", and a one-time scan of its events has still to run" if pending else ""))
+        return budget
+
     def run_health(self, expect_version, rollback=False):
         c = self.cfg
         results = []
@@ -2298,7 +2329,7 @@ class Updater:
             return (not bad, "restarted by systemd: " + ", ".join(bad) if bad else f"{len(units)} units active, 0 restarts")
 
         def version():
-            budget = 60 + int(manifest.get("migration_time_estimate_seconds") or 0)
+            budget = self.health_budget(manifest, rollback)
 
             def probe():
                 s, body = self.host.http_get(c.backend_port, "/api/version")
@@ -2879,11 +2910,21 @@ class Updater:
         """The requester as the application named them: advisory text for the audit trail, printable ASCII, bounded."""
         return _ACTOR.sub("?", str(value or ""))[:120] or "web application"
 
+    def quiesce_seconds(self):
+        """How long the write pause lasts from now: ten minutes, or longer for a large archive (the backup alone took 8 minutes on a
+        slow disk). It is renewed at every step and while the backup or the copy back reports progress, so it never runs out during
+        a long step; if the updater is killed it still ends by itself."""
+        try:
+            gb = os.path.getsize(self.cfg.db_path()) / float(1 << 30)
+        except (OSError, AttributeError):
+            gb = 0.0
+        return max(QUIESCE_SECONDS, int(300 + gb * 300))
+
     def quiesce(self):
-        """Tell the application to start no new sync for ten minutes: a root-owned file it reads before every sync start
+        """Tell the application to start no new sync for a while: a root-owned file it reads before every sync start
         (nothing to call, nothing to authenticate). The preflight still waits for a running sync."""
         try:
-            write_json_atomic(self.cfg.quiesce_path, {"until": iso(self.host.now() + QUIESCE_SECONDS), "correlation_id": _cid[0]})
+            write_json_atomic(self.cfg.quiesce_path, {"until": iso(self.host.now() + self.quiesce_seconds()), "correlation_id": _cid[0]})
         except OSError as exc:
             log("WARN", f"could not write the quiesce file: {exc.strerror}")
 
