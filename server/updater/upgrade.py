@@ -844,11 +844,17 @@ def notice(installed_version, is_admin, now=None):
     run = _read_state() or {}
     if run.get("result") is None and run.get("step"):
         return {"kind": "running", "version": run.get("version_to"), "started_at": run.get("started_at")}
-    if run.get("result") in ("rolled_back", "failed", "failed_needs_operator"):
+    if run.get("result") in ("rolled_back", "failed", "failed_needs_operator") and not run.get("operator_closed_at"):
         done = _parse(run.get("updated_at"))
         if done and now - done < timedelta(hours=48):
+            rep = run.get("report") if isinstance(run.get("report"), dict) else {}
+            # What the banner may claim comes from the run's record: "nothing was changed" only when the switch never began.
+            gone = ("switching", "restarting", "health_check", "rolling_back")
+            began = (bool(run.get("switched")) or any(isinstance(d, dict) and d.get("step") in gone for d in (run.get("steps_done") or []))
+                     or run.get("step") in gone or (run.get("archive") or {}).get("state") not in (None, "not_touched"))
             return {"kind": "failed", "result": run.get("result"), "version": run.get("version_to"), "rolled_back_to": run.get("rolled_back_to"),
-                    "at": run.get("updated_at")}
+                    "at": run.get("updated_at"), "archive_restored": rep.get("archive") == "restored" or run.get("reason_code") == "archive_restored",
+                    "nothing_changed": run.get("result") == "failed" and not began}
     entry = load_schedule()["schedule"]
     if entry and entry.get("status") == "scheduled":
         return {"kind": "scheduled", "version": entry.get("version"), "when_utc": entry.get("when_utc"),

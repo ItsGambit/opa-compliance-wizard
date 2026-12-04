@@ -192,7 +192,9 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                   <li>The archive schema is at <strong className="text-text">{run.schema_after}</strong>
                     {unsafe.length > 0 && <>: migration{unsafe.length > 1 ? 's' : ''} {unsafe.map(m => m.version).join(', ')} cannot be undone by a code rollback. {run.version_from} reads it fine; newer indexes go unused</>}.</li>
                 )}
-                <li><strong className="text-text">No data was changed by the rollback.</strong> Syncs continue.</li>
+                {run.reason_code === 'archive_restored'
+                  ? <li><strong className="text-text">The archive was restored from the backup taken for this upgrade.</strong> Run details names the checks and what the restore means for the data. Syncs continue.</li>
+                  : <li><strong className="text-text">The rollback switched the code back only; it did not change the archive.</strong> Syncs continue.</li>}
                 <li>{run.version_to} will not be retried until an admin clears this failure. {total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: contact the maintainers with the bundle.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
               </ul>
             )}
@@ -228,10 +230,15 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                       <RefreshCw size={14} aria-hidden="true" />Rebuild with host names…
                     </button>
                   )}
-                  {!operator && (
+                  {!operator && !run.operator_closed_at && (
                     <button type="button" className="btn-secondary !text-text-dim" disabled={!!block} onClick={() => setClearOpen(true)}>Clear failure…</button>
                   )}
                 </div>
+                {run.operator_closed_at && (
+                  <p className="text-xs text-text mt-2 mb-0" role="status">
+                    An operator closed the failed upgrade{run.version_to ? ` to ${run.version_to}` : ''} at {clockIn(Date.parse(run.operator_closed_at), zone)}. It stays in the history with its real result.
+                  </p>
+                )}
                 <p className="text-xs text-muted mt-2 mb-0">
                   {operator
                     ? <>An operator must act first; once the server is healthy again, clear the failure there: <code className="font-mono">sudo ocw-updater clear-failure</code>.</>
@@ -240,7 +247,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                 </p>
                 <TypedConfirmDialog open={clearOpen} onOpenChange={setClearOpen} title="Clear the recorded failure?" confirmLabel="Clear failure"
                   busy={clear.isPending} onConfirm={() => clear.mutate({ kind: 'clear_failure' })}>
-                  <p className="m-0">The updater forgets that {run.version_to} failed, so it can be approved again. Nothing is installed by this. If the same release fails again it is recorded again (after two failures the Upgrade button stays off).</p>
+                  <p className="m-0">The updater forgets that {run.version_to} failed, so it can be approved again, and this failed run is marked as closed by you: it stays in the history with its real result and no banner is shown for it to other users. This does not install, restore or change anything else. If the same release fails again it is recorded again (after two failures the Upgrade button stays off).</p>
                 </TypedConfirmDialog>
               </>
             ) : <p className="text-xs text-text-dim m-0">No support bundle could be built for this run. The journal on the server has the details (correlation id above).</p>}

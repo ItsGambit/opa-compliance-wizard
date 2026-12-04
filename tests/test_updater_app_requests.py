@@ -137,6 +137,19 @@ def test_clear_failure_request_allows_the_version_again_and_is_audited(m):
     assert row["details"]["cleared"] == ["5.47.0"] and row["details"]["via"] == "web application" and row["actor_email"] == "admin@example.com"
 
 
+def test_the_web_clear_failure_closes_the_failed_run_and_keeps_its_result(m):
+    m.host.unhealthy_versions.add("5.47.0")
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0010")) == "rolled_back"
+    send(m, "clear_failure")
+    assert process(m) == ["failure_cleared"]
+    st = m.read_state()
+    assert st["result"] == "rolled_back" and st["operator_closed_at"] and st["operator_closed_by"] == "admin@example.com"
+    row = [e for e in m.audit_actions() if e["action"] == "upgrade.clear_failure"][-1]
+    assert row["details"]["closed_run"] == "upg-ccdd0010"
+
+
 def age_bundle(m, seconds=3600):
     st = m.read_state()
     st["bundle"]["at"] = act.iso(time.time() - seconds)

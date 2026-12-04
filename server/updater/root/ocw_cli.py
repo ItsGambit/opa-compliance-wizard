@@ -723,11 +723,23 @@ def cmd_clear_failure(a, cfg, host):
     cleared = sorted((f.get("versions") or {}))
     act.write_json_atomic(cfg.failures_path, {"versions": {}, "cleared_at": act.iso(host.now())})
     st = act.read_json(cfg.state_path)
-    if isinstance(st, dict) and st.get("result") == "failed_needs_operator":
-        st.update(result="failed", operator_cleared_at=act.iso(host.now()))  # the operator has dealt with it: new requests are allowed again
+    closed = None
+    if isinstance(st, dict) and st.get("result") in ("failed", "rolled_back", "failed_needs_operator") and not st.get("operator_closed_at"):
+        # The run keeps its true result: only the fact that an operator closed it is added. No banner is shown for a closed run, and
+        # new requests are allowed again.
+        st.update(operator_closed_at=act.iso(host.now()), operator_closed_by=_actor())
         act.write_json_atomic(cfg.state_path, st)
-    _audit(cfg, host, "upgrade.clear_failure", {"cleared": cleared, "via": "cli", "correlation_id": None})
-    print("failure record cleared" + (f" ({', '.join(cleared)} may be staged and applied again)" if cleared else ""))
+        closed = st.get("correlation_id")
+    _audit(cfg, host, "upgrade.clear_failure", {"cleared": cleared, "via": "cli", "closed_run": closed, "correlation_id": None})
+    if cleared:
+        print(f"failure record cleared ({', '.join(cleared)} may be staged and applied again)")
+    elif closed:
+        print(f"nothing was recorded against a version; the failed run {closed} was closed by you ({st.get('result')})")
+    else:
+        res = (st or {}).get("result") if isinstance(st, dict) else None
+        print("nothing to clear: no failure is recorded against a version, and the last run " +
+              ("was already closed." if isinstance(st, dict) and st.get("operator_closed_at") else
+               ("ended %s." % res if res else "has no result (no run, or one in progress).")))
     print(remove_maintenance_page(cfg, host))
     return EXIT_OK
 

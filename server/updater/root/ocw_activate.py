@@ -1103,7 +1103,7 @@ class Updater:
         if self.in_flight():
             raise StepFailed("in_flight", "another upgrade is in progress")
         last = read_json(self.cfg.state_path) or {}
-        if last.get("result") == "failed_needs_operator":
+        if last.get("result") == "failed_needs_operator" and not last.get("operator_closed_at"):
             raise StepFailed("failed_before", "the last upgrade failed and could not be rolled back automatically; an operator must "
                                               "check `ocw-updater status`, fix it, then run `ocw-updater clear-failure`")
         f = self.failures()
@@ -1125,7 +1125,8 @@ class Updater:
                 raise StepFailed("request_invalid", "a restore request must name the backup copy it was approved for")
             if self.in_flight():
                 raise StepFailed("in_flight", "another upgrade is in progress")
-        if action == "clear_failure" and (read_json(self.cfg.state_path) or {}).get("result") == "failed_needs_operator":
+        if action == "clear_failure" and (read_json(self.cfg.state_path) or {}).get("result") == "failed_needs_operator" \
+                and not (read_json(self.cfg.state_path) or {}).get("operator_closed_at"):
             raise StepFailed("needs_operator", "the last upgrade could not be rolled back automatically; an operator must run "
                                                "`sudo ocw-updater clear-failure` on the server")
         if action == "bundle":
@@ -2990,8 +2991,14 @@ class Updater:
                 f = self.failures()
                 cleared = sorted(f["versions"])
                 write_json_atomic(c.failures_path, {"versions": {}, "cleared_at": iso(self.host.now())})
+                last = read_json(c.state_path)
+                closed = None
+                if isinstance(last, dict) and last.get("result") in ("failed", "rolled_back", "failed_needs_operator") and not last.get("operator_closed_at"):
+                    last.update(operator_closed_at=iso(self.host.now()), operator_closed_by=actor or "an administrator on the web page")
+                    write_json_atomic(c.state_path, last)
+                    closed = last.get("correlation_id")
                 self.st = {"correlation_id": cid}
-                self.audit("upgrade.clear_failure", {"cleared": cleared, "via": "web application", "requested_by": actor,
+                self.audit("upgrade.clear_failure", {"cleared": cleared, "closed_run": closed, "via": "web application", "requested_by": actor,
                                                      "actor_is": "the application's claim, not verified by the updater"}, actor_email=actor)
                 self.st = None
                 return "failure_cleared"

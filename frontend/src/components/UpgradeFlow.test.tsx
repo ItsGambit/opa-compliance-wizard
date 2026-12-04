@@ -421,7 +421,7 @@ describe('09 success and 10 failure', () => {
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByText('The upgrade to 5.48.0 failed and was rolled back automatically')).toBeTruthy()
     expect(screen.getByText(/health_healthz/, { selector: 'code' })).toBeTruthy()
-    expect(screen.getByText(/No data was changed by the rollback/)).toBeTruthy()
+    expect(screen.getByText(/The rollback switched the code back only/)).toBeTruthy()
     const link = screen.getByRole('link', { name: /Download support bundle/ }) as HTMLAnchorElement
     expect(link.getAttribute('href')).toBe('/api/upgrade/bundle?name=ocw-support-5.46.0-to-5.48.0-20261021T023158Z-k4q9.tar.gz')
     expect(screen.getByText(/Nothing is sent automatically/)).toBeTruthy()
@@ -533,10 +533,22 @@ describe('the notice banner (every signed-in user)', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/rolled back automatically.*5\.46\.0/)
   })
   it('a failed notice without a version does not say "undefined"', async () => {
-    await show({ kind: 'failed', result: 'failed_to_start', at: '2026-10-21T02:31:00Z' })
+    await show({ kind: 'failed', result: 'failed', nothing_changed: true, at: '2026-10-21T02:31:00Z' })
     const text = (await screen.findByRole('alert')).textContent ?? ''
     expect(text).toMatch(/^The upgrade could not start and nothing was changed/)
     expect(text).not.toMatch(/undefined/)
+  })
+  it('never says nothing was changed unless the record proves it, and says when the archive was restored', async () => {
+    await show({ kind: 'failed', result: 'failed', at: '2026-10-21T02:31:00Z' })
+    let text = (await screen.findByRole('alert')).textContent ?? ''
+    expect(text).not.toMatch(/nothing was changed/)
+    expect(text).toMatch(/^The upgrade failed/)
+  })
+  it('a restored archive is named in the banner', async () => {
+    await show({ kind: 'failed', result: 'rolled_back', version: '5.59.1', rolled_back_to: '5.58.2', archive_restored: true, at: '2026-10-21T02:31:00Z' })
+    const text = (await screen.findByRole('alert')).textContent ?? ''
+    expect(text).toMatch(/The archive was restored from the backup taken for it/)
+    expect(text).not.toMatch(/nothing was changed/)
   })
   it('available is for admins and says where to go; dismissible', async () => {
     await show({ kind: 'available', version: '5.48.0' }, true)

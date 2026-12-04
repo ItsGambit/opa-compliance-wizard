@@ -758,3 +758,61 @@ def test_the_restore_copy_reports_progress_from_the_copy_itself(tmp_path, monkey
     monkeypatch.delattr(act.os, "copy_file_range", raising=False)      # the block copy path: progress is reported per block
     act.safe_copy(str(big), str(tmp_path / "out.bin"), progress=lambda d, t: got.append((d, t)))
     assert got and got[-1] == (300_000, 300_000) and (tmp_path / "out.bin").read_bytes() == big.read_bytes()
+
+
+# 13. closing a failed run keeps its true result and ends the banner ---------------------------------------------------------------
+
+def _notice(m, monkeypatch, now=None):
+    from server.updater import upgrade
+    monkeypatch.setenv("OPA_UPGRADE_DIR", str(m.data / "upgrade"))
+    return upgrade.notice("5.46.0", False, now=now)
+
+
+def test_clear_failure_after_needs_operator_keeps_the_result_and_shows_no_false_banner(m, monkeypatch, capsys):
+    m.quiet_app(marker_ago=None)
+    assert _damaged_run(m, "upg-00005660") == "failed_needs_operator"
+    n = _notice(m, monkeypatch)
+    assert n["kind"] == "failed" and n["result"] == "failed_needs_operator" and n["nothing_changed"] is False
+    capsys.readouterr()
+    assert ocw_cli.main(["clear-failure"], m.cfg(), m.host) == 0
+    st = m.read_state()
+    assert st["result"] == "failed_needs_operator" and st["operator_closed_at"] and "operator_closed_by" in st      # the truth stays
+    assert _notice(m, monkeypatch)["kind"] == "none"                                                           # and nobody sees a banner
+    from server.updater import upgrade
+    view = upgrade.run_view()
+    assert view["result"] == "failed_needs_operator" and view["operator_closed_at"] == st["operator_closed_at"]
+    audit = [e for e in m.audit_actions() if e["action"] == "upgrade.clear_failure"]
+    assert audit and audit[-1]["details"]["closed_run"] == "upg-00005660"
+    capsys.readouterr()
+    ocw_cli.main(["clear-failure"], m.cfg(), m.host)
+    out = capsys.readouterr().out
+    assert "nothing to clear" in out and "already closed" in out                                              # a second run says what the state is
+
+
+def test_clear_failure_after_a_restored_run_ends_its_banner_and_the_banner_names_the_restore(m, monkeypatch, capsys):
+    m.quiet_app()
+    assert _damaged_run(m, "upg-00005661") == "rolled_back"
+    n = _notice(m, monkeypatch)
+    assert n["kind"] == "failed" and n["result"] == "rolled_back" and n["archive_restored"] is True and n["nothing_changed"] is False
+    ocw_cli.main(["clear-failure"], m.cfg(), m.host)
+    st = m.read_state()
+    assert st["result"] == "rolled_back" and st["operator_closed_at"]
+    assert _notice(m, monkeypatch)["kind"] == "none"
+
+
+def test_the_banner_lasts_48_hours_and_claims_nothing_unproven(m, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    base = {"correlation_id": "upg-00005662", "action": "apply", "version_to": "5.47.0", "result": "failed", "updated_at": "2026-12-01T10:00:00Z"}
+    (m.data / "upgrade").mkdir(exist_ok=True)
+    sp = m.data / "upgrade" / "state.json"
+    t = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+    # a refusal before anything was switched: the record proves it
+    sp.write_text(json.dumps(dict(base, steps_done=[{"step": "preflight"}], step="preflight")))
+    assert _notice(m, monkeypatch, now=t + timedelta(hours=47))["nothing_changed"] is True
+    assert _notice(m, monkeypatch, now=t + timedelta(hours=49))["kind"] == "none"
+    # the same result after the switch began: nothing is claimed
+    sp.write_text(json.dumps(dict(base, steps_done=[{"step": "preflight"}, {"step": "switching"}], step="restarting")))
+    assert _notice(m, monkeypatch, now=t + timedelta(hours=1))["nothing_changed"] is False
+    # an archive that was touched
+    sp.write_text(json.dumps(dict(base, steps_done=[], step="preflight", archive={"state": "damaged_not_restored"})))
+    assert _notice(m, monkeypatch, now=t + timedelta(hours=1))["nothing_changed"] is False

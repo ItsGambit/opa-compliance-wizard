@@ -95,8 +95,12 @@ export function UpgradeNoticeBanner({ canAdmin = false, onOpenUpdates }: { canAd
         {operator
           ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed and could not be rolled back automatically. An operator must act on the server. Admins: see the Updates page.`
           : notice.result === 'rolled_back'
-            ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed${at ? ` at ${at}` : ''} and was rolled back automatically. The app is running ${notice.rolled_back_to ?? 'the previous version'} and is healthy. Admins: see the Updates page.`
-            : `The upgrade${notice.version ? ` to ${notice.version}` : ''} could not start and nothing was changed. Admins: see the Updates page.`}
+            ? (notice.archive_restored
+              ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed${at ? ` at ${at}` : ''}. The archive was restored from the backup taken for it, and the app is running ${notice.rolled_back_to ?? 'the previous version'} and is healthy. Admins: see the Updates page.`
+              : `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed${at ? ` at ${at}` : ''} and was rolled back automatically. The app is running ${notice.rolled_back_to ?? 'the previous version'} and is healthy. Admins: see the Updates page.`)
+            : notice.nothing_changed
+              ? `The upgrade${notice.version ? ` to ${notice.version}` : ''} could not start and nothing was changed. Admins: see the Updates page.`
+              : `The upgrade${notice.version ? ` to ${notice.version}` : ''} failed${at ? ` at ${at}` : ''}. Admins: see the Updates page for what the updater did.`}
       </span>
     </div>
   )

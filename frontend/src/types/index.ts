@@ -532,6 +532,8 @@ export interface UpgradeRun {
   chain_heads_recorded?: number | null
   step_started_at?: string | null
   /** 5.60.0: how far the backup (or putting a backup back) is, measured by the updater. */
+  operator_closed_at?: string | null
+  operator_closed_by?: string | null
   progress?: { phase: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null; label?: string } | null
   health?: UpgradeHealthCheck[] | null
   rollback_health?: UpgradeHealthCheck[] | null
@@ -687,7 +689,7 @@ export type UpgradeNoticeBase =
   | { kind: 'available'; version: string }
   | { kind: 'scheduled'; version: string; when_utc: string; downtime_estimate_seconds: number | null }
   | { kind: 'running'; version: string | null; started_at: string | null }
-  | { kind: 'failed'; result: string; version: string | null; rolled_back_to: string | null; at: string | null }
+  | { kind: 'failed'; result: string; version: string | null; rolled_back_to: string | null; at: string | null; archive_restored?: boolean; nothing_changed?: boolean }
 
 export type StepUpRequiredOrResult = StepUpRequired | UpgradeRequestResult
 
