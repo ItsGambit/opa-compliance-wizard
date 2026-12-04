@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ServerHealthPanel } from './ServerHealthPanel'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Download, RefreshCw } from 'lucide-react'
@@ -6,15 +6,16 @@ import { ApiError, checkUpgradeNow, fetchUpgradeStatus, isSettingsLockedError, r
 import { useUpgradeNotice, useUpgradeStatus, useVersion, useWhoami } from '../api/hooks'
 import { toast } from '../hooks/useToast'
 import type { UpgradeStatus } from '../types'
-import { clearRequested, readRequested, takeRunDetails, type RequestedUpgrade } from '../utils/upgradeRequested'
+import { clearRequested, markRunDetailsFor, readRequested, takeRunDetails, type RequestedUpgrade } from '../utils/upgradeRequested'
 import { UPGRADE_STEPS, browserZone, describeReason, isFailureResult, isRunning, serverZoneOf } from '../utils/upgradeFlow'
 import { formatDateTime } from '../utils/format'
 import { mergeRun } from '../utils/upgradeRun'
+import { NO_WATCH, advanceWatch, reportCommandText, type PollResult, type Watch } from '../utils/upgradeOutage'
 import { describeCheckFailure, frequencyLabel, latestIsStale, latestOlderThanInstalled, updateState } from '../utils/upgrade'
 import { UpdateCheckForm } from './UpdateCheckForm'
 import { AvailableSection } from './upgrade/AvailableSection'
 import { BackupsCard } from './upgrade/BackupsCard'
-import { UpgradeFinishedCard } from './upgrade/FinishedCard'
+import { RunReportCard, UpgradeFinishedCard } from './upgrade/FinishedCard'
 import { RunDetails } from './upgrade/RunDetails'
 import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
 import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
@@ -358,8 +359,19 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [tried, setTried] = useState<string | null>(null)
 
-  const run = mergeRun(status?.upgrade?.run ?? null, notice?.run ?? null)
+  // 5.60.0: from the backup onwards the application is paused or stopped and nginx answers every request with the maintenance page
+  // (status 503). That page carries the run's steps, so the list here keeps moving; a failed ask never takes a step back.
+  const merged = mergeRun(status?.upgrade?.run ?? null, notice?.run ?? null)
   const locked = isError && isSettingsLockedError(error)
+  const progress = (isError && error instanceof ApiError ? error.maintenance : null) ?? null
+  const asked: PollResult = !isError ? { kind: 'answer', run: merged }
+    : progress ? { kind: 'maintenance', progress, last: merged }
+      : isTransient(error) ? { kind: 'down', last: merged } : { kind: 'refused', run: merged }
+  const watchRef = useRef<Watch>(NO_WATCH)
+  // the same result gives the same state, so working it out while rendering is safe (also when React renders twice)
+  if (status || isError || notice) watchRef.current = advanceWatch(watchRef.current, asked)
+  const run = watchRef.current.run ?? merged
+  const outage = watchRef.current.outage
   const running = isRunning(run)
   const stepIdx = run?.step ? UPGRADE_STEPS.findIndex(s => s.id === run.step) : -1
   const received = (r: RequestedUpgrade) => {
@@ -394,9 +406,11 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   const alreadyReloaded = (() => { try { return !!reloadGuard && !!sessionStorage.getItem(reloadGuard) } catch { return false } })()
   const reloadNow = useCallback(() => {
     try { if (reloadGuard) sessionStorage.setItem(reloadGuard, '1') } catch { /* reload anyway */ }
+    // after the reload the history entry of this run opens with its report, so the steps are still one glance away
+    if (run?.correlation_id) markRunDetailsFor(run.correlation_id)
     clearRequested()
     window.location.reload()
-  }, [reloadGuard])
+  }, [reloadGuard, run?.correlation_id])
 
   // The "Starting" card has done its job once the run is past the download (or the user followed it), or the run is over.
   useEffect(() => {
@@ -408,11 +422,12 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   // The toast of a finished upgrade, once, the first time this page shows it (the page has just reloaded on the new version).
   useEffect(() => {
     if (!run || run.result !== 'completed' || run.action !== 'apply' || !status || status.installed_version !== run.version_to) return
+    if (finished) return        // this browser still runs the old interface: the result card is on screen and the reload is still to come
     const key = `opa.upgradeToasted:${run.correlation_id}`
     try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1') } catch { return }
     const ok = (run.health ?? []).filter(h => h.ok).length
     toast({ title: `Upgraded to ${run.version_to}`, description: `${ok > 0 ? `All ${ok} health checks passed. ` : ''}The page reloaded on the new version.`, variant: 'success' })
-  }, [run, status])
+  }, [run, status, finished])
 
   const review = useMutation({
     mutationFn: reviewUpgrade,
@@ -465,12 +480,21 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   if (!status && run && running) {
     return (
       <div className="flex flex-col gap-5">
-        <ProgressCard run={run} restarting={restarting} locked={locked} zone={zone} />
+        <ProgressCard run={run} restarting={restarting} locked={locked} zone={zone} outage={restarting ? outage : null} />
         <WhileRestarting from={run.version_from} to={run.version_to} />
       </div>
     )
   }
   if (isLoading) return <p className="text-xs text-muted">Loading…</p>
+  if (!status && progress) {
+    return (
+      <p role="status" className="text-xs text-text-dim">
+        {progress.mode === 'needs_operator'
+          ? `An upgrade stopped and the service is stopped. An administrator needs to act on the server. ${reportCommandText(progress.reference)}`
+          : `The server is busy with an upgrade: step ${progress.step_no} of ${progress.step_total}. This page keeps asking and carries on when the server answers.`}
+      </p>
+    )
+  }
   if (!status) return <p role="alert" className="text-xs text-loss">Could not load the update status: {(error as Error | null)?.message}</p>
 
   const state = updateState(status)
@@ -501,7 +525,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   if (running && run) {
     return (
       <div className="flex flex-col gap-5">
-        <ProgressCard run={run} restarting={restarting} locked={locked} zone={zone} />
+        <ProgressCard run={run} restarting={restarting} locked={locked} zone={zone} outage={restarting ? outage : null} />
         <WhileRestarting from={run.version_from} to={run.version_to} />
       </div>
     )
@@ -510,7 +534,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   if (finished && run) return <UpgradeFinishedCard run={run} zone={zone} autoReloadSeconds={alreadyReloaded ? Infinity : reloadAfterSeconds} onReload={reloadNow} />
   // Artboard 10: after a failure the page is the result (and what to do about it), nothing else.
   if (failureShown && run) {
-    return <div className="flex flex-col gap-5"><FailureCards run={run} status={status} /></div>
+    return <div className="flex flex-col gap-5"><FailureCards run={run} status={status} /><RunReportCard run={run.correlation_id} /></div>
   }
 
   return (

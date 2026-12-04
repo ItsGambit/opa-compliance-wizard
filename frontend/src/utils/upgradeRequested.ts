@@ -75,3 +75,8 @@ export function takeRunDetails(): string {
     return v ?? ''
   } catch { return '' }
 }
+
+/** While a run is going, leave its reference so the Updates page opens the run's report when it shows the history afterwards. */
+export function markRunDetailsFor(run: string): void {
+  try { sessionStorage.setItem(RUN_DETAILS_KEY, run) } catch { /* the entry just stays closed */ }
+}

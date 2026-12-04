@@ -267,13 +267,15 @@ describe('08a progress', () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: RUNNING }))
     const { client } = renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     await screen.findByText('Upgrading to 5.48.0')
+    // the page has switched to its 2-second poll (a failed ask is then not retried by itself)
+    await waitFor(() => expect(client.getQueryCache().find({ queryKey: ['upgrade_status'] })!.options.retry).toBe(false))
     for (const err of [new ApiError('Bad Gateway', 502), new ApiError('Service Unavailable', 503), new TypeError('Failed to fetch')]) {
       vi.mocked(fetchUpgradeStatus).mockRejectedValueOnce(err)
       await act(async () => { await client.refetchQueries({ queryKey: ['upgrade_status'] }) })
-      expect((await screen.findAllByText(/Restarting — this normally takes under a minute/)).length).toBeGreaterThan(0)
+      expect((await screen.findAllByText(/The server is not answering: step 6 of 9, switching\./)).length).toBeGreaterThan(0)
       expect(screen.getByText('Upgrading to 5.48.0')).toBeTruthy()
       await act(async () => { await client.refetchQueries({ queryKey: ['upgrade_status'] }) })
-      await waitFor(() => expect(screen.getAllByText(/Restarting — this normally/)).toHaveLength(1))      // only the explainer card is left
+      await waitFor(() => expect(screen.queryByText(/The server is not answering/)).toBeNull())      // only the explainer card is left
     }
   })
 

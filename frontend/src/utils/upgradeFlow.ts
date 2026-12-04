@@ -6,9 +6,9 @@ export const UPGRADE_STEPS: { id: string; title: string; pending: string }[] = [
   { id: 'downloaded', title: 'Downloaded', pending: 'The signed release is fetched (or taken from a file an operator brought).' },
   { id: 'staged', title: 'Verified and staged', pending: 'Signature, then every file hash against the manifest; Python packages installed with hash pinning.' },
   { id: 'preflight', title: 'Preflight', pending: 'Free space, no sync running, nginx configuration.' },
-  { id: 'backup', title: 'Backup', pending: 'The archive is copied with SQLite\'s online backup and integrity-checked.' },
-  { id: 'switching', title: 'Switching', pending: 'Maintenance page in place; the current and previous releases swapped by an atomic rename.' },
-  { id: 'restarting', title: 'Restarting', pending: 'The app, then the login gates, then host-status. Schema migrations run on start-up. This page loses the server for under a minute and waits.' },
+  { id: 'backup', title: 'Backup', pending: 'Syncs pause and the maintenance page goes up, so nothing is written during the copy. The archive is copied with SQLite\'s online backup and integrity-checked.' },
+  { id: 'switching', title: 'Switching', pending: 'The current and previous releases are swapped by an atomic rename.' },
+  { id: 'restarting', title: 'Restarting', pending: 'The app, then the login gates, then host-status. Schema migrations run on start-up. The server is away while it restarts; this page keeps the steps on screen and carries on when it answers.' },
   { id: 'health_check', title: 'Health checks', pending: 'Eight checks on the new release; if any fails the previous code is put back automatically.' },
   { id: 'completed', title: 'Completed', pending: 'Maintenance page removed, updater updates itself, older release pruned.' },
 ]
