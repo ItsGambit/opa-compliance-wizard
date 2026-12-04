@@ -35,6 +35,7 @@ const ACTIONS: Record<string, UpgradeAction> = {
   'upgrade.local_completed': { label: 'local upgrade completed' },
   'upgrade.local_restored': { label: 'previous version restored' },
   'upgrade.failed': { label: 'upgrade failed', failure: true },
+  'upgrade.archive_check_failed': { label: 'archive check failed after upgrade', failure: true },
   'upgrade.verify_failed': { label: 'release verification failed', failure: true },
   'upgrade.missed': { label: 'scheduled upgrade missed', failure: true },
   'upgrade.key_revocation_rejected': { label: 'key revocation rejected', failure: true },
