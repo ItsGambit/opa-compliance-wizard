@@ -231,6 +231,10 @@ when the upgrade starts, and must not be started again. Do exactly this, in this
    If the updater rolls back, it starts the previous version, which is the faulty one: stop the service again at once
    (`sudo systemctl stop opa-compliance-wizard`), read the support bundle and do not leave 5.59.0 or 5.59.1 running.
 
+From 5.60.0 on, the updater refuses to roll back to, or restore onto, 5.59.0 or 5.59.1, and the Updates page does not offer it.
+The run that installs 5.60.0 is carried out by the old updater, which cannot be changed: that is why step 5 says to stop the service
+if it rolls back.
+
 There is no other supported route from 5.59.0 or 5.59.1. Do not start the service to use the Updates page, and never start 5.59.0
 or 5.59.1 on a real archive again (see the [troubleshooting guide](troubleshooting.md#restore-a-backup-by-hand)).
 

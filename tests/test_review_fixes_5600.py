@@ -249,3 +249,92 @@ def test_the_approval_screens_do_not_quote_the_release_estimate_as_the_downtime(
         assert "DOWNTIME_NO_SIZE" in body and "about a minute of downtime" not in body and "downtime about a minute" not in body, name
     assert "did not change the archive" not in (src / "upgrade" / "ResultCards.tsx").read_text()
     assert "nothing switched" not in (src / "upgrade" / "RunDetails.tsx").read_text()
+
+
+# --- engineering and security review ---------------------------------------------------------------------------------------------
+
+def _stale_journal(m):
+    m.host.fake_journal["opa-compliance-wizard"] = (
+        "2026-12-03 09:00:00 CRITICAL OPA Compliance Wizard 5.59.1 could not start. The archive database file is damaged.\n"
+        "Traceback (most recent call last): sqlite3.DatabaseError: database disk image is malformed\n")
+
+
+@pytest.mark.parametrize("evidence", [False, True])
+def test_an_old_journal_line_does_not_turn_a_rollback_into_a_damaged_archive(m, evidence):
+    if evidence:
+        m.quiet_app()            # everything an automatic restore would need is held: it must still not happen
+    _stale_journal(m)
+    m.env["OCW_UPDATER_FAULT"] = "health_fail"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-0000571%d" % int(evidence))) == "rolled_back"
+    st = m.read_state()
+    assert st["reason_code"] == "health_healthz" and not st.get("app_damage")
+    assert m.host.units["opa-compliance-wizard"]["ActiveState"] == "active" and m.host.serving["opa-compliance-wizard"] == "5.46.0"
+    text, _events = _report(m)
+    assert "restored from the backup" not in text.lower() and "DAMAGED" not in text
+    conn = sqlite3.connect(m.db)
+    try:
+        assert conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+        conn.close()
+    asked = [c for c in m.host.calls if c and c[0] == "journalctl" and "opa-compliance-wizard" in c and "-n" in c and c[c.index("-n") + 1] == "50"]
+    assert asked and all("--since" in c for c in asked), "the start-up error is read from the journal only since this run's stop"
+
+
+def test_only_the_applications_own_crash_record_can_say_the_archive_is_damaged(m):
+    import ocw_guard
+    sys_path_root = ROOT
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("obs_dbcause_for_test", sys_path_root / "server" / "obs_dbcause.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert ocw_guard.DAMAGE_SENTENCE == mod.sentence("corrupt")
+    assert ocw_guard.journal_since("2026-12-03T22:29:26Z") == "2026-12-03 22:29:26 UTC"
+    assert ocw_guard.journal_since("2026-12-03T22:29:26.082Z") == "2026-12-03 22:29:26 UTC"
+    assert ocw_guard.journal_since(None) is None and ocw_guard.journal_since("yesterday; rm") is None
+    _stale_journal(m)
+    found = ocw_guard.app_errors(m.cfg(), m.host, "2027-01-15T08:00:00Z", "opa-compliance-wizard", act.read_json)
+    assert all(not e["says_damaged"] for e in found)
+    logs = m.data / "logs"
+    logs.mkdir(exist_ok=True)
+    with open(logs / "app.jsonl", "a") as fh:
+        fh.write(json.dumps({"ts": "2027-01-15T08:00:01Z", "level": "CRITICAL", "event": "lifecycle.crash",
+                             "msg": "The server could not start. Start-up failed (ValueError).", "err": "the settings file is damaged and malformed"}) + "\n")
+    found = ocw_guard.app_errors(m.cfg(), m.host, "2027-01-15T08:00:00Z", "opa-compliance-wizard", act.read_json)
+    assert found and found[0]["source"] == "app_log" and not found[0]["says_damaged"]      # loose words are not the sentence
+    with open(logs / "app.jsonl", "a") as fh:
+        fh.write(json.dumps({"ts": "2027-01-15T08:00:02Z", "level": "CRITICAL", "event": "lifecycle.crash",
+                             "msg": "The server could not start. " + ocw_guard.DAMAGE_SENTENCE, "err": "DatabaseError"}) + "\n")
+    found = ocw_guard.app_errors(m.cfg(), m.host, "2027-01-15T08:00:00Z", "opa-compliance-wizard", act.read_json)
+    assert any(e["says_damaged"] for e in found)
+
+
+@pytest.mark.parametrize("bad", ["5.59.0", "5.59.1"])
+def test_the_updater_never_rolls_back_or_restores_onto_a_release_that_gives_up_the_lock(tmp_path, bad):
+    from server.updater import upgrade as app_side
+    assert app_side.UNSAFE_VERSIONS == act.UNSAFE_VERSIONS == frozenset({"5.59.0", "5.59.1"})
+    m = uf.Machine(tmp_path, version=bad)
+    _applied(m, "5.60.0")
+    serving = dict(m.host.serving)
+    state_before = m.read_state()
+    with pytest.raises(act.StepFailed) as exc:
+        m.updater().rollback_action("cli:tester")
+    assert exc.value.code == "rollback_unavailable" and bad in str(exc.value) and "can damage the archive" in str(exc.value)
+    assert os.readlink(m.opt / "current") == "releases/5.60.0" and m.host.serving == serving and m.read_state() == state_before
+    assert app_side.rollback_view({"result": "completed", "action": "apply", "updated_at": act.iso(m.host.now()), "version_from": bad}) is None
+    assert app_side.rollback_view({"result": "completed", "action": "apply", "updated_at": "2099-01-01T00:00:00Z", "version_from": "5.58.2"})["to"] == "5.58.2"
+    # an automatic rollback (a later upgrade that fails while the previous release is still the unsafe one) stops for an operator
+    up = m.updater()
+    up.begin_run()
+    up.st = dict(state_before, result=None, step="health_check", action="apply")
+    assert up.rollback("automatic", failure=None) == "failed_needs_operator"
+    assert os.readlink(m.opt / "current") == "releases/5.60.0" and bad not in m.host.serving.values()
+
+
+def test_a_restore_is_refused_while_the_installed_release_is_an_unsafe_one(tmp_path):
+    m = uf.Machine(tmp_path, version="5.59.1")
+    with pytest.raises(act.StepFailed) as exc:
+        m.updater().restore_action("cli:tester")
+    assert exc.value.code == "rollback_unavailable" and "Restore a backup by hand" in str(exc.value)

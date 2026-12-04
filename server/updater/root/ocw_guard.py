@@ -252,6 +252,18 @@ def restore_evidence(cfg, st, stop_iso, read_json):
     return ev
 
 
+# The application's own sentence for a damaged archive (server/obs_dbcause.py, cause "corrupt"; a test keeps the two equal). Only this
+# exact sentence, in the application's own crash record of THIS run, counts as "the application says the archive is damaged": words
+# such as "damaged" or "malformed" in free text do not, and a journal line never does (it may be old, or about something else).
+DAMAGE_SENTENCE = "The archive database file is damaged."
+
+
+def journal_since(since_iso):
+    """`journalctl --since` wants "YYYY-MM-DD HH:MM:SS UTC"; None when the time is not a plain UTC ISO time (then nothing is read)."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?Z$", str(since_iso or ""))
+    return "%s %s UTC" % (m.group(1), m.group(2)) if m else None
+
+
 def app_errors(cfg, host, since_iso, unit, read_json):
     """Up to a few {source, quote, at} for the failed start: lifecycle.crash lines of the app log since `since_iso`, else the run
     marker, else CRITICAL / Traceback lines of the unit's journal. Bounded; never raises."""
@@ -261,7 +273,7 @@ def app_errors(cfg, host, since_iso, unit, read_json):
         for r in recs:
             if r.get("event") == "lifecycle.crash" and r["ts"] >= since_iso:
                 q = str(r.get("msg") or "") + ((" (" + str(r["err"]) + ")") if r.get("err") else "")
-                out.append({"source": "app_log", "quote": q[:QUOTE_MAX], "at": r["ts"]})
+                out.append({"source": "app_log", "quote": q[:QUOTE_MAX], "at": r["ts"], "says_damaged": DAMAGE_SENTENCE in str(r.get("msg") or "")})
     except OSError:
         pass
     if not out:
@@ -271,15 +283,17 @@ def app_errors(cfg, host, since_iso, unit, read_json):
             m = json.loads(data.decode("utf-8", "replace"))
             reason = m.get("stop_reason") or m.get("last_error") or m.get("crash")
             if isinstance(m, dict) and reason and str(m.get("updated_at") or m.get("started_at") or "9") >= since_iso[:19]:
-                out.append({"source": "run_marker", "quote": str(reason)[:QUOTE_MAX], "at": str(m.get("updated_at") or m.get("started_at"))})
+                out.append({"source": "run_marker", "quote": str(reason)[:QUOTE_MAX], "at": str(m.get("updated_at") or m.get("started_at")),
+                            "says_damaged": DAMAGE_SENTENCE in str(reason)})
         except (OSError, ValueError, AttributeError):
             pass
     if not out:
         try:
-            text = host.journal(unit, 50, None) or ""
+            # only lines written since this run stopped the previous version: an older line is not this start's error
+            text = (host.journal(unit, 50, journal_since(since_iso)) or "") if journal_since(since_iso) else ""
             lines = [ln for ln in text.splitlines() if "CRITICAL" in ln or "Traceback" in ln or "could not start" in ln]
-            if lines:
-                out.append({"source": "journal", "quote": "\n".join(lines[-5:])[:QUOTE_MAX], "at": since_iso})
+            if lines:   # quoted for the reader; never evidence about the archive (says_damaged stays False)
+                out.append({"source": "journal", "quote": "\n".join(lines[-5:])[:QUOTE_MAX], "at": since_iso, "says_damaged": False})
         except Exception:  # noqa: BLE001
             pass
     return out[-3:]

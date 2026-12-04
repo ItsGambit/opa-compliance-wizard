@@ -826,13 +826,17 @@ def backups_view():
     return {"backups": rows[-100:], "updated_at": str(data.get("updated_at"))[:20], "total_bytes": data.get("total_bytes")}
 
 
+# The releases the updater never starts again (the same list as the root updater's UNSAFE_VERSIONS; a test keeps them equal).
+UNSAFE_VERSIONS = frozenset({"5.59.0", "5.59.1"})
+
+
 def rollback_view(run, now=None):
     """Is the 24-hour 'roll back' available, and to what? (Advice for the page; the CLI enforces it.)"""
     now = now or datetime.now(timezone.utc)
     if not run or run.get("result") != "completed" or run.get("action") != "apply":
         return None
     done = _parse(run.get("updated_at"))
-    if done is None:
+    if done is None or run.get("version_from") in UNSAFE_VERSIONS:   # no roll back onto a release that can damage the archive
         return None
     until = done + ROLLBACK_WINDOW
     return {"available": now < until, "until": _iso(until), "to": run.get("version_from")}

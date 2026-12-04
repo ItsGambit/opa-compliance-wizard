@@ -626,6 +626,9 @@ def cmd_rollback(a, cfg, host):
     if not prev or prev == cur:
         print("refused: there is no previous release to roll back to.", file=sys.stderr)
         return EXIT_REFUSED
+    if prev in act.UNSAFE_VERSIONS:
+        print("refused: " + act.UNSAFE_WHY % prev, file=sys.stderr)
+        return EXIT_REFUSED
     done = act.parse_iso(st.get("updated_at"))
     if st.get("result") == "completed" and done and host.now() - done > 24 * 3600:
         print("refused: the 24-hour rollback window after the last upgrade has passed. Use `apply` with a fixed release.", file=sys.stderr)
@@ -639,7 +642,11 @@ def cmd_rollback(a, cfg, host):
 
     def go():
         up = _updater(cfg, host)
-        res = up.rollback_action(_actor())
+        try:
+            res = up.rollback_action(_actor())
+        except act.StepFailed as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
         print(f"✓ switched  ✓ restarted  → {res.replace('_', ' ')} to {prev}" if res == "rolled_back" else f"FAILED: {res}")
         return EXIT_OK if res == "rolled_back" else EXIT_OPERATOR
     return _locked(cfg, go)

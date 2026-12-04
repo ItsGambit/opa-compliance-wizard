@@ -76,6 +76,11 @@ LEGACY_DROPIN = "50-ocw-5582.conf"
 SETTING_LINE = re.compile(r"^(?:(LimitNOFILE)=\d{1,9}|Environment=(PYTHONUNBUFFERED)=1)$")
 DROPIN_HEADER = ("# Managed by ocw-updater: rewritten from each release's service file when the release is applied. Do not edit;\n"
                  "# put your own settings in another drop-in (for example 90-local.conf).\n")
+# Releases that give up SQLite's locks on the archive while they run (the 5.59 self-check): an upgrade, a backup or a check that
+# opens the archive beside one of them, followed by its stop, can damage the archive. The updater never starts one of these.
+UNSAFE_VERSIONS = frozenset({"5.59.0", "5.59.1"})
+UNSAFE_WHY = ("%s can damage the archive (see the 5.60.0 changelog), so the updater does not start it. Stay on the installed version, "
+              "or upgrade to a newer one.")
 STEP_ORDER = ["validated", "downloaded", "staged", "preflight", "backup", "switching", "restarting", "health_check", "completed"]
 STEP_LABEL = {"validated": "Received and validated", "downloaded": "Downloaded", "staged": "Verified and staged",
               "preflight": "Preflight", "backup": "Backup", "switching": "Switching", "restarting": "Restarting",
@@ -2314,7 +2319,6 @@ class Updater:
             log("WARN", f"could not select the previous release: {exc}")
         return self.needs_operator((str(ad) + " " + extra).strip(), code="archive_damaged")
 
-    DAMAGE_WORDS = ("damaged", "not a database", "malformed", "corrupt", "disk image")
 
     def capture_app_errors(self, since_iso, version_label, step="health"):
         """The application's own reason for a failed start, quoted (scrubbed by the writer). Returns the quotes. When one of them says the
@@ -2328,7 +2332,8 @@ class Updater:
         for e in found:
             self.rec("app_error", step, False, None, {"source": e["source"], "quote": e["quote"], "at": e["at"], "unit_version": version_label},
                      "The %s version reported: %s" % (version_label, e["quote"][:200]))
-            if any(w in e["quote"].lower() for w in self.DAMAGE_WORDS) and not self.st.get("app_damage"):
+            # only the application's own crash record of this run, in its own fixed sentence: never a journal line, never loose words
+            if e.get("says_damaged") and e.get("source") in ("app_log", "run_marker") and not self.st.get("app_damage"):
                 self.st["app_damage"] = {"at": e["at"], "version": version_label, "step": step}
         return found
 
@@ -2691,6 +2696,8 @@ class Updater:
         self.page("rolling_back", "restarting")
         if not target or not os.path.isdir(os.path.join(c.releases, target)):
             return self.needs_operator("there is no previous release to switch back to")
+        if target in UNSAFE_VERSIONS:   # before anything is switched or started
+            return self.needs_operator("the previous release was not started: " + UNSAFE_WHY % target)
         failed_ver = installed_version(c) if self.st.get("action") != "rollback" else self.st.get("version_from")
         if self.st.get("nginx_applied"):
             self.nginx_restore()
@@ -3246,6 +3253,8 @@ class Updater:
         cid = "upg-" + uuid.uuid4().hex[:8]
         _cid[0] = cid
         cur, prev = installed_version(c), link_version(c.previous)
+        if prev in UNSAFE_VERSIONS:    # refused before any state is written: nothing is stopped, switched or started
+            raise StepFailed("rollback_unavailable", UNSAFE_WHY % prev)
         self.st = {"schema": 1, "correlation_id": cid, "action": "rollback", "version_from": cur, "version_to": prev, "step": "rolling_back",
                    "steps_done": [], "started_at": iso(self.host.now()), "result": None, "bundle": None, "requested_by": actor,
                    "manifest": {}, "schema_before": None, "activator_version": ACTIVATOR_VERSION}
@@ -3270,6 +3279,9 @@ class Updater:
         self.begin_run()
         if expect_backup is not None and self.in_flight():
             raise StepFailed("in_flight", "another upgrade is in progress")
+        if installed_version(c) in UNSAFE_VERSIONS:   # the restore ends by starting the installed version on the restored archive
+            raise StepFailed("rollback_unavailable", UNSAFE_WHY % installed_version(c) + " To put a backup back on this server, follow "
+                             "\"Restore a backup by hand\" in the troubleshooting guide and start 5.60.0 or newer on it.")
         hist = [h for h in self._history_lines() if h.get("backup") and h.get("action") == "apply"]
         if not hist or not os.path.exists(hist[-1]["backup"]):
             raise StepFailed("backup_failed", "there is no pre-upgrade backup to restore")
