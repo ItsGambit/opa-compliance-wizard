@@ -34,6 +34,82 @@ function renderGate(onNotNow = vi.fn(), area: 'settings' | 'updates' = 'settings
 
 beforeEach(() => { vi.clearAllMocks() })
 
+/** nginx's answer while an upgrade runs: 503 with the maintenance page, whose progress block the client reads. */
+function maintenance503(): ApiError {
+  const e = new ApiError('Request failed with status 503', 503)
+  e.maintenance = { v: 1, mode: 'backing_up', step: 'backup', step_no: 5, step_total: 9, expected_seconds: 0, started_at: null, step_started_at: null, reference: 'upg-1a2b3c4d', steps_done: [], progress: null }
+  return e
+}
+const recheck = (client: { refetchQueries: (f: { queryKey: string[] }) => Promise<void> }) => act(async () => { await client.refetchQueries({ queryKey: ['settings_status'] }) })
+
+describe('SettingsGate during an upgrade or a restart (5.60.0)', () => {
+  it('keeps the page mounted and unlocked through the maintenance 503, however often the check fails, and follows the server again after', async () => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted({ unlocked: true, seconds_left: 545, unlocked_until: '2099-01-01T00:00:00Z' }))
+    const { client } = renderGate(vi.fn(), 'updates')
+    fireEvent.change(await screen.findByLabelText('draft'), { target: { value: 'kept' } })
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(maintenance503())
+    for (let n = 0; n < 4; n++) await recheck(client)                 // the lab: the page was replaced after the third failure
+    expect(fetchSettingsStatus).toHaveBeenCalledTimes(5)
+    expect(screen.queryByText('Could not check whether Settings is unlocked')).toBeNull()
+    expect(screen.queryByText(/Request failed with status 503/)).toBeNull()
+    expect((screen.getByLabelText('draft') as HTMLInputElement).value).toBe('kept')     // never unmounted
+    expect(screen.getByText(/Unlocked · \d+ min left/)).toBeTruthy()                       // the last known state
+    // the application answers again: the gate shows what the server says now
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted({ unlocked: true, seconds_left: 125, unlocked_until: '2099-01-01T00:00:00Z' }))
+    await recheck(client)
+    expect(await screen.findByText('Unlocked · 2 min left')).toBeTruthy()
+    expect((screen.getByLabelText('draft') as HTMLInputElement).value).toBe('kept')
+  })
+
+  it.each([
+    ['a proxy that cannot reach the application (502)', () => new ApiError('Request failed with status 502', 502)],
+    ['a plain 503 without the page', () => new ApiError('Request failed with status 503', 503)],
+    ['no answer at all (network)', () => new TypeError('Failed to fetch')],
+  ])('keeps the page through %s', async (_name, make) => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted({ unlocked: true, seconds_left: 545, unlocked_until: '2099-01-01T00:00:00Z' }))
+    const { client } = renderGate(vi.fn(), 'updates')
+    await screen.findByLabelText('draft')
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(make())
+    for (let n = 0; n < 3; n++) await recheck(client)
+    expect(screen.getByLabelText('draft')).toBeTruthy()
+    expect(screen.queryByText('Could not check whether Settings is unlocked')).toBeNull()
+  })
+
+  it('a real refusal (403) still locks: the prompt comes back and nothing behind it stays mounted', async () => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted({ unlocked: true, seconds_left: 545, unlocked_until: '2099-01-01T00:00:00Z' }))
+    const { client } = renderGate(vi.fn(), 'updates')
+    await screen.findByLabelText('draft')
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(new ApiError('Forbidden', 403, { error: 'Forbidden' }))
+    await recheck(client)
+    expect(await screen.findByText('Unlock Access control with MFA')).toBeTruthy()
+    expect(screen.queryByLabelText('draft')).toBeNull()
+  })
+
+  it('the server saying "locked" after the outage is shown as locked again, with the input kept', async () => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted({ unlocked: true, seconds_left: 545, unlocked_until: '2099-01-01T00:00:00Z' }))
+    const { client } = renderGate(vi.fn(), 'updates')
+    await screen.findByLabelText('draft')
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(maintenance503())
+    await recheck(client)
+    vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted())
+    await recheck(client)
+    expect(await screen.findByText(/Settings locked again/)).toBeTruthy()
+    expect(screen.getByLabelText('draft')).toBeTruthy()
+  })
+
+  it('an error that is neither an outage nor a refusal is still shown, and the first load during an outage waits instead of failing', async () => {
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(new ApiError('Request failed with status 500', 500))
+    const first = renderGate(vi.fn(), 'updates')
+    expect(await screen.findByText('Could not check whether Settings is unlocked')).toBeTruthy()
+    first.unmount()
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(maintenance503())
+    renderGate(vi.fn(), 'updates')
+    expect(await screen.findByText(/The application is not answering right now/)).toBeTruthy()
+    expect(screen.queryByText('Could not check whether Settings is unlocked')).toBeNull()
+    expect(screen.queryByLabelText('draft')).toBeNull()               // nothing opens without an answer from the server
+  })
+})
+
 describe('SettingsGate', () => {
   it('locked: a prompt with Continue and Not now, and nothing behind it is mounted', async () => {
     vi.mocked(fetchSettingsStatus).mockResolvedValue(hosted())

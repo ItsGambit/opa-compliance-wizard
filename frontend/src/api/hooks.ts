@@ -77,7 +77,9 @@ export function useSettingsStatus(area: 'settings' | 'updates', enabled = true) 
     enabled,
     staleTime: 0,
     refetchOnWindowFocus: true,
-    refetchInterval: 30_000,
+    // 5.60.0: while the check fails (the maintenance page during an upgrade, a restart) it is repeated every 5 s, so the gate
+    // follows the server again as soon as the application answers. The gate keeps its last known state meanwhile.
+    refetchInterval: query => (query.state.status === 'error' || query.state.error ? 5_000 : 30_000),
   })
 }
 

@@ -33,6 +33,22 @@ function timeLeftLabel(seconds: number): string {
   return seconds >= EXPIRING_SOON_SECONDS ? `${Math.floor(seconds / 60)} min left` : `Expires in ${seconds} s`
 }
 
+/** A failed check that says nothing about the unlock: the maintenance page nginx serves during an upgrade (503), a proxy that
+ * cannot reach the application for a moment (502, 503, 504), or no answer at all (the network, a restart). Read without importing
+ * ApiError: component tests mock the client module. A 401 or 403 is the server's own answer and is never an outage. */
+export function isOutage(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const e = error as { status?: unknown; maintenance?: unknown }
+  if (e.maintenance) return true
+  if (typeof e.status === 'number') return e.status === 502 || e.status === 503 || e.status === 504
+  return error instanceof Error      // no HTTP status at all: the request never got an answer
+}
+
+function isRefusal(error: unknown): boolean {
+  const s = error && typeof error === 'object' ? (error as { status?: unknown }).status : undefined
+  return s === 401 || s === 403
+}
+
 interface Props {
   /** Which part of the app this gate protects: recorded in local mode, and where the unlock returns to. */
   area: 'settings' | 'updates'
@@ -54,6 +70,9 @@ interface Props {
  * - Locked again while the screen is open: the content STAYS mounted so nothing typed is lost. A save asks for its own MFA
  *   anyway (and reopens the window), so it still works; to keep browsing, unlock again.
  * - Local mode (no login gate): no prompt, a persistent notice, and the server records each opening.
+ * - The application does not answer (an upgrade's maintenance page, a restart, a network blip): the last known state is kept and
+ *   the content STAYS mounted, so the Updates page keeps showing an upgrade's live steps. The check is repeated every few seconds
+ *   and the state follows the server again as soon as it answers. A 401 or 403 is an answer: it locks.
  *
  * The browser never decides anything: every protected request is checked by the server. This only explains it. */
 export function SettingsGate({ area, reopen, what, onNotNow, children }: Props) {
@@ -90,8 +109,21 @@ export function SettingsGate({ area, reopen, what, onNotNow, children }: Props) 
     onError: (err: Error) => toast({ title: 'Could not lock Settings', description: err.message, variant: 'error' }),
   })
 
+  // The server refused the check itself: whatever was open is locked again, and nothing behind the gate stays mounted.
+  const refused = isError && isRefusal(error)
+  useEffect(() => { if (refused) setWasUnlocked(false) }, [refused])
+
   if (isLoading) return <div className="text-xs text-text-faint py-4">Loading…</div>
-  if (isError || !status) {
+  const outage = isError && isOutage(error)
+  if (!status && outage) {
+    return (
+      <div role="status" className="text-xs text-text-dim py-4 flex items-center gap-2">
+        <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+        The application is not answering right now (it may be restarting or upgrading). This page opens when it answers again.
+      </div>
+    )
+  }
+  if (!status || (isError && !outage && !refused)) {
     return <ErrorNotice title="Could not check whether Settings is unlocked" error={error} onRetry={() => { void refetch() }} retrying={isFetching} />
   }
 
@@ -107,7 +139,7 @@ export function SettingsGate({ area, reopen, what, onNotNow, children }: Props) 
     )
   }
 
-  if (!live && !wasUnlocked) {
+  if (refused || (!live && !wasUnlocked)) {
     return (
       <div className="card p-4 flex flex-col gap-3" role="region" aria-label={`Unlock ${what}`}>
         <div className="flex items-start gap-2">
