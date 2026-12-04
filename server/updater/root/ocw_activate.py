@@ -81,6 +81,17 @@ DROPIN_HEADER = ("# Managed by ocw-updater: rewritten from each release's servic
 UNSAFE_VERSIONS = frozenset({"5.59.0", "5.59.1"})
 UNSAFE_WHY = ("%s can damage the archive (see the 5.60.0 changelog), so the updater does not start it. Stay on the installed version, "
               "or upgrade to a newer one.")
+# The commands the updater refuses while the release it would start (the installed one for a restore, the previous one for a
+# rollback) is one of UNSAFE_VERSIONS. No report, page or alert may send an operator to one of them for such a run: the test runs
+# every command a next step names against the real command line on such a server.
+REFUSED_ON_UNSAFE = ("sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater rollback")
+# What to do instead when the archive is damaged, was not restored, and the selected release is one of those versions.
+ARCHIVE_DAMAGED_UNSAFE_STEP = (
+    "Read the report: `sudo ocw-updater status --report`. Do not start the service: %s can damage the archive, so the updater does "
+    "not put a backup back for it (its restore command is refused on this version). Build the support bundle (`sudo ocw-updater "
+    "bundle`). Then follow \"Restore a backup by hand\" in docs/troubleshooting.md: keep the service stopped, move the damaged "
+    "archive aside together with its -wal and -shm files, copy the backup into place, set its owner and mode, check it, then "
+    "upgrade to 5.60.0 or newer with the service stopped.")
 STEP_ORDER = ["validated", "downloaded", "staged", "preflight", "backup", "switching", "restarting", "health_check", "completed"]
 STEP_LABEL = {"validated": "Received and validated", "downloaded": "Downloaded", "staged": "Verified and staged",
               "preflight": "Preflight", "backup": "Backup", "switching": "Switching", "restarting": "Restarting",
@@ -219,6 +230,8 @@ def describe_reason(code, result=None, detail=None, installed=None, switched=Fal
         text = f"This server already runs {installed} (the same or a newer version)."
     if code == "archive_damaged":
         changed = "The service is stopped so that nothing writes to the damaged archive."
+        if installed in UNSAFE_VERSIONS:   # the run came from a release the updater never starts: it would refuse the restore
+            step = ARCHIVE_DAMAGED_UNSAFE_STEP % installed
     elif code == "archive_restored":
         changed = "The archive was restored from this upgrade's backup and the previous version is running on it."
     elif code in ("rollback_failed", "needs_operator") or result == "failed_needs_operator":

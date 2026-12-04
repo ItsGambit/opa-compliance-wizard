@@ -191,6 +191,66 @@ def test_every_command_in_a_next_step_exists():
     assert seen >= 10
 
 
+def _named_commands(step):
+    return re.findall(r"`([^`]+)`", step)
+
+
+@pytest.mark.parametrize("version", sorted(act.UNSAFE_VERSIONS))
+def test_no_next_step_names_a_command_the_updater_refuses_for_the_runs_version(version):
+    """A report must never send an operator to a command that is refused. On a run from a release the updater never starts,
+    `restore` and `rollback` are refused, so no reason's next step may name them; the same step for another version may."""
+    parser = ocw_cli.build_parser()
+    subcommands = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices)
+    for code in list(act.REASON_TEXT) + ["operator"]:
+        for result in (None, "failed", "rolled_back", "failed_needs_operator"):
+            _t, _c, step = act.describe_reason(code, result, installed=version)
+            for command in _named_commands(step):
+                assert not any(command.startswith(r) for r in act.REFUSED_ON_UNSAFE), f"{code} from {version}: `{command}` is refused on this version"
+                argv = command.split()[1:]
+                assert argv[0] != "ocw-updater" or argv[1] in subcommands, command
+    _t, _c, step = act.describe_reason("archive_damaged", "failed_needs_operator", installed=version)
+    assert "Restore a backup by hand" in step and "docs/troubleshooting.md" in step and "-wal and -shm" in step and version in step
+    assert "`sudo ocw-updater status --report`" in step and "`sudo ocw-updater bundle`" in step
+    # a release the updater does start keeps the one-command restore
+    assert "`sudo ocw-updater restore --confirm RESTORE`" in act.describe_reason("archive_damaged", "failed_needs_operator", installed="5.58.2")[2]
+
+
+@pytest.mark.parametrize("version", sorted(act.UNSAFE_VERSIONS))
+def test_every_command_the_damaged_archive_report_names_is_accepted_on_that_server(tmp_path, version, capsys, monkeypatch):
+    """The lab: a run from 5.59.1 ended "Damaged, not restored" and its Next step named `restore --confirm RESTORE`, which the
+    updater refuses there. Run the real upgrade to that end, then run every updater command the report names on that server."""
+    m = uf.Machine(tmp_path, version=version)
+    m.build_release("5.60.0")
+    m.put_artifacts("5.60.0")
+    m.env["OCW_UPDATER_FAULT"] = "damage_on_stop"
+    assert m.updater().apply(m.request("5.60.0", correlation_id="upg-00005990")) == "failed_needs_operator"
+    st = m.read_state()
+    assert st["reason_code"] == "archive_damaged" and act.installed_version(m.cfg()) == version
+    report = (m.data / "upgrade" / "reports" / "upg-00005990" / "report.txt").read_text()
+    nxt = next(ln for ln in report.splitlines() if ln.strip().startswith("Next:"))
+    for text in (st["next_step"], nxt):
+        assert "restore --confirm RESTORE" not in text and "Restore a backup by hand" in text and "docs/troubleshooting.md" in text
+    monkeypatch.setattr(ocw_cli, "_need_root", lambda cfg: True)
+    m.env.pop("OCW_UPDATER_FAULT")
+    refusal = act.UNSAFE_WHY.split("%s", 1)[1][:40]
+    named = [c for c in _named_commands(st["next_step"]) if c.split()[1] == "ocw-updater"]
+    assert named
+    for command in named:
+        capsys.readouterr()
+        ocw_cli.main(command.split()[2:], m.cfg(), m.host)
+        out = capsys.readouterr()
+        assert refusal not in out.err and "unrecognized arguments" not in out.err, f"`{command}` is refused on a server from {version}: {out.err[:200]}"
+    # the check has teeth: the commands in the refused list really are refused on this server, in these words
+    for command in act.REFUSED_ON_UNSAFE:
+        capsys.readouterr()
+        argv = command.split()[2:] + (["--confirm", "ROLLBACK"] if command.endswith("rollback") else [])
+        rc = ocw_cli.main(argv, m.cfg(), m.host)
+        err = capsys.readouterr().err
+        assert rc != 0 and "refused" in err, command
+        if command.endswith("RESTORE"):
+            assert refusal in err
+
+
 # -- the command line prints the same words ------------------------------------------------------------------------------
 def _cfg(tmp_path):
     return uf.Machine(tmp_path).cfg()
