@@ -2233,11 +2233,13 @@ class Updater:
         be = self.cfg.backend_service
         t0 = self.host.now()
         self.rec("step.started", pre + "stop", text="Stopping the application")
+        was = self.host.unit_prop(be, "ActiveState")
         ok, out = self.host.stop(be)
-        how = self._how_stopped(be, ok)
+        already = ok and was in ("inactive", "failed")     # nothing was running: the report does not claim a stop it did not make
+        how = "already stopped" if already else self._how_stopped(be, ok)
         self.st["stopped_at"] = iso(self.host.now())
         self.rec("step.finished", pre + "stop", ok, self.host.now() - t0, {"unit": be, "how": how, "inactive_at": self.st["stopped_at"]},
-                 "Stopped the application (%s)" % how)
+                 "The application was already stopped" if already else "Stopped the application (%s)" % how)
         if not ok:
             raise StepFailed("restart_failed", "the application did not stop: " + out.strip()[-200:], "restarting")
         if self.fault("damage_on_stop") and label == "upgrade":   # test mode only (cfg.faults is empty outside it): one shot
@@ -2749,6 +2751,7 @@ class Updater:
         line["bundle"] = (self.st.get("bundle") or {}).get("name")
         b = self.st.get("backup") or {}
         line["backup_size"], line["backup_integrity"] = b.get("size"), b.get("integrity")
+        line["backup_at"] = b.get("at")     # a later restore of this backup reports the same time as this run's report
         fd = os.open(self.cfg.history_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         os.fchmod(fd, 0o644)   # not at the mercy of the umask
         with os.fdopen(fd, "a", encoding="utf-8") as fh:
@@ -3432,6 +3435,7 @@ class Updater:
             os.lchown(c.work, self.uid, self.gid)
         os.chmod(c.work, 0o700)
         staged_copy = os.path.join(c.work, "restore-copy.db")
+        t_restore = self.host.now()     # the step's time includes the copy and its check, which are most of it on a large archive
         # the backup is root-only; hand a copy to the application user's tool
         safe_copy(backup, staged_copy, 0o600, self.uid, self.gid)
         beside = db + ".restoring"
@@ -3444,7 +3448,6 @@ class Updater:
             raise StepFailed("backup_failed", "the backup copy failed its integrity check: " + str(res.get("error") or res.get("integrity_check")))
         self.page("upgrading", "restarting")
         self.quiesce()
-        t_restore = self.host.now()
         self.rec("step.started", "restore", None, None, {"backup": os.path.basename(backup)}, "Put the backup back")
         self.host.stop(c.backend_service)
         self.st["stopped_at"] = iso(self.host.now())
@@ -3461,7 +3464,8 @@ class Updater:
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(db, self.uid, self.gid)
-        backup_at = backup_time(backup)
+        # the same time the upgrade's own report gave this backup (recorded with the run); the stamp in its name for an older record
+        backup_at = hist[-1].get("backup_at") if parse_iso(hist[-1].get("backup_at")) is not None else backup_time(backup)
         when = (ocw_report.clock(backup_at) + " UTC") if backup_at else "at a time that is not recorded"
         self.rec("step.finished", "restore", True, self.host.now() - t_restore,
                  {"backup": os.path.basename(backup), "backup_at": backup_at, "moved_aside": os.path.basename(aside), "requested_by": "an operator"},

@@ -106,6 +106,38 @@ def _report(m):
     return (base / "report.txt").read_text(), ocw_report.read_events(str(base / "report.jsonl"))
 
 
+def test_an_operator_restore_times_its_copy_names_the_backup_as_the_upgrade_did_and_claims_no_stop_it_did_not_make(m, monkeypatch):
+    """The lab: the restore's report showed 0.1 s for a 32 s copy, gave the backup another time than the upgrade's report, and
+    printed "Stopped the application (clean stop)" for a service the restore had already stopped."""
+    _applied(m)
+    up_text, up_events = _report(m)
+    assert "Stopped the application (" in up_text and "already stopped" not in up_text     # an upgrade of a running service did stop it
+    hist = [json.loads(ln) for ln in (m.data / "upgrade" / "history.jsonl").read_text().splitlines()]
+    # the backup took 39 s: the time the upgrade recorded for it is not the stamp in its name
+    recorded = act.iso(act.parse_iso(act.backup_time(hist[-1]["backup"])) + 39)
+    assert hist[-1]["backup_at"] == m.read_state()["backup"]["at"]
+    hist[-1]["backup_at"] = recorded
+    (m.data / "upgrade" / "history.jsonl").write_text("".join(json.dumps(h) + "\n" for h in hist))
+    real_copy = act.safe_copy
+
+    def slow_copy(*a, **kw):
+        m.host.clock += 32
+        return real_copy(*a, **kw)
+    monkeypatch.setattr(act, "safe_copy", slow_copy)
+    assert m.updater().restore_action("cli:tester") == "restored"
+    text, events = _report(m)
+    put = next(e for e in events if e["event"] == "step.finished" and e["step"] == "restore")
+    assert put["seconds"] >= 32                                                 # the copy is in the step's time
+    assert put["facts"]["backup_at"] == recorded and ocw_report.clock(recorded) in text
+    named = ocw_report.clock(act.backup_time(hist[-1]["backup"]))
+    assert "taken %s" % named not in text and "taken at %s" % named not in text and "after %s" % named not in text   # one time for the backup, not two
+    assert "taken %s UTC" % ocw_report.clock(recorded) in text and "after %s" % ocw_report.clock(recorded) in text
+    assert m.read_state()["archive"]["backup_at"] == recorded
+    assert "Stopped the application" not in text and "The application was already stopped" in text
+    stop = next(e for e in events if e["event"] == "step.finished" and e["step"] and e["step"].endswith("stop"))
+    assert stop["ok"] is True and stop["facts"]["how"] == "already stopped" and stop["facts"]["inactive_at"]
+
+
 def test_an_operator_restore_is_reported_as_a_restore_on_every_surface(m):
     _applied(m)
     assert m.updater().restore_action("cli:tester") in ("restored", "failed_needs_operator")
