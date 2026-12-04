@@ -52,7 +52,7 @@ def test_the_data_block_carries_steps_times_and_the_reference_and_nothing_else()
     d = data_of(page)
     assert d == {"v": 1, "mode": "backing_up", "step": "backup", "step_no": 5, "step_total": 9, "expected_seconds": 400,
                  "started_at": "2023-11-14T22:13:20Z", "step_started_at": "2026-12-03T22:05:00Z", "reference": CID,
-                 "steps_done": [{"step": s["step"], "at": s["at"], "seconds": s["seconds"]} for s in done(4)]}
+                 "steps_done": [{"step": s["step"], "at": s["at"], "seconds": s["seconds"]} for s in done(4)], "progress": None}
     assert "/opt/secret" not in page and "tok-abc" not in page                            # a step's details never reach the page
 
 
@@ -97,13 +97,17 @@ def test_a_real_run_writes_the_page_at_every_step_from_the_backup_on(m, monkeypa
     m.put_artifacts("5.47.0")
     m.host.schema_on_start["5.47.0"] = 10
     assert m.updater().apply(m.request("5.47.0", correlation_id=CID)) == "completed"
-    assert [(d["mode"], d["step"]) for d in seen] == [("backing_up", "backup"), ("upgrading", "switching"), ("upgrading", "restarting"),
-                                                      ("upgrading", "health_check")]
+    # a page is also written when a step finishes (step null: it shows as done at once); the running steps come in order
+    running = [(d["mode"], d["step"]) for d in seen if d["step"]]
+    assert running == [("backing_up", "backup"), ("upgrading", "switching"), ("upgrading", "restarting"), ("upgrading", "health_check")]
     order = act.STEP_ORDER
     for d in seen:
+        if not d["step"]:
+            assert d["steps_done"] and d["reference"] == CID
+            continue
         assert d["reference"] == CID and d["step_started_at"]
         assert [s["step"] for s in d["steps_done"]] == order[:order.index(d["step"])]     # everything before the current step is done
         assert all(isinstance(s["seconds"], (int, float)) and s["at"] for s in d["steps_done"])
-    assert seen[0]["expected_seconds"] >= 30                                              # the backup's estimate comes from the archive's size
+    assert all(d["expected_seconds"] == 0 for d in seen)                                  # no fixed estimate is ever written
     assert not (m.opt / "maintenance" / "active.html").exists()                           # and the page is gone when the run is over
     assert not (m.opt / "maintenance" / "active.html.tmp").exists()
