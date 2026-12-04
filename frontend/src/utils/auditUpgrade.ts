@@ -26,6 +26,7 @@ const ACTIONS: Record<string, UpgradeAction> = {
   'upgrade.report_downloaded': { label: 'upgrade report downloaded' },
   'upgrade.nginx_synced': { label: 'web server settings updated' },
   'upgrade.clear_failure': { label: 'recorded failure cleared' },
+  'upgrade.maintenance_removed': { label: 'maintenance page removed' },
   'upgrade.restore_requested': { label: 'restore requested' },
   'upgrade.restored': { label: 'archive restored' },
   'upgrade.key_list_installed': { label: 'signing-key list installed' },
