@@ -15,6 +15,25 @@ export interface MaintenanceProgress {
   step_started_at: string | null
   reference: string | null
   steps_done: { step: string; at: string | null; seconds: number | null }[]
+  /** How far a long step is, measured by the updater (the backup, putting a backup back), or null. */
+  progress?: StepProgress | null
+}
+
+export interface StepProgress { phase: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null }
+
+const PHASE_LABEL: Record<string, string> = { backup: 'Backup', restore: 'Putting the backup back' }
+
+/** "Backup: 62 % · about 1 min left" from the measured numbers. No time is shown until a rate was measured; nothing is shown without a percent. */
+export function progressText(p: StepProgress | null | undefined): string {
+  if (!p || typeof p.pct !== 'number' || !p.phase || !PHASE_LABEL[p.phase]) return ''
+  const head = `${PHASE_LABEL[p.phase]}: ${Math.round(p.pct)} %`
+  if (typeof p.eta_s !== 'number') return head
+  return `${head} · ${p.eta_s < 45 ? 'less than a minute left' : `about ${Math.max(1, Math.round(p.eta_s / 60))} min left`}`
+}
+
+function readProgress(d: any): StepProgress | null {
+  if (!d || typeof d !== 'object' || typeof d.pct !== 'number' || typeof d.phase !== 'string') return null
+  return { phase: d.phase, pct: d.pct, rate_bps: typeof d.rate_bps === 'number' ? d.rate_bps : null, eta_s: typeof d.eta_s === 'number' ? d.eta_s : null }
 }
 
 const BLOCK = /<script type="application\/json" id="ocw-progress">([\s\S]*?)<\/script>/
@@ -38,7 +57,7 @@ export function parseMaintenanceProgress(text: string | null | undefined): Maint
       step_no: Number(d.step_no) || 0, step_total: Number(d.step_total) || UPGRADE_STEPS.length,
       expected_seconds: Number(d.expected_seconds) || 0, started_at: typeof d.started_at === 'string' ? d.started_at : null,
       step_started_at: typeof d.step_started_at === 'string' && !Number.isNaN(Date.parse(d.step_started_at)) ? d.step_started_at : null,
-      reference: typeof d.reference === 'string' ? d.reference : null, steps_done: done,
+      reference: typeof d.reference === 'string' ? d.reference : null, steps_done: done, progress: readProgress(d.progress),
     }
   } catch { return null }
 }
@@ -55,10 +74,11 @@ export function overlayOutage(run: UpgradeRun, mp: MaintenanceProgress | null): 
   const order = (id: string | null | undefined) => UPGRADE_STEPS.findIndex(s => s.id === id)
   const step = mp.step && order(mp.step) > order(run.step) ? mp.step : run.step
   const all = [...(run.steps_done ?? []), ...extra] as NonNullable<UpgradeRun['steps_done']>
-  if (step === run.step) return extra.length ? { ...run, steps_done: all } : run
+  const prog = mp.progress ? { progress: mp.progress } : {}
+  if (step === run.step) return extra.length || mp.progress ? { ...run, steps_done: all, ...prog } : run
   // a step that began during the outage: the server's own time for it, else the time the step before it finished
   const began = mp.step_started_at ?? all.map(s => s.at).filter(Boolean).sort().pop()
-  return { ...run, step, steps_done: all, ...(began ? { step_started_at: began } : {}) }
+  return { ...run, step, steps_done: all, ...prog, ...(began ? { step_started_at: began } : {}) }
 }
 
 /** What one ask of the server came back with. */
@@ -103,10 +123,11 @@ export function advanceWatch(w: Watch, r: PollResult): Watch {
   return w.phase === 'away' && w.run === base ? w : { ...w, run: base, phase: 'away' }
 }
 
-/** Seconds to wait before asking again after `failures` failed asks in a row: 2 s while it answers, then slower, never more than 8 s. */
+/** Seconds to wait before asking again after `failures` failed asks in a row: 1 s while it answers (every step of a fast upgrade is
+ * seen), then slower, never more than 8 s. */
 export function retryDelayMs(failures: number): number {
-  if (failures <= 1) return 2000
-  return Math.min(8000, 2000 + (failures - 1) * 1000)
+  if (failures <= 1) return 1000
+  return Math.min(8000, 1000 + (failures - 1) * 1000)
 }
 
 let streak = 0
@@ -123,8 +144,10 @@ function spent(seconds: number): string {
 
 /** One sentence about how long the current step has taken and, for the two phases whose length follows the archive's size (the
  * backup and putting a backup back), the updater's estimate. No estimate is shown for any other step: there is none to quote. */
-export function phaseNote(step: string | null | undefined, mp: MaintenanceProgress | null, elapsedSeconds: number | null): string {
+export function phaseNote(step: string | null | undefined, mp: MaintenanceProgress | null, elapsedSeconds: number | null, progress?: StepProgress | null): string {
   if (!step || !SLOW_STEPS.has(step)) return ''
+  const measured = progressText(progress ?? mp?.progress)
+  if (measured) return `${measured}. ${elapsedSeconds == null ? '' : `It has run for ${spent(elapsedSeconds)}.`}`.trim()
   const ran = elapsedSeconds == null ? '' : `It has run for ${spent(elapsedSeconds)}.`
   const expected = mp && SIZED.has(mp.mode) && mp.step === step ? mp.expected_seconds : 0
   if (!expected) return ran

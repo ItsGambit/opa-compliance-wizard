@@ -531,6 +531,8 @@ export interface UpgradeRun {
   steps_done?: { step: string; at: string; seconds: number; detail?: Record<string, string | number | boolean | string[]> }[] | null
   chain_heads_recorded?: number | null
   step_started_at?: string | null
+  /** 5.60.0: how far the backup (or putting a backup back) is, measured by the updater. */
+  progress?: { phase: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null; label?: string } | null
   health?: UpgradeHealthCheck[] | null
   rollback_health?: UpgradeHealthCheck[] | null
   rolled_back_to?: string | null

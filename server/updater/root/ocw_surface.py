@@ -190,24 +190,40 @@ def page_body(mode, reference=None, stopped_at=None):
     return title, body
 
 
-def expected_text(seconds):
-    """'About 3 minutes' / 'About 40 seconds', from the updater's estimate; always with the word that a large archive takes longer."""
-    seconds = max(10, int(seconds))
-    if seconds < 90:
-        return "About %d seconds" % (round(seconds / 10.0) * 10 or 10)
-    return "About %d minutes, longer for a very large archive" % ((seconds + 59) // 60)
+NO_RATE = "A few minutes for a large archive"
+PROGRESS_LABEL = {"backup": "Backup", "restore": "Putting the backup back"}
 
 
-def facts_html(mode, started_at, reference, step_no, step_total, expected_seconds):
+def eta_text(seconds):
+    seconds = int(seconds)
+    if seconds < 45:
+        return "less than a minute left"
+    return "about %d min left" % max(1, round(seconds / 60.0))
+
+
+def progress_text(progress):
+    """'Backup: 62 % · about 1 min left' from the measured numbers; None when nothing has been measured yet."""
+    if not isinstance(progress, dict) or progress.get("pct") is None:
+        return None
+    label = PROGRESS_LABEL.get(progress.get("phase"), "Progress")
+    eta = progress.get("eta_s")
+    return "%s: %d %%" % (label, progress["pct"]) + (" · " + eta_text(eta) if eta is not None else "")
+
+
+def facts_html(mode, started_at, reference, step_no, step_total, expected_seconds, progress=None):
+    """The facts box of the page. A time is shown only when it was measured (`progress`); before that, and in the steps that have no
+    measurement, the page says plainly that a large archive takes a few minutes. `expected_seconds` is accepted and not shown."""
     started = time.strftime("%d %b %Y, %H:%M UTC", time.gmtime(started_at))
     ref = ('<span class="lbl">Reference</span><span class="v">%s</span>' % html.escape(reference)) if reference and RUN_ARG.match(reference) else ""
     if mode == "needs_operator":
         return '<span class="lbl">Stopped</span><span class="v">%s</span>%s' % (started, ref)
-    if mode in LONG_MODES:   # the step count would stand still for minutes: say how long it takes instead
-        return ('<span class="lbl">Started</span><span class="v">%s</span><span class="lbl">Expected</span><span class="v">%s</span>%s'
-                % (started, html.escape(expected_text(expected_seconds)), ref))
-    return ('<span class="lbl">Started</span><span class="v">%s</span><span class="lbl">Step</span><span class="v">%s of %s</span>'
-            '<span class="lbl">Expected</span><span class="v">%s</span>%s' % (started, step_no, step_total, html.escape(expected_text(expected_seconds)), ref))
+    measured = progress_text(progress)
+    now = ('<span class="lbl">Now</span><span class="v">%s</span>' % html.escape(measured)) if measured else ""
+    wait = '<span class="lbl">Expected</span><span class="v">%s</span>' % (html.escape("Measured above" if measured else NO_RATE))
+    if mode in LONG_MODES:   # the step count would stand still for minutes: say how far it is instead
+        return '<span class="lbl">Started</span><span class="v">%s</span>%s%s%s' % (started, now, "" if measured else wait, ref)
+    return ('<span class="lbl">Started</span><span class="v">%s</span><span class="lbl">Step</span><span class="v">%s of %s</span>%s%s%s'
+            % (started, step_no, step_total, now, "" if measured else wait, ref))
 
 
 # --- alerts (the application side) -------------------------------------------------------------------------------------------

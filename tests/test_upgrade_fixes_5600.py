@@ -50,26 +50,19 @@ def _text(m, cid):
 
 # 1. the maintenance page says what is true about its length ---------------------------------------------------------------------
 
-def test_the_page_never_promises_a_minute_for_a_phase_that_takes_minutes():
-    page = act.maintenance_html("backing_up", 1_700_000_000, 4, 9, 400)
-    assert "About 7 minutes" in page and "longer for a very large archive" in page
-    assert "Step" not in re.sub(r"<[^>]+>", " ", page).split("Expected")[0].split("Started")[-1]       # no standing step count
-    assert "under a minute" not in page and "About 60 seconds" not in page
+def test_the_page_states_no_fixed_time_only_a_measured_one():
+    page = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 400)
+    assert "A few minutes for a large archive" in page and "About" not in page and "60 seconds" not in page and "under a minute" not in page
     restoring = act.maintenance_html("restoring", 1_700_000_000, 7, 9, 700)
-    assert "About 12 minutes" in restoring and "putting back the backup" in restoring
+    assert "A few minutes for a large archive" in restoring and "putting back the backup" in restoring
     quick = act.maintenance_html("upgrading", 1_700_000_000, 6, 9, 60)
-    assert "About 60 seconds" in quick and "Step" in quick
-
-
-def test_the_estimate_comes_from_the_size_of_the_file(m, tmp_path):
-    up = m.updater()
-    big = tmp_path / "big.db"
-    with open(big, "wb") as fh:
-        fh.truncate(3 << 30)      # a sparse 3 GiB file: only its size is read
-    small = tmp_path / "small.db"
-    small.write_bytes(b"x" * 1000)
-    assert up.size_estimate(str(big)) >= 3 * 80 and up.size_estimate(str(small)) == 30
-    assert up.size_estimate(str(tmp_path / "missing.db")) == 30
+    assert '6 of 9' in quick and "A few minutes for a large archive" in quick and "About 60" not in quick
+    measured = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "pct": 62, "rate_bps": 9_000_000, "eta_s": 70})
+    assert "Backup: 62 % · about 1 min left" in measured and "A few minutes" not in measured
+    first = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "pct": 3, "rate_bps": 0, "eta_s": None})
+    assert "Backup: 3 %" in first and "min left" not in first            # no rate yet: no time is invented
+    done = act.maintenance_html("restoring", 1_700_000_000, 7, 9, 0, progress={"phase": "restore", "pct": 100, "rate_bps": 5, "eta_s": 0})
+    assert "Putting the backup back: 100 % · less than a minute left" in done
 
 
 def test_the_run_shows_the_backup_page_then_the_restore_page(m, monkeypatch):
@@ -83,7 +76,6 @@ def test_the_run_shows_the_backup_page_then_the_restore_page(m, monkeypatch):
     _restored_run(m)
     modes = [mo for mo, _e in seen]
     assert modes[0] == "backing_up" and "restoring" in modes and modes.index("restoring") < modes.index("rolling_back")
-    assert all(e and e >= 30 for mo, e in seen if mo in ("backing_up", "restoring"))
 
 
 # 2. the restore does not repeat a check that is already on record ---------------------------------------------------------------
@@ -660,3 +652,109 @@ def test_no_next_step_names_the_old_log_command():
     root = Path(__file__).resolve().parent.parent
     for p in list((root / "server").rglob("*.py")) + list((root / "docs").rglob("*.md")) + [root / "CHANGELOG.md", root / "SECURITY.md"]:
         assert "ocw-updater log" not in p.read_text(), str(p)
+
+
+# 12. progress inside the long steps, every step visible, and the finished view -------------------------------------------------
+
+def _page_data(m):
+    page = (m.opt / "maintenance" / "active.html").read_text()
+    return json.loads(re.search(r'<script type="application/json" id="ocw-progress">(.*?)</script>', page, re.S).group(1)), page
+
+
+def test_a_slow_backup_reports_progress_a_rate_and_the_time_left_with_a_fake_clock(m):
+    up = m.updater()
+    up.st = {"correlation_id": "upg-00005650", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
+    seen = []
+    for k, done in enumerate((0, 400, 900, 1500, 2400, 3300, 3300)):
+        m.host.clock += 2 if k else 0
+        up.progress_tick("backup", done, 3300, now=m.host.now())
+        seen.append(dict(up.st["progress"]))
+    pcts = [p["pct"] for p in seen]
+    assert pcts == sorted(pcts) and pcts[0] == 0 and pcts[-1] == 100 and pcts[2] > pcts[1]          # it moves
+    assert seen[0]["rate_bps"] == 0 and seen[0]["eta_s"] is None                                   # under a second of work: no rate yet
+    mid = seen[4]
+    assert mid["rate_bps"] > 0 and mid["eta_s"] == int((3300 - 2400) / mid["rate_bps"])             # measured since the step began
+    data, page = _page_data(m)
+    assert data["progress"]["pct"] == 100 and data["progress"]["phase"] == "backup" and "Backup: 100 %" in page and "A few minutes" not in page
+    assert act.read_json(m.cfg().state_path)["progress"]["pct"] == 100                              # the application reads it from the state
+
+
+def test_progress_is_written_at_most_once_a_second(m):
+    up = m.updater()
+    up.st = {"correlation_id": "upg-00005651", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
+    writes = []
+    orig = up.persist
+    up.persist = lambda: (writes.append(1), orig())[1]
+    for k in range(10):
+        m.host.clock += 0.1
+        up.progress_tick("backup", 100 * (k + 1), 10000, now=m.host.now())
+    assert len(writes) <= 2          # one second of ticks: the first, and at most one more
+
+
+def test_the_database_tool_writes_the_backups_progress_for_the_updater_to_read(tmp_path):
+    src = tmp_path / "a.db"
+    _archive(str(src), rows=3000)
+    prog, dst = tmp_path / "p.json", tmp_path / "b.db"
+    res = ocw_host.backup(str(src), str(dst), str(prog))
+    assert res["ok"] and res["integrity_check"] == "ok"
+    doc = json.loads(prog.read_text())
+    assert doc["phase"] == "backup" and doc["done"] == doc["total"] > 0           # the last write says it is done
+    assert act.read_regular_json(str(prog))["phase"] == "backup"
+    assert act.read_regular_json(str(tmp_path / "none.json")) is None
+    (tmp_path / "link.json").symlink_to(prog)
+    assert act.read_regular_json(str(tmp_path / "link.json")) is None            # a link is not followed
+
+
+def test_every_step_of_a_fast_run_is_seen_in_order_on_the_state_and_the_page(m, monkeypatch):
+    snaps = []
+    orig = act.Updater.persist
+
+    def spy(self):
+        orig(self)
+        snaps.append((self.st.get("step"), [d["step"] for d in self.st.get("steps_done") or []]))
+    monkeypatch.setattr(act.Updater, "persist", spy)
+    pages = []
+    orig_page = act.Updater.page
+
+    def spy_page(self, mode, step, expected=None):
+        orig_page(self, mode, step, expected=expected)
+        d, _p = _page_data(m)
+        pages.append((d["step"], [x["step"] for x in d["steps_done"]]))
+    monkeypatch.setattr(act.Updater, "page", spy_page)
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005652")) == "completed"
+    current = [s for s, _d in snaps if s]
+    for step in ("backup", "switching", "restarting", "health_check"):
+        assert step in current, step                                                   # each was the current step in a saved state
+    order = list(dict.fromkeys(current))
+    assert order.index("switching") < order.index("restarting") < order.index("health_check")
+    final_done = snaps[-1][1]
+    for _s, done in snaps:
+        assert done == final_done[:len(done)]                                          # steps are listed done in order, never out of it
+    shown = [s for s, _d in pages if s]
+    for step in ("backup", "switching", "restarting", "health_check"):
+        assert step in shown, step                                                     # the page showed each as the current step
+    assert any("switching" in d and s is None for s, d in pages)                        # and showed a finished step as done at once
+
+
+def test_the_finished_run_view_has_every_step_with_its_real_time_and_no_progress_left(m):
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005653")) == "completed"
+    st = m.read_state()
+    done = [d["step"] for d in st["steps_done"]]
+    assert done == [s for s in act.STEP_ORDER if s in done] and "health_check" in done and "backup" in done
+    assert all(isinstance(d["seconds"], (int, float)) and d["at"] for d in st["steps_done"])
+    assert not st.get("progress")
+
+
+def test_the_restore_copy_reports_progress_from_the_copy_itself(tmp_path, monkeypatch):
+    got = []
+    big = tmp_path / "big.bin"
+    big.write_bytes(os.urandom(300_000))
+    monkeypatch.delattr(act.os, "copy_file_range", raising=False)      # the block copy path: progress is reported per block
+    act.safe_copy(str(big), str(tmp_path / "out.bin"), progress=lambda d, t: got.append((d, t)))
+    assert got and got[-1] == (300_000, 300_000) and (tmp_path / "out.bin").read_bytes() == big.read_bytes()

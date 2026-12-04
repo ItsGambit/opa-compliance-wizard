@@ -726,7 +726,7 @@ def _step_detail(d):
 
 
 RUN_EXTRA = ("steps_done", "health", "rollback_health", "rolled_back_to", "rollback_seconds", "failure", "signed_by", "sha256",
-             "requested_by", "schema_before", "schema_after", "backup", "manifest", "downtime_estimate_seconds", "step_started_at")
+             "requested_by", "schema_before", "schema_after", "backup", "manifest", "downtime_estimate_seconds", "step_started_at", "progress")
 
 
 def _read_state():
@@ -753,6 +753,9 @@ def run_view():
             v = {kk: v.get(kk) for kk in ("name", "size", "integrity")}
         if k == "manifest" and isinstance(v, dict):
             v = {kk: v.get(kk) for kk in ("migrations", "expected_schema_version")}
+        if k == "progress":
+            v = ({kk: (v.get(kk) if isinstance(v.get(kk), (int, float)) and not isinstance(v.get(kk), bool) else None) for kk in ("pct", "done", "total", "rate_bps", "eta_s")}
+                 | {"phase": v.get("phase") if v.get("phase") in ("backup", "restore") else None, "label": str(v.get("label") or "")[:40]}) if isinstance(v, dict) else None
         if k == "steps_done" and isinstance(v, list):
             v = [{"step": s.get("step"), "at": s.get("at"), "seconds": s.get("seconds"), "detail": _step_detail(s.get("detail"))}
                  for s in v if isinstance(s, dict)][:20]

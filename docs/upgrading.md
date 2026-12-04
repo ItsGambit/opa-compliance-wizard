@@ -278,7 +278,8 @@ changing it. The check is in two parts, and the report says which one a result c
 **Putting a backup back is fast because the backup was checked once.** When the updater makes the backup it runs the full integrity
 check and records the file's SHA-256. A restore copies the file, requires the copy to match that checksum, and then runs the first
 check above on it. A backup made by an older updater has no recorded checksum and gets the full integrity check instead. While the
-backup is made and while it is put back, the maintenance page shows an estimate from the archive's size (about 80 seconds per GB).
+backup is made and while it is put back, the maintenance page and the Updates page show how far it is and the time left at the rate measured so
+far ("Backup: 62 % · about 1 min left"); until a rate is measured they say "a few minutes for a large archive", never a fixed time.
 
 When the check finds damage, the updater **never starts a version on it**, and decides between two outcomes:
 

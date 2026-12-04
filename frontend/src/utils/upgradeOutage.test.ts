@@ -191,15 +191,15 @@ describe('watching a run through the outage', () => {
 })
 
 describe('asking again', () => {
-  it('every 2 s while the server answers, slower while it does not, never slower than 8 s', () => {
-    expect([0, 1, 2, 3, 4, 7, 8, 50].map(retryDelayMs)).toEqual([2000, 2000, 3000, 4000, 5000, 8000, 8000, 8000])
+  it('every 1 s while the server answers, slower while it does not, never slower than 8 s', () => {
+    expect([0, 1, 2, 3, 4, 7, 8, 50].map(retryDelayMs)).toEqual([1000, 1000, 2000, 3000, 4000, 7000, 8000, 8000])
   })
   it('counts failures in a row and starts again at the first answer', () => {
     pollStreak.ok()
     pollStreak.fail(); pollStreak.fail(); pollStreak.fail()
-    expect(retryDelayMs(pollStreak.get())).toBe(4000)
+    expect(retryDelayMs(pollStreak.get())).toBe(3000)
     pollStreak.ok()
-    expect(retryDelayMs(pollStreak.get())).toBe(2000)
+    expect(retryDelayMs(pollStreak.get())).toBe(1000)
   })
 })
 
@@ -219,5 +219,24 @@ describe('how long a step takes', () => {
     expect(phaseNote('staged', progress(3), 4)).toBe('')
     expect(phaseNote('restarting', null, null)).toBe('')
     expect(phaseNote(null, null, 3)).toBe('')
+  })
+})
+
+describe('progress inside a long step', () => {
+  it('says "Backup: 62 % · about 1 min left" from measured numbers, and no time before a rate was measured', async () => {
+    const { progressText } = await import('./upgradeOutage')
+    expect(progressText({ phase: 'backup', pct: 62, rate_bps: 9e6, eta_s: 70 })).toBe('Backup: 62 % · about 1 min left')
+    expect(progressText({ phase: 'backup', pct: 3, rate_bps: 0, eta_s: null })).toBe('Backup: 3 %')
+    expect(progressText({ phase: 'restore', pct: 99, eta_s: 10 })).toBe('Putting the backup back: 99 % · less than a minute left')
+    expect(progressText({ phase: 'weird', pct: 5 })).toBe('')
+    expect(progressText(null)).toBe('')
+  })
+  it('reads the numbers from the maintenance page and puts them over the run, never inventing a time', () => {
+    const page = `<html><script type="application/json" id="ocw-progress">${JSON.stringify({ v: 1, mode: 'backing_up', step: 'backup', step_no: 5, step_total: 9, expected_seconds: 0, started_at: null, step_started_at: null, reference: REF, steps_done: done(4), progress: { phase: 'backup', pct: 40, rate_bps: 0, eta_s: null } })}</script></html>`
+    const mp = parseMaintenanceProgress(page)!
+    expect(mp.progress).toEqual({ phase: 'backup', pct: 40, rate_bps: 0, eta_s: null })
+    const run = overlayOutage({ correlation_id: REF, step: 'backup', result: null, steps_done: [] } as unknown as UpgradeRun, mp)
+    expect(run.progress?.pct).toBe(40)
+    expect(phaseNote('backup', mp, 20)).toBe('Backup: 40 %. It has run for 20 s.')
   })
 })

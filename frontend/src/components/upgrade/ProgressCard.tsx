@@ -28,7 +28,7 @@ function Ring() {
   return <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full border border-muted shrink-0 mt-[3px]" />
 }
 
-/** Artboard 08a: the live step list. Polled every 2 s by the page. From the backup on the application is paused or stopped: the card
+/** Artboard 08a: the live step list. Polled every second by the page while a run goes. From the backup on the application is paused or stopped: the card
  * says what the server is doing and the steps keep moving from the maintenance page's data (5.60.0). One short sentence is announced
  * per step change; the clocks that change every second are outside the live region, and nothing here moves the focus. */
 export function ProgressCard({ run, restarting, locked = false, zone, outage = null, now = Date.now }: Props) {
@@ -79,7 +79,7 @@ export function ProgressCard({ run, restarting, locked = false, zone, outage = n
           const state = d ? 'done' : isCurrent ? 'current' : 'todo'
           const text = d ? stepText(step.id, d.detail, run) : null
           const stepStart = run.step_started_at ? Date.parse(run.step_started_at) : NaN
-          const note = isCurrent ? phaseNote(step.id, outage, Number.isNaN(stepStart) ? null : Math.max(0, (tick - stepStart) / 1000)) : ''
+          const note = isCurrent ? phaseNote(step.id, outage, Number.isNaN(stepStart) ? null : Math.max(0, (tick - stepStart) / 1000), run.progress) : ''
           return (
             <li key={step.id} data-state={state} className="grid grid-cols-[20px_1fr_auto] gap-3 items-start py-2.5 border-t border-border-sub first:border-t-0 text-xs">
               {state === 'done' ? <CheckCircle2 size={16} className="text-win mt-px" aria-hidden="true" />

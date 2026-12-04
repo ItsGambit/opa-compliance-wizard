@@ -344,9 +344,9 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   const isLocal = !!whoami?.is_local
   const { data: loadedVersion } = useVersion()
   const [polling, setPolling] = useState(false)
-  const { data: status, isLoading, isError, error } = useUpgradeStatus(true, polling ? 2000 : undefined)
+  const { data: status, isLoading, isError, error } = useUpgradeStatus(true, polling ? 1000 : undefined)
   // 5.53.0: the notice answers even while Updates is locked, so it keeps the step list moving; the status adds the detail.
-  const { data: notice } = useUpgradeNotice(polling ? 2000 : undefined)
+  const { data: notice } = useUpgradeNotice(polling ? 1000 : undefined)
   const queryClient = useQueryClient()
   const [notNow, setNotNow] = useState(false)
   const [requested, setRequested] = useState<RequestedUpgrade | null>(() => readRequested())
@@ -387,7 +387,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   const showStarting = !!requested && (refused || !isReceived || (!requested.kind ? !following && !pastDownload : false))
   const restarting = isError && isTransient(error) && (!!status || !!run)
 
-  // Poll every 2 s while an upgrade is starting or running (the server restarts underneath; failed polls just wait for the next tick).
+  // Poll every second while an upgrade is starting or running or the server restarts under it (every step of a fast run is seen) (the server restarts underneath; failed polls just wait for the next tick).
   useEffect(() => { setPolling(running || (!!requested && !refused)) }, [running, requested, refused])
 
   // While the request waits for the updater, ask for the refusal belonging to it.

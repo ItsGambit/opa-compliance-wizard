@@ -53,6 +53,7 @@ import sqlite3
 import stat
 import sys
 import html
+import threading
 import time
 import uuid
 
@@ -399,24 +400,41 @@ def parse_iso(text):
         return None
 
 
-def _copy_fd(fin, fout):
-    """Copy open files in the kernel when it can (copy_file_range), else in 8 MiB blocks. Never reads through Python on Linux."""
+def _copy_fd(fin, fout, progress=None):
+    """Copy open files in the kernel when it can (copy_file_range), else in 8 MiB blocks. Never reads through Python on Linux.
+    `progress(done_bytes, total_bytes)` is called after each block of 64 MiB (the caller limits how often it acts on it)."""
+    try:
+        total = os.fstat(fin.fileno()).st_size
+    except OSError:
+        total = 0
+    done = 0
     if hasattr(os, "copy_file_range"):
         try:
             while True:
-                n = os.copy_file_range(fin.fileno(), fout.fileno(), 1 << 30)
+                n = os.copy_file_range(fin.fileno(), fout.fileno(), 64 << 20)
                 if n == 0:
                     return
+                done += n
+                if progress:
+                    progress(done, total)
         except OSError as exc:
             if exc.errno not in (errno.EXDEV, errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
                 raise
             fin.seek(0)
             fout.seek(0)
             fout.truncate(0)
-    shutil.copyfileobj(fin, fout, 8 << 20)
+            done = 0
+    while True:
+        blk = fin.read(8 << 20)
+        if not blk:
+            return
+        fout.write(blk)
+        done += len(blk)
+        if progress:
+            progress(done, total)
 
 
-def safe_copy(src, dst, mode=0o600, uid=None, gid=None):
+def safe_copy(src, dst, mode=0o600, uid=None, gid=None, progress=None):
     """Copy a file into a fresh file: the source is opened without following links and must be a plain file; the
     destination is removed if present and created exclusively (never written through a link). Used wherever root copies
     to or from a directory the application account can write."""
@@ -434,7 +452,7 @@ def safe_copy(src, dst, mode=0o600, uid=None, gid=None):
             os.fchmod(fout.fileno(), mode)   # the open() above is subject to the caller's umask (077 on hardened servers); the mode is the intent
             if uid is not None and os.geteuid() == 0:
                 os.fchown(fout.fileno(), uid, gid)
-            _copy_fd(fin, fout)
+            _copy_fd(fin, fout, progress)
             fout.flush()
             os.fsync(fout.fileno())
 
@@ -469,6 +487,19 @@ def write_json_atomic(path, obj, mode=0o644):
     os.chmod(tmp, mode)
     os.replace(tmp, path)
     fsync_dir(directory)
+
+
+def read_regular_json(path, max_bytes=8192):
+    """A small JSON object from a file in a folder the application can write: no links, plain file, bounded. None when it is not one."""
+    try:
+        fd = open_regular(path)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            return json.loads(fh.read(max_bytes).decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
 
 
 def open_regular(path, write=False):
@@ -630,7 +661,17 @@ _LOGO = ('<svg width="20" height="20" viewBox="0 0 32 32" role="img" aria-label=
          'fill="none" stroke="#F59E0B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 
 
-def _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at=None):
+def _progress_public(p):
+    """The numbers of a long step's progress that may reach the page: a phase, a percent, a rate and the time left. Nothing else."""
+    if not isinstance(p, dict) or p.get("phase") not in ("backup", "restore"):
+        return None
+    def num(k):
+        v = p.get(k)
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return {"phase": p["phase"], "pct": num("pct"), "rate_bps": num("rate_bps"), "eta_s": num("eta_s")}
+
+
+def _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at=None, progress=None):
     """The run's progress as a data block inside the maintenance page. While the page is up nginx answers every request with it
     (status 503), so the Updates page of an administrator who is watching reads its steps from here and keeps them moving while the
     application is stopped. It is data, not a program: a JSON block in a type no browser runs, so the page's "no scripts" policy
@@ -645,7 +686,8 @@ def _progress_block(mode, started_at, step, step_no, step_total, expected_second
     data = {"v": 1, "mode": mode, "step": step if step in STEP_ORDER else None, "step_no": step_no, "step_total": step_total,
             "expected_seconds": int(expected_seconds or 0), "started_at": iso(started_at) if isinstance(started_at, (int, float)) else None,
             "step_started_at": step_started_at if isinstance(step_started_at, str) and _ISO_Z.match(step_started_at) else None,
-            "reference": reference if reference and ocw_surface.RUN_ARG.match(reference) else None, "steps_done": done}
+            "reference": reference if reference and ocw_surface.RUN_ARG.match(reference) else None, "steps_done": done,
+            "progress": _progress_public(progress)}
     return ('<script type="application/json" id="ocw-progress">%s</script>'
             % json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
 
@@ -679,7 +721,7 @@ def _steps_list_html(steps, current, step_started_at=None):
     return '<h2 class="sh">Steps</h2><ol class="steps">%s</ol>' % "".join(rows)
 
 
-def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, reference=None, steps=None, step=None, step_started_at=None):
+def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, reference=None, steps=None, step=None, step_started_at=None, progress=None):
     """mode: one of ocw_surface.MODES. No version numbers (hosted mode keeps the version off the network) and no claim about the
     stored data: the page says what the service is doing, the run reference and, for an operator, where to read the report."""
     if mode not in ocw_surface.MODES:
@@ -687,11 +729,11 @@ def maintenance_html(mode, started_at, step_no, step_total, expected_seconds, re
     title, body = ocw_surface.PAGE_COPY[mode]
     spin = "" if mode == "needs_operator" else '<span class="spin" aria-hidden="true"></span>'
     title, body = html.escape(title), html.escape(body)
-    facts = ocw_surface.facts_html(mode, started_at, reference, step_no, step_total, expected_seconds)
+    facts = ocw_surface.facts_html(mode, started_at, reference, step_no, step_total, expected_seconds, _progress_public(progress))
     refresh = '<meta http-equiv="refresh" content="5">' if mode != "needs_operator" else ""
     admin = f"<p>{ocw_surface.ADMIN_LINE}</p>" if mode == "needs_operator" else ""
     steps_list = _steps_list_html(steps, step, step_started_at) if mode != "needs_operator" else ""
-    progress = _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at)
+    progress_data = _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at, progress)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">{refresh}<title>OPA Compliance Wizard</title>
@@ -709,7 +751,7 @@ code{{font-family:ui-monospace,Menlo,monospace;font-size:12px}}.note{{font-size:
 <body><div class="page"><main class="box" role="main"><div class="brand">{_LOGO}<span>OPA Compliance Wizard <span style="font-weight:400;color:#9a9aa4">· Evidence for OPA audits</span></span></div>
 <h1>{spin}{title}</h1><p>{body}</p><div class="kv">{facts}</div>
 {admin}
-{steps_list}<p class="note">An independent open-source tool. Not affiliated with or endorsed by Okta, Inc.</p></main></div>{progress}</body></html>
+{steps_list}<p class="note">An independent open-source tool. Not affiliated with or endorsed by Okta, Inc.</p></main></div>{progress_data}</body></html>
 """
 
 
@@ -726,6 +768,8 @@ class Updater:
         self._gate_skip_logged = set()
         self._run_units = None   # the units of this run, fixed at its first restart (see restart_all)
         self.rep = None          # the run's ReportWriter (5.60.0)
+        self._plock = threading.RLock()   # the progress thread and the run both write the state and the page
+        self._page_mode = None
 
     # faults / kills
     def fault(self, name):
@@ -762,6 +806,8 @@ class Updater:
         secs = round(self.host.now() - getattr(self, "_step_t", self.host.now()), 1)
         self.st["steps_done"].append({"step": step, "at": iso(self.host.now()), "seconds": secs, "detail": detail})
         self.persist()
+        if self._page_mode and os.path.exists(self.cfg.maintenance_page):
+            self.page(self._page_mode, None)    # the finished step shows at once, not at the next step's start
         self.rec_step("step.finished", step, seconds=secs, facts=detail)
         self.audit("upgrade.step", {"step": step, "label": STEP_LABEL.get(step, step), "seconds": secs, **detail,
                                     "version_from": self.st.get("version_from"), "version_to": self.st.get("version_to")})
@@ -893,27 +939,71 @@ class Updater:
         except OSError as exc:
             log("WARN", f"could not write report.txt: {exc.strerror}")
 
-    # maintenance page
-    SECONDS_PER_GB = 80   # measured: about 2 minutes for every 1.5 GB of archive, for the backup and for the copy back
+    # progress inside a long step ------------------------------------------------------------------------------------------------
+    PROGRESS_LABEL = {"backup": "Backup", "restore": "Putting the backup back"}
+    PROGRESS_MODE = {"backup": ("backing_up", "backup"), "restore": ("restoring", "restarting")}
 
-    def size_estimate(self, path, floor=30):
-        """Seconds a copy of `path` takes, from its size; never less than `floor`."""
+    def progress_tick(self, phase, done, total, now=None):
+        """A long step reports how far it is. Keeps the run's `progress` (percent, bytes, the rate measured since the step began and the
+        time left at that rate), and rewrites the state and the maintenance page at most once a second. Never raises. No rate (and so
+        no time left) is shown before one second of work has been measured."""
         try:
-            gb = os.path.getsize(path) / float(1 << 30)
-        except OSError:
-            gb = 0.0
-        return max(floor, int(gb * self.SECONDS_PER_GB) + floor)
+            now = self.host.now() if now is None else now
+            with self._plock:
+                p = self.st.get("progress")
+                if not isinstance(p, dict) or p.get("phase") != phase:
+                    p = {"phase": phase, "label": self.PROGRESS_LABEL.get(phase, phase), "t0": now, "last_write": -1e9}
+                total = max(int(total or 0), 1)
+                done = max(0, min(int(done or 0), total))
+                spent = now - p["t0"]
+                rate = int(done / spent) if spent >= 1.0 and done > 0 else 0
+                p.update(pct=min(100, int(100 * done / total)), done=done, total=total, rate_bps=rate,
+                         eta_s=int((total - done) / rate) if rate else None, at=iso(now))
+                self.st["progress"] = p
+                if now - p.get("last_write", -1e9) >= 1.0 or done >= total:
+                    p["last_write"] = now
+                    self.persist()
+                    mode_step = self.PROGRESS_MODE.get(phase)
+                    if mode_step:
+                        self.page(mode_step[0], mode_step[1])
+        except Exception as exc:  # noqa: BLE001 - progress is a courtesy: it never fails a run
+            log("WARN", f"could not record progress: {type(exc).__name__}")
 
+    def with_progress(self, phase, path, fn):
+        """Run `fn` (a call that blocks, such as the database tool) while a thread reads, once a second, the progress file it writes at
+        `path`, and feeds `progress_tick`. The file belongs to the application account: it is read as data (plain file, no links, small)."""
+        stop = threading.Event()
+
+        def poll():
+            while not stop.wait(1.0):
+                doc = read_regular_json(path)
+                if isinstance(doc, dict) and doc.get("phase") == phase:
+                    self.progress_tick(phase, doc.get("done"), doc.get("total"))
+        t = threading.Thread(target=poll, daemon=True)
+        t.start()
+        try:
+            return fn()
+        finally:
+            stop.set()
+            t.join(3)
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            self.st["progress"] = None
+
+    # maintenance page
     def page(self, mode, step, expected=None):
-        """mode: see ocw_surface.MODES. The run reference is shown so a user can quote it to an administrator. `expected` (seconds)
-        overrides the release's downtime estimate for the phases whose length depends on the archive."""
+        """mode: see ocw_surface.MODES. The run reference is shown so a user can quote it to an administrator. `expected` is kept for
+        callers that still pass it and is not shown: the page states a time only from a measured rate (`progress`)."""
         no = STEP_ORDER.index(step) + 1 if step in STEP_ORDER else 7
+        self._page_mode = mode
         try:
             os.makedirs(self.cfg.maintenance_dir, exist_ok=True)
             shown_at = self.host.now() if mode == "needs_operator" else (parse_iso(self.st["started_at"]) or self.host.now())  # needs_operator shows when it stopped
             html = maintenance_html(mode, shown_at, no, len(STEP_ORDER),
-                                    expected or self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"),
-                                    steps=self.st.get("steps_done"), step=step,
+                                    expected or 0, self.st.get("correlation_id"),
+                                    steps=self.st.get("steps_done"), step=step, progress=self.st.get("progress"),
                                     # the page is written as its step begins (the backup's page just before the step is recorded)
                                     step_started_at=self.st.get("step_started_at") if self.st.get("step") == step else iso(self.host.now()))
             tmp = self.cfg.maintenance_page + ".tmp"
@@ -1534,7 +1624,7 @@ class Updater:
         self.st["writes_paused_from"] = iso(self.host.now())
         self.st["maintenance_from"] = "backup"
         self.quiesce()
-        self.page("backing_up", "backup", expected=self.size_estimate(self.cfg.db_path()))
+        self.page("backing_up", "backup")
         self.persist()
         self.rec("step.finished", "pause_writes", True, 0, {"since": self.st["writes_paused_from"]},
                  "Paused syncs and showed the maintenance page before the backup")
@@ -1563,7 +1653,8 @@ class Updater:
         work_file = os.path.join(c.work, name)
         if self.fault("disk_full_backup"):
             raise StepFailed("disk_space", "the disk filled up while copying the archive", "backup")
-        res = self.host.db_tool(["backup", db, work_file])
+        prog = os.path.join(c.work, "backup-progress.json")
+        res = self.with_progress("backup", prog, lambda: self.host.db_tool(["backup", db, work_file, prog]))
         if not res.get("ok"):
             try:
                 os.unlink(work_file)
@@ -2054,7 +2145,7 @@ class Updater:
         db = c.db_path()
         t0 = self.host.now()
         self.rec("step.started", "restore", text="Restoring the backup")
-        self.page("restoring", "restarting", expected=self.size_estimate(b.get("path") or db))
+        self.page("restoring", "restarting")
         os.makedirs(c.work, exist_ok=True)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(c.work, self.uid, self.gid)
@@ -2065,7 +2156,8 @@ class Updater:
             # One copy, in the kernel, straight to the file beside the archive (the application is stopped and the page is up). The
             # backup was fully integrity-checked when it was made; the copy must equal it byte for byte (its checksum is the one
             # recorded then), and then passes the seconds-long check as the application's account.
-            safe_copy(b["path"], beside, 0o600, self.uid, self.gid)
+            safe_copy(b["path"], beside, 0o600, self.uid, self.gid, progress=lambda d, t: self.progress_tick("restore", d, t))
+            self.st["progress"] = None
             got = file_sha256(beside)
             if got != want:
                 self._unlink(beside)

@@ -302,7 +302,7 @@ def dbtool_main(argv):
         if cmd == "snapshot":
             print(json.dumps(snapshot(argv[1], argv[2] if len(argv) > 2 else None)))
         elif cmd == "backup":
-            print(json.dumps(backup(argv[1], argv[2])))
+            print(json.dumps(backup(argv[1], argv[2], argv[3] if len(argv) > 3 and argv[3] else None)))
         elif cmd == "archive_check":
             print(json.dumps(archive_check(argv[1])))
         elif cmd == "archive_check_full":
@@ -488,10 +488,22 @@ def environment_names(conn, db):
     return sorted(n for n in names if 3 <= len(n) <= 200)[:500]
 
 
-def backup(db, dst):
+def _write_progress(path, doc):
+    """Tiny JSON file the updater polls for a long step's progress. Written next to the work files, atomically; never raises."""
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(doc))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def backup(db, dst, progress_path=None):
     """SQLite online backup of `db` into the new file `dst` (SQLite's backup
     API copes with a database that is being written to), then integrity_check
-    of the copy. The copy is written owner-only."""
+    of the copy. The copy is written owner-only. The backup runs in steps of a few thousand pages, without sleeping between them, and
+    writes how far it is (at most once a second) to `progress_path` when one is given."""
     if not os.path.exists(db):
         return {"ok": True, "exists": False}
     old = os.umask(0o077)
@@ -499,7 +511,15 @@ def backup(db, dst):
         src = sqlite3.connect(db, timeout=60)
         out = sqlite3.connect(dst)
         try:
-            src.backup(out)
+            page_size = src.execute("PRAGMA page_size").fetchone()[0]
+            last = [0.0]
+
+            def step(_status, remaining, total):
+                now = time.time()
+                if progress_path and (now - last[0] >= 1.0 or remaining == 0):
+                    last[0] = now
+                    _write_progress(progress_path, {"phase": "backup", "done": (total - remaining) * page_size, "total": total * page_size, "at": now})
+            src.backup(out, pages=4096, progress=step, sleep=0)
             check = out.execute("PRAGMA integrity_check").fetchone()[0]
         finally:
             out.close()
