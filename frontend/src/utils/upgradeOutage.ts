@@ -5,6 +5,8 @@ import { UPGRADE_STEPS } from './upgradeFlow'
  * nginx answers every request with the maintenance page (status 503) from the "switching" step until the upgrade is over; the updater
  * writes this data into that page at every step. Reading it keeps the step list moving through the restart. */
 export interface MaintenanceProgress {
+  /** Format version of the facts block the maintenance page carries (1 today). */
+  v?: number
   mode: string
   step: string | null
   step_no: number
