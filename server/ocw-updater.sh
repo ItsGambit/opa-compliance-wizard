@@ -26,7 +26,6 @@ ENV_FILE="__ENV_FILE__"
 usage() {
   cat <<'EOF'
 ocw-updater status [--json]                         what is installed, staged, scheduled; last run; keys; backups
-ocw-updater status --report [REFERENCE] [--list] [--json]   the report of the last upgrade, or a named one; --list lists runs
 ocw-updater stage <ocw-X.Y.Z.tar.gz | X.Y.Z>        verify + stage a signed release (air-gapped: from a file)   [root]
 ocw-updater apply <X.Y.Z> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]   install a staged release (typed confirmation) [root]
 ocw-updater cancel                                  cancel a scheduled upgrade                               [root]

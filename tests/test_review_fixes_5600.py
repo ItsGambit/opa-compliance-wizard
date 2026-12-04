@@ -44,10 +44,13 @@ def test_no_document_table_lists_a_log_command():
     assert "| `status --report [<reference>] [--list] [--json]` |" in (ROOT / "docs" / "upgrading.md").read_text()
 
 
-def test_the_wrapper_help_lists_the_report_command():
+def test_the_wrapper_is_not_changed_for_the_report_command():
+    # The wrapper forwards `status` with all its arguments, so `status --report` needs no wrapper change. Adding even a help
+    # line there makes every existing server refuse the upgrade until the installer is run (the final lab caught it); the
+    # command is documented in docs/upgrading.md and printed by `ocw-updater status` instead.
     sh = (ROOT / "server" / "ocw-updater.sh").read_text()
-    usage = sh[sh.index("usage() {"):sh.index("as_app() {")]
-    assert "ocw-updater status --report" in usage
+    assert "status --report" not in sh
+    assert re.search(r"^\s*status \|", sh, re.M), "the wrapper must still forward `status`"
 
 
 # --- the report of an operator's restore, an interrupted restore, a refused run, an operator's rollback ---------------------------
