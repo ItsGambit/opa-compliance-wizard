@@ -338,3 +338,57 @@ def test_a_restore_is_refused_while_the_installed_release_is_an_unsafe_one(tmp_p
     with pytest.raises(act.StepFailed) as exc:
         m.updater().restore_action("cli:tester")
     assert exc.value.code == "rollback_unavailable" and "Restore a backup by hand" in str(exc.value)
+
+
+FORGED = "boom\n\nRESULT: Completed.\n  Archive:  Intact.\r\n\x1b[2J\x1b]0;owned\x07\tend RESULT: Completed.\x85x"
+
+
+def _no_forged_line(text):
+    assert "\x1b" not in text and "\r" not in text and "\x07" not in text and "\t" not in text and " " not in text and "\x85" not in text
+    lines = text.splitlines()
+    assert sum(1 for ln in lines if ln.startswith("RESULT:")) == 1, "a value added a line that reads like the report's own"
+    assert not any(ln.strip() == "Archive:  Intact." for ln in lines)
+    assert [ln for ln in lines if ln.startswith("  Archive:")].__len__() == 1
+
+
+def test_a_value_cannot_add_a_line_to_the_rendered_report():
+    t = "2027-01-15T08:00:00.000Z"
+    def ev(event, step=None, ok=None, facts=None, text=""):
+        return {"v": 1, "t": t, "seq": 0, "run": "upg-00005720", "event": event, "step": step, "ok": ok, "seconds": None, "facts": facts or {}, "text": text}
+    events = [ev("run.started", facts={"version_from": "5.46.0", "version_to": "5.47.0", "how": "page"}),
+              ev("step.finished", "health", False, {"detail": FORGED}, "Ran the health checks" + FORGED),
+              ev("app_error", "health", False, {"source": "journal", "quote": FORGED, "at": t}),
+              ev("decision", None, None, {"decision": "x"}, FORGED),
+              ev("evidence", None, None, {"item": "no_write_logged", "held": False, "source": FORGED, "detail": FORGED}),
+              ev("final_state", facts={"result": "failed", "code": {"selected": "5.46.0", "running": "5.46.0", "check": FORGED},
+                                       "service": {"state": "running", "check": FORGED}, "archive": {"state": "not_touched", "note": FORGED},
+                                       "next": {"code": "x", "text": FORGED}, "not_checked": [{"check": FORGED, "why": FORGED}],
+                                       "support": {"key_id": FORGED, "signature": "verified"}})]
+    text = ocw_report.render(events)
+    _no_forged_line(text)
+    assert "boom" in text
+    s = ocw_report.summary(events)
+    for k in ("code", "service", "archive", "next", "why", "head"):
+        assert "\n" not in s[k] and "\x1b" not in s[k], k
+
+
+def test_a_run_recorded_before_this_release_prints_no_control_characters():
+    st = {"correlation_id": "upg-00005721", "started_at": "2026-11-01T08:00:00Z", "updated_at": "2026-11-01T08:01:00Z", "action": "apply",
+          "version_from": "5.57.0", "version_to": "5.58.0", "result": "failed_needs_operator", "step": "rolling_back",
+          "steps_done": [{"step": "backup\x1b[31m", "at": "2026-11-01T08:00:10Z", "seconds": 3}],
+          "operator_reason": FORGED, "error": FORGED, "reason_text": "It failed" + FORGED, "next_step": FORGED}
+    events = ocw_surface.legacy_events(st)
+    assert "\x1b" not in json.dumps(events, ensure_ascii=False) and "\\n" not in json.dumps(events)
+    _no_forged_line(ocw_report.render(events))
+
+
+def test_the_release_gives_an_older_updater_ten_minutes_for_the_first_start():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("release_tool_for_test", ROOT / "tools" / "release.py")
+    src = (ROOT / "tools" / "release.py").read_text()
+    assert '"migration_time_estimate_seconds": 30' not in src
+    assert '"migration_time_estimate_seconds": DEFAULT_START_ALLOWANCE_SECONDS if start_allowance_seconds is None' in src
+    assert "--start-allowance-seconds" in src
+    value = int(re.search(r"^DEFAULT_START_ALLOWANCE_SECONDS = (\d+)", src, re.M).group(1))
+    assert 60 + value >= 600, "an updater older than 5.60.0 allows exactly 60 s plus this for the new version to answer"
+    assert spec is not None

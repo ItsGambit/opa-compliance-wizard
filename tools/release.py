@@ -59,6 +59,7 @@ import render_bootstrap  # noqa: E402
 
 DEFAULT_MIN_UPGRADE_FROM = "5.41.0"  # first release with deploy.sh handoff protocol 2
 DEFAULT_DOWNTIME_SECONDS = 60
+DEFAULT_START_ALLOWANCE_SECONDS = 600   # see build_release: updaters older than 5.60.0 allow 60 s plus this, fixed
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -298,7 +299,7 @@ def _activator_version(files):
 
 
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
-                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None):
+                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None):
     if not VERSION_RE.match(version):
         raise ReleaseError("version must look like 5.46.0")
     tag = f"v{version}"
@@ -340,7 +341,11 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         # maintainers record in server/schema_migrations.json; the updater shows the ones above the installed schema.
         "migrations": migrations,
         "expected_schema_version": expected_schema,
-        "migration_time_estimate_seconds": 30,
+        # How long the new version may take to start and answer, beyond the updater's own 60 s. An updater older than 5.60.0 allows
+        # exactly 60 s plus this and no more, whatever the archive's size: a first start that also runs a one-time scan of a large
+        # archive took 85 to 121 s in the lab and longer in production, and a start cut short is rolled back onto the old version. The
+        # updater goes on as soon as the version answers, so a large value costs a healthy server nothing.
+        "migration_time_estimate_seconds": DEFAULT_START_ALLOWANCE_SECONDS if start_allowance_seconds is None else int(start_allowance_seconds),
         # True only when this release's nginx template differs from the previous tag's. The updater still compares the
         # baked template with the live site itself and touches nginx only when they differ. `nginx_change_required` is for
         # the rare release that cannot work without the new site (then an unbakeable site refuses the upgrade).
@@ -411,7 +416,8 @@ def sign_hint(tar_path):
 
 
 def cmd_build(a):
-    tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds)
+    tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds,
+                                       start_allowance_seconds=getattr(a, "start_allowance_seconds", None))
     print(f"Built {tar_path} ({len(manifest['files'])} files, commit {manifest['commit'][:12]})")
     if manifest.get("bootstrap_sha256"):
         print(f"Rendered {tar_path.parent / BOOTSTRAP_NAME} (sha256 {manifest['bootstrap_sha256'][:12]}...)")
@@ -885,6 +891,8 @@ def build_parser():
     s.add_argument("--frontend-dist", help="use an already built dist/ (testing); default builds from the tag")
     s.add_argument("--min-upgrade-from", default=DEFAULT_MIN_UPGRADE_FROM)
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
+    s.add_argument("--start-allowance-seconds", type=int, default=DEFAULT_START_ALLOWANCE_SECONDS,
+                   help="seconds the new version may take to start and answer, beyond the updater's own 60 (manifest: migration_time_estimate_seconds)")
     s.set_defaults(fn=cmd_build)
     s = sub.add_parser("soak", help="10-minute load check of the built release (files, threads, memory); run before signing")
     s.add_argument("tarball")

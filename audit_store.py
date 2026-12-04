@@ -364,6 +364,7 @@ def _restrict_db_file_modes(path):
 
 
 _db_lock = threading.Lock()
+_create_lock = threading.Lock()   # creating a missing archive file (see _get_connection)
 _thread_local = threading.local()  # holds .conn -- one sqlite3.Connection per thread
 _open_connections = 0  # connections opened by _get_connection and not yet closed (the "open database handles" gauge)
 _open_connections_lock = threading.Lock()
@@ -479,11 +480,20 @@ def _get_connection():
         # file's mode; _restrict_db_file_modes re-tightens an archive
         # created by an older version. A missing parent directory (e.g. an
         # OPA_AUDIT_DB_PATH nobody created) fails here with a clear path.
-        if path != ":memory:" and not os.path.exists(path):
-            try:
-                os.close(os.open(path, os.O_CREAT | os.O_WRONLY, _DB_FILE_MODE))
-            except FileNotFoundError:
-                raise RuntimeError(f"The archive directory for {path!r} does not exist; create it (owned by the app user) first.")
+        #
+        # 5.60.0: an EXISTING archive is never opened here, only a new, empty file is created (O_EXCL fails on a file that is
+        # there). Closing any descriptor of a file drops every lock this process holds on it (the damaged archive of 5.59.0), so the
+        # create and its close happen under _create_lock, which every first connection passes: no thread can have connected to
+        # the new file before the descriptor is closed.
+        if path != ":memory:":
+            with _create_lock:
+                if not os.path.lexists(path):
+                    try:
+                        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _DB_FILE_MODE))
+                    except FileExistsError:
+                        pass    # another process made it in this instant: it is theirs, and it is not opened here
+                    except FileNotFoundError:
+                        raise RuntimeError(f"The archive directory for {path!r} does not exist; create it (owned by the app user) first.")
         conn = sqlite3.connect(path, timeout=30, factory=_TrackedConnection)
         conn._opa_db_path = path
         conn.execute("PRAGMA journal_mode=WAL")

@@ -128,8 +128,9 @@ def legacy_events(st, scrub=None):
     t0 = st.get("started_at") or ""
     t1 = st.get("updated_at") or t0
     def mk(event, t, step=None, ok=None, seconds=None, facts=None, text=""):
-        return {"v": 1, "t": t or t0, "seq": 0, "run": run, "event": event, "step": step, "ok": ok, "seconds": seconds,
-                "facts": facts or {}, "text": sc(text)}
+        # an older record was written without the report's cleaning: no control character or line break leaves here
+        return rep.one_line({"v": 1, "t": t or t0, "seq": 0, "run": run, "event": event, "step": step, "ok": ok, "seconds": seconds,
+                             "facts": facts or {}, "text": sc(text)})
     out = [mk("run.started", t0, facts={"version_from": st.get("version_from"), "version_to": st.get("version_to"),
                                         "how": st.get("action") or "page", "signature": "verified" if st.get("signed_by") else "not recorded",
                                         "key_id": st.get("signed_by") or "not recorded", "sha256_prefix": str(st.get("sha256") or "")[:8] or "not recorded"})]

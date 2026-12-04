@@ -118,3 +118,91 @@ def test_self_check_then_updater_backup_then_clean_stop_leaves_a_sound_archive(t
     assert out["wal_kept_while_server_runs"], "a second process removed the write-ahead log of a running server"
     assert out["request_write"] == "ok"
     assert out["header_ok"] and out["integrity_after_stop"] == "ok", out
+
+
+# 5.60.0 review: the one place that still opened the archive outside SQLite was the creation of a missing file, guarded only by an
+# unlocked exists() check. Two threads making their first connection together could open the file the other had just put into WAL
+# mode, and the close dropped its locks.
+_CREATE_CHILD = r'''
+import json, os, sqlite3, subprocess, sys, threading
+repo, work = sys.argv[1], sys.argv[2]
+db = os.path.join(work, "audit_store.db")
+os.environ.update(OPA_AUDIT_DB_PATH=db, OPA_DATA_DIR=work, OPA_WIZARD_SKIP_DOTENV="1")
+sys.path[:0] = [repo, os.path.join(repo, "server")]
+import audit_store
+
+opens = []          # (flags, the file existed when it was opened) for every Python-level open of the archive
+def hook(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes)) and os.fsdecode(args[0]) == db:
+        opens.append((args[2] if len(args) > 2 and isinstance(args[2], int) else -1, os.path.lexists(db)))
+sys.addaudithook(hook)
+
+LOCK_PROBE = """
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)
+    print("free")
+except OSError:
+    print("held")
+"""
+N = 12
+start, hold, ready = threading.Barrier(N), threading.Event(), threading.Barrier(N + 1)
+errors = []
+def first_connection(i):
+    try:
+        start.wait(30)
+        conn = audit_store._get_connection()
+        conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except Exception as exc:
+        errors.append("%s: %s" % (type(exc).__name__, exc))
+    try:
+        ready.wait(120)
+        hold.wait(120)
+    except Exception as exc:
+        errors.append("%s: %s" % (type(exc).__name__, exc))
+    finally:
+        audit_store.close_thread_connection()
+threads = [threading.Thread(target=first_connection, args=(i,)) for i in range(N)]
+for t in threads: t.start()
+try:
+    ready.wait(120)
+except threading.BrokenBarrierError:
+    errors.append("the threads did not all connect")
+out = {"errors": errors, "opens": len(opens),
+       "every_open_was_exclusive_create": all(f != -1 and f & os.O_EXCL and f & os.O_CREAT for f, _e in opens),
+       "an_existing_file_was_opened": any(e for _f, e in opens),
+       "lock": subprocess.run([sys.executable, "-c", LOCK_PROBE, db], stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()}
+hold.set()
+for t in threads: t.join()
+del opens[:]
+late = threading.Thread(target=lambda: (audit_store._get_connection().execute("SELECT COUNT(*) FROM sqlite_master").fetchone(), audit_store.close_thread_connection()))
+late.start(); late.join()
+out["opens_of_an_existing_archive"] = len(opens)
+print(json.dumps(out))
+'''
+
+
+def test_creating_a_missing_archive_never_opens_an_existing_file_and_keeps_the_locks(tmp_path):
+    for attempt in range(3):          # the race is in the first instant: run it a few times
+        work = tmp_path / str(attempt)
+        work.mkdir()
+        p = subprocess.run([sys.executable, "-c", _CREATE_CHILD, str(REPO), str(work)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, timeout=300)
+        assert p.returncode == 0, p.stderr[-2000:]
+        out = json.loads(p.stdout.strip().splitlines()[-1])
+        # twelve first connections at once on a brand-new file may find it busy while another switches it to WAL mode (SQLite answers
+        # "database is locked" at once for that; a real server makes its first connection alone, at start-up). Not the subject here.
+        assert [e for e in out["errors"] if "database is locked" not in e] == [] and len(out["errors"]) < 12
+        assert out["opens"] == 1 and out["every_open_was_exclusive_create"] and not out["an_existing_file_was_opened"], out
+        if sys.platform.startswith("linux"):     # stock SQLite locking (the supported server platform)
+            assert out["lock"] == "held", "the connections of a running server lost SQLite's lock on the archive"
+        assert out["opens_of_an_existing_archive"] == 0
+
+
+def test_the_application_source_has_no_plain_open_of_the_archive_path():
+    src = (REPO / "audit_store.py").read_text()
+    body = src[src.index("def _get_connection"):]
+    body = body[:body.index("\ndef ", 10)]
+    assert "os.O_EXCL" in body and "_create_lock" in body
+    assert "os.O_CREAT | os.O_WRONLY" not in src, "an open that can succeed on an existing archive"

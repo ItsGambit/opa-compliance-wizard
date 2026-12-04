@@ -89,6 +89,22 @@ import stat
 import time
 
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# Every control character, the line breaks and tabs included, and the Unicode line and paragraph separators. A value that reaches a
+# rendered line (a step's detail, a quote, a reason from an older record) may hold none of them: the renderer alone decides where a
+# line ends, so no value can add a line that reads like the report's own (a second RESULT block), or send an escape sequence to a
+# terminal.
+_LINE_CTRL = re.compile("[\\x00-\\x1f\\x7f-\\x9f\u2028\u2029]")
+
+
+def one_line(value, depth=0):
+    """`value` with every string in it made safe to put on one rendered line (see _LINE_CTRL). Other values are kept."""
+    if isinstance(value, str):
+        return _LINE_CTRL.sub(" ", value)
+    if isinstance(value, dict) and depth < 6:
+        return {one_line(k, depth + 1) if isinstance(k, str) else k: one_line(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)) and depth < 6:
+        return [one_line(v, depth + 1) for v in value]
+    return value
 
 SCHEMA = 1
 MAX_JSONL = 1024 * 1024
@@ -344,7 +360,8 @@ def render(events, final=None):
     """The human report for a record: plain text with light headings, readable in a terminal, an email and a <pre>.
     Same input, same bytes, wherever it is called. A record without a final_state (the updater was killed) renders as such:
     the RESULT block says what is not known. Capped at MAX_TXT."""
-    events = list(events or [])
+    events = [one_line(e) for e in (events or []) if isinstance(e, dict)]
+    final = one_line(final) if final else final
     if not events:
         return "Upgrade report: no record was found for this run.\n"
     run = events[0].get("run", "")
@@ -541,6 +558,7 @@ def _archive_line(a, full=False):
 def summary(events):
     """The short form the maintenance page, alerts and the CLI status use: (result, code line, service line, archive line,
     next text, reference). Same facts as the report, no extra words."""
+    events = [one_line(e) for e in (events or []) if isinstance(e, dict)]
     fs = next((e for e in reversed(events or []) if e["event"] == "final_state"), None)
     run = (events[0].get("run") if events else "") or ""
     if not fs:
