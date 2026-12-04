@@ -108,7 +108,7 @@ runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on 
    says which version reported it. That quote is the cause. A message that says the archive file "is not a database" or "is damaged"
    is an archive problem; anything else is a problem with the release or the server, and the archive may be fine.
 4. **WHAT WAS NOT CHECKED** lists the health checks that never ran because an earlier one failed.
-5. **Next** is the single step to take. It is the same sentence on the Updates page, in the alert and on the maintenance page.
+5. **Next** is the single step to take. It is the same sentence on the Updates page and in the alert.
 
 A report that ends with "The updater stopped during ..." and no RESULT means the updater was interrupted (a power cut, a killed
 process). Run `sudo systemctl start ocw-upgrade`: the updater picks the run up again and checks the archive before it starts anything. Then read `sudo ocw-updater status --report` again.
@@ -144,7 +144,8 @@ Use this when the archive no longer opens and you have a good copy: the updater'
 account and `sqlite3` is the command-line tool (`sudo apt-get install sqlite3`).
 
 **Never start 5.59.0 or 5.59.1 on a real archive, to look at it or for any other reason.** Both contain the fault that damaged it
-(see the [changelog](../CHANGELOG.md)). Use 5.60.0 or 5.58.2.
+(see the [changelog](../CHANGELOG.md)). Use 5.60.0 or 5.58.2. A server that still runs one of them is upgraded with the service
+stopped: [Upgrading from 5.59.0 or 5.59.1](upgrading.md#upgrading-from-5590-or-5591).
 
 ```bash
 D=/var/lib/opa-compliance-wizard

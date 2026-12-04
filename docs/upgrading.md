@@ -30,7 +30,7 @@ Nothing here changes by itself: the update check is **off** until you turn it on
    archive only, not the settings file, the keyring or the session key.
 5. Other users will see a maintenance page from the moment the backup starts until the new version is up. Allow about 2 extra
    minutes for every 1.5 GB of archive (the backup is a copy, and nothing may write to the archive while it is made); tell them the
-   time. From 5.60.0 on the upgrade shows this estimate before you approve.
+   time. From 5.60.0 on the approval dialog shows an estimate that includes the backup, worked out from the archive's size.
 
 Then do these in order.
 
@@ -201,6 +201,9 @@ maintenance page before the backup starts. **Your recovery from a damaged archiv
 the steps in [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand).** The new updater is installed when the run
 completes, and `ocw-updater status --report` works from then on.
 
+Installing the 5.60.0 updater first (`install.sh --refresh-updater` from the 5.60.0 release) and letting it carry out an upgrade
+of an older application has not been tested and is not supported for this upgrade. Run the refresh after the upgrade has completed.
+
 A server on 5.58.2 or older never had the fault, and its old version is safe to stop. The case that needs care is a server that is
 running 5.59.0 or 5.59.1.
 
@@ -208,19 +211,28 @@ running 5.59.0 or 5.59.1.
 
 5.59.0 and 5.59.1 contain a fault that can damage the archive when an upgrade or a restart follows (the details are in the
 [changelog](../CHANGELOG.md)). The running server holds the fault until it is stopped and replaced, and the upgrade that installs 5.60.0
-is carried out by the old updater, which does not check the archive after the stop. Do this first:
+is carried out by the old updater, which does not check the archive after the stop. So the faulty version must not be running
+when the upgrade starts, and must not be started again. Do exactly this, in this order:
 
-1. **Make your own copy while the service is stopped.** A stopped, cleanly shut down server leaves a whole archive on disk.
-   `sudo systemctl stop opa-compliance-wizard`, then copy `audit_store.db` (and `audit_store.db-wal` and `audit_store.db-shm` if
-   they exist) together to a folder only root can read, then check the copy as described in
-   [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) (step 5, run on the copy).
-2. **Start the service again** (`sudo systemctl start opa-compliance-wizard`) and run the upgrade as usual, or upgrade with the service
-   stopped if the Updates page is not needed: `sudo ocw-updater apply` works with the application stopped.
-3. **After the upgrade, read the result.** If the server does not start and the journal says "file is not a database", the archive is
-   damaged: follow [If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade).
+1. **Stop the service and leave it stopped.** `sudo systemctl stop opa-compliance-wizard`. From here on, do not start 5.59.0 or
+   5.59.1 again, for any reason.
+2. **Copy the archive.** Copy `audit_store.db` (and `audit_store.db-wal` and `audit_store.db-shm` if they exist) together to a
+   folder only root can read. Copy them; do not move, rename or delete anything in the data folder.
+3. **Check the copy**, as described in [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) (step 5, run on the
+   copy). A stop can be the moment of damage, so do not assume the file is whole. If the check fails, the archive is already
+   damaged: do not upgrade yet. Follow [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) with the newest
+   older backup that passes the check, still without starting 5.59.0 or 5.59.1, and then continue with step 4.
+4. **Upgrade with the service stopped.** `sudo ocw-updater stage 5.60.0`, then `sudo ocw-updater apply 5.60.0`. Both work with the
+   application stopped. The updater makes its backup while nothing has the archive open, and the first version to start on the
+   archive is 5.60.0. The Updates page is not available for this upgrade.
+5. **Read the result.** `sudo ocw-updater status`. If 5.60.0 does not start and the journal says "file is not a database" or
+   "database disk image is malformed", the archive is damaged: follow
+   [If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade) and use your copy from step 2 if it passed its check.
+   If the updater rolls back, it starts the previous version, which is the faulty one: stop the service again at once
+   (`sudo systemctl stop opa-compliance-wizard`), read the support bundle and do not leave 5.59.0 or 5.59.1 running.
 
-Do not keep 5.59.0 or 5.59.1 running longer than you must, and never start one of them on a real archive again (see the
-[troubleshooting guide](troubleshooting.md#restore-a-backup-by-hand)).
+There is no other supported route from 5.59.0 or 5.59.1. Do not start the service to use the Updates page, and never start 5.59.0
+or 5.59.1 on a real archive again (see the [troubleshooting guide](troubleshooting.md#restore-a-backup-by-hand)).
 
 ### Read the upgrade report
 
@@ -233,7 +245,7 @@ it checked. It exists even if the updater is stopped part way (for example by a 
   it as a text file to attach to a ticket (**Download data (JSON)** and **Copy report** are beside it).
 - **On the server:** `sudo ocw-updater status --report` prints the report of the last run. It works when the web application is down.
   `sudo ocw-updater status --report <reference>` prints a named run, `sudo ocw-updater status --report --list` lists the runs with their result and reference,
-  and `sudo ocw-updater status --report --json` prints the same facts in a form a script can read. `ocw-updater status` ends with the command for
+  and `sudo ocw-updater status --report --json` prints the same facts in a form a script can read. `ocw-updater status` shows the command for
   the last run (a "Report:" line).
 - **In the support bundle:** the report is the first file in it.
 - **On disk:** `<data folder>/upgrade/reports/<reference>/` holds `report.txt` and `report.jsonl` (root-owned, group-readable by the
@@ -353,7 +365,7 @@ anyone asks. From 5.60.0 its first file is the [upgrade report](#read-the-upgrad
 | Command | What it does |
 |---|---|
 | `status [--json]` | Installed, staged, scheduled, updater health, keys, backups, last run, and the command to read its report. Reads only. |
-| `log [<reference>] [--json] [--list]` | The [upgrade report](#read-the-upgrade-report) of the last run or a named one; `--list` lists runs; `--json` prints the machine-readable twin. Works with the web application stopped (5.60.0). |
+| `status --report [<reference>] [--list] [--json]` | The [upgrade report](#read-the-upgrade-report) of the last run or a named one; `--list` lists runs; `--json` prints the machine-readable twin. Works with the web application stopped (5.60.0). |
 | `stage <file or version>` | Verify and stage a release (root). |
 | `apply <version> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]`, `cancel` | Install now or schedule it (typed confirmation); `cancel` removes a schedule. |
 | `rollback`, `restore --confirm RESTORE` | Code-only rollback; archive restore (above). |

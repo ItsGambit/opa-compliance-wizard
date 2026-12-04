@@ -428,7 +428,7 @@ after it was made ([Upgrading](upgrading.md#the-archive-check-and-the-automatic-
 [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand), which has them in order for a damaged archive.
 
 **Never start 5.59.0 or 5.59.1 on a real archive.** Both can damage it (see the [changelog](../CHANGELOG.md)). If a server runs one, stop
-it, make your own copy while it is stopped, and upgrade to 5.60.0 ([Upgrading](upgrading.md#upgrading-from-5590-or-5591)).
+it, copy the archive while it is stopped, do not start it again, and upgrade to 5.60.0 with the service stopped ([Upgrading](upgrading.md#upgrading-from-5590-or-5591)).
 
 Not needed: `/opt/opa-compliance-wizard` (the installed releases and the root-owned
 updater: install the release again), the `upgrade/` folder of the data directory (the updater's own
