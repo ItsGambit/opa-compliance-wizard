@@ -647,6 +647,10 @@ def test_deep_damage_without_the_evidence_says_damaged_everywhere_never_intact(m
     _big(m)
     m.quiet_app(marker_ago=None)                      # no write record: an automatic restore is not allowed
     assert _deep_run(m, "upg-00005640") == "failed_needs_operator"
+    ran = capsys.readouterr()
+    crit = [l for l in (ran.out + ran.err).splitlines() if "UPGRADE STOPPED" in l or "UPGRADE FAILED" in l]
+    # the journal line: the application WAS started on the archive (that is how the damage was found), so it may not say otherwise
+    assert crit and all("NOTHING WAS STARTED ON IT" not in l for l in crit), crit
     s = _all_surfaces(m, "upg-00005640", capsys, monkeypatch)
     for name in ("report", "cli", "bundle", "view", "summary_archive", "alert"):
         assert "intact" not in s[name].lower(), name

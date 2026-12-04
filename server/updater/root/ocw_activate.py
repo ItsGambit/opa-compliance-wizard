@@ -2891,7 +2891,11 @@ class Updater:
         self.rec("decision", None, None, None, {"decision": "needs_operator", "reason": code}, "Stopped and asked an operator: " + why[:200])
         self.page("needs_operator", "restarting")
         self.persist()
-        log("CRIT", ("UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. " if code == "archive_damaged"
+        # "nothing was started on it" is only true when the check BEFORE the start found the damage. When the application itself
+        # reported the damage, it had been started: say that instead (the blind check read the old line as untrue).
+        damaged_head = ("UPGRADE STOPPED: THE APPLICATION REPORTED ITS ARCHIVE DAMAGED WHEN IT STARTED. THE SERVICE IS STOPPED. "
+                        if self.st.get("app_damage") else "UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. ")
+        log("CRIT", (damaged_head if code == "archive_damaged"
                      else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater status --report`. " + why[:300])
         self._finish_report()
         self.make_bundle()
