@@ -470,6 +470,9 @@ release than the backup came from is a different matter: see "Rolling back past 
    `opa-auth-gate-<name>` you run).
 3. Put the current files aside rather than deleting them:
    `sudo mkdir /root/ocw-before-restore && sudo mv /var/lib/opa-compliance-wizard/audit_store.db* /var/lib/opa-compliance-wizard/home /root/ocw-before-restore/`.
+   The `*` takes `audit_store.db-wal` and `audit_store.db-shm` along. They belong to the file you are moving away: check with
+   `sudo ls /var/lib/opa-compliance-wizard` that neither is left before you go on, because SQLite would apply a write-ahead log
+   left there to the restored file and damage it.
 4. Restore the data files and the database, then the ownership and modes:
 
    ```bash

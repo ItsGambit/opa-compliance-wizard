@@ -526,7 +526,30 @@ def backup(db, dst, progress_path=None):
             src.close()
     finally:
         os.umask(old)
+    # The copy must be ONE self-contained file: only the main file is kept and checksummed, so nothing of it may live in a
+    # write-ahead log beside it. Closing the last connection folds the log in and removes it; if a log with content is still
+    # there, the copy is not complete and is refused. Empty leftovers are removed.
+    pending = _side_files_pending(dst)
+    if pending:
+        return {"ok": False, "exists": True, "integrity_check": "the copy is not self-contained: " + pending, "size": os.path.getsize(dst)}
     return {"ok": check == "ok", "exists": True, "integrity_check": check, "size": os.path.getsize(dst)}
+
+
+def _side_files_pending(path):
+    """"" when `path` stands alone. A non-empty `-wal` beside it means part of the database is not in the main file: says so and leaves
+    it. An empty `-wal` and any `-shm` (an index, no data) are removed."""
+    wal = path + "-wal"
+    try:
+        if os.path.lexists(wal) and (os.path.islink(wal) or os.path.getsize(wal) > 0):
+            return "a write-ahead log with content was left beside it"
+    except OSError as exc:
+        return "its write-ahead log could not be examined (%s)" % (exc.strerror or "error")
+    for ext in ("-wal", "-shm"):
+        try:
+            os.unlink(path + ext)
+        except OSError:
+            pass
+    return ""
 
 
 COPY_CHUNK = 8 << 20

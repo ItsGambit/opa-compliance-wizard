@@ -638,6 +638,7 @@ def cmd_restore(a, cfg, host):
             print(f"refused: {exc}", file=sys.stderr)
             return EXIT_REFUSED
         print("restored: the pre-upgrade archive copy is in place (the previous database was moved aside)." if res == "restored"
+              else "the restore was not done and the archive that was in place is still in place: see `ocw-updater status`" if res == "failed"
               else "the restore finished but the health checks failed: see `ocw-updater status`")
         return EXIT_OK if res == "restored" else EXIT_OPERATOR
     return _locked(cfg, go)
