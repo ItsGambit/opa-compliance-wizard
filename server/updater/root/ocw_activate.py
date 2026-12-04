@@ -101,9 +101,9 @@ ISSUE_STEP = "open an issue on the project's GitHub page"
 BUNDLE_STEP = "Download the support bundle (Audit Log, the upgrade.failed entry) and attach it to an issue on the project's GitHub page."
 INSTALL_STEP = "From the unpacked release folder, run `sudo server/install.sh --refresh-updater`, then try again."
 STATUS_STEP = "`sudo ocw-updater status`"
-LOG_STEP = "`sudo ocw-updater log`"
+LOG_STEP = "`sudo ocw-updater status --report`"
 # The commands next_step may name (the test checks each against the real command line parser).
-NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater log", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
+NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater status --report", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
                       "sudo server/install.sh --refresh-updater", "sudo server/install.sh")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
@@ -2431,7 +2431,7 @@ class Updater:
         self.page("needs_operator", "restarting")
         self.persist()
         log("CRIT", ("UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. " if code == "archive_damaged"
-                     else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater log`. " + why[:300])
+                     else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater status --report`. " + why[:300])
         self._finish_report()
         self.make_bundle()
         if self.st.get("version_to") and code == "rollback_failed":
@@ -2469,7 +2469,7 @@ class Updater:
             texts["journal-ocw-stage.txt"] = self.host.journal("ocw-stage@*", 500, since)
             rc, out = self.host.nginx_test()
             texts["nginx-test.txt"] = f"exit {rc}\n{out}"
-            try:   # the report first: the same words as `ocw-updater log`, then its record; both go through the one redactor in build()
+            try:   # the report first: the same words as `ocw-updater status --report`, then its record; both go through the one redactor in build()
                 events = ocw_surface.events_for(c, cid) if cid else []
                 if events:
                     texts["report.txt"] = ocw_report.render(events)

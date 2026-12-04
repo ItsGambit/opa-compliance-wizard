@@ -41,7 +41,7 @@ Every upgrade writes a report (`report.txt` and a machine-readable `report.jsonl
 It holds versions, step names and times, check results and the application's own start-up error, quoted. It goes through the same
 single redactor as the support bundle, at write time: the values of this server's secrets, tokens, e-mail addresses, Okta ids, IP
 addresses and host, team and key names do not reach it. It is capped in size (a cut is recorded in the report, never silent), written
-by root without following links, readable by administrators on the Updates page and by root with `ocw-updater log`. It is the first
+by root without following links, readable by administrators on the Updates page and by root with `ocw-updater status --report`. It is the first
 file in the support bundle. Nothing is sent anywhere automatically. Read it before you attach it to a report; redaction by pattern
 cannot recognise a name printed without quotes.
 

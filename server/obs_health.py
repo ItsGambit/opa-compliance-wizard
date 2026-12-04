@@ -161,6 +161,15 @@ def archive_alert():
         return None
 
 
+def maintenance_flag():
+    """The ISO time the maintenance page was put up by the updater, or None (a small read-only look at the flag file)."""
+    try:
+        from server.updater import service
+        return service.maintenance_flag()
+    except Exception:
+        return None
+
+
 def updater_switching(run=None):
     """True while the updater is switching versions (the app may be restarted by it)."""
     run = run if run is not None else updater_run()
@@ -169,7 +178,7 @@ def updater_switching(run=None):
 
 class HealthMonitor(object):
     def __init__(self, data_dir, version, db_path_fn, expected_schema_fn=None, clock=time.time, log_fn=None,
-                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None, upgrade_history_fn=None, archive_alert_fn=None):
+                 settings_fn=None, updater_run_fn=None, scheduler_poll_s=SCHEDULER_POLL_S, boot_fn=None, upgrade_history_fn=None, archive_alert_fn=None, maintenance_fn=None):
         self.data_dir = data_dir
         self.logs_dir = os.path.join(data_dir, "logs")
         self.version = version
@@ -180,6 +189,7 @@ class HealthMonitor(object):
         self.settings_fn = settings_fn or (lambda: {})
         self.updater_run_fn = updater_run_fn or updater_run
         self.archive_alert_fn = archive_alert_fn or archive_alert
+        self.maintenance_fn = maintenance_fn or maintenance_flag
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
@@ -1226,6 +1236,25 @@ class HealthMonitor(object):
         what, nxt = t
         return what, nxt
 
+    def _eval_maintenance_flag(self, run, now):
+        """5.60.0: the updater's maintenance page is up in front of this running application. Expected while an upgrade runs; a problem
+        when none is (after an operator restored by hand, the page stayed up for two hours once and nobody saw it, because the public
+        address only showed the sign-in redirect)."""
+        try:
+            since = self.maintenance_fn()
+        except Exception:
+            since = None
+        going = bool(run and run.get("step") is not None and run.get("result") is None)
+        if not since:
+            self._set("updater.maintenance_page", "Maintenance page", "updater", "ok", "Off.", now=now)
+        elif going:
+            self._set("updater.maintenance_page", "Maintenance page", "updater", "ok", "Up since %s UTC, while an upgrade runs." % since[11:19], now=now)
+        else:
+            self._set("updater.maintenance_page", "Maintenance page", "updater", "critical",
+                      "The maintenance page has been up since %s UTC, in front of a running application, and no upgrade is running." % since[11:19],
+                      "On the server, run `sudo ocw-updater clear-failure`: it removes the page when the application answers. Then open a "
+                      "signed-in page, not only the public address.", now, logs_filter="component=updater")
+
     def _eval_archive_alert(self, now):
         """5.60.0: the updater's full archive check, run after the application started, found damage. Critical until the updater removes
         its file (a later full check passed, or an operator dealt with it): the item and the alert then clear on their own."""
@@ -1264,6 +1293,7 @@ class HealthMonitor(object):
                 reading = "The new version did not pass its settle check: %s." % self._settle_reason_text()
         self._set("updater.state", "State", "updater", state, reading, todo, now, logs_filter="component=updater")
         self._eval_archive_alert(now)
+        self._eval_maintenance_flag(run, now)
         self._eval_service_settings(run, now)
         try:
             from server.updater import service

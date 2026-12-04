@@ -28,6 +28,7 @@ import getpass
 import json
 import os
 import re
+import stat
 import sys
 import time
 import uuid
@@ -169,7 +170,7 @@ def cmd_log(a, cfg, host):
         return EXIT_OK
     run = a.run if a.run and a.run != "--last" else ocw_surface.newest_run(cfg)
     if a.run and not ocw_surface.RUN_ARG.match(a.run):
-        print("That is not a run reference. `sudo ocw-updater log --list` shows them.", file=sys.stderr)
+        print("That is not a run reference. `sudo ocw-updater status --report --list` shows them.", file=sys.stderr)
         return EXIT_REFUSED
     try:
         secrets = [v for k, v in cfg.env_values().items() if act.ocw_bundle.SENSITIVE_NAME.search(k)]
@@ -178,7 +179,7 @@ def cmd_log(a, cfg, host):
         scrub = None
     events = ocw_surface.events_for(cfg, run, scrub) if run and scrub else []
     if not events:
-        print("No upgrade report was found." + (" `sudo ocw-updater log --list` shows the runs on this server." if run else
+        print("No upgrade report was found." + (" `sudo ocw-updater status --report --list` shows the runs on this server." if run else
                                                 " No upgrade has been run on this server."), file=sys.stderr)
         return 1
     if a.json:
@@ -217,11 +218,29 @@ def cmd_service_settings(a, cfg, host):
 
 
 def cmd_status(a, cfg, host):
+    if a.report or a.list or a.run or a.last:
+        # The root wrapper forwards a fixed list of commands, and `log` is not in the list installed servers have: the report is
+        # reached through `status --report`, which every installed wrapper forwards with its arguments.
+        if not a.report:
+            print("Add --report to read a run's report: `sudo ocw-updater status --report [<reference>|--last|--list] [--json]`.", file=sys.stderr)
+            return EXIT_REFUSED
+        return cmd_log(a, cfg, host)
     s = collect_status(cfg)
     s["service"] = {"unit": cfg.backend_service, "open_file_limit": host.open_file_limit(cfg.backend_service) or None}
+    since = maintenance_flag_since(cfg)
+    healthy = app_answers_healthy(cfg, host) if since else None
+    s["maintenance_page"] = {"on": since is not None, "since": since, "problem": bool(since and healthy and not run_in_progress(cfg))}
     if a.json:
         print(json.dumps(s, indent=2, default=str))
         return EXIT_OK
+    mp = s["maintenance_page"]
+    if mp["on"]:
+        print("Maintenance page: ON (since %s UTC)" % mp["since"][11:19])
+        if mp["problem"]:
+            print("               PROBLEM: the application answers healthy and no upgrade is running, so users still see the maintenance page. "
+                  "Run `sudo ocw-updater clear-failure` to remove it.")
+    else:
+        print("Maintenance page: off")
     since = f", since {s['installed_since']}" if s["installed_since"] else ""
     signed = f", signed by {s['installed_signed_by']}" if s["installed_signed_by"] else ""
     if s["installed"]:
@@ -261,7 +280,7 @@ def cmd_status(a, cfg, host):
         if st.get("result") == "failed_needs_operator":
             print(f"               AN OPERATOR IS NEEDED: {st.get('operator_reason')}")
         if st.get("correlation_id") and (st.get("result") or st.get("step")):
-            print(f"               Report: sudo ocw-updater log {st['correlation_id']}")
+            print(f"               Report: sudo ocw-updater status --report {st['correlation_id']}")
         if st.get("bundle"):
             print(f"               support bundle: {st['bundle']['name']} ({st['bundle']['size'] / 1e6:.1f} MB) in {cfg.bundles}")
     fails = {v: r for v, r in (s["failures"] or {}).get("versions", {}).items() if r.get("count")}
@@ -539,7 +558,7 @@ def finish_report(a, cfg, st):
             print(f"failed before anything was switched: {st.get('reason_code')} — {st.get('error')}")
     else:
         print(f"FAILED and could not be rolled back automatically: {st.get('operator_reason')}")
-        print("An operator must act: run `sudo ocw-updater log` to see what happened and what to do.")
+        print("An operator must act: run `sudo ocw-updater status --report` to see what happened and what to do.")
     return {"completed": EXIT_OK, "rolled_back": EXIT_ROLLED_BACK, "failed": EXIT_REFUSED}.get(res, EXIT_OPERATOR)
 
 
@@ -656,6 +675,47 @@ def cmd_bundle(a, cfg, host):
     return _locked(cfg, go)
 
 
+def maintenance_flag_since(cfg):
+    """ISO time of the maintenance page's flag file, or None when it is not up."""
+    try:
+        st = os.lstat(cfg.maintenance_page)
+    except OSError:
+        return None
+    return act.iso(st.st_mtime) if stat.S_ISREG(st.st_mode) else None
+
+
+def app_answers_healthy(cfg, host):
+    try:
+        status, body = host.http_get(cfg.backend_port, "/healthz")
+    except Exception:  # noqa: BLE001
+        return False
+    return status == 200 and act._healthz_status(body) in ("ok", "degraded")
+
+
+def run_in_progress(cfg):
+    st = act.read_json(cfg.state_path)
+    return isinstance(st, dict) and st.get("step") not in (None, "") and st.get("result") is None
+
+
+def remove_maintenance_page(cfg, host):
+    """Take the maintenance page down when the application answers healthy and no run is going. Returns the sentence to print: it
+    always says what was done or why not, so an operator never has to guess whether the public address is still behind it."""
+    since = maintenance_flag_since(cfg)
+    if since is None:
+        return "The maintenance page is not up."
+    if run_in_progress(cfg):
+        return "The maintenance page is up (since %s UTC) and an upgrade run is in progress: left as it is." % since[11:19]
+    if not app_answers_healthy(cfg, host):
+        return ("The maintenance page is up (since %s UTC) and the application does not answer /healthz, so it was left up. "
+                "Start the application, then run this again." % since[11:19])
+    up = _updater(cfg, host)
+    up.st = {"correlation_id": None}
+    up.page_off()
+    _audit(cfg, host, "upgrade.maintenance_removed", {"since": since, "via": "cli"})
+    return ("The maintenance page was removed (it had been up since %s UTC) because the application answers healthy. Open a signed-in "
+            "page to check, not only the public address." % since[11:19])
+
+
 def cmd_clear_failure(a, cfg, host):
     if not _need_root(cfg):
         return EXIT_REFUSED
@@ -668,6 +728,7 @@ def cmd_clear_failure(a, cfg, host):
         act.write_json_atomic(cfg.state_path, st)
     _audit(cfg, host, "upgrade.clear_failure", {"cleared": cleared, "via": "cli", "correlation_id": None})
     print("failure record cleared" + (f" ({', '.join(cleared)} may be staged and applied again)" if cleared else ""))
+    print(remove_maintenance_page(cfg, host))
     return EXIT_OK
 
 
@@ -847,6 +908,10 @@ def build_parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--report", action="store_true", help="print the report of an upgrade run instead (the last one, or the one named)")
+    s.add_argument("run", nargs="?", help="with --report: a run reference such as upg-1a2b3c4d (default: the last run)")
+    s.add_argument("--last", action="store_true", help="with --report: the last run (the default)")
+    s.add_argument("--list", action="store_true", help="with --report: list the runs instead")
     s.set_defaults(fn=cmd_status)
     s = sub.add_parser("log")
     s.add_argument("run", nargs="?", help="a run reference such as upg-1a2b3c4d (default: the last run)")

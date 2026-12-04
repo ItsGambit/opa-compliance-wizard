@@ -38,7 +38,7 @@ PAGE_COPY = {
     "needs_operator": ("Temporarily unavailable.",
                        "An upgrade did not finish and the service is stopped. An administrator needs to act."),
 }
-ADMIN_LINE = "Administrators: run <code>sudo ocw-updater log</code> on the server to see what happened and what to do."
+ADMIN_LINE = "Administrators: run <code>sudo ocw-updater status --report</code> on the server to see what happened and what to do."
 
 
 # --- finding a run's events ---------------------------------------------------------------------------------------------------
@@ -227,11 +227,11 @@ def alert_texts(run):
         head = "The last upgrade failed. The archive was restored and the previous version is still running."
     what = head + (" Reference %s." % ref if ref else "")
     nxt = run.get("next_step") if isinstance(run.get("next_step"), str) else ""
-    todo = nxt[:600] if nxt else "On the server, run `sudo ocw-updater log`."   # the same sentence the report, the page and the CLI give
+    todo = nxt[:600] if nxt else "On the server, run `sudo ocw-updater status --report`."   # the same sentence the report, the page and the CLI give
     return what, todo
 
 
-ARCHIVE_ALERT_NEXT = ("On the server, run `sudo ocw-updater log`. Send the support bundle before you put back the backup from that "
+ARCHIVE_ALERT_NEXT = ("On the server, run `sudo ocw-updater status --report`. Send the support bundle before you put back the backup from that "
                       "upgrade (`sudo ocw-updater restore --confirm RESTORE`): anything archived after the backup would be lost.")
 
 

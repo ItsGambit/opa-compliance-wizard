@@ -88,7 +88,7 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 
 ## Reading an upgrade report
 
-Every upgrade run by the 5.60.0 updater or newer writes a report. Print it with `sudo ocw-updater log` (the last run; `--list` lists
+Every upgrade run by the 5.60.0 updater or newer writes a report. Print it with `sudo ocw-updater status --report` (the last run; `--list` lists
 runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on the Updates page. How it is laid out is in
 [Upgrading](upgrading.md#read-the-upgrade-report). To read one:
 
@@ -111,7 +111,7 @@ runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on 
 5. **Next** is the single step to take. It is the same sentence on the Updates page, in the alert and on the maintenance page.
 
 A report that ends with "The updater stopped during ..." and no RESULT means the updater was interrupted (a power cut, a killed
-process). Run `sudo systemctl start ocw-upgrade`: the updater picks the run up again and checks the archive before it starts anything. Then read `sudo ocw-updater log` again.
+process). Run `sudo systemctl start ocw-upgrade`: the updater picks the run up again and checks the archive before it starts anything. Then read `sudo ocw-updater status --report` again.
 
 ## An operator is needed
 
@@ -120,7 +120,7 @@ service until step 4.
 
 ```bash
 sudo ocw-updater status                 # state, reason, and the reference of the run
-sudo ocw-updater log                    # the report: read RESULT, WHY IT FAILED and ARCHIVE
+sudo ocw-updater status --report                    # the report: read RESULT, WHY IT FAILED and ARCHIVE
 sudo ocw-updater bundle                 # build the redacted support bundle (it holds the report)
 ```
 
@@ -132,7 +132,8 @@ sudo ocw-updater bundle                 # build the redacted support bundle (it 
 2. **The Archive line says "intact" or "not checked" and the Code line says the previous version is not running.** The release or the
    server failed, not the archive. Read WHY IT FAILED, fix the cause it names (disk space, a missing package, a permission), and start
    the service: `sudo systemctl start opa-compliance-wizard`.
-3. When the service is healthy, end the state: `sudo ocw-updater clear-failure`. That also allows the failed version to be tried again.
+3. When the service is healthy, end the state: `sudo ocw-updater clear-failure`. That also allows the failed version to be tried again, and
+   takes the maintenance page down when the application answers `/healthz`; the command says which it did.
 4. Check: `systemctl is-active opa-compliance-wizard`, `curl -s http://127.0.0.1:8766/api/version`, then System health.
 
 ## Restore a backup by hand
@@ -175,6 +176,13 @@ Start the service **once**: if it fails again, stop it and read the journal befo
 environment; events stored between the backup and the failure are fetched again where Okta still holds them. If `ocw-updater` said
 the state is `failed_needs_operator`, finish with `sudo ocw-updater clear-failure`.
 
+**Finish by taking the maintenance page down, and check a signed-in page.** After a failed upgrade the updater leaves its maintenance
+page up in front of the application, and starting the service by hand does not remove it. Run `sudo ocw-updater clear-failure`: when
+the application answers `/healthz` it removes the page and says so (otherwise it says why it left it up). `sudo ocw-updater status`
+shows `Maintenance page: ON (since ...)`, and marks it a problem when the application is healthy and no upgrade is running; System
+health shows the same as **Maintenance page** (critical). Then open a page you reach after signing in. The public address alone can
+look fine behind the sign-in redirect while everyone who is signed in sees "Temporarily unavailable".
+
 ## Common conditions
 
 | What you see | The health item | Likely cause | What to do |
@@ -186,7 +194,7 @@ the state is `failed_needs_operator`, finish with `sudo ocw-updater clear-failur
 | Refreshes and syncs stop | Background jobs > Scheduler and each job | The scheduler stopped, or a job keeps failing | Open Logs filtered to the `scheduler` part at that time; restart the service; send diagnostics. |
 | Sign-in or time windows fail | Time > Clock | The server's clock is far from real time | Turn on time sync on the server. |
 | An upgrade finished but things are slower or failing | Updater, and a Warning that the settle check did not pass | The new version uses more open files, errors, connections or memory than the old one did | Roll back from Updates, or restart and watch. Send diagnostics. |
-| An upgrade rolled back, or an operator is needed | Updater > State | A step failed and the old version was restored, or the archive was found damaged | Read the [upgrade report](#reading-an-upgrade-report) (`sudo ocw-updater log`), then [the support bundle](upgrading.md#the-support-bundle) if you need help. |
+| An upgrade rolled back, or an operator is needed | Updater > State | A step failed and the old version was restored, or the archive was found damaged | Read the [upgrade report](#reading-an-upgrade-report) (`sudo ocw-updater status --report`), then [the support bundle](upgrading.md#the-support-bundle) if you need help. |
 | The server will not start and the journal says "file is not a database" | None (the app is down) | The archive file is damaged; on 5.59.0 or 5.59.1 an upgrade or restart can cause it | [Restore a backup by hand](#restore-a-backup-by-hand). |
 | "The last stop was abrupt (killed or crashed)" | Last restart | A crash, a machine restart or a killed process | The next start writes a warning with the same words, how long it ran, and says which job was running ("The scheduled refresh then running was interrupted"). The app cannot see why from the inside: see [Abrupt stops](#abrupt-stops). |
 | A line says `vendor.failed`, with a `category` | Okta and OPA connections | See the table in [When Okta or OPA fails](monitoring.md#when-okta-or-opa-fails) | `credentials_rejected` means replace the key or token; `service_error` means the vendor is down; `cannot_connect` means look at the network. |

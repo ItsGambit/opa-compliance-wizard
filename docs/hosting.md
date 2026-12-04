@@ -424,7 +424,7 @@ folder and the keyring in the application account's `~/.local/share/keyrings`.
 up and syncs paused, so nothing writes while it is made; allow about 2 extra minutes of downtime for every 1.5 GB. It is a copy of the
 archive only. From 5.60.0 the updater may put that copy back by itself, and only when it can show that nothing was written to the archive
 after it was made ([Upgrading](upgrading.md#the-archive-check-and-the-automatic-restore)). Every upgrade writes a report; read it with
-`sudo ocw-updater log` ([Upgrading](upgrading.md#read-the-upgrade-report)). To restore by hand, use the steps below or
+`sudo ocw-updater status --report` ([Upgrading](upgrading.md#read-the-upgrade-report)). To restore by hand, use the steps below or
 [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand), which has them in order for a damaged archive.
 
 **Never start 5.59.0 or 5.59.1 on a real archive.** Both can damage it (see the [changelog](../CHANGELOG.md)). If a server runs one, stop
