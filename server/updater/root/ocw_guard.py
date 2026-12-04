@@ -288,6 +288,15 @@ def app_errors(cfg, host, since_iso, unit, read_json):
 NEXT_NOTHING = "Nothing to do."
 
 
+def untouched(st):
+    """True only when the run's record shows that nothing was stopped, moved or switched: the run failed, no switch step began,
+    the service was never stopped by it, and it was not a restore (which moves the archive). "Nothing was switched" and "not
+    touched" may be said only when this holds; the result word alone does not show it."""
+    if st.get("result") != "failed" or st.get("switched") or st.get("stopped_at") or st.get("action") == "restore":
+        return False
+    return not any(d.get("step") in ("switching", "restarting") for d in st.get("steps_done") or [])
+
+
 def final_facts(st, selected, running, service_state, service_since, check_names, health_total, health_done):
     """The final_state facts for a finished run, from the run state `st` (see ocw_activate). `check_names` maps 'code', 'service'
     and 'archive' to the check each line comes from."""
@@ -301,7 +310,7 @@ def final_facts(st, selected, running, service_state, service_since, check_names
         result = "interrupted" if res is None else result
     arch = dict(st.get("archive") or {})
     if not arch:
-        arch = {"state": "not_touched" if not st.get("switched") else "not_checked"}
+        arch = {"state": "not_touched" if untouched(st) else "not_checked"}
     arch.setdefault("check", check_names.get("archive"))
     nc = []
     if health_done is not None and health_done < health_total:

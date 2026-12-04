@@ -165,6 +165,9 @@ def test_support_bundle_and_issue_wording_is_the_same_everywhere():
     bundle_rows = [c for c, (_t, s) in act.REASON_TEXT.items() if "support bundle" in s]
     assert bundle_rows
     for code in bundle_rows:
+        if code == "archive_damaged":   # the service is stopped in that state: the step names the server command, not a page
+            assert "`sudo ocw-updater bundle`" in act.REASON_TEXT[code][1] and "Audit Log" not in act.REASON_TEXT[code][1]
+            continue
         assert act.BUNDLE_STEP in act.REASON_TEXT[code][1] or "with the support bundle" in act.REASON_TEXT[code][1], code
     for _c, (t, s) in act.REASON_TEXT.items():
         assert "contact the maintainers" not in (t + s).lower()

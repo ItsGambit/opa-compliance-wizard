@@ -239,6 +239,12 @@ def alert_texts(run):
     head = {"failed_needs_operator": "The last upgrade failed and an operator is needed.",
             "failed": "The last upgrade failed and nothing was switched.",
             "rolled_back": "The last upgrade failed and was rolled back."}[res]
+    if res == "failed" and (run.get("action") == "restore" or not str(run.get("changed") or "").startswith("The updater refused it before")):
+        # "nothing was switched" is said only when the run's record says so
+        head = ("The restore of the archive did not finish. An operator must check the server." if run.get("action") == "restore"
+                else "The last upgrade failed.")
+    if res == "failed_needs_operator" and run.get("action") == "restore":
+        head = "The backup was put back, but the application did not pass its health checks. An operator is needed."
     if res == "rolled_back" and run.get("reason_code") == "archive_restored":
         head = "The last upgrade failed. The archive was restored and the previous version is still running."
     what = head + (" Reference %s." % ref if ref else "")

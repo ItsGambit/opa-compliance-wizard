@@ -116,11 +116,36 @@ EVIDENCE_TEXT = {
     "chain_heads_equal": "the backup's audit-chain heads equal the heads read before the backup",
 }
 ARCHIVE_WORD = {"intact": "intact", "restored": "restored from the backup", "damaged_not_restored": "damaged, not restored",
+                "restored_by_operator": "restored from a backup by an operator",
                 "not_checked": "not checked", "not_touched": "not touched", "unknown_interrupted": "not checked since the updater stopped"}
 RESULT_HEAD = {"completed": "Completed.", "rolled_back": "Failed. The previous version was put back.",
-               "failed": "Failed. Nothing was switched.", "failed_needs_operator": "Failed. An operator is needed.",
+               "failed": "Failed. Nothing was switched.", "failed_after_stop": "Failed.", "failed_needs_operator": "Failed. An operator is needed.",
                "restored_stayed_on_old": "Failed. The archive was restored and the previous version is still running.",
                "interrupted": "The updater stopped before the run finished."}
+# an operator's own action is not an upgrade and not a failure: its report says what it was
+KIND_TITLE = {"restore": "Restore report", "rollback": "Rollback report"}
+ACTION_HEAD = {("restore", "completed"): "Completed. An operator put a backup of the archive back.",
+               ("restore", "failed"): "Failed. The restore was not done.",
+               ("restore", "failed_needs_operator"): "Failed. The backup was put back, and an operator is needed.",
+               ("restore", "interrupted"): "The updater stopped before the restore finished. What runs now was not checked.",
+               ("rollback", "rolled_back"): "Completed. The previous version is running."}
+
+
+def result_head(fx, action=None):
+    """The RESULT sentence. "Nothing was switched" is said only when the record's own lines say so (the code line's check); an
+    operator's rollback or restore gets its own sentence."""
+    res = fx.get("result", "failed")
+    action = fx.get("action") or action
+    nxt = fx.get("next") or {}
+    if action == "rollback" and res == "rolled_back" and nxt.get("code") != "operator":
+        action = None      # a rollback that was not the operator's request reads as before
+    if (action, res) in ACTION_HEAD:
+        return ACTION_HEAD[(action, res)]
+    if res == "failed" and (fx.get("archive") or {}).get("state") != "not_touched":
+        return RESULT_HEAD["failed_after_stop"]
+    return RESULT_HEAD.get(res, res)
+
+
 # phrases that may only appear next to a named check and a time (lint test: tests/test_upgrade_report_5600.py)
 BANNED_PHRASES = ("Your data has not been changed", "Nothing has been changed", "data is safe", "no data was lost")
 
@@ -330,14 +355,19 @@ def render(events, final=None):
     t1 = (fs or events[-1])["t"]
     a, b = parse_iso(t0), parse_iso(t1)
     dur = " (%s)" % human_seconds(b - a) if a is not None and b is not None and b >= a else ""
-    lines = ["Upgrade report: %s to %s  (reference %s)" % (vf, vt, run),
+    action = _f(start or {}, "action") or ((fs or {}).get("facts") or {}).get("action") or (
+        _f(start or {}, "how") if _f(start or {}, "how") in KIND_TITLE else None)
+    title = "%s: %s to %s" % (KIND_TITLE.get(action, "Upgrade report"), vf, vt)
+    if action == "restore":
+        title = "%s: the archive on %s" % (KIND_TITLE["restore"], vf)
+    lines = ["%s  (reference %s)" % (title, run),
              "Started %s UTC. %s %s UTC%s." % (str(t0)[:10] + ", " + clock(t0), "Ended" if fs else "Last event", clock(t1), dur), ""]
     # RESULT
     if fs:
         fx = fs["facts"]
         res = fx.get("result", "failed")
         code, svc, arc, nxt = (fx.get(k) or {} for k in ("code", "service", "archive", "next"))
-        lines += ["RESULT: " + RESULT_HEAD.get(res, res)]
+        lines += ["RESULT: " + result_head(fx, action)]
         lines.append("  Code:     %s" % _code_line(code))
         lines.append("  Service:  %s" % _service_line(svc))
         lines.append("  Archive:  %s" % _archive_line(arc))
@@ -417,6 +447,10 @@ def render(events, final=None):
             parts.append("release sha256 %s" % sup["sha256_prefix"])
         if sup.get("updater_version"):
             parts.append("updater %s" % sup["updater_version"])
+        elif sup.get("updater_marker"):
+            parts.append("updater release not known")
+        if sup.get("updater_marker"):
+            parts.append("updater install marker %s" % sup["updater_marker"])
         if sup.get("schema_before") is not None:
             parts.append("schema version before: %s" % sup["schema_before"])
         lines += ["FOR SUPPORT", "  " + ("; ".join(parts) + "." if parts else "Nothing further was recorded."),
@@ -477,6 +511,16 @@ def _archive_line(a, full=False):
                 how = ": syncs were paused from %s (the pause file), and the application log shows no write between %s and %s" % (
                     clock(a.get("paused_from") or a.get("window_from")), clock(a["window_from"]), clock(a["window_to"]))
             bits.append("Nothing archived after %s was lost%s (evidence below)." % (clock(a.get("backup_at")), how))
+    if st == "restored_by_operator":
+        bits.append("The backup %staken at %s, was put back at an operator's request. Anything archived after %s is not in it." % (
+            (a["name"] + ", ") if a.get("name") else "", (clock(a["backup_at"]) + " UTC on " + str(a["backup_at"])[:10]) if a.get("backup_at") else "a time that is not recorded",
+            clock(a["backup_at"]) if a.get("backup_at") else "that backup was made"))
+        if a.get("moved_aside"):
+            bits.append("The archive that was in place is kept as %s%s." % (a["moved_aside"], (" in " + a["kept_in"]) if a.get("kept_in") else ""))
+        if a.get("at"):
+            bits.append("The restored file was checked at %s before the application started (header, schema, root pages)." % clock(a["at"]))
+    if a.get("note"):
+        bits.append(str(a["note"]))
     if a.get("found_by") == "app_start":
         bits.append("The application reported the damage when it started%s; the check before the start passed (header, schema, root pages), "
                     "so the damage is deeper in the file." % ((" (at %s)" % clock(a.get("app_reported_at") or a.get("at"))) if (a.get("app_reported_at") or a.get("at")) else ""))
@@ -503,7 +547,8 @@ def summary(events):
         return {"result": "interrupted", "code": "", "service": "", "archive": "", "next": "Run `sudo ocw-updater status`.", "reference": run}
     fx = fs["facts"]
     arch = fx.get("archive") or {}
-    return {"result": fx.get("result"), "archive_restored": arch.get("state") == "restored", "backup_name": arch.get("name"),
+    return {"result": fx.get("result"), "head": result_head(fx, _f(events[0], "action") if events else None),
+            "action": fx.get("action") or (_f(events[0], "action") if events else None), "archive_restored": arch.get("state") == "restored", "backup_name": arch.get("name"),
             "backup_at": arch.get("backup_at"), "archive_state": arch.get("state"), "code": _code_line(fx.get("code") or {}), "service": _service_line(fx.get("service") or {}),
             "archive": _archive_line(fx.get("archive") or {}),
             "deep_check": next(({"verdict": _f(e, "verdict"), "at": e["t"]} for e in reversed(events) if e.get("step") == "deep_check" and e["event"] == "check"), None),

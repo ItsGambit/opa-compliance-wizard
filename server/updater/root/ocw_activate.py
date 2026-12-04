@@ -100,11 +100,13 @@ CHANGED_BACK = "The previous release was put back and passed its health checks."
 CHANGED_UNKNOWN = "Unknown: an operator must check the server."
 ISSUE_STEP = "open an issue on the project's GitHub page"
 BUNDLE_STEP = "Download the support bundle (Audit Log, the upgrade.failed entry) and attach it to an issue on the project's GitHub page."
+# the same step when the application may be down (the service is stopped, or an operator is needed): nothing in it needs a page
+BUNDLE_STEP_SERVER = "Build the support bundle on the server (`sudo ocw-updater bundle`) and attach it to an issue on the project's GitHub page."
 INSTALL_STEP = "From the unpacked release folder, run `sudo server/install.sh --refresh-updater`, then try again."
 STATUS_STEP = "`sudo ocw-updater status`"
 LOG_STEP = "`sudo ocw-updater status --report`"
 # The commands next_step may name (the test checks each against the real command line parser).
-NEXT_STEP_COMMANDS = ("sudo ocw-updater status", "sudo ocw-updater status --report", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
+NEXT_STEP_COMMANDS = ("sudo ocw-updater bundle", "sudo ocw-updater status", "sudo ocw-updater status --report", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
                       "sudo server/install.sh --refresh-updater", "sudo server/install.sh")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
@@ -175,8 +177,9 @@ REASON_TEXT = {
     "rollback_unavailable": ("There is no previous release to go back to, or the 24-hour rollback window has passed.",
                              "Nothing to do. Request the release you want instead."),
     "archive_damaged": ("The archive was found damaged after the previous version stopped, and could not be restored automatically.",
-                        "Run " + STATUS_STEP + " and read the upgrade report. If the report says nothing after the backup time matters, run "
-                        "`sudo ocw-updater restore --confirm RESTORE`; otherwise " + BUNDLE_STEP),
+                        "Read the report: " + LOG_STEP + ". If you can do without anything archived after the backup time it names, run "
+                        "`sudo ocw-updater restore --confirm RESTORE`. If not, or if unsure, build the support bundle "
+                        "(`sudo ocw-updater bundle`) and send it before you restore."),
     "archive_restored": ("The archive was damaged after the previous version stopped; the backup from this upgrade was put back, and the "
                          "previous version is still running.",
                          "Keep the damaged copy for support until they say it can go. " + BUNDLE_STEP),
@@ -186,6 +189,16 @@ REASON_TEXT = {
 for _code, _what in _HEALTH_WHAT.items():
     REASON_TEXT[_code] = (f"A health check failed after the restart: {_what}.",
                           "The previous release is running. " + BUNDLE_STEP + " It includes the failed check's detail.")
+
+
+def updater_release(cfg):
+    """The release of the updater library that is installed (the `updater/current` link, `lib/vX.Y.Z`), or None when it cannot be
+    read. ACTIVATOR_VERSION is the install marker, which changes only when the installer must be run: it is not this."""
+    try:
+        m = re.match(r"^lib/v(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[._-]\d{1,4})?$", os.readlink(os.path.join(cfg.updater_dir, "current")))
+    except (OSError, AttributeError):
+        return None
+    return m.group(1) if m else None
 
 
 def describe_reason(code, result=None, detail=None, installed=None, switched=False):
@@ -872,7 +885,8 @@ class Updater:
             self.rec("run.started", None, None, None,
                      {"version_from": self.st.get("version_from"), "version_to": self.st.get("version_to"), "how": how,
                       "signature": "verified" if self.st.get("signed_by") else "not checked", "key_id": self.st.get("signed_by"),
-                      "sha256_prefix": (self.st.get("sha256") or "")[:12] or None, "updater_version": ACTIVATOR_VERSION,
+                      "sha256_prefix": (self.st.get("sha256") or "")[:12] or None, "updater_version": updater_release(self.cfg),
+                      "updater_marker": ACTIVATOR_VERSION, "action": self.st.get("action"),
                       "schema_before": self.st.get("schema_before")},
                      "Started a %s from %s to %s." % (self.st.get("action") or "run", self.st.get("version_from"), self.st.get("version_to")))
 
@@ -911,12 +925,13 @@ class Updater:
         ver_to = st.get("version_to")
         switched_back = res == "rolled_back"
         running = {"completed": ver_to, "rolled_back": st.get("rolled_back_to") or st.get("version_from")}.get(res)
-        if res == "failed" and not st.get("switched"):
+        untouched = ocw_guard.untouched(st)   # the record shows nothing was stopped, moved or switched (not: the result word)
+        if untouched:
             running = st.get("version_from")
         if st.get("action") == "restore" and res == "completed":
             running = installed_version(c)
         selected = link_version(c.current) or installed_version(c)
-        if res in ("completed", "rolled_back") or (res == "failed" and not st.get("switched")):
+        if res in ("completed", "rolled_back") or untouched:
             svc, since = "running", None
         elif st.get("stopped_at"):
             svc, since = "stopped", st.get("stopped_at")
@@ -926,19 +941,29 @@ class Updater:
         checks = {"code": "health.version" if running and health else "run state", "service": "health.unit_active" if svc == "running" and health
                   else ("systemctl stop" if svc == "stopped" else "run state"),
                   "archive": (st.get("archive") or {}).get("check")}
-        if res == "failed" and not st.get("switched"):
+        if untouched:
             checks["code"] = checks["service"] = "the run stopped before the switch"
         facts = ocw_guard.final_facts(st, selected, running, svc, since, checks, len(HEALTH_CHECKS), len(health) if health else None)
         if not (st.get("archive")):
-            facts["archive"]["state"] = "not_touched" if not st.get("switched") else "not_checked"
+            facts["archive"]["state"] = "not_touched" if untouched else "not_checked"
+        facts["action"] = st.get("action")
+        if res == "failed" and not untouched and st.get("action") == "restore":
+            # a restore that stopped part way, or was not done: the service was stopped and the archive was moved. Nothing here
+            # checked what runs now, so no line may say it.
+            facts["code"], facts["service"] = {}, {}
+            if st.get("reason_code") == "interrupted":
+                facts["result"] = "interrupted"
+                facts["archive"] = {"state": "unknown_interrupted"}
+            else:
+                facts["archive"] = {"state": "not_checked", "note": st.get("changed")}
         ad_ = st.get("app_damage")
         if ad_ and facts["archive"].get("state") in ("intact", "not_checked", "not_touched"):
             # the application's own start-up error says the archive is damaged: no earlier check can make it "intact"
             facts["archive"] = dict(facts["archive"], state="damaged_not_restored", found_by="app_start", app_reported_at=ad_.get("at"),
                                     tier1_passed_at=facts["archive"].get("at"))
         facts["support"] = {"signature": "verified" if st.get("signed_by") else "not checked", "key_id": st.get("signed_by"),
-                            "sha256_prefix": (st.get("sha256") or "")[:12] or None, "updater_version": ACTIVATOR_VERSION,
-                            "schema_before": st.get("schema_before")}
+                            "sha256_prefix": (st.get("sha256") or "")[:12] or None, "updater_version": updater_release(c),
+                            "updater_marker": ACTIVATOR_VERSION, "schema_before": st.get("schema_before")}
         self.rec("final_state", None, res in ("completed",), None, facts, ocw_report.RESULT_HEAD.get(facts["result"], ""))
         self.write_report_txt()
         self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
@@ -2613,6 +2638,11 @@ class Updater:
                        error=str(f)[:500], settling=True)
         self.say(self.st["reason_code"], str(f))
         self.st["failed_detail"] = f.detail
+        name, label = self._REPORT_STEPS.get(self.st["failed_step"], (None, "The upgrade was refused"))
+        why = self.st.get("reason_text") or ""
+        if self.st["reason_code"] in ("internal_error", "interrupted") and str(f):
+            why = (why + " " + str(f)[:300]).strip()
+        self.rec("step.finished", name, False, None, {"detail": why, "check": self.st["reason_code"]}, label)   # the report's WHY
         self.page_off()
         self.persist()
         log("ERROR", f"upgrade refused or failed before switching: {f.code}: {f}")
@@ -2709,6 +2739,7 @@ class Updater:
         self.st.update(result="failed_needs_operator", step="failed_needs_operator", operator_reason=why[:500],
                        reason_code=code, settling=True)
         self.say(code)
+        self.st["next_step"] = self.st["next_step"].replace(BUNDLE_STEP, BUNDLE_STEP_SERVER)   # the application may be down: no step may need a page
         self.rec("decision", None, None, None, {"decision": "needs_operator", "reason": code}, "Stopped and asked an operator: " + why[:200])
         self.page("needs_operator", "restarting")
         self.persist()
@@ -3176,7 +3207,13 @@ class Updater:
         self.page_off()
         self.st.update(result="failed", reason_code="interrupted")
         text, _changed, step = describe_reason("interrupted")
-        self.st.update(reason_text=text, changed=CHANGED_UNKNOWN, next_step=step)  # a restore that stopped half way: an operator must look
+        self.st.update(reason_text=text, changed=CHANGED_UNKNOWN,   # a restore that stopped half way: an operator must look
+                       next_step="Read the report: " + LOG_STEP + ". Check that the application answers and run System health, Archive database, "
+                                 "Check now. If the archive still has to be put back, run `sudo ocw-updater restore --confirm RESTORE` again.")
+        self.rec("step.finished", "restore", False, None, {"detail": "The restore was interrupted (power loss or a kill) after the service was stopped. "
+                                                                      "The services were started again; nothing was checked after that.", "check": "interrupted"},
+                 "Put the backup back")
+        self._finish_report()   # before the state is written: the state names the report
         self.persist()
         self._history()
         self.audit("upgrade.failed", {"reason_code": "interrupted", "detail": "the restore was interrupted; check `ocw-updater status`"})
@@ -3194,6 +3231,7 @@ class Updater:
                        next_step="Stop every other program that has the archive open (a command-line session, a backup or reporting tool), "
                                  "then run `sudo ocw-updater restore --confirm RESTORE` again.")
         self.rec("decision", None, None, None, {"decision": "restore_not_done", "detail": why[:300]}, "Did not restore: " + why[:200])
+        self._finish_report()   # before the state is written: the state names the report
         self.persist()
         self._history()
         self.audit("upgrade.failed", {"reason_code": "environment_unexpected", "detail": ("the restore was not done: " + why)[:300]})
@@ -3264,7 +3302,10 @@ class Updater:
             raise StepFailed("backup_failed", "the backup copy failed its integrity check: " + str(res.get("error") or res.get("integrity_check")))
         self.page("upgrading", "restarting")
         self.quiesce()
+        t_restore = self.host.now()
+        self.rec("step.started", "restore", None, None, {"backup": os.path.basename(backup)}, "Put the backup back")
         self.host.stop(c.backend_service)
+        self.st["stopped_at"] = iso(self.host.now())
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(self.host.now()))
         aside = f"{db}.pre-restore-{stamp}"
         self.st["restore_aside"] = aside  # recorded BEFORE anything moves, so a power loss can undo the half-done move
@@ -3278,14 +3319,37 @@ class Updater:
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(db, self.uid, self.gid)
+        backup_at = backup_time(backup)
+        when = (ocw_report.clock(backup_at) + " UTC") if backup_at else "at a time that is not recorded"
+        self.rec("step.finished", "restore", True, self.host.now() - t_restore,
+                 {"backup": os.path.basename(backup), "backup_at": backup_at, "moved_aside": os.path.basename(aside), "requested_by": "an operator"},
+                 "Put the backup %s (taken %s) back at an operator's request; the archive that was in place was moved to %s"
+                 % (os.path.basename(backup), when, os.path.basename(aside)))
         try:
             self.restart_all("restore")
         except ArchiveDamaged as ad:
             return self.needs_operator(str(ad), code="archive_damaged") and "failed_needs_operator"
         self.quiesce()
         ok, results = self.run_health(installed_version(c), rollback=True)
+        self.rec_health(results, rollback=True)
         self.page_off()
+        checked = self.st.get("archive") or {}
+        self.st["archive"] = {"state": "restored_by_operator", "check": checked.get("check"), "at": checked.get("at"), "backup_at": backup_at,
+                              "name": os.path.basename(backup), "moved_aside": os.path.basename(aside), "kept_in": os.path.dirname(aside)}
         self.st.update(result="completed" if ok else "failed_needs_operator", step="restored", health=results, moved_aside=os.path.basename(aside))
+        if ok:
+            self.st.update(reason_text="An operator put the backup %s back." % os.path.basename(backup),
+                           changed="The archive was replaced by the backup. Anything archived after the backup was made is not in it.",
+                           next_step="Open a signed-in page, then run a sync in each environment: it fetches again what the vendor still "
+                                     "holds. Keep the file that was moved aside until you are sure nothing in it is needed.")
+        else:
+            bad = next((r for r in results if not r["ok"]), {"detail": "unknown"})
+            self.st.update(reason_code="needs_operator", operator_reason=("health checks failed after the restore: " + str(bad.get("detail")))[:500],
+                           reason_text="The backup was put back, but the application did not pass its health checks afterwards.",
+                           changed=CHANGED_UNKNOWN,
+                           next_step="Read the report: " + LOG_STEP + ". " + BUNDLE_STEP_SERVER)
+            self.capture_app_errors(self.st.get("stopped_at") or self.st["started_at"], "installed", "rollback_health")
+        self._finish_report()   # before the state is written: the state names the report
         self.persist()
         self._history()
         self.audit("upgrade.restored" if ok else "upgrade.failed",
@@ -3294,6 +3358,17 @@ class Updater:
 
 
 # --- helpers used above -------------------------------------------------------------------------------------
+
+def backup_time(path):
+    """When a pre-upgrade copy was made, as an ISO time: from the stamp in its name (the updater writes it), else None. The file's
+    own times are not used: a copy or a restore of the backups folder changes them."""
+    m = re.search(r"-(\d{8}T\d{6})Z(?:-\d+)?\.db$", os.path.basename(path))
+    if not m:
+        return None
+    try:
+        return iso(calendar.timegm(time.strptime(m.group(1), "%Y%m%dT%H%M%S")))
+    except ValueError:
+        return None
 
 
 def _json_field(body, key):
