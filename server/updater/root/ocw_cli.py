@@ -707,12 +707,21 @@ def cmd_bundle(a, cfg, host):
 
 
 def maintenance_flag_since(cfg):
-    """ISO time of the maintenance page's flag file, or None when it is not up."""
+    """ISO time since when the maintenance page has been up, or None when it is not up. The run's state records when the page went
+    up (`maintenance_page_since`); the file's own time moves with every rewrite of the page, so it is used only when nothing was
+    recorded (a page put up by an older updater) or the record cannot be about this page (it is later than the file)."""
     try:
         st = os.lstat(cfg.maintenance_page)
     except OSError:
         return None
-    return act.iso(st.st_mtime) if stat.S_ISREG(st.st_mode) else None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    run = act.read_json(cfg.state_path)
+    rec = run.get("maintenance_page_since") if isinstance(run, dict) else None
+    at = act.parse_iso(rec) if isinstance(rec, str) else None
+    if at is not None and at <= st.st_mtime + 1:
+        return rec
+    return act.iso(st.st_mtime)
 
 
 def app_answers_healthy(cfg, host):

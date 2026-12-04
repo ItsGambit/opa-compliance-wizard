@@ -1151,6 +1151,7 @@ class Updater:
         self._page_mode = mode
         try:
             os.makedirs(self.cfg.maintenance_dir, exist_ok=True)
+            self._note_page_up()
             shown_at = self.host.now() if mode == "needs_operator" else (parse_iso(self.st["started_at"]) or self.host.now())  # needs_operator shows when it stopped
             html = maintenance_html(mode, shown_at, no, len(STEP_ORDER),
                                     expected or 0, self.st.get("correlation_id"),
@@ -1165,8 +1166,27 @@ class Updater:
         except OSError as exc:
             log("WARN", f"could not write the maintenance page: {exc.strerror}")
 
+    def _note_page_up(self):
+        """Record, in the run's state, when the maintenance page went up. The page file is rewritten every few seconds while a run
+        works, so its own time says when it was last written, not since when users have seen it. Recorded once: now when the page
+        is not there yet, the file's time when a page from an earlier run is already up."""
+        try:
+            st = os.lstat(self.cfg.maintenance_page)
+            was_up = st.st_mtime if stat.S_ISREG(st.st_mode) else None
+        except OSError:
+            was_up = None
+        if was_up is not None and self.st.get("maintenance_page_since"):
+            return
+        self.st["maintenance_page_since"] = iso(self.host.now() if was_up is None else was_up)
+        try:
+            self.persist()
+        except OSError as exc:
+            log("WARN", f"could not record when the maintenance page went up: {exc.strerror}")
+
     def page_off(self):
         self.unquiesce()
+        if isinstance(self.st, dict):
+            self.st.pop("maintenance_page_since", None)
         try:
             os.unlink(self.cfg.maintenance_page)
         except FileNotFoundError:

@@ -528,6 +528,34 @@ def test_clear_failure_leaves_the_page_while_a_run_is_in_progress(m, capsys):
     assert _flag(m).exists() and "in progress" in capsys.readouterr().out
 
 
+def test_status_says_when_the_page_went_up_not_when_it_was_last_rewritten(m, capsys):
+    """The lab: "Maintenance page: ON (since ...)" moved with every rewrite of the page during a run."""
+    import time as _t
+    up = m.updater()
+    m.host.clock = int(_t.time()) - 600                      # the page went up ten minutes ago
+    went_up = act.iso(m.host.now())
+    up.st = {"correlation_id": "upg-00005660", "started_at": went_up, "steps_done": [], "step": "backup", "result": None}
+    up.page("backing_up", "backup")
+    for _ in range(5):                                        # the run rewrites the page as it works
+        m.host.clock += 30
+        up.progress_check_tick("backup")
+    assert up.st["maintenance_page_since"] == went_up and act.read_json(m.cfg().state_path)["maintenance_page_since"] == went_up
+    assert ocw_cli.maintenance_flag_since(m.cfg()) == went_up
+    capsys.readouterr()
+    ocw_cli.main(["status"], m.cfg(), m.host)
+    assert "Maintenance page: ON (since %s UTC)" % went_up[11:19] in capsys.readouterr().out
+    # a record that cannot be about this page (later than the file) is not believed: the file's time is shown
+    up.st["maintenance_page_since"] = act.iso(_t.time() + 3600)
+    up.persist()
+    assert ocw_cli.maintenance_flag_since(m.cfg()) == act.iso(os.lstat(m.cfg().maintenance_page).st_mtime)
+    # taken down and put up again: a new time, not the old one
+    up.page_off()
+    assert "maintenance_page_since" not in up.st and ocw_cli.maintenance_flag_since(m.cfg()) is None
+    m.host.clock += 100
+    up.page("upgrading", "restarting")
+    assert up.st["maintenance_page_since"] == act.iso(m.host.now())
+
+
 def test_status_shows_the_page_and_calls_it_a_problem_when_the_application_is_healthy(m, capsys):
     capsys.readouterr()
     ocw_cli.main(["status"], m.cfg(), m.host)
