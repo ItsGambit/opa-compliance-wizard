@@ -381,6 +381,17 @@ class Machine:
         req.update(over)
         return req
 
+    def quiet_app(self, extra=(), marker_ago=3600, ahead=600, name="app.jsonl"):
+        """The application's own evidence of a quiet window: a heartbeat every minute from 15 minutes before now to `ahead` seconds after
+        (so the log covers any backup start and stop of a test), and the last-write record dated `marker_ago` seconds ago."""
+        d = self.data / "logs"
+        d.mkdir(exist_ok=True)
+        now = self.host.now()
+        recs = [{"ts": act.iso(now + k), "event": "selfcheck.heartbeat", "level": "INFO"} for k in range(-900, ahead + 1, 60)] + list(extra)
+        (d / name).write_text("".join(json.dumps(r) + "\n" for r in recs))
+        if marker_ago is not None:
+            (self.data / "last-write.json").write_text(json.dumps({"last_write_at": act.iso(now - marker_ago), "pid": 1}))
+
     def read_state(self):
         return json.loads((self.data / "upgrade" / "state.json").read_text())
 

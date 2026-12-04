@@ -24,9 +24,7 @@ def m(tmp_path):
 
 
 def _quiet_log(m):
-    d = m.data / "logs"
-    d.mkdir(exist_ok=True)
-    (d / "app.jsonl").write_text(json.dumps({"ts": act.iso(m.host.now() - 300), "event": "selfcheck.heartbeat", "level": "INFO"}) + "\n")
+    m.quiet_app()
 
 
 def _run(m, cid, with_evidence):

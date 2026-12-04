@@ -57,7 +57,7 @@ export function stepRows(events: ReportEvent[]): StepRow[] {
   const open = new Map<string, ReportEvent>()
   events.forEach((e, i) => {
     if (e.event === 'step.started' && e.step) open.set(e.step, e)
-    if (e.event === 'step.finished' && e.step) {
+    if ((e.event === 'step.finished' || e.event === 'check') && e.step) {   // a check closes the step it ran in, as in the text report
       const start = open.get(e.step)
       open.delete(e.step)
       rows.push({ key: `${i}-${e.step}`, step: e.step, at: start?.t ?? e.t, text: e.text || e.step, ok: e.ok, seconds: e.seconds, detail: str(e.facts?.detail) })

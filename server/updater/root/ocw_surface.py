@@ -15,10 +15,14 @@ import time
 import ocw_report as rep
 
 RUN_ARG = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
-MODES = ("upgrading", "rolling_back", "restoring", "rolled_back", "restored", "needs_operator")
+MODES = ("upgrading", "backing_up", "rolling_back", "restoring", "rolled_back", "restored", "needs_operator")
+LONG_MODES = ("backing_up", "restoring")   # phases whose length depends on the archive: no step count, an estimate from its size
 # What each maintenance state says. Short, no version numbers and no claim about stored data: end users cannot act on it and the
 # archive's state belongs in the report. "restoring" and "restored" describe an action the updater took, not a finding.
 PAGE_COPY = {
+    "backing_up": ("Upgrading. Back shortly.",
+                   "An administrator started an upgrade. The updater is making a safety copy of the stored data first. This takes longer "
+                   "for a large archive. This page refreshes itself every 5 seconds."),
     "upgrading": ("Upgrading. Back shortly.",
                   "An administrator started an upgrade. The service is restarting. This page refreshes itself every 5 seconds."),
     "rolling_back": ("Putting the previous version back. Back shortly.",
@@ -186,14 +190,24 @@ def page_body(mode, reference=None, stopped_at=None):
     return title, body
 
 
+def expected_text(seconds):
+    """'About 3 minutes' / 'About 40 seconds', from the updater's estimate; always with the word that a large archive takes longer."""
+    seconds = max(10, int(seconds))
+    if seconds < 90:
+        return "About %d seconds" % (round(seconds / 10.0) * 10 or 10)
+    return "About %d minutes, longer for a very large archive" % ((seconds + 59) // 60)
+
+
 def facts_html(mode, started_at, reference, step_no, step_total, expected_seconds):
     started = time.strftime("%d %b %Y, %H:%M UTC", time.gmtime(started_at))
     ref = ('<span class="lbl">Reference</span><span class="v">%s</span>' % html.escape(reference)) if reference and RUN_ARG.match(reference) else ""
     if mode == "needs_operator":
         return '<span class="lbl">Stopped</span><span class="v">%s</span>%s' % (started, ref)
+    if mode in LONG_MODES:   # the step count would stand still for minutes: say how long it takes instead
+        return ('<span class="lbl">Started</span><span class="v">%s</span><span class="lbl">Expected</span><span class="v">%s</span>%s'
+                % (started, html.escape(expected_text(expected_seconds)), ref))
     return ('<span class="lbl">Started</span><span class="v">%s</span><span class="lbl">Step</span><span class="v">%s of %s</span>'
-            '<span class="lbl">Expected</span><span class="v">About %d seconds</span>%s' % (started, step_no, step_total,
-                                                                                          max(10, int(expected_seconds)), ref))
+            '<span class="lbl">Expected</span><span class="v">%s</span>%s' % (started, step_no, step_total, html.escape(expected_text(expected_seconds)), ref))
 
 
 # --- alerts (the application side) -------------------------------------------------------------------------------------------

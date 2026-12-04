@@ -12,6 +12,7 @@ the parsing of systemctl output etc. below is exercised by the tests too.
 """
 
 import http.client
+import hashlib
 import json
 import os
 import re
@@ -24,6 +25,16 @@ import time
 
 _UNIT_OK = re.compile(r"^[A-Za-z0-9@:._-]{1,120}$")
 BACKUP_NAME_OK = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
+
+
+def deep_check_timeout(db):
+    """Seconds the full check may run: a cold read took about 160 s per GB on the slowest disk measured, so allow about four times
+    that and never under two hours."""
+    try:
+        gb = os.path.getsize(db) / float(1 << 30)
+    except OSError:
+        gb = 0.0
+    return max(2 * 3600, 3600 + int(gb * 600))
 
 
 class HostError(Exception):
@@ -223,7 +234,7 @@ class SystemHost:
         res.setdefault("seconds", round(time.time() - t0, 1))
         return res
 
-    def deep_check(self, db, should_stop=lambda: False, timeout=4 * 3600):
+    def deep_check(self, db, should_stop=lambda: False, timeout=None):
         """The tier-2 full check as a child at the lowest CPU and I/O priority, as the application account; it is killed at once
         when `should_stop()` turns true (a request arrived). Returns the tool's dict, or {"verdict": "postponed"} / "not_checked"."""
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocw_activate.py")
@@ -234,6 +245,8 @@ class SystemHost:
         kwargs = {}
         if hasattr(os, "geteuid") and os.geteuid() == 0 and self.app_uid is not None:
             kwargs = {"user": self.app_uid, "group": self.app_gid, "extra_groups": []}
+        if timeout is None:
+            timeout = deep_check_timeout(db)
         t0 = time.time()
         try:
             p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, **kwargs)
@@ -295,7 +308,7 @@ def dbtool_main(argv):
         elif cmd == "archive_check_full":
             print(json.dumps(archive_check_full(argv[1])))
         elif cmd == "restore":
-            print(json.dumps(restore_copy(argv[1], argv[2])))
+            print(json.dumps(restore_copy(argv[1], argv[2], argv[3] if len(argv) > 3 and argv[3] else None)))
         else:
             print(json.dumps({"ok": False, "error": "unknown command"}))
             return 2
@@ -496,14 +509,50 @@ def backup(db, dst):
     return {"ok": check == "ok", "exists": True, "integrity_check": check, "size": os.path.getsize(dst)}
 
 
-def restore_copy(src, dst):
-    """Copy a backup file to a NEW file beside the live database (the caller
-    renames it into place). Verified with integrity_check."""
-    shutil.copyfile(src, dst)
+COPY_CHUNK = 8 << 20
+
+
+def _sha_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:       # a plain file we just wrote (never the live archive), read in large blocks
+        while True:
+            blk = fh.read(COPY_CHUNK)
+            if not blk:
+                break
+            h.update(blk)
+    return h.hexdigest()
+
+
+def restore_copy(src, dst, expect_sha=None):
+    """Copy a backup file to a NEW file beside the live database (the caller renames it into place), in large blocks with one
+    fsync at the end. Verified before it is returned:
+      * with `expect_sha` (the checksum recorded when the backup was made and integrity-checked): the copy's checksum must equal it,
+        then the seconds-long archive check (header, schema, root pages). The backup's full integrity check was done once, when it
+        was made; a matching checksum proves this file is that file. This is what keeps a 3 GB restore to minutes of copying.
+      * without it (an older backup): the full integrity_check, as before."""
+    shutil.copyfile(src, dst)             # the kernel's own copy (copy_file_range / sendfile): no pass through Python
+    fd = os.open(dst, os.O_RDONLY)
+    try:
+        os.fsync(fd)                      # one flush, after the whole copy
+    finally:
+        os.close(fd)
     os.chmod(dst, 0o600)
+    size = os.path.getsize(dst)
+    if expect_sha:
+        read_back = _sha_of(dst)        # one pass over the COPY: proves every byte of it is the byte that was checked when the backup was made
+        if read_back != expect_sha:
+            return {"ok": False, "integrity_check": "the copy's checksum does not match the backup's recorded checksum", "size": size}
+        res = archive_check(dst)
+        for ext in ("-wal", "-shm"):      # a normal open of a WAL-mode copy can leave these beside it
+            try:
+                os.unlink(dst + ext)
+            except OSError:
+                pass
+        return {"ok": res.get("verdict") == "ok", "integrity_check": ("checksum matched the backup's recorded checksum; " + str(res.get("detail")))
+                if res.get("verdict") == "ok" else str(res.get("detail")), "size": size, "sha256": expect_sha, "verified": "checksum"}
     conn = sqlite3.connect(f"file:{dst}?immutable=1", uri=True)
     try:
         check = conn.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
         conn.close()
-    return {"ok": check == "ok", "integrity_check": check, "size": os.path.getsize(dst)}
+    return {"ok": check == "ok", "integrity_check": check, "size": size, "verified": "integrity_check"}

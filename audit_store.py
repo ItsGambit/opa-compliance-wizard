@@ -484,7 +484,8 @@ def _get_connection():
                 os.close(os.open(path, os.O_CREAT | os.O_WRONLY, _DB_FILE_MODE))
             except FileNotFoundError:
                 raise RuntimeError(f"The archive directory for {path!r} does not exist; create it (owned by the app user) first.")
-        conn = sqlite3.connect(path, timeout=30)
+        conn = sqlite3.connect(path, timeout=30, factory=_TrackedConnection)
+        conn._opa_db_path = path
         conn.execute("PRAGMA journal_mode=WAL")
         _restrict_db_file_modes(path)
         conn.execute("PRAGMA foreign_keys=ON")
@@ -495,6 +496,47 @@ def _get_connection():
             _open_connections += 1
             _open_conn_set.add(conn)
     return conn
+
+
+_WRITE_MARKER = "last-write.json"
+_marker_lock = threading.Lock()
+
+
+def _note_archive_write(db_path):
+    """5.60.0: the time of this process's latest commit that changed the archive, kept in a small file next to it. The updater reads
+    it as a second, independent proof that nothing was written between its backup and its stop (the application log is the first).
+    Written at once, atomically; a failure to write it is never allowed to fail a commit."""
+    if not db_path or db_path == ":memory:":
+        return
+    now = datetime.now(timezone.utc)
+    body = json.dumps({"last_write_at": now.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (now.microsecond // 1000), "pid": os.getpid()})
+    target = os.path.join(os.path.dirname(os.path.abspath(db_path)), _WRITE_MARKER)
+    try:
+        with _marker_lock:
+            tmp = target + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            try:
+                os.write(fd, body.encode("ascii"))
+            finally:
+                os.close(fd)
+            os.replace(tmp, target)
+    except OSError:
+        pass
+
+
+class _TrackedConnection(sqlite3.Connection):
+    """A connection that notes the time of every commit that changed rows (see _note_archive_write)."""
+
+    _seen_changes = 0
+    _opa_db_path = None
+
+    def commit(self):
+        changes = self.total_changes
+        changed = changes != self._seen_changes
+        self._seen_changes = changes
+        super().commit()
+        if changed:
+            _note_archive_write(self._opa_db_path)
 
 
 def _schema_version(conn):

@@ -6,8 +6,11 @@
   run marker, else the journal), bounded, as DATA only. The caller scrubs it with the one redactor before it is written.
 * `final_facts`: the RESULT block of the report (Code, Service, Archive, Next), each line tied to the check it comes from.
 """
+import calendar
+import gzip
 import json
 import os
+import re
 import stat
 import time
 
@@ -77,21 +80,144 @@ def is_write(rec):
     return False
 
 
-def write_window(cfg, t0_iso, t1_iso):
-    """(held, detail): True only when the app log is readable, covers the window, and shows no write between t0 and t1 (ISO UTC)."""
-    path = app_log_path(cfg)
+LOG_FILE = re.compile(r"^app(?:-[0-9]{8}T[0-9]{6,9}Z)?\.jsonl(?:\.gz)?$")   # the live file and the rotated ones (app-<stamp>.jsonl[.gz])
+GAP_MAX = 300           # seconds: the application logs a heartbeat every minute, so a longer silence inside the window is a gap
+MAX_ROTATED = 64 * 1024 * 1024        # compressed bytes read from one rotated file
+MAX_INFLATED = 256 * 1024 * 1024      # bytes a rotated .gz may expand to
+MAX_FILES = 40
+MARKER_NAME = "last-write.json"       # the application's own record of its last archive write (see audit_store)
+
+
+_ISO = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d{1,9})?(?:Z|[+-]00:?00)?$")
+
+
+def _epoch(iso):
+    """Seconds since the epoch of an ISO UTC time with or without fractions, or None when it is not one."""
+    m = _ISO.match(str(iso))
+    if not m:
+        return None
     try:
-        recs, truncated = _records(path)
+        return calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S")) + (float(m.group(2)) if m.group(2) else 0.0)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _read_log_file(path, live):
+    """[(epoch, record)] of one application log file, opened without following links, bounded. Raises OSError / ValueError when the
+    file cannot be trusted (not a plain file, too big, torn compression)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a plain file")
+        if path.endswith(".gz"):
+            if st.st_size > MAX_ROTATED:
+                raise ValueError("a rotated log is larger than the limit")
+            with os.fdopen(os.dup(fd), "rb") as raw:
+                with gzip.GzipFile(fileobj=raw, mode="rb") as gz:
+                    data = gz.read(MAX_INFLATED + 1)
+            if len(data) > MAX_INFLATED:
+                raise ValueError("a rotated log expands past the limit")
+        else:
+            data, _t = _read_plain_tail(path, LOG_TAIL if live else MAX_INFLATED)
+    finally:
+        os.close(fd)
+    out = []
+    for line in data.decode("utf-8", "replace").splitlines():
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("ts"), str):
+            e = _epoch(rec["ts"])
+            if e is None:
+                raise ValueError("a log line has a time that cannot be read")
+            out.append((e, rec))
+    return out
+
+
+def write_window(cfg, t0_iso, t1_iso):
+    """(held, detail). FAIL CLOSED: True only when the application's log files provably cover the whole window from the start of the
+    backup to the stop and show no write in it. Every file that can overlap the window is read (the live app.jsonl and the rotated
+    app-*.jsonl[.gz]); the earliest line must be at or before the start, no silence inside the window may exceed GAP_MAX, and the
+    newest line must reach the stop. A file that is missing, linked, too large or unreadable, or a clock that runs backwards, is
+    doubt, and doubt is 'not held'."""
+    t0, t1 = _epoch(t0_iso), _epoch(t1_iso)
+    if t0 is None or t1 is None or t1 < t0:
+        return False, "the start of the backup or the stop has no usable time"
+    logs = os.path.join(cfg.data, "logs")
+    try:
+        if stat.S_ISLNK(os.lstat(logs).st_mode):
+            return False, "the application's logs folder is a link"
+        names = [n for n in os.listdir(logs) if LOG_FILE.match(n)]
     except OSError as exc:
         return False, "the application log could not be read (%s)" % (getattr(exc, "strerror", None) or exc)
+    recs = []
+    used = 0
+    try:
+        for n in sorted(names)[-MAX_FILES:]:
+            path = os.path.join(logs, n)
+            live = n == "app.jsonl"
+            try:
+                m = os.lstat(path)
+            except OSError:
+                return False, "an application log file disappeared while it was read"
+            if stat.S_ISLNK(m.st_mode) or not stat.S_ISREG(m.st_mode):
+                return False, "an application log file is not a plain file (%s)" % n
+            if not live and m.st_mtime < t0 - 2:
+                continue            # closed before the backup started: nothing in it can fall inside the window
+            recs.extend(_read_log_file(path, live))
+            used += 1
+    except (OSError, ValueError) as exc:
+        return False, "an application log file could not be trusted (%s)" % (getattr(exc, "strerror", None) or exc)
     if not recs:
         return False, "the application log is empty"
-    if truncated and recs[0]["ts"] > t0_iso:
-        return False, "the application log does not reach back to the start of the backup"
-    hits = [r for r in recs if t0_iso <= r["ts"] <= t1_iso and is_write(r)]
+    recs.sort(key=lambda r: r[0])
+    if recs[0][0] > t0:
+        return False, "the application log does not reach back to the start of the backup (it starts at %s)" % _hms(recs[0][0])
+    if recs[-1][0] < t1 - GAP_MAX:
+        return False, "the application log stops at %s, before the stop at %s" % (_hms(recs[-1][0]), _hms(t1))
+    prev = None
+    for e, _r in recs:
+        if prev is not None and e > t0 and prev < t1 and e - prev > GAP_MAX:
+            return False, "the application log has a gap from %s to %s inside the window" % (_hms(prev), _hms(e))
+        prev = e
+    hits = [(e, r) for e, r in recs if t0 <= e <= t1 and is_write(r)]
     if hits:
-        return False, "%d write(s) were logged, the first at %s (%s)" % (len(hits), hits[0]["ts"][11:19], hits[0].get("event"))
-    return True, "no write was logged between %s and %s" % (t0_iso[11:19], t1_iso[11:19])
+        return False, "%d write(s) were logged, the first at %s (%s)" % (len(hits), _hms(hits[0][0]), hits[0][1].get("event"))
+    first = max(e for e, _r in recs if e <= t0)
+    return True, "%d application log file(s) cover %s to %s without a gap: no write" % (used, _hms(first), _hms(recs[-1][0]))
+
+
+def _hms(epoch):
+    return time.strftime("%H:%M:%S", time.gmtime(epoch))
+
+
+def write_marker(cfg, t0_iso):
+    """(held, detail): the second, independent signal. The application keeps `last-write.json` with the time of its last archive
+    write (audit_store). It must exist and name a time BEFORE the backup started: any later write moves it past the start."""
+    t0 = _epoch(t0_iso)
+    path = os.path.join(cfg.data, MARKER_NAME)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return False, "the application kept no record of its last write (an older version, or it never wrote)"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > 4096:
+            return False, "the application's last-write record is not a small plain file"
+        raw = os.read(fd, 4096)
+    finally:
+        os.close(fd)
+    try:
+        at = _epoch(json.loads(raw.decode("utf-8", "replace")).get("last_write_at"))
+    except (ValueError, AttributeError):
+        at = None
+    if at is None or t0 is None:
+        return False, "the application's last-write record cannot be read"
+    if at >= t0:
+        return False, "the application's last archive write was at %s, after the backup started" % _hms(at)
+    return True, "the application's last archive write was at %s, before the backup started" % _hms(at)
 
 
 def restore_evidence(cfg, st, stop_iso, read_json):
@@ -112,10 +238,12 @@ def restore_evidence(cfg, st, stop_iso, read_json):
         "pause file", "syncs paused from %s" % (st.get("writes_paused_from") or "never"))
     add("no_sync_at_backup", b.get("sync_running_at_start") is False, "snapshot before the backup", "")
     if b.get("started_at"):
-        held, detail = write_window(cfg, b["started_at"], stop_iso)
+        held_log, d_log = write_window(cfg, b["started_at"], stop_iso)
+        held_mark, d_mark = write_marker(cfg, b["started_at"])
+        held, detail = held_log and held_mark, "%s; %s" % (d_log, d_mark)    # both signals must agree
     else:
         held, detail = False, "the backup start time was not recorded"
-    add("no_write_logged", held, "application log", detail)
+    add("no_write_logged", held, "application log and write record", detail)
     heads_b, heads_p = b.get("chain_heads"), st.get("chain_heads_before")
     add("chain_heads_equal", heads_b is not None and heads_p is not None and heads_b == heads_p, "backup and snapshot",
         "%s environment(s)" % len(heads_p or {}))

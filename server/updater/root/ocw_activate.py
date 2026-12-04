@@ -399,6 +399,23 @@ def parse_iso(text):
         return None
 
 
+def _copy_fd(fin, fout):
+    """Copy open files in the kernel when it can (copy_file_range), else in 8 MiB blocks. Never reads through Python on Linux."""
+    if hasattr(os, "copy_file_range"):
+        try:
+            while True:
+                n = os.copy_file_range(fin.fileno(), fout.fileno(), 1 << 30)
+                if n == 0:
+                    return
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+                raise
+            fin.seek(0)
+            fout.seek(0)
+            fout.truncate(0)
+    shutil.copyfileobj(fin, fout, 8 << 20)
+
+
 def safe_copy(src, dst, mode=0o600, uid=None, gid=None):
     """Copy a file into a fresh file: the source is opened without following links and must be a plain file; the
     destination is removed if present and created exclusively (never written through a link). Used wherever root copies
@@ -417,9 +434,19 @@ def safe_copy(src, dst, mode=0o600, uid=None, gid=None):
             os.fchmod(fout.fileno(), mode)   # the open() above is subject to the caller's umask (077 on hardened servers); the mode is the intent
             if uid is not None and os.geteuid() == 0:
                 os.fchown(fout.fileno(), uid, gid)
-            shutil.copyfileobj(fin, fout, 1 << 20)
+            _copy_fd(fin, fout)
             fout.flush()
             os.fsync(fout.fileno())
+
+
+def file_sha256(path):
+    """SHA-256 of a plain file, opened without following links, read in 8 MiB blocks."""
+    h = hashlib.sha256()
+    fd = open_regular(path)
+    with os.fdopen(fd, "rb") as fh:
+        for blk in iter(lambda: fh.read(8 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
 
 
 def fsync_dir(path):
@@ -739,8 +766,9 @@ class Updater:
 
     def _finish_report(self):
         """The RESULT block (final_state) and report.txt, from the record. Called once from _history()."""
-        if self.rep is None:
+        if self.rep is None or getattr(self, "_report_final_for", None) == (self.st or {}).get("correlation_id"):
             return
+        self._report_final_for = (self.st or {}).get("correlation_id")   # once per run: the bundle and the history both ask
         st, c = self.st, self.cfg
         res = st.get("result")
         ver_to = st.get("version_to")
@@ -766,6 +794,9 @@ class Updater:
         facts = ocw_guard.final_facts(st, selected, running, svc, since, checks, len(HEALTH_CHECKS), len(health) if health else None)
         if not (st.get("archive")):
             facts["archive"]["state"] = "not_touched" if not st.get("switched") else "not_checked"
+        facts["support"] = {"signature": "verified" if st.get("signed_by") else "not checked", "key_id": st.get("signed_by"),
+                            "sha256_prefix": (st.get("sha256") or "")[:12] or None, "updater_version": ACTIVATOR_VERSION,
+                            "schema_before": st.get("schema_before")}
         self.rec("final_state", None, res in ("completed",), None, facts, ocw_report.RESULT_HEAD.get(facts["result"], ""))
         self.write_report_txt()
         self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
@@ -805,14 +836,25 @@ class Updater:
             log("WARN", f"could not write report.txt: {exc.strerror}")
 
     # maintenance page
-    def page(self, mode, step):
-        """mode: see ocw_surface.MODES. The run reference is shown so a user can quote it to an administrator."""
+    SECONDS_PER_GB = 80   # measured: about 2 minutes for every 1.5 GB of archive, for the backup and for the copy back
+
+    def size_estimate(self, path, floor=30):
+        """Seconds a copy of `path` takes, from its size; never less than `floor`."""
+        try:
+            gb = os.path.getsize(path) / float(1 << 30)
+        except OSError:
+            gb = 0.0
+        return max(floor, int(gb * self.SECONDS_PER_GB) + floor)
+
+    def page(self, mode, step, expected=None):
+        """mode: see ocw_surface.MODES. The run reference is shown so a user can quote it to an administrator. `expected` (seconds)
+        overrides the release's downtime estimate for the phases whose length depends on the archive."""
         no = STEP_ORDER.index(step) + 1 if step in STEP_ORDER else 7
         try:
             os.makedirs(self.cfg.maintenance_dir, exist_ok=True)
             shown_at = self.host.now() if mode == "needs_operator" else (parse_iso(self.st["started_at"]) or self.host.now())  # needs_operator shows when it stopped
             html = maintenance_html(mode, shown_at, no, len(STEP_ORDER),
-                                    self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"))
+                                    expected or self.st.get("downtime_estimate_seconds") or 60, self.st.get("correlation_id"))
             tmp = self.cfg.maintenance_page + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(html)
@@ -1431,7 +1473,7 @@ class Updater:
         self.st["writes_paused_from"] = iso(self.host.now())
         self.st["maintenance_from"] = "backup"
         self.quiesce()
-        self.page("upgrading", "backup")
+        self.page("backing_up", "backup", expected=self.size_estimate(self.cfg.db_path()))
         self.persist()
         self.rec("step.finished", "pause_writes", True, 0, {"since": self.st["writes_paused_from"]},
                  "Paused syncs and showed the maintenance page before the backup")
@@ -1484,8 +1526,14 @@ class Updater:
                     raise StepFailed("backup_failed", "the backup copy is not a plain file", "backup")
                 try:
                     out_fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    hsrc = hashlib.sha256()
                     with os.fdopen(out_fd, "wb") as fout:
-                        shutil.copyfileobj(fin, fout, 1 << 20)
+                        while True:
+                            blk = fin.read(8 << 20)
+                            if not blk:
+                                break
+                            hsrc.update(blk)
+                            fout.write(blk)
                         fout.flush()
                         os.fsync(fout.fileno())
                 except OSError as exc:
@@ -1494,14 +1542,32 @@ class Updater:
                 os.unlink(work_file)
             except OSError:
                 pass
-            try:  # immutable: no -shm/-wal is created next to the root-only copy
-                chk = sqlite3.connect(f"file:{dest}?immutable=1", uri=True)
-                try:
-                    verdict = chk.execute("PRAGMA integrity_check").fetchone()[0]
-                finally:
-                    chk.close()
-            except sqlite3.Error as exc:
-                verdict = f"unreadable: {exc}"
+            # The application's tool already ran the full integrity check on the file that was just copied. When the root-only copy
+            # is byte-for-byte that file (same checksum, read back), the check is not repeated: it is minutes on a large archive.
+            sha_dest = None
+            try:
+                hd = hashlib.sha256()
+                with open(dest, "rb") as rd:
+                    while True:
+                        blk = rd.read(8 << 20)
+                        if not blk:
+                            break
+                        hd.update(blk)
+                sha_dest = hd.hexdigest()
+            except OSError:
+                pass
+            if sha_dest is not None and sha_dest == hsrc.hexdigest() and res.get("integrity_check") == "ok":
+                verdict = "ok"
+                record["sha256"] = sha_dest
+            else:
+                try:  # immutable: no -shm/-wal is created next to the root-only copy
+                    chk = sqlite3.connect(f"file:{dest}?immutable=1", uri=True)
+                    try:
+                        verdict = chk.execute("PRAGMA integrity_check").fetchone()[0]
+                    finally:
+                        chk.close()
+                except sqlite3.Error as exc:
+                    verdict = f"unreadable: {exc}"
             if verdict != "ok":
                 os.unlink(dest)
                 raise StepFailed("backup_failed", "the root-only backup copy failed its integrity check: " + str(verdict)[:120], "backup")
@@ -1916,18 +1982,33 @@ class Updater:
         db = c.db_path()
         t0 = self.host.now()
         self.rec("step.started", "restore", text="Restoring the backup")
+        self.page("restoring", "restarting", expected=self.size_estimate(b.get("path") or db))
         os.makedirs(c.work, exist_ok=True)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(c.work, self.uid, self.gid)
         os.chmod(c.work, 0o700)
-        staged_copy = os.path.join(c.work, "restore-copy.db")
-        safe_copy(b["path"], staged_copy, 0o600, self.uid, self.gid)
+        want = b.get("sha256") if isinstance(b.get("sha256"), str) else None
         beside = db + ".restoring"
-        res = self.host.db_tool(["restore", staged_copy, beside])
-        try:
-            os.unlink(staged_copy)
-        except OSError:
-            pass
+        if want:
+            # One copy, in the kernel, straight to the file beside the archive (the application is stopped and the page is up). The
+            # backup was fully integrity-checked when it was made; the copy must equal it byte for byte (its checksum is the one
+            # recorded then), and then passes the seconds-long check as the application's account.
+            safe_copy(b["path"], beside, 0o600, self.uid, self.gid)
+            got = file_sha256(beside)
+            if got != want:
+                self._unlink(beside)
+                raise StepFailed("backup_failed", "the backup copy failed its integrity check: its checksum does not match the one recorded when the backup was made")
+            tier1 = self.host.db_tool(["archive_check", beside])
+            for ext in ("-wal", "-shm"):
+                self._unlink(beside + ext)
+            res = {"ok": tier1.get("verdict") == "ok", "integrity_check": str(tier1.get("detail"))}
+            if not res["ok"]:
+                self._unlink(beside)
+        else:   # a backup without a recorded checksum: copy it to the application's own folder and run the full integrity check
+            staged_copy = os.path.join(c.work, "restore-copy.db")
+            safe_copy(b["path"], staged_copy, 0o600, self.uid, self.gid)
+            res = self.host.db_tool(["restore", staged_copy, beside, ""])
+            self._unlink(staged_copy)
         if not res.get("ok"):
             raise StepFailed("backup_failed", "the backup copy failed its integrity check: " + str(res.get("error") or res.get("integrity_check")))
         for d in (c.damaged, os.path.join(c.damaged, self.st["correlation_id"])):   # root-only, never deleted automatically
@@ -1952,7 +2033,8 @@ class Updater:
         if chk.get("verdict") != "ok":
             raise StepFailed("backup_failed", "the restored archive did not pass its check: " + str(chk.get("detail"))[:200])
         self.st["archive"] = {"state": "restored", "check": "archive_restored", "at": stop_iso, "backup_at": b.get("at"),
-                              "damaged_copy": os.path.dirname(aside), "lost_window": None, "name": b.get("name")}
+                              "damaged_copy": os.path.dirname(aside), "lost_window": None, "name": b.get("name"),
+                              "paused_from": self.st.get("writes_paused_from"), "window_from": b.get("started_at"), "window_to": stop_iso}
         self.st["damaged_aside"]["done"] = True
         self.persist()
         self.rec("step.finished", "restore", True, self.host.now() - t0,
@@ -2244,6 +2326,9 @@ class Updater:
             fh.write(json.dumps(line) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+        if self.st.get("settling"):    # the run's result, report and support bundle are all in place: readers may now show it
+            self.st["settling"] = False
+            self.persist()
 
     # --- failure paths -----------------------------------------------------------------------------------
     def say(self, code, detail=None):
@@ -2256,12 +2341,13 @@ class Updater:
     def fail_before_switch(self, f):
         """Nothing was switched: leave the install exactly as it was."""
         self.st.update(result="failed", reason_code=f.code if f.code in REASONS else "internal_error", failed_step=f.step or self.st.get("step"),
-                       error=str(f)[:500])
+                       error=str(f)[:500], settling=True)
         self.say(self.st["reason_code"], str(f))
         self.st["failed_detail"] = f.detail
         self.page_off()
         self.persist()
         log("ERROR", f"upgrade refused or failed before switching: {f.code}: {f}")
+        self._finish_report()     # the report is complete before the bundle holds it
         self.make_bundle()
         self._history()
         self.audit("upgrade.failed", {"version_from": self.st.get("version_from"), "version_to": self.st.get("version_to"),
@@ -2316,12 +2402,14 @@ class Updater:
             return self.needs_operator("health checks failed after the rollback: " + bad["detail"])
         self.page_off()
         secs = round(self.host.now() - t_start, 1)
-        self.st.update(result="rolled_back", step="rolled_back", rolled_back_to=target, rollback_seconds=secs,
+        self.rec_step("step.finished", "rolling_back", seconds=secs)   # closes the step opened by begin(): a finished run must not end with an open one
+        self.st.update(result="rolled_back", step="rolled_back", rolled_back_to=target, rollback_seconds=secs, settling=True,
                        reason_code=(self.st.get("failure") or {}).get("reason_code") if failure else "operator")
         self.say(self.st["reason_code"], (self.st.get("failure") or {}).get("detail"))
         self.persist()
         if failure is not None and self.st["version_to"] and not getattr(failure, "no_blame", False):
             self.record_failure(self.st["version_to"], self.st["reason_code"])
+        self._finish_report()
         self.make_bundle()
         self._history()
         self.audit("upgrade.rolled_back", {"version_from": failed_ver, "version_to": target, "trigger_kind": trigger,
@@ -2337,13 +2425,14 @@ class Updater:
 
     def needs_operator(self, why, code="rollback_failed"):
         self.st.update(result="failed_needs_operator", step="failed_needs_operator", operator_reason=why[:500],
-                       reason_code=code)
+                       reason_code=code, settling=True)
         self.say(code)
         self.rec("decision", None, None, None, {"decision": "needs_operator", "reason": code}, "Stopped and asked an operator: " + why[:200])
         self.page("needs_operator", "restarting")
         self.persist()
         log("CRIT", ("UPGRADE STOPPED: THE ARCHIVE WAS FOUND DAMAGED AND NOTHING WAS STARTED ON IT. " if code == "archive_damaged"
                      else "UPGRADE FAILED AND COULD NOT BE ROLLED BACK AUTOMATICALLY. ") + "An operator must run `ocw-updater log`. " + why[:300])
+        self._finish_report()
         self.make_bundle()
         if self.st.get("version_to") and code == "rollback_failed":
             self.record_failure(self.st["version_to"], "rollback_failed")
@@ -2851,7 +2940,7 @@ class Updater:
         # the backup is root-only; hand a copy to the application user's tool
         safe_copy(backup, staged_copy, 0o600, self.uid, self.gid)
         beside = db + ".restoring"
-        res = self.host.db_tool(["restore", staged_copy, beside])
+        res = self.host.db_tool(["restore", staged_copy, beside])   # no recorded checksum for a file chosen by name: the full check
         try:
             os.unlink(staged_copy)
         except OSError:

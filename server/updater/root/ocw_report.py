@@ -395,7 +395,8 @@ def render(events, final=None):
             lines.append("  %s  %s" % (clock(e["t"]), _step_label(e)))
         for e in ev:
             lines.append("  - %s: %s%s" % ("held" if _f(e, "held") else "NOT held", EVIDENCE_TEXT.get(_f(e, "item"), _f(e, "item")),
-                                          (" (" + str(_f(e, "source")) + ")") if _f(e, "source") else ""))
+                                          (" (" + str(_f(e, "source")) + ")") if _f(e, "source") else "") + (
+                         ": " + str(_f(e, "detail")) if _f(e, "detail") and _f(e, "item") in ("no_write_logged", "writes_paused") else ""))
         lines.append("")
     nc = (fs or {}).get("facts", {}).get("not_checked") or []
     if nc:
@@ -403,10 +404,22 @@ def render(events, final=None):
         for item in nc[:20]:
             lines.append("  - %s: %s" % (item.get("check"), item.get("why")))
         lines.append("")
+    sup = {}
+    for src in ((start or {}).get("facts") or {}, ((fs or {}).get("facts") or {}).get("support") or {}):
+        sup.update({k: v for k, v in src.items() if v not in (None, "", "?")})
     if start:
-        lines += ["FOR SUPPORT", "  Release signature was %s; signing key %s; sha256 %s. Updater %s. Schema before %s." %
-                  (_f(start, "signature", "?"), _f(start, "key_id", "?"), _f(start, "sha256_prefix", "?"),
-                   _f(start, "updater_version", "?"), _f(start, "schema_before", "?")),
+        parts = []
+        if sup.get("signature") == "verified":
+            parts.append("Release signature verified" + (" with key %s" % sup["key_id"] if sup.get("key_id") else ""))
+        elif sup.get("signature"):
+            parts.append("Release signature not checked in this run")
+        if sup.get("sha256_prefix"):
+            parts.append("release sha256 %s" % sup["sha256_prefix"])
+        if sup.get("updater_version"):
+            parts.append("updater %s" % sup["updater_version"])
+        if sup.get("schema_before") is not None:
+            parts.append("schema version before: %s" % sup["schema_before"])
+        lines += ["FOR SUPPORT", "  " + ("; ".join(parts) + "." if parts else "Nothing further was recorded."),
                   "  Machine-readable twin: reports/%s/report.jsonl" % run]
     text = "\n".join(lines).rstrip() + "\n"
     if len(text) > MAX_TXT:
@@ -416,8 +429,10 @@ def render(events, final=None):
 
 def _deep_word(e):
     v = _f(e, "verdict")
-    return {"ok": "ok at %s (the whole archive was read after the start)" % clock(e["t"]),
-            "damaged": "FAILED at %s (see ARCHIVE)" % clock(e["t"])}.get(v, "not completed (%s)" % (_f(e, "detail") or v))
+    took = _f(e, "seconds")
+    took = " It took %s." % human_seconds(took) if took not in (None, "") else ""
+    return {"ok": "ok at %s (the whole archive was read after the start).%s" % (clock(e["t"]), took),
+            "damaged": "FAILED at %s (see ARCHIVE).%s" % (clock(e["t"]), took)}.get(v, "not completed (%s).%s" % (_f(e, "detail") or v, took))
 
 
 def _fail_word(e):
@@ -456,7 +471,11 @@ def _archive_line(a, full=False):
         if a.get("damaged_copy"):
             bits.append("The damaged file is kept at %s." % a["damaged_copy"])
         if a.get("lost_window") is None:
-            bits.append("Nothing archived after %s was lost (evidence below)." % clock(a.get("backup_at")))
+            how = ""
+            if a.get("window_from") and a.get("window_to"):   # how it was shown: the pause marker and the application's own log
+                how = ": syncs were paused from %s (the pause file), and the application log shows no write between %s and %s" % (
+                    clock(a.get("paused_from") or a.get("window_from")), clock(a["window_from"]), clock(a["window_to"]))
+            bits.append("Nothing archived after %s was lost%s (evidence below)." % (clock(a.get("backup_at")), how))
     if st == "damaged_not_restored" and a.get("backup_at"):
         bits.append("A restore from the %s backup would lose anything archived after it; that could not be ruled out." % clock(a["backup_at"]))
     if st == "not_touched":

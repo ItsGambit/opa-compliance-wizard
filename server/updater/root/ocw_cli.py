@@ -495,7 +495,7 @@ def follow(a, cfg, host, cid):
                     if token and not getattr(a, "json", False):
                         print(f"✓ {token}", end="   ", flush=True)
             res = st.get("result")
-            if res:
+            if res and not st.get("settling"):   # the updater is still writing the report and the support bundle
                 return finish_report(a, cfg, st)
             if st.get("updated_at") == last_seen and host.unit_prop("ocw-upgrade.service", "ActiveState") not in ("active", "activating", "reloading"):
                 idle += 1
@@ -635,6 +635,13 @@ def cmd_bundle(a, cfg, host):
         same = bool(cid) and st.get("correlation_id") == cid
         # a bundle for an older run is built from a throw-away state and never written over the real one
         up.st = dict(st) if same else {"correlation_id": cid}
+        have = st.get("bundle") if same else None
+        if isinstance(have, dict) and have.get("name") and bool(have.get("include_hosts")) == bool(a.include_hosts) \
+                and os.path.isfile(os.path.join(cfg.bundles, str(have["name"]))):
+            # one bundle per run: the run already built it (report first) when it ended
+            print(f"This run's support bundle is already built: {os.path.join(cfg.bundles, have['name'])}  {have.get('size', 0) / 1e6:.1f} MB")
+            print(f"sha256 {str(have.get('sha256', ''))[:6]}…{str(have.get('sha256', ''))[-4:]}   Email it to the address in SECURITY.md. Nothing is sent automatically.")
+            return EXIT_OK
         info = up.make_bundle(include_hosts=a.include_hosts, correlation_id=cid, record=same, touch=False)
         if not info:
             print("could not build the bundle; see the journal", file=sys.stderr)

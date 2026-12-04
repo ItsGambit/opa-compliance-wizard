@@ -268,17 +268,26 @@ changing it. The check is in two parts, and the report says which one a result c
    application's account so that no root-owned side file appears. A WAL file left by a clean stop is part of the database and is read
    normally. This is the check that decides whether to start, restore or stop.
 2. **After the new version starts (minutes on a large archive).** SQLite's full quick check runs in the background, at low priority,
+   with a time limit that grows with the archive (about ten minutes per GB, never under two hours); the report says how long it took,
    and yields to requests. Its result is added to the same report. If it finds damage, the updater writes
    `<data folder>/upgrade/archive-alert.json`; the application then raises a **critical alert** (if alerts are on) and a critical
    item, **Archive check after upgrade**, on System health. Both give the run reference and the next step, and clear when the file
    is gone (a later full check passed, or an operator dealt with it). On a 3 GB archive the full check took about nine minutes in
    our lab.
 
+**Putting a backup back is fast because the backup was checked once.** When the updater makes the backup it runs the full integrity
+check and records the file's SHA-256. A restore copies the file, requires the copy to match that checksum, and then runs the first
+check above on it. A backup made by an older updater has no recorded checksum and gets the full integrity check instead. While the
+backup is made and while it is put back, the maintenance page shows an estimate from the archive's size (about 80 seconds per GB).
+
 When the check finds damage, the updater **never starts a version on it**, and decides between two outcomes:
 
 - **Restored automatically.** Only when all of this is true: the backup is from this run and passed its own integrity check;
   syncs were paused before the backup started and stayed paused (the maintenance page is up from then); no sync or job was
-  running when the backup started; no write was logged between the backup and the stop; and the backup's audit chain heads equal
+  running when the backup started; no write was made between the backup and the stop, shown two ways that must agree (every application log file that overlaps the window,
+  the live one and the rotated ones, covers it without a gap and shows no write; and the application's own last-write record,
+  `last-write.json` in the data folder, names a time before the backup started; if a file is missing, linked, too large or
+  unreadable, or the files do not cover the whole window, that counts as not shown); and the backup's audit chain heads equal
   the ones read before the backup. The damaged file is moved aside (never deleted) to `<data folder>/upgrade/damaged/<reference>/`,
   the backup is copied in as the application's account with mode 0600, the restored file is checked, and the **previous** version is
   started on it. **The upgrade counts as failed and you stay on the old version.** The report states the backup's time and says that

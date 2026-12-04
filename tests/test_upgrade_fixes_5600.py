@@ -1,0 +1,399 @@
+"""5.60.0, found by replaying the failure on a real install with a 3 GB archive: the maintenance page said "under a minute" for a
+phase that takes minutes; the restore re-ran a full integrity check on a file whose check was already on record; a finished run ended
+with an open step; the FOR SUPPORT block printed "None"; the run's result was shown before its support bundle existed; and the
+restore line did not say how its claim was shown."""
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tarfile
+
+import pytest
+
+import updater_fakes as uf
+import ocw_host
+import ocw_report
+import ocw_surface
+import ocw_cli
+from updater_fakes import act
+
+
+@pytest.fixture
+def m(tmp_path):
+    return uf.Machine(tmp_path)
+
+
+def _quiet_log(m):
+    m.quiet_app()
+
+
+def _restored_run(m, cid="upg-00005601"):
+    _quiet_log(m)
+    m.env["OCW_UPDATER_FAULT"] = "damage_on_stop"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id=cid)) == "rolled_back"
+    return cid
+
+
+def _events(m, cid):
+    return ocw_report.read_events(str(m.data / "upgrade" / "reports" / cid / "report.jsonl"))
+
+
+def _text(m, cid):
+    return (m.data / "upgrade" / "reports" / cid / "report.txt").read_text()
+
+
+# 1. the maintenance page says what is true about its length ---------------------------------------------------------------------
+
+def test_the_page_never_promises_a_minute_for_a_phase_that_takes_minutes():
+    page = act.maintenance_html("backing_up", 1_700_000_000, 4, 9, 400)
+    assert "About 7 minutes" in page and "longer for a very large archive" in page
+    assert "Step" not in re.sub(r"<[^>]+>", " ", page).split("Expected")[0].split("Started")[-1]       # no standing step count
+    assert "under a minute" not in page and "About 60 seconds" not in page
+    restoring = act.maintenance_html("restoring", 1_700_000_000, 7, 9, 700)
+    assert "About 12 minutes" in restoring and "putting back the backup" in restoring
+    quick = act.maintenance_html("upgrading", 1_700_000_000, 6, 9, 60)
+    assert "About 60 seconds" in quick and "Step" in quick
+
+
+def test_the_estimate_comes_from_the_size_of_the_file(m, tmp_path):
+    up = m.updater()
+    big = tmp_path / "big.db"
+    with open(big, "wb") as fh:
+        fh.truncate(3 << 30)      # a sparse 3 GiB file: only its size is read
+    small = tmp_path / "small.db"
+    small.write_bytes(b"x" * 1000)
+    assert up.size_estimate(str(big)) >= 3 * 80 and up.size_estimate(str(small)) == 30
+    assert up.size_estimate(str(tmp_path / "missing.db")) == 30
+
+
+def test_the_run_shows_the_backup_page_then_the_restore_page(m, monkeypatch):
+    seen = []
+    orig = act.Updater.page
+
+    def spy(self, mode, step, expected=None):
+        seen.append((mode, expected))
+        return orig(self, mode, step, expected=expected)
+    monkeypatch.setattr(act.Updater, "page", spy)
+    _restored_run(m)
+    modes = [mo for mo, _e in seen]
+    assert modes[0] == "backing_up" and "restoring" in modes and modes.index("restoring") < modes.index("rolling_back")
+    assert all(e and e >= 30 for mo, e in seen if mo in ("backing_up", "restoring"))
+
+
+# 2. the restore does not repeat a check that is already on record ---------------------------------------------------------------
+
+def _archive(path, rows=400):
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, body BLOB)")
+    c.executemany("INSERT INTO events (body) VALUES (?)", [(os.urandom(2000),) for _ in range(rows)])
+    c.commit()
+    c.close()
+
+
+def test_a_restore_with_a_recorded_checksum_skips_the_full_integrity_check(tmp_path, monkeypatch):
+    src, dst = tmp_path / "backup.db", tmp_path / "audit.db.restoring"
+    _archive(str(src))
+    sha = hashlib.sha256(src.read_bytes()).hexdigest()
+    calls = []
+    real = sqlite3.connect
+
+    def spy(*a, **k):
+        conn = real(*a, **k)
+        calls.append(a[0])
+        return conn
+    monkeypatch.setattr(ocw_host.sqlite3, "connect", spy)
+    seen_sql = []
+    monkeypatch.setattr(ocw_host, "archive_check", lambda p, max_objects=2000: seen_sql.append("tier1") or {"verdict": "ok", "detail": "tier one"})
+    res = ocw_host.restore_copy(str(src), str(dst), sha)
+    assert res["ok"] and res["verified"] == "checksum" and seen_sql == ["tier1"] and not calls   # no connection, so no integrity_check
+    assert dst.read_bytes() == src.read_bytes() and oct(dst.stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_changed_backup_is_refused_and_an_old_backup_still_gets_the_full_check(tmp_path):
+    src, dst = tmp_path / "backup.db", tmp_path / "x.restoring"
+    _archive(str(src))
+    bad = ocw_host.restore_copy(str(src), str(dst), "0" * 64)
+    assert not bad["ok"] and "checksum" in bad["integrity_check"]
+    old = ocw_host.restore_copy(str(src), str(dst), None)
+    assert old["ok"] and old["verified"] == "integrity_check"
+    # a backup damaged on disk fails the old path too
+    raw = bytearray(src.read_bytes())
+    raw[:16] = b"not a database!!"
+    src.write_bytes(bytes(raw))
+    with pytest.raises(sqlite3.DatabaseError):
+        ocw_host.restore_copy(str(src), str(dst), None)
+
+
+def test_the_updater_refuses_a_backup_whose_checksum_changed_since_it_was_made(m):
+    _quiet_log(m)
+    m.env["OCW_UPDATER_FAULT"] = "damage_on_stop"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    up = m.updater()
+    orig = up.auto_restore
+
+    def tamper(stop_iso):
+        path = up.st["backup"]["path"]
+        with open(path, "r+b") as fh:
+            fh.seek(100)
+            fh.write(b"\xff\xff")
+        return orig(stop_iso)
+    up.auto_restore = tamper
+    res = up.apply(m.request("5.47.0", correlation_id="upg-00005602"))
+    assert res == "failed_needs_operator"
+    assert "checksum does not match the one recorded" in " ".join(str(e.get("text")) + str(e.get("facts")) for e in _events(m, "upg-00005602"))
+
+
+def test_the_backup_records_its_checksum_and_the_restore_uses_it(m):
+    cid = _restored_run(m)
+    ev = _events(m, cid)
+    assert "Put back the backup taken at" in _text(m, cid)
+    st = m.read_state()
+    assert re.match(r"^[0-9a-f]{64}$", st["backup"]["sha256"])
+    assert hashlib.sha256(open(st["backup"]["path"], "rb").read()).hexdigest() == st["backup"]["sha256"]
+    assert [e for e in ev if e["event"] == "step.finished" and e["step"] == "restore" and e["ok"]]
+
+
+# 3. no step is left open on a finished run --------------------------------------------------------------------------------------
+
+def _open_steps(events):
+    open_ = set()
+    for e in events:
+        if e["event"] == "step.started":
+            open_.add(e["step"])
+        elif e["event"] in ("step.finished", "check"):    # the text report closes a step on either
+            open_.discard(e["step"])
+    return open_
+
+
+def test_a_finished_run_leaves_no_step_open_and_the_report_has_no_stray_line(m):
+    cid = _restored_run(m)
+    assert _open_steps(_events(m, cid)) == set()
+    assert "did not finish" not in _text(m, cid)
+
+
+def test_a_completed_run_leaves_no_step_open(m):
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005603")) == "completed"
+    assert _open_steps(_events(m, "upg-00005603")) == set()
+    assert "did not finish" not in _text(m, "upg-00005603")
+
+
+# 4. FOR SUPPORT is filled from the run -----------------------------------------------------------------------------------------
+
+def test_for_support_is_filled_and_never_prints_none(m):
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005604")) == "completed"
+    t = _text(m, "upg-00005604")
+    block = t.split("FOR SUPPORT")[1]
+    assert "None" not in t and "?" not in block
+    assert "Release signature verified with key" in block and "release sha256" in block and "updater " in block and "schema version before:" in block
+
+
+def test_for_support_leaves_out_what_is_not_known_instead_of_printing_a_placeholder():
+    ev = [{"v": 1, "t": "2026-12-03T10:00:00.000Z", "seq": 0, "run": "upg-00000009", "step": None, "event": "run.started", "ok": None, "seconds": None,
+           "text": "x", "facts": {"version_from": "5.1.0", "version_to": "5.2.0", "signature": "not checked", "key_id": None, "sha256_prefix": None,
+                                  "updater_version": "5.60.0", "schema_before": None}}]
+    t = ocw_report.render(ev)
+    block = t.split("FOR SUPPORT")[1]
+    assert "None" not in block and "?" not in block and "not checked in this run" in block and "updater 5.60.0" in block
+
+
+# 5. one bundle per run, report first, and the result is shown only when it is all in place -------------------------------------
+
+def test_a_failed_run_makes_one_bundle_with_the_report_first_and_status_names_it(m, capsys):
+    cid = _restored_run(m)
+    st = m.read_state()
+    assert not st.get("settling") and st["bundle"]["name"]
+    files = sorted(os.listdir(m.data / "upgrade" / "bundles"))
+    assert len([f for f in files if f.endswith(".tar.gz")]) == 1
+    with tarfile.open(m.data / "upgrade" / "bundles" / st["bundle"]["name"]) as tar:
+        assert tar.getnames()[0] == "report.txt"
+        body = tar.extractfile("report.txt").read().decode()
+    assert "RESULT:" in body and "updater stopped during" not in body        # the final state is in it
+    capsys.readouterr()
+    assert ocw_cli.main(["bundle"], m.cfg(), m.host) == 0                   # the command reuses the run's bundle
+    out = capsys.readouterr().out
+    assert "already built" in out and len(os.listdir(m.data / "upgrade" / "bundles")) == len(files)
+
+
+def test_the_result_is_not_final_until_the_bundle_is_in_place(m, monkeypatch):
+    seen = {}
+    orig = act.Updater.make_bundle
+
+    def spy(self, *a, **k):
+        seen["settling_during_bundle"] = self.st.get("settling")
+        seen["result_during_bundle"] = self.st.get("result")
+        return orig(self, *a, **k)
+    monkeypatch.setattr(act.Updater, "make_bundle", spy)
+    _restored_run(m)
+    assert seen["result_during_bundle"] == "rolled_back" and seen["settling_during_bundle"] is True
+    assert m.read_state().get("settling") is False
+
+
+# 6. the full check has a generous, size-scaled limit and states its real duration ---------------------------------------------
+
+def test_the_full_check_limit_scales_with_the_archive_and_is_far_above_a_cold_read(tmp_path):
+    small, big = tmp_path / "s.db", tmp_path / "b.db"
+    small.write_bytes(b"x")
+    with open(big, "wb") as fh:
+        fh.truncate(int(3.3 * (1 << 30)))
+    assert ocw_host.deep_check_timeout(str(small)) == 2 * 3600
+    assert ocw_host.deep_check_timeout(str(big)) > 518 * 8          # the slowest cold read measured on 3.3 GB, eight times over
+    assert ocw_host.deep_check_timeout(str(tmp_path / "missing")) == 2 * 3600
+
+
+def test_the_report_states_how_long_the_full_check_took(m):
+    _quiet_log(m)
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00005606")) == "completed"
+    m.updater().run_deep_check()
+    assert re.search(r"Full check: ok at \d\d:\d\d:\d\d .*It took ", _text(m, "upg-00005606"))
+
+
+# 7. the "nothing was lost" claim says how it was shown ------------------------------------------------------------------------
+
+def test_the_restore_line_says_how_the_window_was_verified(m):
+    cid = _restored_run(m)
+    t = _text(m, cid)
+    line = next(ln for ln in t.splitlines() + [" ".join(t.split())] if "was lost" in ln)
+    flat = " ".join(t.split())
+    assert re.search(r"Nothing archived after \d\d:\d\d:\d\d was lost: syncs were paused from \d\d:\d\d:\d\d \(the pause file\), and the "
+                     r"application log shows no write between \d\d:\d\d:\d\d and \d\d:\d\d:\d\d", flat)
+    assert line
+
+
+# 8. the evidence that nothing was written fails closed (lab finding: a write sat in a rotated log) --------------------------------
+
+import gzip
+
+
+def _gz(m, name, recs):
+    with gzip.open(m.data / "logs" / name, "wt") as fh:
+        fh.write("".join(json.dumps(r) + "\n" for r in recs))
+    os.utime(m.data / "logs" / name, (m.host.now() + 5, m.host.now() + 5))     # closed after the backup began (the fake clock is not the real one)
+
+
+def _beats(m, a, b, step=60):
+    now = m.host.now()
+    return [{"ts": act.iso(now + k), "event": "selfcheck.heartbeat", "level": "INFO"} for k in range(a, b + 1, step)]
+
+
+def _damaged_run(m, cid):
+    m.env["OCW_UPDATER_FAULT"] = "damage_on_stop"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    return m.updater().apply(m.request("5.47.0", correlation_id=cid))
+
+
+def _held(m, cid):
+    return {e["facts"]["item"]: e["facts"] for e in _events(m, cid) if e["event"] == "evidence"}["no_write_logged"]
+
+
+def _write_rec(m, delta):
+    return {"ts": act.iso(m.host.now() + delta), "event": "request.completed", "method": "POST", "status": 202, "level": "INFO"}
+
+
+def test_a_clean_window_is_restored_and_the_report_names_what_was_read(m):
+    m.quiet_app()
+    assert _damaged_run(m, "upg-00005610") == "rolled_back"
+    e = _held(m, "upg-00005610")
+    assert e["held"] and "application log file(s) cover" in e["detail"] and "no write" in e["detail"] and "last archive write" in e["detail"]
+    assert re.search(r"cover \d\d:\d\d:\d\d to \d\d:\d\d:\d\d without a gap", e["detail"])
+
+
+def test_a_write_in_a_rotated_compressed_log_inside_the_window_is_not_restored(m):
+    # the live file starts after the rotation; the write sits in the rotated file, as in the lab
+    m.quiet_app(extra=(), name="app.jsonl")
+    live = [r for r in _beats(m, 120, 600)]
+    (m.data / "logs" / "app.jsonl").write_text("".join(json.dumps(r) + "\n" for r in live))
+    _gz(m, "app-20261204T001748830Z.jsonl.gz", _beats(m, -900, 119) + [_write_rec(m, 0)])
+    assert _damaged_run(m, "upg-00005611") == "failed_needs_operator"
+    e = _held(m, "upg-00005611")
+    assert not e["held"] and "write(s) were logged" in e["detail"]
+
+
+def test_a_gap_between_the_log_files_is_not_restored(m):
+    (m.data / "logs").mkdir(exist_ok=True)
+    (m.data / "logs" / "app.jsonl").write_text("".join(json.dumps(r) + "\n" for r in _beats(m, 900, 1500)))      # starts long after the backup
+    _gz(m, "app-20261204T001000000Z.jsonl.gz", _beats(m, -900, -60))
+    (m.data / "last-write.json").write_text(json.dumps({"last_write_at": act.iso(m.host.now() - 3600)}))
+    assert _damaged_run(m, "upg-00005612") == "failed_needs_operator"
+    e = _held(m, "upg-00005612")
+    assert not e["held"] and ("gap" in e["detail"] or "does not reach" in e["detail"] or "stops at" in e["detail"])
+
+
+def test_a_write_after_the_pause_in_the_live_file_is_not_restored(m):
+    m.quiet_app(extra=[_write_rec(m, 0)])
+    assert _damaged_run(m, "upg-00005613") == "failed_needs_operator"
+    assert not _held(m, "upg-00005613")["held"]
+
+
+def test_the_write_record_alone_decides_when_the_log_is_silent_about_it(m):
+    m.quiet_app(marker_ago=-30)      # the application recorded a write 30 s AFTER the backup began; the log shows none
+    assert _damaged_run(m, "upg-00005614") == "failed_needs_operator"
+    e = _held(m, "upg-00005614")
+    assert not e["held"] and "after the backup started" in e["detail"]
+
+
+def test_no_write_record_at_all_is_not_restored(m):
+    m.quiet_app(marker_ago=None)
+    assert _damaged_run(m, "upg-00005615") == "failed_needs_operator"
+    assert "kept no record" in _held(m, "upg-00005615")["detail"]
+
+
+def test_doubt_about_the_log_files_is_not_restored(m, tmp_path):
+    import ocw_guard
+
+    class C:
+        data = str(m.data)
+    m.quiet_app()
+    t0, t1 = act.iso(m.host.now()), act.iso(m.host.now() + 30)
+    assert ocw_guard.write_window(C, t0, t1)[0]
+    # a corrupt rotated file inside the window
+    (m.data / "logs" / "app-20261204T001748830Z.jsonl.gz").write_bytes(b"not gzip at all")
+    os.utime(m.data / "logs" / "app-20261204T001748830Z.jsonl.gz", (m.host.now() + 5, m.host.now() + 5))
+    assert not ocw_guard.write_window(C, t0, t1)[0]
+    (m.data / "logs" / "app-20261204T001748830Z.jsonl.gz").unlink()
+    # a link in place of a log file
+    (m.data / "logs" / "other.jsonl").write_text("{}")
+    (m.data / "logs" / "app-20261204T001749000Z.jsonl").symlink_to(m.data / "logs" / "other.jsonl")
+    assert not ocw_guard.write_window(C, t0, t1)[0]
+    (m.data / "logs" / "app-20261204T001749000Z.jsonl").unlink()
+    # a log that stops before the stop
+    (m.data / "logs" / "app.jsonl").write_text("".join(json.dumps(r) + "\n" for r in _beats(m, -900, 0)))
+    assert not ocw_guard.write_window(C, t0, act.iso(m.host.now() + 2000))[0]
+    # a line whose time cannot be read
+    (m.data / "logs" / "app.jsonl").write_text(json.dumps({"ts": "garbage", "event": "x"}) + "\n")
+    assert not ocw_guard.write_window(C, t0, t1)[0]
+
+
+def test_the_application_records_the_time_of_its_last_archive_write(tmp_audit_store):
+    import audit_store
+    tmp_path = tmp_audit_store.parent if hasattr(tmp_audit_store, "parent") else tmp_audit_store
+    audit_store.close_thread_connection()
+    conn = audit_store._get_connection()
+    marker = tmp_path / "last-write.json"
+    if conn is None:
+        pytest.skip("no connection helper")
+    conn.execute("CREATE TABLE IF NOT EXISTS t_marker (x)")
+    conn.execute("INSERT INTO t_marker VALUES (1)")
+    before = marker.read_text() if marker.exists() else ""
+    conn.commit()
+    after = json.loads(marker.read_text())
+    assert re.match(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", after["last_write_at"])
+    conn.commit()      # nothing changed: the record keeps its time
+    assert json.loads(marker.read_text()) == after
+    audit_store.close_thread_connection()

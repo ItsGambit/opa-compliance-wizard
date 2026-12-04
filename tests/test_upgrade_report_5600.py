@@ -34,7 +34,7 @@ def app_log(m, records):
 
 def quiet_log(m):
     """An app log that shows the application alive before the backup and nothing written since."""
-    app_log(m, [{"ts": stamp(m, -300), "event": "selfcheck.heartbeat", "level": "INFO"}])
+    m.quiet_app()
 
 
 def run_apply(m, version="5.47.0", cid="upg-bbbb0001", migrate_to=None, **kw):
