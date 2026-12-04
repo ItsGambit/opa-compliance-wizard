@@ -434,6 +434,44 @@ def _copy_fd(fin, fout, progress=None):
             progress(done, total)
 
 
+ARCHIVE_SIDE_FILES = ("-wal", "-shm")   # SQLite's write-ahead log and its index: they belong to ONE generation of the main file
+
+
+def move_archive_aside(db, aside, move=os.replace):
+    """Move the archive and its write-ahead files (`-wal`, `-shm`) away from the live path, as one set, before a restored copy is
+    put there. A write-ahead file left beside a different main file is replayed onto it by SQLite at the next open and damages it
+    ("How To Corrupt An SQLite Database File", mismatched write-ahead log), so after the moves this CHECKS that neither name is
+    left: a link, or a file that came back because some program still has the archive open, counts. If one is, or a move fails,
+    everything already moved is put back and StepFailed is raised: nothing is restored over an archive that is still in use.
+    The main file goes first, so a power loss in the middle leaves no archive at the live path (the resume puts the set back)
+    and never an archive without its own write-ahead log."""
+    moved, swept = [], False
+    try:
+        for ext in ("",) + ARCHIVE_SIDE_FILES:
+            if os.path.lexists(db + ext):
+                move(db + ext, aside + ext)
+                moved.append(ext)
+        swept = True                                   # from here on, a side file at the live path is not the archive's own
+        left = [ext for ext in ARCHIVE_SIDE_FILES if os.path.lexists(db + ext)]
+        if left:
+            raise StepFailed("environment_unexpected", "the archive's write-ahead files (%s) are still beside it after they were moved aside: "
+                             "another program has the archive open" % ", ".join(left), "restore")
+    except (OSError, StepFailed):
+        for ext in ARCHIVE_SIDE_FILES:                 # a file that came back is not ours: it must not stay beside the archive either
+            if (swept or ext in moved) and os.path.lexists(db + ext):
+                try:
+                    move(db + ext, aside + ext + ".stray")
+                except OSError:
+                    pass
+        for ext in reversed(moved):
+            try:
+                if not os.path.lexists(db + ext):
+                    move(aside + ext, db + ext)
+            except OSError:
+                pass
+        raise
+
+
 def safe_copy(src, dst, mode=0o600, uid=None, gid=None, progress=None):
     """Copy a file into a fresh file: the source is opened without following links and must be a plain file; the
     destination is removed if present and created exclusively (never written through a link). Used wherever root copies
@@ -2187,9 +2225,11 @@ class Updater:
         aside = os.path.join(c.damaged, self.st["correlation_id"], os.path.basename(db))
         self.st["damaged_aside"] = {"db": db, "to": aside}   # recorded BEFORE anything moves: resume puts it back if the run dies between the moves
         self.persist()
-        for ext in ("", "-wal", "-shm"):
-            if os.path.lexists(db + ext):
-                shutil.move(db + ext, aside + ext)
+        try:
+            move_archive_aside(db, aside, move=shutil.move)   # the damaged file with its -wal and -shm; checked that neither is left
+        except (OSError, StepFailed):
+            self._unlink(beside)
+            raise
         self.kill_point("restore_swap")
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:
@@ -3129,8 +3169,8 @@ class Updater:
         db = self.cfg.db_path()
         aside = self.st.get("restore_aside")
         if aside and not os.path.exists(db) and os.path.exists(aside):
-            for ext in ("", "-wal", "-shm"):
-                if os.path.exists(aside + ext):
+            for ext in ("",) + ARCHIVE_SIDE_FILES:
+                if os.path.lexists(aside + ext):
                     os.replace(aside + ext, db + ext)
             log("WARN", "restore interrupted: the previous database was put back")
         self.page_off()
@@ -3140,6 +3180,23 @@ class Updater:
         self.persist()
         self._history()
         self.audit("upgrade.failed", {"reason_code": "interrupted", "detail": "the restore was interrupted; check `ocw-updater status`"})
+        for u in self.units():
+            self.host.systemctl("start", u)
+        return "failed"
+
+    def _restore_not_done(self, why):
+        """The restore stopped before the backup went in (the archive is still in use by another program, or a file could not be
+        moved). The archive that was in place is in place again with its own write-ahead files; say so and start the services."""
+        self.page_off()
+        self.st.update(result="failed", reason_code="environment_unexpected", step="restoring",
+                       reason_text="The restore was not done: " + why[:300] + ". The archive that was in place is still in place.",
+                       changed="Nothing was replaced. The services were restarted on the archive that was in place.",
+                       next_step="Stop every other program that has the archive open (a command-line session, a backup or reporting tool), "
+                                 "then run `sudo ocw-updater restore --confirm RESTORE` again.")
+        self.rec("decision", None, None, None, {"decision": "restore_not_done", "detail": why[:300]}, "Did not restore: " + why[:200])
+        self.persist()
+        self._history()
+        self.audit("upgrade.failed", {"reason_code": "environment_unexpected", "detail": ("the restore was not done: " + why)[:300]})
         for u in self.units():
             self.host.systemctl("start", u)
         return "failed"
@@ -3212,11 +3269,11 @@ class Updater:
         aside = f"{db}.pre-restore-{stamp}"
         self.st["restore_aside"] = aside  # recorded BEFORE anything moves, so a power loss can undo the half-done move
         self.persist()
-        if os.path.exists(db):
-            os.replace(db, aside)
-        for ext in ("-wal", "-shm"):
-            if os.path.exists(db + ext):
-                os.replace(db + ext, aside + ext)
+        try:
+            move_archive_aside(db, aside)   # the current file with its -wal and -shm; checked that neither is left
+        except (OSError, StepFailed) as exc:
+            self._unlink(beside)
+            return self._restore_not_done(str(exc))
         self.kill_point("restore_swap")  # test fault: the worst moment to lose power
         os.replace(beside, db)
         if self.uid is not None and os.geteuid() == 0:

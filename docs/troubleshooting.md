@@ -153,8 +153,10 @@ GOOD=<the backup file you chose>
 # 1. Stop everything that can open the archive.
 sudo systemctl stop opa-compliance-wizard opa-auth-gate     # and every opa-auth-gate-<name> you run
 
-# 2. Move the current files aside. Never delete them: support may need them.
-sudo mkdir -p /root/ocw-damaged && sudo mv "$D"/audit_store.db* /root/ocw-damaged/
+# 2. Move the current file aside TOGETHER WITH its two side files (-wal and -shm). They belong to the old file: left beside
+#    the good copy, SQLite would apply the old write-ahead log to it and damage it. Never delete them: support may need them.
+sudo mkdir -p /root/ocw-damaged && for f in "$D"/audit_store.db "$D"/audit_store.db-wal "$D"/audit_store.db-shm; do sudo test -e "$f" && sudo mv "$f" /root/ocw-damaged/; done
+sudo ls "$D" | grep -E '^audit_store\.db(-wal|-shm)?$'      # must print nothing. If it prints a name, do not go on: something still has the archive open (step 1)
 
 # 3. Copy the good file in, as the application's account, so SQLite's side files get the right owner.
 sudo install -o ocw -g ocw -m 0600 "$GOOD" "$D/audit_store.db"
@@ -171,7 +173,7 @@ sudo journalctl -u opa-compliance-wizard -n 50 --no-pager
 curl -s http://127.0.0.1:8766/api/version
 ```
 
-If step 5 prints anything but `ok`, do not start the service. Try the next older backup from step 2 on, and send the support bundle.
+Copy only the backup file itself in step 3, never a `-wal` or `-shm` file from somewhere else. If step 5 prints anything but `ok`, do not start the service. Try the next older backup from step 2 on, and send the support bundle.
 Start the service **once**: if it fails again, stop it and read the journal before you try again. After the restore, run **Sync now** on each
 environment; events stored between the backup and the failure are fetched again where Okta still holds them. If `ocw-updater` said
 the state is `failed_needs_operator`, finish with `sudo ocw-updater clear-failure`.
