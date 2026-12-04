@@ -397,3 +397,29 @@ def test_the_application_records_the_time_of_its_last_archive_write(tmp_audit_st
     conn.commit()      # nothing changed: the record keeps its time
     assert json.loads(marker.read_text()) == after
     audit_store.close_thread_connection()
+
+
+def test_a_log_deleted_and_recreated_after_the_backup_started_is_not_restored(m):
+    # the application's log was removed during the backup and the application recreated it later, starting with lifecycle.started
+    (m.data / "logs").mkdir(exist_ok=True)
+    recs = [{"ts": act.iso(m.host.now() + 120), "event": "lifecycle.started", "level": "INFO"}] + _beats(m, 180, 700)
+    (m.data / "logs" / "app.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    (m.data / "last-write.json").write_text(json.dumps({"last_write_at": act.iso(m.host.now() - 3600)}))
+    assert _damaged_run(m, "upg-00005616") == "failed_needs_operator"
+    e = _held(m, "upg-00005616")
+    assert not e["held"] and "does not reach back to the start of the backup" in e["detail"]
+
+
+def test_a_late_starting_log_with_no_rotated_file_is_not_restored_even_with_a_clean_record(tmp_path):
+    import ocw_guard
+
+    class C:
+        data = str(tmp_path)
+    (tmp_path / "logs").mkdir()
+    base = 1_800_000_000.0
+    (tmp_path / "logs" / "app.jsonl").write_text("".join(json.dumps({"ts": act.iso(base + k), "event": "selfcheck.heartbeat"}) + "\n" for k in range(30, 400, 60)))
+    held, detail = ocw_guard.write_window(C, act.iso(base), act.iso(base + 300))
+    assert not held and "does not reach back" in detail
+    # a small clock tolerance is not granted: one second late is still doubt
+    (tmp_path / "logs" / "app.jsonl").write_text("".join(json.dumps({"ts": act.iso(base + 1 + k), "event": "selfcheck.heartbeat"}) + "\n" for k in range(0, 400, 60)))
+    assert not ocw_guard.write_window(C, act.iso(base), act.iso(base + 300))[0]
