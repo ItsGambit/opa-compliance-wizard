@@ -89,7 +89,9 @@ first five are written in full). The full field list is in [Monitoring OCW](moni
 ## Reading an upgrade report
 
 Every upgrade run by the 5.60.0 updater or newer writes a report. Print it with `sudo ocw-updater status --report` (the last run; `--list` lists
-runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on the Updates page. How it is laid out is in
+runs; a reference such as `upg-1a2b3c4d` names one), or open **Run details** on the Updates page. An updater older than 5.60.0
+(the one that carries out the upgrade to 5.60.0) has no `status --report`: it answers "unrecognized arguments". Use
+`sudo ocw-updater status`, which every updater version has. How it is laid out is in
 [Upgrading](upgrading.md#read-the-upgrade-report). To read one:
 
 1. **Read the RESULT block first.** Four lines: **Code**, **Service**, **Archive**, **Next**. Each rests on a check that the step list
@@ -120,7 +122,8 @@ service until step 4.
 
 ```bash
 sudo ocw-updater status                 # state, reason, and the reference of the run
-sudo ocw-updater status --report                    # the report: read RESULT, WHY IT FAILED and ARCHIVE
+sudo ocw-updater status --report        # the report: read RESULT, WHY IT FAILED and ARCHIVE (updater 5.60.0 or newer; an older
+                                        # updater answers "unrecognized arguments": use the line above and the journal)
 sudo ocw-updater bundle                 # build the redacted support bundle (it holds the report)
 ```
 
@@ -129,6 +132,10 @@ sudo ocw-updater bundle                 # build the redacted support bundle (it 
    are fetched again by the next sync where Okta still holds them, up to 90 days), restore the backup. The command is
    `sudo ocw-updater restore --confirm RESTORE`; it moves the damaged file aside and never deletes it. If you want to do the steps
    yourself, use [Restore a backup by hand](#restore-a-backup-by-hand). If you are unsure, send the support bundle first.
+   **If the Code line says 5.59.0 or 5.59.1 is selected, or the failed run was carried out by an updater older than 5.60.0**
+   (no report), the restore command is refused or does not check the version it starts: use
+   [Restore a backup by hand](#restore-a-backup-by-hand) without its last step (do not start the service), then upgrade with the
+   service stopped ([Upgrading from 5.59.0 or 5.59.1](upgrading.md#upgrading-from-5590-or-5591), step 4).
 2. **The Archive line says "intact" or "not checked" and the Code line says the previous version is not running.** The release or the
    server failed, not the archive. Read WHY IT FAILED, fix the cause it names (disk space, a missing package, a permission), and start
    the service: `sudo systemctl start opa-compliance-wizard`.

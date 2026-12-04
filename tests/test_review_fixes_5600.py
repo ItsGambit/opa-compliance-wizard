@@ -30,6 +30,27 @@ def test_the_changelog_says_how_to_check_and_does_not_send_a_running_faulty_serv
     assert "from the upgrade after this one" in entry
 
 
+def test_the_docs_name_only_commands_the_installed_updater_has_on_the_route_from_5_59():
+    """A failed run from 5.59.0 or 5.59.1 is still under the old updater, which has `status` and no `status --report`."""
+    up = (ROOT / "docs" / "upgrading.md").read_text()
+    sec = _section(up, "### Upgrading from 5.59.0 or 5.59.1")
+    step5 = sec[sec.index("5. **Read the result.**"):]
+    assert "`sudo ocw-updater status`" in step5 and "unrecognized arguments" in step5 and "not `status --report`" in step5
+    assert "sudo ocw-updater status --report" not in sec and "restore --confirm" not in sec     # neither exists or is safe there
+    for words in ("Restore a backup by hand", "`-wal` and `-shm`", "owner and\n   mode", "check it", "repeat step 4 with the service still stopped"):
+        assert words in step5, words
+    dmg = _section(up, "### If the archive is damaged during an upgrade")
+    assert "exists in the updater of 5.60.0 and newer" in dmg and "unrecognized arguments" in dmg and "`sudo ocw-updater status` (every updater version has it)" in dmg
+    assert dmg.index("unrecognized arguments") < dmg.index("1. Run `sudo ocw-updater status --report`")
+    assert "the updater refuses `restore`" in dmg
+    tr = (ROOT / "docs" / "troubleshooting.md").read_text()
+    for head in ("## Reading an upgrade report", "## An operator is needed"):
+        sec = tr[tr.index("\n" + head + "\n"):]
+        sec = sec[:sec.index("\n## ", 5)]
+        assert "unrecognized arguments" in sec and "5.60.0" in sec, head
+    assert "the restore command is refused" in sec and "Restore a backup by hand" in sec
+
+
 def test_hosting_and_troubleshooting_agree_with_the_stopped_route():
     assert "do not start it again" in (ROOT / "docs" / "hosting.md").read_text()
     assert "upgraded with the service\nstopped" in (ROOT / "docs" / "troubleshooting.md").read_text()

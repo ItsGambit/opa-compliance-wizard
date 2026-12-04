@@ -225,9 +225,14 @@ when the upgrade starts, and must not be started again. Do exactly this, in this
 4. **Upgrade with the service stopped.** `sudo ocw-updater stage 5.60.0`, then `sudo ocw-updater apply 5.60.0`. Both work with the
    application stopped. The updater makes its backup while nothing has the archive open, and the first version to start on the
    archive is 5.60.0. The Updates page is not available for this upgrade.
-5. **Read the result.** `sudo ocw-updater status`. If 5.60.0 does not start and the journal says "file is not a database" or
-   "database disk image is malformed", the archive is damaged: follow
-   [If the archive is damaged](#if-the-archive-is-damaged-during-an-upgrade) and use your copy from step 2 if it passed its check.
+5. **Read the result.** `sudo ocw-updater status`. This run is carried out by the old updater, so if it fails the old updater is
+   still the one installed: it has `status` but not `status --report` (that answers "unrecognized arguments"), and it wrote no
+   report. Read `sudo ocw-updater status` and the journal (`sudo journalctl -u opa-compliance-wizard -n 50 --no-pager`).
+   If 5.60.0 does not start and the journal says "file is not a database" or "database disk image is malformed", the archive is
+   damaged. Do the steps of [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand) yourself, stopping before its
+   last step (do not start the service): stop the service, move the damaged archive aside together with its `-wal` and `-shm`
+   files, copy in your copy from step 2 if it passed its check (otherwise the updater's pre-upgrade copy), set its owner and
+   mode, and check it. Then repeat step 4 with the service still stopped.
    If the updater rolls back, it starts the previous version, which is the faulty one: stop the service again at once
    (`sudo systemctl stop opa-compliance-wizard`), read the support bundle and do not leave 5.59.0 or 5.59.1 running.
 
@@ -320,12 +325,20 @@ version was started again.
 
 ### If the archive is damaged during an upgrade
 
+`sudo ocw-updater status --report` exists in the updater of 5.60.0 and newer. The upgrade that installs 5.60.0 is carried out by
+the older updater: if that run fails, the command answers "unrecognized arguments" and there is no report. Run
+`sudo ocw-updater status` (every updater version has it), do not start the service, and go to
+[Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand).
+
 1. Run `sudo ocw-updater status --report` and read RESULT and ARCHIVE. If they say the archive was **restored**, you have nothing to do: the
    previous version is running on the backup taken at the start of the upgrade, and the report says what that means. Keep the
    damaged copy.
 2. If they say **damaged, not restored**, the service is stopped on purpose. Do not start it. Follow
    [An operator is needed](troubleshooting.md#an-operator-is-needed) and
    [Restore a backup by hand](troubleshooting.md#restore-a-backup-by-hand). Build a support bundle first (`sudo ocw-updater bundle`).
+   When the report's Code line says 5.59.0 or 5.59.1 is selected, the updater refuses `restore` (it never starts those versions)
+   and the report's Next step says so: restore by hand without starting the service, then upgrade to 5.60.0 or newer with the
+   service stopped ([Upgrading from 5.59.0 or 5.59.1](#upgrading-from-5590-or-5591), step 4).
 3. After a restore, events stored in the last moments before the backup may be missing; the next sync fetches them again where the
    vendor still holds them, which for Okta is the last 90 days.
 
