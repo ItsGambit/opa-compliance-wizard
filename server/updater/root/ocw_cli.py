@@ -218,10 +218,10 @@ def cmd_service_settings(a, cfg, host):
 
 
 def cmd_status(a, cfg, host):
-    if a.report or a.list or a.run or a.last:
+    if getattr(a, "report", False) or getattr(a, "list", False) or getattr(a, "run", None) or getattr(a, "last", False):
         # The root wrapper forwards a fixed list of commands, and `log` is not in the list installed servers have: the report is
         # reached through `status --report`, which every installed wrapper forwards with its arguments.
-        if not a.report:
+        if not getattr(a, "report", False):
             print("Add --report to read a run's report: `sudo ocw-updater status --report [<reference>|--last|--list] [--json]`.", file=sys.stderr)
             return EXIT_REFUSED
         return cmd_log(a, cfg, host)
@@ -233,14 +233,6 @@ def cmd_status(a, cfg, host):
     if a.json:
         print(json.dumps(s, indent=2, default=str))
         return EXIT_OK
-    mp = s["maintenance_page"]
-    if mp["on"]:
-        print("Maintenance page: ON (since %s UTC)" % mp["since"][11:19])
-        if mp["problem"]:
-            print("               PROBLEM: the application answers healthy and no upgrade is running, so users still see the maintenance page. "
-                  "Run `sudo ocw-updater clear-failure` to remove it.")
-    else:
-        print("Maintenance page: off")
     since = f", since {s['installed_since']}" if s["installed_since"] else ""
     signed = f", signed by {s['installed_signed_by']}" if s["installed_signed_by"] else ""
     if s["installed"]:
@@ -286,6 +278,14 @@ def cmd_status(a, cfg, host):
     fails = {v: r for v, r in (s["failures"] or {}).get("versions", {}).items() if r.get("count")}
     if fails:
         print("failures       " + ", ".join(f"{v} ({r['last_code']})" for v, r in fails.items()) + "  -> `ocw-updater clear-failure` to allow a retry")
+    mp = s["maintenance_page"]
+    if mp["on"]:
+        print("Maintenance page: ON (since %s UTC)" % mp["since"][11:19])
+        if mp["problem"]:
+            print("               PROBLEM: the application answers healthy and no upgrade is running, so users still see the maintenance page. "
+                  "Run `sudo ocw-updater clear-failure` to remove it.")
+    else:
+        print("Maintenance page: off")
     return EXIT_OK
 
 
