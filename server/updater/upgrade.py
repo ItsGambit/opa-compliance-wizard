@@ -843,12 +843,17 @@ def rollback_view(run, now=None):
     return {"available": now < until, "until": _iso(until), "to": run.get("version_from")}
 
 
+NOTICE_STEPS = ("validated", "downloaded", "staged", "preflight", "backup", "switching", "restarting", "health_check", "completed", "rolling_back")
+
+
 def notice(installed_version, is_admin, now=None):
     """The one-line banner every signed-in user may see: kind none | available (admins) | scheduled | running | failed."""
     now = now or datetime.now(timezone.utc)
     run = _read_state() or {}
     if run.get("result") is None and run.get("step"):
-        return {"kind": "running", "version": run.get("version_to"), "started_at": run.get("started_at")}
+        # the step's name only (the maintenance page shows the same names): the banner words the phase, never "within a minute"
+        step = run.get("step") if run.get("step") in NOTICE_STEPS else None
+        return {"kind": "running", "version": run.get("version_to"), "started_at": run.get("started_at"), "step": step}
     if run.get("result") in ("rolled_back", "failed", "failed_needs_operator") and not run.get("operator_closed_at"):
         done = _parse(run.get("updated_at"))
         if done and now - done < timedelta(hours=48):

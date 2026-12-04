@@ -688,7 +688,7 @@ export type UpgradeNoticeBase =
   | { kind: 'none' }
   | { kind: 'available'; version: string }
   | { kind: 'scheduled'; version: string; when_utc: string; downtime_estimate_seconds: number | null }
-  | { kind: 'running'; version: string | null; started_at: string | null }
+  | { kind: 'running'; version: string | null; started_at: string | null; step?: string | null }
   | { kind: 'failed'; result: string; version: string | null; rolled_back_to: string | null; at: string | null; archive_restored?: boolean; nothing_changed?: boolean }
 
 export type StepUpRequiredOrResult = StepUpRequired | UpgradeRequestResult

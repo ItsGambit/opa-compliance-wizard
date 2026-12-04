@@ -7,7 +7,7 @@ import { formatDateTime } from '../../utils/format'
 import { REPO_SECURITY_URL, UPDATER_REFRESH_COMMAND } from '../../utils/links'
 import { formatBytes } from '../../utils/upgrade'
 import {
-  HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone,
+  HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
 } from '../../utils/upgradeFlow'
 import { bundleCoolingDown, openAuditLogFor } from '../../utils/upgradeRequested'
 import { StepSummary } from './FinishedCard'
@@ -48,7 +48,7 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
   const trigger = String(started?.details?.trigger_kind ?? '')
   const outage = (run.steps_done ?? []).filter(s => ['switching', 'restarting', 'health_check'].includes(s.step)).reduce((n, s) => n + (s.seconds || 0), 0)
   const notes = (completed?.details?.notes ?? {}) as { updater?: string }
-  const migText = crossed.length ? `Migration${crossed.length > 1 ? 's' : ''} ${crossed.map(m => m.version).join(' and ')} applied (schema ${run.schema_before ?? '?'} → ${run.schema_after ?? '?'}). ` : 'No schema migrations. '
+  const migText = migrationsText(run)
   const finished = run.updated_at ? Date.parse(run.updated_at) : null
   return (
     <>

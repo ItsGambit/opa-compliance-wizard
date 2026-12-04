@@ -1047,3 +1047,11 @@ def _damaged_run_with(m, cid):
     m.host.schema_on_start["5.47.0"] = 10
     _LAST_UPDATER[0] = m.updater()
     return _LAST_UPDATER[0].apply(m.request("5.47.0", correlation_id=cid))
+
+
+def test_the_running_notice_carries_the_step_name_and_nothing_else_new(tmp_path, monkeypatch):
+    """The banner every signed-in user sees words the phase from the step's name (the same names the maintenance page shows)."""
+    from server.updater import upgrade as app_side
+    for step, want in (("backup", "backup"), ("restarting", "restarting"), ("something <b>odd</b>", None)):
+        monkeypatch.setattr(app_side, "_read_state", lambda s=step: {"result": None, "step": s, "version_to": "5.60.0", "started_at": "2026-01-01T00:00:00Z"})
+        assert app_side.notice("5.59.9", False) == {"kind": "running", "version": "5.60.0", "started_at": "2026-01-01T00:00:00Z", "step": want}

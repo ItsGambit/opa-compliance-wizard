@@ -251,15 +251,35 @@ export function maintenanceWhen(ms: number, zone: string): string {
   return `${date} at ${time}${hasName || !off ? '' : ' ' + off} (${new Date(ms).toISOString().slice(11, 16)} UTC)`
 }
 
+/** " (1.2 GB on the code volume, 40.0 GB on the data volume)" from the numbers the updater recorded. A number that was not
+ * recorded (an older updater, or the maintenance page, which carries no details) is left out, never shown as "?". */
+function freeSpaceNote(code: string | null, data: string | null): string {
+  const parts = [code && `${code} on the code volume`, data && `${data} on the data volume`].filter(Boolean)
+  return parts.length ? ` (${parts.join(', ')})` : ''
+}
+
+/** "Migration 16 applied (schema 15 → 16). " for the migrations a run crossed. A run whose schema is the same before and after
+ * applied none, whatever the release's manifest lists (it lists every migration the release knows): "No database change. " */
+export function migrationsText(run: Pick<UpgradeRun, 'manifest' | 'schema_before' | 'schema_after'>): string {
+  const before = typeof run.schema_before === 'number' ? run.schema_before : null
+  const after = typeof run.schema_after === 'number' ? run.schema_after : null
+  if (before != null && after != null && before === after) return 'No database change. '
+  const all = run.manifest?.migrations ?? []
+  const ran = all.filter(m => (before == null || m.version > before) && (after == null || m.version <= after))
+  if (!ran.length) return before != null && after != null ? `Schema ${before} → ${after}. ` : 'No database change. '
+  const range = before != null && after != null ? ` (schema ${before} → ${after})` : ''
+  return `Migration${ran.length > 1 ? 's' : ''} ${ran.map(m => m.version).join(' and ')} applied${range}. `
+}
+
 /** The plain-text line of a finished or running step, from what the updater recorded (state.json details). */
 export function stepText(step: string, d: Record<string, string | number | boolean | string[]> | undefined, run: UpgradeRun): string | null {
-  const gb = (mb: unknown) => typeof mb === 'number' ? (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : '?'
+  const gb = (mb: unknown) => typeof mb === 'number' ? (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`) : null
   if (!d) return null
   switch (step) {
     case 'validated': return `Request ${d.request ?? ''} accepted by the updater: schema, version ${run.version_to} > ${run.version_from}, sha256 matches, action id unseen, one in flight.`
     case 'downloaded': return d.source === 'staged earlier' ? 'Done earlier: the release was already on this server.' : `Done: ${d.source ?? 'fetched'}.`
     case 'staged': return `Signature by key ${d.signed_by ?? run.signed_by ?? ''} valid; ${d.files_verified ?? '?'} file hashes match the manifest; Python packages installed with hash pinning. Re-verified by root.`
-    case 'preflight': return `Free space ok on both volumes (${gb(d.free_opt_mb)} on the code volume, ${gb(d.free_data_mb)} on the data volume); no sync running${typeof d.sync_waited_s === 'number' && d.sync_waited_s > 0 ? ` (waited ${d.sync_waited_s} s for one)` : ''}; nginx config ${d.nginx_template_changed ? 'updated by this release' : 'unchanged by this release'}.`
+    case 'preflight': return `Free space ok on both volumes${freeSpaceNote(gb(d.free_opt_mb), gb(d.free_data_mb))}; no sync running${typeof d.sync_waited_s === 'number' && d.sync_waited_s > 0 ? ` (waited ${d.sync_waited_s} s for one)` : ''}; nginx config ${d.nginx_template_changed ? 'updated by this release' : 'unchanged by this release'}.`
     case 'backup': {
       const bytes = typeof d.size === 'number' ? d.size : null
       const size = bytes == null ? '' : bytes >= 1e9 ? ` ${(bytes / 1e9).toFixed(1)} GB,` : ` ${(bytes / 1e6).toFixed(1)} MB,`

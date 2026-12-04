@@ -1,7 +1,7 @@
 /** 5.46.0: the Updates page (artboards 01-03), the Keys page (12), the banners, the nav count and the brand surfaces. */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkUpgradeNow, fetchAuditLog, fetchUpgradeNotice, fetchUpgradeStatus, fetchVersion, fetchWhoami, saveUpgradeSettings } from '../api/client'
+import { ApiError, checkUpgradeNow, fetchAuditLog, fetchSettingsStatus, fetchUpgradeNotice, fetchUpgradeStatus, fetchVersion, fetchWhoami, saveUpgradeSettings } from '../api/client'
 import { renderWithClient } from '../test/renderWithClient'
 import { makeStatus, makeUpgrade, NEWER, RELEASE_KEY, STANDBY_KEY } from '../test/upgradeFixtures'
 import type { AuditLogEntry } from '../types'
@@ -11,13 +11,14 @@ import { AboutSection } from './settings/AboutSection'
 import { AuditLogPage } from './AuditLogPage'
 import { Brand, BrandMark } from './Brand'
 import { SideNav } from './SideNav'
-import { UpgradeNoticeBanner } from './UpgradeNoticeBanner'
+import { SettingsGate } from './SettingsGate'
+import { runningPhaseText, UpgradeNoticeBanner } from './UpgradeNoticeBanner'
 import { describeKeyEvent, UpdateKeysPage } from './UpdateKeysPage'
 import { UpdatesPage } from './UpdatesPage'
 
 vi.mock('../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../api/client')>()),
-  fetchUpgradeStatus: vi.fn(), saveUpgradeSettings: vi.fn(), checkUpgradeNow: vi.fn(), fetchAuditLog: vi.fn(), backfillMfaLogEvents: vi.fn(),
+  fetchUpgradeStatus: vi.fn(), fetchSettingsStatus: vi.fn(), saveUpgradeSettings: vi.fn(), checkUpgradeNow: vi.fn(), fetchAuditLog: vi.fn(), backfillMfaLogEvents: vi.fn(),
   fetchWhoami: vi.fn(), fetchVersion: vi.fn(), reviewUpgrade: vi.fn(), requestUpgrade: vi.fn(), fetchUpgradeNotice: vi.fn(), isStepUpRequired: (v: unknown) => typeof v === 'object' && v !== null && (v as { step_up_required?: boolean }).step_up_required === true,
 }))
 vi.mock('../hooks/useToast', () => ({ toast: vi.fn() }))
@@ -249,6 +250,38 @@ describe('The one banner (artboards 03, 07, 08a, 10 and 12)', () => {
     await waitFor(() => expect(fetchUpgradeNotice).toHaveBeenCalled())
     expect(fetchUpgradeStatus).not.toHaveBeenCalled()
     expect(r.container.textContent).toBe('')
+  })
+})
+
+describe('The Updates page behind its gate while the application is away (5.60.0)', () => {
+  it('stays mounted through the maintenance 503: the gate does not replace it with an error', async () => {
+    vi.mocked(fetchSettingsStatus).mockResolvedValue({ mode: 'hosted', mfa: true, unlocked: true, unlocked_until: '2099-01-01T00:00:00Z', seconds_left: 545, local_notice: null })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ latest: { ...NEWER.latest, version: '5.46.0' } }))
+    const { client } = renderWithClient(
+      <SettingsGate area="updates" reopen="updates" what="Updates" onNotNow={() => {}}><UpdatesPage onOpenKeys={() => {}} /></SettingsGate>)
+    expect(await screen.findByText('Installed version')).toBeTruthy()
+    const down = new ApiError('Request failed with status 503', 503)
+    down.maintenance = { v: 1, mode: 'backing_up', step: 'backup', step_no: 5, step_total: 9, expected_seconds: 0, started_at: null, step_started_at: null, reference: 'upg-1a2b3c4d', steps_done: [], progress: null }
+    vi.mocked(fetchSettingsStatus).mockRejectedValue(down)
+    for (let n = 0; n < 4; n++) await act(async () => { await client.refetchQueries({ queryKey: ['settings_status'] }) })
+    expect(screen.getByText('Installed version')).toBeTruthy()
+    expect(screen.queryByText('Could not check whether Settings is unlocked')).toBeNull()
+    expect(screen.queryByText(/Request failed with status 503/)).toBeNull()
+  })
+})
+
+describe('The running banner says the phase, not a fixed minute (5.60.0)', () => {
+  it('says "within the next minute" in no phase, and that the app is restarting only once the restart has begun', async () => {
+    for (const step of [null, undefined, 'validated', 'preflight', 'backup']) {
+      expect(runningPhaseText(step)).not.toMatch(/restarting now|within a minute|next minute/)
+    }
+    expect(runningPhaseText('backup')).toMatch(/safety copy of the stored data.*a few minutes when there is a lot of it/)
+    for (const step of ['switching', 'restarting', 'health_check']) expect(runningPhaseText(step)).toMatch(/is restarting now/)
+    vi.mocked(fetchUpgradeNotice).mockResolvedValue({ kind: 'running', version: '5.48.0', started_at: '2026-10-21T02:30:00Z', step: 'backup' })
+    renderWithClient(<UpgradeNoticeBanner canAdmin={false} />)
+    const banner = await screen.findByText(/Upgrade to 5.48.0 in progress/)
+    expect(banner.textContent).toMatch(/safety copy of the stored data/)
+    expect(banner.textContent).not.toMatch(/within the next minute/)
   })
 })
 

@@ -19,6 +19,18 @@ const STYLE = {
   err: 'bg-loss/15 text-text border-loss/40',
 }
 
+/** What a running upgrade is doing, in words every signed-in user can act on. The backup's length follows the size of the stored
+ * data (minutes for a large archive), so a restart "within the next minute" is said only once the restart has begun. */
+export function runningPhaseText(step: string | null | undefined): string {
+  if (step === 'switching' || step === 'restarting' || step === 'health_check' || step === 'rolling_back') {
+    return 'The app is restarting now and will be back within a minute or so; you will stay signed in.'
+  }
+  if (step === 'backup') {
+    return 'It is making a safety copy of the stored data first, which takes a few minutes when there is a lot of it. The app restarts when the copy is done; you will stay signed in.'
+  }
+  return 'The app will restart during the upgrade, after a safety copy of the stored data is made; you will stay signed in.'
+}
+
 /** The ONE banner of the upgrade feature, by priority (artboards 03, 07, 08a, 10): an upgrade running or failed beats a scheduled one, which beats
  * "an update is available" (admins only). Same look as the announcement banner. Available and scheduled can be dismissed for this browser session;
  * running and failed stay. */
@@ -81,7 +93,7 @@ export function UpgradeNoticeBanner({ canAdmin = false, onOpenUpdates }: { canAd
         <Info size={14} className="shrink-0 text-warn" aria-hidden="true" />
         <span className="flex-1">
           Upgrade to {notice.version ?? 'a newer version'} in progress{notice.started_at ? ` (started ${new Date(notice.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` : ''}.
-          The app will restart within the next minute; you will stay signed in.
+          {' '}{runningPhaseText(notice.step ?? notice.run?.step)}
         </span>
       </div>
     )

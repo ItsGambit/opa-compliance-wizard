@@ -4,6 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, fetchAuditLog, fetchUpgradeNotice, fetchUpgradeStatus, fetchVersion, fetchWhoami, requestUpgrade, reviewUpgrade, saveUpgradeSettings } from '../api/client'
 import { renderWithClient } from '../test/renderWithClient'
 import { makePreview, makeRun, makeStatus, makeUpgrade, NEWER, TARGET_SHA } from '../test/upgradeFixtures'
+import { migrationsText, stepText } from '../utils/upgradeFlow'
 import { toast } from '../hooks/useToast'
 import { beginStepUp } from '../utils/stepUp'
 import { markBundleRequested, rememberRequested } from '../utils/upgradeRequested'
@@ -339,6 +340,26 @@ describe('08a progress', () => {
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByText('The updater refused the upgrade to 5.48.0')).toBeTruthy()
     expect(screen.getByText(/this version failed before/)).toBeTruthy()
+  })
+})
+
+describe('step and result wording never shows a value that was not recorded (5.60.0)', () => {
+  it('the preflight line shows the free space, or leaves the bracket out: never "?"', () => {
+    const run = makeRun()
+    expect(stepText('preflight', { free_opt_mb: 2048, free_data_mb: 512, nginx_template_changed: false }, run))
+      .toBe('Free space ok on both volumes (2.0 GB on the code volume, 512 MB on the data volume); no sync running; nginx config unchanged by this release.')
+    const bare = stepText('preflight', {}, run)!
+    expect(bare).toBe('Free space ok on both volumes; no sync running; nginx config unchanged by this release.')
+    expect(stepText('preflight', { free_data_mb: 512 }, run)).toContain('(512 MB on the data volume)')
+    for (const t of [bare, stepText('preflight', { free_data_mb: 512 }, run)!]) expect(t).not.toContain('?')
+  })
+  it('a run whose schema did not change says "No database change" and lists no migration', () => {
+    const all = Array.from({ length: 15 }, (_v, k) => ({ version: k + 1, since: null, rollback_safe: true }))
+    expect(migrationsText({ manifest: { migrations: all }, schema_before: 15, schema_after: 15 })).toBe('No database change. ')
+    expect(migrationsText({ manifest: { migrations: all }, schema_before: 13, schema_after: 15 })).toBe('Migrations 14 and 15 applied (schema 13 → 15). ')
+    expect(migrationsText({ manifest: { migrations: all.slice(14) }, schema_before: 14, schema_after: 15 })).toBe('Migration 15 applied (schema 14 → 15). ')
+    expect(migrationsText({ manifest: null, schema_before: null, schema_after: null })).toBe('No database change. ')
+    expect(migrationsText({ manifest: { migrations: [] }, schema_before: 9, schema_after: 11 })).toBe('Schema 9 → 11. ')
   })
 })
 
