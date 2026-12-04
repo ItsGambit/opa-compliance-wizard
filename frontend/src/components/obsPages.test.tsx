@@ -214,19 +214,20 @@ describe('Logs', () => {
   })
   it('Live polls with the server interval, announces a count (not lines), and pauses itself after the limit', async () => {
     // Real timers while the page loads; fake ones only from the moment Live is switched on, so the clock is the test's own and
-    // nothing waits on real time (a loaded machine used to time this out).
+    // nothing waits on real time. The server says Live may run one minute here, so the limit is reached in 30 polls, not 450.
+    vi.mocked(fetchLogs).mockResolvedValue({ ...LOGS_PAGE, live_max_minutes: 1 })
     renderWithClient(<LogsPage query={{}} onQueryChange={noop} />)
     await screen.findByRole('table')
     expect(fetchLogs).toHaveBeenCalledTimes(1)
     const next = [{ ...LINES[0], ts: '2026-12-02T21:10:09.000Z', msg: 'Another.' }, { ...LINES[0], ts: '2026-12-02T21:10:08.000Z', msg: 'One more.' }, ...LINES]
-    vi.mocked(fetchLogs).mockResolvedValue({ ...LOGS_PAGE, lines: next })
+    vi.mocked(fetchLogs).mockResolvedValue({ ...LOGS_PAGE, live_max_minutes: 1, lines: next })
     vi.useFakeTimers()
     try {
       fireEvent.click(screen.getByRole('switch', { name: /Live/ }))
       await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
       expect(document.body.textContent).toContain('2 new lines')
       expect(screen.queryByText('Another.')).toBeTruthy()
-      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
       expect(screen.getByText(/Live view paused\./)).toBeTruthy()
       expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy()
     } finally {
