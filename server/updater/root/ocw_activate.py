@@ -940,11 +940,21 @@ class Updater:
             svc, since = "running", None
         elif st.get("stopped_at"):
             svc, since = "stopped", st.get("stopped_at")
+            # "stopped_at" only says the updater stopped it then. A later step (a failed rollback's restart, systemd's own
+            # restart) may have started it again, so the line is written from what the unit is NOW, never from memory alone.
+            try:
+                now_state = self.host.unit_prop(c.backend_service, "ActiveState")
+            except Exception:
+                now_state = None
+            if now_state == "active":
+                svc, since = "running_unverified", None
+            elif now_state not in ("inactive", "failed", "deactivating"):
+                svc, since = "unknown", None
         else:
             svc, since = "unknown", None
         health = st.get("rollback_health") if switched_back else st.get("health")
         checks = {"code": "health.version" if running and health else "run state", "service": "health.unit_active" if svc == "running" and health
-                  else ("systemctl stop" if svc == "stopped" else "run state"),
+                  else ("systemctl stop" if svc == "stopped" else ("unit state" if svc == "running_unverified" else "run state")),
                   "archive": (st.get("archive") or {}).get("check")}
         if untouched:
             checks["code"] = checks["service"] = "the run stopped before the switch"

@@ -907,3 +907,35 @@ def test_a_pause_that_ran_out_before_the_stop_fails_the_evidence_closed(m):
     (m.data / "upgrade" / "quiesce.json").write_text(json.dumps({"until": act.iso(m.host.now() + 10), "correlation_id": "upg-00005674"}))
     ev = {e["item"]: e for e in ocw_guard.restore_evidence(cfg, st, stop, act.read_json)}
     assert not ev["writes_paused"]["held"] and "had run out before the stop" in ev["writes_paused"]["detail"]
+
+
+def test_the_service_line_follows_the_unit_now_not_the_time_it_was_stopped(m):
+    # Fix-check F1: after a failed rollback the report said "Service: Stopped since ... (check: systemctl stop)" while the unit
+    # was active again. The line must come from the unit's state when the report is written.
+    m.quiet_app(marker_ago=None)
+    assert _damaged_run_with(m, "upg-00005670") == "failed_needs_operator"
+    up = _LAST_UPDATER[0]
+    ev = _events(m, "upg-00005670")
+    final = [e for e in ev if e["event"] == "final_state"][-1]["facts"]
+    assert final["service"]["state"] == "stopped" and final["service"]["check"] == "systemctl stop"       # truly stopped: says so
+    # the same run, but something started the service again before the report was written
+    m.host.units[m.cfg().backend_service]["ActiveState"] = "active"
+    up._report_final_for = None
+    up._finish_report()
+    final = [e for e in _events(m, "upg-00005670") if e["event"] == "final_state"][-1]["facts"]
+    assert final["service"]["state"] == "running_unverified" and final["service"]["check"] == "unit state"
+    text = ocw_report.render(_events(m, "upg-00005670"))
+    assert "Started again, but not confirmed healthy" in text
+    assert "Stopped since" not in text.split("Started again")[0].splitlines()[-1]
+
+
+_LAST_UPDATER = [None]
+
+
+def _damaged_run_with(m, cid):
+    m.env["OCW_UPDATER_FAULT"] = "damage_on_stop"
+    m.build_release("5.47.0")
+    m.put_artifacts("5.47.0")
+    m.host.schema_on_start["5.47.0"] = 10
+    _LAST_UPDATER[0] = m.updater()
+    return _LAST_UPDATER[0].apply(m.request("5.47.0", correlation_id=cid))

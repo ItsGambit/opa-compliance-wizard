@@ -68,11 +68,11 @@ DECISIONS
 final_state facts (the RESULT block; each line names its check in `check`):
     result        completed | rolled_back | failed | failed_needs_operator | restored_stayed_on_old | interrupted
     code          {"selected": ver, "running": ver|null, "check": CODE_CHECKS name}
-    service       {"state": "running"|"stopped"|"unknown", "since": time|null, "check": SERVICE_CHECKS name}
+    service       {"state": "running"|"stopped"|"running_unverified"|"unknown", "since": time|null, "check": SERVICE_CHECKS name}
     archive       {"state": ARCHIVE_STATES name, "check": ARCHIVE_CHECKS name|null, "at": time, "backup_at": time|null,
                    "name": backup file name|null, "damaged_copy": path|null, "lost_window": null (nothing was lost) }
     CODE_CHECKS     "health.version" | "run state" | "the run stopped before the switch"
-    SERVICE_CHECKS  "health.unit_active" | "systemctl stop" | "run state" | "the run stopped before the switch"
+    SERVICE_CHECKS  "health.unit_active" | "systemctl stop" | "unit state" | "run state" | "the run stopped before the switch"
     ARCHIVE_CHECKS  "archive_after_stop" | "archive_before_start" | "archive_restored"
     next          {"code": reason code, "text": the one next step (same words on every screen)}
     not_checked   [ {"check": name, "why": text} ]
@@ -119,7 +119,7 @@ STEPS = ("validate", "preflight", "pause_writes", "backup", "switch", "stop", "a
 EVIDENCE = ("backup_this_run", "backup_integrity", "writes_paused", "no_sync_at_backup", "no_write_logged", "chain_heads_equal")
 ARCHIVE_STATES = ("intact", "restored", "damaged_not_restored", "not_checked", "not_touched", "unknown_interrupted")
 CODE_CHECKS = ("health.version", "run state", "the run stopped before the switch")
-SERVICE_CHECKS = ("health.unit_active", "systemctl stop", "run state", "the run stopped before the switch")
+SERVICE_CHECKS = ("health.unit_active", "systemctl stop", "unit state", "run state", "the run stopped before the switch")
 ARCHIVE_CHECKS = ("archive_after_stop", "archive_before_start", "archive_restored")
 RESULTS = ("completed", "rolled_back", "failed", "failed_needs_operator", "restored_stayed_on_old", "interrupted")
 
@@ -504,7 +504,9 @@ def _service_line(s):
         return "not known."
     st = s.get("state")
     base = {"running": "Running.", "stopped": "Stopped%s. Users see the maintenance page." % (
-        " since " + clock(s["since"]) if s.get("since") else ""), "unknown": "Not known."}.get(st, "Not known.")
+        " since " + clock(s["since"]) if s.get("since") else ""), "unknown": "Not known.",
+        "running_unverified": "Started again, but not confirmed healthy: the service is active, and no health check passed after it started."
+        }.get(st, "Not known.")
     return base + (" (check: %s)" % s["check"] if s.get("check") else "")
 
 
