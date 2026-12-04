@@ -295,7 +295,9 @@ changing it. The check is in two parts, and the report says which one a result c
 check and records the file's SHA-256. A restore copies the file, requires the copy to match that checksum, and then runs the first
 check above on it. A backup made by an older updater has no recorded checksum and gets the full integrity check instead. While the
 backup is made and while it is put back, the maintenance page and the Updates page show how far it is and the time left at the rate measured so
-far ("Backup: 62 % · about 1 min left"); until a rate is measured they say "a few minutes for a large archive", never a fixed time.
+far ("Backup: copying 62 % · about 20 s left"); until a rate is measured they say "a few minutes for a large archive", never a fixed time.
+The percent covers the copy. When the copy is complete the updater checks it, which has no measurable end: the line changes to
+"Backup: checking the copy · elapsed 0:14" (no percent, no time left) and keeps counting until the check is done.
 
 When the check finds damage, the updater **never starts a version on it**, and decides between two outcomes:
 

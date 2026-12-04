@@ -223,20 +223,32 @@ describe('how long a step takes', () => {
 })
 
 describe('progress inside a long step', () => {
-  it('says "Backup: 62 % · about 1 min left" from measured numbers, and no time before a rate was measured', async () => {
+  it('says "Backup: copying 62 % · about 1 min left" from measured numbers, and no time before a rate was measured', async () => {
     const { progressText } = await import('./upgradeOutage')
-    expect(progressText({ phase: 'backup', pct: 62, rate_bps: 9e6, eta_s: 70 })).toBe('Backup: 62 % · about 1 min left')
-    expect(progressText({ phase: 'backup', pct: 3, rate_bps: 0, eta_s: null })).toBe('Backup: 3 %')
-    expect(progressText({ phase: 'restore', pct: 99, eta_s: 10 })).toBe('Putting the backup back: 99 % · less than a minute left')
+    expect(progressText({ phase: 'backup', pct: 62, rate_bps: 9e6, eta_s: 70 })).toBe('Backup: copying 62 % · about 1 min left')
+    expect(progressText({ phase: 'backup', stage: 'copy', pct: 62, rate_bps: 9e6, eta_s: 18 })).toBe('Backup: copying 62 % · about 20 s left')
+    expect(progressText({ phase: 'backup', pct: 3, rate_bps: 0, eta_s: null })).toBe('Backup: copying 3 %')
+    expect(progressText({ phase: 'restore', pct: 99, eta_s: 10 })).toBe('Putting the backup back: copying 99 % · about 10 s left')
+  })
+  it('shows the check of the copy with its elapsed time, and never 100 % while the step is working', async () => {
+    const { progressText } = await import('./upgradeOutage')
+    expect(progressText({ phase: 'backup', stage: 'check', pct: null, eta_s: null, elapsed_s: 14 })).toBe('Backup: checking the copy · elapsed 0:14')
+    expect(progressText({ phase: 'restore', stage: 'check', pct: null, elapsed_s: 75 })).toBe('Putting the backup back: checking the copy · elapsed 1:15')
+    expect(progressText({ phase: 'backup', stage: 'check', pct: null })).toBe('Backup: checking the copy')
+    expect(progressText({ phase: 'backup', pct: 100, eta_s: 0 })).not.toContain('100 %')
+    const page = `<html><script type="application/json" id="ocw-progress">${JSON.stringify({ v: 1, mode: 'backing_up', step: 'backup', step_no: 5, step_total: 9, expected_seconds: 0, started_at: null, step_started_at: null, reference: REF, steps_done: done(4), progress: { phase: 'backup', stage: 'check', pct: null, rate_bps: null, eta_s: null, elapsed_s: 9 } })}</script></html>`
+    const mp = parseMaintenanceProgress(page)!
+    expect(mp.progress).toEqual({ phase: 'backup', stage: 'check', pct: null, rate_bps: null, eta_s: null, elapsed_s: 9 })
+    expect(phaseNote('backup', mp, 40)).toContain('Backup: checking the copy · elapsed 0:09')
     expect(progressText({ phase: 'weird', pct: 5 })).toBe('')
     expect(progressText(null)).toBe('')
   })
   it('reads the numbers from the maintenance page and puts them over the run, never inventing a time', () => {
     const page = `<html><script type="application/json" id="ocw-progress">${JSON.stringify({ v: 1, mode: 'backing_up', step: 'backup', step_no: 5, step_total: 9, expected_seconds: 0, started_at: null, step_started_at: null, reference: REF, steps_done: done(4), progress: { phase: 'backup', pct: 40, rate_bps: 0, eta_s: null } })}</script></html>`
     const mp = parseMaintenanceProgress(page)!
-    expect(mp.progress).toEqual({ phase: 'backup', pct: 40, rate_bps: 0, eta_s: null })
+    expect(mp.progress).toEqual({ phase: 'backup', stage: 'copy', pct: 40, rate_bps: 0, eta_s: null, elapsed_s: null })
     const run = overlayOutage({ correlation_id: REF, step: 'backup', result: null, steps_done: [] } as unknown as UpgradeRun, mp)
     expect(run.progress?.pct).toBe(40)
-    expect(phaseNote('backup', mp, 20)).toBe('Backup: 40 %. It has run for 20 s.')
+    expect(phaseNote('backup', mp, 20)).toBe('Backup: copying 40 %. It has run for 20 s.')
   })
 })

@@ -98,7 +98,10 @@ def test_a_real_run_writes_the_page_at_every_step_from_the_backup_on(m, monkeypa
     m.host.schema_on_start["5.47.0"] = 10
     assert m.updater().apply(m.request("5.47.0", correlation_id=CID)) == "completed"
     # a page is also written when a step finishes (step null: it shows as done at once); the running steps come in order
+    # (the backup's page is written again when its copy is complete and its check begins, and once more when the step's progress ends)
     running = [(d["mode"], d["step"]) for d in seen if d["step"]]
+    assert running.count(("backing_up", "backup")) >= 2 and any((d.get("progress") or {}).get("stage") == "check" for d in seen)
+    running = [r for k, r in enumerate(running) if k == 0 or r != running[k - 1]]
     assert running == [("backing_up", "backup"), ("upgrading", "switching"), ("upgrading", "restarting"), ("upgrading", "health_check")]
     order = act.STEP_ORDER
     for d in seen:

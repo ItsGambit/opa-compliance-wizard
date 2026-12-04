@@ -754,8 +754,9 @@ def run_view():
         if k == "manifest" and isinstance(v, dict):
             v = {kk: v.get(kk) for kk in ("migrations", "expected_schema_version")}
         if k == "progress":
-            v = ({kk: (v.get(kk) if isinstance(v.get(kk), (int, float)) and not isinstance(v.get(kk), bool) else None) for kk in ("pct", "done", "total", "rate_bps", "eta_s")}
-                 | {"phase": v.get("phase") if v.get("phase") in ("backup", "restore") else None, "label": str(v.get("label") or "")[:40]}) if isinstance(v, dict) else None
+            v = ({kk: (v.get(kk) if isinstance(v.get(kk), (int, float)) and not isinstance(v.get(kk), bool) else None) for kk in ("pct", "done", "total", "rate_bps", "eta_s", "elapsed_s")}
+                 | {"phase": v.get("phase") if v.get("phase") in ("backup", "restore") else None, "label": str(v.get("label") or "")[:40],
+                    "stage": v.get("stage") if v.get("stage") in ("copy", "check") else None}) if isinstance(v, dict) else None
         if k == "steps_done" and isinstance(v, list):
             v = [{"step": s.get("step"), "at": s.get("at"), "seconds": s.get("seconds"), "detail": _step_detail(s.get("detail"))}
                  for s in v if isinstance(s, dict)][:20]

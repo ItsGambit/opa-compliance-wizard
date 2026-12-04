@@ -534,7 +534,7 @@ export interface UpgradeRun {
   /** 5.60.0: how far the backup (or putting a backup back) is, measured by the updater. */
   operator_closed_at?: string | null
   operator_closed_by?: string | null
-  progress?: { phase: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null; label?: string } | null
+  progress?: { phase: string | null; stage?: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null; elapsed_s?: number | null; label?: string } | null
   health?: UpgradeHealthCheck[] | null
   rollback_health?: UpgradeHealthCheck[] | null
   rolled_back_to?: string | null

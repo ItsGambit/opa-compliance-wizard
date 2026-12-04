@@ -196,19 +196,32 @@ PROGRESS_LABEL = {"backup": "Backup", "restore": "Putting the backup back"}
 
 
 def eta_text(seconds):
-    seconds = int(seconds)
-    if seconds < 45:
-        return "less than a minute left"
+    """'about 20 s left' under a minute (to the next 5 seconds, so it does not flicker), 'about 2 min left' above."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "about %d s left" % max(5, 5 * ((seconds + 4) // 5))
     return "about %d min left" % max(1, round(seconds / 60.0))
 
 
+def elapsed_text(seconds):
+    seconds = max(0, int(seconds))
+    return "elapsed %d:%02d" % (seconds // 60, seconds % 60)
+
+
 def progress_text(progress):
-    """'Backup: 62 % · about 1 min left' from the measured numbers; None when nothing has been measured yet."""
-    if not isinstance(progress, dict) or progress.get("pct") is None:
+    """'Backup: copying 62 % · about 20 s left' while the copy is measured, then 'Backup: checking the copy · elapsed 0:14': a check
+    has no measurable end, so it shows no percent and no time left. The percent is the copy's, and is never shown as 100 while the
+    step is still working. None when nothing has been measured yet."""
+    if not isinstance(progress, dict):
         return None
     label = PROGRESS_LABEL.get(progress.get("phase"), "Progress")
+    if progress.get("stage") == "check":
+        el = progress.get("elapsed_s")
+        return "%s: checking the copy" % label + (" · " + elapsed_text(el) if isinstance(el, (int, float)) and not isinstance(el, bool) else "")
+    if progress.get("pct") is None:
+        return None
     eta = progress.get("eta_s")
-    return "%s: %d %%" % (label, progress["pct"]) + (" · " + eta_text(eta) if eta is not None else "")
+    return "%s: copying %d %%" % (label, min(99, progress["pct"])) + (" · " + eta_text(eta) if eta is not None else "")
 
 
 def facts_html(mode, started_at, reference, step_no, step_total, expected_seconds, progress=None):

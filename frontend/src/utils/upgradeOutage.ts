@@ -19,21 +19,33 @@ export interface MaintenanceProgress {
   progress?: StepProgress | null
 }
 
-export interface StepProgress { phase: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null }
+export interface StepProgress { phase: string | null; stage?: string | null; pct: number | null; rate_bps?: number | null; eta_s?: number | null; elapsed_s?: number | null }
 
 const PHASE_LABEL: Record<string, string> = { backup: 'Backup', restore: 'Putting the backup back' }
 
-/** "Backup: 62 % · about 1 min left" from the measured numbers. No time is shown until a rate was measured; nothing is shown without a percent. */
+/** "Backup: copying 62 % · about 20 s left" while the copy is measured, then "Backup: checking the copy · elapsed 0:14": a check has
+ * no measurable end, so it shows no percent and no time left. Never "100 %" while the step is still working. No time is shown until
+ * a rate was measured. The same words as the maintenance page. */
 export function progressText(p: StepProgress | null | undefined): string {
-  if (!p || typeof p.pct !== 'number' || !p.phase || !PHASE_LABEL[p.phase]) return ''
-  const head = `${PHASE_LABEL[p.phase]}: ${Math.round(p.pct)} %`
+  if (!p || !p.phase || !PHASE_LABEL[p.phase]) return ''
+  if (p.stage === 'check') {
+    if (typeof p.elapsed_s !== 'number') return `${PHASE_LABEL[p.phase]}: checking the copy`
+    const s = Math.max(0, Math.floor(p.elapsed_s))
+    return `${PHASE_LABEL[p.phase]}: checking the copy · elapsed ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  }
+  if (typeof p.pct !== 'number') return ''
+  const head = `${PHASE_LABEL[p.phase]}: copying ${Math.min(99, Math.round(p.pct))} %`
   if (typeof p.eta_s !== 'number') return head
-  return `${head} · ${p.eta_s < 45 ? 'less than a minute left' : `about ${Math.max(1, Math.round(p.eta_s / 60))} min left`}`
+  const eta = Math.max(0, Math.floor(p.eta_s))
+  return `${head} · ${eta < 60 ? `about ${Math.max(5, 5 * Math.ceil(eta / 5))} s left` : `about ${Math.max(1, Math.round(eta / 60))} min left`}`
 }
 
 function readProgress(d: any): StepProgress | null {
-  if (!d || typeof d !== 'object' || typeof d.pct !== 'number' || typeof d.phase !== 'string') return null
-  return { phase: d.phase, pct: d.pct, rate_bps: typeof d.rate_bps === 'number' ? d.rate_bps : null, eta_s: typeof d.eta_s === 'number' ? d.eta_s : null }
+  if (!d || typeof d !== 'object' || typeof d.phase !== 'string') return null
+  const stage = d.stage === 'check' ? 'check' : 'copy'
+  if (stage === 'copy' && typeof d.pct !== 'number') return null
+  return { phase: d.phase, stage, pct: typeof d.pct === 'number' ? d.pct : null, rate_bps: typeof d.rate_bps === 'number' ? d.rate_bps : null,
+    eta_s: typeof d.eta_s === 'number' ? d.eta_s : null, elapsed_s: typeof d.elapsed_s === 'number' ? d.elapsed_s : null }
 }
 
 const BLOCK = /<script type="application\/json" id="ocw-progress">([\s\S]*?)<\/script>/

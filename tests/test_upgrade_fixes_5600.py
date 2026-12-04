@@ -20,6 +20,8 @@ import ocw_surface
 import ocw_cli
 from updater_fakes import act
 
+ROOT = Path(__file__).resolve().parent.parent
+
 
 @pytest.fixture
 def m(tmp_path):
@@ -58,11 +60,16 @@ def test_the_page_states_no_fixed_time_only_a_measured_one():
     quick = act.maintenance_html("upgrading", 1_700_000_000, 6, 9, 60)
     assert '6 of 9' in quick and "A few minutes for a large archive" in quick and "About 60" not in quick
     measured = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "pct": 62, "rate_bps": 9_000_000, "eta_s": 70})
-    assert "Backup: 62 % · about 1 min left" in measured and "A few minutes" not in measured
+    assert "Backup: copying 62 % · about 1 min left" in measured and "A few minutes" not in measured
+    soon = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "stage": "copy", "pct": 62, "rate_bps": 9_000_000, "eta_s": 18})
+    assert "Backup: copying 62 % · about 20 s left" in soon
     first = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "pct": 3, "rate_bps": 0, "eta_s": None})
-    assert "Backup: 3 %" in first and "min left" not in first            # no rate yet: no time is invented
-    done = act.maintenance_html("restoring", 1_700_000_000, 7, 9, 0, progress={"phase": "restore", "pct": 100, "rate_bps": 5, "eta_s": 0})
-    assert "Putting the backup back: 100 % · less than a minute left" in done
+    assert "Backup: copying 3 %" in first and "min left" not in first and " s left" not in first           # no rate yet: no time is invented
+    # the check of the copy has no measurable end: its elapsed time, no percent, no time left; and never "100 %" while work continues
+    checking = act.maintenance_html("restoring", 1_700_000_000, 7, 9, 0, progress={"phase": "restore", "stage": "check", "pct": 100, "eta_s": 0, "elapsed_s": 14})
+    assert "Putting the backup back: checking the copy · elapsed 0:14" in checking and "100 %" not in checking and "min left" not in checking and " s left" not in checking
+    stale = act.maintenance_html("backing_up", 1_700_000_000, 5, 9, 0, progress={"phase": "backup", "pct": 100, "rate_bps": 5, "eta_s": 0})
+    assert "100 %" not in stale and "less than a minute" not in stale
 
 
 def test_the_run_shows_the_backup_page_then_the_restore_page(m, monkeypatch):
@@ -665,18 +672,91 @@ def test_a_slow_backup_reports_progress_a_rate_and_the_time_left_with_a_fake_clo
     up = m.updater()
     up.st = {"correlation_id": "upg-00005650", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
     seen = []
-    for k, done in enumerate((0, 400, 900, 1500, 2400, 3300, 3300)):
+    for k, done in enumerate((0, 400, 900, 1500, 2400, 3299)):
         m.host.clock += 2 if k else 0
         up.progress_tick("backup", done, 3300, now=m.host.now())
         seen.append(dict(up.st["progress"]))
     pcts = [p["pct"] for p in seen]
-    assert pcts == sorted(pcts) and pcts[0] == 0 and pcts[-1] == 100 and pcts[2] > pcts[1]          # it moves
+    assert pcts == sorted(pcts) and pcts[0] == 0 and pcts[-1] == 99 and pcts[2] > pcts[1]           # it moves, and is not 100 before the end
     assert seen[0]["rate_bps"] == 0 and seen[0]["eta_s"] is None                                   # under a second of work: no rate yet
     mid = seen[4]
     assert mid["rate_bps"] > 0 and mid["eta_s"] == int((3300 - 2400) / mid["rate_bps"])             # measured since the step began
     data, page = _page_data(m)
-    assert data["progress"]["pct"] == 100 and data["progress"]["phase"] == "backup" and "Backup: 100 %" in page and "A few minutes" not in page
-    assert act.read_json(m.cfg().state_path)["progress"]["pct"] == 100                              # the application reads it from the state
+    assert data["progress"]["pct"] == 99 and data["progress"]["stage"] == "copy" and "Backup: copying 99 %" in page and "A few minutes" not in page
+    assert act.read_json(m.cfg().state_path)["progress"]["pct"] == 99                               # the application reads it from the state
+
+
+def test_the_copy_reaching_its_end_changes_to_the_check_never_to_100_percent(m):
+    """The lab: the page stood at "100 % · less than a minute left" for 26 of 37 s (63 of 78 s on a slower disk) while the copy
+    was being checked, and was not rewritten for 10 s."""
+    up = m.updater()
+    up.st = {"correlation_id": "upg-00005652", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
+    up.progress_tick("backup", 10, 100, now=m.host.now())
+    m.host.clock += 5
+    up.progress_tick("backup", 100, 100, now=m.host.now())                 # the copy is complete: the check begins
+    p = up.st["progress"]
+    assert p["stage"] == "check" and p["pct"] is None and p["eta_s"] is None and p["elapsed_s"] == 0
+    data, page = _page_data(m)
+    assert data["progress"] == {"phase": "backup", "stage": "check", "pct": None, "rate_bps": None, "eta_s": None, "elapsed_s": 0}
+    assert "Backup: checking the copy · elapsed 0:00" in page and "100 %" not in page and " left<" not in page
+    stamps, writes = [], []
+    orig = up.persist
+    up.persist = lambda: (writes.append(m.host.now()), orig())[1]
+    for _ in range(14):                                                     # the follower's once-a-second call, for 14 s of checking
+        m.host.clock += 1
+        up.progress_check_tick("backup")
+        stamps.append(_page_data(m)[0]["progress"]["elapsed_s"])
+    assert stamps[-1] == 14 and "Backup: checking the copy · elapsed 0:14" in _page_data(m)[1]
+    gaps = [b - a for a, b in zip(writes, writes[1:])]
+    assert writes and max(gaps) <= 2 and len(writes) >= 7                   # rewritten at least every two seconds through the check
+    assert act.read_json(m.cfg().state_path)["progress"]["stage"] == "check"
+    up.progress_tick("backup", 50, 100, now=m.host.now())                  # a late reading of the copy does not take it back
+    assert up.st["progress"]["stage"] == "check"
+    api = upgrade_mod_progress(up.st["progress"])
+    assert api["stage"] == "check" and api["elapsed_s"] == 14 and api["pct"] is None
+
+
+def upgrade_mod_progress(p):
+    """What the application's API passes on of the progress (server/updater/upgrade.py): the stage and the elapsed time too."""
+    src = (ROOT / "server" / "updater" / "upgrade.py").read_text()
+    assert '"elapsed_s")' in src and '"stage": v.get("stage") if v.get("stage") in ("copy", "check") else None' in src
+    return {k: p.get(k) for k in ("stage", "elapsed_s", "pct")}
+
+
+def test_the_follower_keeps_the_check_moving_and_clears_the_progress_at_the_end(m):
+    up = m.updater()
+    up.st = {"correlation_id": "upg-00005653", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "backup"}
+    up.page("backing_up", "backup")
+    ls = up.long_step("backup", str(m.data / "nope-progress.json"))
+    try:
+        ls.tick()
+        assert up.st.get("progress") is None                               # nothing measured yet: nothing shown
+        ls.checking()
+        assert up.st["progress"]["stage"] == "check"
+        m.host.clock += 7
+        ls.tick()                                                           # what the thread does each second
+        assert _page_data(m)[0]["progress"]["elapsed_s"] == 7
+    finally:
+        ls.close()
+    data, page = _page_data(m)
+    assert up.st["progress"] is None and data["progress"] is None and "checking the copy" not in page   # no stale line after the step
+
+
+def test_putting_the_backup_back_shows_its_copy_then_its_check(m):
+    up = m.updater()
+    up.st = {"correlation_id": "upg-00005654", "started_at": act.iso(m.host.now()), "steps_done": [], "step": "restarting"}
+    up.progress_tick("restore", 40, 100, now=m.host.now())
+    assert "Putting the backup back: copying 40 %" in _page_data(m)[1]
+    m.host.clock += 3
+    up.progress_tick("restore", 100, 100, now=m.host.now())
+    m.host.clock += 9
+    up.progress_check_tick("restore")
+    assert "Putting the backup back: checking the copy · elapsed 0:09" in _page_data(m)[1]
+    src = (ROOT / "server" / "updater" / "root" / "ocw_activate.py").read_text()
+    body = src[src.index("    def _auto_restore(self, ls, stop_iso):"):src.index("    def stop_archive_damaged(")]
+    assert body.count("ls.checking()") == 2 and 'ls = self.long_step("restore")' in src           # both ways of putting it back are followed
+    bk = src[src.index("    def _backup_copy_and_check("):src.index("    def _nginx_skip(")]
+    assert bk.index('self.host.db_tool(["backup"') < bk.index("ls.checking()") < bk.index("hsrc = hashlib.sha256()")
 
 
 def test_progress_is_written_at_most_once_a_second(m):

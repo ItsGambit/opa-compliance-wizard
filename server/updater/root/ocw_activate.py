@@ -718,13 +718,16 @@ _LOGO = ('<svg width="20" height="20" viewBox="0 0 32 32" role="img" aria-label=
 
 
 def _progress_public(p):
-    """The numbers of a long step's progress that may reach the page: a phase, a percent, a rate and the time left. Nothing else."""
+    """The numbers of a long step's progress that may reach the page: a phase, its stage (copying, or checking the copy), a percent, a
+    rate and the time left while copying, and the time spent while checking. Nothing else."""
     if not isinstance(p, dict) or p.get("phase") not in ("backup", "restore"):
         return None
     def num(k):
         v = p.get(k)
         return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    return {"phase": p["phase"], "pct": num("pct"), "rate_bps": num("rate_bps"), "eta_s": num("eta_s")}
+    if p.get("stage") == "check":   # a check has no measurable end: no percent and no time left, only how long it has run
+        return {"phase": p["phase"], "stage": "check", "pct": None, "rate_bps": None, "eta_s": None, "elapsed_s": num("elapsed_s")}
+    return {"phase": p["phase"], "stage": "copy", "pct": num("pct"), "rate_bps": num("rate_bps"), "eta_s": num("eta_s"), "elapsed_s": None}
 
 
 def _progress_block(mode, started_at, step, step_no, step_total, expected_seconds, reference, steps, step_started_at=None, progress=None):
@@ -747,6 +750,49 @@ def _progress_block(mode, started_at, step, step_no, step_total, expected_second
     return ('<script type="application/json" id="ocw-progress">%s</script>'
             % json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
 
+
+
+class _LongStep:
+    """The once-a-second follower of a long step (see Updater.long_step). `checking()` says the copy is complete; `close()` stops the
+    thread, removes the progress file and clears the run's progress."""
+
+    def __init__(self, up, phase, path=None):
+        self.up, self.phase, self.path = up, phase, path
+        self._stop = threading.Event()
+        self._check = threading.Event()
+        self._t = threading.Thread(target=self._poll, daemon=True)
+        self._t.start()
+
+    def _poll(self):
+        while not self._stop.wait(1.0):
+            self.tick()
+
+    def tick(self):
+        if not self._check.is_set() and self.path:
+            doc = read_regular_json(self.path)
+            if isinstance(doc, dict) and doc.get("phase") == self.phase:
+                self.up.progress_tick(self.phase, doc.get("done"), doc.get("total"))   # changes to the check itself when the copy is complete
+            return
+        if self._check.is_set():
+            self.up.progress_check_tick(self.phase)
+
+    def checking(self):
+        self._check.set()
+        self.up.progress_check_tick(self.phase)
+
+    def close(self):
+        self._stop.set()
+        self._t.join(3)
+        if self.path:
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+        with self.up._plock:
+            self.up.st["progress"] = None
+            mode_step = self.up.PROGRESS_MODE.get(self.phase)
+            if mode_step and self.up._page_mode == mode_step[0] and os.path.exists(self.up.cfg.maintenance_page):
+                self.up.page(*mode_step)     # the page does not keep the step's last progress line after the step
 
 _ISO_Z = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$")
 
@@ -837,8 +883,9 @@ class Updater:
 
     # state
     def persist(self):
-        self.st["updated_at"] = iso(self.host.now())
-        write_json_atomic(self.cfg.state_path, self.st)
+        with self._plock:   # a long step's follower thread writes the state too: one writer at a time
+            self.st["updated_at"] = iso(self.host.now())
+            write_json_atomic(self.cfg.state_path, self.st)
 
     def audit(self, action, details=None, actor_email=None):
         d = dict(details or {})
@@ -1022,56 +1069,79 @@ class Updater:
     PROGRESS_MODE = {"backup": ("backing_up", "backup"), "restore": ("restoring", "restarting")}
 
     def progress_tick(self, phase, done, total, now=None):
-        """A long step reports how far it is. Keeps the run's `progress` (percent, bytes, the rate measured since the step began and the
-        time left at that rate), and rewrites the state and the maintenance page at most once a second. Never raises. No rate (and so
-        no time left) is shown before one second of work has been measured."""
+        """A long step reports how far its copy is. Keeps the run's `progress` (percent, bytes, the rate measured since the step began
+        and the time left at that rate), and rewrites the state and the maintenance page at most once a second. Never raises. No rate
+        (and so no time left) is shown before one second of work has been measured. The percent covers the copy only: when the copy
+        is complete the step goes on to check it, so the progress changes to the check (`progress_check_tick`) and never stands at
+        100 % while work continues."""
+        try:
+            now = self.host.now() if now is None else now
+            total = max(int(total or 0), 1)
+            done = max(0, min(int(done or 0), total))
+            if done >= total:
+                return self.progress_check_tick(phase, now)
+            with self._plock:
+                p = self.st.get("progress")
+                if not isinstance(p, dict) or p.get("phase") != phase:
+                    p = {"phase": phase, "label": self.PROGRESS_LABEL.get(phase, phase), "t0": now, "last_write": -1e9}
+                if p.get("stage") == "check":
+                    return None     # a late reading of the copy never takes the step back from its check
+                spent = now - p["t0"]
+                rate = int(done / spent) if spent >= 1.0 and done > 0 else 0
+                p.update(stage="copy", pct=min(99, int(100 * done / total)), done=done, total=total, rate_bps=rate,
+                         eta_s=int((total - done) / rate) if rate else None, elapsed_s=None, at=iso(now))
+                self.st["progress"] = p
+                self._progress_write(phase, p, now, 1.0)
+        except Exception as exc:  # noqa: BLE001 - progress is a courtesy: it never fails a run
+            log("WARN", f"could not record progress: {type(exc).__name__}")
+
+    def progress_check_tick(self, phase, now=None):
+        """The copy is complete and is being checked (read back, compared, integrity-checked). A check has no measurable end, so the
+        progress carries no percent and no time left: only how long the check has run. The state and the page are rewritten at least
+        every two seconds while something keeps calling this (`long_step` does, once a second). Never raises."""
         try:
             now = self.host.now() if now is None else now
             with self._plock:
                 p = self.st.get("progress")
                 if not isinstance(p, dict) or p.get("phase") != phase:
                     p = {"phase": phase, "label": self.PROGRESS_LABEL.get(phase, phase), "t0": now, "last_write": -1e9}
-                total = max(int(total or 0), 1)
-                done = max(0, min(int(done or 0), total))
-                spent = now - p["t0"]
-                rate = int(done / spent) if spent >= 1.0 and done > 0 else 0
-                p.update(pct=min(100, int(100 * done / total)), done=done, total=total, rate_bps=rate,
-                         eta_s=int((total - done) / rate) if rate else None, at=iso(now))
+                if p.get("stage") != "check":
+                    p.update(stage="check", check_t0=now, last_write=-1e9)     # the change of stage is written at once
+                    if p.get("total"):
+                        p["done"] = p["total"]
+                p.update(pct=None, rate_bps=None, eta_s=None, elapsed_s=max(0, int(now - p["check_t0"])), at=iso(now))
                 self.st["progress"] = p
-                if now - p.get("last_write", -1e9) >= 1.0 or done >= total:
-                    p["last_write"] = now
-                    self.persist()
-                    if now - p.get("last_quiesce", -1e9) >= 30.0:
-                        p["last_quiesce"] = now
-                        self.quiesce()      # the write pause is renewed while the step makes progress: it cannot lapse mid-copy
-                    mode_step = self.PROGRESS_MODE.get(phase)
-                    if mode_step:
-                        self.page(mode_step[0], mode_step[1])
+                self._progress_write(phase, p, now, 2.0)
         except Exception as exc:  # noqa: BLE001 - progress is a courtesy: it never fails a run
             log("WARN", f"could not record progress: {type(exc).__name__}")
 
-    def with_progress(self, phase, path, fn):
-        """Run `fn` (a call that blocks, such as the database tool) while a thread reads, once a second, the progress file it writes at
-        `path`, and feeds `progress_tick`. The file belongs to the application account: it is read as data (plain file, no links, small)."""
-        stop = threading.Event()
+    def _progress_write(self, phase, p, now, every):
+        """Write the state and the page when `every` seconds have passed since the last write. Called with the progress lock held."""
+        if now - p.get("last_write", -1e9) < every:
+            return
+        p["last_write"] = now
+        self.persist()
+        if now - p.get("last_quiesce", -1e9) >= 30.0:
+            p["last_quiesce"] = now
+            self.quiesce()      # the write pause is renewed while the step makes progress: it cannot lapse mid-copy or mid-check
+        mode_step = self.PROGRESS_MODE.get(phase)
+        if mode_step:
+            self.page(mode_step[0], mode_step[1])
 
-        def poll():
-            while not stop.wait(1.0):
-                doc = read_regular_json(path)
-                if isinstance(doc, dict) and doc.get("phase") == phase:
-                    self.progress_tick(phase, doc.get("done"), doc.get("total"))
-        t = threading.Thread(target=poll, daemon=True)
-        t.start()
+    def long_step(self, phase, path=None):
+        """Start following a long step (the backup, putting a backup back) until `.close()`: a thread wakes once a second and either
+        reads the progress file the database tool writes at `path` (the copy), or, once the copy is complete or the caller said so
+        with `.checking()`, keeps the check's elapsed time and the page moving. The file belongs to the application account: it is
+        read as data (plain file, no links, small)."""
+        return _LongStep(self, phase, path)
+
+    def with_progress(self, phase, path, fn):
+        """Run `fn` (a call that blocks, such as the database tool) while its progress is followed (see `long_step`)."""
+        ls = self.long_step(phase, path)
         try:
             return fn()
         finally:
-            stop.set()
-            t.join(3)
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
-            self.st["progress"] = None
+            ls.close()
 
     # maintenance page
     def page(self, mode, step, expected=None):
@@ -1736,7 +1806,16 @@ class Updater:
         if self.fault("disk_full_backup"):
             raise StepFailed("disk_space", "the disk filled up while copying the archive", "backup")
         prog = os.path.join(c.work, "backup-progress.json")
-        res = self.with_progress("backup", prog, lambda: self.host.db_tool(["backup", db, work_file, prog]))
+        ls = self.long_step("backup", prog)     # the copy, then the checks of the copy: the page keeps moving through both
+        try:
+            return self._backup_copy_and_check(ls, db, work_file, prog, name, ver, ts, started_at, sync_running)
+        finally:
+            ls.close()
+
+    def _backup_copy_and_check(self, ls, db, work_file, prog, name, ver, ts, started_at, sync_running):
+        c = self.cfg
+        res = self.host.db_tool(["backup", db, work_file, prog])
+        ls.checking()
         if not res.get("ok"):
             try:
                 os.unlink(work_file)
@@ -2222,12 +2301,19 @@ class Updater:
         return self.rollback_after(f)
 
     def auto_restore(self, stop_iso):
+        self.rec("step.started", "restore", text="Restoring the backup")
+        self.page("restoring", "restarting")
+        ls = self.long_step("restore")   # the copy reports its own progress; the checks that follow keep the page moving
+        try:
+            return self._auto_restore(ls, stop_iso)
+        finally:
+            ls.close()
+
+    def _auto_restore(self, ls, stop_iso):
         c = self.cfg
         b = self.st["backup"]
         db = c.db_path()
         t0 = self.host.now()
-        self.rec("step.started", "restore", text="Restoring the backup")
-        self.page("restoring", "restarting")
         os.makedirs(c.work, exist_ok=True)
         if self.uid is not None and os.geteuid() == 0:
             os.lchown(c.work, self.uid, self.gid)
@@ -2239,7 +2325,7 @@ class Updater:
             # backup was fully integrity-checked when it was made; the copy must equal it byte for byte (its checksum is the one
             # recorded then), and then passes the seconds-long check as the application's account.
             safe_copy(b["path"], beside, 0o600, self.uid, self.gid, progress=lambda d, t: self.progress_tick("restore", d, t))
-            self.st["progress"] = None
+            ls.checking()
             got = file_sha256(beside)
             if got != want:
                 self._unlink(beside)
@@ -2252,7 +2338,8 @@ class Updater:
                 self._unlink(beside)
         else:   # a backup without a recorded checksum: copy it to the application's own folder and run the full integrity check
             staged_copy = os.path.join(c.work, "restore-copy.db")
-            safe_copy(b["path"], staged_copy, 0o600, self.uid, self.gid)
+            safe_copy(b["path"], staged_copy, 0o600, self.uid, self.gid, progress=lambda d, t: self.progress_tick("restore", d, t))
+            ls.checking()
             res = self.host.db_tool(["restore", staged_copy, beside, ""])
             self._unlink(staged_copy)
         if not res.get("ok"):
