@@ -117,6 +117,10 @@ a signed time token (at least 3 seconds, at most 1 hour old); a per-sender daily
 day (the address itself is never stored); text that looks like a token or key is refused. Accepted messages are appended, under a
 lock, to `<APP_DIR>/data/feedback-YYYY-MM.jsonl`, up to a total size cap. Errors are fixed words; nothing typed is echoed or logged.
 
+Limits to know: a time token can be used more than once within its hour, so the daily limits are what bound a sender, and a
+sender with many addresses can use up the day's allowance for everyone (the form then refuses messages until the next day).
+Neither can write outside the data folder or past its size cap.
+
 Stored messages stay on the server. Passing them on is a `Deliverer` (`app/src/Deliverer.php`); the default does nothing. If a
 proxy or CDN is ever put in front of the site, set `client_ip_header` in the settings file, or every visitor shares one daily limit.
 
