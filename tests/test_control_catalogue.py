@@ -113,7 +113,9 @@ def test_catalogue_ships_in_the_release():
     attrs = os.path.join(root, ".gitattributes")
     if os.path.isfile(attrs):
         with open(attrs, encoding="utf-8") as fh:
-            assert "export-ignore" not in fh.read()
+            # The only export-ignored path is the project website (website/), which is not part of the application.
+            ignored = [ln.split()[0] for ln in fh.read().splitlines() if "export-ignore" in ln and not ln.lstrip().startswith("#")]
+            assert ignored in ([], ["/website"])
 
 
 def test_user_profile_and_lifecycle_changes_reach_the_provisioning_report():
