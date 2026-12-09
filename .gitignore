@@ -82,3 +82,8 @@ release-out/
 *.key
 *.secret
 minisign.key
+
+# 5.62.0: add-ons installed on this computer, and whether they are turned on (deployment-specific, like the files above)
+/installed-addons/
+addons_state.json
+addon_folder_builder.json

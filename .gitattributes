@@ -11,3 +11,6 @@
 
 # The project website is not part of the application: keep it out of release tarballs (tools/release.py builds them with git archive).
 /website export-ignore
+/addon-folder-builder export-ignore
+/frontend/src/addons/folder-builder export-ignore
+/tests/addon_folder_builder export-ignore

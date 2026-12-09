@@ -72,6 +72,9 @@ ROUTES = {
     ("GET", "path == '/api/version'"): Route("GET", "/api/version", "public", None, 200),
     ("GET", "path == '/healthz'"): Route("GET", "/healthz", "public", None, 200),
     ("GET", "path == '/api/whoami'"): Route("GET", "/api/whoami", "open", None, 200),
+    # 5.62.0: which add-ons are on (anyone signed in); the detail is for administrators.
+    ("GET", "path == '/api/addons'"): Route("GET", "/api/addons", "open", None, 200),
+    ("GET", "path.startswith('/api/addons/folder-builder/')"): Route("GET", "/api/addons/folder-builder/status", "open", None, 404),
     ("GET", "path == '/api/environments'"): Route("GET", "/api/environments", "open", None, 200),
     ("GET", "path == '/api/banner'"): Route("GET", "/api/banner", "open", None, 200),
     # 5.53.0: the Settings/Updates MFA unlock. status/lock only touch the caller's own window; unlock is one step-up change
@@ -232,32 +235,21 @@ ROUTES = {
     ("POST", "path.startswith('/api/environments/') and path.endswith('/okta_admins/export_log')"):
         Route("POST", "/api/environments/dev/okta_admins/export_log", "env", {"format": "csv"}, 200, caps=('view_archive', 'live_read')),
     ("POST", "path == '/api/access/bootstrap/start'"): Route("POST", "/api/access/bootstrap/start", "session", {}, 200, caps=('live_read',)),
-    ("POST", "path == '/api/resource_groups'"):
-        Route("POST", "/api/resource_groups", "session", {"name": "rg", "group_ids": ["g1"]}, 502, caps=('tenant_write',)),
-    ("POST", "path.startswith('/api/resource_groups/') and path.endswith('/projects')"):
-        Route("POST", f"/api/resource_groups/{RG}/projects", "session", {"name": "p"}, 502, caps=('tenant_write',)),
-    ("POST", "path.startswith('/api/resource_groups/') and path.endswith('/policy') and ('/projects/' in path) and ('/folders/' in path)"):
-        Route("POST", f"/api/resource_groups/{RG}/projects/{PROJ}/folders/{FOLDER}/policy", "session",
-              {"mode": "existing", "policy_id": FOLDER}, 502, caps=('tenant_write',)),
-    ("POST", "path == '/api/groups'"): Route("POST", "/api/groups", "session", {"name": "g"}, 502, caps=('tenant_write',)),
-    ("POST", "path == '/api/service_account/groups'"):
-        Route("POST", "/api/service_account/groups", "session", {"group_id": "g1"}, 502, caps=('tenant_write',)),
-    ("POST", "path == '/api/csv'"):
-        Route("POST", "/api/csv", "open", {"file": "folders_template.csv", "rows": [{"path": "A", "description": ""}]}, 200),
-    ("POST", "path == '/api/preview'"):
-        Route("POST", "/api/preview", "session", {"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A"}]}, 502, caps=('live_read',)),
-    ("POST", "path == '/api/execute'"):
-        Route("POST", "/api/execute", "session", {"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A"}]}, 502, caps=('tenant_write',)),
+    ("POST", "path.startswith('/api/addons/folder-builder/')"): Route("POST", "/api/addons/folder-builder/execute", "open", {}, 404),
+    # 5.62.0: turning an add-on on or off: administrators, behind the Settings unlock, then a fresh MFA in hosted mode.
+    ("POST", "path == '/api/addons/enable'"): Route("POST", "/api/addons/enable", "admin", {"name": "folder-builder"}, 409, stepup="addon.enable"),
+    ("POST", "path == '/api/addons/disable'"): Route("POST", "/api/addons/disable", "admin", {"name": "folder-builder"}, 200, stepup="addon.disable"),
+    ("POST", "path == '/api/addons/unlock'"): Route("POST", "/api/addons/unlock", "open", {"name": "folder-builder"}, 404, stepup="folder_builder.unlock"),
     ("POST", "path.startswith('/api/access/users/') and path.endswith('/resource_access')"):
         Route("POST", f"/api/access/users/{OPA_USER}/resource_access", "session",
               {"resources": [{"resource_kind": "secret", "resource_id": FOLDER}]}, 502, caps=('live_read',)),
     # Past the admin gate: no archive rows for that id -> the route's own 404.
     ("DELETE", "path.startswith('/api/archives/')"): Route("DELETE", f"/api/archives/{ORPHAN}", "admin", None, 404, stepup='archive.purge'),
     ("DELETE", "path.startswith('/api/environments/')"): Route("DELETE", "/api/environments/dev", "env", None, 200, caps=(), stepup='environment.delete'),
-    ("DELETE", "path.startswith('/api/resource_groups/') and '/projects/' in path and ('/folders/' in path)"):
-        Route("DELETE", f"/api/resource_groups/{RG}/projects/{PROJ}/folders/{FOLDER}", "session", None, 502, caps=('tenant_write',)),
-    ("DELETE", "path.startswith('/api/groups/') and '/members/' in path"):
-        Route("DELETE", "/api/groups/g1/members/someone", "session", None, 502, caps=('tenant_write',)),
+    # 5.62.0: everything under an add-on's own prefix goes to one dispatcher. With the add-on off (as here) it is a 404 for everyone;
+    # the add-on's own routes are driven, one by one, in tests/addon_folder_builder/ (every route has a row there, and it fails when one
+    # has not).
+    ("DELETE", "path.startswith('/api/addons/folder-builder/')"): Route("DELETE", "/api/addons/folder-builder/credentials", "open", None, 404),
 }
 
 # Admin-only variants of non-admin routes (same route, an admin-only flag).
@@ -511,7 +503,7 @@ ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
                 ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("GET", "/api/upgrade/report"), ("POST", "/api/upgrade/preview"),
                 ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
-                ("POST", "/api/alerts/test"), ("POST", "/api/logs/settings")}
+                ("POST", "/api/alerts/test"), ("POST", "/api/logs/settings"), ("POST", "/api/addons/enable"), ("POST", "/api/addons/disable")}
 
 
 def _is_unlock_gated(route):
@@ -789,43 +781,6 @@ def test_csv_read_and_import_refuse_anything_but_a_bare_csv_name(matrix_server, 
     assert resp.status_code == 400, resp.text
 
 
-def test_csv_save_refuses_to_clobber_exports_and_result_files(matrix_server):
-    """SRV-06: any authenticated user could create or overwrite any bare
-    *.csv in the project root -- an Okta System Log export waiting to be
-    imported, or a folders_result_* execution record."""
-    base_url, serve = matrix_server
-    root = serve.PROJECT_ROOT
-    (root / "folders_result_20260101_000000.csv").write_text("path,folder_id,status,error_message\n", encoding="utf-8")
-    rows = [{"path": "A/B", "description": "d"}]
-    for name, status in [
-        ("syslog_export.csv", 409),                      # not a folder template
-        ("folders_result_20260101_000000.csv", 409),     # an execution record
-        ("FOLDERS_RESULT_new.csv", 409),
-        ("../escape.csv", 400),
-        ("bad;name.csv", 400),
-        (".hidden.csv", 400),
-        ("new template (1).csv", 200),
-        ("folders_template.csv", 200),                   # an existing template may be overwritten
-    ]:
-        resp = requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10, json={"file": name, "rows": rows})
-        assert resp.status_code == status, (name, resp.status_code, resp.text)
-    assert (root / "syslog_export.csv").read_text(encoding="utf-8") == "event_type,timestamp\n"
-    assert (root / "new template (1).csv").read_text(encoding="utf-8").splitlines() == ["path,description", "A/B,d"]
-    assert not (root.parent / "escape.csv").exists()
-    resp = requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10, json={"file": "x.csv", "rows": "nope"})
-    assert resp.status_code == 400
-
-
-def test_csv_save_caps_the_number_of_new_files(matrix_server, monkeypatch):
-    base_url, serve = matrix_server
-    monkeypatch.setattr(serve, "MAX_PROJECT_CSV_FILES", 2)  # two fixture files already exist
-    resp = requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10, json={"file": "third.csv", "rows": []})
-    assert resp.status_code == 409
-    # Overwriting an existing template is still allowed at the cap.
-    resp = requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10, json={"file": "folders_template.csv", "rows": []})
-    assert resp.status_code == 200
-
-
 # ---------------------------------------------------------------------------
 # ENG2-16: ids interpolated into OPA URLs / Okta filters
 # ---------------------------------------------------------------------------
@@ -842,21 +797,6 @@ def test_ids_that_could_reshape_an_upstream_url_are_a_400(matrix_server, sample)
     resp = requests.get(base_url + sample, headers=_who(OWNER_A), timeout=10)
     assert resp.status_code == 400, (sample, resp.status_code, resp.text)
     assert "upstream reached" not in resp.text
-
-
-def test_post_and_delete_ids_are_validated_too(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    bad = "x/../y"
-    cases = [
-        ("POST", "/api/preview", {"resource_group_id": bad, "project_id": PROJ, "rows": []}),
-        ("POST", "/api/execute", {"resource_group_id": RG, "project_id": bad, "rows": []}),
-        ("POST", f"/api/resource_groups/{RG}/projects/{PROJ}/folders/{FOLDER}/policy", {"mode": "existing", "policy_id": bad}),
-        ("DELETE", f"/api/resource_groups/{RG}/projects/{PROJ}/folders/a%3Fb", None),
-    ]
-    for method, sample, body in cases:
-        resp = _call(base_url, method, sample, body, _who(OWNER_A))
-        assert resp.status_code == 400, (sample, resp.status_code, resp.text)
 
 
 def test_opa_client_quotes_ids_into_a_single_path_segment(monkeypatch):
@@ -978,22 +918,6 @@ def test_reactivation_never_restores_an_environment_no_longer_visible(matrix_ser
     assert env_id in engine.list_all_environments()
 
 
-def test_csv_save_names_are_ascii_lowercase_csv_and_result_files_never_count(matrix_server, monkeypatch):
-    base_url, serve = matrix_server
-    for name in ("UPPER.CSV", "mixed.Csv", "folders_re\u017fult_a.csv", "Pr\u00fcfung.csv"):
-        resp = requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10, json={"file": name, "rows": []})
-        assert resp.status_code == 400, (name, resp.status_code)
-    root = serve.PROJECT_ROOT
-    for i in range(3):
-        (root / f"folders_result_2026010{i}_000000.csv").write_text("path,folder_id,status,error_message\n", encoding="utf-8")
-    (root / "Export.CSV").write_text("path,description\n", encoding="utf-8")
-    monkeypatch.setattr(serve, "MAX_PROJECT_CSV_FILES", 4)  # 2 fixtures + Export.CSV = 3; result files don't count
-    assert requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10,
-                         json={"file": "fourth.csv", "rows": []}).status_code == 200
-    assert requests.post(base_url + "/api/csv", headers=_who(OWNER_B), timeout=10,
-                         json={"file": "fifth.csv", "rows": []}).status_code == 409
-
-
 def test_background_job_errors_do_not_echo_internal_exception_text(matrix_server, monkeypatch):
     base_url, serve = matrix_server
     env_id = _seed_owner_a_with_session(serve)
@@ -1015,20 +939,6 @@ def test_background_job_errors_do_not_echo_internal_exception_text(matrix_server
     run_access_job(env_id, None, None, correlation_id="cid456")
     with serve._access_jobs_lock:
         assert "missing role" in serve._access_jobs[env_id]["error"]
-
-
-def test_an_internal_keyerror_is_a_500_not_a_404(matrix_server, monkeypatch):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-
-    class _Client(_UpstreamProbe):
-        def list_groups(self, *a, **k):
-            return [{"id": "g1"}]  # no "name" -> KeyError inside the route
-
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = _Client()
-    resp = requests.delete(base_url + "/api/groups/g1/members/someone", headers=_who(OWNER_A), timeout=10)
-    assert resp.status_code == 500 and "'name'" not in resp.text
 
 
 def test_a_shadowed_saved_environment_is_not_restored(matrix_server):
@@ -1242,8 +1152,10 @@ def test_tenant_write_and_csv_import_routes_are_denied_to_shared_users_by_defaul
     CSV checks a capability that is denied out of the box (the behavioural
     403 per route is driven in test_shared_capabilities_default_global_and_override)."""
     denied = [r for r in CAP_ROUTES if {"tenant_write", "import_csv"} & set(r.caps)]
-    tenant_routes = [r for r in denied if "tenant_write" in r.caps]
-    assert len(tenant_routes) == SERVE_PY.read_text(encoding="utf-8").count('("tenant_write",)') == 8
+    # 5.62.0: core makes no change in OPA or Okta, so it checks `tenant_write` nowhere; the Folder Builder add-on declares it on each of its
+    # routes (tests/addon_folder_builder/test_routes_authz.py drives every one).
+    assert SERVE_PY.read_text(encoding="utf-8").count('("tenant_write",)') == 0
+    assert not [r for r in denied if "tenant_write" in r.caps]
     assert [r.sample for r in denied if "import_csv" in r.caps] == ["/api/environments/dev/sync/import_csv"]
     assert all(any(BUILT_IN[c] == "deny" for c in r.caps) for r in denied)
 
@@ -1454,11 +1366,9 @@ def test_a_user_deny_beats_the_environment_allow_over_http(matrix_server):
     env_id = _share_a_dev_with_b_session(serve)
     engine.set_shared_permissions({"live_read": "deny"}, environment_id=env_id,
                                   grantee={"issuer": PERSONAL_ISS, "subject": OWNER_B})
-    resp = requests.post(base_url + "/api/preview", json={"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A"}]},
-                         headers=_as_user(OWNER_B, PERSONAL_ISS), timeout=10)
+    resp = requests.get(base_url + "/api/resource_groups", headers=_as_user(OWNER_B, PERSONAL_ISS), timeout=10)
     assert resp.status_code == 403 and resp.json()["capability"] == "live_read"
-    assert requests.post(base_url + "/api/preview", json={"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A"}]},
-                         headers=_as_user(OWNER_B, WORK_ISS), timeout=10).status_code != 403
+    assert requests.get(base_url + "/api/resource_groups", headers=_as_user(OWNER_B, WORK_ISS), timeout=10).status_code != 403
 
 
 def test_environment_list_shows_the_callers_own_exception(matrix_server):
@@ -1608,7 +1518,8 @@ def test_overrides_go_with_their_environment(matrix_server):
 # ---------------------------------------------------------------------------
 # 5.42.0: step-up MFA for every Environments change (hosted mode)
 # ---------------------------------------------------------------------------
-STEPUP_ROUTES = [r for r in ROUTES.values() if r.stepup]
+# 5.62.0: the add-on approvals need an installed add-on to complete; they are driven in tests/addon_folder_builder/test_core_boundary.py.
+STEPUP_ROUTES = [r for r in ROUTES.values() if r.stepup and not r.stepup.startswith(("addon.", "folder_builder."))]
 
 
 def _stepup(base_url, who, action_id, admin=False, location=True):
@@ -2497,7 +2408,8 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
              ("GET", "path == '/api/upgrade/bundle'"), ("GET", "path == '/api/upgrade/report'"), ("POST", "path == '/api/upgrade/preview'"),
              ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
                  ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
-                 ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'")]
+                 ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'"),
+                 ("POST", "path == '/api/addons/enable'"), ("POST", "path == '/api/addons/disable'")]
     for key in gated:
         src = ast.unparse(nodes[key])
         assert "self._require_settings_unlock()" in src, key

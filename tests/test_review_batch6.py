@@ -10,6 +10,7 @@ from email.message import Message
 import pytest
 
 import create_secret_folders as engine
+import ocw_addon_folder_builder.plan as fb_plan
 
 # --- TEST-10: _scheduler_tick ----------------------------------------------------
 
@@ -193,12 +194,12 @@ def test_next_link_from_a_plain_mapping():
 
 
 @pytest.mark.parametrize("name,ok", [
-    ("Prod", True), ("db-01", True), ("a_b.c", True), ("x" * engine.FOLDER_NAME_MAX_LEN, True),
-    ("x" * (engine.FOLDER_NAME_MAX_LEN + 1), False), (".", False), ("..", False), ("", False),
+    ("Prod", True), ("db-01", True), ("a_b.c", True), ("x" * fb_plan.FOLDER_NAME_MAX_LEN, True),
+    ("x" * (fb_plan.FOLDER_NAME_MAX_LEN + 1), False), (".", False), ("..", False), ("", False),
     ("has space", False), ("slash/inside", False), ("ünïcode", False), ("tab\t", False),
 ])
 def test_folder_names(name, ok):
-    assert engine.is_valid_folder_name(name) is ok
+    assert fb_plan.is_valid_folder_name(name) is ok
 
 
 def test_rows_round_trip_through_the_tree():
@@ -213,8 +214,8 @@ def test_rows_round_trip_through_the_tree():
             path = "/".join(rng.choice(names) for _ in range(depth))
             desc = rng.choice(["", "", "note", "two words"])
             rows.append({"path": f" {path} /", "description": desc})
-        ordered, descs = engine.parse_rows(rows, warn=False)
-        again, descs_again = engine.parse_rows(engine.rows_from_tree(ordered, descs), warn=False)
+        ordered, descs = fb_plan.parse_rows(rows, warn=False)
+        again, descs_again = fb_plan.parse_rows(fb_plan.rows_from_tree(ordered, descs), warn=False)
         assert again == ordered and descs_again == descs
         seen = set()
         for path in ordered:
@@ -229,7 +230,7 @@ def test_rows_round_trip_through_the_tree():
 @pytest.mark.parametrize("bad", [["not a dict"], [{"path": 5}], [{"path": "a", "description": 3}]])
 def test_rows_with_the_wrong_shape_are_a_value_error(bad):
     with pytest.raises(ValueError):
-        engine.parse_rows(bad, warn=False)
+        fb_plan.parse_rows(bad, warn=False)
 
 
 # --- LNCH-07 ---------------------------------------------------------------------------

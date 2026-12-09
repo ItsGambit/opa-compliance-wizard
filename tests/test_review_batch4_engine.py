@@ -22,6 +22,9 @@ import pytest
 
 import audit_store
 import create_secret_folders as engine
+import ocw_addon_folder_builder.plan as fb_plan
+import ocw_addon_folder_builder.policy as fb_policy
+import ocw_addon_folder_builder.cli as fb_cli
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_http_authz_matrix import (  # noqa: E402  (shared live-server fixture + helpers)
@@ -29,6 +32,8 @@ from test_http_authz_matrix import (  # noqa: E402  (shared live-server fixture 
 )
 
 ENV = "33333333-3333-3333-3333-333333333333"
+# 5.62.0: the transport only reads unless a client built for the Folder Builder add-on widens it; these tests pin its retry rules for those methods
+WRITE_ALLOWED = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE"})
 
 
 @pytest.fixture(autouse=True)
@@ -267,10 +272,10 @@ class FolderClient:
 def test_a_same_named_folder_elsewhere_is_never_adopted_as_the_parent():
     client = FolderClient()
     ordered = [("Prod",), ("Prod", "DB"), ("Prod", "DB", "creds")]
-    existing, name_in_use = engine.resolve_existing_folders(client, "rg", "proj", ordered)
+    existing, name_in_use = fb_plan.resolve_existing_folders(client, "rg", "proj", ordered)
     assert existing == {}
     assert name_in_use == {("Prod", "DB"): "Dev/DB"}
-    results = engine.execute_plan(client, "rg", "proj", ordered, {}, existing)
+    results = fb_plan.execute_plan(client, "rg", "proj", ordered, {}, existing)
     assert all(parent != "db" for _name, parent in client.created), "a create used Dev/DB as its parent"
     assert [r[2] for r in results] == ["created", "created", "created"]
     assert client.created[1] == ("DB", "new-0") and client.created[2] == ("creds", "new-1")
@@ -279,31 +284,18 @@ def test_a_same_named_folder_elsewhere_is_never_adopted_as_the_parent():
 def test_an_exact_path_match_is_still_adopted_on_a_rerun():
     client = FolderClient()
     ordered = [("Dev",), ("Dev", "DB"), ("Dev", "DB", "creds")]
-    existing, name_in_use = engine.resolve_existing_folders(client, "rg", "proj", ordered)
+    existing, name_in_use = fb_plan.resolve_existing_folders(client, "rg", "proj", ordered)
     assert existing == {("Dev",): "dev", ("Dev", "DB"): "db"}
     assert name_in_use == {}
-    engine.execute_plan(client, "rg", "proj", ordered, {}, existing)
+    fb_plan.execute_plan(client, "rg", "proj", ordered, {}, existing)
     assert client.created == [("creds", "db")]
 
 
 def test_name_in_use_is_reported_case_insensitively():
-    existing, name_in_use = engine.resolve_existing_folders(FolderClient(), "rg", "proj", [("db",)])
+    existing, name_in_use = fb_plan.resolve_existing_folders(FolderClient(), "rg", "proj", [("db",)])
     assert existing == {} and name_in_use == {("db",): "Dev/DB"}
 
 
-def test_preview_route_shows_name_in_use(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = FolderClient()
-    resp = _call(base_url, "POST", "/api/preview",
-                 {"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "Prod/DB"}, {"path": "prod"}]},
-                 _who(OWNER_A))
-    assert resp.status_code == 200, resp.text
-    tree = {t["path"]: t for t in resp.json()["tree"]}
-    assert tree["Prod/DB"]["exists"] is False and tree["Prod/DB"]["name_in_use_at"] == "Dev/DB"
-    assert tree["Prod"]["name_in_use_at"] is None
-    assert resp.json()["case_variants"] == [["Prod", "prod"]]
 
 
 # ---------------------------------------------------------------------------
@@ -433,163 +425,38 @@ def test_last_access_lookup_carries_the_complete_flag():
 # ---------------------------------------------------------------------------
 # ENG2-05: policy update -- lock, compare-before-PUT, server-side checks
 # ---------------------------------------------------------------------------
-class PolicyClient:
-    def __init__(self, policy, folder_name="FolderName", changes_between_gets=False):
-        self.policy = policy
-        self.folder_name = folder_name
-        self.changes_between_gets = changes_between_gets
-        self.gets = 0
-        self.puts = []
-
-    def get_folder(self, rg, proj, folder_id):
-        if folder_id != FOLDER:
-            raise engine.OpaApiError(404, "get_folder", "not found")
-        return {"id": FOLDER, "name": self.folder_name}
-
-    def get_security_policy(self, policy_id):
-        self.gets += 1
-        policy = json.loads(json.dumps(self.policy))
-        if self.changes_between_gets and self.gets >= 2:
-            policy["principals"]["user_groups"] = []  # someone removed the group in the OPA console
-        return policy
-
-    def update_security_policy(self, policy_id, body, rate_limit_wait=True):
-        self.put_waits = getattr(self, "put_waits", []) + [rate_limit_wait]
-        self.puts.append(body)
-        self.policy = body
-
-    def wait_for_rate_limit(self):
-        self.waits = getattr(self, "waits", 0) + 1
-        return 0.0
-
-    def create_security_policy(self, body):
-        return {**body, "id": "new-policy"}
 
 
-def _policy(rg=RG, extra_principal_key=False):
-    principals = {"user_groups": [{"id": "g-keep", "name": "Keep"}], "workload_roles": []}
-    if extra_principal_key:
-        principals["future_kind"] = [{"id": "x"}]
-    return {"id": "pol", "name": "P", "active": True, "type": "default", "resource_group": {"id": rg, "name": "RG"},
-            "principals": principals, "rules": []}
 
 
-def _assign(base_url, body):
-    return _call(base_url, "POST", f"/api/resource_groups/{RG}/projects/{PROJ}/folders/{FOLDER}/policy", body,
-                 _who(OWNER_A))
 
 
-def _with_client(serve, client):
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = client
 
 
-BASE_BODY = {"mode": "existing", "policy_id": "pol", "privileges": {"list": True}, "group_refs": [{"id": "g-new", "name": "New"}]}
 
 
-def test_a_policy_changed_between_read_and_write_is_not_overwritten(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy(), changes_between_gets=True)
-    _with_client(serve, client)
-    resp = _assign(base_url, BASE_BODY)
-    assert resp.status_code == 409 and "changed in OPA" in resp.json()["error"]
-    assert client.puts == []
 
 
-def test_a_normal_assignment_keeps_unknown_principal_keys_and_uses_opas_folder_name(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy(extra_principal_key=True), folder_name="RealName")
-    _with_client(serve, client)
-    resp = _assign(base_url, {**BASE_BODY, "folder_name": "SpoofedName"})
-    assert resp.status_code == 200, resp.text
-    put = client.puts[0]
-    assert put["principals"]["future_kind"] == [{"id": "x"}]
-    assert [g["id"] for g in put["principals"]["user_groups"]] == ["g-keep", "g-new"]
-    selector = put["rules"][0]["resource_selector"]["selectors"][0]["selector"]["secret_folder"]
-    assert selector == {"id": FOLDER, "name": "RealName"}
-    assert put["rules"][0]["name"] == "RealName-access"
 
 
-def test_a_policy_from_another_resource_group_is_refused(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy(rg="some-other-rg"))
-    _with_client(serve, client)
-    resp = _assign(base_url, BASE_BODY)
-    assert resp.status_code == 400 and client.puts == []
 
 
-@pytest.mark.parametrize("override", [
-    {"privileges": {"secret_reveal": "false"}},          # a non-empty string used to GRANT
-    {"privileges": ["list"]},
-    {"group_refs": [{"name": "no id"}]},
-    {"group_refs": "g1"},
-    {"workload_role_refs": [{"id": "../x"}]},
-    {"mfa": {"reauth_seconds": 30, "acr_values": "x", "extra": 1}},  # used to be a TypeError -> 500
-    {"mfa": {"reauth_seconds": "30", "acr_values": "x"}},
-    {"mfa": {"reauth_seconds": -1, "acr_values": "x"}},
-    {"rule_name": 7},
-    {"mode": "bogus"},
-])
-def test_malformed_assignment_input_is_a_400_before_any_write(matrix_server, override):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy())
-    _with_client(serve, client)
-    resp = _assign(base_url, {**BASE_BODY, **override})
-    assert resp.status_code == 400, (override, resp.status_code, resp.text)
-    assert client.puts == [] and client.gets == 0
 
 
-def test_a_folder_not_in_the_project_is_refused(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy())
-    client.get_folder = lambda rg, proj, fid: (_ for _ in ()).throw(engine.OpaApiError(404, "x", "nope"))
-    _with_client(serve, client)
-    resp = _assign(base_url, BASE_BODY)
-    assert resp.status_code == 400 and client.puts == []
 
 
-def test_wizard_writes_to_one_policy_are_serialised(matrix_server, monkeypatch):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    inside = {"now": 0, "max": 0}
-    guard = threading.Lock()
-
-    class SlowClient(PolicyClient):
-        def update_security_policy(self, policy_id, body, rate_limit_wait=True):
-            with guard:
-                inside["now"] += 1
-                inside["max"] = max(inside["max"], inside["now"])
-            time.sleep(0.2)
-            with guard:
-                inside["now"] -= 1
-            super().update_security_policy(policy_id, body, rate_limit_wait)
-
-    client = SlowClient(_policy())
-    _with_client(serve, client)
-    threads = [threading.Thread(target=_assign, args=(base_url, BASE_BODY)) for _ in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert inside["max"] == 1
-    assert len(client.puts) == 3
 
 
 def test_policy_fingerprint_ignores_list_order_only():
     a = {"principals": {"user_groups": [{"id": "1"}, {"id": "2"}]}, "rules": [{"name": "r1"}, {"name": "r2"}]}
     b = {"principals": {"user_groups": [{"id": "2"}, {"id": "1"}]}, "rules": [{"name": "r2"}, {"name": "r1"}]}
     c = {"principals": {"user_groups": [{"id": "1"}]}, "rules": [{"name": "r2"}, {"name": "r1"}]}
-    assert engine.policy_fingerprint(a) == engine.policy_fingerprint(b)
-    assert engine.policy_fingerprint(a) != engine.policy_fingerprint(c)
+    assert fb_policy.policy_fingerprint(a) == fb_policy.policy_fingerprint(b)
+    assert fb_policy.policy_fingerprint(a) != fb_policy.policy_fingerprint(c)
 
 
 def test_merge_principals_tolerates_entries_without_an_id():
-    merged = engine.merge_principals({"user_groups": [{"name": "legacy, no id"}]}, [{"id": "g1"}], None)
+    merged = fb_policy.merge_principals({"user_groups": [{"name": "legacy, no id"}]}, [{"id": "g1"}], None)
     assert merged["user_groups"] == [{"name": "legacy, no id"}, {"id": "g1"}]
     assert merged["workload_roles"] == []
 
@@ -835,7 +702,7 @@ def test_a_post_is_not_retried_on_a_502(monkeypatch, no_sleep):
     opener = _ScriptedOpener([_FakeHTTPError(url, 502), _Resp(b'{"id": "dup"}')])
     monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
     with pytest.raises(engine.OktaApiError) as exc_info:
-        engine.http_json_request("POST", url, body={"x": 1}, error_cls=engine.OktaApiError)
+        engine.http_json_request("POST", url, body={"x": 1}, error_cls=engine.OktaApiError, allow_methods=WRITE_ALLOWED)
     assert exc_info.value.status == 502 and opener.calls == ["POST"]
 
 
@@ -850,11 +717,11 @@ def test_a_post_is_retried_after_a_connect_phase_failure_only(monkeypatch, no_sl
     url = "https://okta.example.com/api/v1/groups"
     opener = _ScriptedOpener([urllib.error.URLError(ConnectionRefusedError()), _Resp(b'{"id": "g"}')])
     monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
-    assert engine.http_json_request("POST", url, body={}) == {"id": "g"}
+    assert engine.http_json_request("POST", url, body={}, allow_methods=WRITE_ALLOWED) == {"id": "g"}
     opener = _ScriptedOpener([urllib.error.URLError(TimeoutError("timed out")), _Resp(b'{"id": "dup"}')])
     monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
     with pytest.raises(engine.OpaApiError) as exc_info:
-        engine.http_json_request("POST", url, body={})
+        engine.http_json_request("POST", url, body={}, allow_methods=WRITE_ALLOWED)
     assert exc_info.value.status == engine.API_STATUS_NETWORK and opener.calls == ["POST"]
 
 
@@ -1062,27 +929,12 @@ def test_a_network_failure_mid_plan_returns_every_row(no_sleep):
 
     client = Flaky(tree={})
     ordered = [("A",), ("B",), ("C",), ("D",), ("A", "x")]
-    results = engine.execute_plan(client, "rg", "proj", ordered, {}, {})
+    results = fb_plan.execute_plan(client, "rg", "proj", ordered, {}, {})
     assert [r[2] for r in results] == ["created", "created", "error", "error", "error"]
     assert results[3][3] == engine.NOT_ATTEMPTED_AFTER_NETWORK_FAILURE
     assert len(client.created) == 2
 
 
-def test_execute_route_still_audits_when_the_results_file_cannot_be_written(matrix_server, monkeypatch, tmp_audit_log):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = FolderClient(tree={})
-
-    def unwritable(path, results):
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(engine, "write_results_csv", unwritable)
-    resp = _call(base_url, "POST", "/api/execute", {"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A"}]},
-                 _who(OWNER_A))
-    assert resp.status_code == 200 and resp.json()["output_file"] is None
-    actions = [json.loads(l)["action"] for l in tmp_audit_log.read_text().splitlines()]
-    assert "folders.execute" in actions
 
 
 # ---------------------------------------------------------------------------
@@ -1230,14 +1082,14 @@ def test_summarize_and_full_path_tolerate_nulls():
     ("a b", False), ("", False), ("a\n", False), (None, False),
 ])
 def test_is_valid_folder_name(name, ok):
-    assert engine.is_valid_folder_name(name) is ok
+    assert fb_plan.is_valid_folder_name(name) is ok
 
 
 @pytest.mark.parametrize("header", ["path,description", " Path ,Description", "PATH,description", "﻿path,description"])
 def test_parse_csv_accepts_padded_or_capitalised_headers(tmp_path, header):
     p = tmp_path / "f.csv"
     p.write_text(f"{header}\nA/B,desc\n", encoding="utf-8")
-    ordered, descriptions = engine.parse_csv(str(p))
+    ordered, descriptions = fb_plan.parse_csv(str(p))
     assert ordered == [("A",), ("A", "B")] and descriptions == {("A", "B"): "desc"}
 
 
@@ -1245,34 +1097,17 @@ def test_parse_csv_non_utf8_is_a_clean_exit(tmp_path):
     p = tmp_path / "f.csv"
     p.write_bytes("path\nCafé\n".encode("latin-1"))
     with pytest.raises(SystemExit):
-        engine.parse_csv(str(p))
+        fb_plan.parse_csv(str(p))
 
 
 def test_case_variant_names_are_warned():
-    variants = engine.detect_case_variant_names([("DB",), ("x",), ("x", "db")])
+    variants = fb_plan.detect_case_variant_names([("DB",), ("x",), ("x", "db")])
     assert variants == {"db": [("DB",), ("x", "db")]}
-    assert engine.detect_case_variant_names([("DB",), ("x", "DB")]) == {}
+    assert fb_plan.detect_case_variant_names([("DB",), ("x", "DB")]) == {}
 
 
-@pytest.mark.parametrize("rows", [[{"path": 5}], [{"path": ["a"]}], ["A/B"], [{"path": "A", "description": 3}]])
-def test_non_string_rows_are_a_400_not_a_500(matrix_server, rows):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = FolderClient(tree={})
-    resp = _call(base_url, "POST", "/api/preview", {"resource_group_id": RG, "project_id": PROJ, "rows": rows}, _who(OWNER_A))
-    assert resp.status_code == 400, resp.text
 
 
-def test_dot_names_are_invalid_in_preview(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    with serve._sessions_lock:
-        serve._sessions[OWNER_A]["client"] = FolderClient(tree={})
-    resp = _call(base_url, "POST", "/api/preview", {"resource_group_id": RG, "project_id": PROJ, "rows": [{"path": "A/.."}]},
-                 _who(OWNER_A))
-    assert resp.status_code == 200
-    assert resp.json()["invalid_names"] == [{"path": "A/..", "name": ".."}]
 
 
 # ---------------------------------------------------------------------------
@@ -1288,7 +1123,7 @@ def test_cli_refuses_a_partial_environment_instead_of_mixing_sources(monkeypatch
     monkeypatch.setattr(engine, "get_active_environment_credentials",
                         lambda: pytest.fail("must not fall back to the dashboard environment"))
     with pytest.raises(SystemExit):
-        engine._resolve_cli_credentials()
+        fb_cli._resolve_cli_credentials()
 
 
 def test_cli_uses_all_four_from_one_source(monkeypatch):
@@ -1296,10 +1131,10 @@ def test_cli_uses_all_four_from_one_source(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     active = {"name": "prod", "base_domain": "b.example.com", "team_name": "t", "key_id": "k", "key_secret": "s"}
     monkeypatch.setattr(engine, "get_active_environment_credentials", lambda: active)
-    assert engine._resolve_cli_credentials() == ("b.example.com", "t", "k", "s")
+    assert fb_cli._resolve_cli_credentials() == ("b.example.com", "t", "k", "s")
     for name, value in zip(CLI_VARS, ("e.example.com", "te", "ke", "se")):
         monkeypatch.setenv(name, value)
-    assert engine._resolve_cli_credentials() == ("e.example.com", "te", "ke", "se")
+    assert fb_cli._resolve_cli_credentials() == ("e.example.com", "te", "ke", "se")
 
 
 def test_cli_does_not_overwrite_output_and_checks_it_before_creating(tmp_path, monkeypatch):
@@ -1310,14 +1145,14 @@ def test_cli_does_not_overwrite_output_and_checks_it_before_creating(tmp_path, m
     for name, value in zip(CLI_VARS, ("e.example.com", "te", "ke", "se")):
         monkeypatch.setenv(name, value)
     client = FolderClient(tree={})
-    monkeypatch.setattr(engine, "OpaClient", lambda *a: client)
+    monkeypatch.setattr(fb_cli.clients, "OpaWriteClient", lambda *a: client)
     monkeypatch.setattr(sys, "argv", ["x", "--csv", str(csv_path), "--resource-group-id", "rg", "--project-id", "p",
                                       "--execute", "--output", str(out)])
     with pytest.raises(SystemExit):
-        engine.main()
+        fb_cli.main()
     assert out.read_text(encoding="utf-8") == "precious" and client.created == []
     monkeypatch.setattr(sys, "argv", sys.argv + ["--force"])
-    engine.main()
+    fb_cli.main()
     assert client.created == [("A", None)]
     assert "created" in out.read_text(encoding="utf-8")
 
@@ -1327,7 +1162,7 @@ def test_cli_does_not_overwrite_output_and_checks_it_before_creating(tmp_path, m
 # ---------------------------------------------------------------------------
 def test_results_csv_neutralises_formula_leading_cells(tmp_path):
     out = tmp_path / "r.csv"
-    engine.write_results_csv(str(out), [(("-A1",), "id", "created", ""), (("ok",), "=cmd", "error", "@x")])
+    fb_plan.write_results_csv(str(out), [(("-A1",), "id", "created", ""), (("ok",), "=cmd", "error", "@x")])
     rows = list(csv.reader(out.open(encoding="utf-8")))
     assert rows[1][0] == "'-A1" and rows[2][1] == "'=cmd" and rows[2][3] == "'@x" and rows[2][0] == "ok"
 
@@ -1363,30 +1198,8 @@ def test_the_environment_lookup_runs_inside_the_write_transaction(tmp_audit_stor
 # ---------------------------------------------------------------------------
 # Opus review round 1 follow-ups
 # ---------------------------------------------------------------------------
-def test_policy_put_goes_out_without_rate_limit_waits_and_after_a_fresh_wait(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-    client = PolicyClient(_policy())
-    _with_client(serve, client)
-    assert _assign(base_url, BASE_BODY).status_code == 200
-    assert client.put_waits == [False] and client.waits == 1
 
 
-def test_a_429_on_the_policy_put_re_waits_and_re_reads_before_retrying(matrix_server):
-    base_url, serve = matrix_server
-    _seed_owner_a_with_session(serve)
-
-    class Limited(PolicyClient):
-        def update_security_policy(self, policy_id, body, rate_limit_wait=True):
-            if not getattr(self, "limited_once", False):
-                self.limited_once = True
-                raise engine.OpaApiError(429, "u", "slow down")
-            super().update_security_policy(policy_id, body, rate_limit_wait)
-
-    client = Limited(_policy())
-    _with_client(serve, client)
-    assert _assign(base_url, BASE_BODY).status_code == 200
-    assert client.waits == 2 and client.gets == 4 and len(client.puts) == 1  # first read, 2 re-reads, final read
 
 
 def test_http_json_request_without_rate_limit_wait_neither_waits_nor_retries(monkeypatch, no_sleep):
@@ -1395,7 +1208,7 @@ def test_http_json_request_without_rate_limit_wait_neither_waits_nor_retries(mon
     opener = _ScriptedOpener([_FakeHTTPError(url, 429, _headers(Retry_After="5")), _Resp(b"{}")])
     monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
     with pytest.raises(engine.OpaApiError) as exc_info:
-        engine.http_json_request("PUT", url, body={}, rate_limit_wait=False)
+        engine.http_json_request("PUT", url, body={}, rate_limit_wait=False, allow_methods=WRITE_ALLOWED)
     assert exc_info.value.status == 429 and no_sleep == [] and opener.calls == ["PUT"]
     with engine._rate_limit_lock:
         engine._rate_limit_state.pop("nowait.example.com", None)
@@ -1625,7 +1438,7 @@ def test_a_bare_retry_after_429_is_waited_out_by_the_caller(monkeypatch, no_slee
     opener = _ScriptedOpener([_FakeHTTPError(url, 429, _headers(Retry_After="30"))])
     monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
     with pytest.raises(engine.OpaApiError):
-        engine.http_json_request("PUT", url, body={}, rate_limit_wait=False)
+        engine.http_json_request("PUT", url, body={}, rate_limit_wait=False, allow_methods=WRITE_ALLOWED)
     assert no_sleep == []
     engine._wait_if_rate_limited(url)
     assert no_sleep and 29 <= no_sleep[0] <= 31 + engine.RATE_LIMIT_WAIT_BUFFER_SECS

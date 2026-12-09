@@ -104,19 +104,9 @@ ROUTE_TABLE = (
     R("POST", "/api/environments/:name/okta_snapshots/capture", "env"),
     R("POST", "/api/environments/:name/okta_admins/export_log", "env"),
     R("POST", "/api/access/bootstrap/start", "session"),
-    R("POST", "/api/resource_groups", "session"),
-    R("POST", "/api/resource_groups/:rg/projects", "session"),
-    R("POST", "/api/resource_groups/:rg/projects/:project/folders/:folder/policy", "session"),
-    R("POST", "/api/groups", "session"),
-    R("POST", "/api/service_account/groups", "session"),
-    R("POST", "/api/csv", "open"),
-    R("POST", "/api/preview", "session"),
-    R("POST", "/api/execute", "session"),
     R("POST", "/api/access/users/:user/resource_access", "session"),
     R("DELETE", "/api/archives/:id", "admin"),
     R("DELETE", "/api/environments/:name", "env"),
-    R("DELETE", "/api/resource_groups/:rg/projects/:project/folders/:folder", "session"),
-    R("DELETE", "/api/groups/:group/members/:member", "session"),
     # --- 5.58.2 (rebased in) ---
     R("GET", "/api/server_health", "admin", "5.58.2"),
     R("GET", "/api/diagnostics", "admin", "5.58.2"),
@@ -133,6 +123,15 @@ ROUTE_TABLE = (
     R("GET", "/api/alerts/settings", "admin", "5.59.0"),
     R("POST", "/api/alerts/settings", "admin", "5.59.0"),
     R("POST", "/api/alerts/test", "admin", "5.59.0"),
+    # --- 5.62.0: add-ons. Core knows only these; an add-on's own routes get their templates when it is loaded (add_templates), and
+    # anything else under its prefix is the catch-all below (so no path, id or query of an add-on is ever a log label).
+    R("GET", "/api/addons", "open", "5.62.0"),
+    R("POST", "/api/addons/enable", "admin", "5.62.0"),
+    R("POST", "/api/addons/disable", "admin", "5.62.0"),
+    R("POST", "/api/addons/unlock", "open", "5.62.0"),
+    R("GET", "/api/addons/:name/:route", "open", "5.62.0"),
+    R("POST", "/api/addons/:name/:route", "open", "5.62.0"),
+    R("DELETE", "/api/addons/:name/:route", "open", "5.62.0"),
 )
 
 TEMPLATES = frozenset(r.template for r in ROUTE_TABLE)
@@ -151,12 +150,26 @@ def _compile(template):
 _COMPILED = tuple((r.method, _compile(r.template), r.template) for r in ROUTE_TABLE)
 
 
+_ADDON_TEMPLATES = []   # [(method, compiled, template)] registered while an add-on is loaded (see addons.load)
+
+
+def add_templates(rows):
+    """5.62.0: rows of (method, template) for a loaded add-on's routes, with `:name` segments. Replaces what that add-on gave before."""
+    for method, template in rows:
+        entry = (method, _compile(template), template)
+        if entry[2] not in [e[2] for e in _ADDON_TEMPLATES if e[0] == method]:
+            _ADDON_TEMPLATES.append(entry)
+
+
 def template_for(method, path):
     """The route template for a request, or `other` (an /api path or /healthz
     that matches nothing) or `static` (anything else). `path` may carry a
     query string; it is dropped. Exact matches win over parameterised ones,
     and the first parameterised match in table order wins."""
     path = path.split("?", 1)[0].split("#", 1)[0]
+    for m, rx, template in _ADDON_TEMPLATES:
+        if m == method and rx.match(path):
+            return template
     if path in TEMPLATES:
         for r in ROUTE_TABLE:
             if r.method == method and r.template == path:

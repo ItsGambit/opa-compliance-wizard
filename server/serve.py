@@ -26,7 +26,6 @@ import errno
 import csv as _csv
 import hashlib
 import hmac
-import io
 import json
 import re
 import os
@@ -48,6 +47,7 @@ from urllib.parse import urlparse, parse_qs, unquote, urlencode
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 import create_secret_folders as engine  # noqa: E402
+import addons  # noqa: E402  (5.62.0: the add-on boundary)
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import error_tracker as _error_tracker  # noqa: E402
@@ -77,12 +77,6 @@ def _free_bytes(path):
 
 def _csv_dir():
     return Path(os.environ["OPA_DATA_DIR"]) if os.environ.get("OPA_DATA_DIR") else PROJECT_ROOT
-
-# Real-world Group Push/SCIM propagation can take well over the old 7.5s
-# window (5 x 1.5s) under load -- 20 x 1.5s = 30s gives real syncs more
-# room before the UI falls back to the "still propagating, refresh" message.
-GROUP_PUSH_PROPAGATION_RETRIES = 20
-GROUP_PUSH_PROPAGATION_DELAY_SECS = 1.5
 
 # Generous cap for this API's JSON bodies (the largest realistic payload is
 # a CSV-derived folder tree with a few thousand rows) -- rejecting anything
@@ -222,6 +216,9 @@ ENV_CHANGE_ACTION_TYPES = (
     # 5.59.0: alert destinations and conditions. A save is an MFA-approved change; the webhook address and the mail password are
     # held in memory for the approval round trip (like the environment form's secrets) and never written to the pending action.
     "alerts.update",
+    # 5.62.0: add-ons. Turning one on or off is a Settings change (a fresh MFA, like the rest); the Folder Builder unlock is its
+    # own type so it never opens Settings (it is not in SETTINGS_RENEWING_ACTION_TYPES, and no Settings approval opens it; nor do these two renew the Settings unlock).
+    "addon.enable", "addon.disable", "folder_builder.unlock",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -906,19 +903,6 @@ def _patch_scan_member_removed(environment_id, group_id, user_name):
     except Exception as exc:
         engine.log_error("scan", "op.warning", "The stored OPA scan could not be updated after a group change; the next scan corrects it.", exc, level="WARN")
     return patched
-
-
-# ENG2-05: wizard writes to one security policy are serialised (see the
-# policy route). Keyed by (environment_id, policy_id); the dict only ever
-# holds one small lock per policy the wizard has written to.
-POLICY_WRITE_ATTEMPTS = 3  # a 429 on the policy PUT: wait, re-read, re-compare, retry
-_policy_write_locks_guard = threading.Lock()
-_policy_write_locks = {}
-
-
-def _policy_write_lock(environment_id, policy_id):
-    with _policy_write_locks_guard:
-        return _policy_write_locks.setdefault((environment_id, policy_id), threading.Lock())
 
 
 # Deep evidence-chain verification (5.40.6). A deep check re-reads and
@@ -2811,25 +2795,6 @@ def activate_environment(owner_key, name, environment_id=None):
 # ---------------------------------------------------------------------------
 # Folder-tree helpers
 # ---------------------------------------------------------------------------
-def _row_dict(path, folder_id, status, error_message):
-    return {"path": "/".join(path), "folder_id": folder_id, "status": status, "error_message": error_message}
-
-
-def _plan_dict(ordered_paths, existing, collisions, name_in_use=None, case_variants=None):
-    name_in_use = name_in_use or {}
-    return {
-        "tree": [
-            {"path": "/".join(p), "depth": len(p) - 1, "exists": p in existing, "folder_id": existing.get(p, ""),
-             # ENG2-02: a same-named folder elsewhere in the project (never
-             # adopted; OPA decides on the create) -- None when there is none.
-             "name_in_use_at": name_in_use.get(p)}
-            for p in ordered_paths
-        ],
-        "collisions": {name: ["/".join(p) for p in paths] for name, paths in collisions.items()},
-        "case_variants": [["/".join(p) for p in paths] for paths in (case_variants or {}).values()],
-    }
-
-
 def _safe_csv_path(filename):
     """Only allow a bare filename ending in .csv, resolved inside PROJECT_ROOT
     (no path traversal via '..' or absolute paths). A name containing a path
@@ -2840,85 +2805,6 @@ def _safe_csv_path(filename):
     if not name or name != raw or "\\" in raw or not name.lower().endswith(".csv"):
         raise ValueError("filename must be a bare name ending in .csv")
     return _csv_dir() / name
-
-
-# SRV-06 (external review, 2026-10-05): POST /api/csv could create or
-# overwrite ANY bare *.csv in the project root -- including an Okta System
-# Log export waiting to be imported via /sync/import_csv, or a
-# folders_result_*.csv execution record. Writes are now limited to
-# folder-template files: a conservative name, never a result file, and an
-# existing file is only overwritten if it already is a folder template
-# (header path,description). New files are capped in number so an
-# authenticated caller can't fill the disk one 5 MB body at a time.
-# ASCII-only and case-sensitive on purpose: re.IGNORECASE would also accept
-# Unicode look-alikes (U+017F matches "s"), slipping past the result-file
-# prefix check, and a ".CSV" name would escape the case-sensitive
-# "*.csv" listing (and the file cap) on Linux.
-_CSV_WRITE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._() -]{0,120}\.csv$", re.ASCII)
-_CSV_RESULT_PREFIX = "folders_result_"
-FOLDER_TEMPLATE_FIELDS = ["path", "description"]
-MAX_PROJECT_CSV_FILES = 500
-
-
-def _writable_template_csv_path(filename):
-    """Resolves a POST /api/csv target, raising ValueError (-> 400) for a
-    bad name and _CsvWriteRefused (-> 409) for a file that must not be
-    overwritten."""
-    csv_path = _safe_csv_path(filename)
-    name = csv_path.name
-    if not _CSV_WRITE_NAME_RE.match(name):
-        raise ValueError("filename may only use ASCII letters, digits, spaces and . _ ( ) - and must end in lower-case .csv")
-    if name.casefold().startswith(_CSV_RESULT_PREFIX):
-        raise _CsvWriteRefused(f"{name} is an execution result record and can't be overwritten -- save under another name.")
-    if csv_path.exists() and csv_path.stat().st_size > 0:
-        try:
-            with open(csv_path, newline="", encoding="utf-8-sig") as f:
-                header = next(_csv.reader(f), None)
-        except (OSError, UnicodeDecodeError, _csv.Error):
-            header = None
-        if [h.strip().lower() for h in (header or [])] != FOLDER_TEMPLATE_FIELDS:
-            raise _CsvWriteRefused(f"{name} exists and is not a folder-template CSV (path,description) -- "
-                                   "save under another name.")
-    elif _count_template_csv_files() >= MAX_PROJECT_CSV_FILES:
-        raise _CsvWriteRefused(f"Too many CSV files in the project folder (limit {MAX_PROJECT_CSV_FILES}) -- "
-                               "remove some or overwrite an existing template.")
-    return csv_path
-
-
-def _count_template_csv_files():
-    """CSV files in the project root that count toward the cap: any case of
-    the .csv extension, excluding /api/execute's own folders_result_* records
-    (which must never block saving a template)."""
-    try:
-        names = os.listdir(_csv_dir())
-    except OSError:
-        return 0
-    return sum(1 for n in names if n.casefold().endswith(".csv") and not n.casefold().startswith(_CSV_RESULT_PREFIX))
-
-
-class _CsvWriteRefused(Exception):
-    """POST /api/csv target exists but must not be overwritten (409)."""
-
-
-def _run_pipeline(active_client, rows, resource_group_id, project_id):
-    """Shared by /api/preview and /api/execute: parse -> validate -> collision
-    check -> existing-folder lookup. Returns (ordered_paths, descriptions,
-    existing, collisions, invalid_names). Takes the client explicitly
-    (a snapshot the caller took at the start of its request) rather than
-    reading the module-level `client` global itself -- see the note on
-    request-scoped client snapshots above do_GET."""
-    if not isinstance(rows, list):
-        raise ValueError("rows must be a list")
-    ordered_paths, descriptions = engine.parse_rows(rows, warn=False)
-    invalid_names = [
-        {"path": "/".join(p), "name": p[-1]}
-        for p in ordered_paths
-        if not engine.is_valid_folder_name(p[-1])
-    ]
-    collisions = engine.detect_name_collisions(ordered_paths)
-    case_variants = engine.detect_case_variant_names(ordered_paths)
-    existing, name_in_use = engine.resolve_existing_folders(active_client, resource_group_id, project_id, ordered_paths)
-    return ordered_paths, descriptions, existing, collisions, invalid_names, name_in_use, case_variants
 
 
 def _validate_ids(**ids):
@@ -2968,6 +2854,9 @@ _ENV_CHANGE_EXECUTORS = {
     "settings.unlock": "_exec_settings_unlock",
     "evidence_package.build": "_exec_evidence_package_build",
     "alerts.update": "_exec_alerts_update",
+    "addon.enable": "_exec_addon_enable",
+    "addon.disable": "_exec_addon_disable",
+    "folder_builder.unlock": "_exec_folder_builder_unlock",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -3001,6 +2890,45 @@ class _ClientWriter:
 def from_client_socket(exc):
     """True only for a connection error raised while writing to the client's own socket (see _ClientWriter)."""
     return isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)) and bool(getattr(exc, "_ocw_client_write", False))
+
+
+class _AddonRequest:
+    """What an add-on's handler is given: the request, who is calling, which environment, and a few things only core can do
+    (send the answer, write an audit entry, patch the stored scan). It carries core's read clients; the add-on builds its own
+    write client from its own credential."""
+
+    def __init__(self, handler, loaded, route, match, method, path, payload, qs, owner_key, engine_owner, actor_email, actor_sub,
+                 client, okta_client, env_name, env_id):
+        self._h, self._loaded, self._route = handler, loaded, route
+        self.method, self.path, self.payload, self.qs = method, path, payload, qs
+        self.params = match.groupdict()
+        self.owner_key, self.engine_owner, self.actor_email, self.actor_sub = owner_key, engine_owner, actor_email, actor_sub
+        self.client, self.okta_client, self.env_name, self.env_id = client, okta_client, env_name, env_id
+        self.hosted = _step_up_required_for_changes()
+
+    def send_json(self, status, body):
+        return self._h._send_json(status, body)
+
+    def audit(self, action, details=None):
+        """Writes one audit entry. Only an action the add-on declared when it registered is accepted."""
+        if not addons.audit_allowed(self._loaded.name, action):
+            raise RuntimeError(f"audit action {action!r} was not declared by the add-on")
+        details = dict(details or {})
+        if self._route.unlock and self.hosted:
+            details["step_up_verified"] = True
+        return self._h._log_audit_event(self.actor_email, self.actor_sub, action, details)
+
+    def can_admin(self):
+        return _can_admin(self.owner_key, self._h.headers)
+
+    def csv_dir(self):
+        return _csv_dir()
+
+    def require_okta_client(self):
+        return _require_okta_client(self._h._send_json, self.okta_client)
+
+    def patch_scan_member_removed(self, group_id, user_name):
+        return _patch_scan_member_removed(self.env_id, group_id, user_name)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -3770,6 +3698,7 @@ class Handler(SimpleHTTPRequestHandler):
         # in memory) -- drop them all, not just the caller's.
         _drop_sessions_for_environment(result["environment_id"])
         _forget_environment_jobs(result["environment_id"])
+        addons.notify_environment_deleted(result["environment_id"])   # 5.62.0: an add-on forgets what it kept for this environment
         if result.get("opa_scan_removed"):
             self._log_audit_event(actor_email, actor_sub, "access_scan.cache_purged",
                                   {"environment_id": result["environment_id"], "reason": "archive_purged" if purge_archive else "environment_deleted"})
@@ -4240,6 +4169,116 @@ class Handler(SimpleHTTPRequestHandler):
         """(actor_sub, issuer, session fingerprint) of this request for the Settings unlock; sub or fingerprint may be None."""
         _owner_key, _e, _em, actor_sub = self._caller()
         return actor_sub, _issuer_from_headers(self.headers) or "", _session_fingerprint(self.headers)
+
+    # -----------------------------------------------------------------
+    # 5.62.0: add-ons (core's side of the boundary; see addons.py)
+    # -----------------------------------------------------------------
+    def _exec_addon_enable(self, params, dry_run, via_step_up):
+        """Turn an installed add-on on. Administrators only; behind a fresh MFA in hosted mode (like every Settings change).
+        The add-on is checked (signature, key, every file) before anything is imported, and a refusal is audited."""
+        owner_key, _eo, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to turn an add-on on."}
+        name = params.get("name")
+        if name not in addons.ADDONS:
+            return 400, {"error": "Unknown add-on."}
+        if dry_run:
+            st = addons.status(name)
+            if not st["installed"]:
+                return 409, {"error": "This add-on is not installed on this server. Install it first (see the add-on page in the docs).",
+                             "reason": "not_installed"}
+            if st["state"] == "refused":
+                return 409, {"error": st["reason_text"], "reason": st["reason"]}
+            return None, None
+        try:
+            addons.enable(name, actor=actor_email or actor_sub)
+        except addons.AddonError as exc:
+            self._log_audit_event(actor_email, actor_sub, "addon.refused", {"name": name, "reason": exc.code, "when": "enable"})
+            return 409, {"error": str(exc), "reason": exc.code}
+        st = addons.status(name)
+        details = {"name": name, "version": st["version"], "signed_by": st["signed_by"]}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._log_audit_event(actor_email, actor_sub, "addon.enabled", details)
+        return 200, {"addon": st}
+
+    def _exec_addon_disable(self, params, dry_run, via_step_up):
+        owner_key, _eo, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to turn an add-on off."}
+        name = params.get("name")
+        if name not in addons.ADDONS:
+            return 400, {"error": "Unknown add-on."}
+        if dry_run:
+            return None, None
+        addons.disable(name, actor=actor_email or actor_sub)
+        details = {"name": name}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._log_audit_event(actor_email, actor_sub, "addon.disabled", details)
+        return 200, {"addon": addons.status(name)}
+
+    def _exec_folder_builder_unlock(self, params, dry_run, via_step_up):
+        """The Folder Builder unlock: this user, this gate and this login session may change things in OPA and Okta for
+        ADDON_UNLOCK_SECONDS after a fresh MFA. Its own window, never Settings. Local mode has no MFA: it answers at once."""
+        if not _step_up_required_for_changes():
+            return 200, {"mode": "local", "mfa": False, "seconds_left": 0}
+        if addons.active("folder-builder") is None:
+            return 404, {"error": "not found"}
+        actor_sub, issuer, fingerprint = self._unlock_identity()
+        if not actor_sub or not fingerprint:
+            return 403, {"error": "Could not tell which sign-in session this is. Sign in again.", "reason": "no_session"}
+        if dry_run:
+            return None, None
+        if params.get("session") != fingerprint:
+            return 409, {"error": "You signed in again while approving. Nothing was unlocked; start again.", "reason": "session_changed"}
+        left = addons.unlock("folder-builder", actor_sub, issuer, fingerprint)
+        _o, _e, actor_email, _s = self._caller()
+        self._log_audit_event(actor_email, actor_sub, "folder_builder.unlocked", {
+            "ttl_seconds": left, "step_up_verified": True, "action_id": self.headers.get("X-Auth-Action-Id") or ""})
+        return 200, {"seconds_left": left}
+
+    def _addons_status(self, owner_key):
+        """GET /api/addons. Anyone signed in learns whether an add-on is on (the menu needs it) and, in hosted mode, how long
+        their own unlock has left; only administrators see anything about files, keys or why one was refused."""
+        admin = _can_admin(owner_key, self.headers)
+        out = {}
+        for name in addons.ADDONS:
+            item = addons.status(name, detail=admin)
+            if item.get("active"):
+                _o, _e, _m, actor_sub = self._caller()
+                fp = _session_fingerprint(self.headers)
+                item["unlock"] = {"required": _step_up_required_for_changes(),
+                                  "seconds_left": addons.unlock_seconds_left(name, actor_sub, _issuer_from_headers(self.headers) or "", fp)}
+            out[name] = item
+        body = {"addons": out, "mode": "hosted" if _step_up_required_for_changes() else "local"}
+        if admin:
+            body["refused_writes"] = engine.write_refusal_count()
+        return body
+
+    def _addon_dispatch(self, method, path, payload, qs):
+        """A request under an add-on's own prefix. Core does everything that is about WHO: it finds the add-on's route, the
+        caller's environment, the permission, and for a change the fresh second factor; only then does the add-on's handler run.
+        An add-on that is not turned on has no routes: 404 for everyone."""
+        found = addons.find_route(method, path)
+        if found is None:
+            return self._send_json(404, {"error": "not found"})
+        loaded, route, match = found
+        owner_key, engine_owner, actor_email, actor_sub = self._caller()
+        client, okta_client, env_name, env_id = _session_snapshot(owner_key)
+        if route.needs_env:
+            if not _require_client(self._send_json, client):
+                return
+            if route.capability and self._capability_refused(engine_owner, env_id, (route.capability,)):
+                return
+        if route.unlock and _step_up_required_for_changes():
+            sub, issuer, fingerprint = self._unlock_identity()
+            if not addons.unlock_seconds_left(loaded.name, sub, issuer, fingerprint):
+                return self._send_json(403, {"error": "Confirm with MFA to change things in OPA or Okta.", "step_up_required": True,
+                                             "scope": "folder_builder", "reason": "folder_builder_locked"})
+        req = _AddonRequest(self, loaded, route, match, method, path, payload, qs, owner_key, engine_owner, actor_email, actor_sub,
+                            client, okta_client, env_name, env_id)
+        return route.handler(req)
 
     def _exec_settings_unlock(self, params, dry_run, via_step_up):
         """5.53.0: opens Settings and Updates for this user, this gate and this login session for SETTINGS_UNLOCK_TTL_SECONDS.
@@ -4840,6 +4879,13 @@ class Handler(SimpleHTTPRequestHandler):
                     # the WARN lines above in the journal have them.
                     return self._send_json(200, {"status": status})
                 return self._send_json(200, {"status": status, "version": engine.SCRIPT_VERSION, "checks": checks})
+
+            if path == "/api/addons":
+                # 5.62.0: which add-ons are on (anyone signed in); the detail only for administrators.
+                return self._send_json(200, self._addons_status(owner_key))
+
+            if path.startswith("/api/addons/folder-builder/"):
+                return self._addon_dispatch("GET", path, None, qs)
 
             if path == "/api/status":
                 # 5.59.0: any signed-in person. State only, no numbers and no detail; built from memory, so it answers
@@ -5844,7 +5890,30 @@ class Handler(SimpleHTTPRequestHandler):
                     self.wfile.write(shell)
                 return
 
+        extra = addons.asset_file(path)   # 5.62.0: the built interface of an add-on that is turned on
+        if extra is not None:
+            return self._send_add_on_asset(extra)
+
         super().do_GET()
+
+    def _send_add_on_asset(self, file_path):
+        try:
+            with open(file_path, "rb") as fh:
+                body = fh.read(8 * 1024 * 1024 + 1)
+        except OSError:
+            return self._send_json(404, {"error": "not found"})
+        if len(body) > 8 * 1024 * 1024:
+            return self._send_json(404, {"error": "not found"})
+        ctype = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "map": "application/json"}.get(
+            file_path.suffix.lstrip("."), "application/octet-stream")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     # -----------------------------------------------------------------
     def do_POST(self):
@@ -5869,6 +5938,39 @@ class Handler(SimpleHTTPRequestHandler):
         local_client, local_okta_client, _local_env_name, _local_env_id = _session_snapshot(owner_key)
         try:
             payload = self._read_json_body()
+
+            if path == "/api/addons/enable":
+                # 5.62.0: turning an installed add-on on. Administrators, behind the Settings unlock; hosted mode then needs a fresh
+                # MFA approval (202, finished through /api/environment_changes/save). Installing is not done here: it needs root on the
+                # server (docs/folder-builder-addon.md).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to turn an add-on on."})
+                if not self._require_settings_unlock():
+                    return
+                name = payload.get("name") if isinstance(payload, dict) else None
+                if name not in addons.ADDONS:
+                    return self._send_json(400, {"error": "Unknown add-on."})
+                return self._environment_change("addon.enable", {"name": name})
+
+            if path == "/api/addons/disable":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to turn an add-on off."})
+                if not self._require_settings_unlock():
+                    return
+                name = payload.get("name") if isinstance(payload, dict) else None
+                if name not in addons.ADDONS:
+                    return self._send_json(400, {"error": "Unknown add-on."})
+                return self._environment_change("addon.disable", {"name": name})
+
+            if path == "/api/addons/unlock":
+                # 5.62.0: the Folder Builder unlock (a fresh MFA, ten minutes). Asked for by the page when a change is refused.
+                name = payload.get("name") if isinstance(payload, dict) else None
+                if name != "folder-builder" or addons.active("folder-builder") is None:
+                    return self._send_json(404, {"error": "not found"})
+                return self._environment_change("folder_builder.unlock", {"name": name, "session": _session_fingerprint(self.headers)})
+
+            if path.startswith("/api/addons/folder-builder/"):
+                return self._addon_dispatch("POST", path, payload, parse_qs(urlparse(self.path).query))
 
             if path == "/api/health/check_now":
                 # 5.59.0: "Check now" on System health: the 15-minute checks and the integrity check, on request.
@@ -6415,333 +6517,6 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send_json(200, {"started": outcome["started"], "already_running": outcome["already_running"],
                                              "job_id": outcome["job_id"], "steps": engine.ACCESS_MODEL_STEPS})
 
-            if path == "/api/resource_groups":
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                name = (payload.get("name") or "").strip()
-                if not name:
-                    return self._send_json(400, {"error": "name is required"})
-                group_ids = payload.get("group_ids") or []
-                if not group_ids:
-                    return self._send_json(
-                        400, {"error": "At least one group is required to create a resource group in OPA."}
-                    )
-                created = local_client.create_resource_group(
-                    name, payload.get("description", ""), delegated_resource_admin_group_ids=group_ids
-                )
-                self._log_audit_event(actor_email, actor_sub, "resource_group.create", {
-                    "env_name": _local_env_name, "name": name, "resource_group_id": created.get("id"),
-                })
-                return self._send_json(201, {"resource_group": created})
-
-            if path.startswith("/api/resource_groups/") and path.endswith("/projects"):
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                rg_id = path[len("/api/resource_groups/"):-len("/projects")]
-                name = (payload.get("name") or "").strip()
-                if not rg_id or not name:
-                    return self._send_json(400, {"error": "resource_group_id (in URL) and name are required"})
-                engine.validate_resource_id(rg_id, "resource_group_id")
-                created = local_client.create_project(rg_id, name)
-                self._log_audit_event(actor_email, actor_sub, "project.create", {
-                    "env_name": _local_env_name, "resource_group_id": rg_id, "name": name, "project_id": created.get("id"),
-                })
-                return self._send_json(201, {"project": created})
-
-            if (path.startswith("/api/resource_groups/") and path.endswith("/policy")
-                    and "/projects/" in path and "/folders/" in path):
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                inner = path[len("/api/resource_groups/"):-len("/policy")]
-                rg_id, _, rest = inner.partition("/projects/")
-                proj_id, _, folder_part = rest.partition("/folders/")
-                folder_id = folder_part.rstrip("/")
-                if not rg_id or not proj_id or not folder_id:
-                    return self._send_json(400, {"error": "missing resource_group_id, project_id, or folder_id"})
-                _validate_ids(resource_group_id=rg_id, project_id=proj_id, folder_id=folder_id)
-
-                mode = payload.get("mode")
-                if mode not in ("new", "existing"):
-                    return self._send_json(400, {"error": "mode must be 'new' or 'existing'"})
-                # ENG2-05: every browser-supplied part is checked before any
-                # OPA call -- privileges must be real booleans ("false" used
-                # to grant), refs need ids, mfa has exactly its two fields.
-                privileges = engine.validate_secret_privilege_flags(payload.get("privileges"))
-                mfa = engine.validate_mfa_condition(payload.get("mfa"))
-                group_refs = engine.validate_principal_refs(payload.get("group_refs"), "group_refs")
-                workload_role_refs = engine.validate_principal_refs(payload.get("workload_role_refs"), "workload_role_refs")
-                rule_name = payload.get("rule_name")
-                if rule_name is not None and not isinstance(rule_name, str):
-                    return self._send_json(400, {"error": "rule_name must be a string"})
-                policy_id = payload.get("policy_id")
-                if mode == "existing":
-                    if not policy_id:
-                        return self._send_json(400, {"error": "policy_id is required to attach to an existing policy"})
-                    engine.validate_resource_id(policy_id, "policy_id")
-                # The folder must really be in this project, and its name
-                # (written into the rule's selector) comes from OPA, not from
-                # the request.
-                try:
-                    folder = local_client.get_folder(rg_id, proj_id, folder_id)
-                except engine.OpaApiError as exc:
-                    if exc.status in (400, 404):
-                        return self._send_json(400, {"error": "That folder was not found in this project."})
-                    raise
-                folder_name = (folder or {}).get("name") if isinstance(folder, dict) else None
-                if not isinstance(folder_name, str) or not folder_name:
-                    return self._send_json(502, {"error": "OPA returned the folder without a name; try again."})
-                rule_name = (rule_name or "").strip() or f"{folder_name}-access"
-
-                if mode == "new":
-                    name = (payload.get("name") or "").strip()
-                    if not name:
-                        return self._send_json(400, {"error": "name is required to create a new policy"})
-                    policy_body = {
-                        "name": name,
-                        "description": payload.get("description", ""),
-                        "active": True,
-                        "type": "default",
-                        "resource_group": {"id": rg_id},
-                        "principals": engine.merge_principals(None, group_refs, workload_role_refs),
-                        "rules": [],
-                    }
-                    engine.upsert_folder_rule_in_policy(policy_body, folder_id, folder_name, rule_name, privileges, mfa=mfa)
-                    created = local_client.create_security_policy(policy_body)
-                    self._log_audit_event(actor_email, actor_sub, "policy.create", {
-                        "env_name": _local_env_name, "resource_group_id": rg_id, "folder_id": folder_id,
-                        "policy_name": name, "policy_id": created.get("id"),
-                    })
-                    return self._send_json(201, {"policy": engine.summarize_security_policy(created)})
-
-                # ENG2-05 (external review, 2026-10-05): PUT replaces the whole
-                # policy and OPA offers no ETag/If-Match for it (checked
-                # against the OPA OpenAPI spec), so this was an unconditional
-                # read-modify-write: a change made in the OPA console (a group
-                # REMOVED from principals) or by another wizard request
-                # between the GET and the PUT was silently undone. Now wizard
-                # writes to one policy are serialised, and the policy is
-                # re-read right before the PUT -- if it changed, nothing is
-                # written and the admin is asked to reload (409). That narrows
-                # the window to one round trip; it cannot close it.
-                with _policy_write_lock(_local_env_id, policy_id):
-                    current = local_client.get_security_policy(policy_id)
-                    if not isinstance(current, dict):
-                        return self._send_json(502, {"error": "OPA returned an unreadable policy; try again."})
-                    if (current.get("resource_group") or {}).get("id") != rg_id:
-                        return self._send_json(400, {"error": "That policy does not belong to this resource group."})
-                    before = engine.policy_fingerprint(current)
-                    working = json.loads(json.dumps(current))
-                    working["principals"] = engine.merge_principals(working.get("principals"), group_refs, workload_role_refs)
-                    # UI-01: a rule whose selector already names more than
-                    # just this one folder can't be safely replaced from
-                    # this single-folder form -- refuse rather than
-                    # silently dropping the other folders' access.
-                    try:
-                        engine.upsert_folder_rule_in_policy(working, folder_id, folder_name, rule_name, privileges, mfa=mfa)
-                    except engine.MultiTargetRuleError as exc:
-                        return self._send_json(409, {"error": str(exc)})
-                    # The re-read and the PUT go out back to back: any
-                    # rate-limit wait happens BEFORE the re-read, and the
-                    # PUT itself never waits (a 429 on it re-waits and
-                    # re-reads here, a few times at most). Otherwise a
-                    # minute-long wait between the compare and the write
-                    # would reopen the window this check exists to close.
-                    for attempt in range(POLICY_WRITE_ATTEMPTS):
-                        local_client.wait_for_rate_limit()
-                        latest = local_client.get_security_policy(policy_id)
-                        if engine.policy_fingerprint(latest) != before:
-                            return self._send_json(409, {
-                                "error": "This policy was changed in OPA while your change was being prepared. "
-                                         "Nothing was saved -- reload the policy and try again.",
-                            })
-                        try:
-                            local_client.update_security_policy(policy_id, working, rate_limit_wait=False)
-                            break
-                        except engine.OpaApiError as exc:
-                            if exc.status != 429 or attempt == POLICY_WRITE_ATTEMPTS - 1:
-                                raise
-                    updated = local_client.get_security_policy(policy_id)
-                self._log_audit_event(actor_email, actor_sub, "policy.update", {
-                    "env_name": _local_env_name, "resource_group_id": rg_id, "folder_id": folder_id,
-                    "policy_id": policy_id,
-                })
-                return self._send_json(200, {"policy": engine.summarize_security_policy(updated)})
-
-            if path == "/api/groups":
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                if not _require_okta_client(self._send_json, local_okta_client):
-                    return
-                name = (payload.get("name") or "").strip()
-                if not name:
-                    return self._send_json(400, {"error": "name is required"})
-
-                app = local_okta_client.find_privileged_access_app()
-                okta_group = local_okta_client.create_group(name, payload.get("description", ""))
-                local_okta_client.create_group_push_mapping(app["id"], okta_group["id"], name)
-
-                opa_group = None
-                for _attempt in range(GROUP_PUSH_PROPAGATION_RETRIES):
-                    matches = local_client.list_groups(contains=name)
-                    opa_group = next((g for g in matches if g.get("name") == name), None)
-                    if opa_group:
-                        break
-                    time.sleep(GROUP_PUSH_PROPAGATION_DELAY_SECS)
-
-                if not opa_group:
-                    self._log_audit_event(actor_email, actor_sub, "group.create", {
-                        "env_name": _local_env_name, "name": name, "visible_in_opa": False,
-                    })
-                    return self._send_json(202, {
-                        "created_in_okta": True,
-                        "pushed": True,
-                        "visible_in_opa": False,
-                        "message": f"Group '{name}' was created in Okta and pushed, but hasn't appeared in "
-                                   "OPA yet. Try refreshing the group list in a few seconds.",
-                    })
-
-                # Every group this dashboard creates is meant to be usable
-                # by the dashboard itself (as a resource-group's
-                # delegated_resource_admin_groups, or a policy principal)
-                # without an extra manual step -- add the service account
-                # running this dashboard to it now. Non-blocking: the group
-                # was still created successfully either way, so a failure
-                # here (e.g. this service account lacks the pam_admin role
-                # this write requires) is surfaced as a warning, not an
-                # error, and never undoes the group creation itself.
-                service_account_added = False
-                service_account_warning = None
-                try:
-                    me = local_client.get_current_user()
-                    local_client.add_user_to_group(name, me["name"])
-                    service_account_added = True
-                except engine.OpaApiError as exc:
-                    service_account_warning = (
-                        f"Group created, but couldn't automatically add the service account to it: {exc}"
-                    )
-
-                self._log_audit_event(actor_email, actor_sub, "group.create", {
-                    "env_name": _local_env_name, "name": name, "visible_in_opa": True,
-                    "group_id": (opa_group or {}).get("id"),
-                })
-                return self._send_json(201, {
-                    "created_in_okta": True,
-                    "pushed": True,
-                    "visible_in_opa": True,
-                    "group": opa_group,
-                    "service_account_added": service_account_added,
-                    "service_account_warning": service_account_warning,
-                })
-
-            if path == "/api/service_account/groups":
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                group_id = payload.get("group_id")
-                if not group_id:
-                    return self._send_json(400, {"error": "group_id is required"})
-                group = next((g for g in local_client.list_groups() if g.get("id") == group_id), None)
-                if not group:
-                    return self._send_json(404, {"error": f"Unknown group id '{group_id}'"})
-                me = local_client.get_current_user()
-                local_client.add_user_to_group(group["name"], me["name"])
-                self._log_audit_event(actor_email, actor_sub, "service_account.join_group", {
-                    "env_name": _local_env_name, "group_id": group_id,
-                })
-                return self._send_json(200, {"added": True, "group_id": group_id})
-
-            if path == "/api/csv":
-                try:
-                    csv_path = _writable_template_csv_path(payload.get("file"))
-                except _CsvWriteRefused as exc:
-                    return self._send_json(409, {"error": str(exc)})
-                rows = payload.get("rows") or []
-                if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
-                    return self._send_json(400, {"error": "rows must be a list of objects"})
-                buf = io.StringIO()
-                writer = _csv.DictWriter(buf, fieldnames=FOLDER_TEMPLATE_FIELDS)
-                writer.writeheader()
-                for row in rows:
-                    writer.writerow({"path": row.get("path", ""), "description": row.get("description", "")})
-                # Atomic (temp file + os.replace): a crash mid-save can't
-                # leave a truncated template behind.
-                try:
-                    mode = csv_path.stat().st_mode & 0o777  # keep an existing template's permissions
-                except OSError:
-                    mode = 0o600
-                engine._atomic_write_text(str(csv_path), buf.getvalue(), mode=mode)
-                engine.log("INFO", f"Saved {len(rows)} row(s) to {csv_path.name}")
-                self._log_audit_event(actor_email, actor_sub, "csv.save", {
-                    "file": csv_path.name, "row_count": len(rows),
-                })
-                return self._send_json(200, {"saved": True, "file": csv_path.name, "row_count": len(rows)})
-
-            if path == "/api/preview":
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("live_read",)):
-                    return
-                rg_id = payload.get("resource_group_id")
-                proj_id = payload.get("project_id")
-                if not rg_id or not proj_id:
-                    return self._send_json(400, {"error": "resource_group_id and project_id are required"})
-                _validate_ids(resource_group_id=rg_id, project_id=proj_id)
-                ordered_paths, _descriptions, existing, collisions, invalid_names, name_in_use, case_variants = _run_pipeline(
-                    local_client, payload.get("rows") or [], rg_id, proj_id
-                )
-                result = _plan_dict(ordered_paths, existing, collisions, name_in_use, case_variants)
-                result["invalid_names"] = invalid_names
-                return self._send_json(200, result)
-
-            if path == "/api/execute":
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                rg_id = payload.get("resource_group_id")
-                proj_id = payload.get("project_id")
-                if not rg_id or not proj_id:
-                    return self._send_json(400, {"error": "resource_group_id and project_id are required"})
-                _validate_ids(resource_group_id=rg_id, project_id=proj_id)
-                ordered_paths, descriptions, existing, collisions, invalid_names, _name_in_use, _case = _run_pipeline(
-                    local_client, payload.get("rows") or [], rg_id, proj_id
-                )
-                if invalid_names:
-                    return self._send_json(
-                        400, {"error": "Invalid folder name(s); fix and retry.", "invalid_names": invalid_names}
-                    )
-                results = engine.execute_plan(local_client, rg_id, proj_id, ordered_paths, descriptions, existing)
-                output_path = _csv_dir() / f"folders_result_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
-                # ENG2-06: folders now exist -- a failure to write the results
-                # file must not also lose the audit entry and the response.
-                try:
-                    engine.write_results_csv(output_path, results)
-                    output_file = output_path.name
-                    engine.log("INFO", f"Execute complete: results written to {output_file}")
-                except OSError as exc:
-                    output_file = None
-                    engine.log_error("http", "op.error", "The execute finished, but its results file could not be written.", exc, level="ERROR")
-                self._log_audit_event(actor_email, actor_sub, "folders.execute", {
-                    "env_name": _local_env_name, "resource_group_id": rg_id, "project_id": proj_id,
-                    "output_file": output_file, "folder_count": len(results),
-                    "created": sum(1 for r in results if r[2] == "created"),
-                    "errors": sum(1 for r in results if r[2] == "error"),
-                })
-                return self._send_json(200, {
-                    "results": [_row_dict(*r) for r in results],
-                    "collisions": {name: ["/".join(p) for p in paths] for name, paths in collisions.items()},
-                    "output_file": output_file,
-                })
-
             if path.startswith("/api/access/users/") and path.endswith("/resource_access"):
                 if not _require_okta_client(self._send_json, local_okta_client):
                     return
@@ -6800,19 +6575,14 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._check_origin():
             return
         owner_key = _owner_key_from_headers(self.headers)
-        engine_owner = _engine_owner(owner_key)
-        actor_email = self.headers.get("X-Auth-User")
-        actor_sub = None if owner_key == LOCAL_OWNER_KEY_HEADER else owner_key
         _ensure_session_initialized(owner_key, self.headers)
-        # Snapshot for the folder-delete branch below -- see the identical
-        # note in do_GET/do_POST. The environment-delete branch legitimately
-        # clears this owner's session slot itself (that's the whole point
-        # of that branch).
-        local_client, _local_okta_client, local_env_name, _local_env_id = _session_snapshot(owner_key)
         try:
             if path.startswith("/api/archives/"):
                 archive_id = unquote(path[len("/api/archives/"):]).rstrip("/")
                 return self._environment_change("archive.purge", {"archive_id": archive_id})
+
+            if path.startswith("/api/addons/folder-builder/"):
+                return self._addon_dispatch("DELETE", path, None, qs)
 
             if path.startswith("/api/environments/"):
                 name = unquote(path[len("/api/environments/"):])
@@ -6820,56 +6590,6 @@ class Handler(SimpleHTTPRequestHandler):
                     "name": name, "id": (qs.get("id") or [None])[0],
                     "purge_archive": (qs.get("purge_archive") or ["0"])[0] in ("1", "true"),
                 })
-
-            if (path.startswith("/api/resource_groups/") and "/projects/" in path
-                    and "/folders/" in path):
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                inner = path[len("/api/resource_groups/"):]
-                rg_id, _, rest = inner.partition("/projects/")
-                proj_id, _, folder_id = rest.partition("/folders/")
-                folder_id = folder_id.rstrip("/")
-                if not rg_id or not proj_id or not folder_id:
-                    return self._send_json(400, {"error": "missing resource_group_id, project_id, or folder_id"})
-                _validate_ids(resource_group_id=rg_id, project_id=proj_id, folder_id=folder_id)
-                # The raw API gives no cascade guarantee for a non-empty
-                # folder (see engine delete_folder docstring), so this
-                # dashboard refuses to delete one rather than risk
-                # orphaning or mass-deleting its contents.
-                items = local_client.list_folder_items(rg_id, proj_id, folder_id)
-                if items:
-                    return self._send_json(409, {
-                        "error": f"Folder is not empty ({len(items)} item(s) inside) -- "
-                                 "remove or move its contents first, then delete it."
-                    })
-                local_client.delete_folder(rg_id, proj_id, folder_id)
-                self._log_audit_event(actor_email, actor_sub, "folder.delete", {
-                    "env_name": local_env_name, "resource_group_id": rg_id, "project_id": proj_id,
-                    "folder_id": folder_id,
-                })
-                return self._send_json(200, {"deleted": folder_id})
-
-            if path.startswith("/api/groups/") and "/members/" in path:
-                if not _require_client(self._send_json, local_client):
-                    return
-                if self._capability_refused(engine_owner, _local_env_id, ("tenant_write",)):
-                    return
-                inner = path[len("/api/groups/"):]
-                group_id, _, user_name = inner.partition("/members/")
-                user_name = unquote(user_name.rstrip("/"))
-                if not group_id or not user_name:
-                    return self._send_json(400, {"error": "missing group_id or user_name"})
-                group = next((g for g in local_client.list_groups() if g.get("id") == group_id), None)
-                if not group:
-                    return self._send_json(404, {"error": f"Unknown group id '{group_id}'"})
-                local_client.remove_user_from_group(group["name"], user_name)
-                _patch_scan_member_removed(_local_env_id, group_id, user_name)
-                self._log_audit_event(actor_email, actor_sub, "group.remove_member", {
-                    "env_name": local_env_name, "group_id": group_id, "user_name": user_name,
-                })
-                return self._send_json(200, {"removed": True, "group_id": group_id, "user_name": user_name})
 
             return self._send_json(404, {"error": "not found"})
         except engine.CredentialStoreUnavailable as exc:
@@ -7214,6 +6934,7 @@ def main():
 
     _seen_owners.add(LOCAL_OWNER_KEY_HEADER)
     _try_activate_saved_environment(LOCAL_OWNER_KEY_HEADER)
+    addons.startup()   # 5.62.0: loads the add-ons that are turned on and genuine; a failure is shown, never fatal
 
     # 5.53.0: evidence packages never outlive the process that built them (their download window is 15 minutes).
     try:
