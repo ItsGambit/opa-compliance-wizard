@@ -31,7 +31,7 @@ already contains the finished web pages. On a server you do not download anythin
 | **Who it is for** | One person who wants to try it, build reports, or prepare evidence for an audit | A team that shares the archive, signs in with Okta, and wants it to fill up every day without anyone present |
 | **What you need** | Windows, macOS or Linux; Python 3.9 or newer; a browser; the five values above | A Debian 12+ or Ubuntu 22.04+ server with root access and a web address (DNS name); an Okta org (Identity Engine) where you can create an app and a group; the same five values |
 | **Daily sync runs** | Only while the tool is open and the computer is awake | Always |
-| **Sign-in** | None (it listens on your computer only) | Okta; changes and upgrades ask for a second factor |
+| **Sign-in** | None (it listens on your computer only) | Okta; settings changes, upgrades and evidence package builds ask for a fresh second factor |
 | **Time** | About 10 minutes of your work, plus the first sync | About 30 minutes, plus the first sync |
 | **Start here** | [Install on your computer](docs/install-computer.md) | [Install on a server](docs/install-server.md) |
 
