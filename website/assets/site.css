@@ -491,3 +491,104 @@ html:not(.no-js) .no-js-only { display: none; }
 
 /* The skip link moves focus to <main>; the page itself needs no ring. */
 main:focus { outline: none; }
+
+/* ── Guides: pages rendered from docs/*.md ──────────────────────────────── */
+.nav a[aria-current="true"] { color: var(--slate); box-shadow: inset 0 -2px 0 var(--tick); border-radius: 0; }
+@media (max-width: 860px) { .nav a[aria-current="true"] { box-shadow: inset 3px 0 0 var(--tick); padding-left: 14px; } html.no-js .nav a[aria-current="true"] { box-shadow: inset 0 -2px 0 var(--tick); padding-left: 10px; } }
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 0.9375rem; color: var(--ink-2); margin-bottom: 14px; }
+.crumbs a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 560; }
+.guide-head { padding-block: clamp(20px, 1rem + 2vw, 44px) clamp(24px, 3vw, 40px); }
+.guide-head h1 { max-width: 24ch; }
+.guide-meta { margin-top: 16px; font-size: 0.9375rem; line-height: 1.5; color: var(--ink-2); max-width: 44rem; }
+.guide { display: grid; gap: 28px; padding-block: 28px clamp(56px, 8vw, 96px); }
+.guide > * { min-width: 0; }
+.guide-toc { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 4px 18px; font-size: 0.9688rem; line-height: 1.4; }
+.guide-toc h2 { font-size: 1rem; letter-spacing: -0.005em; }
+.guide-toc summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; list-style: none; border-radius: 6px; }
+.guide-toc summary::-webkit-details-marker { display: none; }
+.guide-toc summary::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg) translateY(-3px); }
+.guide-toc details[open] summary::after { transform: rotate(-135deg) translateY(-2px); }
+.guide-toc details[open] { padding-bottom: 8px; }
+.guide-toc ol { list-style: none; padding: 0; margin: 0; }
+.guide-toc a[aria-current] { color: var(--slate); font-weight: 600; }
+.guide-toc li { margin: 0; }
+.guide-toc a { display: flex; align-items: center; min-height: 44px; padding: 4px 0; color: var(--ink-2); text-decoration: none; }
+.guide-toc a:hover { color: var(--ink); text-decoration: underline; }
+.guide-toc ol + p { margin-top: 6px; border-top: 1px solid var(--line); }
+.guide-toc ol + p a { color: var(--accent-text); font-weight: 560; }
+.toc-sub { display: none; }
+@media (min-width: 1080px) {
+  .guide { grid-template-columns: minmax(0, 1fr) 17rem; gap: clamp(40px, 5vw, 72px); align-items: start; }
+  .guide-toc { order: 2; position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow-y: auto; border-width: 0 0 0 1px; border-radius: 0; background: transparent; padding: 2px 0 2px 20px; font-size: 0.9375rem; }
+  .guide-toc a { min-height: 0; padding: 6px 0; }
+  .guide-toc summary { cursor: default; min-height: 0; padding-bottom: 8px; }
+  .guide-toc summary::after { display: none; }
+  .guide-toc a[aria-current] { margin-left: -21px; padding-left: 19px; border-left: 2px solid var(--tick); }
+  .guide-toc ol.toc-sub a[aria-current] { margin-left: -35px; padding-left: 33px; color: var(--slate); }
+  .guide-toc ol.toc-sub { display: block; margin: 0 0 6px; padding-left: 14px; font-size: 0.875rem; }
+  .guide-toc ol.toc-sub a { padding: 4px 0; color: var(--ink-3); }
+  .guide-toc ol + p a { padding: 10px 0; }
+}
+
+.md { max-width: 46rem; font-size: 1.0938rem; line-height: 1.65; }
+.md > * + * { margin-top: 1.05em; }
+.md h2 { font-size: clamp(1.45rem, 1.2rem + 1vw, 1.8rem); line-height: 1.2; margin-top: 2.3em; padding-top: 1.5em; border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+.md > h2:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.md h3 { margin-top: 2em; scroll-margin-top: 16px; }
+.md h4 { margin-top: 1.7em; scroll-margin-top: 16px; }
+.md h2 + *, .md h3 + *, .md h4 + * { margin-top: 0.8em; }
+.md h2 code, .md h3 code, .md h4 code { font-size: 0.88em; }
+.md ul, .md ol { padding-left: 1.55em; }
+.md li + li { margin-top: 0.65em; }
+.md li > * + * { margin-top: 0.7em; }
+.md li > p + p { margin-top: 0.7em; }
+.md ol > li::marker { font-weight: 650; color: var(--slate); }
+.md ul > li::marker { color: var(--ink-3); }
+.md blockquote { margin-inline: 0; padding: 14px 18px; border-left: 3px solid var(--tick); background: var(--bg-alt); border-radius: 0 var(--radius) var(--radius) 0; }
+.md code { font-size: 0.86em; }
+.md .addr, .addr { overflow-wrap: anywhere; }
+.md .table-wrap table { min-width: 30rem; }
+.md .table-wrap td, .md .table-wrap th { padding: 11px 14px; }
+.md td { color: var(--ink); }
+.md .code, .md .term, .md .guide-shot, .md .callout, .md .table-wrap, .md .guide-dl { margin-top: 1.05em; }
+.md li > .code, .md li > .term, .md li > .guide-shot { margin-top: 0.8em; }
+.md .code pre { white-space: pre; }
+.step-h { display: flex; align-items: flex-start; gap: 14px; }
+.step-n { flex: none; width: 38px; height: 38px; margin-top: -3px; border-radius: 50%; border: 2px solid var(--slate); color: var(--slate); display: inline-flex; align-items: center; justify-content: center; font-size: 1.0625rem; font-weight: 650; letter-spacing: 0; }
+
+/* What a terminal shows: a light window, so it never looks like a command to copy (those are the dark blocks). */
+.term { margin: 0; }
+.term figcaption { font-size: 0.9063rem; line-height: 1.45; color: var(--ink-2); margin-bottom: 6px; }
+.term-win { border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-alt); overflow: hidden; }
+.term-bar { display: flex; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--line); background: var(--card); }
+.term-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--line-strong); }
+.term pre { margin: 0; padding: 12px 16px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8438rem; line-height: 1.6; color: var(--ink); white-space: pre; tab-size: 4; }
+.term pre code { all: unset; }
+.code pre:focus-visible, .term pre:focus-visible, .table-wrap:focus-visible { outline-offset: -3px; }
+
+.callout-body > * + * { margin-top: 0.6em; }
+.callout-body > p:first-of-type { margin-top: 0; }
+.callout.key { background: var(--accent-soft); border-color: var(--accent-line); }
+.callout.key svg { color: var(--accent-text); }
+.md .callout { font-size: 1.0313rem; line-height: 1.55; }
+.md .callout a { color: inherit; }
+
+.guide-shot { width: fit-content; max-width: 100%; }
+.guide-shot img { width: auto; max-width: 100%; }
+.guide-dl { padding: 14px 18px 6px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); }
+.guide-dl p + p { margin-top: 10px; }
+
+.guide-index { list-style: none; padding: 0; margin: 0; display: grid; gap: 0 clamp(24px, 4vw, 56px); counter-reset: g; }
+@media (min-width: 760px) { .guide-index { grid-template-columns: 1fr 1fr; } }
+.guide-index li { counter-increment: g; margin: 0; padding: 8px 0 16px 44px; border-top: 1px solid var(--line-strong); position: relative; }
+.guide-index li::before { content: counter(g); position: absolute; left: 0; top: 15px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--slate); color: var(--slate); display: flex; align-items: center; justify-content: center; font-size: 0.875rem; font-weight: 650; }
+.guide-index a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 650; font-size: 1.0938rem; }
+.guide-index span { display: block; color: var(--ink-2); font-size: 0.9688rem; line-height: 1.5; }
+
+.guide-pager { border-top: 1px solid var(--line); background: var(--bg-alt); }
+.guide-pager .wrap { display: grid; gap: 12px; padding-block: 24px; }
+@media (min-width: 640px) { .guide-pager .wrap { grid-template-columns: 1fr 1fr; } .pager-next { text-align: right; align-items: flex-end; } }
+.guide-pager a { display: flex; flex-direction: column; gap: 2px; min-height: 64px; justify-content: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); text-decoration: none; }
+.guide-pager a:hover { border-color: var(--line-strong); }
+.guide-pager a span { font-size: 0.875rem; color: var(--ink-2); }
+.guide-pager a strong { color: var(--accent-text); font-weight: 650; }

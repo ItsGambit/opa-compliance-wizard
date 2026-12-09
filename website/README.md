@@ -5,12 +5,15 @@ scripts, one bundled font, and two small PHP files for a feedback form that is s
 
 ```
 website/
-  release.json            the ONE place the current release is named (version, tag, file name, publish time)
+  release.json            the ONE place the current release is named (version, tag, file name, publish time), and docs_ref:
+                          the git ref the install guides are read from
   site.json               site address, repository address, and the feedback form's two switches
   build/                  the build (Python 3, standard library only)
     build.py              renders the pages, hashes the assets, writes dist/, and refuses to finish if a page breaks a rule
-    pages.py              every word a visitor reads
-    config.py             loads release.json and site.json; reads the signing key from docs/verifying-releases.md
+    pages.py              every word a visitor reads, except the install guides
+    guides.py             the install guides: which docs/*.md become which page, their links, their pictures
+    markdown.py           the Markdown renderer for the guides: a fixed subset, and a refusal of everything else
+    config.py             loads release.json and site.json; reads the signing key from docs/verifying-releases.md at docs_ref
     assets.py             content-hashed file names
     contrast.py           WCAG contrast of every color pair in every theme
     set_release.py        writes release.json from a GitHub release
@@ -34,12 +37,42 @@ python3 website/build/build.py
 
 The build stops with a list of problems if any page has an inline style or script, links to a host other than this site and the
 project's repository, uses a banned word ("audit-ready", "compliant", "certified"), has an em dash, a duplicate id, a dead anchor,
-or a color pair under the WCAG AA minimum.
+or a color pair under the WCAG AA minimum. The same rules apply to the guides: if a guide trips one, fix the guide.
+
+## The install guides
+
+The pages under `/install/<name>/` are not written in `pages.py`. The build renders them from the repository's own
+`docs/*.md` (the list is `GUIDES` in `build/guides.py`), so the site and GitHub cannot drift apart.
+
+- **Which text.** The build reads each file with `git show <docs_ref>:docs/<file>`, never from the working tree. `docs_ref` in
+  `release.json` is the release's tag, so the guides describe the release the Download button gives. `set_release.py` sets it.
+  To publish a correction to a guide between releases, commit the correction and set `docs_ref` to that commit's full id; the
+  build then prints how that commit's `docs/` differs from the tag's, for the reviewer. That commit must be pushed before the
+  site is deployed, because links to guides that stay on GitHub name it.
+- **What the renderer accepts.** Headings to `####`, paragraphs, lists, tables, block quotes, GitHub alerts (`> [!WARNING]`),
+  fenced code with a language, inline code, bold, italic and links. Anything else (raw HTML, an image, a fence without a
+  language, a reference link) stops the build with the file and the line. Teach `markdown.py` a new construct only with a test.
+- **Fences.** The first word is the language and the rest of the line is the block's label: ```` ```bash On the server ````.
+  `bash`, `sh`, `powershell`, `text`, `json` and `ini` get a Copy button. `console` is what a terminal shows: it is drawn as a
+  terminal window, as real text, with no Copy button.
+- **Pictures and the download button.** A guide places them with a comment that GitHub does not show:
+  `<!-- site:shot g-connect -->` (the names, alt texts and captions are `SHOTS` in `guides.py`; the files are in
+  `assets/product/`) and `<!-- site:download -->`. The pictures are lab captures with synthetic data, prepared by
+  `prep_images.py` like the other product pictures. They are not in `docs/`, so they add nothing to a release file.
+- **Links.** A link to another rendered guide becomes a link to its page on the site, and the build checks its anchor. A link
+  to any other file of the repository goes to GitHub at `docs_ref`, and the build checks that the file and the heading exist
+  there. An address on any other host is shown as text to copy, not as a link, because pages link only to this site and the
+  repository.
+- **The version.** Where a guide writes `X.Y.Z`, the site shows the version in `release.json`.
+- **The quick path on `/install/`** repeats a few commands from the guides. The build fails if one of them is not, word for
+  word, in a guide.
+- **A preview of uncommitted guide text:** `OCW_DOCS_WORKTREE=1 python3 website/build/build.py --out /path/to/preview` reads
+  `docs/` from disk. It refuses to write to `dist/`.
 
 ## Test
 
 ```bash
-website/tests/run.sh                      # PHP tests, deploy guards, lint, contrast (needs php 8.2 or newer)
+website/tests/run.sh                      # PHP tests, deploy guards, the guide renderer, lint, contrast (needs php 8.2 or newer)
 ```
 
 In a real browser, against a local Apache that uses the site's real `.htaccess` (macOS ships Apache; Playwright is needed):
@@ -53,18 +86,21 @@ website/tests/serve.sh stop
 
 The browser checks load every page at 320, 390, 768 and 1440 px in every theme and fail on any policy violation, request to
 another host, sideways scrolling or image of another theme being fetched. They also check links, the 404 page, the theme default
-and its persistence, the page without JavaScript, every copy button, and keyboard focus.
+and its persistence, the page without JavaScript, every copy button, keyboard focus, and the guides: the contents list, that
+commands have a Copy button and terminal output has none, and that wide code and tables scroll inside themselves at 320 px.
 
 ## Update the site for a new release
 
 ```bash
-python3 website/build/set_release.py v5.61.0     # writes release.json from the GitHub release (needs gh)
+git fetch --tags
+python3 website/build/set_release.py v5.61.0     # writes release.json from the GitHub release (needs gh); docs_ref becomes the tag
 git commit -am "Website: point to 5.61.0"
 website/deploy.sh --dry-run
 website/deploy.sh
 ```
 
-The Download button, the release date, the file name and the commands all follow `release.json`. The link-preview image
+The Download button, the release date, the file name, the commands and the guides all follow `release.json`. A guide that
+uses something the renderer does not know stops the build: read the message, and fix the guide or the renderer. The link-preview image
 (`public/og.png`) is a picture of the Home hero without the version number, so it needs a new render only when the headline or
 the hero changes: `node website/tests/browser/og.mjs https://127.0.0.1:8443 website/public/og.png` against the local server.
 

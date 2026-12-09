@@ -5,15 +5,18 @@ Turns the lab product screenshots (synthetic data) into what the site serves, in
   <name>-<theme>-w.png    wide image, 256-colour PNG: the fallback for a browser without WebP
   <name>-<theme>-p.webp   phone image: the 390 px lab capture where one exists (cut to 390:500 unless it is the hero),
                           otherwise the wide image scaled down, so a phone never downloads the desktop file
-Usage: prep_images.py <folder-with-lab-shots>   (files named <name>-<light|dark|bold>-<1440|390>.png)"""
+Usage: prep_images.py <folder-with-lab-shots> [name ...]   (files named <name>-<light|dark|bold>-<1440|390>.png)
+With names, only those shots are prepared. The guides' shots (g-*) are captured narrower than 1440 px so their text stays readable
+in a text column; they are shown whole on a phone, and flat empty rows at the bottom of a capture are trimmed away."""
 import io, os, sys
 from PIL import Image
 
 SRC = sys.argv[1]
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "product")
+GUIDE = ["g-connect", "g-finish-setup", "g-sync-settings", "g-first-choice", "g-footer", "g-updates", "g-updates-unlock"]
 NAMES = ["overview", "overview-sources", "overview-charts", "reports", "report", "evidence-coverage", "evidence-matrix", "evidence-result",
          "builder", "access", "okta-admins", "sync-settings", "health", "mfa-gate", "activity", "maintenance"]
-HERO = {"overview"}          # shown whole on a phone
+HERO = {"overview", *GUIDE}   # shown whole on a phone
 ONE_LOOK = {"maintenance"}   # the same picture in every theme
 PHONE_W = 780                # 390 CSS px at 2x
 
@@ -30,12 +33,23 @@ def write(path, data):
     with open(path, "wb") as f: f.write(data)
 
 
+def trim(im):
+    """Cut flat rows off the bottom (a capture of a short page), keeping a margin."""
+    px, w, h = im.load(), im.width, im.height
+    edge = px[w // 2, h - 1]
+    flat = lambda y: all(px[x, y] == edge for x in range(0, w, 7))
+    y = h - 1
+    while y > 40 and flat(y): y -= 1
+    return im.crop((0, 0, w, min(h, y + 25)))
+
+
 os.makedirs(OUT, exist_ok=True)
 total = 0
-for name in NAMES:
+for name in (sys.argv[2:] or NAMES + GUIDE):
     for theme in (["light"] if name in ONE_LOOK else ["light", "dark", "bold"]):
         stem = name if name in ONE_LOOK else f"{name}-{theme}"
         wide = Image.open(os.path.join(SRC, f"{name}-{theme}-1440.png")).convert("RGB")
+        if name in GUIDE: wide = trim(wide)
         write(os.path.join(OUT, stem + "-w.webp"), webp(wide))
         b = io.BytesIO(); wide.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(b, "PNG", optimize=True)
         write(os.path.join(OUT, stem + "-w.png"), b.getvalue())
@@ -43,6 +57,7 @@ for name in NAMES:
         phone = None
         if os.path.exists(crop):
             phone = Image.open(crop).convert("RGB")
+            if name in GUIDE: phone = trim(phone)
             if name not in HERO: phone = phone.crop((0, 0, phone.width, min(phone.height, round(phone.width * 500 / 390))))
         elif wide.width > 900:
             phone = wide.resize((PHONE_W, round(wide.height * PHONE_W / wide.width)), Image.Resampling.LANCZOS)

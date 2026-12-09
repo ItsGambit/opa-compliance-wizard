@@ -24,6 +24,8 @@ PAIRS = [
     ("Error text on page", "--loss", "--bg", 4.5), ("Error text on band", "--loss", "--bg-alt", 4.5), ("Error heading on its panel", "--loss", "--loss-soft", 4.5),
     ("Text on error panel", "--ink", "--loss-soft", 4.5),
     ("Success heading on its panel", "--win", "--win-soft", 4.5), ("Proposed tag", "--warn", "--tick-soft", 4.5),
+    ("Link on key panel", "--accent-text", "--accent-soft", 4.5), ("Success text on its panel", "--ink", "--win-soft", 4.5),
+    ("Terminal window dots (non-text)", "--line-strong", "--bg-alt", 3.0), ("Step number on page", "--slate", "--bg", 4.5),
     ("Command text", "--code-ink", "--code-bg", 4.5), ("Command label", "--code-dim", "--code-bg", 4.5),
     ("Input and empty-cell border (non-text)", "--line-strong", "--card", 3.0), ("Selected choice border (non-text)", "--accent-text", "--card", 3.0),
     ("Focus ring (non-text)", "--focus", "--bg", 3.0), ("Focus ring on band (non-text)", "--focus", "--bg-alt", 3.0), ("Archive cells (non-text)", "--slate", "--card", 3.0),

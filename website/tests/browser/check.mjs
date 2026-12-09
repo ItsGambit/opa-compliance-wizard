@@ -2,7 +2,8 @@
 //   node tests/browser/check.mjs https://127.0.0.1:8443 [--shots DIR] [--feedback-live]
 // Needs Playwright with Chromium. If it is not installed next to this file, set PLAYWRIGHT_DIR to a folder that has node_modules/playwright.
 // Every page, at 320, 390, 768 and 1440 px, in every theme: no policy violations, no request to another host, no sideways scrolling,
-// only the active theme's images fetched. Then: links, the 404 page, theme default and persistence, no-JavaScript, copy buttons, keyboard.
+// only the active theme's images fetched. Then: links, the 404 page, theme default and persistence, no-JavaScript, copy buttons, keyboard,
+// and the install guides (contents list, copy buttons, terminal windows, tables and code that scroll inside themselves at 320 px).
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,7 +22,8 @@ const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : nul
 const feedbackLive = args.includes('--feedback-live')
 if (shots) fs.mkdirSync(shots, { recursive: true })
 
-const PAGES = ['/', '/features/', '/install/', '/security/', '/feedback/', '/404.html']
+const GUIDES = ['what-you-need', 'computer', 'server', 'server-manual', 'verify', 'upgrade', 'troubleshooting', 'glossary'].map(s => `/install/${s}/`)
+const PAGES = ['/', '/features/', '/install/', ...GUIDES, '/security/', '/feedback/', '/404.html']
 const WIDTHS = [320, 390, 768, 1440]
 const THEMES = ['light', 'dark', 'bold', 'system']   // 'system' is run on a device set to dark
 const KEY = 'ocw-site-theme'
@@ -215,19 +217,22 @@ for (const width of [390, 1440]) {
 // ── 5. Copy buttons ─────────────────────────────────────────────────────────────────────────
 {
   const ctx = await context({ viewport: { width: 390, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] }); const page = await ctx.newPage()
-  await page.goto(base + '/install/')
-  const n = await page.locator('.copy-btn').count(); ok(n >= 10, 'Install has copy buttons', n)
+  for (const [pg, least] of [['/install/', 10], ['/install/computer/', 8], ['/install/server/', 15], ['/install/verify/', 5], ['/install/upgrade/', 10], ['/install/troubleshooting/', 3], ['/install/server-manual/', 3]]) {
+  await page.goto(base + pg)
+  const n = await page.locator('.copy-btn').count(); ok(n >= least, pg + ' has copy buttons', n)
   for (let i = 0; i < n; i++) {
     const btn = page.locator('.copy-btn').nth(i)
     const want = await btn.evaluate(b => b.closest('.code').querySelector('pre').textContent)
     await btn.click()
     await page.waitForFunction(() => document.getElementById('copy-status').textContent === 'Copied')
     const got = await page.evaluate(() => navigator.clipboard.readText())
-    ok(got === want && want.length > 5, `copy button ${i} copies its block exactly`, got.slice(0, 60))
-    ok((await btn.textContent()) === 'Copied', `copy button ${i} says Copied`)
-    ok(/^Copy: /.test(await btn.getAttribute('aria-label')), `copy button ${i} names its block`)
+    ok(got === want && want.length > 5, `${pg} copy button ${i} copies its block exactly`, got.slice(0, 60))
+    ok((await btn.textContent()) === 'Copied', `${pg} copy button ${i} says Copied`)
+    ok(/^Copy: /.test(await btn.getAttribute('aria-label')), `${pg} copy button ${i} names its block`)
     await page.evaluate(() => { document.getElementById('copy-status').textContent = '' })
   }
+  }
+  await page.goto(base + '/install/')
   ok(await page.locator('#copy-status').evaluate(e => e.getAttribute('aria-live') === 'polite' && e.getAttribute('role') === 'status'), 'Copied is announced through a polite live region')
   const key = await page.locator('.code:has-text("Release signing public key") pre').textContent()
   ok(/^RW[A-Za-z0-9+/]{54}$/.test(key), 'the public key line is on Install, alone in its block', key)
@@ -305,6 +310,87 @@ for (const theme of ['light', 'dark', 'bold']) for (const p of PAGES) for (const
     if (p !== '/404.html') ok(a.canonical === 'https://ocw.ruchir.pw' + p, `${p}: canonical address`, a.canonical)
   }
   await ctx.close()
+}
+
+// ── 8. The install guides ───────────────────────────────────────────────────────────────────
+{
+  const ctx = await context({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' }); const page = await ctx.newPage()
+  await page.goto(base + '/install/')
+  const index = await page.$$eval('.guide-index a', a => a.map(x => new URL(x.href).pathname))
+  ok(JSON.stringify(index) === JSON.stringify(GUIDES), 'Install lists every guide, in reading order', index.join(' '))
+  ok(await page.$$eval('main a[href]', a => a.every(x => !/\/blob\/[^/]+\/docs\/(what-you-need|install-computer|install-server|install-server-manual|verifying-releases|upgrading|troubleshooting|glossary)\.md/.test(x.href))), 'Install no longer sends a reader to GitHub for a guide that is on the site')
+  for (const id of ['choose', 'guides', 'need', 'computer', 'server', 'verify', 'upgrade']) ok(await page.locator('#' + id).count() === 1, `Install keeps its #${id} anchor`)
+  for (const [i, g] of GUIDES.entries()) {
+    await page.goto(base + g)
+    const a = await page.evaluate(() => {
+      const toc = [...document.querySelectorAll('.guide-toc a[href^="#"]')]
+      const h2 = [...document.querySelectorAll('.md h2')].map(h => h.id)
+      return {
+        tocTargets: toc.map(x => x.getAttribute('href').slice(1)), h2,
+        missing: toc.filter(x => !document.getElementById(x.getAttribute('href').slice(1))).length,
+        current: document.querySelector('#nav a[aria-current]')?.getAttribute('href'), crumb: document.querySelector('.crumbs a')?.getAttribute('href'),
+        version: document.querySelector('.guide-meta')?.textContent || '', gh: document.querySelector('.guide-meta a')?.href || '',
+        termCopy: document.querySelectorAll('.term .copy-btn').length, terms: document.querySelectorAll('.term pre').length,
+        codeNoCopy: [...document.querySelectorAll('.md .code')].filter(c => !c.querySelector('.copy-btn')).length,
+        scrollersNoKeyboard: [...document.querySelectorAll('.md pre, .md .table-wrap')].filter(e => e.tabIndex !== 0 || !e.getAttribute('aria-label')).length,
+        outsideLinks: [...document.querySelectorAll('.md a[href]')].map(x => x.href).filter(h => !h.startsWith(location.origin + '/') && !h.startsWith('https://github.com/ItsGambit/opa-compliance-wizard')),
+        movingRef: [...document.querySelectorAll('.md a[href*="/blob/main/"], .md a[href*="/blob/master/"]')].length,
+        placeholder: document.querySelector('.md').textContent.includes('X.Y.Z'),
+        pager: [...document.querySelectorAll('.guide-pager a')].map(x => new URL(x.href).pathname),
+        shots: document.querySelectorAll('.md .guide-shot').length, shotAlt: [...document.querySelectorAll('.md .guide-shot img')].every(im => im.alt.length > 40 && im.loading === 'lazy'),
+      }
+    })
+    ok(a.tocTargets.length >= 2 && a.missing === 0, `${g}: every entry of "On this page" has its heading`, a.missing)
+    ok(a.h2.every(id => a.tocTargets.includes(id)), `${g}: every section is in "On this page"`)
+    ok(a.current === '/install/' && a.crumb === '/install/', `${g}: Install is marked in the navigation and in the breadcrumb`, a.current)
+    ok(/describes version \d+\.\d+\.\d+/.test(a.version) && /\/blob\/(v\d+\.\d+\.\d+|[0-9a-f]{40})\/docs\//.test(a.gh), `${g}: says which version it describes and links the same text on GitHub at a fixed ref`, a.gh)
+    ok(a.termCopy === 0 && a.codeNoCopy === 0, `${g}: commands have a copy button, terminal output has none`)
+    ok(a.scrollersNoKeyboard === 0, `${g}: every block that can scroll sideways is reachable by keyboard and named`, a.scrollersNoKeyboard)
+    ok(a.outsideLinks.length === 0 && a.movingRef === 0, `${g}: links go only to this site and to the repository at a fixed ref`, a.outsideLinks[0])
+    ok(!a.placeholder, `${g}: no version placeholder left`)
+    ok(JSON.stringify(a.pager) === JSON.stringify([GUIDES[i - 1], GUIDES[i + 1]].filter(Boolean)), `${g}: previous and next follow the reading order`, a.pager.join(' '))
+    ok(a.shotAlt, `${g}: every picture has real alt text and loads lazily`)
+    // A contents link moves its heading to the top of the window.
+    const last = a.tocTargets[a.tocTargets.length - 1]
+    await page.click(`.guide-toc a[href="#${last}"]`)
+    await page.waitForTimeout(150)
+    const top = await page.evaluate(id => document.getElementById(id).getBoundingClientRect().top, last)
+    ok(new URL(page.url()).hash === '#' + last && top >= -2 && top < 700, `${g}: a contents link goes to its heading`, top)
+    await page.waitForFunction(id => document.querySelector('.guide-toc a[aria-current="location"]')?.getAttribute('href') === '#' + id, last, { timeout: 2000 }).catch(() => {})
+    const cur = await page.evaluate(() => ({ marked: [...document.querySelectorAll('.guide-toc a[aria-current]')].map(x => x.getAttribute('href')), open: document.querySelector('.guide-toc details').open, sticky: getComputedStyle(document.querySelector('.guide-toc')).position }))
+    ok(cur.open && cur.sticky === 'sticky' && cur.marked.length <= 1, `${g}: beside the text the contents list is open, stays in view and marks at most one section`, JSON.stringify(cur))
+  }
+  await ctx.close()
+  // On a 320 px phone: nothing but tables and code may be wider than the screen, and those scroll inside themselves.
+  const phone = await context({ viewport: { width: 320, height: 700 }, deviceScaleFactor: 2 }); const pp = await phone.newPage()
+  for (const g of GUIDES) {
+    await pp.goto(base + g)
+    const m = await pp.evaluate(() => {
+      const vw = document.documentElement.clientWidth
+      const boxes = [...document.querySelectorAll('.md pre, .md .table-wrap')]
+      return { page: document.documentElement.scrollWidth - vw, outer: boxes.filter(b => b.getBoundingClientRect().right > vw + 1 || b.getBoundingClientRect().left < -1).length,
+        inner: boxes.filter(b => b.scrollWidth > b.clientWidth + 1).length, cant: boxes.filter(b => b.scrollWidth > b.clientWidth + 1 && !/auto|scroll/.test(getComputedStyle(b).overflowX)).length,
+        toc: getComputedStyle(document.querySelector('.guide-toc')).position, img: [...document.querySelectorAll('.md img')].filter(i => i.offsetParent && i.getBoundingClientRect().width > vw).length }
+    })
+    ok(m.page <= 0 && m.outer === 0 && m.img === 0, `${g} at 320 px: the page does not scroll sideways`, JSON.stringify(m))
+    ok(m.cant === 0, `${g} at 320 px: wide code and tables scroll inside themselves (${m.inner} do)`, m.cant)
+    ok(m.toc !== 'sticky', `${g} at 320 px: the contents list is not sticky`)
+  }
+  // The contents list is closed on a phone until asked for, and closes again when a link in it is used.
+  await pp.goto(base + '/install/server/')
+  ok(await pp.evaluate(() => !document.querySelector('.guide-toc details').open), 'on a phone the contents list starts closed')
+  await pp.click('.guide-toc summary')
+  ok(await pp.evaluate(() => document.querySelector('.guide-toc details').open) && await pp.isVisible('.guide-toc a[href="#step-2-run-the-installer"]'), 'on a phone the contents list opens when asked')
+  await pp.click('.guide-toc a[href="#step-2-run-the-installer"]')
+  await pp.waitForTimeout(1500)
+  const after = await pp.evaluate(() => ({ open: document.querySelector('.guide-toc details').open, top: Math.round(document.getElementById('step-2-run-the-installer').getBoundingClientRect().top), hash: location.hash }))
+  ok(!after.open && Math.abs(after.top) < 80 && after.hash === '#step-2-run-the-installer', 'a contents link on a phone closes the list and shows its heading', JSON.stringify(after))
+  await phone.close()
+  // Without JavaScript a guide still reads: commands are selectable text, and the Copy buttons are hidden.
+  const nojs = await context({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } }); const np = await nojs.newPage()
+  await np.goto(base + '/install/computer/')
+  ok(!(await np.isVisible('.copy-btn')) && await np.isVisible('.md .code pre') && await np.isVisible('.guide-toc a'), 'no JavaScript: a guide shows its commands and contents, without Copy buttons')
+  await nojs.close()
 }
 
 await browser.close()

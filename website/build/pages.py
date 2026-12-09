@@ -1,7 +1,7 @@
 """The pages: every word a visitor reads. Layout and shared blocks first, then one section per page, then PAGES.
 Claims follow the project's README, SECURITY.md and docs/; change the docs and this file together.
 Rules for the text: US spelling, no em dashes, and never "audit-ready", "compliant" or "certified" (build.py refuses them)."""
-import html, os
+import html, os, re
 
 import assets
 from config import (ADVISORY, ASSET, BASE_URL, DOCS, DOWNLOAD_URL, FEEDBACK_LIVE, FEEDBACK_RETENTION, HERE, ISSUES, KEY_ID, PUBLIC_KEY,
@@ -69,10 +69,41 @@ def code(label, body, out=False):
             f'<pre><code>{html.escape(body)}</code></pre></div>')
 
 
+def term(label, body):
+    """What a terminal shows, drawn as a terminal window. It is real text: a screen reader reads it and anyone can select it."""
+    return (f'<figure class="term"><figcaption>{html.escape(label)}</figcaption><div class="term-win"><div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>'
+            f'<pre tabindex="0" role="group" aria-label="{html.escape(label)}"><code>{html.escape(body)}</code></pre></div></figure>')
+
+
+def guide_code(lang, label, body):
+    """A fenced block of a guide: a command or text with a copy button, or (console) a terminal window without one."""
+    import markdown
+    if lang == "console": return term(label or "What you should see", body)
+    label = label or markdown.COMMANDS.get(lang) or markdown.TEXTS[lang]
+    return (f'<div class="code"><div class="code-head"><span>{html.escape(label)}</span><button type="button" class="copy-btn">Copy</button></div>'
+            f'<pre tabindex="0" role="group" aria-label="{html.escape(label)}"><code>{html.escape(body)}</code></pre></div>')
+
+
+ALERTS = {"note": ("", "Note", I_ERR), "tip": (" ok", "Tip", I_OK), "important": (" key", "Important", I_ERR), "warning": (" warn", "Warning", I_WARN),
+          "caution": (" error", "Caution", I_ERR)}
+
+
+def guide_alert(kind, inner):
+    cls, word, icon = ALERTS[kind]
+    return f'<div class="callout{cls}" role="note">{icon}<div class="callout-body"><span class="vh">{word}: </span>{inner}</div></div>'
+
+
+def guide_download():
+    return (f'<div class="guide-dl"><p>Or download the same file with this button:</p><p><a class="btn btn-primary" href="{DOWNLOAD_URL}">Download OCW {VERSION}</a></p>'
+            f'<div class="dl">{download_meta(guide=False)}</div></div>')
+
+
 def page(path, title, desc, body, scripts=(), noindex=False):
     """One whole document. path is the public address ("/", "/features/"); the 404 page has none and is not indexed."""
     cur = ' aria-current="page"'
-    nav = "".join(f'<a href="{h}"{cur if h == path else ""}>{t}</a>' for h, t in NAV)
+    # A guide page sits under Install: the nav item is marked as the current section, not the current page.
+    here = lambda h: cur if h == path else ' aria-current="true"' if h == "/install/" and path.startswith("/install/") else ""
+    nav = "".join(f'<a href="{h}"{here(h)}>{t}</a>' for h, t in NAV)
     canonical = BASE_URL + (path or "/")
     seo = ('<meta name="robots" content="noindex">' if noindex else
            f'<link rel="canonical" href="{canonical}">\n'
@@ -181,7 +212,7 @@ WAYS = f"""<div class="ways">
       <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
       <div><dt>Daily sync</dt><dd>Runs only while the tool is open and the computer is awake. It catches up the next time you open it.</dd></div>
       <div><dt>Sign-in</dt><dd>None. It listens on your computer only.</dd></div>
-      <div><dt>Time</dt><dd>About 10 minutes of your work, plus the first sync.</dd></div>
+      <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
     </dl>
     <a class="btn btn-primary" href="/install/#computer">Install on your computer</a>
   </section>
@@ -488,20 +519,63 @@ features = f"""
 {CTA}
 """
 
+# ───────────────────────────────────────────────────────────────── Guides (rendered from docs/*.md at docs_ref)
+
+import guides as _guides
+
+GUIDES = [_guides.Guide(*g, code=guide_code, shot=lambda n, a, c: shot(n, a, c, cls="guide-shot"), download=guide_download, alert=guide_alert) for g in _guides.GUIDES]
+GUIDE_INDEX = ('<ol class="guide-index">' + "".join(
+    f'<li><a href="{g.path}">{html.escape(g.name)}</a><span>{html.escape(g.blurb)}</span></li>' for g in GUIDES) + "</ol>")
+
+
+def guide_body(g, prev, nxt):
+    body = g.body
+    # A heading "Step 3. Fill in the Okta settings" shows its number as a badge; the words "Step 3." stay for screen readers.
+    body = re.sub(r'<h2 id="([^"]+)">Step (\d+)\. (.*?)</h2>',
+                  r'<h2 id="\1" class="step-h"><span class="step-n" aria-hidden="true">\2</span><span><span class="vh">Step \2. </span>\3</span></h2>', body)
+    toc, open_sub = [], False
+    for level, hid, text in g.headings:
+        if level == 2:
+            toc.append(("</ol></li>" if open_sub else "</li>" if toc else "") + f'<li><a href="#{html.escape(hid)}">{html.escape(text)}</a>'); open_sub = False
+        elif level == 3 and toc:
+            toc.append(("" if open_sub else '<ol class="toc-sub">') + f'<li><a href="#{html.escape(hid)}">{html.escape(text)}</a></li>'); open_sub = True
+    toc_html = "".join(toc) + ("</ol></li>" if open_sub else "</li>" if toc else "")
+    gh = f"{REPO}/blob/{_guides.LINK_REF}/docs/{g.file}"
+    pager = "".join(f'<a class="pager-{cls}" href="{o.path}"><span>{label}</span><strong>{html.escape(o.name)}</strong></a>' if o else "<span></span>"
+                    for o, cls, label in ((prev, "prev", "Previous guide"), (nxt, "next", "Next guide")))
+    return f"""
+<section class="page-head guide-head">
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/install/">Install</a><span aria-hidden="true">/</span><span aria-current="page">{html.escape(g.name)}</span></nav>
+    <h1>{html.escape(g.title)}</h1>
+    <p class="guide-meta">This guide describes version {VERSION}, released {RELEASE_DATE}. <a href="{gh}">The same guide on GitHub</a></p>
+  </div>
+</section>
+<div class="wrap guide">
+  <nav class="guide-toc" aria-label="On this page"><details open><summary><h2>On this page</h2></summary><ol>{toc_html}</ol><p><a href="/install/#guides">All guides</a></p></details></nav>
+  <article class="md">
+{body}
+  </article>
+</div>
+<nav class="guide-pager" aria-label="More guides"><div class="wrap">{pager}</div></nav>
+"""
+
+
 # ───────────────────────────────────────────────────────────────── Install
 
 # The docs write ocw-X.Y.Z.tar.gz and tell the reader to use the real file name; the site fills in the version it links to.
-C_UNPACK = f"mkdir -p ~/opa-wizard && tar -xzf ~/Downloads/{ASSET} -C ~/opa-wizard && cd ~/opa-wizard"
-C_UNPACK_WIN = r"cd $HOME\Downloads; mkdir $HOME\opa-wizard; tar -xzf (Get-ChildItem ocw-*.tar.gz).Name -C $HOME\opa-wizard; cd $HOME\opa-wizard"
+C_UNPACK = f"mkdir ~/opa-wizard && tar -xzf ~/Downloads/{ASSET} -C ~/opa-wizard && cd ~/opa-wizard"
+C_UNPACK_WIN = (r'$f = "$HOME\Downloads\ASSET"; $d = "$HOME\opa-wizard"; if (-not (Test-Path $f)) { "Stopped: $f was not found. Nothing was changed." } '
+                r'elseif (Test-Path $d) { "Stopped: the folder $d already exists. Nothing was changed." } else { mkdir $d | Out-Null; tar -xzf $f -C $d; cd $d }').replace("ASSET", ASSET)
 C_START = "python3 launch.py"
 C_START_OUT = "Frontend build is up to date.\nStarting OPA Compliance Wizard server...\n...\nPress Ctrl+C to stop."
 C_SERVER = f"curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh && sudo bash get-ocw.sh"
 C_SERVER_OUT = "the backend is active and answers /api/version as X.Y.Z\n\nDone. OPA Compliance Wizard X.Y.Z is installed and the backend is running."
 C_REDIRECT = "https://opa.example.com/authorization-code/callback\nhttps://opa.example.com/login"
-C_ENV = "sudoedit /etc/opa-compliance-wizard.env"
+C_ENV = "EDITOR=nano sudoedit /etc/opa-compliance-wizard.env"
 C_GATE = "sudo systemctl enable --now opa-auth-gate"
-# The docs show these five lines as one block. Here the check and the run are separate blocks, and the check is chained with &&,
-# so a paste cannot run the installer after a failed check. Each command is unchanged from docs/verifying-releases.md.
+# As in docs/verifying-releases.md: the check and the run are separate blocks, and the check is chained with &&, so a paste cannot
+# run the installer after a failed check. build.py refuses to finish if a command here is not, word for word, in the guides.
 C_VERIFY = f"""curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh
 curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh.minisig
 minisign -Vm get-ocw.sh -P {PUBLIC_KEY} -H && less get-ocw.sh"""
@@ -509,15 +583,54 @@ C_VERIFY_RUN = "sudo bash get-ocw.sh"
 C_VERIFY_TAR = f"minisign -Vm {ASSET} -P {PUBLIC_KEY} -H"
 C_UP_SERVER = "sudo ocw-updater stage <version>\nsudo ocw-updater apply <version>"
 C_UP_PC = "python3 launch.py upgrade --check\npython3 launch.py upgrade"
+# Every command line of the quick path, for build.py's check against the guides (C_UP_SERVER names a placeholder version, so it is not in it).
+QUICK_COMMANDS = [C_UNPACK, C_UNPACK_WIN, C_START, C_SERVER, C_ENV, C_GATE, *C_VERIFY.split("\n"), C_VERIFY_RUN, C_VERIFY_TAR, *C_UP_PC.split("\n")]
 
 install = f"""
 <section class="page-head">
   <div class="wrap">
     <h1>Install OPA Compliance Wizard</h1>
-    <p class="lede">Run it on your own computer to try it, or on a server for a team. The commands on this page are the ones in the project's install guides; the guides have every detail and what to do if a step fails.</p>
+    <p class="lede">Run it on your own computer to try it, or on a server for a team. This page is the short version. Each part links to a full guide on this site that explains every step, what you should see, and what to do if you see something else.</p>
     <ul class="toc" aria-label="On this page">
-      <li><a href="#need">What to get first</a></li><li><a href="#computer">On your computer</a></li><li><a href="#server">On a server</a></li><li><a href="#verify">Check a download</a></li><li><a href="#upgrade">Upgrade</a></li>
+      <li><a href="#choose">Which install?</a></li><li><a href="#guides">All guides</a></li><li><a href="#need">What to get first</a></li><li><a href="#computer">On your computer</a></li><li><a href="#server">On a server</a></li><li><a href="#verify">Check a download</a></li><li><a href="#upgrade">Upgrade</a></li>
     </ul>
+  </div>
+</section>
+
+<section class="sec" id="choose" aria-labelledby="i-choose">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer: the tool only reads from Okta and OPA and changes nothing there.</p></div>
+    <div class="ways">
+      <section class="way" aria-labelledby="ch-c">
+        <h3 id="ch-c">I want to try it myself</h3>
+        <p>Install it on your own Windows, Mac or Linux computer. The guide assumes no technical knowledge: it shows where to click, what to paste and what you should see.</p>
+        <dl>
+          <div><dt>Who does it</dt><dd>You.</dd></div>
+          <div><dt>Who must help</dt><dd>Your OPA and Okta administrators, who give you five values: two addresses, a team name, a key and a token.</dd></div>
+          <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
+          <div><dt>Know first</dt><dd>It syncs only while the tool is open and the computer is awake.</dd></div>
+        </dl>
+        <a class="btn btn-primary" href="/install/computer/">Install on your computer</a>
+      </section>
+      <section class="way" aria-labelledby="ch-s">
+        <h3 id="ch-s">My team needs it running every day</h3>
+        <p>Install it on a Linux server that the team signs in to with Okta. This is usually done by an IT person or a server administrator: send them the guide.</p>
+        <dl>
+          <div><dt>Who does it</dt><dd>Someone who looks after your servers.</dd></div>
+          <div><dt>Who must help</dt><dd>An Okta administrator, to create an app and a group, and your OPA administrator.</dd></div>
+          <div><dt>Time</dt><dd>About 30 minutes, plus the first sync.</dd></div>
+          <div><dt>Know first</dt><dd>The installer runs with full control of the server and has had no independent audit.</dd></div>
+        </dl>
+        <a class="btn btn-ghost" href="/install/server/">Install on a server</a>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="guides" aria-labelledby="i-guides">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="i-guides">The guides</h2><p>Everything you need to install, check and upgrade is on this site. The guides describe version {VERSION}, the one the Download button gives you.</p></div>
+    {GUIDE_INDEX}
   </div>
 </section>
 
@@ -538,13 +651,13 @@ install = f"""
       <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The sync and the reports only read. Folder Builder is the only part that creates, changes or deletes anything in OPA or Okta, and you will not open it for a first report.</p></div></div>
       <div class="callout warn">{I_WARN}<div><h3>Use a dedicated admin account for the Okta token</h3><p>A token has the permissions of the admin who creates it. It stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
     </div>
-    <p class="mt-20"><a href="{DOCS}what-you-need.md"><strong>Who to ask, and a message you can copy</strong></a></p>
+    <p class="mt-20"><a href="/install/what-you-need/"><strong>Who to ask, and two messages you can copy</strong></a></p>
   </div>
 </section>
 
 <section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
   <div class="wrap">
-    <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 10 minutes of your work, plus the first sync.</p></div>
+    <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 15 minutes of your work, plus the first sync.</p></div>
     <p class="dim narrow mb-36">You need Windows 10 or newer, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
     <ol class="steps narrow measure-wide">
       <li><h3>Download the release file and unpack it</h3>
@@ -556,7 +669,7 @@ install = f"""
         {code("Windows (PowerShell)", C_UNPACK_WIN)}
       </li>
       <li><h3>Start it</h3>
-        <p>On Windows you can double-click <code>Start OPA Compliance Wizard.bat</code> instead. The first start asks two questions: answer <code>n</code> to installing Node.js and <code>y</code> to creating the Python environment.</p>
+        <p>On Windows you can double-click <code>Start OPA Compliance Wizard.bat</code> instead. The first start asks two questions: answer <code>n</code> to installing Node.js (it asks twice) and <code>y</code> to creating the Python environment.</p>
         {code("Mac or Linux, in that folder", C_START)}
         {code("What you should see at the end", C_START_OUT, out=True)}
         <p>Your browser opens at <code>http://127.0.0.1:8766/</code>. Leave the terminal window open: closing it stops the tool.</p>
@@ -569,7 +682,7 @@ install = f"""
       </li>
     </ol>
     <div class="callout mt-36 measure-wide">{I_ERR}<div><h3>One limit to know first</h3><p>On a computer the daily sync runs only while the tool is open and the computer is awake. The next time it is open it fetches everything Okta published since the last sync, so nothing is lost as long as you open it within Okta's 90 days.</p></div></div>
-    <p class="mt-20"><a href="{DOCS}install-computer.md"><strong>The full guide: Install on your computer</strong></a></p>
+    <p class="mt-20"><a href="/install/computer/"><strong>The full guide, step by step: Install on your computer</strong></a></p>
   </div>
 </section>
 
@@ -582,7 +695,7 @@ install = f"""
       <li>Ports 80 and 443 reachable by the people who sign in, and outbound HTTPS to GitHub, PyPI, your distribution's mirrors and your Okta org.</li>
       <li>Containers, WSL1, Alpine and Red Hat family systems are refused by the installer; the manual guide covers those.</li>
     </ul>
-    <p class="narrow mt-12 mb-14"><a href="{DOCS}install-server.md#before-you-start">The full list: Before you start</a></p>
+    <p class="narrow mt-12 mb-14"><a href="/install/server/#what-to-have-ready">The full list, and how to check your server</a></p>
     {code("How it fits together", "browser  ->  nginx (HTTPS, port 443)  ->  login gate (checks you with Okta)  ->  backend (the app, 127.0.0.1:8766)", out=True)}
     <ol class="steps measure-wide mt-40">
       <li><h3>Prepare Okta</h3>
@@ -604,7 +717,7 @@ install = f"""
         {code("As root", C_ENV)}
       </li>
       <li><h3>Store the two Okta secrets</h3>
-        <p>The client secret and the API token go into the application's own encrypted keyring, not into the settings file. The guide has the two commands; each asks for the secret with hidden typing.</p>
+        <p>The client secret and the API token go into the application's own encrypted keyring, not into the settings file. <a href="/install/server/#step-4-store-the-two-okta-secrets">The guide has the two commands</a>; each asks for the secret with hidden typing.</p>
       </li>
       <li><h3>Start the login gate</h3>
         {code("On the server", C_GATE)}
@@ -614,7 +727,7 @@ install = f"""
       </li>
     </ol>
     <div class="callout warn mt-36 measure-wide">{I_WARN}<div><h3>The installer runs as root and has had no independent audit</h3><p>Read its plan before you accept it. It has been tested end to end on a real Debian 13 x86-64 server; Ubuntu and ARM are covered by automated tests, not yet by a real-machine install.</p></div></div>
-    <p class="mt-20"><a href="{DOCS}install-server.md"><strong>The full guide: Install on a server</strong></a></p>
+    <p class="mt-20"><a href="/install/server/"><strong>The full guide, step by step: Install on a server</strong></a></p>
   </div>
 </section>
 
@@ -634,7 +747,7 @@ install = f"""
       <p class="dim mt-8">Download <a href="{DOWNLOAD_URL}.minisig">the signature file</a> (<code>{ASSET}.minisig</code>) into the same folder as the release file, then run this there.</p>
       {code("With minisign", C_VERIFY_TAR)}
       <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only proves the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
-      <p class="mt-18"><a href="{DOCS}verifying-releases.md"><strong>Verifying releases, in full</strong></a></p>
+      <p class="mt-18"><a href="/install/verify/"><strong>The full guide: Check a download</strong></a></p>
     </div>
   </div>
 </section>
@@ -642,13 +755,13 @@ install = f"""
 <section class="sec" id="upgrade" aria-labelledby="i-upgrade">
   <div class="wrap">
     <div class="sec-head"><h2 id="i-upgrade">Upgrade</h2><p>Nothing changes by itself: the update check is off until you turn it on, and nothing is installed until you approve it.</p></div>
-    <div class="callout error mb-28 measure-wide">{I_ERR}<div><h3>Running 5.59.0 or 5.59.1 on a server?</h3><p>Do not use the Updates page, and do not restart the service. Those two versions have a fault that can damage the archive when an upgrade or a restart follows. Follow <a href="{DOCS}upgrading.md#upgrading-from-5590-or-5591">Upgrading from 5.59.0 or 5.59.1</a> first; there is no other supported route.</p></div></div>
+    <div class="callout error mb-28 measure-wide">{I_ERR}<div><h3>Running 5.59.0 or 5.59.1 on a server?</h3><p>Do not use the Updates page, and do not restart the service. Those two versions have a fault that can damage the archive when an upgrade or a restart follows. Follow <a href="/install/upgrade/#upgrading-from-5590-or-5591">Upgrading from 5.59.0 or 5.59.1</a> first; there is no other supported route.</p></div></div>
     <div class="grid2">
       <div><h3>A server</h3><p class="dim mt-8">Use the <strong>Updates</strong> page in the app, or the updater from a shell.</p>{code("On the server", C_UP_SERVER)}</div>
       <div><h3>A computer</h3><p class="dim mt-8">Check for a newer release, then upgrade. On Windows use <code>py -3</code>.</p>{code("In the tool's folder", C_UP_PC)}</div>
     </div>
     <p class="note measure-wide mt-28"><b>Rollback is code only.</b> A rollback puts the previous code back and never touches your data. Restoring data is a separate, typed decision, and it loses everything archived since the upgrade. The one exception, from 5.60.0: if the archive is found damaged right after the old version stops, the updater may put back the copy it took minutes earlier, and only when it can show nothing was written in between.</p>
-    <p class="mt-20"><a href="{DOCS}upgrading.md"><strong>Upgrading, rolling back and installing without internet</strong></a></p>
+    <p class="mt-20"><a href="/install/upgrade/"><strong>The full guide: upgrading, rolling back and installing without internet</strong></a></p>
   </div>
 </section>
 """
@@ -940,6 +1053,8 @@ PAGES = [
     ("index.html", "/", HOME_TITLE, HOME_DESC, home_a, (), False),
     ("features/index.html", "/features/", "Features: OPA Compliance Wizard", "What each page of OPA Compliance Wizard does: the archive, compliance reports, the evidence package, the Overview, access views, Folder Builder and server operations.", features, (), False),
     ("install/index.html", "/install/", "Install: OPA Compliance Wizard", "Install OPA Compliance Wizard on your computer or on a server, check a download against the release signing key, and upgrade.", install, (), False),
+    *[(f"install/{g.slug}/index.html", g.path, f"{g.name}: OPA Compliance Wizard", g.desc,
+       guide_body(g, GUIDES[i - 1] if i else None, GUIDES[i + 1] if i + 1 < len(GUIDES) else None), (), False) for i, g in enumerate(GUIDES)],
     ("security/index.html", "/security/", "Security: OPA Compliance Wizard", "What OPA Compliance Wizard reads and writes, where credentials and data are stored, how releases are signed and how to report a vulnerability.", security, (), False),
     ("feedback/index.html", "/feedback/", "Send feedback: OPA Compliance Wizard", "Send a bug, an idea, a question or praise to the maintainer of OPA Compliance Wizard.",
      feedback_live if FEEDBACK_LIVE else feedback_closed, ("feedback.js",) if FEEDBACK_LIVE else (), False),

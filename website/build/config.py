@@ -1,6 +1,6 @@
 """Everything the pages need to know that is not page text: the release, the site address, the signing key.
 The release is named in ONE file, website/release.json; nothing else in the site states a version, a date or a file name."""
-import datetime, json, os, re
+import datetime, json, os, re, subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEBSITE = os.path.dirname(HERE)
@@ -28,6 +28,32 @@ RELEASE_DATE = f"{_published.strftime('%B')} {_published.day}, {_published.year}
 assert re.fullmatch(r"\d+\.\d+\.\d+", VERSION), "release.json: version must be X.Y.Z"
 assert TAG == "v" + VERSION, "release.json: tag must be v<version> (docs/releasing.md)"
 assert ASSET == f"ocw-{VERSION}.tar.gz", "release.json: asset must be ocw-<version>.tar.gz"
+# The git ref the install guides are read from (build/guides.py): the release's tag, or a later commit that only corrects the guides.
+DOCS_REF = RELEASE.get("docs_ref", TAG)
+assert DOCS_REF == TAG or re.fullmatch(r"[0-9a-f]{40}", DOCS_REF), "release.json: docs_ref must be the release tag or a full 40-character commit id"
+
+def git(*args, check=True):
+    r = subprocess.run(["git", "-C", REPO_ROOT, *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed: {r.stderr.strip() or r.stdout.strip()}\n"
+                         f"The guides are read from the git ref in release.json (docs_ref = {DOCS_REF}). Fetch it (git fetch --tags) or correct it.")
+    return r
+
+
+WORKTREE = bool(os.environ.get("OCW_DOCS_WORKTREE"))   # previews only: read docs/ as it is on disk (build.py refuses this for dist/)
+REF_COMMIT = "worktree" if WORKTREE else git("rev-parse", "--verify", DOCS_REF + "^{commit}").stdout.strip()
+# Links to GitHub name the tag when the guides are the release's own, otherwise the exact commit: never a moving branch.
+LINK_REF = TAG if DOCS_REF == TAG else REF_COMMIT
+
+
+def source(path):
+    """A file of the repository as it is at docs_ref; None if it does not exist there."""
+    if WORKTREE:
+        full = os.path.join(REPO_ROOT, path)
+        return open(full, encoding="utf-8").read() if os.path.isfile(full) else None
+    r = git("show", f"{DOCS_REF}:{path}", check=False)
+    return r.stdout if r.returncode == 0 else None
+
 
 BASE_URL = SITE["base_url"].rstrip("/")
 REPO = SITE["repo"].rstrip("/")
@@ -46,9 +72,8 @@ if FEEDBACK_LIVE and not FEEDBACK_RETENTION:
 
 
 def _signing_key():
-    """The release public key line and its id are read from docs/verifying-releases.md, so the site cannot drift from the docs."""
-    with open(os.path.join(REPO_ROOT, "docs", "verifying-releases.md"), encoding="utf-8") as f:
-        doc = f.read()
+    """The release public key line and its id are read from docs/verifying-releases.md (at docs_ref), so the site cannot drift from the docs."""
+    doc = source("docs/verifying-releases.md") or ""
     keys = set(re.findall(r"minisign -Vm \S+ -P (\S+) -H", doc))
     ids = set(re.findall(r"release key's id is `([0-9A-F]{16})`", doc))
     if len(keys) != 1 or len(ids) != 1:

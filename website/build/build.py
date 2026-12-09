@@ -3,14 +3,15 @@
 
     python3 website/build/build.py [--out DIR]
 
-Pages come from pages.py, the release from release.json, the site address from site.json, the signing key from docs/verifying-releases.md.
+Pages come from pages.py, the install guides from docs/*.md at the git ref named in release.json (guides.py renders them),
+the release from release.json, the site address from site.json, the signing key from docs/verifying-releases.md.
 Assets are copied under content-hashed names. The build stops if a page breaks one of the site's rules (see check())."""
 import argparse, datetime, os, re, shutil, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assets, contrast
-from config import ADVISORY, BASE_URL, PUBLIC_KEY, REPO, REPO_ROOT, VERSION, WEBSITE, DOWNLOAD_URL
-import pages
+from config import ADVISORY, BASE_URL, PUBLIC_KEY, REPO, REPO_ROOT, VERSION, WEBSITE, DOWNLOAD_URL, WORKTREE
+import guides, pages
 
 PUBLIC = os.path.join(WEBSITE, "public")
 # Words the site never uses about the product (owner rule), and characters body copy never contains.
@@ -75,6 +76,8 @@ def main():
     DIST = os.path.abspath(ap.parse_args().out)
     if os.environ.get("OCW_SITE_JSON") and DIST == os.path.join(WEBSITE, "dist"):
         raise SystemExit("OCW_SITE_JSON is for previews: give --out another folder, so dist/ is always built from site.json.")
+    if WORKTREE and DIST == os.path.join(WEBSITE, "dist"):
+        raise SystemExit("OCW_DOCS_WORKTREE is for previews: give --out another folder, so dist/ always holds the guides of release.json's docs_ref.")
     if os.path.exists(DIST) and os.listdir(DIST):
         # Only an earlier build of this site is ever deleted: it is recognised by the first line of its .htaccess.
         mark = os.path.join(DIST, ".htaccess")
@@ -97,6 +100,11 @@ def main():
         if path: docs[path] = doc
         if not (20 <= len(title) <= 100 and 50 <= len(desc) <= 200) and not noindex: problems.append(f"{rel}: title or description length")
     problems += check_anchors(docs)
+    for g in pages.GUIDES:
+        problems += [f"docs/{g.file}: {p}" for p in g.problems]
+    # The quick path on /install/ repeats commands from the guides: each must be in a guide word for word, so the two cannot drift.
+    guide_text = "\n".join(g.text for g in pages.GUIDES)
+    problems += [f"install: the quick path has a command that is in no guide: {c}" for c in pages.QUICK_COMMANDS if c not in guide_text]
 
     # The download button, the commands and the key are what a visitor acts on: assert them explicitly.
     home, install = docs["/"], docs["/install/"]
@@ -120,6 +128,7 @@ def main():
     files = sum(len(fs) for _, _, fs in os.walk(DIST))
     size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(DIST) for f in fs)
     print(f"built {len(pages.PAGES)} pages, {n_assets} assets, {files} files, {size // 1024} KB -> {DIST}")
+    print(guides.ref_note())
     print(f"release {VERSION}; feedback form {'ON' if pages.FEEDBACK_LIVE else 'off (closed note)'}; security.txt expires {expires[:10]}")
 
 

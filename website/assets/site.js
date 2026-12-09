@@ -38,6 +38,43 @@
     nav.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('a')) close(false) })
   }
 
+  /* A guide's contents list: closed on a phone until asked for, always open beside the text on a wide screen, and it marks the section being read. */
+  var toc = document.querySelector('.guide-toc details')
+  if (toc && window.matchMedia) {
+    var wide = window.matchMedia('(min-width: 1080px)')
+    var sum = toc.querySelector('summary')
+    /* Beside the text the list cannot be closed, so its heading is not a control there. */
+    var fit = function () { toc.open = wide.matches; if (wide.matches) sum.setAttribute('tabindex', '-1'); else sum.removeAttribute('tabindex') }
+    fit()
+    if (wide.addEventListener) wide.addEventListener('change', fit)
+    sum.addEventListener('click', function (e) { if (wide.matches) e.preventDefault() })
+    /* On a phone a link in the list closes it first, and only then goes to the heading: closing moves the page, so the order matters. */
+    toc.addEventListener('click', function (e) {
+      var a = e.target.closest ? e.target.closest('a[href^="#"]') : null
+      if (wide.matches || !a) return
+      var h = document.getElementById(a.getAttribute('href').slice(1))
+      if (!h) return
+      e.preventDefault(); toc.open = false
+      if (history.pushState) history.pushState(null, '', '#' + h.id)
+      h.scrollIntoView()
+    })
+    var links = {}, heads = []
+    toc.querySelectorAll('a[href^="#"]').forEach(function (a) { var h = document.getElementById(a.getAttribute('href').slice(1)); if (h) { links[h.id] = a; heads.push(h) } })
+    var marked = null, waiting = false
+    var mark = function () {
+      waiting = false
+      var now = null
+      for (var i = 0; i < heads.length; i++) { if (heads[i].getBoundingClientRect().top < 140) now = heads[i]; else break }
+      var a = now ? links[now.id] : null
+      if (a === marked) return
+      if (marked) marked.removeAttribute('aria-current')
+      if (a) a.setAttribute('aria-current', 'location')
+      marked = a
+    }
+    window.addEventListener('scroll', function () { if (!waiting) { waiting = true; window.requestAnimationFrame(mark) } }, { passive: true })
+    mark()
+  }
+
   var status = document.getElementById('copy-status')
   function say(text) { if (status) { status.textContent = ''; setTimeout(function () { status.textContent = text }, 50) } }
   document.querySelectorAll('.copy-btn').forEach(function (btn) {

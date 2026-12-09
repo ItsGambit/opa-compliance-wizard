@@ -116,7 +116,8 @@ say() { if [ "$1" = ok ]; then echo "  ok   $2"; else echo "  FAIL $2"; fail=1; 
 get() { curl -s -o /dev/null -m 20 -w '%{http_code}' "$@"; }
 sha() { shasum -a 256 | awk '{print $1}'; }
 # The pages served are this build, byte for byte (a stale cache, a half upload or a proxy that rewrites pages would show here).
-for pair in "/:index.html" "/features/:features/index.html" "/install/:install/index.html" "/security/:security/index.html" "/feedback/:feedback/index.html" "/robots.txt:robots.txt" "/sitemap.xml:sitemap.xml" "/.well-known/security.txt:.well-known/security.txt"; do
+guides=""; for g in dist/install/*/index.html; do [ -f "$g" ] && g=${g#dist/} && guides="$guides /${g%index.html}:$g"; done   # every install guide page of this build
+for pair in "/:index.html" "/features/:features/index.html" "/install/:install/index.html" $guides "/security/:security/index.html" "/feedback/:feedback/index.html" "/robots.txt:robots.txt" "/sitemap.xml:sitemap.xml" "/.well-known/security.txt:.well-known/security.txt"; do
   p=${pair%%:*}; f=${pair#*:}
   tmp=$(mktemp); hd=$(curl -s -m 20 -D - -o "$tmp" "$SITE_URL$p" | tr -d '\r')
   code=$(printf '%s' "$hd" | head -1 | awk '{print $2}')

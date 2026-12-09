@@ -3,6 +3,58 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.2.0 (2026-12-09)
+
+The full install guides are on the site. Nobody has to go to GitHub to install, check a download or upgrade.
+
+### Added
+
+- Eight guide pages under Install: What to get first, Install on your computer, Install on a server, Install on a server by
+  hand, Check a download, Upgrade, Troubleshooting and Words used in the guides. Troubleshooting is included because the upgrade
+  guide sends readers to its "Restore a backup by hand" steps; the glossary because the guides lean on it for every term.
+- The guide pages are built from the repository's own `docs/` files, so the site and GitHub show the same text. They are read at
+  the git ref named in `release.json` (`docs_ref`), so they describe the release the Download button gives, not unreleased work.
+  Each page says which version it describes and links the same text on GitHub.
+- "Which install is right for me?" at the top of Install: trying it on your own computer, or a server for a team, with who does
+  it, who must help, how long it takes and what to know first.
+- A list of all the guides on Install, in reading order, and "Previous guide" and "Next guide" links on every guide.
+- An "On this page" list on every guide. On a wide screen it stays beside the text and marks the section being read. On a phone it
+  is closed until asked for.
+- What a terminal prints is shown as a terminal window: real text that a screen reader reads and anyone can select, with no Copy
+  button, so it is never mistaken for a command. Commands keep their Copy button.
+- Screenshots of the tool in the guides (the first-run form, the setup card, sync settings, the backfill choice, the status line,
+  the reports, the Updates page), in each theme, from a lab with synthetic data.
+- A small Markdown renderer in the build (Python standard library only). It supports the constructs the guides use and stops the
+  build on anything else, so a guide can never be shown wrongly without anyone noticing.
+- Tests of the renderer and of the link rewriting, and browser checks of every guide page.
+
+### Changed
+
+- Install is now the short version: each part links to its full guide on this site, not to GitHub.
+- The quick path's commands follow the corrected guides: the Windows unpack command names one file and never touches an existing
+  folder, the settings file opens in nano, and the first start is said to ask the Node.js question twice. The build fails if a
+  command on Install is not, word for word, in a guide.
+- "On your computer" is now quoted as about 15 minutes of your work, as in the guide.
+- The release signing key shown on Install is read from the guides at `docs_ref`, like the guides themselves.
+
+### Security and privacy
+
+- The guides are held to the site's rules: no inline style or script, no banned wording, no link to any host but this site and
+  the project's repository. An address on another host in a guide (for example where to get Python) is shown as text to copy,
+  not as a link. Links to files that stay on GitHub name a fixed tag or commit, never a moving branch.
+- Raw HTML in a guide is refused by the build, and everything a guide contains is escaped.
+- The new screenshots show only synthetic data and placeholder names.
+
+### Known limitations
+
+- The Windows commands in the guides were checked with PowerShell 7 on a Mac, with the path separator changed for
+  the test. They have not been run on a Windows computer.
+- The server guide's sample output is from a real install on a Debian 13 virtual machine. Signing in through Okta, and the pages
+  after it, were not captured: the lab has no real Okta org, and the site shows no picture of Okta's own pages.
+- There are no pictures of Windows or macOS screens (the Downloads folder, opening a terminal); those steps are described in words.
+- Hosting reference, Features, Monitoring and Evidence packages stay on GitHub; the guides link to them there.
+- "On this page" marks the current section only with JavaScript on.
+
 ## 0.1.0 (2026-12-08)
 
 First build of the public website for OPA Compliance Wizard.
