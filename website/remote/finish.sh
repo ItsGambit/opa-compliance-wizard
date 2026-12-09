@@ -18,9 +18,11 @@ mv "$new" "$A/assets.current"; chmod 600 "$A/assets.current"
 keep=$(mktemp); cat "$A/assets.current" > "$keep"; [ ! -f "$A/assets.previous" ] || cat "$A/assets.previous" >> "$keep"
 gone=0
 [ -d "$W/assets" ] && [ ! -L "$W/assets" ] || { rm -f "$keep"; echo "  no assets folder"; exit 1; }
+# A temp file, not process substitution: some hosts have no /dev/fd for `bash -s`.
+list=$(mktemp); find "$W/assets" -type f > "$list"
 while IFS= read -r f; do
   rel=${f#"$W/assets/"}
   if ! grep -qxF -- "$rel" "$keep"; then rm -f -- "$f"; gone=$((gone+1)); fi
-done < <(find "$W/assets" -type f)
-rm -f "$keep"
+done < "$list"
+rm -f "$keep" "$list"
 echo "  permissions set; $gone asset file(s) from older releases removed"
