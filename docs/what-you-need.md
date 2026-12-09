@@ -10,7 +10,7 @@ Both install guides use the same five values.
 |---|---|---|
 | **OPA base domain** | OPA administrator | `yourorg.pam.okta.com` (the address you sign in to OPA at, without `https://`) |
 | **OPA team name** | OPA administrator | `yourteam-pam` (the name of your OPA team) |
-| **OPA service-user key ID and key secret** | OPA administrator | two long strings of letters and numbers; the secret is shown only once |
+| **OPA service-user key ID and key secret** | OPA administrator | two long strings of letters and numbers, belonging to a *service user* (an OPA account made for programs); the secret is shown only once |
 | **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal Okta address: not the one with `-admin` in it) |
 | **Okta API token** | Okta administrator | one long string of letters and numbers; shown only once |
 

@@ -357,7 +357,7 @@ This step puts three values from step 1 into the settings file.
    Use no quotes, and no spaces around `=`. For the Okta address use your normal one, not the one with `-admin` in it. When you
    are done the three lines look like this, with your values:
 
-   ```text The three lines when you are done (example values)
+   ```console The three lines when you are done (example values, not to copy)
    OKTA_ORG_URL=https://yourorg.okta.com
    OKTA_OIDC_CLIENT_ID=0oa1b2c3d4e5f6g7h8i9
    OKTA_ADMIN_GROUP_ID=00g1a2b3c4d5e6f7g8h9

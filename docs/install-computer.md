@@ -2,6 +2,10 @@
 
 This guide puts OPA Compliance Wizard on your own Windows, Mac or Linux computer. It is the quickest way to try the tool, build
 reports and prepare evidence. You do not need to be technical: every step says where to click, what to type and what you should see.
+(OPA is short for Okta Privileged Access.)
+
+Nothing in this guide changes your computer's settings. Everything the tool installs goes into one folder, which you can delete
+later.
 
 - **Time:** about 15 minutes of your own work, plus the first *sync*. A sync is the tool reading the newest records from Okta and
   OPA into its own long-term copy, called the *archive*. It runs by itself.
@@ -40,7 +44,8 @@ Words such as environment, archive and service user are explained in the [glossa
 Some steps ask you to type a **command**: a line of text that tells the computer to do one thing. You type commands in a program
 called a **terminal**: a plain window, usually with light text on a dark background, where you type a line and press Enter.
 
-You never need to type a command by hand. For each one:
+You never need to type a command by hand, and the numbered steps in this guide only create and fill that one folder. For each
+command:
 
 1. Copy it. On the website, use the **Copy** button on the command. On GitHub, use the copy icon in the corner of the box.
 2. Click inside the terminal window.
@@ -190,7 +195,7 @@ it, see [Check a download](verifying-releases.md).
 
 ## Step 2. Start it
 
-1. Start it.
+1. Run the start command.
 
    Mac or Linux: copy this command, paste it into the same terminal and press Enter.
 
@@ -207,7 +212,8 @@ it, see [Check a download](verifying-releases.md).
    On Windows you can instead open the `opa-wizard` folder in File Explorer and double-click **Start OPA Compliance Wizard.bat**.
    If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
 
-2. **The first start asks a question about Node.js. Type `n` and press Enter.**
+2. **The first start asks a question about Node.js. Type `n` and press Enter.** The lines above the question say that Node.js is
+   missing. That is expected, and nothing is wrong.
 
    ```console The first question (the lines above it differ by computer)
    Checking prerequisites...
@@ -227,8 +233,8 @@ it, see [Check a download](verifying-releases.md).
    Create it and run 'pip install -r requirements.txt' there now? [y/N]:
    ```
 
-   This downloads a few small packages into a folder named `.venv` inside `opa-wizard`. Nothing is installed anywhere else on your
-   computer. It takes about a minute. Many lines that start with `Collecting` and `Using cached` scroll past: that is normal.
+   This downloads a few small packages into a folder named `.venv` inside `opa-wizard`. "Virtual environment" is only the name for
+   that folder of packages. Nothing is installed anywhere else on your computer. It takes about a minute. Many lines that start with `Collecting` and `Using cached` scroll past: that is normal.
 
 4. **The Node.js question appears a second time. Type `n` and press Enter again.**
 
@@ -325,7 +331,8 @@ The Overview shows a card titled **Finish setting up**.
    <!-- site:shot g-first-choice -->
 
 5. Click **Continue**. This starts fetching the 90 days. You can keep using the tool while it works.
-6. Wait until the line at the bottom of the page says **Last refresh**, followed by a date and time.
+6. Wait until the line at the bottom of the page says **Last refresh**, followed by a date and time. This can take a few minutes,
+   or more than an hour for a very busy organization.
 
    <!-- site:shot g-footer -->
 
