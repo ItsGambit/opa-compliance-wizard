@@ -500,11 +500,11 @@ devices (`/api/v1/devices?expand=user`), and the groups and users those apps and
 **How often, and what is kept.** The scheduled read is at most once a day (a refresh within 23 hours of the last read skips it), and a part is
 stored again only when its content has changed since the last stored copy, so a quiet org adds almost nothing. **Read Okta now** reads at once
 (and also stores only what changed). The apps and policies step runs last in the Okta part of a refresh and has its own time (20 minutes, and never more than
-what the Okta part has left minus a minute): if it runs out, it stops, keeps what it already stored, and the other Okta captures are not affected.
-Each part of the page shows when it was captured, and says so when they are far apart. These copies are evidence and are never pruned by retention; on a
+what the Okta part has left minus 3 minutes): if it runs out, it stops, keeps what it already stored, and the other Okta captures of that refresh are not affected. (A manual **Read Okta now** holds the environment's capture slot for up to the same 20 minutes; a scheduled refresh that starts meanwhile waits for it, and its earlier captures then get the time that is left. The step also keeps a margin of 3 minutes before the Okta part's own deadline.)
+Each part of the page shows when it was captured and when Okta was last read, says so when the parts are far apart, and says plainly when the latest read of a part failed or ran out of time and the part shown is an older good read. Every read that found nothing new is recorded in the Audit Log (`okta_snapshot.verified_unchanged`: the part, the stored copy and its hash). These copies are evidence and are never pruned by retention; on a
 very large org a changed capture is tens of megabytes (measured: about 31 MB, about 6,700 Okta calls and about 85 seconds without network delay, for 100,000 users, 800 apps, 600 referenced groups and 20,000 devices; the page's model then takes about 170 MB of server memory). **To turn it off:** Settings, the environment's sync settings, untick **Okta apps &
 policies capture** (it is on by default). Off means nothing is read and nothing new is stored; what is stored stays and can still be viewed. The setting
-is kept in a small file beside the archive (`okta-apps-policies-capture.json`); it needs no database change.
+is kept in a small file beside the archive (`okta-apps-policies-capture.json`, which also holds when Okta was last read); it needs no database change, and an upgrade, a deploy and a migration to the server layout all carry it over. A missing file means on; a file that exists but cannot be read keeps the capture off until it is fixed.
 
 - **Policies**, by kind: **global session**, **app sign-in**, **Okta account management**, **MFA (authenticator enrollment)**, password,
   profile enrollment and the rest. Each shows its rules (who it names, network, access, factor, re-authentication, session lengths), the

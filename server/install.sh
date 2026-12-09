@@ -611,7 +611,7 @@ fi
 
 # --- the plan ------------------------------------------------------------------------------------------------
 
-DATA_FILES="audit_store.db audit_store.db-wal audit_store.db-shm audit_log.jsonl .audit_log.jsonl.lock access_control.json banner_config.json environments.json update_check.json release_keys.local.json"
+DATA_FILES="audit_store.db audit_store.db-wal audit_store.db-shm audit_log.jsonl .audit_log.jsonl.lock access_control.json banner_config.json environments.json update_check.json release_keys.local.json okta-apps-policies-capture.json"
 ALL_UNITS=""
 if [ -n "$SERVICE_NAME" ]; then
   ALL_UNITS="$SERVICE_NAME"
@@ -1123,7 +1123,7 @@ if [ "$MODE" != "reinstall" ]; then
     tar -C "$SOURCE_DIR" \
       --exclude=./.git --exclude=./.venv --exclude=./frontend/node_modules --exclude=__pycache__ --exclude=./.pytest_cache \
       --exclude='./audit_store.db*' --exclude=./audit_log.jsonl --exclude=./.audit_log.jsonl.lock --exclude=./access_control.json \
-      --exclude=./banner_config.json --exclude=./environments.json --exclude=./update_check.json --exclude=./release_keys.local.json \
+      --exclude=./banner_config.json --exclude=./environments.json --exclude=./update_check.json --exclude=./release_keys.local.json --exclude=./okta-apps-policies-capture.json \
       --exclude=./.env --exclude=./.deploy.conf --exclude=./.deploy.lock --exclude=./.nginx-deploy-backup --exclude='./*.csv' \
       --exclude=./TestCreds.txt --exclude=./ubuntuserver.txt --exclude=./frontend/dist.new --exclude=./frontend/dist.old \
       -cf - . | tar -C "$REL" -xf -

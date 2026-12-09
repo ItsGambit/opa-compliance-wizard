@@ -852,6 +852,7 @@ if [ "$DEPLOY_SH_PHASE" = "1" ]; then
     --exclude '.env' \
     --exclude 'update_check.json' \
     --exclude 'release_keys.local.json' \
+    --exclude 'okta-apps-policies-capture.json' \
     --exclude '.deploy.conf' \
     --exclude '.deploy.lock' \
     --exclude '.nginx-deploy-backup' \

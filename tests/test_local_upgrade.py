@@ -184,6 +184,16 @@ def test_guided_upgrade_from_files(world):
 
 
 @POSIX
+def test_an_off_okta_apps_capture_setting_survives_a_local_upgrade(world):
+    """5.61.0: the capture is a data choice kept in a file beside the archive; an upgrade must carry it, or it would come back on."""
+    (world.root / "okta-apps-policies-capture.json").write_text('{"env-1": false}')
+    code, out = go(world, *upgrade_args(world))
+    assert code == 0, out
+    cur = world.parent / "opa-compliance-wizard"
+    assert (cur / "okta-apps-policies-capture.json").read_text() == '{"env-1": false}'
+    assert "okta-apps-policies-capture.json" not in out.split("Not carried over")[-1] if "Not carried over" in out else True
+
+
 def test_permissions_are_preserved_and_nothing_new_is_world_readable(world):
     os.chmod(world.root / "environments.json", 0o600)
     os.chmod(world.root, 0o750)

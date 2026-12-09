@@ -77,6 +77,7 @@ OPA_APP_REVIEW.md
 # these patterns are a second line of defence.
 update_check.json
 release_keys.local.json
+okta-apps-policies-capture.json
 release-out/
 *.key
 *.secret

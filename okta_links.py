@@ -42,7 +42,7 @@ def _where_text(where):
 NOT_CAPTURED = "never_captured"
 
 
-_MODEL_CACHE = {}          # environment id -> (key, model): ONE model per environment (an earlier date replaces the current one; it is rebuilt when asked for again)
+_MODEL_CACHE = {}          # environment id -> {"latest": (key, model), "earlier": (key, model)}: at most two models per environment
 _MODEL_CACHE_MAX_ENVIRONMENTS = 3
 _model_lock = threading.Lock()
 _build_locks = {}          # environment id -> Lock: two requests that miss together build one model, not two
@@ -62,27 +62,36 @@ def _snapshot_ids(environment_id, as_of):
 
 
 def get_model(environment_id, as_of=None):
-    """The Model for an environment as of a date, reused while the same snapshots are the newest. One per environment, built under a
+    """The Model for an environment as of a date, reused while the same snapshots are the newest. Per environment there are two slots: the
+    latest, and ONE earlier-date model, so a person looking at an earlier date does not make everyone else rebuild. Built under a
     per-environment lock from the snapshot ids in the key (so a capture landing meanwhile cannot put a newer model under an older key)."""
     key, ids, attempts = _snapshot_ids(environment_id, as_of)
+
+    def lookup():
+        entry = _MODEL_CACHE.get(environment_id) or {}
+        for slot in ("latest", "earlier"):
+            hit = entry.get(slot)
+            if hit is not None and hit[0] == key:
+                return hit[1]
+        return None
+
     with _model_lock:
-        hit = _MODEL_CACHE.get(environment_id)
-        if hit is not None and hit[0] == key:
-            return hit[1]
+        hit = lookup()
+        if hit is not None:
+            return hit
         lock = _build_locks.setdefault(environment_id, threading.Lock())
     with lock:
         with _model_lock:
-            hit = _MODEL_CACHE.get(environment_id)
-            if hit is not None and hit[0] == key:
-                return hit[1]
+            hit = lookup()
+            if hit is not None:
+                return hit
         model = Model(environment_id, as_of=as_of, snapshot_ids=ids, attempts=attempts)
         with _model_lock:
-            _MODEL_CACHE.pop(environment_id, None)
-            _MODEL_CACHE[environment_id] = (key, model)
+            entry = _MODEL_CACHE.pop(environment_id, None) or {}
+            entry["earlier" if as_of else "latest"] = (key, model)
+            _MODEL_CACHE[environment_id] = entry
             while len(_MODEL_CACHE) > _MODEL_CACHE_MAX_ENVIRONMENTS:
-                evicted = next(iter(_MODEL_CACHE))
-                _MODEL_CACHE.pop(evicted)
-                _build_locks.pop(evicted, None)
+                _MODEL_CACHE.pop(next(iter(_MODEL_CACHE)))   # the lock stays in _build_locks (one small object per environment)
     return model
 
 
@@ -489,6 +498,10 @@ def observations(model):
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
+def _when(iso):
+    return f"{iso[:10]} {iso[11:16]} UTC" if isinstance(iso, str) and len(iso) >= 16 else str(iso)
+
+
 def _snapshot_info(model):
     out = {}
     for kind in cap.KINDS:
@@ -520,7 +533,8 @@ def _capture_spread(model):
         return None
     parts = ", ".join(f"{_SPREAD_LABELS[k]} {times[k].strftime('%Y-%m-%d %H:%M')} UTC" for k in cap.KINDS if k in times)
     return ("The parts of this page were captured at different times: " + parts + ". A part is stored again only when it changes, so an older time "
-            "usually means it has not changed since; the links between parts mix these times.")
+            "means either that it has not changed since, or that it has not been read since: the last read time and the note on any part whose latest read "
+            "failed say which. The links between parts mix these times.")
 
 
 def build_report(environment_id, as_of=None, now=None):
@@ -548,10 +562,23 @@ def build_report(environment_id, as_of=None, now=None):
             notes.append(f"The {label} snapshot {why}; the links that depend on it are not shown.")
         else:
             meta = model.snaps[kind].get("meta") or {}
+            attempt = model.attempts.get(kind)
+            if attempt and attempt["status"] != "ok" and attempt["snapshot_id"] > model.snaps[kind]["snapshot_id"] and not as_of:
+                code = (attempt.get("meta") or {}).get("error_code")
+                what = {"timed_out": "ran out of time", "store_failed": "could not be stored", "capture_failed": "failed"}.get(code) or (
+                    "was refused by Okta" if attempt["status"] == "refused" else "failed")
+                notes.append(f"The latest read of the {label} on {_when(attempt['captured_at'])} {what}. The {label} shown are the last good read, from "
+                             f"{_when(model.snaps[kind]['captured_at'])}, and may be out of date.")
             if meta.get("unreadable"):
                 notes.append(f"{len(meta['unreadable'])} part(s) of the {label} could not be read (the token may lack a permission); what was read is shown.")
             if meta.get("truncated") or meta.get("truncated_groups") or meta.get("truncated_assignments"):
                 notes.append(f"Some {label} lists were longer than the capture limit and are partial.")
+            if meta.get("apps_truncated"):
+                notes.append(f"The org has more than {cap.MAX_APPS} apps; only the first {cap.MAX_APPS} were read, so more are not shown.")
+            if meta.get("groups_not_read"):
+                notes.append(f"{meta['groups_not_read']} more referenced groups were not read (the limit is {cap.MAX_GROUPS} per capture), so more are not shown.")
+            if meta.get("users_not_read"):
+                notes.append(f"{meta['users_not_read']} more users named by policies were not read (the limit is {cap.MAX_REFERENCED_USERS}), so more are not shown.")
     spread = _capture_spread(model)
     if spread:
         notes.append(spread)

@@ -382,3 +382,160 @@ def test_a_group_member_past_the_user_record_limit_can_still_be_followed(tmp_aud
     assert ids_without_record
     links = ln.links_for(ENV, "user", ids_without_record[0])
     assert links is not None and any(sec["key"] == "groups" and sec["total"] >= 1 for sec in links["sections"])
+
+
+# -- N-2: the off setting is carried by every upgrade and deploy path -----------------------------------------------------------
+def test_the_setting_file_is_in_every_carry_over_list_and_in_gitignore():
+    name = engine.APPS_POLICIES_SETTING_FILE
+    from server.updater import localswap
+    assert name in localswap.DATA_FILES
+    root = __import__("pathlib").Path(__file__).resolve().parent.parent
+    install = (root / "server" / "install.sh").read_text(encoding="utf-8")
+    assert f"DATA_FILES=" in install and name in [l for l in install.splitlines() if l.startswith("DATA_FILES=")][0]   # the migrate move
+    assert f"--exclude=./{name}" in install                                                                           # the release copy
+    assert f"--exclude '{name}'" in (root / "server" / "deploy.sh").read_text(encoding="utf-8")                      # rsync --delete
+    assert name in (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+
+def test_a_missing_file_is_on_and_an_unreadable_one_is_off(tmp_audit_store):
+    audit_store.run_migrations()
+    path = engine._apps_policies_setting_path()
+    assert engine.get_apps_policies_capture(ENV) is True            # no file: the default
+    open(path, "w").write("{not json")
+    assert engine.get_apps_policies_capture(ENV) is False           # there but unreadable: stays off, never quietly on
+    engine.set_apps_policies_capture(ENV, True)                     # a save repairs it
+    assert engine.get_apps_policies_capture(ENV) is True
+
+
+def test_two_environments_saved_together_both_keep_their_value(tmp_audit_store):
+    import threading
+    audit_store.run_migrations()
+    envs = [f"env-{i}" for i in range(12)]
+    threads = [threading.Thread(target=engine.set_apps_policies_capture, args=(e, False)) for e in envs]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert all(engine.get_apps_policies_capture(e) is False for e in envs)
+
+
+# -- N-1: a part whose latest read failed is never shown as current -------------------------------------------------------------
+def test_a_failed_devices_read_says_so_and_names_the_last_good_read(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    cap.capture_and_store(ENV, FakeOkta(fail={"devices": RuntimeError("x")}), captured_at="2026-12-02T10:00:00.000Z")
+    ln._MODEL_CACHE.clear()
+    notes = ln.build_report(ENV)["notes"]
+    note = next(n for n in notes if "latest read of the devices" in n)
+    assert "2026-12-02 10:00 UTC" in note and "failed" in note and "last good read, from 2026-12-01 10:00 UTC" in note and "out of date" in note
+    assert not any("latest read of the policies" in n or "latest read of the apps" in n for n in notes)
+    ln._MODEL_CACHE.clear()
+    assert not any("latest read of the devices" in n for n in ln.build_report(ENV, as_of="2026-12-01")["notes"])   # an earlier date is not about the latest attempt
+
+
+def test_a_timed_out_read_names_every_part_that_was_not_read_and_never_says_usually_unchanged(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    changed = SlowApps(_Clock())
+    changed.policies["OKTA_SIGN_ON"] = changed.policies["OKTA_SIGN_ON"][:0]         # the policies changed, then the apps read runs out of time
+    clock = changed.clock
+    cap.capture_and_store(ENV, changed, captured_at="2026-12-02T10:00:00.000Z", budget_secs=15 * 60, clock=clock)
+    ln._MODEL_CACHE.clear()
+    report = ln.build_report(ENV)
+    joined = " ".join(report["notes"])
+    assert "latest read of the applications on 2026-12-02 10:00 UTC ran out of time" in joined
+    assert "usually" not in joined and "not been read since" in joined          # the spread wording admits "or not read since"
+    assert report["snapshots"][cap.KIND_APPS]["captured_at"].startswith("2026-12-01")   # what is shown is the old good read, said above
+
+
+def test_an_unchanged_read_is_proved_by_an_audit_event_and_the_time_of_the_read(rig, tmp_audit_log):  # noqa: F811
+    rig.run()
+    engine.set_apps_policies_capture(rig.env, True)
+    rig.run()                                                               # nothing changed in the stand-in Okta
+    rows = rig.audit(tmp_audit_log)
+    verified = [r for r in rows if r["action"] == "okta_snapshot.verified_unchanged"]
+    assert {r["details"]["kind"] for r in verified} >= {cap.KIND_POLICIES}
+    assert all(r["details"].get("sha256") and r["details"].get("snapshot_id") for r in verified)
+    assert engine.get_apps_policies_last_read(rig.env)
+
+
+def test_the_daily_cadence_survives_a_restart_because_the_last_read_is_on_disk(tmp_audit_store):
+    audit_store.run_migrations()
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0) is not None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=25)) is not None     # unchanged: nothing stored, but READ
+    assert audit_store.list_config_snapshots(ENV, kind=cap.KIND_POLICIES, limit=5).__len__() == 1
+    # a restart forgets everything in memory; the file still says when Okta was read
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=30)) is None
+    assert engine.get_apps_policies_capture(ENV) is True                       # the read time did not disturb the setting
+    engine.set_apps_policies_capture(ENV, False)
+    assert engine.get_apps_policies_last_read(ENV)                              # and saving the setting did not drop it
+
+
+# -- N-3: the devices read honours the time like the rest -------------------------------------------------------------------
+def test_the_devices_read_stops_when_the_time_is_used_even_inside_a_long_list(tmp_audit_store):
+    audit_store.run_migrations()
+    clock = _Clock()
+
+    class PagedDevices(FakeOkta):
+        """list_all makes ten 'page' requests through self.request, each taking 10 minutes of the fake clock."""
+        def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+            if path.startswith("/api/v1/devices"):
+                for _ in range(10):
+                    self.request("GET", path)
+                    clock.now += 600
+                return []
+            return super().list_all(path, list_key, max_items, stop_at_cap)
+
+        def request(self, method, path, body=None, return_headers=False):
+            if path.startswith("/api/v1/devices"):
+                return []
+            return super().request(method, path, body, return_headers)
+    snaps = cap.capture_and_store(ENV, PagedDevices(), budget_secs=25 * 60, clock=clock)
+    assert snaps[cap.KIND_DEVICES]["status"] == "error" and snaps[cap.KIND_DEVICES]["meta"]["error_code"] == "timed_out"
+    assert snaps[cap.KIND_POLICIES]["status"] == "ok" and snaps[cap.KIND_DIRECTORY]["status"] == "ok"
+    assert cap.MARGIN_SECS >= 180
+
+
+# -- N-4: the silent caps now say so -------------------------------------------------------------------------------------------
+def test_more_apps_groups_or_named_users_than_the_caps_are_said_on_the_page(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "MAX_APPS", 2)
+    monkeypatch.setattr(cap, "MAX_GROUPS", 1)
+    monkeypatch.setattr(cap, "MAX_REFERENCED_USERS", 0)
+    fake = FakeOkta()
+    fake.rules[next(iter(fake.rules))][0]["conditions"] = {"people": {"users": {"include": ["00uNAMED00000000001", "00uNAMED00000000002"]}}}
+    cap.capture_and_store(ENV, fake)
+    ln._MODEL_CACHE.clear()
+    joined = " ".join(ln.build_report(ENV)["notes"])
+    assert "more than 2 apps" in joined and "more referenced groups were not read" in joined and "more users named by policies were not read" in joined
+
+
+# -- N-6, N-11 -------------------------------------------------------------------------------------------------------------
+def test_looking_at_an_earlier_date_does_not_make_the_latest_view_rebuild(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    cap.capture_and_store(ENV, _changed(), captured_at="2026-12-03T10:00:00.000Z")
+    ln._MODEL_CACHE.clear()
+    built, real = [], ln.Model
+
+    class Counted(real):
+        def __init__(self, *a, **k):
+            built.append(1)
+            super().__init__(*a, **k)
+    monkeypatch.setattr(ln, "Model", Counted)
+    ln.get_model(ENV)
+    ln.get_model(ENV, as_of="2026-12-02")
+    for _ in range(3):
+        ln.get_model(ENV)
+        ln.get_model(ENV, as_of="2026-12-02")
+    assert len(built) == 2
+
+
+def test_the_call_counter_puts_back_a_request_a_test_double_had_of_its_own(tmp_audit_store):
+    class Own:
+        pass
+    own = Own()
+    own.request = lambda *a, **k: "mine"
+    original = own.request
+    with cap._CallCounter(own) as counter:
+        assert own.request("GET", "/x") == "mine" and counter.calls == 1
+    assert own.request is original

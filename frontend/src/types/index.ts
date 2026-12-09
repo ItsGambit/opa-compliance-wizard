@@ -2057,6 +2057,8 @@ export interface OktaAppsPoliciesReport {
   capture?: { status: string; kind?: string; error?: string | null; finished_at?: string | null; started_at?: string | null }
   /** 5.61.0: false when this environment's capture is turned off in Sync settings (the stored snapshots are still shown). */
   capture_enabled?: boolean
+  /** 5.61.0: when Okta was last read for this environment, changed or not (an unchanged read stores no snapshot). */
+  last_read?: string | null
 }
 export interface OktaLinkItem { entity: OktaEntity; id: string; label: string; sub?: string; via?: string; status?: string | null }
 export interface OktaLinkSection { key: string; title: string; total: number; items: OktaLinkItem[]; note?: string }

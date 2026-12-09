@@ -265,4 +265,28 @@ describe('OktaAppsPoliciesReport', () => {
       vi.useRealTimers()
     }
   })
+
+  it('does not take focus from the tab list when the Links tab is reached with the arrow keys', async () => {
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Apps/ }))
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Show links for CRM' }))[0])
+    await screen.findByRole('heading', { level: 2, name: /App:\s*CRM/ })
+    fireEvent.click(screen.getByRole('tab', { name: /Policies/ }))
+    const links = screen.getByRole('tab', { name: 'Links' })
+    links.focus()
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Policies/ }), { key: 'End' })
+    await screen.findByRole('heading', { level: 2, name: /App:\s*CRM/ })
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Links' }))
+  })
+
+  it('says when Okta was last read, and keeps the device-limit note when a search finds nothing', async () => {
+    const r = report({ devices_truncated: true, last_read: '2026-12-09T09:00:00.000Z' })
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(r)
+    renderWithClient(<OktaAppsPoliciesReport />)
+    expect((await screen.findByLabelText('When each part was captured')).textContent).toMatch(/Okta last read/)
+    fireEvent.click(screen.getByRole('tab', { name: /Devices/ }))
+    fireEvent.change(await screen.findByLabelText('Search this list'), { target: { value: 'nothing-like-this' } })
+    expect(await screen.findByText(/No device in the first rows matches/)).toBeTruthy()
+    expect(screen.getByText(/carries the first 2 of/)).toBeTruthy()
+  })
 })

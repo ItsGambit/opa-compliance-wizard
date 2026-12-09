@@ -343,6 +343,6 @@ during the 30 minutes does not finish the check.
 
 - **5.60.0:** a metrics endpoint for Prometheus-style tools (off by default, bearer token), syslog, the "not answering" page, certificate,
   rate-limit and token-age items, settable thresholds, hourly history on disk.
-- **5.61.0:** a "still alive" ping, a service-failure hook.
+- **A later release:** a "still alive" ping, a service-failure hook.
 
 These are not available yet; nothing in the app refers to them.

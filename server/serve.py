@@ -1511,6 +1511,10 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
                 _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
             for part_kind, part in snaps.items():
                 if part.get("unchanged"):
+                    # Proof that the read happened and found the same content: the kind, the time (the entry's own) and the hash.
+                    engine.log_audit_event(actor_email, actor_sub, "okta_snapshot.verified_unchanged", {
+                        "name": env_name, "kind": part_kind, "snapshot_id": part["snapshot_id"], "sha256": part.get("sha256"), "trigger": "manual"},
+                        client_ip=client_ip, user_agent=user_agent)
                     continue
                 engine.log_audit_event(actor_email, actor_sub, "okta_snapshot.captured", {
                     "name": env_name, "kind": part_kind, "snapshot_id": part["snapshot_id"], "status": part["status"],
@@ -2182,15 +2186,17 @@ def _refresh_part_okta(job, ctx):
         if not engine.get_apps_policies_capture(env_id):
             return "skipped", okta_apps_policies.CAPTURE_OFF_MESSAGE, {}
         left = deadline - time.monotonic()
-        if left < okta_apps_policies.MIN_BUDGET_SECS:
+        if left < okta_apps_policies.MIN_BUDGET_SECS + okta_apps_policies.MARGIN_SECS:
             return "skipped", "The Okta scan had almost no time left, so the apps and policies were not read this time; they are read at the next refresh.", {}
-        budget = min(okta_apps_policies.CAPTURE_BUDGET_SECS, left - okta_apps_policies.MIN_BUDGET_SECS)
+        budget = min(okta_apps_policies.CAPTURE_BUDGET_SECS, left - okta_apps_policies.MARGIN_SECS)
         snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget) if forced
                  else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget))
         if snaps is None:
             return "skipped", "Okta apps and policies were read recently; they are read again after the next interval.", {}
         for part_kind, part in snaps.items():
-            if not part.get("unchanged"):
+            if part.get("unchanged"):
+                _audit_for(audit, "okta_snapshot.verified_unchanged", {"kind": part_kind, "snapshot_id": part["snapshot_id"], "sha256": part.get("sha256"), "trigger": trigger})
+            else:
                 snapshot_audit(part, part_kind)
         return okta_apps_policies.refresh_result(snaps)
 
@@ -5116,6 +5122,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": str(exc)})
                 report["capture"] = _capture_state(meta["environment_id"])
                 report["capture_enabled"] = engine.get_apps_policies_capture(meta["environment_id"])
+                report["last_read"] = engine.get_apps_policies_last_read(meta["environment_id"])
                 summary = report.get("summary") or {}
                 _o, _e, actor_email, actor_sub = self._caller()
                 self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.report_read", {

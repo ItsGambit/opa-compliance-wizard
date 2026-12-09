@@ -42,7 +42,7 @@ from release_helpers import TestKey, TestStandby, key_list, make_revocation, rev
 
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", "dist", "dist.new", "dist.old", ".claude"}
 SKIP_FILES = {"audit_log.jsonl", "access_control.json", "banner_config.json", "environments.json", "update_check.json",
-              "release_keys.local.json", ".env", ".deploy.conf", ".deploy.lock", "TestCreds.txt", "ubuntuserver.txt"}
+              "release_keys.local.json", "okta-apps-policies-capture.json", ".env", ".deploy.conf", ".deploy.lock", "TestCreds.txt", "ubuntuserver.txt"}
 
 
 def _save_ed(path, key):

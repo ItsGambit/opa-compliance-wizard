@@ -5519,27 +5519,66 @@ def _apps_policies_setting_path():
     return os.path.join(os.path.dirname(audit_store._audit_db_path()), APPS_POLICIES_SETTING_FILE)
 
 
+_apps_policies_setting_lock = threading.Lock()
+
+
 def get_apps_policies_capture(environment_id):
-    """True unless this environment's Okta apps & policies capture was turned off (the stored snapshots are kept either way)."""
+    """True unless this environment's Okta apps & policies capture was turned off (the stored snapshots are kept either way).
+    No file at all means on (the default). A file that is there but cannot be read means OFF, with a warning: the setting may be a
+    privacy choice, so an unreadable file must not quietly turn the capture back on."""
     try:
         with open(_apps_policies_setting_path(), encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return True
+    except (OSError, ValueError):
+        log_event("WARN", "config", "op.warning", "The Okta apps & policies capture setting file cannot be read; the capture stays off until it is fixed or removed.")
+        return False
     value = data.get(environment_id) if isinstance(data, dict) else None
     return value if isinstance(value, bool) else True
 
 
+def get_apps_policies_last_read(environment_id):
+    """When Okta's apps and policies were last READ for this environment (an ISO time), changed or not, or None. It is kept in the same small
+    file as the setting, so the daily cadence survives a restart even though an unchanged read stores no snapshot."""
+    try:
+        with open(_apps_policies_setting_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    last = data.get("_last_read") if isinstance(data, dict) else None
+    value = last.get(environment_id) if isinstance(last, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def set_apps_policies_last_read(environment_id, iso):
+    path = _apps_policies_setting_path()
+    with _apps_policies_setting_lock:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            data = data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            return   # an unreadable file is left alone (it keeps the capture off); never overwritten here
+        last = data.get("_last_read") if isinstance(data.get("_last_read"), dict) else {}
+        last[environment_id] = iso
+        data["_last_read"] = last
+        _atomic_write_json(path, data)
+
+
 def set_apps_policies_capture(environment_id, enabled):
     path = _apps_policies_setting_path()
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-        data = data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        data = {}
-    data[environment_id] = bool(enabled)
-    _atomic_write_json(path, data)
+    with _apps_policies_setting_lock:   # two environments saved at once must not lose one another's value
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            data = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            data = {}
+        data[environment_id] = bool(enabled)
+        _atomic_write_json(path, data)
 
 
 def get_sync_schedule(name, owner=LOCAL_OWNER_KEY):
@@ -5678,6 +5717,9 @@ def set_sync_schedule_by_id(environment_id, config):
 def _write_sync_schedule(conn, target_id, meta, config):
     import audit_store
     merged = {**SYNC_SCHEDULE_DEFAULTS, **(meta.get("sync_schedule") or {}), **config}
+    if "okta_apps_policies_capture" in config:
+        # Written BEFORE the database row: a failed file write fails the whole save (and nothing is audited as saved).
+        set_apps_policies_capture(target_id, config["okta_apps_policies_capture"])
     with audit_store._db_lock:
         conn.execute(
             """INSERT INTO sync_schedules
@@ -5691,8 +5733,6 @@ def _write_sync_schedule(conn, target_id, meta, config):
              merged["retention_days"], merged["retention_max_size_mb"], merged.get("interval_hours")),
         )
         conn.commit()
-    if "okta_apps_policies_capture" in config:
-        set_apps_policies_capture(target_id, config["okta_apps_policies_capture"])
     merged["okta_apps_policies_capture"] = get_apps_policies_capture(target_id)
     return merged
 

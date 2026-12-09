@@ -32,7 +32,6 @@ names, which group a condition includes or excludes). They are NOT a simulation 
 zones, device state, risk and time are not evaluated, and a rule match here means only that the rule's people condition
 names the user or one of the user's groups."""
 import re
-import threading
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -99,7 +98,8 @@ DESCRIPTION_CHARS = 500
 AUTO_CAPTURE_MIN_INTERVAL_HOURS = 23   # a daily capture (5.61.0 review): a run at the same time each day is never "too soon"
 AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS = 24
 CAPTURE_BUDGET_SECS = 20 * 60          # this step's own time, never taken from the Okta part's shared 30 minutes (see capture_and_store)
-MIN_BUDGET_SECS = 60                   # with less than this left of the shared time, the step does not start
+MARGIN_SECS = 180                      # the step always stops this long before the Okta part's shared deadline
+MIN_BUDGET_SECS = 60                   # ... and does not start unless it has at least this much time of its own
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
@@ -434,6 +434,7 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects, budge
     group_ids, user_ids = referenced_ids(policy_objects, app_assignment_objects)
     meta["groups_total"] = len(group_ids)
     items, users = [], {}
+    meta["groups_not_read"] = max(len(group_ids) - MAX_GROUPS, 0)
     for gid in sorted(group_ids)[:MAX_GROUPS]:
         _checkpoint(budget)
         quoted = urllib.parse.quote(gid, safe="")
@@ -474,6 +475,7 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects, budge
             meta["truncated_groups"] += 1
         items.append((f"group:{gid}", _fit(obj, "members")))
         meta["groups_read"] += 1
+    meta["users_not_read"] = max(len(user_ids - set(users)) - MAX_REFERENCED_USERS, 0)
     for uid in sorted(user_ids - set(users))[:MAX_REFERENCED_USERS]:
         _checkpoint(budget)
         try:
@@ -519,12 +521,15 @@ class _CallCounter:
     """Counts the HTTP calls a capture makes by wrapping `request` on the client for the length of the capture (list_all calls it once per
     page). A client without `request` (a test double) is not counted."""
 
-    def __init__(self, client):
-        self.client, self.calls, self._orig = client, 0, getattr(client, "request", None)
+    def __init__(self, client, budget=None):
+        self.client, self.calls, self.budget = client, 0, budget
+        self._orig = getattr(client, "request", None)
+        self._was_instance_attr = "request" in getattr(client, "__dict__", {})
 
     def __enter__(self):
         if callable(self._orig):
             def counting(*a, **kw):
+                _checkpoint(self.budget)   # between every page of every list: a Stop or the step's time ends it within one call
                 self.calls += 1
                 return self._orig(*a, **kw)
             self.client.request = counting
@@ -532,13 +537,16 @@ class _CallCounter:
 
     def __exit__(self, *exc):
         if callable(self._orig):
-            try:
-                del self.client.request   # back to the class's own method
-            except AttributeError:
-                self.client.request = self._orig
+            if self._was_instance_attr:
+                self.client.request = self._orig   # a test double that had its own: put it back
+            else:
+                try:
+                    del self.client.request        # back to the class's own method
+                except AttributeError:
+                    pass
 
 
-def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, clock=time.monotonic):
+def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, clock=time.monotonic, read_at=None):
     """Reads Okta and records up to four snapshots (policies, apps, the directory of what they point at, devices).
     Returns {kind: snapshot}. A refused or failed read is recorded as a snapshot of that status, never as an empty list.
 
@@ -574,8 +582,9 @@ def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot
         """Runs one kind's read and stores it. Returns its result (None when it failed or the step ran out of time)."""
         if timed_out[0]:
             return None
-        with _CallCounter(okta_client) as counter:
+        with _CallCounter(okta_client, budget) as counter:
             try:
+                _checkpoint(budget)   # a kind does not start once the time is used
                 result = fn()
             except BudgetExceeded:
                 timed_out[0] = True
@@ -595,39 +604,42 @@ def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot
         assignment_objects = [o for k, o in (apps or {"items": []})["items"] if k.startswith("app_assignments:")]
         run(KIND_DIRECTORY, lambda: capture_directory(okta_client, policy_objects, assignment_objects, budget))
     run(KIND_DEVICES, lambda: capture_devices(okta_client, budget))
+    _record_read(environment_id, read_at or _now())
     return out
-
-
-# When this process last READ Okta for an environment (a read that stored nothing because nothing changed leaves no snapshot to date it by).
-_last_read = {}   # (archive path, environment id) -> when
-_last_read_lock = threading.Lock()
 
 
 def _wait_hours(last_status):
     return AUTO_CAPTURE_MIN_INTERVAL_HOURS if last_status == "ok" else AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS
 
 
+def _record_read(environment_id, when):
+    """Remembers that Okta was READ now, changed or not (an unchanged read stores no snapshot to date it by). Kept beside the archive, so the
+    daily cadence survives a restart. Never raises: this is bookkeeping."""
+    try:
+        from create_secret_folders import set_apps_policies_last_read
+        set_apps_policies_last_read(environment_id, oa._iso(when))
+    except Exception:
+        pass
+
+
 def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS):
     """The automatic capture after a sync: skipped when Okta was read for this environment in the last 23 hours (24 after a refused or
-    failed read): by the newest stored policies snapshot, or by this process's own last read that stored nothing because nothing had
-    changed. A manual capture (capture_and_store) is never held back. Returns {kind: snapshot} or None."""
+    failed read): by the newest stored policies snapshot, or by the last read that stored nothing because nothing had changed (kept
+    in a small file beside the archive). A manual capture (capture_and_store) is never held back. Returns {kind: snapshot} or None."""
     from datetime import timedelta
+    from create_secret_folders import get_apps_policies_last_read
     stamped = oa._iso(now) if now is not None else None
     now = now or _now()
     last = audit_store.list_config_snapshots(environment_id, kind=KIND_POLICIES, limit=1)
     if last:
         wait = timedelta(hours=_wait_hours(last[0]["status"]))
         taken = audit_store._canonical_published(last[0]["captured_at"])
-        with _last_read_lock:
-            read_at = _last_read.get((audit_store._audit_db_path(), environment_id))
+        read_at = get_apps_policies_last_read(environment_id)
         if read_at is not None and last[0]["status"] == "ok":
-            taken = max(taken or "", oa._iso(read_at))
+            taken = max(taken or "", read_at)
         if taken and taken > oa._iso(now - wait):
             return None
-    snaps = capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot, budget_secs=budget_secs)
-    with _last_read_lock:
-        _last_read[(audit_store._audit_db_path(), environment_id)] = now
-    return snaps
+    return capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot, budget_secs=budget_secs, read_at=now)
 
 
 def refresh_result(snaps):

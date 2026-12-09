@@ -170,12 +170,13 @@ function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Sele
 
 function DevicesTab({ report, onOpen, query, platform }: { report: Report; onOpen: (s: Selection) => void; query: string; platform: string }) {
   const rows = report.devices.filter(d => (platform === ALL || d.platform === platform) && matches(`${d.display_name} ${d.model ?? ''} ${d.users.map(u => `${u.name} ${u.login ?? ''}`).join(' ')}`, query))
-  if (rows.length === 0) return <Empty>{report.devices.length === 0 ? 'No devices were read.' : 'No device matches.'}</Empty>
+  const cut = report.devices_truncated && (
+    <div className="text-xs text-text-faint">This page carries the first {report.devices.length} of {report.summary.devices?.total ?? report.devices.length} devices, so a search here only looks at those. Find any other device, or a person's devices, under Links.</div>
+  )
+  if (rows.length === 0) return <>{cut}<Empty>{report.devices.length === 0 ? 'No devices were read.' : 'No device in the first rows matches.'}</Empty></>
   return (
     <>
-      {report.devices_truncated && (
-        <div className="text-xs text-text-faint">The report carries the first {report.devices.length} of {report.summary.devices?.total ?? report.devices.length} devices. Find any other device, or a person's devices, under Links.</div>
-      )}
+      {cut}
     <TableCard label="Devices" shown={Math.min(rows.length, ROW_LIMIT)} total={rows.length}>
       <Head cols={['Device', 'Platform', 'Registered', 'Managed', 'Users', '']} />
       <tbody>
@@ -228,11 +229,12 @@ export function OktaAppsPoliciesReport() {
   const [platform, setPlatform] = useState<string>(ALL)
   const [selected, setSelected] = useState<Selection | null>(null)
   const [starting, setStarting] = useState(false)
+  const [focusPending, setFocusPending] = useState(false)
   const { data: report, isLoading, isError, error, refetch, isFetching } = useOktaAppsPolicies(environment, asOf || undefined)
   const capturing = starting || report?.capture?.status === 'running'
   const captureOff = report?.capture_enabled === false
 
-  const open = (s: Selection | null) => { setSelected(s); if (s) setTab('links') }
+  const open = (s: Selection | null) => { setSelected(s); if (s) { setTab('links'); setFocusPending(true) } }
   const switchTab = (t: TabKey) => { setTab(t); setQuery('') }
 
   const exportSections = useMemo(() => {
@@ -241,7 +243,7 @@ export function OktaAppsPoliciesReport() {
       { title: 'Policies', rows: report.policies.map(p => ({ Policy: p.name ?? '', Kind: p.category_label, Status: p.status ?? '', Priority: String(p.priority ?? ''), 'Built in': p.system ? 'yes' : 'no', Rules: String(p.rule_count), 'Active rules': String(p.active_rule_count), Apps: p.apps.map(a => a.label).join('; '), Groups: p.groups.map(g => `${g.name} (${g.role}, ${g.where})`).join('; '), Users: p.users.map(u => `${u.name} (${u.role}, ${u.where})`).join('; ') })) },
       { title: 'Apps', rows: report.apps.map(a => ({ App: a.label ?? '', Name: a.name ?? '', Status: a.status ?? '', 'Sign-on mode': a.sign_on_mode ?? '', 'Sign-in policy': a.policy?.name ?? '', Groups: a.groups.map(g => g.name).join('; '), 'Direct users': String(a.direct_users_count), 'Users through groups': `${a.group_users_count}${a.assignments_truncated ? ' or more' : ''}` })) },
       { title: 'Groups', rows: report.groups.map(g => ({ Group: g.name, Type: g.type_label ?? g.type ?? '', Members: g.members_state === 'everyone' ? 'Everyone' : String(g.members_read ?? ''), Apps: g.apps.map(a => a.label).join('; '), Policies: g.policies.map(p => p.name).join('; ') })) },
-      { title: 'Devices', rows: report.devices.map(d => ({ Device: d.display_name, Platform: d.platform ?? '', 'OS version': d.os_version ?? '', Registered: d.registered == null ? '' : d.registered ? 'yes' : 'no', Managed: d.managed ? 'yes' : 'no', Users: d.users.map(u => u.login ?? u.name).join('; ') })) },
+      { title: report.devices_truncated ? `Devices (first ${report.devices.length} of ${report.summary.devices?.total ?? report.devices.length})` : 'Devices', rows: report.devices.map(d => ({ Device: d.display_name, Platform: d.platform ?? '', 'OS version': d.os_version ?? '', Registered: d.registered == null ? '' : d.registered ? 'yes' : 'no', Managed: d.managed ? 'yes' : 'no', Users: d.users.map(u => u.login ?? u.name).join('; ') })) },
       { title: 'Review candidates', rows: report.observations.map(o => ({ Check: o.title, Item: o.label, Detail: o.detail })) },
     ]
   }, [report])
@@ -332,6 +334,7 @@ export function OktaAppsPoliciesReport() {
           {partTimes.length > 0 && (
             <div className="text-xs text-text-faint" aria-label="When each part was captured">
               Captured: {partTimes.map(p => `${p.label} ${formatDateTime(p.at!)}`).join(' · ')}
+              {report.last_read ? ` · Okta last read ${formatDateTime(report.last_read)}${partTimes.some(p => new Date(p.at!) < new Date(report.last_read!)) ? ' (a part is stored again only when it changes)' : ''}` : ''}
             </div>
           )}
           {report.notes.map(n => <Note key={n} tone="warn">{n}</Note>)}
@@ -361,7 +364,7 @@ export function OktaAppsPoliciesReport() {
             {tab === 'groups' && <GroupsTab report={report} onOpen={open} query={query} />}
             {tab === 'devices' && <DevicesTab report={report} onOpen={open} query={query} platform={platform} />}
             {tab === 'review' && <ReviewTab report={report} onOpen={open} />}
-            {tab === 'links' && <OktaLinksPanel selected={selected} onSelect={open} asOf={asOf || undefined} />}
+            {tab === 'links' && <OktaLinksPanel selected={selected} onSelect={open} asOf={asOf || undefined} focusPending={focusPending} onFocused={() => setFocusPending(false)} />}
           </div>
         </>
       )}

@@ -145,7 +145,11 @@ function useSettled(value: string, ms: number): string {
   return settled
 }
 
-export function OktaLinksPanel({ selected, onSelect, asOf }: { selected: Selection | null; onSelect: (s: Selection | null) => void; asOf?: string }) {
+export function OktaLinksPanel({ selected, onSelect, asOf, focusPending, onFocused }: {
+  selected: Selection | null; onSelect: (s: Selection | null) => void; asOf?: string
+  /** True when a press (a Links button, a link item) asked for the item: focus moves to its heading once shown. Switching tabs with the arrow keys never asks. */
+  focusPending?: boolean; onFocused?: () => void
+}) {
   const { data: environments } = useEnvironments()
   const environment = environments?.active ?? undefined
   const [entity, setEntity] = useState<OktaEntity>(selected?.entity ?? 'user')
@@ -157,15 +161,13 @@ export function OktaLinksPanel({ selected, onSelect, asOf }: { selected: Selecti
   // start. It moves to the item's heading once that is shown (and back to the search box when the item is cleared).
   const headingRef = useRef<HTMLHeadingElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const focusedFor = useRef<string | null>(null)
   const shownKey = links.data ? `${links.data.entity}:${links.data.id}` : null
   useEffect(() => {
-    if (shownKey && shownKey !== focusedFor.current) {
-      focusedFor.current = shownKey
+    if (shownKey && focusPending) {
       headingRef.current?.focus()
+      onFocused?.()
     }
-    if (!shownKey) focusedFor.current = null
-  }, [shownKey])
+  }, [shownKey, focusPending, onFocused])
   const searching = query.trim().length >= 2 && (query !== settledQuery || search.isLoading)
 
   return (
