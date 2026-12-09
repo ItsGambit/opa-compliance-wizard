@@ -604,7 +604,7 @@ def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot
         assignment_objects = [o for k, o in (apps or {"items": []})["items"] if k.startswith("app_assignments:")]
         run(KIND_DIRECTORY, lambda: capture_directory(okta_client, policy_objects, assignment_objects, budget))
     run(KIND_DEVICES, lambda: capture_devices(okta_client, budget))
-    _record_read(environment_id, read_at or _now())
+    _record_read(environment_id, read_at or _now(), [k for k, v in out.items() if v["status"] == "ok"])   # a part never reached, or that failed, is not marked read
     return out
 
 
@@ -612,12 +612,12 @@ def _wait_hours(last_status):
     return AUTO_CAPTURE_MIN_INTERVAL_HOURS if last_status == "ok" else AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS
 
 
-def _record_read(environment_id, when):
+def _record_read(environment_id, when, kinds=()):
     """Remembers that Okta was READ now, changed or not (an unchanged read stores no snapshot to date it by). Kept beside the archive, so the
     daily cadence survives a restart. Never raises: this is bookkeeping."""
     try:
         from create_secret_folders import set_apps_policies_last_read
-        set_apps_policies_last_read(environment_id, oa._iso(when))
+        set_apps_policies_last_read(environment_id, oa._iso(when), kinds)
     except Exception:
         pass
 

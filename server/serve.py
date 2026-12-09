@@ -5117,7 +5117,8 @@ class Handler(SimpleHTTPRequestHandler):
                 as_of = (qs.get("as_of") or [None])[0] or None
                 try:
                     audit_store.normalize_window(None, as_of)
-                    report = okta_links.build_report(meta["environment_id"], as_of=as_of)
+                    report = okta_links.build_report(meta["environment_id"], as_of=as_of, last_read=engine.get_apps_policies_last_read(meta["environment_id"]),
+                                                 last_read_kinds=engine.get_apps_policies_last_read_kinds(meta["environment_id"]))
                 except ValueError as exc:
                     return self._send_json(400, {"error": str(exc)})
                 report["capture"] = _capture_state(meta["environment_id"])

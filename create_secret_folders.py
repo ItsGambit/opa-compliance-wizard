@@ -5520,63 +5520,107 @@ def _apps_policies_setting_path():
 
 
 _apps_policies_setting_lock = threading.Lock()
+_apps_policies_warned = set()   # (path, mtime, size) of a bad setting file already reported: one warning per change of the file, not one per request
+
+
+def _apps_policies_file():
+    """(data, state): the parsed setting file and "ok", or (None, "missing") when there is none, or (None, "unreadable") when it is there but is
+    not a JSON object (unreadable, damaged, or valid JSON of another shape). Unreadable is warned about once per change of the file."""
+    path = _apps_policies_setting_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            raise ValueError("not an object")
+        return data, "ok"
+    except FileNotFoundError:
+        return None, "missing"
+    except (OSError, ValueError):
+        try:
+            st = os.stat(path)
+            key = (path, st.st_mtime_ns, st.st_size)
+        except OSError:
+            key = (path, None)
+        if key not in _apps_policies_warned:
+            _apps_policies_warned.add(key)
+            log_event("WARN", "config", "op.warning", "The Okta apps & policies capture setting file cannot be read; the capture stays off until it is fixed or removed.")
+        return None, "unreadable"
 
 
 def get_apps_policies_capture(environment_id):
     """True unless this environment's Okta apps & policies capture was turned off (the stored snapshots are kept either way).
-    No file at all means on (the default). A file that is there but cannot be read means OFF, with a warning: the setting may be a
-    privacy choice, so an unreadable file must not quietly turn the capture back on."""
-    try:
-        with open(_apps_policies_setting_path(), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
+    No file at all means on (the default). A file that is there but cannot be read (or is not a JSON object) means OFF, with a warning: the
+    setting may be a privacy choice, so a damaged file must not quietly turn the capture back on."""
+    data, state = _apps_policies_file()
+    if state == "missing":
         return True
-    except (OSError, ValueError):
-        log_event("WARN", "config", "op.warning", "The Okta apps & policies capture setting file cannot be read; the capture stays off until it is fixed or removed.")
+    if state == "unreadable":
         return False
-    value = data.get(environment_id) if isinstance(data, dict) else None
+    value = data.get(environment_id)
     return value if isinstance(value, bool) else True
+
+
+APPS_POLICIES_CLOCK_SKEW_SECONDS = 300
+
+
+def _usable_read_time(value):
+    """The time as written, or None when it is not a timestamp or lies more than a few minutes in the future (a clock that jumped, or a hand
+    edit): such a value would stop the scheduled capture for as long as it sorts ahead of now, so it is ignored, with a warning."""
+    import audit_store
+    stamp = audit_store._canonical_published(value) if isinstance(value, str) else None
+    now = datetime.now(timezone.utc).timestamp()
+    try:
+        parsed = datetime.strptime(stamp[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp() if stamp else None
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed > now + APPS_POLICIES_CLOCK_SKEW_SECONDS:
+        log_event("WARN", "config", "op.warning", "The stored time of the last Okta apps & policies read is not usable (not a time, or in the future); it is ignored.")
+        return None
+    return stamp
 
 
 def get_apps_policies_last_read(environment_id):
     """When Okta's apps and policies were last READ for this environment (an ISO time), changed or not, or None. It is kept in the same small
     file as the setting, so the daily cadence survives a restart even though an unchanged read stores no snapshot."""
-    try:
-        with open(_apps_policies_setting_path(), encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    last = data.get("_last_read") if isinstance(data, dict) else None
+    data, state = _apps_policies_file()
+    last = data.get("_last_read") if state == "ok" else None
     value = last.get(environment_id) if isinstance(last, dict) else None
-    return value if isinstance(value, str) else None
+    return _usable_read_time(value) if value is not None else None
 
 
-def set_apps_policies_last_read(environment_id, iso):
+def get_apps_policies_last_read_kinds(environment_id):
+    """{snapshot kind: ISO time it was last read and stored or found unchanged}: which parts the latest read actually covered."""
+    data, state = _apps_policies_file()
+    kinds = data.get("_last_read_kinds") if state == "ok" else None
+    mine = kinds.get(environment_id) if isinstance(kinds, dict) else None
+    return {k: v for k, v in mine.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(mine, dict) else {}
+
+
+def set_apps_policies_last_read(environment_id, iso, kinds=()):
+    """Records that Okta was read at `iso`; `kinds` are the parts that read covered (stored, or found unchanged). A part a timed-out read never
+    reached keeps its older time, so the page can say it was not read."""
     path = _apps_policies_setting_path()
     with _apps_policies_setting_lock:
-        try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-            data = data if isinstance(data, dict) else {}
-        except FileNotFoundError:
-            data = {}
-        except (OSError, ValueError):
-            return   # an unreadable file is left alone (it keeps the capture off); never overwritten here
+        data, state = _apps_policies_file()
+        if state == "unreadable":
+            return   # a damaged file is left alone (it keeps the capture off); never overwritten here
+        data = data or {}
         last = data.get("_last_read") if isinstance(data.get("_last_read"), dict) else {}
         last[environment_id] = iso
         data["_last_read"] = last
+        by_env = data.get("_last_read_kinds") if isinstance(data.get("_last_read_kinds"), dict) else {}
+        mine = by_env.get(environment_id) if isinstance(by_env.get(environment_id), dict) else {}
+        mine.update({k: iso for k in kinds})
+        by_env[environment_id] = mine
+        data["_last_read_kinds"] = by_env
         _atomic_write_json(path, data)
 
 
 def set_apps_policies_capture(environment_id, enabled):
     path = _apps_policies_setting_path()
     with _apps_policies_setting_lock:   # two environments saved at once must not lose one another's value
-        try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
-            data = data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            data = {}
+        data, _state = _apps_policies_file()
+        data = data or {}               # a damaged file is replaced by the save (that is the repair)
         data[environment_id] = bool(enabled)
         _atomic_write_json(path, data)
 

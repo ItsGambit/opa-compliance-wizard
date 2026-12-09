@@ -498,6 +498,18 @@ def observations(model):
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
+def _read_in_latest(last_read, kind_read):
+    """True when a part was covered by the latest read: it has a read time within ten minutes of the environment's last read."""
+    if not kind_read:
+        return False
+    try:
+        from datetime import datetime
+        fmt = lambda t: datetime.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")   # noqa: E731
+        return abs((fmt(last_read) - fmt(kind_read)).total_seconds()) <= SPREAD_MINUTES * 60
+    except ValueError:
+        return True
+
+
 def _when(iso):
     return f"{iso[:10]} {iso[11:16]} UTC" if isinstance(iso, str) and len(iso) >= 16 else str(iso)
 
@@ -537,7 +549,7 @@ def _capture_spread(model):
             "failed say which. The links between parts mix these times.")
 
 
-def build_report(environment_id, as_of=None, now=None):
+def build_report(environment_id, as_of=None, now=None, last_read=None, last_read_kinds=None):
     """state: never_captured | refused | error | no_snapshot_for_date | ok (ok also covers a partial read: see `notes`)."""
     model = get_model(environment_id, as_of)
     now = now or oa._now()
@@ -569,6 +581,9 @@ def build_report(environment_id, as_of=None, now=None):
                     "was refused by Okta" if attempt["status"] == "refused" else "failed")
                 notes.append(f"The latest read of the {label} on {_when(attempt['captured_at'])} {what}. The {label} shown are the last good read, from "
                              f"{_when(model.snaps[kind]['captured_at'])}, and may be out of date.")
+            elif not as_of and last_read and last_read_kinds and not _read_in_latest(last_read, last_read_kinds.get(kind)):
+                notes.append(f"The {label} were not read in the latest attempt on {_when(last_read)} (it ran out of time or stopped early). The {label} shown are "
+                             f"from {_when(model.snaps[kind]['captured_at'])}, and may be out of date.")
             if meta.get("unreadable"):
                 notes.append(f"{len(meta['unreadable'])} part(s) of the {label} could not be read (the token may lack a permission); what was read is shown.")
             if meta.get("truncated") or meta.get("truncated_groups") or meta.get("truncated_assignments"):

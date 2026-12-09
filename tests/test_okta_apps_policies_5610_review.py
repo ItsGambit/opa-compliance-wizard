@@ -539,3 +539,77 @@ def test_the_call_counter_puts_back_a_request_a_test_double_had_of_its_own(tmp_a
     with cap._CallCounter(own) as counter:
         assert own.request("GET", "/x") == "mine" and counter.calls == 1
     assert own.request is original
+
+
+# -- fix-check 2: N-12 parts never reached are not shown as read; N-13 to N-15 the side file ----------------------------------
+def _read_info():
+    return engine.get_apps_policies_last_read(ENV), engine.get_apps_policies_last_read_kinds(ENV)
+
+
+def test_after_a_timeout_the_parts_that_were_not_reached_say_they_were_not_read(tmp_audit_store):
+    audit_store.run_migrations()
+    now = datetime.now(timezone.utc)
+    cap.capture_and_store(ENV, FakeOkta(), captured_at=cap.oa._iso(now - timedelta(days=1)), read_at=now - timedelta(days=1))
+    changed = SlowApps(_Clock())
+    changed.policies["OKTA_SIGN_ON"] = []
+    cap.capture_and_store(ENV, changed, captured_at=cap.oa._iso(now), budget_secs=15 * 60, clock=changed.clock, read_at=now)
+    last, kinds = _read_info()
+    assert set(kinds) == {cap.KIND_POLICIES, cap.KIND_DIRECTORY, cap.KIND_DEVICES, cap.KIND_APPS}     # all four were read on day 1 ...
+    assert kinds[cap.KIND_POLICIES] > kinds[cap.KIND_DIRECTORY]                                       # ... only policies were read on day 2
+    ln._MODEL_CACHE.clear()
+    notes = ln.build_report(ENV, last_read=last, last_read_kinds=kinds)["notes"]
+    joined = " ".join(notes)
+    assert "latest read of the applications" in joined and "ran out of time" in joined
+    assert "groups and users were not read in the latest attempt" in joined and "devices were not read in the latest attempt" in joined
+    assert "The policies were not read" not in joined                                                  # the one that was read gets no such note
+    assert "applications were not read in the latest attempt" not in joined                           # its own note already says it, once
+    ln._MODEL_CACHE.clear()
+    assert not any("not read in the latest attempt" in n for n in ln.build_report(ENV, as_of=(now - timedelta(days=1)).strftime("%Y-%m-%d"), last_read=last, last_read_kinds=kinds)["notes"])
+
+
+def test_unchanged_parts_count_as_read_so_a_quiet_org_gets_no_such_note(tmp_audit_store):
+    audit_store.run_migrations()
+    now = datetime.now(timezone.utc)
+    cap.capture_and_store(ENV, FakeOkta(), read_at=now - timedelta(days=2))
+    cap.capture_and_store(ENV, FakeOkta(), read_at=now)                       # nothing changed, nothing stored, everything read
+    last, kinds = _read_info()
+    assert all(kinds[k] > cap.oa._iso(now - timedelta(days=1)) for k in cap.KINDS)
+    ln._MODEL_CACHE.clear()
+    assert not any("not read in the latest attempt" in n for n in ln.build_report(ENV, last_read=last, last_read_kinds=kinds)["notes"])
+
+
+def test_a_future_or_malformed_last_read_time_is_ignored_so_scheduled_captures_continue(tmp_audit_store):
+    audit_store.run_migrations()
+    import json as _json
+    path = engine._apps_policies_setting_path()
+    for bad in ("9999-01-01T00:00:00.000Z", "not a time", "", 5):
+        open(path, "w").write(_json.dumps({"_last_read": {ENV: bad}}))
+        assert engine.get_apps_policies_last_read(ENV) is None, bad
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0) is not None
+    open(path, "w").write(_json.dumps({"_last_read": {ENV: "9999-01-01T00:00:00.000Z"}}))
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=30)) is not None      # not stopped by the bad value
+
+
+def test_a_valid_json_file_that_is_not_an_object_is_unreadable_and_keeps_the_capture_off(tmp_audit_store):
+    audit_store.run_migrations()
+    path = engine._apps_policies_setting_path()
+    for text in ("[]", "null", "5", '"x"'):
+        open(path, "w").write(text)
+        assert engine.get_apps_policies_capture(ENV) is False, text
+    engine.set_apps_policies_capture(ENV, True)
+    assert engine.get_apps_policies_capture(ENV) is True
+
+
+def test_an_unreadable_setting_file_is_warned_about_once_not_on_every_call(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    warnings = []
+    monkeypatch.setattr(engine, "log_event", lambda *a, **k: warnings.append(a))
+    engine._apps_policies_warned.clear()
+    open(engine._apps_policies_setting_path(), "w").write("{broken")
+    for _ in range(5):
+        assert engine.get_apps_policies_capture(ENV) is False
+    assert len(warnings) == 1
+    open(engine._apps_policies_setting_path(), "w").write("{still broken")      # the file changed: reported again
+    engine.get_apps_policies_capture(ENV)
+    assert len(warnings) == 2
