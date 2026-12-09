@@ -488,6 +488,35 @@ that environment's own report. First start after upgrading to v5.40.0
 builds two new archive indexes (a one-off few seconds on a large
 archive) that keep the per-account rotation reads fast.
 
+### Okta apps and policies
+
+Added in 5.61.0. Like the Okta Admins report, this is read from **stored snapshots** of Okta, never from a live call, so "as of the audit date"
+and "now" are the same screen. The **Okta apps & policies** item in the Evidence group of the sidebar, after AD account changes.
+
+Each refresh (or **Read Okta now** on the page) reads, read-only, Okta's policies (`GET /api/v1/policies?type=...` for each type, and each policy's
+`/rules` and, for app sign-in policies, `/mappings`), device assurance policies, apps (`/api/v1/apps`, with each app's `/groups` and `/users`),
+devices (`/api/v1/devices?expand=user`), and the groups and users those apps and policies name, and stores four sealed snapshots. The page has:
+
+- **Policies**, by kind: **global session**, **app sign-in**, **Okta account management**, **MFA (authenticator enrollment)**, password,
+  profile enrollment and the rest. Each shows its rules (who it names, network, access, factor, re-authentication, session lengths), the
+  apps it applies to, and any device condition with the number of devices that meet it. Okta's account management policy is an app
+  sign-in-type policy that Okta does not map to an app (it applies to every user's own account actions), and the page says so.
+- **Apps** with the sign-in policy each uses, the groups assigned, and the users assigned directly or through groups.
+- **Groups** the apps and policies name (not every group in the org), with members, the apps they are assigned to and the policies that name them.
+- **Devices** from Okta's device inventory, with their platform, whether they are registered and managed, and their users.
+- **Review**: candidates, not findings (an active app without a sign-in policy, users assigned straight to an app, a rule that allows one
+  factor from anywhere, a rule that excludes people, a policy no listed app uses, a group or user that no longer exists).
+- **Links**: choose a user, group, app, policy or device and follow what it is connected to, step by step. Users link to groups, apps
+  (directly or through a group), those apps' sign-in policies and the rules whose people condition names them, the policies that name their
+  groups, and their devices; devices link back to users, groups, apps and the rules whose device condition they satisfy.
+
+The links are the configuration as Okta states it. They are **not** a simulation of Okta's policy evaluation: a rule shown for a user means its
+people condition names the user or one of the user's groups; network zones, device state, risk and time are not evaluated, and for a device
+assurance policy only the platform is matched. A group or app larger than the capture limit (5,000 members read per group, 5,000 assignments read per app)
+is marked partial and the person-to-rule match then says "unknown" rather than "no". Okta's Everyone group is never read. The token needs
+to read policies, apps, groups, users and devices (OAuth scopes `okta.policies.read`, `okta.apps.read`, `okta.groups.read`, `okta.users.read`,
+`okta.devices.read`, `okta.deviceAssurance.read`); a refusal is recorded and shown instead of an empty list.
+
 ### Okta Admins report and cross-checks
 
 Added in 5.50.0. Both are read from **stored snapshots** of Okta (see "Configuration snapshots" below),
@@ -661,10 +690,11 @@ the System Log in one job; the daily schedule runs the same job.
 | Daily OPA access state: one sealed record per user, group and policy (names, e-mails, roles, which resources a policy resolves to, by id), plus counts | evidence of who could reach what on a date | kept until the environment's archive is purged; never pruned |
 | Okta admins: user id, status, login, e-mail, first and last name, role assignments (role, status, dates, group or app targets, time-bound grants), custom roles and their permission names, resource sets | the Okta Admins report, as of any snapshot date | with the environment's archive (delete the environment with "also delete its archive", or purge an orphaned archive) |
 | The Okta status of each OPA user and Okta service account | the lifecycle cross-check | same |
+| Okta apps, policies, devices, and the groups and users they name: each app's configuration and assignments (user id, status, how assigned, login, e-mail, name for direct assignments only), each policy with its rules, group names and members, device display name, platform, model, OS version, registered and managed state and its users (no serial number, UDID, IMEI or MEID) | the Okta apps and policies report, as of any snapshot date | same; sealed in the same chain and never pruned by retention |
 | Daily counts (OPA objects, Okta users, groups, apps, policies by type, admin role holders) | the Overview's inventory over time | same; counts only, no names |
 | Per person and week: counts of sign-ins and of multi-factor events by factor class | the Overview's sign-in and MFA figures | follows the event retention setting (weeks that ended before the cutoff are deleted at each sync; the all-people totals hold no names and stay), or with the archive |
 
-Never stored: secret values, service-user key secrets, the OPA service key, the Okta token, Okta `credentials` objects, any Okta profile
+Never stored: secret values, service-user key secrets, the OPA service key, the Okta token, Okta `credentials` objects, an app's credentials or settings, a user's app profile or app user name, any Okta profile
 attribute beyond login, e-mail and name. (The stored scan does include device names and serial numbers, and people's names and e-mails: they
 are in the table above.) A scan that contains a credential-shaped value is refused and not stored. The sealed records (the access state, the
 Okta admins and the lifecycle status hold names) are part of the same hash chain as the archived log and are never pruned by

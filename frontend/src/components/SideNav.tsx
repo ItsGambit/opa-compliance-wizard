@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   UserCog,
   UserX,
+  Network,
   X,
 } from 'lucide-react'
 import { useEnvironments, useSyncStatus, useVersion } from '../api/hooks'
@@ -64,6 +65,7 @@ export const REPORTS_SUB_TABS = [
   { value: 'service_accounts', label: 'Service Accounts' },
   { value: 'okta_admins', label: 'Okta Admins' },
   { value: 'ad_changes', label: 'AD account changes' },
+  { value: 'okta_apps', label: 'Okta apps & policies' },
   { value: 'cross_checks', label: 'Cross-checks' },
   { value: 'evidence_package', label: 'Evidence package' },
 ]
@@ -258,6 +260,7 @@ export function SideNav({
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'service_accounts'} label="Service Accounts" icon={UserCog} onClick={reports('service_accounts')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'okta_admins'} label="Okta Admins" icon={ShieldCheck} onClick={reports('okta_admins')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'ad_changes'} label="AD account changes" icon={UserX} onClick={reports('ad_changes')} collapsed={collapsed} />
+          <NavItem active={activeTab === 'reports' && reportsSubTab === 'okta_apps'} label="Okta apps & policies" icon={Network} onClick={reports('okta_apps')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'cross_checks'} label="Cross-checks" icon={ListChecks} onClick={reports('cross_checks')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'evidence_package'} label="Evidence package" icon={PackageCheck} onClick={reports('evidence_package')} collapsed={collapsed} />
         </Group>

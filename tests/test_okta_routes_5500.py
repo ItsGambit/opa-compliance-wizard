@@ -408,6 +408,10 @@ def test_failed_capture_audit_entries_carry_the_error_class_and_status_not_the_r
 
         def get_system_log_page(self, path):
             return [], None
+
+        def list_all(self, *a, **k):
+            return []  # 5.61.0: the apps and policies step reads empty lists; this test is about the other captures' failures
+
         def count_okta_objects(self, *a, **k):
             raise engine.OktaApiError(500, "https://example.okta.com/api/v1/users", "x")
     monkeypatch.setattr(oa, "capture_if_due", lambda *a, **k: (_ for _ in ()).throw(engine.OktaApiError(500, "https://example.okta.com/api/v1/iam", "x")))

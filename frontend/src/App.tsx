@@ -24,6 +24,7 @@ import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
 import { ServiceAccountsDashboard } from './components/ServiceAccountsDashboard'
 import { OktaAdminsReport } from './components/OktaAdminsReport'
 import { AdAccountChangesReport } from './components/AdAccountChangesReport'
+import { OktaAppsPoliciesReport } from './components/OktaAppsPoliciesReport'
 import { OverviewPage } from './components/Overview'
 import { CrossChecks } from './components/CrossChecks'
 import { EvidencePackage, type EvidenceResume } from './components/EvidencePackage'
@@ -397,6 +398,7 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'service_accounts' && <ServiceAccountsDashboard />}
           {activeTab === 'reports' && reportsSubTab === 'okta_admins' && <OktaAdminsReport />}
           {activeTab === 'reports' && reportsSubTab === 'ad_changes' && <AdAccountChangesReport />}
+          {activeTab === 'reports' && reportsSubTab === 'okta_apps' && <OktaAppsPoliciesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
           {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin}
             usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}

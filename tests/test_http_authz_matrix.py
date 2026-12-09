@@ -95,6 +95,15 @@ ROUTES = {
         Route("GET", "/api/environments/dev/reports/session_activity/export.csv?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_admins')"):
         Route("GET", "/api/environments/dev/okta_admins", "env", None, 200, caps=('view_archive', 'live_read')),
+    # 5.61.0: Okta apps and policies, and the links between apps, policies, groups, users and devices (stored snapshots only).
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_apps_policies')"):
+        Route("GET", "/api/environments/dev/okta_apps_policies", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_apps_policies/links')"):
+        Route("GET", "/api/environments/dev/okta_apps_policies/links?entity=user&id=00uNOSUCH", "env", None, 404, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_apps_policies/search')"):
+        Route("GET", "/api/environments/dev/okta_apps_policies/search?entity=user&q=ab", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_apps_policies/policy')"):
+        Route("GET", "/api/environments/dev/okta_apps_policies/policy?id=00pNOSUCH", "env", None, 404, caps=('view_archive', 'live_read')),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/ad_account_changes')"):
         Route("GET", "/api/environments/dev/ad_account_changes", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/cross_checks')"):

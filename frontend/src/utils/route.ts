@@ -6,6 +6,7 @@
 //   #/reports/secrets_access         Secrets Access Dashboard
 //   #/reports/service_accounts       Service Accounts Dashboard
 //   #/reports/okta_admins            Okta Admins report (5.50.0)
+//   #/reports/okta_apps              Okta apps and policies, and their links (5.61.0)
 //   #/reports/cross_checks           Cross-checks (5.50.0)
 //   #/access/<sub_tab>               Access Explorer sub-tab
 //   #/access/users?status=privileged,okta_inactive   the Users rail narrowed by status chips (5.57.0)

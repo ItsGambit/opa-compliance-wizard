@@ -42,6 +42,9 @@ class SyncOkta(FakeOkta):
     def count_okta_objects(self, kind, policy_type=None, max_items=50000):
         return 5, False
 
+    def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+        return []  # 5.61.0: an org with no policies, apps or devices is a valid, complete answer
+
 
 def _default_builder(client, okta_client=None, on_progress=None):
     for key in ("resource_groups", "projects", "users", "policies"):
@@ -144,7 +147,7 @@ def test_a_full_refresh_runs_three_parts_stores_the_scan_and_reports_each(rig, t
     assert view["summary"] == "all three parts completed."
     assert audit_store.opa_model_cache_info(rig.env)["built_at"]
     assert {k: v["state"] for k, v in view["parts"]["okta"]["sub"].items()} == {
-        "admins": "ok", "principal_status": "ok", "inventory": "ok", "mfa_aggregates": "ok", "ad_accounts": "ok"}
+        "admins": "ok", "principal_status": "ok", "inventory": "ok", "mfa_aggregates": "ok", "ad_accounts": "ok", "apps_policies": "ok"}
     assert audit_store.list_config_snapshots(rig.env, kind="opa_principal_status")  # principal status is part of every refresh
     actions = [r["action"] for r in rig.audit(tmp_audit_log)]
     assert "refresh.started" in actions and "refresh.completed" in actions and "access_scan.completed" in actions

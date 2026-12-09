@@ -85,6 +85,7 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
   dest('service', 'Service Accounts', 'Evidence', { tab: 'reports', reportsSubTab: 'service_accounts' })
   dest('okta_admins', 'Okta Admins', 'Evidence', { tab: 'reports', reportsSubTab: 'okta_admins' }, 'administrator roles')
   dest('ad', 'AD account changes', 'Evidence', { tab: 'reports', reportsSubTab: 'ad_changes' }, 'active directory')
+  dest('okta_apps', 'Okta apps & policies', 'Evidence', { tab: 'reports', reportsSubTab: 'okta_apps' }, 'policies apps groups devices sign-on mfa account management links')
   dest('cross', 'Cross-checks', 'Evidence', { tab: 'reports', reportsSubTab: 'cross_checks' })
   dest('evidence', 'Evidence package', 'Evidence', { tab: 'reports', reportsSubTab: 'evidence_package' }, 'audit zip')
   dest('builder', 'Folder Builder', 'Build', { tab: 'builder' }, 'folders')

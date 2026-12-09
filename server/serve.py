@@ -1389,7 +1389,7 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
 # the report routes poll `capture` below. One capture per environment at a time; nothing is retried.
 _capture_jobs_lock = threading.Lock()
 _capture_jobs = {}  # environment_id -> {"status": idle|running|done|error, "kind", "error", "finished_at"}
-CAPTURE_KINDS = ("okta_admins", "opa_principal_status", "inventory_counts", "mfa_aggregates", "ad_accounts")
+CAPTURE_KINDS = ("okta_admins", "opa_principal_status", "inventory_counts", "mfa_aggregates", "ad_accounts", "okta_apps_policies")
 
 
 def _capture_state(environment_id):
@@ -1501,6 +1501,18 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
                 "name": env_name, "kind": kind, "events_scanned": result["events_scanned"], "trigger": "manual"},
                 client_ip=client_ip, user_agent=user_agent)
             return
+        if kind == "okta_apps_policies":
+            # 5.61.0: one read of Okta, four chained snapshots (policies, apps, devices, and the groups and users they name).
+            import okta_apps_policies
+            snaps = okta_apps_policies.capture_and_store(env_id, okta_client)
+            with _capture_jobs_lock:
+                _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
+            for part_kind, part in snaps.items():
+                engine.log_audit_event(actor_email, actor_sub, "okta_snapshot.captured", {
+                    "name": env_name, "kind": part_kind, "snapshot_id": part["snapshot_id"], "status": part["status"],
+                    "item_count": part["item_count"], "error_code": (part.get("meta") or {}).get("error_code"), "trigger": "manual"},
+                    client_ip=client_ip, user_agent=user_agent)
+            return
         if kind == "ad_accounts":
             import ad_account_changes
             opa_client = engine.OpaClient(creds["base_domain"], creds["team_name"], creds["key_id"], creds["key_secret"])
@@ -1570,7 +1582,7 @@ REFRESH_ADOPT_POLL_SECS = 2.0
 REFRESH_SUPERVISE_POLL_SECS = 1.0
 REFRESH_CANCEL_WAIT_SECS = 30.0
 OKTA_SUB_KINDS = {"admins": "okta_admins", "principal_status": "opa_principal_status", "inventory": "inventory_counts",
-                  "mfa_aggregates": "mfa_aggregates", "ad_accounts": "ad_accounts"}
+                  "mfa_aggregates": "mfa_aggregates", "ad_accounts": "ad_accounts", "apps_policies": "okta_apps_policies"}
 
 
 def _refresh_running(environment_id):
@@ -2158,6 +2170,25 @@ def _refresh_part_okta(job, ctx):
             return "refused", "OPA refused the read of the Active Directory accounts (the service user needs the security_admin role). The refusal was recorded.", {"snapshot_id": snap["snapshot_id"]}
         return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
 
+    def do_apps_policies():
+        """5.61.0: Okta policies, applications, devices, and the groups and users they name: four chained snapshots from one
+        read. A refused policy read is recorded as such (the token cannot read policies), never shown as an empty list."""
+        import okta_apps_policies
+        snaps = okta_apps_policies.capture_and_store(env_id, okta_client) if forced else okta_apps_policies.capture_if_due(env_id, okta_client)
+        if snaps is None:
+            return "skipped", "Okta apps and policies were recorded recently; they are read again after the next interval.", {}
+        for part_kind, part in snaps.items():
+            snapshot_audit(part, part_kind)
+        policies = snaps[okta_apps_policies.KIND_POLICIES]
+        if policies["status"] == "refused":
+            return "refused", okta_apps_policies.MISSING_POLICIES_MESSAGE, {"snapshot_id": policies["snapshot_id"]}
+        if any(v["status"] != "ok" for v in snaps.values()):
+            return "error", "Okta did not answer for part of the apps and policies; the failure was recorded.", {"snapshot_id": policies["snapshot_id"]}
+        apps = snaps[okta_apps_policies.KIND_APPS]
+        devices = snaps[okta_apps_policies.KIND_DEVICES]
+        return "ok", f"{policies['item_count']} policy item(s), {apps['item_count']} app item(s) and {devices['item_count']} device(s) recorded.", \
+            {"snapshot_id": policies["snapshot_id"], "items": policies["item_count"] + apps["item_count"]}
+
     def do_mfa():
         import heat_rollup
         import signin_mfa
@@ -2208,6 +2239,8 @@ def _refresh_part_okta(job, ctx):
             sub_runner("admins", do_admins)
         if "mfa_aggregates" in wanted:
             sub_runner("mfa_aggregates", do_mfa)
+        if "apps_policies" in wanted:
+            sub_runner("apps_policies", do_apps_policies)
         if "ad_accounts" in wanted:
             sub_runner("ad_accounts", do_ad_accounts)
         if "principal_status" in wanted or "inventory" in wanted:
@@ -4978,6 +5011,99 @@ class Handler(SimpleHTTPRequestHandler):
                 self._log_audit_event(actor_email, actor_sub, "okta_admins.report_read", {
                     "name": name, "as_of": as_of, "state": report["state"], "admins": report["summary"].get("admins"),
                     "snapshot_id": (report.get("as_of_snapshot") or {}).get("snapshot_id")})
+                return self._send_json(200, report)
+
+            if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/links"):
+                # 5.61.0: what one user, group, app, policy or device is linked to, from the stored snapshots (no Okta call).
+                found = self._environment_from_tail(path, "/okta_apps_policies/links", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                import audit_store
+                import okta_links
+                as_of = (qs.get("as_of") or [None])[0] or None
+                entity = (qs.get("entity") or [""])[0]
+                ident = (qs.get("id") or [""])[0]
+                if entity not in okta_links.ENTITIES or not ident or len(ident) > 128:
+                    return self._send_json(400, {"error": "entity must be one of " + ", ".join(okta_links.ENTITIES) + " and id is required"})
+                try:
+                    audit_store.normalize_window(None, as_of)
+                    links = okta_links.links_for(meta["environment_id"], entity, ident, as_of=as_of)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                if links is None:
+                    return self._send_json(404, {"error": "That item is not in the stored snapshots."})
+                return self._send_json(200, links)
+
+            if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/search"):
+                found = self._environment_from_tail(path, "/okta_apps_policies/search", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                import audit_store
+                import okta_links
+                as_of = (qs.get("as_of") or [None])[0] or None
+                entity = (qs.get("entity") or [""])[0]
+                query = (qs.get("q") or [""])[0][:100]
+                if entity not in okta_links.ENTITIES:
+                    return self._send_json(400, {"error": "entity must be one of " + ", ".join(okta_links.ENTITIES)})
+                try:
+                    audit_store.normalize_window(None, as_of)
+                    results = okta_links.search(meta["environment_id"], entity, query, as_of=as_of)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                return self._send_json(200, {"results": results})
+
+            if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/policy"):
+                found = self._environment_from_tail(path, "/okta_apps_policies/policy", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                import audit_store
+                import okta_links
+                as_of = (qs.get("as_of") or [None])[0] or None
+                ident = (qs.get("id") or [""])[0]
+                if not ident or len(ident) > 128:
+                    return self._send_json(400, {"error": "id is required"})
+                try:
+                    audit_store.normalize_window(None, as_of)
+                    detail = okta_links.policy_detail(meta["environment_id"], ident, as_of=as_of)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                if detail is None:
+                    return self._send_json(404, {"error": "That policy is not in the stored snapshots."})
+                return self._send_json(200, detail)
+
+            if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies"):
+                # 5.61.0: Okta apps, policies (global session, app sign-in, account management, MFA, ...), groups, users and devices,
+                # and how they link, computed from the stored snapshots (never a live Okta call). view_archive (the snapshots are
+                # archive evidence) + live_read (it names users, groups and devices, like the Okta Admins report).
+                found = self._environment_from_tail(path, "/okta_apps_policies", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                import audit_store
+                import okta_links
+                as_of = (qs.get("as_of") or [None])[0] or None
+                try:
+                    audit_store.normalize_window(None, as_of)
+                    report = okta_links.build_report(meta["environment_id"], as_of=as_of)
+                except ValueError as exc:
+                    return self._send_json(400, {"error": str(exc)})
+                report["capture"] = _capture_state(meta["environment_id"])
+                summary = report.get("summary") or {}
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.report_read", {
+                    "name": name, "as_of": as_of, "state": report["state"], "policies": (summary.get("policies") or {}).get("total"),
+                    "apps": (summary.get("apps") or {}).get("total")})
                 return self._send_json(200, report)
 
             if path.startswith("/api/environments/") and path.endswith("/ad_account_changes"):

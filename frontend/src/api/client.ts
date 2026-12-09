@@ -14,6 +14,11 @@ import type {
   NamedPeopleList,
   OktaAdminsReport,
   AdAccountChangesReport,
+  OktaAppsPoliciesReport,
+  OktaEntity,
+  OktaLinkItem,
+  OktaLinks,
+  OktaPolicyDetail,
   Overview,
   PrivilegedPerson,
   ComplianceReportResponse,
@@ -769,6 +774,29 @@ function envPath(environment: string, tail: string): string {
 }
 
 /** Read from the stored snapshot (no Okta call). `asOf` is a date or timestamp. */
+export function fetchOktaAppsPolicies(environment: string, asOf?: string): Promise<OktaAppsPoliciesReport> {
+  return apiFetch(envPath(environment, `okta_apps_policies${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`))
+}
+
+/** What one user, group, app, policy or device is linked to, from the stored snapshots (no Okta call). */
+export function fetchOktaLinks(environment: string, entity: OktaEntity, id: string, asOf?: string): Promise<OktaLinks> {
+  const q = new URLSearchParams({ entity, id })
+  if (asOf) q.set('as_of', asOf)
+  return apiFetch(envPath(environment, `okta_apps_policies/links?${q.toString()}`))
+}
+
+export function searchOktaEntities(environment: string, entity: OktaEntity, query: string, asOf?: string): Promise<{ results: OktaLinkItem[] }> {
+  const q = new URLSearchParams({ entity, q: query })
+  if (asOf) q.set('as_of', asOf)
+  return apiFetch(envPath(environment, `okta_apps_policies/search?${q.toString()}`))
+}
+
+export function fetchOktaPolicyDetail(environment: string, id: string, asOf?: string): Promise<OktaPolicyDetail> {
+  const q = new URLSearchParams({ id })
+  if (asOf) q.set('as_of', asOf)
+  return apiFetch(envPath(environment, `okta_apps_policies/policy?${q.toString()}`))
+}
+
 export function fetchAdAccountChanges(environment: string, asOf?: string): Promise<AdAccountChangesReport> {
   return apiFetch(envPath(environment, `ad_account_changes${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ''}`))
 }
@@ -794,7 +822,7 @@ export function fetchConfigSnapshotExport(environment: string, snapshotId: numbe
 }
 
 /** Starts a background capture (Okta admins, or the Okta status of every OPA principal). */
-export function startOktaCapture(environment: string, kind: 'okta_admins' | 'opa_principal_status' | 'inventory_counts' | 'mfa_aggregates' | 'ad_accounts'): Promise<{ started: boolean; already_running: boolean; started_at?: string | null }> {
+export function startOktaCapture(environment: string, kind: 'okta_admins' | 'opa_principal_status' | 'inventory_counts' | 'mfa_aggregates' | 'ad_accounts' | 'okta_apps_policies'): Promise<{ started: boolean; already_running: boolean; started_at?: string | null }> {
   return apiFetch(envPath(environment, 'okta_snapshots/capture'), { method: 'POST', body: JSON.stringify({ kind }) })
 }
 

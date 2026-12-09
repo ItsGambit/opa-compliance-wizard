@@ -1995,3 +1995,66 @@ export interface ServerHealth {
   messages: string[]
   severity: 'ok' | 'warning' | 'critical'
 }
+
+// ---- Okta apps, policies, groups, users and devices, and the links between them (5.61.0) ----
+export type OktaEntity = 'user' | 'group' | 'app' | 'policy' | 'device'
+export type OktaPolicyCategory = 'global_session' | 'app_sign_in' | 'account_management' | 'mfa_enrollment' | 'password' | 'profile_enrollment' | 'other'
+
+export interface OktaSnapshotInfo { snapshot_id: number; captured_at: string; status: string; item_count: number; unreadable: number }
+export interface OktaAttemptInfo { snapshot_id: number; captured_at: string; status: string; error_code?: string | null }
+export interface OktaPolicyRef { id: string; name: string; role: 'include' | 'exclude'; where: string }
+export interface OktaPolicyDeviceRule {
+  rule_id: string; rule: string | null; status: string | null; registered: boolean | null; managed: boolean | null
+  assurance: { id: string; name: string | null; platform: string | null }[]; matching_devices: number | null
+}
+export interface OktaPolicyRow {
+  id: string; type: string | null; category: OktaPolicyCategory; category_label: string; name: string | null; status: string | null; priority: number | null
+  system: boolean; description: string | null; created: string | null; last_updated: string | null
+  rule_count: number; active_rule_count: number; rules_state: 'read' | 'unreadable'; mappings_state: string | null
+  apps: { id: string; label: string; status: string | null }[]; groups: OktaPolicyRef[]; users: OktaPolicyRef[]
+  device_rules: OktaPolicyDeviceRule[]; truncated: boolean
+}
+export interface OktaRuleSummary { access: string | null; factor: string | null; reauthenticate_in: string | null; session: { idle_minutes?: number | null; lifetime_minutes?: number | null; persistent_cookie?: boolean | null } | null }
+export interface OktaRuleRow {
+  id: string; name: string | null; status: string | null; priority: number | null; system: boolean | null; network: string | null
+  summary: OktaRuleSummary
+  who: { include_groups: string[]; exclude_groups: string[]; include_users: string[]; exclude_users: string[] }
+  conditions: Record<string, unknown> | null; actions: Record<string, unknown> | null
+}
+export interface OktaPolicyDetail extends OktaPolicyRow { settings: Record<string, unknown> | null; conditions: Record<string, unknown> | null; rules: OktaRuleRow[] }
+export interface OktaAppRow {
+  id: string; name: string | null; label: string | null; status: string | null; sign_on_mode: string | null; created: string | null; last_updated: string | null; self_service: boolean | null
+  policy: { id: string; name: string | null; category: OktaPolicyCategory; status: string | null } | null; policy_id_unreadable: boolean
+  assignment_state: string; groups: { id: string; name: string; type: string | null; members: number | null; members_state: string | null }[]
+  direct_users: { id: string; name: string; login: string | null; status: string | null }[]
+  direct_users_count: number; group_users_count: number; assignments_truncated: boolean
+}
+export interface OktaGroupRow {
+  id: string; name: string; missing: boolean; type: string | null; description: string | null; members_read: number | null; members_state: string | null; truncated: boolean
+  apps: { id: string; label: string }[]; policies: { id: string; name: string | null; category: OktaPolicyCategory; roles: string[] }[]
+}
+export interface OktaDeviceRow {
+  id: string; display_name: string; platform: string | null; model: string | null; os_version: string | null; status: string | null; registered: boolean | null; managed: boolean
+  disk_encryption: string | null; secure_hardware_present: boolean | null
+  users: { id: string; name: string; login: string | null; management_status: string | null }[]
+}
+export interface OktaUserRow { id: string; name: string; login: string | null; status: string | null; devices: number; groups: number }
+export interface OktaObservation { code: string; severity: 'high' | 'info'; title: string; detail: string; entity: OktaEntity; id: string; label: string }
+export interface OktaAppsPoliciesReport {
+  version: number; state: 'ok' | 'never_captured' | 'refused' | 'error' | 'no_snapshot_for_date'; message?: string; as_of: string | null; generated_at: string
+  snapshots: Record<string, OktaSnapshotInfo | OktaAttemptInfo | null>
+  summary: {
+    apps?: { total: number; active: number; without_policy: number; with_direct_users: number }
+    policies?: { total: number; by_category: Record<string, { policies: number; active: number; rules: number }>; rules: number }
+    groups?: { referenced: number; deleted: number }
+    devices?: { total: number; managed: number; registered: number; by_platform: Record<string, number> }
+    users?: { known: number }
+    observations?: { total: number; high: number }
+  }
+  policies: OktaPolicyRow[]; apps: OktaAppRow[]; groups: OktaGroupRow[]; devices: OktaDeviceRow[]; users: OktaUserRow[]; users_truncated?: boolean
+  observations: OktaObservation[]; notes: string[]; category_labels: Record<string, string>; category_order: string[]
+  capture?: { status: string; kind?: string; error?: string | null; finished_at?: string | null; started_at?: string | null }
+}
+export interface OktaLinkItem { entity: OktaEntity; id: string; label: string; sub?: string; via?: string; status?: string | null }
+export interface OktaLinkSection { key: string; title: string; total: number; items: OktaLinkItem[]; note?: string }
+export interface OktaLinks { entity: OktaEntity; id: string; item: OktaLinkItem; sections: OktaLinkSection[] }

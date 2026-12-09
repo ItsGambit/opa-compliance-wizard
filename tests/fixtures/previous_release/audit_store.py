@@ -340,7 +340,7 @@ def _warn_if_shared_location():
     notice = shared_location_notice()
     if notice:
         import create_secret_folders as engine
-        engine.log("WARN", notice)
+        engine.log_event("WARN", "archive", "op.warning", notice)
     return notice
 
 
@@ -364,7 +364,81 @@ def _restrict_db_file_modes(path):
 
 
 _db_lock = threading.Lock()
+_create_lock = threading.Lock()   # creating a missing archive file (see _get_connection)
 _thread_local = threading.local()  # holds .conn -- one sqlite3.Connection per thread
+_open_connections = 0  # connections opened by _get_connection and not yet closed (the "open database handles" gauge)
+_open_connections_lock = threading.Lock()
+_open_conn_set = set()  # 5.59.0: the same connections, so the lock probe can tell this server's own write from another process's
+
+
+def in_process_writers():
+    """5.59.0: how many of this server's own connections have a write transaction open right now (a long import or refresh). The
+    archive lock probe uses it: a lock held while one of these is open is this server's own long write, not another process."""
+    with _open_connections_lock:
+        conns = list(_open_conn_set)
+    n = 0
+    for c in conns:
+        try:
+            if c.in_transaction:
+                n += 1
+        except sqlite3.Error:
+            pass
+    return n
+
+
+def open_connection_count():
+    """5.58.2: how many per-thread connections are open right now (each holds a database and a -wal file handle). A healthy
+    server shows a handful (the scheduler, the running jobs, the request being answered); a number that keeps climbing is a leak."""
+    return _open_connections
+
+
+def open_file_count():
+    """5.58.2: open file handles of this process, or None where the platform does not say (/proc or /dev/fd)."""
+    for folder in ("/proc/self/fd", "/dev/fd"):
+        try:
+            return len(os.listdir(folder))
+        except OSError:
+            continue
+    return None
+
+
+def file_limit():
+    """5.58.2: this process's soft limit on open files, or None where there is none to read (Windows)."""
+    try:
+        import resource
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+        return None if soft in (-1, resource.RLIM_INFINITY) else soft
+    except (ImportError, ValueError, OSError):
+        return None
+
+
+def file_pressure(threshold=0.5):
+    """5.58.2: {"open_files", "limit", "open_database_handles"} when this process holds more than `threshold` of its file limit
+    (a leak shows hours before the limit is hit), else None. Cheap: one directory listing."""
+    used, limit = open_file_count(), file_limit()
+    if used is None or not limit or used <= limit * threshold:
+        return None
+    return {"open_files": used, "limit": limit, "open_database_handles": open_connection_count()}
+
+
+def close_thread_connection():
+    """5.58.2: closes this thread's connection, if it has one. Called when a request or a background job ends, so a connection
+    never waits for the garbage collector: an sqlite3 connection sits in a reference cycle (itself and its statement cache), so
+    dropping the thread does NOT free it; only a full collection does, and on a busy server that can be hours away. Safe to call
+    twice, and from a thread that never opened one."""
+    global _open_connections
+    conn = getattr(_thread_local, "conn", None)
+    if conn is None:
+        return
+    _thread_local.conn = None
+    with _open_connections_lock:
+        _open_conn_set.discard(conn)
+    try:
+        conn.close()
+    except sqlite3.Error:
+        pass
+    with _open_connections_lock:
+        _open_connections -= 1
 
 
 def _get_connection():
@@ -386,7 +460,16 @@ def _get_connection():
     Thread object itself instead of a dict entry keyed by a recycled OS
     thread id -- once the (short-lived, one-per-request) thread object is
     garbage collected, its .conn attribute goes with it, with no manual
-    bookkeeping and no way to leak."""
+    bookkeeping and no way to leak.
+
+    5.58.2: THAT WAS WRONG (production incident, 509 leaked connections in
+    9.5 hours). An sqlite3.Connection is part of a reference cycle (it holds
+    an lru_cache of its own statements, which holds the connection), so
+    refcounting never frees it when the thread dies; only the cyclic
+    collector does, and a long-running server runs a full collection rarely.
+    Every thread that opens a connection must now close it when it ends:
+    request threads (StrictBindHTTPServer.process_request_thread) and job
+    threads (serve._DbThread) call close_thread_connection()."""
     conn = getattr(_thread_local, "conn", None)
     if conn is None:
         path = _audit_db_path()
@@ -397,18 +480,73 @@ def _get_connection():
         # file's mode; _restrict_db_file_modes re-tightens an archive
         # created by an older version. A missing parent directory (e.g. an
         # OPA_AUDIT_DB_PATH nobody created) fails here with a clear path.
-        if path != ":memory:" and not os.path.exists(path):
-            try:
-                os.close(os.open(path, os.O_CREAT | os.O_WRONLY, _DB_FILE_MODE))
-            except FileNotFoundError:
-                raise RuntimeError(f"The archive directory for {path!r} does not exist; create it (owned by the app user) first.")
-        conn = sqlite3.connect(path, timeout=30)
+        #
+        # 5.60.0: an EXISTING archive is never opened here, only a new, empty file is created (O_EXCL fails on a file that is
+        # there). Closing any descriptor of a file drops every lock this process holds on it (the damaged archive of 5.59.0), so the
+        # create and its close happen under _create_lock, which every first connection passes: no thread can have connected to
+        # the new file before the descriptor is closed.
+        if path != ":memory:":
+            with _create_lock:
+                if not os.path.lexists(path):
+                    try:
+                        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, _DB_FILE_MODE))
+                    except FileExistsError:
+                        pass    # another process made it in this instant: it is theirs, and it is not opened here
+                    except FileNotFoundError:
+                        raise RuntimeError(f"The archive directory for {path!r} does not exist; create it (owned by the app user) first.")
+        conn = sqlite3.connect(path, timeout=30, factory=_TrackedConnection)
+        conn._opa_db_path = path
         conn.execute("PRAGMA journal_mode=WAL")
         _restrict_db_file_modes(path)
         conn.execute("PRAGMA foreign_keys=ON")
         conn.row_factory = sqlite3.Row
         _thread_local.conn = conn
+        global _open_connections
+        with _open_connections_lock:
+            _open_connections += 1
+            _open_conn_set.add(conn)
     return conn
+
+
+_WRITE_MARKER = "last-write.json"
+_marker_lock = threading.Lock()
+
+
+def _note_archive_write(db_path):
+    """5.60.0: the time of this process's latest commit that changed the archive, kept in a small file next to it. The updater reads
+    it as a second, independent proof that nothing was written between its backup and its stop (the application log is the first).
+    Written at once, atomically; a failure to write it is never allowed to fail a commit."""
+    if not db_path or db_path == ":memory:":
+        return
+    now = datetime.now(timezone.utc)
+    body = json.dumps({"last_write_at": now.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (now.microsecond // 1000), "pid": os.getpid()})
+    target = os.path.join(os.path.dirname(os.path.abspath(db_path)), _WRITE_MARKER)
+    try:
+        with _marker_lock:
+            tmp = target + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+            try:
+                os.write(fd, body.encode("ascii"))
+            finally:
+                os.close(fd)
+            os.replace(tmp, target)
+    except OSError:
+        pass
+
+
+class _TrackedConnection(sqlite3.Connection):
+    """A connection that notes the time of every commit that changed rows (see _note_archive_write)."""
+
+    _seen_changes = 0
+    _opa_db_path = None
+
+    def commit(self):
+        changes = self.total_changes
+        changed = changes != self._seen_changes
+        self._seen_changes = changes
+        super().commit()
+        if changed:
+            _note_archive_write(self._opa_db_path)
 
 
 def _schema_version(conn):
@@ -1090,6 +1228,35 @@ def _migration_014_sync_schedule_interval_hours(conn):
         conn.execute("ALTER TABLE sync_schedules ADD COLUMN interval_hours INTEGER")
 
 
+def _migration_015_heat_map_rollup(conn):
+    """5.58.0: the Overview's events heat map. heat_hour_counts holds, per environment and UTC hour, how many curated events the
+    archive holds (counts only, no names); heat_rollup_state records how far the rollup has read (a rowid watermark) and whether the
+    one-time build from the existing archive has finished. Derived data, rebuildable from the events at any time; new tables only,
+    so the previous release ignores them and a rollback is safe."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS heat_hour_counts (
+            environment_id TEXT NOT NULL,
+            hour_utc       TEXT NOT NULL,
+            events         INTEGER NOT NULL,
+            PRIMARY KEY (environment_id, hour_utc)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS heat_rollup_state (
+            environment_id TEXT PRIMARY KEY,
+            status         TEXT NOT NULL,
+            last_rowid     INTEGER NOT NULL DEFAULT 0,
+            target_rowid   INTEGER NOT NULL DEFAULT 0,
+            events_counted INTEGER NOT NULL DEFAULT 0,
+            started_at     TEXT,
+            completed_at   TEXT,
+            updated_at     TEXT NOT NULL,
+            chain_seen     TEXT,
+            fail_count     INTEGER NOT NULL DEFAULT 0,
+            last_error     TEXT,
+            retry_at       TEXT
+        );
+    """)
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1105,6 +1272,7 @@ MIGRATIONS = {
     12: _migration_012_settings_unlocks,
     13: _migration_013_sync_runs_and_prune_history,
     14: _migration_014_sync_schedule_interval_hours,
+    15: _migration_015_heat_map_rollup,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -1183,6 +1351,8 @@ def init_db():
     canonicalize_stored_timestamps()
     reflag_curated_rows()
     backfill_correlation_columns()
+    import heat_rollup
+    heat_rollup.verify_watermarks()  # 5.58.0: a built heat-map rollup left behind by an older release goes back to catching up
     _cleanup_expired_pending_admin_actions()
     _cleanup_expired_settings_unlocks()
     _cleanup_retired_secrets_log_cache()
@@ -1210,6 +1380,8 @@ def reflag_curated_rows():
     with _db_lock:
         try:
             for environment_id in environment_ids:
+                import heat_rollup
+                heat_rollup.reflag_adjust(conn, environment_id, types)  # 5.58.0: rows already in the heat-map rollup move with the flag
                 cur = conn.execute(
                     f"UPDATE events SET is_curated = 1 WHERE environment_id = ? AND is_curated = 0 "
                     f"AND event_type IN ({placeholders})",
@@ -1474,6 +1646,7 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
     max_published = None
     inserted = 0
     new_entries = []
+    heat_rows, heat_top = [], 0  # 5.58.0: (UTC hour, rowid) of each new curated event, folded into the heat-map rollup in this same transaction
     with _db_lock:
         try:
             for (uuid, event_type, published, actor_id, actor_name, actor_alt, outcome, raw_json,
@@ -1505,6 +1678,9 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
                 # every re-run would duplicate rows with nothing to dedupe on.
                 if cur.rowcount:
                     new_entries.append((uuid, is_curated, _content_sha256(raw_json)))
+                    heat_top = max(heat_top, cur.lastrowid or 0)
+                    if is_curated and _heat_hour(published):
+                        heat_rows.append((_heat_hour(published), cur.lastrowid))
                     if targets:
                         conn.executemany(
                             """INSERT INTO event_targets
@@ -1515,11 +1691,22 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
                                 for t in targets
                             ],
                         )
+            if inserted:
+                import heat_rollup
+                heat_rollup.record_ingest(conn, environment_id, heat_rows, heat_top)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
     return inserted, max_published, new_entries
+
+
+_HEAT_HOUR_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}")
+
+
+def _heat_hour(published):
+    """'YYYY-MM-DDTHH' (the UTC hour) of a canonical timestamp, else None."""
+    return published[:13] if isinstance(published, str) and _HEAT_HOUR_RE.match(published) else None
 
 
 def _correlation_fields(raw):
@@ -1786,6 +1973,12 @@ def _write_manifest_row(conn, environment_id, source, since, until, entries):
                manifest_id = excluded.manifest_id, head_hash = excluded.head_hash, updated_at = excluded.updated_at""",
         (environment_id, manifest_id, entry_hash, created_at),
     )
+    # 5.58.0: the heat-map rollup remembers the chain head it has seen (how a rollback is noticed). Done here, in the transaction that
+    # moves the head, so no path that writes a manifest (sync, CSV import, recovery import, configuration snapshot) can forget it.
+    try:
+        conn.execute("UPDATE heat_rollup_state SET chain_seen = ? WHERE environment_id = ?", (entry_hash, environment_id))
+    except sqlite3.OperationalError:
+        pass  # a database that has not reached migration 15 yet
     return entry_hash, manifest_id
 
 
@@ -2953,7 +3146,7 @@ def _sync_okta_events_impl(okta_client, environment_id, ingestion_scope, since=N
     except Exception as recovery_exc:  # never blocks the sync; the integrity check keeps reporting them
         recovered_events = None
         import create_secret_folders
-        create_secret_folders.log("WARN", f"sealing unsealed events of an interrupted run failed: {type(recovery_exc).__name__}")
+        create_secret_folders.log_error("archive", "op.warning", "Sealing the unsealed events of an interrupted run failed.", recovery_exc, level="WARN")
 
     explicit_since = since is not None
     stored = None
@@ -3495,7 +3688,7 @@ def list_orphaned_archives():
 
 
 # Every table holding one environment's archive, in purge order (children first).
-ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history")
+ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history")
 
 
 def archive_has_rows(environment_id):
@@ -3627,7 +3820,7 @@ def load_opa_model_cache(environment_id):
         if not isinstance(model, dict):
             raise ValueError("not an object")
     except (zlib.error, ValueError, UnicodeDecodeError) as exc:
-        engine.log("WARN", f"The stored OPA scan for an environment could not be read ({type(exc).__name__}); it is ignored until the next scan.")
+        engine.log_error("scan", "op.warning", "The stored OPA scan for an environment could not be read; it is ignored until the next scan.", exc, level="WARN")
         return None
     return {**_cache_info_row(row), "model": model}
 
@@ -3948,6 +4141,9 @@ def _primary_target(event_type, targets):
     for the handful of event types where that ISN'T simply "the first
     non-Team target" (the general-case fallback below, still correct for
     every other mapped event type per the same audit)."""
+    if event_type == "user.account.privilege.grant":
+        # 5.58.1: one rule for stored and displayed values -- the named role, or nothing (never the grantee).
+        return _grant_role_target(targets)
     wanted_type = _PRIMARY_TARGET_TYPE_BY_EVENT.get(event_type)
     if wanted_type:
         for t in targets:
@@ -3960,6 +4156,53 @@ def _primary_target(event_type, targets):
         if t.get("type") != "Team":
             return t
     return targets[0] if targets else None
+
+
+# 5.58.1: events whose report row needs a SECOND target next to the affected resource, as (target type, label shown).
+# The stored, indexed resource_* columns keep their meaning (the one target _primary_target picks); this second
+# target is read from the stored raw event at display time, so no column and no migration is needed.
+#   user.account.privilege.grant: the affected resource is the role; the User target is who RECEIVED it.
+#   group.user_membership.add/remove: the affected resource is the user; the UserGroup target is the group.
+#   pam.server_account.password_change.update: the affected resource is the Server Account; the Server is the host.
+_RELATED_TARGET_BY_EVENT = {
+    "user.account.privilege.grant": ("User", "Granted to"),
+    "group.user_membership.add": ("UserGroup", "Added to group"),
+    "group.user_membership.remove": ("UserGroup", "Removed from group"),
+    "pam.server_account.password_change.update": ("Server", "On server"),
+}
+
+# Target types whose displayName names the role on a privilege grant, in order of preference.
+_ROLE_TARGET_TYPES = ("ROLE", "ROLE_ASSIGNED")
+
+
+def _clean_target(target):
+    """A target's (name, alternate id, id) as strings, with Okta's placeholder "unknown" treated as absent."""
+    def clean(value):
+        value = value if isinstance(value, str) else ""
+        return "" if value.strip().lower() == "unknown" else value
+    return clean(target.get("displayName")), clean(target.get("alternateId")), clean(target.get("id"))
+
+
+def _grant_role_target(targets):
+    """The target that names the role on a user.account.privilege.grant event: ROLE, else ROLE_ASSIGNED, and only
+    when it carries a name. None when the event names no role at all (never the User, which is the grantee)."""
+    for wanted in _ROLE_TARGET_TYPES:
+        for t in targets:
+            if t.get("type") == wanted and _clean_target(t)[0]:
+                return t
+    return None
+
+
+def _related_target(event_type, targets):
+    """(label, target) for the second target this event type's report row shows, or (None, None)."""
+    rule = _RELATED_TARGET_BY_EVENT.get(event_type)
+    if not rule:
+        return None, None
+    wanted_type, label = rule
+    for t in targets:
+        if t.get("type") == wanted_type:
+            return label, t
+    return None, None
 
 
 def _resource_fields(event_type, raw):
@@ -4191,6 +4434,19 @@ def _four_field_row(event_row):
     resource = primary.get("displayName") if primary else None
     resource_type = primary.get("type") if primary else None
     event_type = event_row["event_type"] or ""
+    resource_id = event_row.get("resource_id") or ""
+    resource_alternate_id = event_row.get("resource_alternate_id") or ""
+    related_label, related = _related_target(event_type, targets)
+    if event_type == "user.account.privilege.grant":
+        # The role is the affected resource; the User target is the grantee and is never shown as the role. An older
+        # or differently shaped event with no ROLE target names the role on ROLE_ASSIGNED (or has none). Derived from
+        # the raw event every time (same rule as _primary_target, which ingest stores), so rows stored by an earlier
+        # version, whose stored resource_id may be the grantee's, still display correctly.
+        role = _grant_role_target(targets)
+        resource = role.get("displayName") if role else None
+        resource_type = role.get("type") if role else None
+        resource_id = _clean_target(role)[2] if role else ""
+        resource_alternate_id = _clean_target(role)[1] if role else ""
     if event_type.startswith("access.request."):
         subject = (raw.get("debugContext") or {}).get("debugData", {}).get("accessRequestSubject")
         resource = subject or resource
@@ -4214,13 +4470,17 @@ def _four_field_row(event_row):
         "resource": resource or "",
         "resource_type": resource_type or "",
         "resource_type_detail": resource_type_detail or "",
-        "resource_id": event_row.get("resource_id") or "",
-        "resource_alternate_id": event_row.get("resource_alternate_id") or "",
+        "resource_id": resource_id,
+        "resource_alternate_id": resource_alternate_id,
+        "related_label": related_label or "",
+        "related_resource": _clean_target(related)[0] if related else "",
+        "related_alternate_id": _clean_target(related)[1] if related else "",
+        "related_id": _clean_target(related)[2] if related else "",
         "outcome": event_row["outcome_result"] or "",
         "outcome_reason": outcome.get("reason") or "",
         "client_ip": client.get("ipAddress") or "",
         "client_geo": client_geo,
-        "request_id": create_secret_folders._extract_request_id(raw),
+        "request_id": create_secret_folders._extract_request_id(raw, fallback_uuid=False) or "",
         "targets": targets,  # full target list -- some reports need target1/2 too, e.g. PAM's Team/Server
     }
 

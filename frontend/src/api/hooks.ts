@@ -3,7 +3,7 @@ import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth
 import { ApiError } from './client'
 import { pollStreak, retryDelayMs } from '../utils/upgradeOutage'
 import { STATUS_POLL_SECONDS } from '../types/observability'
-import type { AuditLogEntry } from '../types'
+import type { AuditLogEntry, OktaEntity } from '../types'
 import {
   fetchAccessControl,
   fetchAdConnectionDiscoveryConfig,
@@ -29,6 +29,10 @@ import {
   fetchCrossChecks,
   fetchOktaAdminsReport,
   fetchAdAccountChanges,
+  fetchOktaAppsPolicies,
+  fetchOktaLinks,
+  fetchOktaPolicyDetail,
+  searchOktaEntities,
   fetchOverview,
   fetchPeopleList,
   fetchUpgradeNotice,
@@ -413,6 +417,49 @@ export function useRunAudit(correlationId: string | null | undefined, enabled = 
 // the server, so these poll while one is running and stop when it finishes.
 const POLL_WHILE_CAPTURING = (query: { state: { data?: { capture?: { status?: string } } } }) =>
   query.state.data?.capture?.status === 'running' ? 2000 : false
+
+export function useOktaAppsPolicies(environment: string | undefined, asOf?: string) {
+  return useQuery({
+    queryKey: ['okta_apps_policies', environment, asOf ?? null],
+    queryFn: () => fetchOktaAppsPolicies(environment!, asOf),
+    enabled: !!environment,
+    retry: false,
+    refetchInterval: POLL_WHILE_CAPTURING,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useOktaLinks(environment: string | undefined, entity: OktaEntity | undefined, id: string | undefined, asOf?: string) {
+  return useQuery({
+    queryKey: ['okta_links', environment, entity, id, asOf ?? null],
+    queryFn: () => fetchOktaLinks(environment!, entity!, id!, asOf),
+    enabled: !!environment && !!entity && !!id,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useOktaPolicyDetail(environment: string | undefined, id: string | undefined, asOf?: string) {
+  return useQuery({
+    queryKey: ['okta_policy_detail', environment, id, asOf ?? null],
+    queryFn: () => fetchOktaPolicyDetail(environment!, id!, asOf),
+    enabled: !!environment && !!id,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useOktaSearch(environment: string | undefined, entity: OktaEntity, query: string, asOf?: string) {
+  const q = query.trim()
+  return useQuery({
+    queryKey: ['okta_search', environment, entity, q, asOf ?? null],
+    queryFn: () => searchOktaEntities(environment!, entity, q, asOf),
+    enabled: !!environment && q.length >= 2,
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  })
+}
 
 export function useAdAccountChanges(environment: string | undefined, asOf?: string) {
   return useQuery({

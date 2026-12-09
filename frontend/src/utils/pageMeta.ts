@@ -15,6 +15,7 @@ const REPORT_META: Record<string, Omit<PageMeta, 'group'>> = {
   service_accounts: { title: 'Service Accounts Dashboard', subtitle: 'Every SaaS app and Okta service account across the tenant, including ones since deleted, with who created, assigned, revealed, checked out or rotated it, and when.' },
   okta_admins: { title: 'Okta Admins', subtitle: 'Who holds an administrator role in Okta, as of any date there is a snapshot for, and which of them also hold an OPA admin role.' },
   ad_changes: { title: 'Active Directory account changes', subtitle: "Active Directory accounts that OPA dropped, re-created or un-matched. Okta logs none of this, so it is derived from OPA's own account list, recorded at each refresh." },
+  okta_apps: { title: 'Okta apps and policies', subtitle: 'Every Okta app and policy (global session, app sign-in, account management, MFA and more), and how they link to groups, users and devices, as of any date there is a snapshot for.' },
   cross_checks: { title: 'Cross-checks', subtitle: 'Questions only a tool that sees both Okta and OPA can answer. Candidates for review, not findings.' },
   evidence_package: { title: 'Evidence package', subtitle: 'A zip of the archived events of an audit period, grouped under proposed SOC 2 criteria, with the data an auditor needs to check it offline.' },
 }
