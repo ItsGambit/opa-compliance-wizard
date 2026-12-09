@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# A local copy of the production setup, for checks in a real browser. Nothing here touches the server.
+#   tests/serve.sh start <web-root> [app-dir]   Apache 2.4 with the site's real .htaccess on https://127.0.0.1:8443 (self-signed)
+#                                               and http://127.0.0.1:8080 (to see the https redirect); PHP's own server behind it for /api/.
+#   tests/serve.sh stop
+# <web-root> is a COPY of dist/ (the script writes api/app-dir.php into it when an app-dir is given). macOS ships httpd; on Linux set HTTPD and MODS.
+set -euo pipefail
+RUN="${OCW_SERVE_DIR:-${TMPDIR:-/tmp}/ocw-site-serve}"
+HTTPD="${HTTPD:-/usr/sbin/httpd}"
+MODS="${MODS:-/usr/libexec/apache2}"
+PHP="${PHP:-php}"
+stop() {
+  for f in "$RUN/httpd.pid" "$RUN/php.pid"; do
+    [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true
+  done
+  rm -rf "$RUN"
+}
+case "${1:-}" in
+  stop) stop; echo "stopped"; exit 0 ;;
+  start) ;;
+  *) echo "usage: $0 start <web-root> [app-dir] | stop"; exit 1 ;;
+esac
+ROOT="$(cd "$2" && pwd)"; APP="${3:-}"
+[ -f "$ROOT/.htaccess" ] || { echo "STOP: $ROOT has no .htaccess (give a copy of dist/)"; exit 1; }
+stop; mkdir -p "$RUN"; chmod 700 "$RUN"
+if [ -n "$APP" ]; then
+  APP="$(cd "$APP" && pwd)"
+  printf '<?php\nreturn %s;\n' "'$APP'" > "$ROOT/api/app-dir.php"
+fi
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=127.0.0.1" -keyout "$RUN/key.pem" -out "$RUN/cert.pem" >/dev/null 2>&1
+cat > "$RUN/httpd.conf" <<CONF
+ServerRoot "$RUN"
+PidFile "$RUN/httpd.pid"
+DefaultRuntimeDir "$RUN"
+Mutex file:$RUN default
+ServerName 127.0.0.1
+StartServers 24
+MinSpareServers 24
+MaxSpareServers 48
+KeepAliveTimeout 1
+Listen 127.0.0.1:8443
+Listen 127.0.0.1:8080
+LoadModule mpm_prefork_module $MODS/mod_mpm_prefork.so
+LoadModule unixd_module $MODS/mod_unixd.so
+LoadModule authz_core_module $MODS/mod_authz_core.so
+LoadModule mime_module $MODS/mod_mime.so
+LoadModule dir_module $MODS/mod_dir.so
+LoadModule headers_module $MODS/mod_headers.so
+LoadModule rewrite_module $MODS/mod_rewrite.so
+LoadModule ssl_module $MODS/mod_ssl.so
+LoadModule proxy_module $MODS/mod_proxy.so
+LoadModule proxy_http_module $MODS/mod_proxy_http.so
+TypesConfig /etc/apache2/mime.types
+ErrorLog "$RUN/error.log"
+LogLevel warn
+DocumentRoot "$ROOT"
+<Directory "$ROOT">
+  AllowOverride All
+  Require all granted
+</Directory>
+# Only the two endpoints go to PHP; every other address, including api/app-dir.php, is judged by the site's .htaccess.
+ProxyPassMatch "^/api/(feedback|feedback-token)\.php$" "http://127.0.0.1:8081/api/\$1.php"
+ProxyPreserveHost On
+<VirtualHost 127.0.0.1:8443>
+  SSLEngine on
+  SSLCertificateFile "$RUN/cert.pem"
+  SSLCertificateKeyFile "$RUN/key.pem"
+</VirtualHost>
+<VirtualHost 127.0.0.1:8080>
+</VirtualHost>
+CONF
+"$HTTPD" -f "$RUN/httpd.conf" -t >/dev/null 2>"$RUN/configtest.log" || { cat "$RUN/configtest.log"; echo "STOP: httpd refused the configuration or the .htaccess"; exit 1; }
+"$HTTPD" -f "$RUN/httpd.conf"
+( cd "$ROOT" && exec "$PHP" -S 127.0.0.1:8081 -t "$ROOT" >"$RUN/php.log" 2>&1 ) &
+echo $! > "$RUN/php.pid"
+for _ in 1 2 3 4 5 6 7 8 9 10; do curl -sk -o /dev/null https://127.0.0.1:8443/ && break; sleep 0.3; done
+echo "serving $ROOT at https://127.0.0.1:8443 (logs in $RUN)"
