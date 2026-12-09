@@ -13,14 +13,16 @@ SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped 
 HONEST = ("The SOC 2 grouping is a proposed mapping, not reviewed by an auditor; ISO 27001 and SOX are planned. "
           "Checking a package shows whether its files changed since it was built, not that a control is met.")
 DISCLAIMER = "An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of Okta, Inc."
+PRIVACY = "This site sets no cookies and uses no trackers or analytics. Your theme choice is stored only in your browser. As with any website, the web host keeps standard access logs."
 OG_ALT = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access."
 
 
-def download_meta(extra="", guide=True):
+def download_meta(guide=True):
+    """The facts under a Download button: version, date, file name, and the links a careful reader wants next."""
     how = '<li><a href="/install/#computer">How to install it</a></li>' if guide else ""
-    return (f'<p class="dl-meta">Version {VERSION}, released {RELEASE_DATE}. The release file <code>{ASSET}</code>, not GitHub\'s green Code button. {extra}</p>'
+    return (f'<p class="dl-meta">Version {VERSION}, released {RELEASE_DATE}. The release file <code class="fname">{ASSET}</code>.</p>'
             f'<ul class="dl-links">{how}<li><a href="/install/#verify">Check the download</a></li><li><a href="{RELEASE_NOTES}">Release notes</a></li>'
-            f'<li><a href="{REPO}/releases">All releases on GitHub</a></li><li><a href="{REPO}">View the source on GitHub</a></li></ul>')
+            f'<li><a href="{REPO}/releases">All releases on GitHub</a></li></ul>')
 
 
 MARK = ('<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path class="s" d="M16 2.5 27 6.5V15c0 7.2-4.6 12-11 14.5C9.6 27 5 22.2 5 15V6.5Z" fill="none" stroke-width="2.4" stroke-linejoin="round"/>'
@@ -127,6 +129,7 @@ def page(path, title, desc, body, scripts=(), noindex=False):
       </nav>
     </div>
     <p class="disclaimer">{DISCLAIMER}</p>
+    <p class="privacy">{PRIVACY}</p>
   </div>
 </footer>
 </body>
@@ -188,7 +191,7 @@ WAYS = f"""<div class="ways">
     <dl>
       <div><dt>You need</dt><dd>A Debian 12+ or Ubuntu 22.04+ server with root access and a DNS name, an Okta Identity Engine org where you can create an app and a group, and the same five values.</dd></div>
       <div><dt>Daily sync</dt><dd>Always.</dd></div>
-      <div><dt>Sign-in</dt><dd>Okta. Changes and upgrades ask for a second factor.</dd></div>
+      <div><dt>Sign-in</dt><dd>Okta. Settings changes, upgrades and evidence package builds ask for a fresh second factor.</dd></div>
       <div><dt>Time</dt><dd>About 30 minutes, plus the first sync.</dd></div>
     </dl>
     <a class="btn btn-ghost" href="/install/#server">Install on a server</a>
@@ -200,7 +203,7 @@ CTA = f"""<section class="sec" aria-labelledby="cta-h">
     <div><h2 id="cta-h">Start the archive before you need it</h2>
     <p>Okta drops events after 90 days. The sooner the first sync runs, the more history you hold when the audit starts.</p></div>
     <div><div class="btn-row"><a class="btn btn-primary" href="{DOWNLOAD_URL}">Download OCW {VERSION}</a><a class="btn btn-ghost" href="/install/">Read the install guide</a></div>
-    <div class="dl">{download_meta("A server needs no download: the installer fetches the release itself.")}</div></div>
+    <div class="dl"><ul class="dl-links"><li><a href="{REPO}/releases">All releases on GitHub</a></li></ul></div></div>
   </div>
 </section>"""
 
@@ -593,6 +596,7 @@ install = f"""
       <li><h3>Run the installer</h3>
         <p>This downloads a short script and then runs it. It does not pipe anything into a shell, so you can read <code>get-ocw.sh</code> first. It checks the release's signature before installing anything, and shows you a plan to accept.</p>
         {code("On the server", C_SERVER)}
+        <p><a href="#verify">Check the script first</a>, if you want to verify its signature by hand before you run it.</p>
         {code("What you should see at the end", C_SERVER_OUT, out=True)}
       </li>
       <li><h3>Fill in the Okta settings</h3>

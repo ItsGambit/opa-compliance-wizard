@@ -12,6 +12,8 @@ const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { widt
 const page = await ctx.newPage()
 await page.goto(base.replace(/\/$/, '') + '/', { waitUntil: 'networkidle' })
 await page.evaluate(() => document.fonts.ready)
+// The picture must not go stale with each release: the button loses its version number.
+await page.evaluate(() => { for (const a of document.querySelectorAll('.hero .btn-primary')) a.textContent = 'Download OCW' })
 await page.screenshot({ path: out, clip: { x: 0, y: 0, width: 1200, height: 630 } })
 await browser.close()
 console.log('wrote', out)

@@ -447,6 +447,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .site-foot li { margin: 0; }
 .site-foot li a { display: inline-flex; min-height: 44px; align-items: center; color: var(--ink-2); }
 .site-foot .brand { margin: 0 0 10px; padding: 0; }
+.privacy { margin-top: 10px; color: var(--ink-2); font-size: 0.9063rem; line-height: 1.55; max-width: 60rem; }
 .disclaimer { margin-top: 32px; padding-top: 22px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 0.9063rem; line-height: 1.55; max-width: 60rem; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -468,6 +469,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 /* ── Download block ─────────────────────────────────────────────────────── */
 .dl { margin-top: 14px; max-width: 40rem; }
 .dl-meta { font-size: 0.9375rem; line-height: 1.5; color: var(--ink-2); }
+code.fname { white-space: nowrap; overflow-wrap: normal; }
 .dl-links { list-style: none; display: flex; flex-wrap: wrap; gap: 0 20px; padding: 0; margin: 4px 0 0; font-size: 0.9375rem; }
 .dl-links li { margin: 0; }
 .dl-links a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 560; }

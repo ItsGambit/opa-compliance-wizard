@@ -46,7 +46,7 @@ def check(rel, doc):
     for target in re.findall(r'\s(?:href|src|srcset)="(/[^"#]*)', doc):
         if target.startswith("/assets/") and not os.path.exists(os.path.join(DIST, target.lstrip("/"))): bad.append(f"missing asset: {target}")
     if len(re.findall(r"<h1[\s>]", doc)) != 1: bad.append("a page needs exactly one h1")
-    if doc.count(pages.DISCLAIMER) != 1: bad.append("the trademark disclaimer must be in the footer")
+    if doc.count(pages.DISCLAIMER) != 1 or doc.count(pages.PRIVACY) != 1: bad.append("the trademark disclaimer and the privacy line must be in the footer")
     ids = re.findall(r'\sid="([^"]+)"', doc)
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup: bad.append(f"duplicate ids: {dup}")
@@ -75,9 +75,14 @@ def main():
     DIST = os.path.abspath(ap.parse_args().out)
     if os.environ.get("OCW_SITE_JSON") and DIST == os.path.join(WEBSITE, "dist"):
         raise SystemExit("OCW_SITE_JSON is for previews: give --out another folder, so dist/ is always built from site.json.")
+    if os.path.exists(DIST) and os.listdir(DIST):
+        # Only an earlier build of this site is ever deleted: it is recognised by the first line of its .htaccess.
+        mark = os.path.join(DIST, ".htaccess")
+        with open(os.path.join(PUBLIC, ".htaccess"), encoding="utf-8") as f:
+            ours = f.readline()
+        if not os.path.isfile(mark) or open(mark, encoding="utf-8").readline() != ours or os.path.exists(os.path.join(DIST, ".git")):
+            raise SystemExit(f"{DIST} exists and is not an earlier build of this site; not deleting it. Choose an empty or new folder.")
     if os.path.exists(DIST):
-        if os.path.exists(os.path.join(DIST, ".git")) or not (os.path.exists(os.path.join(DIST, "index.html")) or not os.listdir(DIST)):
-            raise SystemExit(f"{DIST} exists and does not look like an earlier build of this site; not deleting it.")
         shutil.rmtree(DIST)
     shutil.copytree(PUBLIC, DIST, ignore=shutil.ignore_patterns(".DS_Store"))
     n_assets = assets.write(DIST, skip=() if pages.FEEDBACK_LIVE else ("feedback.js",))   # the form's script ships only with the form
@@ -104,7 +109,7 @@ def main():
     write(DIST, "robots.txt", f"User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: {BASE_URL}/sitemap.xml\n")
     urls = "".join(f"  <url><loc>{BASE_URL}{path}</loc></url>\n" for _, path, *_rest, noindex in pages.PAGES if path and not noindex)
     write(DIST, "sitemap.xml", f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{urls}</urlset>\n')
-    expires = (today + datetime.timedelta(days=365)).strftime("%Y-%m-%dT00:00:00Z")
+    expires = (today + datetime.timedelta(days=180)).strftime("%Y-%m-%dT00:00:00Z")
     write(DIST, ".well-known/security.txt",
           f"# Report a vulnerability privately. Never put a secret or customer data in a report.\nContact: {ADVISORY}\nExpires: {expires}\n"
           f"Preferred-Languages: en\nCanonical: {BASE_URL}/.well-known/security.txt\nPolicy: {REPO}/blob/main/SECURITY.md\n")
