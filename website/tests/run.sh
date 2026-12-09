@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 PHP="${PHP:-php}"
 total=0; bad=0
-for f in app/src/*.php app/config.example.php public/api/*.php tests/*.php; do
+for f in app/src/*.php app/bin/*.php app/config.example.php public/api/*.php tests/*.php; do
   "$PHP" -l "$f" >/dev/null 2>&1 || { echo "FAIL lint $f"; bad=1; }
 done
 for t in tests/*_test.php; do

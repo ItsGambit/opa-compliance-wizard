@@ -24,6 +24,11 @@ return [
     // Where messages are written, as JSON lines. Default: <APP_DIR>/data. It must be outside the web root; the code refuses otherwise.
     // 'data_dir' => '/home/example/ocw-site/data',
 
+    // How long a message is kept, in days (default 90). Older messages are deleted before every write, at most once a day when
+    // the form is opened, and by `php app/bin/prune.php <APP_DIR>`. The sentence on the page (site.json: feedback_retention)
+    // must say the same number.
+    // 'retention_days' => 90,
+
     // Limits (these are the defaults).
     // 'max_total_bytes' => 20 * 1024 * 1024,   // all stored messages together; when reached the form answers "not available"
     // 'per_client_per_day' => 5,

@@ -185,7 +185,7 @@ check('a failing deliverer: the log names the error class only', $log === ['deli
 
 // Store full.
 $small = new Handler(Config::fromArray(settings(['max_total_bytes' => 64 * 1024]), $app, $web), $logger);
-file_put_contents("$data/feedback-1999-01.jsonl", str_repeat('x', 64 * 1024));
+file_put_contents("$data/feedback-" . gmdate('Y-m', $day4) . '.jsonl', json_encode(['id' => 'x', 'received' => gmdate('Y-m-d\TH:i:s\Z', $day4), 'type' => 'bug', 'message' => str_repeat('x', 64 * 1024), 'email' => null, 'version' => null]) . "\n", FILE_APPEND);
 $r = $small->submit(req($good($day4 - 10), [], 'POST', '192.0.2.92'), $day4);
 check('store at its size cap: 503, fixed word', $r->status === 503 && $r->body['error'] === 'unavailable');
 done();

@@ -21,6 +21,7 @@ final class Config
         public readonly int $maxTotalBytes,
         public readonly int $perClientPerDay,
         public readonly int $allClientsPerDay,
+        public readonly int $retentionDays,
         public readonly ?string $clientIpHeader,
         public readonly ?Deliverer $deliverer,
     ) {
@@ -76,6 +77,7 @@ final class Config
             self::int($v['max_total_bytes'] ?? null, 20 * 1024 * 1024, 64 * 1024, 200 * 1024 * 1024),
             self::int($v['per_client_per_day'] ?? null, 5, 1, 100),
             self::int($v['all_clients_per_day'] ?? null, 300, 1, 10000),
+            self::int($v['retention_days'] ?? null, 90, 1, 3650),
             $header,
             $deliverer,
         );

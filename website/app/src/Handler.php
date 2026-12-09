@@ -42,6 +42,8 @@ final class Handler
         if ($req['method'] !== 'GET') {
             return new Response(405, ['ok' => false, 'error' => 'method'], ['Allow' => 'GET']);
         }
+        // Opening the form is also when old messages are cleared (at most once a day), so retention does not depend on new mail arriving.
+        (new Store($this->config->dataDir, $this->config->maxTotalBytes, $this->config->retentionDays))->pruneDaily($now);
         return new Response(200, ['ok' => true, 'token' => Token::issue($this->config->hmacKey, $now)]);
     }
 
@@ -104,7 +106,7 @@ final class Handler
         if (is_string($fields)) {
             return $fields === 'secret' ? new Response(400, ['ok' => false, 'error' => 'secret']) : self::invalid();
         }
-        $record = (new Store($c->dataDir, $c->maxTotalBytes))->append($fields, $now);
+        $record = (new Store($c->dataDir, $c->maxTotalBytes, $c->retentionDays))->append($fields, $now);
         if ($record === null) {
             ($this->log)('store-full-or-unwritable');
             return self::unavailable();
