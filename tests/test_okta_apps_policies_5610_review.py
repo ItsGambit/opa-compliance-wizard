@@ -370,3 +370,15 @@ def stored_report(tmp_audit_store):
     cap.capture_and_store(ENV, FakeOkta())
     ln._MODEL_CACHE.clear()
     return ln.build_report(ENV), ln.links_for(ENV, "user", U_ALEX)
+
+
+def test_a_group_member_past_the_user_record_limit_can_still_be_followed(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "MAX_DIRECTORY_USERS", 1)    # only one user record is kept; the rest are known by id only
+    cap.capture_and_store(ENV, FakeOkta())
+    ln._MODEL_CACHE.clear()
+    model = ln.get_model(ENV)
+    ids_without_record = [u for ids in model.members.values() for u in ids if u not in model.users]
+    assert ids_without_record
+    links = ln.links_for(ENV, "user", ids_without_record[0])
+    assert links is not None and any(sec["key"] == "groups" and sec["total"] >= 1 for sec in links["sections"])

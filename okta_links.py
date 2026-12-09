@@ -664,6 +664,8 @@ def links_for(environment_id, entity, ident, as_of=None, model=None):
 
 def _links_user(model, uid):
     user = model.users.get(uid)
+    if user is None and uid in model.user_groups:
+        user = {"id": uid, "status": None}   # a member of a group whose user record was past the capture limit: known by id, still linkable
     if user is None:
         return None
     sections = []

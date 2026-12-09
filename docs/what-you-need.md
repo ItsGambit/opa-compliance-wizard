@@ -60,8 +60,10 @@ the folder tools were tested with a group holding `pam_admin`; each screen says 
 **The Okta API token.** The token's name does not matter. It has the permissions of the admin who creates it and stops working if
 it is not used for 30 days or if that admin is deactivated, so use a dedicated account. The account must be able to read the System Log,
 users and groups. The Okta Admins report also needs a Super Administrator or a custom role with `okta.iam.read`
-([which Okta role the token needs](features.md#which-okta-role-the-token-needs)). The project has not documented a minimum built-in
-role.
+([which Okta role the token needs](features.md#which-okta-role-the-token-needs)). The Okta apps & policies report also reads policies, apps and devices, so the account
+needs to be able to view those too (a read-only administrator can). The project has not documented a minimum built-in role. If the token cannot read
+policies, the refresh shows that line as "refused" and the rest of the refresh is not affected; you can also turn that capture off in the
+environment's sync settings.
 
 **The team name** appears in OPA's API addresses as `/v1/teams/<team>/...`, and the **base domain** is the host of the address
 people sign in to OPA at.

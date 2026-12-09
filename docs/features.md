@@ -497,6 +497,15 @@ Each refresh (or **Read Okta now** on the page) reads, read-only, Okta's policie
 `/rules` and, for app sign-in policies, `/mappings`), device assurance policies, apps (`/api/v1/apps`, with each app's `/groups` and `/users`),
 devices (`/api/v1/devices?expand=user`), and the groups and users those apps and policies name, and stores four sealed snapshots. The page has:
 
+**How often, and what is kept.** The scheduled read is at most once a day (a refresh within 23 hours of the last read skips it), and a part is
+stored again only when its content has changed since the last stored copy, so a quiet org adds almost nothing. **Read Okta now** reads at once
+(and also stores only what changed). The apps and policies step runs last in the Okta part of a refresh and has its own time (20 minutes, and never more than
+what the Okta part has left minus a minute): if it runs out, it stops, keeps what it already stored, and the other Okta captures are not affected.
+Each part of the page shows when it was captured, and says so when they are far apart. These copies are evidence and are never pruned by retention; on a
+very large org a changed capture is tens of megabytes (measured: about 31 MB, about 6,700 Okta calls and about 85 seconds without network delay, for 100,000 users, 800 apps, 600 referenced groups and 20,000 devices; the page's model then takes about 170 MB of server memory). **To turn it off:** Settings, the environment's sync settings, untick **Okta apps &
+policies capture** (it is on by default). Off means nothing is read and nothing new is stored; what is stored stays and can still be viewed. The setting
+is kept in a small file beside the archive (`okta-apps-policies-capture.json`); it needs no database change.
+
 - **Policies**, by kind: **global session**, **app sign-in**, **Okta account management**, **MFA (authenticator enrollment)**, password,
   profile enrollment and the rest. Each shows its rules (who it names, network, access, factor, re-authentication, session lengths), the
   apps it applies to, and any device condition with the number of devices that meet it. Okta's account management policy is an app
@@ -512,9 +521,11 @@ devices (`/api/v1/devices?expand=user`), and the groups and users those apps and
 
 The links are the configuration as Okta states it. They are **not** a simulation of Okta's policy evaluation: a rule shown for a user means its
 people condition names the user or one of the user's groups; network zones, device state, risk and time are not evaluated, and for a device
-assurance policy only the platform is matched. A group or app larger than the capture limit (5,000 members read per group, 5,000 assignments read per app)
-is marked partial and the person-to-rule match then says "unknown" rather than "no". Okta's Everyone group is never read. The token needs
-to read policies, apps, groups, users and devices (OAuth scopes `okta.policies.read`, `okta.apps.read`, `okta.groups.read`, `okta.users.read`,
+assurance policy only the platform is matched. A group or app larger than the capture limit (5,000 members read per group; the first 1,200 assignments read per app, of which up to 1,000
+direct ones are kept and only the first 100 of those keep a login, e-mail address and name, the rest an id and a status, and the page says how many are "more not shown by name")
+is marked partial and the person-to-rule match then says "unknown" rather than "no". Okta's Everyone group is never read. The Okta admin role the token needs is not
+verified: it must be able to view policies, applications, groups, users and devices (a read-only administrator can; a custom role with just those permissions
+may). The token needs to read policies, apps, groups, users and devices (OAuth scopes `okta.policies.read`, `okta.apps.read`, `okta.groups.read`, `okta.users.read`,
 `okta.devices.read`, `okta.deviceAssurance.read`); a refusal is recorded and shown instead of an empty list.
 
 ### Okta Admins report and cross-checks
@@ -690,7 +701,7 @@ the System Log in one job; the daily schedule runs the same job.
 | Daily OPA access state: one sealed record per user, group and policy (names, e-mails, roles, which resources a policy resolves to, by id), plus counts | evidence of who could reach what on a date | kept until the environment's archive is purged; never pruned |
 | Okta admins: user id, status, login, e-mail, first and last name, role assignments (role, status, dates, group or app targets, time-bound grants), custom roles and their permission names, resource sets | the Okta Admins report, as of any snapshot date | with the environment's archive (delete the environment with "also delete its archive", or purge an orphaned archive) |
 | The Okta status of each OPA user and Okta service account | the lifecycle cross-check | same |
-| Okta apps, policies, devices, and the groups and users they name: each app's configuration and assignments (user id, status, how assigned, login, e-mail, name for direct assignments only), each policy with its rules, group names and members, device display name, platform, model, OS version, registered and managed state and its users (no serial number, UDID, IMEI or MEID) | the Okta apps and policies report, as of any snapshot date | same; sealed in the same chain and never pruned by retention |
+| Okta apps, policies, devices, and the groups and users they name: each app's configuration and assignments (the groups assigned, and for users assigned directly: user id, status and sync state, with login, e-mail and name for the first 100 of an app), each policy with its rules, group names and each member's login, e-mail and name, device display name, platform, model, OS version, registered and managed state and its users (no serial number, UDID, IMEI or MEID) | the Okta apps and policies report, as of any snapshot date | same; sealed in the same chain and never pruned by retention |
 | Daily counts (OPA objects, Okta users, groups, apps, policies by type, admin role holders) | the Overview's inventory over time | same; counts only, no names |
 | Per person and week: counts of sign-ins and of multi-factor events by factor class | the Overview's sign-in and MFA figures | follows the event retention setting (weeks that ended before the cutoff are deleted at each sync; the all-people totals hold no names and stay), or with the archive |
 
