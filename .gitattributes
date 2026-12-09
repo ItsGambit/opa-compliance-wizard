@@ -8,3 +8,6 @@
 
 # cmd.exe mis-parses goto labels in LF-only batch files; keep Windows scripts CRLF.
 *.bat text eol=crlf
+
+# The project website is not part of the application: keep it out of release tarballs (tools/release.py builds them with git archive).
+/website export-ignore
