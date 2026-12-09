@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A local copy of the production setup, for checks in a real browser. Nothing here touches the server.
 #   tests/serve.sh start <web-root> [app-dir]   Apache 2.4 with the site's real .htaccess on https://127.0.0.1:8443 (self-signed)
-#                                               and http://127.0.0.1:8080 (to see the https redirect); PHP's own server behind it for /api/.
+#                                               and http://127.0.0.1:8080 (to see the https redirect); PHP's own server runs the two endpoint files.
 #   tests/serve.sh stop
 # <web-root> is a COPY of dist/ (the script writes api/app-dir.php into it when an app-dir is given). macOS ships httpd; on Linux set HTTPD and MODS.
 set -euo pipefail
@@ -57,9 +57,12 @@ DocumentRoot "$ROOT"
 <Directory "$ROOT">
   AllowOverride All
   Require all granted
+  # The two endpoint files are handed to PHP from INSIDE the directory, the way the host runs PHP, so the site's .htaccess
+  # (headers, refusals) applies to their answers too. Every other address, including api/app-dir.php, never reaches PHP.
+  <FilesMatch "^(feedback|feedback-token)\.php$">
+    SetHandler "proxy:http://127.0.0.1:8081"
+  </FilesMatch>
 </Directory>
-# Only the two endpoints go to PHP; every other address, including api/app-dir.php, is judged by the site's .htaccess.
-ProxyPassMatch "^/api/(feedback|feedback-token)\.php$" "http://127.0.0.1:8081/api/\$1.php"
 ProxyPreserveHost On
 <VirtualHost 127.0.0.1:8443>
   SSLEngine on
@@ -71,7 +74,20 @@ ProxyPreserveHost On
 CONF
 "$HTTPD" -f "$RUN/httpd.conf" -t >/dev/null 2>"$RUN/configtest.log" || { cat "$RUN/configtest.log"; echo "STOP: httpd refused the configuration or the .htaccess"; exit 1; }
 "$HTTPD" -f "$RUN/httpd.conf"
-( cd "$ROOT" && exec "$PHP" -S 127.0.0.1:8081 -t "$ROOT" >"$RUN/php.log" 2>&1 ) &
+# Apache passes the file's full path as the address. This router runs that file only if it is one of the two endpoints in the web root.
+cat > "$RUN/router.php" <<ROUTER
+<?php
+\$path = (string) parse_url(\$_SERVER['REQUEST_URI'], PHP_URL_PATH);
+foreach (['feedback.php', 'feedback-token.php'] as \$f) {
+    if (\$path === '$ROOT/api/' . \$f) {
+        require '$ROOT/api/' . \$f;
+        return true;
+    }
+}
+http_response_code(404);
+return true;
+ROUTER
+( cd "$ROOT" && exec "$PHP" -S 127.0.0.1:8081 "$RUN/router.php" >"$RUN/php.log" 2>&1 ) &
 echo $! > "$RUN/php.pid"
 for _ in 1 2 3 4 5 6 7 8 9 10; do curl -sk -o /dev/null https://127.0.0.1:8443/ && break; sleep 0.3; done
 echo "serving $ROOT at https://127.0.0.1:8443 (logs in $RUN)"

@@ -140,6 +140,17 @@ if (shots) for (const p of PAGES) for (const width of [390, 1440]) for (const th
   for (const f of ['/robots.txt', '/sitemap.xml', '/.well-known/security.txt', '/favicon.ico', '/favicon.svg', '/apple-touch-icon.png', '/og.png', '/assets/fonts/Inter-OFL.txt']) ok((await ctx.request.get(base + f)).status() === 200, f + ' is served')
   for (const f of ['/.htaccess', '/api/app-dir.php', '/.git/config', '/.env', '/deploy.conf', '/README.md']) ok([403, 404].includes((await ctx.request.get(base + f)).status()), f + ' is not served')
 
+  // The endpoint's answers pass through the same .htaccess: the policy is on them, and Cache-Control is a single no-store.
+  for (const [method, ep] of [['POST', '/api/feedback.php'], ['GET', '/api/feedback-token.php']]) {
+    const r = await ctx.request.fetch(base + ep, { method, headers: { 'Content-Type': 'application/json' }, data: method === 'POST' ? '{}' : undefined })
+    const all = r.headersArray().filter(h => h.name.toLowerCase() === 'cache-control').map(h => h.value)
+    ok(all.length === 1 && all[0] === 'no-store', `${ep}: exactly one Cache-Control, no-store`, JSON.stringify(all))
+    ok((r.headers()['content-security-policy'] || '').startsWith("default-src 'none'"), `${ep}: carries the policy`)
+    ok(r.headersArray().filter(h => h.name.toLowerCase() === 'content-security-policy').length === 1, `${ep}: the policy is sent once`)
+    if (!feedbackLive) ok(r.status() === 503, `${ep}: 503 while the form is off`, r.status())
+  }
+  ok([403, 404].includes((await ctx.request.get(base + '/api/.user.ini')).status()), '/api/.user.ini is not served')
+
   // The 404 page
   const r = await page.goto(base + '/no-such-page/'); const w = watch(page)
   ok(r.status() === 404, '404 status', r.status())
@@ -287,6 +298,7 @@ for (const theme of ['light', 'dark', 'bold']) for (const p of PAGES) for (const
         title: document.title, desc: document.querySelector('meta[name=description]').content, canonical: (document.querySelector('link[rel=canonical]') || {}).href,
       }
     })
+    ok(await page.locator('footer .privacy').textContent().then(t => /no cookies/.test(t) && /only in your browser/.test(t)), `${p}: the privacy line is in the footer`)
     ok(a.lang === 'en' && a.h1 === 1 && a.skips === 0, `${p}: language, one h1, no skipped heading level`, JSON.stringify(a))
     ok(a.noAlt === 0 && a.landmarks && a.unnamed === 0 && a.navs, `${p}: alt text, landmarks, named controls`, JSON.stringify(a))
     ok(a.small.length === 0, `${p}: targets at least 24 px`, a.small.join(' | '))

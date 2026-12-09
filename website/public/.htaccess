@@ -42,7 +42,9 @@ ErrorDocument 404 /404.html
   Header always unset X-Powered-By
 
   # Pages and the small text files change with every release: keep them five minutes.
-  Header set Cache-Control "public, max-age=300"
+  <FilesMatch "\.(html|txt|xml)$">
+    Header set Cache-Control "public, max-age=300"
+  </FilesMatch>
   # Icons and the link-preview image keep their names: one day.
   <FilesMatch "^(favicon\.(ico|svg)|apple-touch-icon\.png|icon-[0-9]+\.png|og\.png)$">
     Header set Cache-Control "public, max-age=86400"
@@ -51,10 +53,7 @@ ErrorDocument 404 /404.html
   <FilesMatch "\.[0-9a-f]{10}\.(css|js|woff2|png|webp|svg)$">
     Header set Cache-Control "public, max-age=31536000, immutable"
   </FilesMatch>
-  # The endpoints are never cached.
-  <FilesMatch "\.php$">
-    Header always set Cache-Control "no-store"
-  </FilesMatch>
+  # The two endpoints send "Cache-Control: no-store" themselves; no rule here touches it, so it is sent exactly once.
   # The icon is an SVG with its own small style block (it turns light on a dark tab bar). A policy sent with the file itself
   # would block that block, so this one file gets a policy that allows inline style and nothing else. It holds no script.
   <Files "favicon.svg">
