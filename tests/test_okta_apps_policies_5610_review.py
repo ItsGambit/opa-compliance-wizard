@@ -1,0 +1,372 @@
+"""5.61.0 review fixes: one big app cannot sink the capture, one kind failing leaves the others, the step has its own time and
+runs last, an unchanged read is not stored again, the capture can be turned off, every read of the page is audited, and the
+report no longer sends what the page does not show. Every identity here is made up."""
+import itertools
+import json
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import audit_store
+import create_secret_folders as engine
+import okta_apps_policies as cap
+import okta_links as ln
+from test_okta_apps_policies_5610 import A_CRM, ENV, FakeOkta, P_APP, STAFF, U_ALEX, USERS, _err, _rule, ACCESS_ACTIONS  # noqa: F401
+from test_refresh_job_5510 import rig  # noqa: F401  (the refresh rig fixture)
+import test_refresh_job_5510 as rjt
+
+
+def _many_direct(n, login_len=50):
+    out = []
+    for i in range(n):
+        login = (f"user{i:05d}-" + "x" * login_len)[:login_len] + "@example.com"
+        out.append({"id": f"00uBULK{i:012d}", "scope": "USER", "status": "ACTIVE", "syncState": "DISABLED",
+                    "_embedded": {"user": {"id": f"00uBULK{i:012d}", "status": "ACTIVE",
+                                           "profile": {"login": login, "email": login, "firstName": "First" + "a" * 12, "lastName": "Last" + "b" * 12}}}})
+    return out
+
+
+# -- H-2: one large app --------------------------------------------------------------------------------------------------
+def test_an_app_with_a_thousand_direct_users_with_long_logins_fits_the_stores_item_limit(tmp_audit_store):
+    audit_store.run_migrations()
+    fake = FakeOkta()
+    fake.app_users[A_CRM] = _many_direct(1000)
+    result = cap.capture_apps(fake)
+    item = dict(result["items"])[f"app_assignments:{A_CRM}"]
+    size = len(audit_store._canonical_json(item).encode("utf-8"))
+    assert size < audit_store.SNAPSHOT_MAX_ITEM_BYTES
+    assert item["direct_users_count"] == 1000 and item["direct_users_without_names"] == 900
+    # The first 100 keep their names, the rest keep id and status only.
+    named = [u for u in item["direct_users"] if u.get("login")]
+    assert len(named) == cap.DIRECT_USERS_WITH_DETAIL
+    snaps = cap.capture_and_store(ENV, fake)
+    assert all(s["status"] == "ok" for s in snaps.values()), {k: (v["status"], v.get("meta")) for k, v in snaps.items()}
+    row = next(a for a in ln.build_report(ENV)["apps"] if a["id"] == A_CRM)
+    assert row["direct_users_count"] == 1000 and row["direct_users_without_names"] == 900 and "direct_users" not in row
+
+
+def test_even_an_absurd_assignment_is_trimmed_and_marked_not_dropped_from_the_capture(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "DIRECT_USERS_WITH_DETAIL", 1000)  # every user keeps full detail: far over the size limit
+    fake = FakeOkta()
+    fake.app_users[A_CRM] = _many_direct(1000, login_len=120)
+    item = dict(cap.capture_apps(fake)["items"])[f"app_assignments:{A_CRM}"]
+    assert len(audit_store._canonical_json(item).encode("utf-8")) < audit_store.SNAPSHOT_MAX_ITEM_BYTES and item["truncated"] is True
+    assert all(s["status"] == "ok" for s in cap.capture_and_store(ENV, fake).values())
+
+
+# -- H-2: one kind failing leaves the others ------------------------------------------------------------------------------
+def test_a_failure_while_reading_apps_is_recorded_for_apps_and_the_other_kinds_still_run(tmp_audit_store):
+    audit_store.run_migrations()
+    snaps = cap.capture_and_store(ENV, FakeOkta(fail={"apps": RuntimeError("boom with secret-token-value")}))
+    assert snaps[cap.KIND_APPS]["status"] == "error" and snaps[cap.KIND_APPS]["meta"]["error_code"] == "capture_failed"
+    assert "secret-token-value" not in json.dumps(snaps[cap.KIND_APPS])
+    assert snaps[cap.KIND_POLICIES]["status"] == "ok" and snaps[cap.KIND_DEVICES]["status"] == "ok" and snaps[cap.KIND_DIRECTORY]["status"] == "ok"
+
+
+def test_an_item_the_store_refuses_is_recorded_as_a_failed_kind_not_an_exception(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    real = cap.capture_devices
+
+    def huge(client, budget=None):
+        out = real(client, budget)
+        out["items"].append(("device:huge", {"kind": "device", "id": "huge", "pad": "x" * (audit_store.SNAPSHOT_MAX_ITEM_BYTES + 10)}))
+        return out
+    monkeypatch.setattr(cap, "capture_devices", huge)
+    snaps = cap.capture_and_store(ENV, FakeOkta())
+    assert snaps[cap.KIND_DEVICES]["status"] == "error" and snaps[cap.KIND_DEVICES]["meta"]["error_code"] == "store_failed"
+    assert snaps[cap.KIND_POLICIES]["status"] == "ok" and snaps[cap.KIND_APPS]["status"] == "ok" and snaps[cap.KIND_DIRECTORY]["status"] == "ok"
+
+
+# -- H-3: its own time, and no reading of group-scoped pages just to count them -------------------------------------------
+class _Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class SlowApps(FakeOkta):
+    """Reading the apps' users 'takes' 10 minutes of the (fake) clock per call."""
+
+    def __init__(self, clock, **kw):
+        super().__init__(**kw)
+        self.clock = clock
+        self.user_calls = []
+
+    def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+        if "/users" in path and "/apps/" in path:
+            self.user_calls.append((max_items, stop_at_cap))
+            self.clock.now += 600
+        return super().list_all(path, list_key, max_items, stop_at_cap)
+
+
+def test_a_step_that_runs_out_of_its_own_time_stops_cleanly_and_keeps_what_it_stored(tmp_audit_store):
+    audit_store.run_migrations()
+    clock = _Clock()
+    fake = SlowApps(clock)
+    snaps = cap.capture_and_store(ENV, fake, budget_secs=15 * 60, clock=clock)
+    assert snaps[cap.KIND_POLICIES]["status"] == "ok"                                   # stored before the time ran out
+    assert snaps[cap.KIND_APPS]["status"] == "error" and snaps[cap.KIND_APPS]["meta"]["error_code"] == "timed_out"
+    assert cap.KIND_DIRECTORY not in snaps and cap.KIND_DEVICES not in snaps           # not attempted
+    assert audit_store.latest_config_snapshot(ENV, cap.KIND_POLICIES, with_items=False)["status"] == "ok"
+    state, message, _extra = cap.refresh_result(snaps)
+    assert state == "timed_out" and "other Okta captures" in message
+
+
+def test_app_users_are_read_up_to_a_cap_with_stop_at_cap_never_to_the_end(tmp_audit_store):
+    audit_store.run_migrations()
+    fake = SlowApps(_Clock())
+    cap.capture_apps(fake)
+    assert fake.user_calls and all(call == (cap.MAX_APP_USERS_READ, True) for call in fake.user_calls)
+    assert cap.MAX_APP_USERS_READ <= 1200
+
+
+def test_the_api_calls_of_each_kind_are_counted_in_its_snapshot(tmp_audit_store):
+    audit_store.run_migrations()
+
+    class Counting(FakeOkta):
+        def request(self, method, path, body=None, return_headers=False):
+            return super().request(method, path, body, return_headers)
+    snaps = cap.capture_and_store(ENV, Counting())
+    assert snaps[cap.KIND_DIRECTORY]["meta"]["api_calls"] >= 1   # one GET per group (the fake's list_all is not a page loop)
+    assert "api_calls" in snaps[cap.KIND_POLICIES]["meta"]
+
+
+# -- H-3: each part's own time on the page -------------------------------------------------------------------------------
+def test_the_page_says_so_when_the_parts_were_captured_far_apart_and_not_when_they_were_close(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    assert not any("different times" in n for n in ln.build_report(ENV)["notes"])
+    fake = FakeOkta()
+    fake.devices = fake.devices[:1]                     # only the devices changed, a day later
+    cap.capture_and_store(ENV, fake, captured_at="2026-12-02T10:00:00.000Z")
+    notes = ln.build_report(ENV)["notes"]
+    spread = next(n for n in notes if "different times" in n)
+    assert "devices 2026-12-02 10:00 UTC" in spread and "policies 2026-12-01 10:00 UTC" in spread and "not changed" in spread or "has not changed" in spread
+    snaps = ln.build_report(ENV)["snapshots"]
+    assert snaps[cap.KIND_DEVICES]["captured_at"].startswith("2026-12-02") and snaps[cap.KIND_POLICIES]["captured_at"].startswith("2026-12-01")
+
+
+# -- H-4: daily, and only what changed -----------------------------------------------------------------------------------
+def test_an_unchanged_read_is_not_stored_again_and_a_changed_part_is(tmp_audit_store):
+    audit_store.run_migrations()
+    first = cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    again = cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-02T10:00:00.000Z")
+    assert all(s.get("unchanged") for s in again.values()) and {k: s["snapshot_id"] for k, s in again.items()} == {k: s["snapshot_id"] for k, s in first.items()}
+    for kind in cap.KINDS:
+        assert len(audit_store.list_config_snapshots(ENV, kind=kind)) == 1
+    changed = FakeOkta()
+    changed.devices = changed.devices[:1]
+    third = cap.capture_and_store(ENV, changed, captured_at="2026-12-03T10:00:00.000Z")
+    assert not third[cap.KIND_DEVICES].get("unchanged") and third[cap.KIND_POLICIES].get("unchanged")
+    assert len(audit_store.list_config_snapshots(ENV, kind=cap.KIND_DEVICES)) == 2 and len(audit_store.list_config_snapshots(ENV, kind=cap.KIND_POLICIES)) == 1
+
+
+def test_a_failed_attempt_between_two_good_reads_does_not_hide_the_second(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    cap.capture_and_store(ENV, FakeOkta(fail={"apps": RuntimeError("x")}), captured_at="2026-12-02T10:00:00.000Z")
+    third = cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-03T10:00:00.000Z")
+    assert not third[cap.KIND_APPS].get("unchanged") and third[cap.KIND_APPS]["status"] == "ok"   # the newest attempt was a failure: store the good read again
+    assert third[cap.KIND_POLICIES].get("unchanged") is True
+
+
+def test_the_refresh_wording_says_what_was_stored_and_what_was_unchanged(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta())
+    state, message, _ = cap.refresh_result(cap.capture_and_store(ENV, FakeOkta()))
+    assert state == "ok" and "4 of 4 parts unchanged" in message
+
+
+def test_the_scheduled_capture_is_daily_and_a_read_that_stored_nothing_still_counts(tmp_audit_store):
+    audit_store.run_migrations()
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0) is not None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=6)) is None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=24)) is not None       # unchanged: nothing stored...
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=30)) is None           # ...but it was READ, so not again at once
+    assert cap.AUTO_CAPTURE_MIN_INTERVAL_HOURS >= 23
+
+
+# -- the setting -----------------------------------------------------------------------------------------------------------
+def test_the_capture_setting_defaults_on_validates_and_is_kept_beside_the_archive_not_in_it(tmp_audit_store):
+    audit_store.run_migrations()
+    assert engine.SYNC_SCHEDULE_DEFAULTS["okta_apps_policies_capture"] is True and engine.get_apps_policies_capture(ENV) is True
+    assert engine.validate_sync_schedule_config({"okta_apps_policies_capture": False}) == {"okta_apps_policies_capture": False}
+    with pytest.raises(ValueError):
+        engine.validate_sync_schedule_config({"okta_apps_policies_capture": "no"})
+    engine.set_apps_policies_capture(ENV, False)
+    assert engine.get_apps_policies_capture(ENV) is False and engine.get_apps_policies_capture("another") is True
+    engine.set_apps_policies_capture(ENV, True)
+    assert engine.get_apps_policies_capture(ENV) is True
+    columns = {r[1] for r in audit_store._get_connection().execute("PRAGMA table_info(sync_schedules)")}
+    assert "okta_apps_policies_capture" not in columns        # no database change in 5.61.0
+
+
+def test_a_saved_schedule_carries_the_setting(tmp_audit_store, tmp_environments_file, fake_keyring):
+    audit_store.run_migrations()
+    _, env = engine.upsert_environment("dev", {"base_domain": "a.example.com", "team_name": "t", "key_id": "k", "key_secret": "s",
+                                               "okta_url": "https://example.okta.com", "okta_api_token": "t"})
+    assert engine.get_sync_schedule_by_id(env)["okta_apps_policies_capture"] is True
+    saved = engine.set_sync_schedule_by_id(env, {"okta_apps_policies_capture": False, "enabled": True})
+    assert saved["okta_apps_policies_capture"] is False and engine.get_sync_schedule_by_id(env)["okta_apps_policies_capture"] is False
+    assert engine.get_sync_schedule_by_id(env)["enabled"] is True
+
+
+# -- the refresh: last, and off -------------------------------------------------------------------------------------------
+def test_the_apps_step_runs_after_the_existing_okta_captures(rig):  # noqa: F811
+    job = rig.run()
+    sub = {k: v["state"] for k, v in job.status_view()["parts"]["okta"]["sub"].items()}
+    assert sub["apps_policies"] == "ok"
+    inv = audit_store.list_config_snapshots(rig.env, kind="inventory_counts", limit=1)[0]["snapshot_id"]
+    pol = audit_store.list_config_snapshots(rig.env, kind=cap.KIND_POLICIES, limit=1)[0]["snapshot_id"]
+    admins = audit_store.list_config_snapshots(rig.env, kind="okta_admins", limit=1)[0]["snapshot_id"]
+    assert pol > inv and pol > admins
+
+
+def test_turned_off_the_refresh_reads_nothing_and_says_so_and_stored_snapshots_stay(rig):  # noqa: F811
+    rig.run()
+    before = audit_store.list_config_snapshots(rig.env, kind=cap.KIND_POLICIES)
+    engine.set_apps_policies_capture(rig.env, False)
+    job = rig.run()
+    sub = job.status_view()["parts"]["okta"]["sub"]["apps_policies"]
+    assert sub["state"] == "skipped" and "turned off" in sub["message"]
+    assert audit_store.list_config_snapshots(rig.env, kind=cap.KIND_POLICIES) == before
+    assert ln.build_report(rig.env)["state"] == "ok"      # the stored snapshots can still be viewed
+
+
+def test_a_timed_out_apps_step_leaves_the_earlier_okta_captures_ok(rig, monkeypatch):  # noqa: F811
+    real = cap.capture_and_store
+
+    def timed_out(env_id, client, **kw):
+        return real(env_id, client, **{**kw, "budget_secs": -1})   # no time at all: the first call is over budget
+    monkeypatch.setattr(cap, "capture_and_store", timed_out)
+    view = rig.run().status_view()["parts"]["okta"]
+    assert view["sub"]["apps_policies"]["state"] == "timed_out"
+    assert all(view["sub"][k]["state"] == "ok" for k in ("admins", "principal_status", "inventory", "mfa_aggregates", "ad_accounts"))
+    assert view["state"] == "ok"
+
+
+# -- M-1: every read is audited --------------------------------------------------------------------------------------------
+def test_the_links_search_and_policy_routes_are_audited_without_the_search_text():
+    import re
+    src = open("server/serve.py", encoding="utf-8").read()
+    for event in ("okta_apps_policies.report_read", "okta_apps_policies.links_read", "okta_apps_policies.search", "okta_apps_policies.policy_read"):
+        assert f'"{event}"' in src, event
+    block = src[src.index('"okta_apps_policies.search"'):][:400]
+    assert '"q"' not in block and "query" not in block   # the text typed is never logged
+
+
+# -- M-2: one cached model per environment, built once ---------------------------------------------------------------------
+def test_one_model_is_cached_per_environment_and_two_first_requests_build_one(tmp_audit_store, monkeypatch):
+    import threading
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(), captured_at="2026-12-01T10:00:00.000Z")
+    ln._MODEL_CACHE.clear()
+    built, real = [], ln.Model
+
+    class Counted(real):
+        def __init__(self, *a, **k):
+            built.append(1)
+            super().__init__(*a, **k)
+    monkeypatch.setattr(ln, "Model", Counted)
+    barrier, out = threading.Barrier(4), []
+
+    def go():
+        barrier.wait()
+        out.append(ln.get_model(ENV))
+    threads = [threading.Thread(target=go) for _ in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(built) == 1 and len({id(m) for m in out}) == 1
+    ln.get_model(ENV, as_of="2026-12-01")      # an earlier date: same snapshots here, so the same model
+    assert len(built) == 1 and len(ln._MODEL_CACHE) == 1
+    cap.capture_and_store(ENV, _changed(), captured_at="2026-12-02T10:00:00.000Z")
+    ln.get_model(ENV, as_of="2026-12-01")      # the older snapshots now: one entry per environment, replaced
+    assert len(built) == 2 and len(ln._MODEL_CACHE) == 1
+    assert "items" not in next(iter(s for s in ln.get_model(ENV, as_of="2026-12-01").snaps.values() if s))   # raw item lists are not kept
+
+
+def _changed():
+    fake = FakeOkta()
+    fake.devices = fake.devices[:1]
+    return fake
+
+
+# -- M-3: the report sends what the page shows ------------------------------------------------------------------------------
+def test_the_report_has_no_user_list_caps_the_devices_and_their_users(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    fake = FakeOkta()
+    template = fake.devices[0]
+    fake.devices = [{**json.loads(json.dumps(template)), "id": f"guoBULK{i:012d}"} for i in range(30)]
+    fake.devices[0]["_embedded"]["users"] = [{"managementStatus": "MANAGED", "user": USERS[u]} for u in USERS]
+    cap.capture_and_store(ENV, fake)
+    monkeypatch.setattr(ln, "DEVICE_ROWS_LIMIT", 10)
+    ln._MODEL_CACHE.clear()
+    report = ln.build_report(ENV)
+    assert "users" not in report and report["summary"]["users"]["known"] >= 3
+    assert len(report["devices"]) == 10 and report["devices_truncated"] is True and report["summary"]["devices"]["total"] == 30
+    many = next(d for d in report["devices"] if d["users_total"] == 3)
+    assert len(many["users"]) == min(3, ln.DEVICE_USERS_SHOWN)
+
+
+# -- M-4: a strong single factor is not "one factor from anywhere" ----------------------------------------------------------
+def _policy_with_rule(rule):
+    fake = FakeOkta()
+    fake.rules[P_APP] = [rule]
+    cap.capture_and_store(ENV, fake)
+    ln._MODEL_CACHE.clear()
+    return [o for o in ln.build_report(ENV)["observations"] if o["code"] == "rule_one_factor_anywhere" and o["id"] == P_APP]
+
+
+def test_one_factor_from_anywhere_fires_for_a_plain_rule(tmp_audit_store):
+    audit_store.run_migrations()
+    plain = _rule("rulX1", "Plain", 1, {"network": {"connection": "ANYWHERE"}}, ACCESS_ACTIONS("1FA"))
+    assert len(_policy_with_rule(plain)) == 1
+
+
+def test_it_does_not_fire_when_the_rule_requires_a_phishing_resistant_factor(tmp_audit_store):
+    audit_store.run_migrations()
+    actions = ACCESS_ACTIONS("1FA")
+    actions["appSignOn"]["verificationMethod"]["constraints"] = [{"possession": {"phishingResistant": "REQUIRED", "userPresence": "OPTIONAL"}}]
+    assert _policy_with_rule(_rule("rulX2", "Passwordless", 1, {"network": {"connection": "ANYWHERE"}}, actions)) == []
+
+
+def test_it_does_not_fire_when_the_rule_needs_a_managed_or_registered_device(tmp_audit_store):
+    audit_store.run_migrations()
+    for device in ({"registered": True}, {"managed": True, "registered": True}):
+        rule = _rule("rulX3", "Managed only", 1, {"network": {"connection": "ANYWHERE"}, "device": device}, ACCESS_ACTIONS("1FA"))
+        assert _policy_with_rule(rule) == [], device
+
+
+# -- L-1, L-3, L-5 ------------------------------------------------------------------------------------------------------------
+def test_an_app_with_more_assigned_groups_than_the_cap_is_partial_not_unreadable(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+
+    class Wide(FakeOkta):
+        def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+            if "/apps/" in path and path.split("?")[0].endswith("/groups"):
+                assert stop_at_cap is True
+            return super().list_all(path, list_key, max_items, stop_at_cap)
+    assert dict(cap.capture_apps(Wide())["items"])[f"app_assignments:{A_CRM}"]["state"] == "read"
+
+
+def test_the_words_are_plain_not_okta_codes(stored_report):
+    report, links = stored_report
+    app = next(a for a in report["apps"] if a["id"] == A_CRM)
+    assert app["sign_on_label"] == "SAML 2.0"
+    assert any(g["type_label"] == "Okta group" for a in report["apps"] for g in a["groups"])
+    text = json.dumps(links)
+    assert "people condition: " not in text and "Names this user" in text
+    notes = " ".join(report["notes"])
+    assert "DEVICE_SIGNAL_COLLECTION" not in notes and "Not offered by this org: device signal collection" in notes
+
+
+@pytest.fixture
+def stored_report(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta())
+    ln._MODEL_CACHE.clear()
+    return ln.build_report(ENV), ln.links_for(ENV, "user", U_ALEX)

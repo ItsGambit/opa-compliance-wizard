@@ -80,13 +80,15 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
   const [retentionMaxSizeMb, setRetentionMaxSizeMb] = useState<string>(
     initial.retention_max_size_mb != null ? String(initial.retention_max_size_mb) : ''
   )
+  // 5.61.0: Okta apps & policies capture, on unless the saved setting says otherwise (a schedule saved before 5.61.0 has no value: on).
+  const [appsPoliciesCapture, setAppsPoliciesCapture] = useState<boolean>(initial.okta_apps_policies_capture !== false)
   const [saving, setSaving] = useState(false)
   // Kept across a Settings unlock while this dialog is open (only valid whole numbers; an empty or odd entry means "no limit").
   const wholeOrNull = (raw: string) => (/^[1-9]\d*$/.test(raw.trim()) ? Number(raw) : null)
   useRegisterSettingsDraft('sync_schedule', () => ({
     syncDraft: {
       environmentId: env.id,
-      schedule: { enabled, run_time: runTime, interval_hours: wholeOrNull(intervalHours), ingestion_scope: ingestionScope, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
+      schedule: { enabled, run_time: runTime, interval_hours: wholeOrNull(intervalHours), ingestion_scope: ingestionScope, okta_apps_policies_capture: appsPoliciesCapture, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
     },
   }))
 
@@ -119,6 +121,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
     ...(intervalHours.trim() && !runTimeValid ? {} : { run_time: runTime }),
     interval_hours: intervalHours.trim() ? Number(intervalHours) : null,
     ingestion_scope: ingestionScope,
+    okta_apps_policies_capture: appsPoliciesCapture,
     retention_days: retentionDays.trim() ? Number(retentionDays) : null,
     retention_max_size_mb: retentionMaxSizeMb.trim() ? Number(retentionMaxSizeMb) : null,
   } as SyncSchedule)
@@ -228,6 +231,18 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                   Enable scheduled refresh
                 </label>
                 <p className="text-xs text-text-dim -mt-2">Each scheduled refresh reads the OPA scan, the Okta scan and the System Log in one job. The settings below govern the System Log part.</p>
+
+                <div className="field">
+                  <label className="flex items-start gap-2 text-sm text-text cursor-pointer">
+                    <input type="checkbox" checked={appsPoliciesCapture} onChange={e => setAppsPoliciesCapture(e.target.checked)} className="accent-accent mt-0.5"
+                      aria-describedby={`${env.id}-apps-policies-help`} />
+                    <span>Okta apps &amp; policies capture</span>
+                  </label>
+                  <p id={`${env.id}-apps-policies-help`} className="text-xs text-text-faint mt-1">
+                    On: each refresh reads Okta's policies, apps, devices, and the groups and users they name (names, e-mail addresses and device names), at most once a day, and stores a copy only when it changed.
+                    Off: nothing is read and nothing new is stored; what is already stored is kept and can still be viewed.
+                  </p>
+                </div>
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>

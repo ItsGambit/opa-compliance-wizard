@@ -45,7 +45,7 @@ function TableCard({ label, children, shown, total }: { label: string; children:
       <div className="card p-0 overflow-x-auto" role="region" aria-label={`${label}, scrolls sideways`} tabIndex={0}>
         <table className="w-full min-w-[720px] text-sm">{children}</table>
       </div>
-      {total > shown && <div className="text-xs text-text-faint">Showing the first {shown} of {total}. Narrow the search to see the rest, or export all of them.</div>}
+      {total > shown && <div className="text-xs text-text-faint">Showing the first {shown} of {total}. Narrow the search to see the rest.</div>}
     </div>
   )
 }
@@ -117,7 +117,7 @@ function AppsTab({ report, onOpen, query, status }: { report: Report; onOpen: (s
       <tbody>
         {rows.slice(0, ROW_LIMIT).map(a => (
           <tr key={a.id} className="border-b border-border/50 align-top">
-            <td className="px-3 py-1.5"><div className="text-text">{a.label}</div><div className="text-xs text-text-faint">{a.name}{a.sign_on_mode ? ` · ${a.sign_on_mode}` : ''}</div></td>
+            <td className="px-3 py-1.5"><div className="text-text">{a.label}</div><div className="text-xs text-text-faint">{a.name}{a.sign_on_mode ? ` · ${a.sign_on_label ?? a.sign_on_mode}` : ''}</div></td>
             <td className="px-3 py-1.5"><StatusBadge label={a.status ?? 'unknown'} variant={statusVariant(a.status)} /></td>
             <td className="px-3 py-1.5 text-text-dim">
               {a.policy ? (
@@ -127,7 +127,7 @@ function AppsTab({ report, onOpen, query, status }: { report: Report; onOpen: (s
             </td>
             <td className="px-3 py-1.5 text-xs text-text-dim max-w-[16rem]">{a.assignment_state === 'unreadable' ? 'not read' : names(a.groups)}</td>
             <td className="px-3 py-1.5 text-xs text-text-dim">
-              {a.assignment_state === 'unreadable' ? 'not read' : `${a.direct_users_count} direct, ${a.group_users_count} through groups${a.assignments_truncated ? ' (partial)' : ''}`}
+              {a.assignment_state === 'unreadable' ? 'not read' : assignedText(a)}
             </td>
             <td className="px-3 py-1.5"><OpenButton entity="app" id={a.id} label={a.label ?? a.id} onOpen={onOpen} /></td>
           </tr>
@@ -135,6 +135,11 @@ function AppsTab({ report, onOpen, query, status }: { report: Report; onOpen: (s
       </tbody>
     </TableCard>
   )
+}
+
+function assignedText(a: Report['apps'][number]): string {
+  const direct = `${a.direct_users_count} direct${a.direct_users_without_names ? ` (${a.direct_users_without_names} more not shown by name)` : ''}`
+  return `${direct}, ${a.group_users_count}${a.assignments_truncated ? '+' : ''} through groups${a.assignments_truncated ? ' (the list of assignments was cut short, so the counts may be low)' : ''}`
 }
 
 function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Selection) => void; query: string }) {
@@ -148,7 +153,7 @@ function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Sele
         <tbody>
           {rows.slice(0, ROW_LIMIT).map(g => (
             <tr key={g.id} className="border-b border-border/50 align-top">
-              <td className="px-3 py-1.5"><div className="text-text">{g.name}</div><div className="text-xs text-text-faint">{g.type ?? '—'}{g.missing ? ' · no longer in Okta' : ''}</div></td>
+              <td className="px-3 py-1.5"><div className="text-text">{g.name}</div><div className="text-xs text-text-faint">{g.type_label ?? g.type ?? '—'}{g.missing ? ' · no longer in Okta' : ''}</div></td>
               <td className="px-3 py-1.5 text-text-dim tabular-nums">
                 {g.members_state === 'everyone' ? 'Everyone' : g.members_state === 'unreadable' ? 'not read' : `${g.members_read ?? 0}${g.truncated ? '+ (partial)' : ''}`}
               </td>
@@ -167,6 +172,10 @@ function DevicesTab({ report, onOpen, query, platform }: { report: Report; onOpe
   const rows = report.devices.filter(d => (platform === ALL || d.platform === platform) && matches(`${d.display_name} ${d.model ?? ''} ${d.users.map(u => `${u.name} ${u.login ?? ''}`).join(' ')}`, query))
   if (rows.length === 0) return <Empty>{report.devices.length === 0 ? 'No devices were read.' : 'No device matches.'}</Empty>
   return (
+    <>
+      {report.devices_truncated && (
+        <div className="text-xs text-text-faint">The report carries the first {report.devices.length} of {report.summary.devices?.total ?? report.devices.length} devices. Find any other device, or a person's devices, under Links.</div>
+      )}
     <TableCard label="Devices" shown={Math.min(rows.length, ROW_LIMIT)} total={rows.length}>
       <Head cols={['Device', 'Platform', 'Registered', 'Managed', 'Users', '']} />
       <tbody>
@@ -175,13 +184,14 @@ function DevicesTab({ report, onOpen, query, platform }: { report: Report; onOpe
             <td className="px-3 py-1.5"><div className="text-text">{d.display_name}</div><div className="text-xs text-text-faint">{[d.model, d.os_version].filter(Boolean).join(' · ')}</div></td>
             <td className="px-3 py-1.5 text-text-dim">{d.platform ?? '—'}</td>
             <td className="px-3 py-1.5 text-text-dim">{d.registered == null ? '—' : d.registered ? 'Yes' : 'No'}</td>
-            <td className="px-3 py-1.5 text-text-dim">{d.managed ? 'Yes' : 'No'}</td>
-            <td className="px-3 py-1.5 text-xs text-text-dim max-w-[18rem]">{d.users.length ? names(d.users) : 'No user'}</td>
+            <td className="px-3 py-1.5 text-text-dim">{(d.users_total ?? d.users.length) === 0 ? '—' : d.managed ? 'Yes' : 'No'}</td>
+            <td className="px-3 py-1.5 text-xs text-text-dim max-w-[18rem]">{d.users.length ? `${names(d.users)}${(d.users_total ?? 0) > d.users.length ? ` +${(d.users_total ?? 0) - d.users.length} more` : ''}` : 'No user'}</td>
             <td className="px-3 py-1.5"><OpenButton entity="device" id={d.id} label={d.display_name} onOpen={onOpen} /></td>
           </tr>
         ))}
       </tbody>
     </TableCard>
+    </>
   )
 }
 
@@ -220,6 +230,7 @@ export function OktaAppsPoliciesReport() {
   const [starting, setStarting] = useState(false)
   const { data: report, isLoading, isError, error, refetch, isFetching } = useOktaAppsPolicies(environment, asOf || undefined)
   const capturing = starting || report?.capture?.status === 'running'
+  const captureOff = report?.capture_enabled === false
 
   const open = (s: Selection | null) => { setSelected(s); if (s) setTab('links') }
   const switchTab = (t: TabKey) => { setTab(t); setQuery('') }
@@ -228,8 +239,8 @@ export function OktaAppsPoliciesReport() {
     if (!report || report.state !== 'ok') return []
     return [
       { title: 'Policies', rows: report.policies.map(p => ({ Policy: p.name ?? '', Kind: p.category_label, Status: p.status ?? '', Priority: String(p.priority ?? ''), 'Built in': p.system ? 'yes' : 'no', Rules: String(p.rule_count), 'Active rules': String(p.active_rule_count), Apps: p.apps.map(a => a.label).join('; '), Groups: p.groups.map(g => `${g.name} (${g.role}, ${g.where})`).join('; '), Users: p.users.map(u => `${u.name} (${u.role}, ${u.where})`).join('; ') })) },
-      { title: 'Apps', rows: report.apps.map(a => ({ App: a.label ?? '', Name: a.name ?? '', Status: a.status ?? '', 'Sign-on mode': a.sign_on_mode ?? '', 'Sign-in policy': a.policy?.name ?? '', Groups: a.groups.map(g => g.name).join('; '), 'Direct users': a.direct_users.map(u => u.login ?? u.name).join('; '), 'Users through groups': String(a.group_users_count) })) },
-      { title: 'Groups', rows: report.groups.map(g => ({ Group: g.name, Type: g.type ?? '', Members: g.members_state === 'everyone' ? 'Everyone' : String(g.members_read ?? ''), Apps: g.apps.map(a => a.label).join('; '), Policies: g.policies.map(p => p.name).join('; ') })) },
+      { title: 'Apps', rows: report.apps.map(a => ({ App: a.label ?? '', Name: a.name ?? '', Status: a.status ?? '', 'Sign-on mode': a.sign_on_mode ?? '', 'Sign-in policy': a.policy?.name ?? '', Groups: a.groups.map(g => g.name).join('; '), 'Direct users': String(a.direct_users_count), 'Users through groups': `${a.group_users_count}${a.assignments_truncated ? ' or more' : ''}` })) },
+      { title: 'Groups', rows: report.groups.map(g => ({ Group: g.name, Type: g.type_label ?? g.type ?? '', Members: g.members_state === 'everyone' ? 'Everyone' : String(g.members_read ?? ''), Apps: g.apps.map(a => a.label).join('; '), Policies: g.policies.map(p => p.name).join('; ') })) },
       { title: 'Devices', rows: report.devices.map(d => ({ Device: d.display_name, Platform: d.platform ?? '', 'OS version': d.os_version ?? '', Registered: d.registered == null ? '' : d.registered ? 'yes' : 'no', Managed: d.managed ? 'yes' : 'no', Users: d.users.map(u => u.login ?? u.name).join('; ') })) },
       { title: 'Review candidates', rows: report.observations.map(o => ({ Check: o.title, Item: o.label, Detail: o.detail })) },
     ]
@@ -257,15 +268,16 @@ export function OktaAppsPoliciesReport() {
   const s = report.summary
   const categories = report.category_order.filter(c => s.policies?.by_category[c])
   const platforms = Object.keys(s.devices?.by_platform ?? {})
-  const tabs: { value: TabKey; label: string; count: number }[] = [
+  const tabs: { value: TabKey; label: string; count?: number }[] = [
     { value: 'policies', label: 'Policies', count: report.policies.length },
     { value: 'apps', label: 'Apps', count: report.apps.length },
     { value: 'groups', label: 'Groups', count: report.groups.length },
     { value: 'devices', label: 'Devices', count: report.devices.length },
     { value: 'review', label: 'Review', count: report.observations.length },
-    { value: 'links', label: 'Links', count: selected ? 1 : 0 },
+    { value: 'links', label: 'Links' },
   ]
-  const snap = report.snapshots.okta_policies as { captured_at?: string } | null
+  const parts = [['Policies', 'okta_policies'], ['Apps', 'okta_apps'], ['Groups and users', 'okta_directory'], ['Devices', 'okta_devices']] as const
+  const partTimes = parts.map(([label, kind]) => ({ label, at: (report.snapshots[kind] as { captured_at?: string } | null)?.captured_at })).filter(p => p.at)
 
   return (
     <div className="flex flex-col gap-3">
@@ -284,17 +296,24 @@ export function OktaAppsPoliciesReport() {
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col text-xs text-text-faint">
           As of
-          <input type="date" className="text-input" value={asOf} onChange={e => setAsOf(e.target.value)} aria-label="Show the snapshot taken on or before this date" />
+          <input type="date" className="text-input" value={asOf} onChange={e => setAsOf(e.target.value)} aria-describedby="okta-ap-asof-help" />
         </label>
-        <button type="button" className="btn-secondary !px-2 text-xs" onClick={capture} disabled={capturing} title="Read Okta now and add it to the record">
+        <span id="okta-ap-asof-help" className="sr-only">Shows the snapshots taken on or before this date. Leave empty for the latest.</span>
+        <button type="button" className="btn-secondary !px-2 text-xs" onClick={capture} disabled={capturing || captureOff} title={captureOff ? 'Turned off in Sync settings' : 'Read Okta now and add it to the record'}>
           {capturing ? <RefreshCw size={12} className="animate-spin" aria-hidden="true" /> : <Camera size={12} aria-hidden="true" />} {capturing ? 'Reading Okta…' : 'Read Okta now'}
         </button>
         <button type="button" className="btn-secondary !px-2 text-xs" onClick={() => refetch()} disabled={isFetching}>
           <RefreshCw size={12} aria-hidden="true" /> Reload
         </button>
         {ok && <ExportButtons sections={exportSections} filenameBase="okta-apps-policies" />}
-        {snap?.captured_at && <span className="text-xs text-text-faint">Snapshot of {formatDateTime(snap.captured_at)}</span>}
       </div>
+
+      {captureOff && (
+        <Note tone="warn">
+          Reading Okta's apps and policies is turned off for this environment, so nothing new is captured. The snapshots already stored are kept and shown below.
+          To turn it on again, open Settings, then this environment's sync settings, and tick "Okta apps &amp; policies capture".
+        </Note>
+      )}
 
       {!ok ? (
         <div className="card p-4 text-sm text-text-dim" role={report.state === 'refused' || report.state === 'error' ? 'alert' : 'status'}>{report.message}</div>
@@ -310,6 +329,11 @@ export function OktaAppsPoliciesReport() {
             { key: 'review', label: 'Review candidates', value: s.observations?.total ?? 0, tone: (s.observations?.high ?? 0) > 0 ? 'warn' : 'default', evidence: `${s.observations?.high ?? 0} to look at first` },
           ]} />
 
+          {partTimes.length > 0 && (
+            <div className="text-xs text-text-faint" aria-label="When each part was captured">
+              Captured: {partTimes.map(p => `${p.label} ${formatDateTime(p.at!)}`).join(' · ')}
+            </div>
+          )}
           {report.notes.map(n => <Note key={n} tone="warn">{n}</Note>)}
           {report.capture?.status === 'error' && report.capture.error && <Note tone="bad" role="alert">The last read of Okta failed: {report.capture.error}</Note>}
 

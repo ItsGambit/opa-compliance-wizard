@@ -32,6 +32,8 @@ names, which group a condition includes or excludes). They are NOT a simulation 
 zones, device state, risk and time are not evaluated, and a rule match here means only that the rule's people condition
 names the user or one of the user's groups."""
 import re
+import threading
+import time
 import urllib.parse
 from datetime import datetime, timezone
 
@@ -75,11 +77,17 @@ MISSING_POLICIES_MESSAGE = (
     "(for example Read-only Administrator, or a custom admin role with that permission)."
 )
 
+CAPTURE_OFF_MESSAGE = ("Okta apps and policies capture is turned off for this environment (Sync settings > Okta apps & policies capture). "
+                       "The snapshots already stored are kept and can still be viewed.")
+
 MAX_POLICIES = 2000
 MAX_RULES_PER_POLICY = 500
 MAX_APPS = 5000
-MAX_APP_USERS_READ = 5000      # assignments read per app; direct (USER-scope) ones are kept, group-scope ones are counted
+MAX_APP_USERS_READ = 1200      # assignments read per app (6 pages); direct (USER-scope) ones are kept. Okta cannot filter this list by scope,
+                               # so reading it all just to count group-sourced ones is not done: past this, direct ones may be missed (marked)
 MAX_DIRECT_USERS_KEPT = 1000   # direct assignments kept per app (the rest are counted)
+DIRECT_USERS_WITH_DETAIL = 100  # of those, this many keep login, e-mail and names; the rest keep id and status only (names are in the directory
+                                # snapshot when the user is in a referenced group). Keeps one app's item far below the store's size limit.
 MAX_GROUPS = 1000              # referenced groups read per capture
 MAX_GROUP_MEMBERS = 5000       # members read per group (BUILT_IN groups such as Everyone are never read)
 MAX_REFERENCED_USERS = 1000    # users named by a policy condition that are looked up one by one
@@ -88,14 +96,37 @@ MAX_DEVICES = 20000
 ITEM_SOFT_LIMIT = 200 * 1024   # an item is trimmed below the store's 256 KiB hard limit
 DESCRIPTION_CHARS = 500
 
-AUTO_CAPTURE_MIN_INTERVAL_HOURS = 6
+AUTO_CAPTURE_MIN_INTERVAL_HOURS = 23   # a daily capture (5.61.0 review): a run at the same time each day is never "too soon"
 AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS = 24
+CAPTURE_BUDGET_SECS = 20 * 60          # this step's own time, never taken from the Okta part's shared 30 minutes (see capture_and_store)
+MIN_BUDGET_SECS = 60                   # with less than this left of the shared time, the step does not start
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+class BudgetExceeded(Exception):
+    """This step used its own time. It stops at the next call; what is already read is not stored for the kind it was in."""
+
+
+class Budget:
+    def __init__(self, seconds, clock=time.monotonic):
+        self._clock, self._end = clock, clock() + seconds
+
+    def check(self):
+        if self._clock() > self._end:
+            raise BudgetExceeded("the apps and policies step used its time")
+
+
+def _checkpoint(budget):
+    """The cancel flag (a Stop, the Okta part's shared deadline) and this step's own budget, between two Okta calls."""
+    from create_secret_folders import checkpoint
+    checkpoint()
+    if budget is not None:
+        budget.check()
 
 
 def _text(value, limit=None):
@@ -157,14 +188,15 @@ def _clean_assurance(raw):
     return obj
 
 
-def capture_policies(okta_client):
+def capture_policies(okta_client, budget=None):
     """{"status","items","meta","source_endpoint"} for audit_store.record_config_snapshot. status ok / refused / error as in
     okta_admins.capture_okta_admins: refused when Okta refuses the first policy list (the token cannot read policies)."""
-    from create_secret_folders import OktaApiError, checkpoint
+    from create_secret_folders import OktaApiError
     meta = {"unreadable": [], "unavailable_types": [], "policies_total": 0, "rules_total": 0}
     source = "/api/v1/policies"
     items, policies = [], []
     for index, (ptype, _label) in enumerate(POLICY_TYPES):
+        _checkpoint(budget)
         try:
             listed = okta_client.list_all(f"/api/v1/policies?type={ptype}", max_items=MAX_POLICIES)
         except OktaApiError as exc:
@@ -181,7 +213,7 @@ def capture_policies(okta_client):
             if isinstance(raw.get("id"), str):
                 policies.append((ptype, raw))
     for ptype, raw in policies:
-        checkpoint()  # between policies, so a Stop (or a deadline) is noticed within a call or two
+        _checkpoint(budget)  # between policies, so a Stop (or a deadline) is noticed within a call or two
         pid = raw["id"]
         resource_type = _text((raw.get("_embedded") or {}).get("resourceType")) if isinstance(raw.get("_embedded"), dict) else None
         category = category_of(ptype, resource_type)
@@ -251,12 +283,13 @@ def _clean_embedded_user(raw):
     return oa._clean_user(user) if isinstance(user, dict) else {}
 
 
-def capture_apps(okta_client):
-    from create_secret_folders import OktaApiError, checkpoint
+def capture_apps(okta_client, budget=None):
+    from create_secret_folders import OktaApiError
     meta = {"unreadable": [], "apps_total": 0, "apps_read": 0, "truncated_assignments": 0}
     source = "/api/v1/apps"
     try:
-        apps = okta_client.list_all("/api/v1/apps?limit=200", max_items=MAX_APPS)
+        apps = okta_client.list_all("/api/v1/apps?limit=200", max_items=MAX_APPS, stop_at_cap=True)
+        meta["apps_truncated"] = len(apps) >= MAX_APPS
     except OktaApiError as exc:
         state = oa._classify(exc)
         meta.update({"error_code": oa.error_code(exc), "endpoint": source, "http_status": str(exc.status)[:12]})
@@ -266,25 +299,28 @@ def capture_apps(okta_client):
         app = _clean_app(raw)
         if app is None:
             continue
-        checkpoint()
+        _checkpoint(budget)
         aid = app["id"]
         quoted = urllib.parse.quote(aid, safe="")
-        groups, assign_state = [], "read"
+        groups, assign_state, groups_truncated = [], "read", False
         try:
             groups = sorted(({"id": g["id"], "priority": g.get("priority") if isinstance(g.get("priority"), int) else None}
-                             for g in okta_client.list_all(f"/api/v1/apps/{quoted}/groups?limit=200", max_items=MAX_GROUPS) if isinstance(g.get("id"), str)),
+                             for g in okta_client.list_all(f"/api/v1/apps/{quoted}/groups?limit=200", max_items=MAX_GROUPS, stop_at_cap=True) if isinstance(g.get("id"), str)),
                             key=lambda g: g["id"])
+            groups_truncated = len(groups) >= MAX_GROUPS
         except OktaApiError as exc:
             assign_state = "unreadable"
             meta["unreadable"].append({**oa._part_error("app_groups", exc), "id": aid})
-        direct, via_group, truncated = [], 0, False
+        direct, via_group, truncated, direct_seen = [], 0, False, 0
         try:
             users = okta_client.list_all(f"/api/v1/apps/{quoted}/users?limit=200&expand=user", max_items=MAX_APP_USERS_READ, stop_at_cap=True)
             truncated = len(users) >= MAX_APP_USERS_READ
             for au in users:
                 if au.get("scope") == "USER":
+                    direct_seen += 1
                     if len(direct) < MAX_DIRECT_USERS_KEPT and isinstance(au.get("id"), str):
-                        direct.append({**{k: v for k, v in _clean_embedded_user(au).items() if k != "id"}, "id": au["id"], "status": _text(au.get("status")),
+                        detail = _clean_embedded_user(au) if len(direct) < DIRECT_USERS_WITH_DETAIL else {}
+                        direct.append({**{k: v for k, v in detail.items() if k != "id"}, "id": au["id"], "status": _text(au.get("status")),
                                        "sync_state": _text(au.get("syncState"))})
                     else:
                         truncated = True
@@ -293,13 +329,15 @@ def capture_apps(okta_client):
         except OktaApiError as exc:
             assign_state = "unreadable"
             meta["unreadable"].append({**oa._part_error("app_users", exc), "id": aid})
-        if truncated:
+        if truncated or groups_truncated:
             meta["truncated_assignments"] += 1
         direct.sort(key=lambda u: u["id"])
-        items.append((f"app:{aid}", app))
-        items.append((f"app_assignments:{aid}", {
+        assignment = {
             "kind": "app_assignments", "app_id": aid, "state": assign_state, "groups": groups, "direct_users": direct,
-            "direct_users_count": len(direct), "group_users_count": via_group, "truncated": truncated}))
+            "direct_users_count": len(direct), "direct_users_without_names": max(len(direct) - DIRECT_USERS_WITH_DETAIL, 0),
+            "group_users_count": via_group, "truncated": truncated or groups_truncated}
+        items.append((f"app:{aid}", app))
+        items.append((f"app_assignments:{aid}", _fit(assignment, "direct_users")))
         meta["apps_read"] += 1
     meta["apps_total"] = meta["apps_read"]
     meta["unreadable"] = meta["unreadable"][:200]
@@ -330,8 +368,8 @@ def _clean_device(raw, associations):
     }
 
 
-def capture_devices(okta_client):
-    from create_secret_folders import OktaApiError, checkpoint
+def capture_devices(okta_client, budget=None):
+    from create_secret_folders import OktaApiError
     meta = {"unreadable": [], "devices_total": 0, "truncated": False}
     source = "/api/v1/devices"
     try:
@@ -349,7 +387,7 @@ def capture_devices(okta_client):
         if embedded is not None and isinstance(embedded.get("users"), list):
             associations = embedded["users"]
         else:  # `expand=user` was not honoured for this device: ask for it one device at a time
-            checkpoint()
+            _checkpoint(budget)
             try:
                 associations = okta_client.get_device_users(raw["id"]) or []
             except OktaApiError as exc:
@@ -389,15 +427,15 @@ def referenced_ids(policy_objects, app_assignment_objects):
     return groups, users
 
 
-def capture_directory(okta_client, policy_objects, app_assignment_objects):
-    from create_secret_folders import OktaApiError, checkpoint
+def capture_directory(okta_client, policy_objects, app_assignment_objects, budget=None):
+    from create_secret_folders import OktaApiError
     meta = {"unreadable": [], "groups_total": 0, "groups_read": 0, "users_total": 0, "truncated_groups": 0, "missing_groups": 0, "missing_users": 0}
     source = "/api/v1/groups"
     group_ids, user_ids = referenced_ids(policy_objects, app_assignment_objects)
     meta["groups_total"] = len(group_ids)
     items, users = [], {}
     for gid in sorted(group_ids)[:MAX_GROUPS]:
-        checkpoint()
+        _checkpoint(budget)
         quoted = urllib.parse.quote(gid, safe="")
         try:
             raw = okta_client.request("GET", f"/api/v1/groups/{quoted}")
@@ -437,7 +475,7 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects):
         items.append((f"group:{gid}", _fit(obj, "members")))
         meta["groups_read"] += 1
     for uid in sorted(user_ids - set(users))[:MAX_REFERENCED_USERS]:
-        checkpoint()
+        _checkpoint(budget)
         try:
             cleaned = oa._clean_user(okta_client.get_user(uid))
             if cleaned.get("id"):
@@ -458,46 +496,158 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects):
 # ---------------------------------------------------------------------------
 # Capture + store
 # ---------------------------------------------------------------------------
+SOURCE_ENDPOINTS = {KIND_POLICIES: "/api/v1/policies", KIND_APPS: "/api/v1/apps", KIND_DEVICES: "/api/v1/devices", KIND_DIRECTORY: "/api/v1/groups"}
+
+
 def _store(environment_id, kind, result, captured_at):
     return audit_store.record_config_snapshot(environment_id, kind, result["items"], status=result["status"], source_endpoint=result["source_endpoint"],
                                               meta=result["meta"], captured_at=captured_at)
 
 
-def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None):
-    """Reads Okta and records the four snapshots (policies, apps, devices, then the directory of what they point at).
-    Returns {kind: snapshot}. A refused or failed read is recorded as a snapshot of that status, never as an empty list.
-    The directory is built from what was just read; when neither policies nor apps could be read it is not attempted."""
-    out = {}
+def items_sha(items):
+    """The sha256 audit_store.record_config_snapshot would give these items (never stored here): two reads of an unchanged
+    configuration have the same one, so an unchanged read is not stored again."""
+    return audit_store._snapshot_sha((k, audit_store._content_sha256(audit_store._canonical_json(obj))) for k, obj in items)
 
-    def record(kind, result):
-        snap = _store(environment_id, kind, result, captured_at)
+
+def _failed(kind, code, endpoint=None):
+    """What is recorded for a kind that could not be captured at all: an `error` snapshot with no items, and why."""
+    return {"status": "error", "items": [], "meta": {"error_code": code, "endpoint": endpoint or SOURCE_ENDPOINTS[kind]}, "source_endpoint": SOURCE_ENDPOINTS[kind]}
+
+
+class _CallCounter:
+    """Counts the HTTP calls a capture makes by wrapping `request` on the client for the length of the capture (list_all calls it once per
+    page). A client without `request` (a test double) is not counted."""
+
+    def __init__(self, client):
+        self.client, self.calls, self._orig = client, 0, getattr(client, "request", None)
+
+    def __enter__(self):
+        if callable(self._orig):
+            def counting(*a, **kw):
+                self.calls += 1
+                return self._orig(*a, **kw)
+            self.client.request = counting
+        return self
+
+    def __exit__(self, *exc):
+        if callable(self._orig):
+            try:
+                del self.client.request   # back to the class's own method
+            except AttributeError:
+                self.client.request = self._orig
+
+
+def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, clock=time.monotonic):
+    """Reads Okta and records up to four snapshots (policies, apps, the directory of what they point at, devices).
+    Returns {kind: snapshot}. A refused or failed read is recorded as a snapshot of that status, never as an empty list.
+
+    * One kind failing never stops the others: an exception while reading or storing a kind records an `error` snapshot for that kind
+      (with a reason code) and the rest still run. The directory is built from what was just read, so it is not attempted when neither
+      policies nor apps could be read.
+    * A kind whose items are identical to the newest stored snapshot of that kind (same sha256) is not stored again; its entry is that
+      stored snapshot with `unchanged: True`.
+    * The step has its own time (`budget_secs`). When it runs out, the kind being read is recorded as `error` / `timed_out` and the
+      remaining kinds are not attempted; what was stored before is kept. A Stop (the cancel flag) still ends the step at once."""
+    out = {}
+    budget = Budget(budget_secs, clock)
+    timed_out = [False]
+
+    def record(kind, result, calls):
+        result["meta"] = {**(result.get("meta") or {}), "api_calls": calls}
+        try:
+            latest = audit_store.list_config_snapshots(environment_id, kind=kind, limit=1)
+            if result["status"] == "ok" and latest and latest[0]["status"] == "ok" and latest[0]["sha256"] == items_sha(result["items"]):
+                snap = {**latest[0], "unchanged": True}
+            else:
+                snap = _store(environment_id, kind, result, captured_at)
+        except Exception as exc:  # e.g. an item over the store's size limit: recorded, never allowed to stop the other kinds
+            from create_secret_folders import log_error
+            log_error("scan", "op.warning", "An Okta apps and policies snapshot could not be stored.", exc, level="WARN")
+            snap = _store(environment_id, kind, _failed(kind, "store_failed"), captured_at)
         out[kind] = snap
         if on_snapshot:
             on_snapshot(snap)
         return snap
 
-    pol = capture_policies(okta_client)
-    record(KIND_POLICIES, pol)
-    apps = capture_apps(okta_client)
-    record(KIND_APPS, apps)
-    record(KIND_DEVICES, capture_devices(okta_client))
-    if pol["status"] == "ok" or apps["status"] == "ok":
-        policy_objects = [o for k, o in pol["items"] if k.startswith("policy:")]
-        assignment_objects = [o for k, o in apps["items"] if k.startswith("app_assignments:")]
-        record(KIND_DIRECTORY, capture_directory(okta_client, policy_objects, assignment_objects))
+    def run(kind, fn):
+        """Runs one kind's read and stores it. Returns its result (None when it failed or the step ran out of time)."""
+        if timed_out[0]:
+            return None
+        with _CallCounter(okta_client) as counter:
+            try:
+                result = fn()
+            except BudgetExceeded:
+                timed_out[0] = True
+                result = _failed(kind, "timed_out")
+            except Exception as exc:
+                from create_secret_folders import log_error
+                log_error("scan", "op.warning", "An Okta apps and policies read failed.", exc, level="WARN")
+                result = _failed(kind, "capture_failed")
+        record(kind, result, counter.calls)
+        return result if result["status"] == "ok" else None
+
+    pol = run(KIND_POLICIES, lambda: capture_policies(okta_client, budget))
+    apps = run(KIND_APPS, lambda: capture_apps(okta_client, budget))
+    # "refused"/"error" results still describe what was read for the decision below
+    if pol is not None or apps is not None:
+        policy_objects = [o for k, o in (pol or {"items": []})["items"] if k.startswith("policy:")]
+        assignment_objects = [o for k, o in (apps or {"items": []})["items"] if k.startswith("app_assignments:")]
+        run(KIND_DIRECTORY, lambda: capture_directory(okta_client, policy_objects, assignment_objects, budget))
+    run(KIND_DEVICES, lambda: capture_devices(okta_client, budget))
     return out
 
 
-def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None):
-    """The automatic capture after a sync: skipped when a policies capture was recorded in the last 6 hours (24 after a refused or
-    failed one). A manual capture (capture_and_store) is never held back. Returns {kind: snapshot} or None."""
+# When this process last READ Okta for an environment (a read that stored nothing because nothing changed leaves no snapshot to date it by).
+_last_read = {}   # (archive path, environment id) -> when
+_last_read_lock = threading.Lock()
+
+
+def _wait_hours(last_status):
+    return AUTO_CAPTURE_MIN_INTERVAL_HOURS if last_status == "ok" else AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS
+
+
+def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS):
+    """The automatic capture after a sync: skipped when Okta was read for this environment in the last 23 hours (24 after a refused or
+    failed read): by the newest stored policies snapshot, or by this process's own last read that stored nothing because nothing had
+    changed. A manual capture (capture_and_store) is never held back. Returns {kind: snapshot} or None."""
     from datetime import timedelta
     stamped = oa._iso(now) if now is not None else None
     now = now or _now()
     last = audit_store.list_config_snapshots(environment_id, kind=KIND_POLICIES, limit=1)
     if last:
+        wait = timedelta(hours=_wait_hours(last[0]["status"]))
         taken = audit_store._canonical_published(last[0]["captured_at"])
-        wait = timedelta(hours=AUTO_CAPTURE_MIN_INTERVAL_HOURS if last[0]["status"] == "ok" else AUTO_CAPTURE_RETRY_AFTER_FAILURE_HOURS)
+        with _last_read_lock:
+            read_at = _last_read.get((audit_store._audit_db_path(), environment_id))
+        if read_at is not None and last[0]["status"] == "ok":
+            taken = max(taken or "", oa._iso(read_at))
         if taken and taken > oa._iso(now - wait):
             return None
-    return capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot)
+    snaps = capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot, budget_secs=budget_secs)
+    with _last_read_lock:
+        _last_read[(audit_store._audit_db_path(), environment_id)] = now
+    return snaps
+
+
+def refresh_result(snaps):
+    """(state, message, extra) the refresh job shows for a finished capture_and_store/capture_if_due."""
+    pol = snaps.get(KIND_POLICIES)
+    extra = {"snapshot_id": pol["snapshot_id"]} if pol else {}
+    if pol and pol["status"] == "refused":
+        return "refused", MISSING_POLICIES_MESSAGE, extra
+    timed_out = [k for k, v in snaps.items() if (v.get("meta") or {}).get("error_code") == "timed_out"]
+    if timed_out:
+        kept = [k for k, v in snaps.items() if v["status"] == "ok"]
+        return "timed_out", ("Reading Okta's apps and policies took longer than the time this step is given, so it stopped. "
+                             + (f"{len(kept)} of 4 parts were stored before that; " if kept else "") + "the rest is read at the next refresh. "
+                             "The other Okta captures in this refresh were not affected."), extra
+    failed = [k for k, v in snaps.items() if v["status"] != "ok"]
+    if failed:
+        return "error", "Okta did not answer for part of the apps and policies; the failure was recorded.", extra
+    changed = [k for k, v in snaps.items() if not v.get("unchanged")]
+    unchanged = len(snaps) - len(changed)
+    counts = {k: v["item_count"] for k, v in snaps.items()}
+    text = (f"{counts.get(KIND_POLICIES, 0)} policy item(s), {counts.get(KIND_APPS, 0)} app item(s) and {counts.get(KIND_DEVICES, 0)} device(s) read; "
+            + (f"{unchanged} of {len(snaps)} parts unchanged since the last capture, not stored again." if unchanged else "all parts stored."))
+    return "ok", text, {**extra, "items": sum(counts.values())}

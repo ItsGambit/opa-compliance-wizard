@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Search } from 'lucide-react'
 import { useEnvironments, useOktaLinks, useOktaPolicyDetail, useOktaSearch } from '../api/hooks'
 import type { ApiErrorBody, OktaEntity, OktaLinkItem, OktaLinkSection, OktaRuleRow } from '../types'
@@ -135,13 +135,38 @@ function PolicyRules({ environment, id, asOf }: { environment: string; id: strin
   )
 }
 
+/** The value after it has stopped changing for `ms`: the search asks once the person pauses, not at every key. */
+function useSettled(value: string, ms: number): string {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettled(value), ms)
+    return () => window.clearTimeout(t)
+  }, [value, ms])
+  return settled
+}
+
 export function OktaLinksPanel({ selected, onSelect, asOf }: { selected: Selection | null; onSelect: (s: Selection | null) => void; asOf?: string }) {
   const { data: environments } = useEnvironments()
   const environment = environments?.active ?? undefined
   const [entity, setEntity] = useState<OktaEntity>(selected?.entity ?? 'user')
   const [query, setQuery] = useState('')
-  const search = useOktaSearch(environment, entity, query, asOf)
+  const settledQuery = useSettled(query, 250)
+  const search = useOktaSearch(environment, entity, settledQuery, asOf)
   const links = useOktaLinks(environment, selected?.entity, selected?.id, asOf)
+  // Focus: a Links button or a link item that was pressed has just been replaced by this content, so focus would fall to the page's
+  // start. It moves to the item's heading once that is shown (and back to the search box when the item is cleared).
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const focusedFor = useRef<string | null>(null)
+  const shownKey = links.data ? `${links.data.entity}:${links.data.id}` : null
+  useEffect(() => {
+    if (shownKey && shownKey !== focusedFor.current) {
+      focusedFor.current = shownKey
+      headingRef.current?.focus()
+    }
+    if (!shownKey) focusedFor.current = null
+  }, [shownKey])
+  const searching = query.trim().length >= 2 && (query !== settledQuery || search.isLoading)
 
   return (
     <div className="flex flex-col gap-3">
@@ -152,18 +177,23 @@ export function OktaLinksPanel({ selected, onSelect, asOf }: { selected: Selecti
           <label className="relative flex-1 min-w-[14rem]">
             <span className="sr-only">Name, login or id</span>
             <Search size={14} aria-hidden="true" className="absolute left-2 top-2.5 text-text-faint" />
-            <input className="text-input w-full !pl-7" placeholder={`Find a ${ENTITY_LABEL[entity].toLowerCase()} by name, login or id (2+ letters)`} value={query} onChange={e => setQuery(e.target.value)} />
+            <input ref={searchRef} className="text-input w-full !pl-7" placeholder={`Find a ${ENTITY_LABEL[entity].toLowerCase()} by name, login or id (2+ letters)`} value={query} onChange={e => setQuery(e.target.value)} />
           </label>
         </div>
-        {query.trim().length >= 2 && (
-          search.isLoading ? <div className="text-xs text-text-faint">Searching…</div>
-            : (search.data?.results ?? []).length === 0 ? <div className="text-xs text-text-faint" role="status">Nothing matches in the stored data.</div>
-              : (
-                <ul className="flex flex-col divide-y divide-border/50" aria-label="Search results">
-                  {search.data!.results.map(r => <li key={`${r.entity}:${r.id}`}><ItemButton item={r} onSelect={s => { onSelect(s); setQuery('') }} /></li>)}
-                </ul>
-              )
-        )}
+        <div aria-live="polite">
+          {query.trim().length >= 2 && (
+            searching ? <div className="text-xs text-text-faint" role="status">Searching…</div>
+              : (search.data?.results ?? []).length === 0 ? <div className="text-xs text-text-faint" role="status">Nothing matches in the stored data.</div>
+                : (
+                  <>
+                    <div className="sr-only" role="status">{search.data!.results.length} result{search.data!.results.length === 1 ? '' : 's'}</div>
+                    <ul className="flex flex-col divide-y divide-border/50" aria-label="Search results">
+                      {search.data!.results.map(r => <li key={`${r.entity}:${r.id}`}><ItemButton item={r} onSelect={s => { onSelect(s); setQuery('') }} /></li>)}
+                    </ul>
+                  </>
+                )
+          )}
+        </div>
       </div>
 
       {!selected ? (
@@ -180,11 +210,13 @@ export function OktaLinksPanel({ selected, onSelect, asOf }: { selected: Selecti
         <>
           <div className="card p-3 flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-text-faint">{ENTITY_LABEL[links.data.entity]}</span>
-            <span className="text-base font-semibold text-text break-words">{links.data.item.label}</span>
+            <h2 ref={headingRef} tabIndex={-1} className="text-base font-semibold text-text break-words outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[var(--radius)]">
+              <span className="sr-only">{ENTITY_LABEL[links.data.entity]}:</span>{' '}{links.data.item.label}
+            </h2>
             {links.data.item.sub && <span className="text-xs text-text-dim">{links.data.item.sub}</span>}
             {links.data.item.status && <StatusBadge label={links.data.item.status} variant={statusVariant(links.data.item.status)} />}
             <span className="font-mono text-xs text-text-faint break-all">{links.data.id}</span>
-            <button type="button" className="btn-secondary !px-2 text-xs ml-auto" onClick={() => onSelect(null)}>Clear</button>
+            <button type="button" className="btn-secondary !px-2 text-xs ml-auto" onClick={() => { onSelect(null); window.setTimeout(() => searchRef.current?.focus(), 0) }}>Clear</button>
           </div>
           {links.data.entity === 'policy' && environment && <PolicyRules environment={environment} id={links.data.id} asOf={asOf} />}
           <div className="grid gap-3 @container">

@@ -1502,12 +1502,16 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
                 client_ip=client_ip, user_agent=user_agent)
             return
         if kind == "okta_apps_policies":
-            # 5.61.0: one read of Okta, four chained snapshots (policies, apps, devices, and the groups and users they name).
+            # 5.61.0: one read of Okta, up to four chained snapshots (policies, apps, groups and users they name, devices).
             import okta_apps_policies
+            if not engine.get_apps_policies_capture(env_id):
+                raise ValueError(okta_apps_policies.CAPTURE_OFF_MESSAGE)
             snaps = okta_apps_policies.capture_and_store(env_id, okta_client)
             with _capture_jobs_lock:
                 _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
             for part_kind, part in snaps.items():
+                if part.get("unchanged"):
+                    continue
                 engine.log_audit_event(actor_email, actor_sub, "okta_snapshot.captured", {
                     "name": env_name, "kind": part_kind, "snapshot_id": part["snapshot_id"], "status": part["status"],
                     "item_count": part["item_count"], "error_code": (part.get("meta") or {}).get("error_code"), "trigger": "manual"},
@@ -2171,23 +2175,24 @@ def _refresh_part_okta(job, ctx):
         return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
 
     def do_apps_policies():
-        """5.61.0: Okta policies, applications, devices, and the groups and users they name: four chained snapshots from one
-        read. A refused policy read is recorded as such (the token cannot read policies), never shown as an empty list."""
+        """5.61.0: Okta policies, applications, groups and users they name, and devices: up to four chained snapshots from one read.
+        A refused policy read is recorded as such (the token cannot read policies), never shown as an empty list. Off per environment
+        (Sync settings); a kind whose content has not changed is not stored again."""
         import okta_apps_policies
-        snaps = okta_apps_policies.capture_and_store(env_id, okta_client) if forced else okta_apps_policies.capture_if_due(env_id, okta_client)
+        if not engine.get_apps_policies_capture(env_id):
+            return "skipped", okta_apps_policies.CAPTURE_OFF_MESSAGE, {}
+        left = deadline - time.monotonic()
+        if left < okta_apps_policies.MIN_BUDGET_SECS:
+            return "skipped", "The Okta scan had almost no time left, so the apps and policies were not read this time; they are read at the next refresh.", {}
+        budget = min(okta_apps_policies.CAPTURE_BUDGET_SECS, left - okta_apps_policies.MIN_BUDGET_SECS)
+        snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget) if forced
+                 else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget))
         if snaps is None:
-            return "skipped", "Okta apps and policies were recorded recently; they are read again after the next interval.", {}
+            return "skipped", "Okta apps and policies were read recently; they are read again after the next interval.", {}
         for part_kind, part in snaps.items():
-            snapshot_audit(part, part_kind)
-        policies = snaps[okta_apps_policies.KIND_POLICIES]
-        if policies["status"] == "refused":
-            return "refused", okta_apps_policies.MISSING_POLICIES_MESSAGE, {"snapshot_id": policies["snapshot_id"]}
-        if any(v["status"] != "ok" for v in snaps.values()):
-            return "error", "Okta did not answer for part of the apps and policies; the failure was recorded.", {"snapshot_id": policies["snapshot_id"]}
-        apps = snaps[okta_apps_policies.KIND_APPS]
-        devices = snaps[okta_apps_policies.KIND_DEVICES]
-        return "ok", f"{policies['item_count']} policy item(s), {apps['item_count']} app item(s) and {devices['item_count']} device(s) recorded.", \
-            {"snapshot_id": policies["snapshot_id"], "items": policies["item_count"] + apps["item_count"]}
+            if not part.get("unchanged"):
+                snapshot_audit(part, part_kind)
+        return okta_apps_policies.refresh_result(snaps)
 
     def do_mfa():
         import heat_rollup
@@ -2239,8 +2244,6 @@ def _refresh_part_okta(job, ctx):
             sub_runner("admins", do_admins)
         if "mfa_aggregates" in wanted:
             sub_runner("mfa_aggregates", do_mfa)
-        if "apps_policies" in wanted:
-            sub_runner("apps_policies", do_apps_policies)
         if "ad_accounts" in wanted:
             sub_runner("ad_accounts", do_ad_accounts)
         if "principal_status" in wanted or "inventory" in wanted:
@@ -2252,6 +2255,10 @@ def _refresh_part_okta(job, ctx):
                 sub_runner("principal_status", do_principals)
             if "inventory" in wanted:
                 sub_runner("inventory", do_inventory)
+        # 5.61.0: LAST, so a large tenant can never use up the Okta part's time before the existing captures have run. It has its own
+        # time (okta_apps_policies.CAPTURE_BUDGET_SECS), cut short to leave a minute of what the part has left; on a timeout it stops cleanly.
+        if "apps_policies" in wanted:
+            sub_runner("apps_policies", do_apps_policies)
     except engine.JobCancelled:
         _finish_cancelled(job, part)
         return
@@ -2749,7 +2756,8 @@ def _public_entry(environment_id, name, meta, requesting_owner, full=True):
             "key_id": meta.get("key_id", ""),
             "okta_url": meta.get("okta_url", ""),
             "has_okta_token": bool(engine.keyring_get(environment_id, "okta_api_token")),
-            "sync_schedule": meta.get("sync_schedule", dict(engine.SYNC_SCHEDULE_DEFAULTS)),
+            "sync_schedule": {**meta.get("sync_schedule", dict(engine.SYNC_SCHEDULE_DEFAULTS)),
+                              "okta_apps_policies_capture": engine.get_apps_policies_capture(environment_id)},
         })
     return entry
 
@@ -5033,6 +5041,9 @@ class Handler(SimpleHTTPRequestHandler):
                     links = okta_links.links_for(meta["environment_id"], entity, ident, as_of=as_of)
                 except ValueError as exc:
                     return self._send_json(400, {"error": str(exc)})
+                _o, _e, actor_email, actor_sub = self._caller()
+                # What was looked up is audited (the kind and the id: who looked at whom); never the search text.
+                self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.links_read", {"name": name, "as_of": as_of, "entity": entity, "id": ident, "found": links is not None})
                 if links is None:
                     return self._send_json(404, {"error": "That item is not in the stored snapshots."})
                 return self._send_json(200, links)
@@ -5056,6 +5067,9 @@ class Handler(SimpleHTTPRequestHandler):
                     results = okta_links.search(meta["environment_id"], entity, query, as_of=as_of)
                 except ValueError as exc:
                     return self._send_json(400, {"error": str(exc)})
+                _o, _e, actor_email, actor_sub = self._caller()
+                # The kind searched and how many matched; never the text typed (it can be a person's name or e-mail).
+                self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.search", {"name": name, "as_of": as_of, "entity": entity, "results": len(results)})
                 return self._send_json(200, {"results": results})
 
             if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/policy"):
@@ -5076,6 +5090,8 @@ class Handler(SimpleHTTPRequestHandler):
                     detail = okta_links.policy_detail(meta["environment_id"], ident, as_of=as_of)
                 except ValueError as exc:
                     return self._send_json(400, {"error": str(exc)})
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.policy_read", {"name": name, "as_of": as_of, "id": ident, "found": detail is not None})
                 if detail is None:
                     return self._send_json(404, {"error": "That policy is not in the stored snapshots."})
                 return self._send_json(200, detail)
@@ -5099,6 +5115,7 @@ class Handler(SimpleHTTPRequestHandler):
                 except ValueError as exc:
                     return self._send_json(400, {"error": str(exc)})
                 report["capture"] = _capture_state(meta["environment_id"])
+                report["capture_enabled"] = engine.get_apps_policies_capture(meta["environment_id"])
                 summary = report.get("summary") or {}
                 _o, _e, actor_email, actor_sub = self._caller()
                 self._log_audit_event(actor_email, actor_sub, "okta_apps_policies.report_read", {

@@ -7,7 +7,7 @@ export function Tabs<T extends string>({ label, idBase, panelId, value, options,
   idBase: string
   panelId: string
   value: T
-  options: { value: T; label: string; count: number }[]
+  options: { value: T; label: string; count?: number }[]
   onChange: (v: T) => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -33,7 +33,7 @@ export function Tabs<T extends string>({ label, idBase, panelId, value, options,
             className={`-mb-px inline-flex min-h-9 items-center gap-1.5 border-b-2 px-3 text-[0.8125rem] whitespace-nowrap ${
               on ? 'border-accent font-semibold text-accent-text' : 'border-transparent text-text-dim hover:bg-bg-hover'}`}>
             {o.label}
-            <span className="tabular-nums text-text-faint">{o.count}</span>
+            {o.count !== undefined && <span className="tabular-nums text-text-faint">{o.count}</span>}
           </button>
         )
       })}

@@ -5506,7 +5506,40 @@ SYNC_SCHEDULE_DEFAULTS = {
     "ingestion_scope": "curated",  # "curated" or "all" -- see audit_store.py
     "retention_days": None,  # None = no time-based prune
     "retention_max_size_mb": None,  # None = no size-based prune
+    # 5.61.0: "Okta apps & policies capture: on/off" (default on). Kept in a small file beside the archive, NOT a column of sync_schedules
+    # (no database change in 5.61.0, so a rollback to 5.60.0 stays safe); see get_apps_policies_capture.
+    "okta_apps_policies_capture": True,
 }
+
+APPS_POLICIES_SETTING_FILE = "okta-apps-policies-capture.json"
+
+
+def _apps_policies_setting_path():
+    import audit_store
+    return os.path.join(os.path.dirname(audit_store._audit_db_path()), APPS_POLICIES_SETTING_FILE)
+
+
+def get_apps_policies_capture(environment_id):
+    """True unless this environment's Okta apps & policies capture was turned off (the stored snapshots are kept either way)."""
+    try:
+        with open(_apps_policies_setting_path(), encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return True
+    value = data.get(environment_id) if isinstance(data, dict) else None
+    return value if isinstance(value, bool) else True
+
+
+def set_apps_policies_capture(environment_id, enabled):
+    path = _apps_policies_setting_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        data = data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        data = {}
+    data[environment_id] = bool(enabled)
+    _atomic_write_json(path, data)
 
 
 def get_sync_schedule(name, owner=LOCAL_OWNER_KEY):
@@ -5540,6 +5573,8 @@ def get_sync_schedule_by_id(environment_id):
 def _merged_sync_schedule(meta):
     stored = meta.get("sync_schedule") or {}
     merged = {**SYNC_SCHEDULE_DEFAULTS, **stored}
+    if meta.get("environment_id"):
+        merged["okta_apps_policies_capture"] = get_apps_policies_capture(meta["environment_id"])
     # ENG2-04: a retention value saved before validation existed (0, a
     # negative number, a string) used to reach prune_events, where 0
     # means "cutoff = now" -- every non-curated event deleted on each
@@ -5596,6 +5631,10 @@ def validate_sync_schedule_config(config):
         if config["ingestion_scope"] not in ("curated", "all"):
             raise ValueError('ingestion_scope must be "curated" or "all"')
         clean["ingestion_scope"] = config["ingestion_scope"]
+    if "okta_apps_policies_capture" in config:
+        if not isinstance(config["okta_apps_policies_capture"], bool):
+            raise ValueError("okta_apps_policies_capture must be true or false")
+        clean["okta_apps_policies_capture"] = config["okta_apps_policies_capture"]
     for field in ("retention_days", "retention_max_size_mb"):
         if field in config:
             value = config[field]
@@ -5652,6 +5691,9 @@ def _write_sync_schedule(conn, target_id, meta, config):
              merged["retention_days"], merged["retention_max_size_mb"], merged.get("interval_hours")),
         )
         conn.commit()
+    if "okta_apps_policies_capture" in config:
+        set_apps_policies_capture(target_id, config["okta_apps_policies_capture"])
+    merged["okta_apps_policies_capture"] = get_apps_policies_capture(target_id)
     return merged
 
 

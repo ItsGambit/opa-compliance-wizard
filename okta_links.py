@@ -12,36 +12,77 @@ import audit_store
 REPORT_VERSION = 1
 SEARCH_LIMIT = 25
 SECTION_ITEM_LIMIT = 200
-USER_LIST_LIMIT = 5000
+DEVICE_ROWS_LIMIT = 500      # the Devices tab shows 500 rows; the rest are found through Links > search
+DEVICE_USERS_SHOWN = 3       # users named per device row (the Links view lists them all)
 
 ENTITIES = ("user", "group", "app", "policy", "device")
+
+SIGN_ON_LABELS = {"SAML_2_0": "SAML 2.0", "SAML_1_1": "SAML 1.1", "OPENID_CONNECT": "OpenID Connect", "BOOKMARK": "Bookmark", "BROWSER_PLUGIN": "Browser plugin",
+                  "BASIC_AUTH": "Basic authentication", "SECURE_PASSWORD_STORE": "Password manager", "AUTO_LOGIN": "Auto login", "WS_FEDERATION": "WS-Federation",
+                  "API_SERVICE": "API service", "CUSTOM": "Custom"}
+GROUP_TYPE_LABELS = {"OKTA_GROUP": "Okta group", "APP_GROUP": "Group from an app", "BUILT_IN": "Built in"}
+
+
+def sign_on_label(mode):
+    return SIGN_ON_LABELS.get(mode) or (mode.replace("_", " ").capitalize() if isinstance(mode, str) else None)
+
+
+def group_type_label(kind):
+    return GROUP_TYPE_LABELS.get(kind) or (kind.replace("_", " ").capitalize() if isinstance(kind, str) else None)
+
+
+def _names_you(match):
+    """What a people-condition match means, in words: 'yes' names the user; 'unknown' may (a group's members were not all read)."""
+    return "Names this user" if match == "yes" else "May name this user (group membership not fully read)"
+
+
+def _where_text(where):
+    return "the policy itself" if where == "policy" else where.replace("rule: ", "rule ", 1)
 
 NOT_CAPTURED = "never_captured"
 
 
-_MODEL_CACHE = {}
-_MODEL_CACHE_MAX = 3
+_MODEL_CACHE = {}          # environment id -> (key, model): ONE model per environment (an earlier date replaces the current one; it is rebuilt when asked for again)
+_MODEL_CACHE_MAX_ENVIRONMENTS = 3
 _model_lock = threading.Lock()
+_build_locks = {}          # environment id -> Lock: two requests that miss together build one model, not two
 
 
-def get_model(environment_id, as_of=None):
-    """The Model for an environment as of a date, reused while the same snapshots are the newest. A snapshot is immutable, so the
-    ids and checksums of the newest snapshot of each kind (and of the newest attempt, which changes the report's state), with the archive file, are a complete key."""
-    parts = []
+def _snapshot_ids(environment_id, as_of):
+    """(key, ids): the ids of the newest snapshot of each kind as of the date, and of the newest attempt (which changes the report's state). A
+    snapshot is immutable, so ids plus checksums are a complete key, and the model is built from exactly these ids."""
+    parts, ids, attempts = [], {}, {}
     for kind in cap.KINDS:
         snap = audit_store.latest_config_snapshot(environment_id, kind, as_of=as_of, with_items=False)
         attempt = audit_store.list_config_snapshots(environment_id, kind=kind, limit=1)
+        ids[kind] = snap["snapshot_id"] if snap else None
+        attempts[kind] = attempt[0] if attempt else None
         parts.append(((snap["snapshot_id"], snap["sha256"]) if snap else None, (attempt[0]["snapshot_id"], attempt[0]["sha256"]) if attempt else None))
-    key = (audit_store._audit_db_path(), environment_id, tuple(parts))
+    return (audit_store._audit_db_path(), environment_id, tuple(parts)), ids, attempts
+
+
+def get_model(environment_id, as_of=None):
+    """The Model for an environment as of a date, reused while the same snapshots are the newest. One per environment, built under a
+    per-environment lock from the snapshot ids in the key (so a capture landing meanwhile cannot put a newer model under an older key)."""
+    key, ids, attempts = _snapshot_ids(environment_id, as_of)
     with _model_lock:
-        hit = _MODEL_CACHE.get(key)
-    if hit is not None:
-        return hit
-    model = Model(environment_id, as_of=as_of)
-    with _model_lock:
-        _MODEL_CACHE[key] = model
-        while len(_MODEL_CACHE) > _MODEL_CACHE_MAX:
-            _MODEL_CACHE.pop(next(iter(_MODEL_CACHE)))
+        hit = _MODEL_CACHE.get(environment_id)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        lock = _build_locks.setdefault(environment_id, threading.Lock())
+    with lock:
+        with _model_lock:
+            hit = _MODEL_CACHE.get(environment_id)
+            if hit is not None and hit[0] == key:
+                return hit[1]
+        model = Model(environment_id, as_of=as_of, snapshot_ids=ids, attempts=attempts)
+        with _model_lock:
+            _MODEL_CACHE.pop(environment_id, None)
+            _MODEL_CACHE[environment_id] = (key, model)
+            while len(_MODEL_CACHE) > _MODEL_CACHE_MAX_ENVIRONMENTS:
+                evicted = next(iter(_MODEL_CACHE))
+                _MODEL_CACHE.pop(evicted)
+                _build_locks.pop(evicted, None)
     return model
 
 
@@ -63,17 +104,25 @@ def _item(entity, ident, label, sub=None, via=None, **extra):
 class Model:
     """The four snapshots of one environment as of a date, indexed for linking."""
 
-    def __init__(self, environment_id, as_of=None):
+    def __init__(self, environment_id, as_of=None, snapshot_ids=None, attempts=None):
         self.environment_id = environment_id
         self.as_of = as_of
         self.snaps, self.attempts = {}, {}
         for kind in cap.KINDS:
-            attempts = audit_store.list_config_snapshots(environment_id, kind=kind, limit=1)
-            self.attempts[kind] = attempts[0] if attempts else None
-            self.snaps[kind] = audit_store.latest_config_snapshot(environment_id, kind, as_of=as_of)
+            if snapshot_ids is not None:
+                sid = snapshot_ids.get(kind)
+                self.snaps[kind] = audit_store.get_config_snapshot(environment_id, sid) if sid else None
+                self.attempts[kind] = (attempts or {}).get(kind)
+            else:
+                found = audit_store.list_config_snapshots(environment_id, kind=kind, limit=1)
+                self.attempts[kind] = found[0] if found else None
+                self.snaps[kind] = audit_store.latest_config_snapshot(environment_id, kind, as_of=as_of)
         self.policies, self.assurances, self.apps, self.assignments = {}, {}, {}, {}
         self.groups, self.users, self.devices = {}, {}, {}
         self._load()
+        for snap in self.snaps.values():   # the objects are indexed now; the raw item lists are not kept (memory)
+            if snap:
+                snap.pop("items", None)
         self._index()
 
     # -- loading -------------------------------------------------------------------------------------------
@@ -109,7 +158,8 @@ class Model:
                 self.users.setdefault(u["id"], {k: u.get(k) for k in ("id", "status", "login", "email", "first_name", "last_name")})
 
     def _index(self):
-        self.members = {gid: set(g.get("members") or []) for gid, g in self.groups.items()}
+        intern = {}.setdefault   # one str object per user id, shared by every member set and index (a user is in many groups)
+        self.members = {gid: {intern(u, u) for u in (g.get("members") or [])} for gid, g in self.groups.items()}
         self.everyone = {gid for gid, g in self.groups.items() if g.get("members_state") == "everyone"}
         self.user_groups = {}
         for gid, ids in self.members.items():
@@ -130,6 +180,7 @@ class Model:
             for aid in aids:
                 self.app_policy[aid] = pid
         self._refs_cache = {}
+        self._meeting_cache = {}
         self.group_policy_refs = {}   # group id -> [(policy id, role, where)]
         self.referenced_users = set()
         for pid, p in self.policies.items():
@@ -223,7 +274,11 @@ class Model:
     def devices_meeting(self, cond):
         """Devices that match a rule's registered / managed condition, and how many of the rule's assurance policies' platforms the
         device is on. Assurance is NOT evaluated (OS version, encryption...): a platform match only."""
-        out = []
+        key = (cond["registered"], cond["managed"], tuple(sorted(a["id"] for a in cond["assurance"])))
+        cached = self._meeting_cache.get(key)
+        if cached is not None:   # the same condition (the same rule shape) is asked many times per request: once per model
+            return cached
+        out = self._meeting_cache[key] = []
         platforms = {a.get("platform") for a in cond["assurance"] if a.get("platform")}
         for d in self.devices.values():
             if cond["registered"] is True and d.get("registered") is not True:
@@ -270,6 +325,20 @@ def rule_summary(policy_type, rule):
         out["access"] = enroll.get("self")
         out["factor"] = "Enrollment"
     return out
+
+
+def _one_factor_is_constrained(model, rule):
+    """A rule that allows ONE factor can still be strong: it may require a phishing-resistant (or device-bound) possession factor, or be
+    limited to registered or managed devices. Those are not flagged as "one factor from anywhere"."""
+    actions = rule.get("actions") if isinstance(rule.get("actions"), dict) else {}
+    sign_on = actions.get("appSignOn") if isinstance(actions.get("appSignOn"), dict) else {}
+    vm = sign_on.get("verificationMethod") if isinstance(sign_on.get("verificationMethod"), dict) else {}
+    for constraint in vm.get("constraints") or []:
+        possession = constraint.get("possession") if isinstance(constraint, dict) else None
+        if isinstance(possession, dict) and any(str(possession.get(k)).upper() == "REQUIRED" for k in ("phishingResistant", "deviceBound", "hardwareProtection")):
+            return True
+    cond = model.device_conditions(rule)
+    return bool(cond and (cond["registered"] is True or cond["managed"] is True or cond["assurance"]))
 
 
 def _refs(model, policy):
@@ -331,17 +400,16 @@ def app_row(model, app):
     a = model.assignments.get(app["id"]) or {}
     pid = model.app_policy.get(app["id"])
     pol = model.policies.get(pid) if pid else None
-    groups = [{"id": g["id"], "name": model.group_name(g["id"]), "type": (model.groups.get(g["id"]) or {}).get("type"),
+    groups = [{"id": g["id"], "name": model.group_name(g["id"]), "type": (model.groups.get(g["id"]) or {}).get("type"), "type_label": group_type_label((model.groups.get(g["id"]) or {}).get("type")),
                "members": (model.groups.get(g["id"]) or {}).get("members_read"), "members_state": (model.groups.get(g["id"]) or {}).get("members_state")}
               for g in a.get("groups") or []]
     return {
-        "id": app["id"], "name": app.get("name"), "label": app.get("label"), "status": app.get("status"), "sign_on_mode": app.get("sign_on_mode"),
+        "id": app["id"], "name": app.get("name"), "label": app.get("label"), "status": app.get("status"), "sign_on_mode": app.get("sign_on_mode"), "sign_on_label": sign_on_label(app.get("sign_on_mode")),
         "created": app.get("created"), "last_updated": app.get("lastUpdated"), "self_service": app.get("self_service"),
         "policy": {"id": pid, "name": pol.get("name"), "category": pol.get("category"), "status": pol.get("status")} if pol else None,
         "policy_id_unreadable": bool(pid and not pol),
         "assignment_state": a.get("state") or "unknown", "groups": groups,
-        "direct_users": [{"id": u["id"], "name": model.user_name(u["id"]), "login": model.user_login(u["id"]), "status": u.get("status")} for u in a.get("direct_users") or []],
-        "direct_users_count": a.get("direct_users_count", 0), "group_users_count": a.get("group_users_count", 0), "assignments_truncated": bool(a.get("truncated")),
+        "direct_users_count": a.get("direct_users_count", 0), "direct_users_without_names": a.get("direct_users_without_names", 0), "group_users_count": a.get("group_users_count", 0), "assignments_truncated": bool(a.get("truncated")),
     }
 
 
@@ -356,7 +424,7 @@ def group_row(model, group):
         p = model.policies[pid]
         policies.append({"id": pid, "name": p.get("name"), "category": p.get("category"), "roles": sorted(roles)})
     policies.sort(key=lambda p: (p["name"] or "").lower())
-    return {"id": gid, "name": model.group_name(gid), "missing": bool(group.get("missing")), "type": group.get("type"), "description": group.get("description"),
+    return {"id": gid, "name": model.group_name(gid), "missing": bool(group.get("missing")), "type": group.get("type"), "type_label": group_type_label(group.get("type")), "description": group.get("description"),
             "members_read": group.get("members_read"), "members_state": group.get("members_state"), "truncated": bool(group.get("truncated")),
             "apps": apps, "policies": policies}
 
@@ -365,7 +433,9 @@ def device_row(model, device):
     return {"id": device["id"], "display_name": device.get("display_name") or device["id"], "platform": device.get("platform"), "model": device.get("model"),
             "os_version": device.get("os_version"), "status": device.get("status"), "registered": device.get("registered"), "managed": model.device_managed(device),
             "disk_encryption": device.get("disk_encryption"), "secure_hardware_present": device.get("secure_hardware_present"),
-            "users": [{"id": u["id"], "name": model.user_name(u["id"]), "login": model.user_login(u["id"]), "management_status": u.get("management_status")} for u in device.get("users") or []]}
+            "users_total": len(device.get("users") or []),
+            "users": [{"id": u["id"], "name": model.user_name(u["id"]), "login": model.user_login(u["id"]), "management_status": u.get("management_status")}
+                      for u in (device.get("users") or [])[:DEVICE_USERS_SHOWN]]}
 
 
 # ---------------------------------------------------------------------------
@@ -395,9 +465,9 @@ def observations(model):
             s = rule_summary(p.get("type"), rule)
             conditions = rule.get("conditions") or {}
             anywhere = ((conditions.get("network") or {}).get("connection") in (None, "ANYWHERE"))
-            if p.get("type") == "ACCESS_POLICY" and s["access"] == "ALLOW" and s["factor"] == "1FA" and anywhere:
-                add("rule_one_factor_anywhere", "high", "Rule allows one factor from anywhere",
-                    f"Rule \"{rule.get('name')}\" allows access with one factor on any network.", "policy", pid, label)
+            if p.get("type") == "ACCESS_POLICY" and s["access"] == "ALLOW" and s["factor"] == "1FA" and anywhere and not _one_factor_is_constrained(model, rule):
+                add("rule_one_factor_anywhere", "high", "Rule allows one factor from any network",
+                    f"Rule \"{rule.get('name')}\" allows access with a single factor on any network, with no phishing-resistant requirement and no device condition.", "policy", pid, label)
             _gi, ge, _ui, ue = cap._people(conditions)
             if ge or ue:
                 add("rule_has_exceptions", "info", "Rule excludes people", f"Rule \"{rule.get('name')}\" excludes {len(ge)} group(s) and {len(ue)} user(s).", "policy", pid, label)
@@ -431,12 +501,34 @@ def _snapshot_info(model):
     return out
 
 
+SPREAD_MINUTES = 10
+_SPREAD_LABELS = {cap.KIND_POLICIES: "policies", cap.KIND_APPS: "apps", cap.KIND_DIRECTORY: "groups and users", cap.KIND_DEVICES: "devices"}
+
+
+def _capture_spread(model):
+    """A plain sentence when the stored parts were captured more than SPREAD_MINUTES apart, else None. A part is stored again only when
+    it changed, so an older time usually means "unchanged since"; either way the links across parts mix times, and the page says so."""
+    from datetime import datetime
+    times = {}
+    for kind, snap in model.snaps.items():
+        if snap and snap.get("captured_at"):
+            try:
+                times[kind] = datetime.strptime(snap["captured_at"][:19], "%Y-%m-%dT%H:%M:%S")
+            except ValueError:
+                pass
+    if len(times) < 2 or (max(times.values()) - min(times.values())).total_seconds() <= SPREAD_MINUTES * 60:
+        return None
+    parts = ", ".join(f"{_SPREAD_LABELS[k]} {times[k].strftime('%Y-%m-%d %H:%M')} UTC" for k in cap.KINDS if k in times)
+    return ("The parts of this page were captured at different times: " + parts + ". A part is stored again only when it changes, so an older time "
+            "usually means it has not changed since; the links between parts mix these times.")
+
+
 def build_report(environment_id, as_of=None, now=None):
     """state: never_captured | refused | error | no_snapshot_for_date | ok (ok also covers a partial read: see `notes`)."""
     model = get_model(environment_id, as_of)
     now = now or oa._now()
     base = {"version": REPORT_VERSION, "as_of": as_of, "generated_at": oa._iso(now), "snapshots": _snapshot_info(model), "summary": {}, "policies": [], "apps": [],
-            "groups": [], "devices": [], "users": [], "observations": [], "notes": [], "category_labels": cap.CATEGORY_LABELS, "category_order": list(cap.CATEGORY_ORDER)}
+            "groups": [], "devices": [], "observations": [], "notes": [], "category_labels": cap.CATEGORY_LABELS, "category_order": list(cap.CATEGORY_ORDER)}
     primary = [model.snaps.get(cap.KIND_POLICIES), model.snaps.get(cap.KIND_APPS)]
     if not any(primary):
         attempts = [a for a in (model.attempts.get(cap.KIND_POLICIES), model.attempts.get(cap.KIND_APPS)) if a]
@@ -460,18 +552,20 @@ def build_report(environment_id, as_of=None, now=None):
                 notes.append(f"{len(meta['unreadable'])} part(s) of the {label} could not be read (the token may lack a permission); what was read is shown.")
             if meta.get("truncated") or meta.get("truncated_groups") or meta.get("truncated_assignments"):
                 notes.append(f"Some {label} lists were longer than the capture limit and are partial.")
+    spread = _capture_spread(model)
+    if spread:
+        notes.append(spread)
     unavailable = (model.snaps.get(cap.KIND_POLICIES) or {}).get("meta", {}).get("unavailable_types") or []
     if unavailable:
-        notes.append("This org does not offer: " + ", ".join(sorted(unavailable)) + ".")
+        labels = dict(cap.POLICY_TYPES)
+        names = sorted((labels.get(t) or t.replace("_", " ").capitalize()).replace(" policy", "").lower() for t in unavailable)
+        notes.append("Not offered by this org: " + ", ".join(names) + ". This is normal, not an error.")
 
     policy_rows = sorted((policy_row(model, p, detail=False) for p in model.policies.values()),
                          key=lambda r: (cap.CATEGORY_ORDER.index(r["category"]) if r["category"] in cap.CATEGORY_ORDER else 99, r["priority"] if r["priority"] is not None else 9999, (r["name"] or "").lower()))
     app_rows = sorted((app_row(model, a) for a in model.apps.values()), key=lambda r: ((r["label"] or "").lower(), r["id"]))
     group_rows = sorted((group_row(model, g) for g in model.groups.values()), key=lambda r: ((r["name"] or "").lower(), r["id"]))
     device_rows = sorted((device_row(model, d) for d in model.devices.values()), key=lambda r: ((r["display_name"] or "").lower(), r["id"]))
-    user_rows = sorted(({"id": uid, "name": model.user_name(uid), "login": model.user_login(uid), "status": u.get("status"), "devices": len(model.user_devices.get(uid, ())),
-                         "groups": len(model.groups_of(uid) - model.everyone)} for uid, u in model.users.items() if not u.get("missing")),
-                       key=lambda r: ((r["name"] or "").lower(), r["id"]))
     by_category = {}
     for r in policy_rows:
         c = by_category.setdefault(r["category"], {"policies": 0, "active": 0, "rules": 0})
@@ -488,11 +582,11 @@ def build_report(environment_id, as_of=None, now=None):
             "groups": {"referenced": len(group_rows), "deleted": sum(1 for g in group_rows if g["missing"])},
             "devices": {"total": len(device_rows), "managed": sum(1 for d in device_rows if d["managed"]), "registered": sum(1 for d in device_rows if d["registered"]),
                         "by_platform": _count(d["platform"] or "UNKNOWN" for d in device_rows)},
-            "users": {"known": len(user_rows)},
+            "users": {"known": sum(1 for u in model.users.values() if not u.get("missing"))},
             "observations": {"total": len(obs), "high": sum(1 for o in obs if o["severity"] == "high")},
         },
-        "policies": policy_rows, "apps": app_rows, "groups": group_rows, "devices": device_rows,
-        "users": user_rows[:USER_LIST_LIMIT], "users_truncated": len(user_rows) > USER_LIST_LIMIT, "observations": obs,
+        "policies": policy_rows, "apps": app_rows, "groups": group_rows, "devices": device_rows[:DEVICE_ROWS_LIMIT], "devices_truncated": len(device_rows) > DEVICE_ROWS_LIMIT,
+        "observations": obs,
     })
     return base
 
@@ -519,7 +613,7 @@ def _policy_item(model, policy, via=None, sub=None):
 
 
 def _app_item(model, app, via=None, sub=None):
-    return _item("app", app["id"], app.get("label") or app.get("name"), sub=sub or app.get("sign_on_mode"), via=via, status=app.get("status"))
+    return _item("app", app["id"], app.get("label") or app.get("name"), sub=sub or sign_on_label(app.get("sign_on_mode")), via=via, status=app.get("status"))
 
 
 def _user_item(model, uid, via=None):
@@ -532,7 +626,7 @@ def _device_item(device, via=None):
 
 def _group_item(model, gid, via=None):
     g = model.groups.get(gid) or {}
-    return _item("group", gid, model.group_name(gid), sub=g.get("type"), via=via)
+    return _item("group", gid, model.group_name(gid), sub=group_type_label(g.get("type")), via=via)
 
 
 def _apps_for_user(model, uid):
@@ -590,7 +684,7 @@ def _links_user(model, uid):
             if m != "no":
                 s = rule_summary(p.get("type"), rule)
                 rule_items.append(_item("policy", p["id"], f"{p.get('name')} - {rule.get('name')}", sub=f"{s['access'] or ''} {s['factor'] or ''}".strip(),
-                                        via=f"rule people condition: {m}; app {(model.apps.get(aid) or {}).get('label') or aid}"))
+                                        via=f"{_names_you(m)}; app {(model.apps.get(aid) or {}).get('label') or aid}"))
     seen, uniq = set(), []
     for it in pol_items:
         if it["id"] not in seen:
@@ -604,7 +698,7 @@ def _links_user(model, uid):
         if p.get("category") in ("global_session", "mfa_enrollment", "password", "profile_enrollment"):
             m = _policy_targets_user(model, p, uid)
             if m != "no":
-                targeted.append(_policy_item(model, p, via=f"people condition: {m}"))
+                targeted.append(_policy_item(model, p, via=_names_you(m)))
     sections.append(_section("policies", "Global, MFA, password and profile policies that name the user's groups", sorted(targeted, key=lambda i: i["label"].lower())))
     am = [p for p in model.policies.values() if p.get("category") == "account_management"]
     am_items = []
@@ -613,7 +707,7 @@ def _links_user(model, uid):
             m = model.people_match(rule.get("conditions"), uid)
             if m != "no":
                 s = rule_summary(p.get("type"), rule)
-                am_items.append(_item("policy", p["id"], f"{p.get('name')} - {rule.get('name')}", sub=f"{s['access'] or ''} {s['factor'] or ''}".strip(), via=f"rule people condition: {m}"))
+                am_items.append(_item("policy", p["id"], f"{p.get('name')} - {rule.get('name')}", sub=f"{s['access'] or ''} {s['factor'] or ''}".strip(), via=_names_you(m)))
     sections.append(_section("account_management", "Account management policy rules that name the user", am_items))
     devs = [model.devices[d] for d in model.user_devices.get(uid, ()) if d in model.devices]
     sections.append(_section("devices", "Devices associated with the user", [_device_item(d, via=next((u.get("management_status") for u in d.get("users") or [] if u["id"] == uid), None)) for d in devs]))
@@ -632,7 +726,7 @@ def _links_group(model, gid):
     sections.append(_section("apps", "Apps the group is assigned to", [_app_item(model, model.apps[a]) for a in sorted(set(model.app_groups.get(gid, ()))) if a in model.apps]))
     pol = []
     for pid, role, where in model.group_policy_refs.get(gid, ()):
-        pol.append(_policy_item(model, model.policies[pid], via=f"{role}d in {where}"))
+        pol.append(_policy_item(model, model.policies[pid], via=f"{role}d in {_where_text(where)}"))
     sections.append(_section("policies", "Policies and rules that name the group", sorted(pol, key=lambda i: i["label"].lower())))
     dev_ids = sorted({d for u in members for d in model.user_devices.get(u, ())})
     sections.append(_section("devices", "Devices of the group's members", [_device_item(model.devices[d]) for d in dev_ids if d in model.devices]))
@@ -669,8 +763,8 @@ def _links_policy(model, pid):
     note = {"not_supported_by_okta": "Okta does not list mappings for the account management policy: it applies to every user's own account actions, not to an app.",
             "unreadable": "The apps mapped to this policy could not be read."}.get(policy.get("mappings_state"))
     sections.append(_section("apps", "Apps that use this policy", [_app_item(model, model.apps[a]) if a in model.apps else _item("app", a, a) for a in sorted(model.policy_apps.get(pid, ()))], note))
-    sections.append(_section("groups", "Groups it names", [_group_item(model, g["id"], via=f"{g['role']} - {g['where']}") for g in groups]))
-    sections.append(_section("users", "Users it names", [_user_item(model, u["id"], via=f"{u['role']} - {u['where']}") for u in users]))
+    sections.append(_section("groups", "Groups it names", [_group_item(model, g["id"], via=f"{g['role']}d in {_where_text(g['where'])}") for g in groups]))
+    sections.append(_section("users", "Users it names", [_user_item(model, u["id"], via=f"{u['role']}d in {_where_text(u['where'])}") for u in users]))
     dev_items = []
     for rule in policy.get("rules") or []:
         cond = model.device_conditions(rule)

@@ -34,9 +34,9 @@ const report = (over: Partial<Report> = {}): Report => ({
   ] as never,
   apps: [
     { id: 'a1', name: 'salesforce', label: 'CRM', status: 'ACTIVE', sign_on_mode: 'SAML_2_0', created: null, last_updated: null, self_service: false, policy: { id: 'p1', name: 'CRM sign-in', category: 'app_sign_in', status: 'ACTIVE' },
-      policy_id_unreadable: false, assignment_state: 'read', groups: [{ id: 'g1', name: 'Staff', type: 'OKTA_GROUP', members: 2, members_state: 'read' }], direct_users: [], direct_users_count: 1, group_users_count: 2, assignments_truncated: false },
+      policy_id_unreadable: false, assignment_state: 'read', groups: [{ id: 'g1', name: 'Staff', type: 'OKTA_GROUP', members: 2, members_state: 'read' }], direct_users_count: 1, group_users_count: 2, assignments_truncated: false },
     { id: 'a2', name: 'bookmark', label: 'Orphan app', status: 'ACTIVE', sign_on_mode: 'BOOKMARK', created: null, last_updated: null, self_service: null, policy: null, policy_id_unreadable: false,
-      assignment_state: 'read', groups: [], direct_users: [], direct_users_count: 0, group_users_count: 0, assignments_truncated: false },
+      assignment_state: 'read', groups: [], direct_users_count: 0, group_users_count: 0, assignments_truncated: false },
   ],
   groups: [
     { id: 'g1', name: 'Staff', missing: false, type: 'OKTA_GROUP', description: null, members_read: 2, members_state: 'read', truncated: false, apps: [{ id: 'a1', label: 'CRM' }], policies: [{ id: 'p1', name: 'CRM sign-in', category: 'app_sign_in', roles: ['include'] }] },
@@ -46,19 +46,19 @@ const report = (over: Partial<Report> = {}): Report => ({
     { id: 'd1', display_name: 'alex-mac', platform: 'MACOS', model: 'Mac', os_version: '26.1', status: 'ACTIVE', registered: true, managed: true, disk_encryption: null, secure_hardware_present: true, users: [{ id: 'u1', name: 'Alex Example', login: 'alex@example.com', management_status: 'MANAGED' }] },
     { id: 'd2', display_name: 'kim-phone', platform: 'IOS', model: null, os_version: null, status: 'ACTIVE', registered: true, managed: false, disk_encryption: null, secure_hardware_present: null, users: [] },
   ],
-  users: [], observations: [
+  observations: [
     { code: 'app_no_sign_in_policy', severity: 'high', title: 'Active app without a sign-in policy', detail: 'No app sign-in policy is linked to this app in the stored data.', entity: 'app', id: 'a2', label: 'Orphan app' },
     { code: 'app_direct_assignments', severity: 'info', title: 'Users assigned directly, not through a group', detail: '1 user(s) are assigned straight to the app.', entity: 'app', id: 'a1', label: 'CRM' },
   ],
-  notes: ['This org does not offer: DEVICE_SIGNAL_COLLECTION.'], category_labels: { global_session: 'Global session policy', app_sign_in: 'App sign-in policy', account_management: 'Okta account management policy' },
+  notes: ['Not offered by this org: device signal collection. This is normal, not an error.'], category_labels: { global_session: 'Global session policy', app_sign_in: 'App sign-in policy', account_management: 'Okta account management policy' },
   category_order: ['global_session', 'app_sign_in', 'account_management'], capture: { status: 'idle' }, ...over,
 })
 
 const links: OktaLinks = {
-  entity: 'app', id: 'a1', item: { entity: 'app', id: 'a1', label: 'CRM', sub: 'SAML_2_0', status: 'ACTIVE' },
+  entity: 'app', id: 'a1', item: { entity: 'app', id: 'a1', label: 'CRM', sub: 'SAML 2.0', status: 'ACTIVE' },
   sections: [
     { key: 'policy', title: 'Sign-in policy', total: 1, items: [{ entity: 'policy', id: 'p1', label: 'CRM sign-in', sub: 'App sign-in policy', status: 'ACTIVE' }] },
-    { key: 'groups', title: 'Groups assigned', total: 1, items: [{ entity: 'group', id: 'g1', label: 'Staff', sub: 'OKTA_GROUP' }], note: 'Members of the groups are assigned through them.' },
+    { key: 'groups', title: 'Groups assigned', total: 1, items: [{ entity: 'group', id: 'g1', label: 'Staff', sub: 'Okta group' }], note: 'Members of the groups are assigned through them.' },
     { key: 'devices', title: 'Devices of the assigned users', total: 0, items: [] },
   ],
 }
@@ -97,7 +97,7 @@ describe('OktaAppsPoliciesReport', () => {
 
   it('shows the figures and the notes the capture left', async () => {
     renderWithClient(<OktaAppsPoliciesReport />)
-    expect(await screen.findByText(/This org does not offer: DEVICE_SIGNAL_COLLECTION/)).toBeTruthy()
+    expect(await screen.findByText(/Not offered by this org: device signal collection/)).toBeTruthy()
     expect(screen.getByText('Apps without a sign-in policy')).toBeTruthy()
     expect(screen.getByText('1 no longer exist')).toBeTruthy()
   })
@@ -181,7 +181,88 @@ describe('OktaAppsPoliciesReport', () => {
   it('passes the chosen date to the report so an earlier snapshot can be read', async () => {
     renderWithClient(<OktaAppsPoliciesReport />)
     await screen.findByText('Global default')
-    fireEvent.change(screen.getByLabelText(/Show the snapshot taken on or before this date/), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText('As of'), { target: { value: '2026-11-01' } })
     await waitFor(() => expect(fetchOktaAppsPolicies).toHaveBeenCalledWith('dev', '2026-11-01'))
+  })
+
+  it('says when the capture is turned off, keeps showing what is stored, and does not offer to read Okta', async () => {
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(report({ capture_enabled: false }))
+    renderWithClient(<OktaAppsPoliciesReport />)
+    expect(await screen.findByText(/turned off for this environment, so nothing new is captured/)).toBeTruthy()
+    expect(screen.getByText(/tick "Okta apps & policies capture"/)).toBeTruthy()
+    expect(screen.getByText('Global default')).toBeTruthy()
+    expect((screen.getByRole('button', { name: /Read Okta now/ }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows when each part was captured, so a link across parts is read with its times', async () => {
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(report({ snapshots: {
+      okta_policies: { snapshot_id: 1, captured_at: '2026-12-01T09:00:00.000Z', status: 'ok', item_count: 5, unreadable: 0 },
+      okta_devices: { snapshot_id: 4, captured_at: '2026-12-08T09:00:00.000Z', status: 'ok', item_count: 2, unreadable: 0 },
+    }, notes: ['The parts of this page were captured at different times: policies 2026-12-01 09:00 UTC, devices 2026-12-08 09:00 UTC.'] }))
+    renderWithClient(<OktaAppsPoliciesReport />)
+    const strip = await screen.findByLabelText('When each part was captured')
+    expect(strip.textContent).toMatch(/Policies .*·.* Devices /)
+    expect(screen.getByText(/captured at different times/)).toBeTruthy()
+  })
+
+  it('marks assignments that are not named, and plain words for the sign-on mode and group type', async () => {
+    const r = report()
+    r.apps[0] = { ...r.apps[0], sign_on_label: 'SAML 2.0', direct_users_count: 1000, direct_users_without_names: 900, group_users_count: 3, assignments_truncated: true }
+    r.groups[0] = { ...r.groups[0], type_label: 'Okta group' }
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(r)
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Apps/ }))
+    expect(await screen.findByText(/1000 direct \(900 more not shown by name\), 3\+ through groups/)).toBeTruthy()
+    expect(screen.getByText(/salesforce · SAML 2.0/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /Groups/ }))
+    expect(await screen.findByText(/Okta group/)).toBeTruthy()
+  })
+
+  it('shows managed as unknown for a device with no associated user, and says when the device list was cut', async () => {
+    const r = report({ devices_truncated: true })
+    r.devices[1] = { ...r.devices[1], users_total: 0 }
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(r)
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Devices/ }))
+    const row = (await screen.findByText('kim-phone')).closest('tr')!
+    expect(within(row).getAllByText('—').length).toBeGreaterThan(0)
+    expect(screen.getByText(/first 2 of 2 devices|first 2 of/)).toBeTruthy()
+  })
+
+  it('moves focus to the item heading when a Links button is pressed, and back to the search box on Clear', async () => {
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Apps/ }))
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Show links for CRM' }))[0])
+    const heading = await screen.findByRole('heading', { level: 2, name: /App:\s*CRM/ })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    expect(heading.getAttribute('tabindex')).toBe('-1')
+    // following a link item moves focus to the new item's heading too
+    vi.mocked(fetchOktaLinks).mockResolvedValue({ ...links, entity: 'policy', id: 'p1', item: { entity: 'policy', id: 'p1', label: 'CRM sign-in' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Open policy CRM sign-in' }))
+    const next = await screen.findByRole('heading', { level: 2, name: /Policy:\s*CRM sign-in/ })
+    await waitFor(() => expect(document.activeElement).toBe(next))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText(/Find a /)))
+  })
+
+  it('has no result count on the Links tab, and searches once the person pauses', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      renderWithClient(<OktaAppsPoliciesReport />)
+      const tab = await screen.findByRole('tab', { name: 'Links' })
+      expect(tab.textContent).toBe('Links')
+      fireEvent.click(tab)
+      const box = screen.getByPlaceholderText(/Find a user by name/)
+      fireEvent.change(box, { target: { value: 'al' } })
+      fireEvent.change(box, { target: { value: 'ale' } })
+      fireEvent.change(box, { target: { value: 'alex' } })
+      expect(searchOktaEntities).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(300)
+      await waitFor(() => expect(searchOktaEntities).toHaveBeenCalledTimes(1))
+      expect(searchOktaEntities).toHaveBeenCalledWith('dev', 'user', 'alex', undefined)
+      expect((await screen.findAllByRole('status')).some(n => /1 result/.test(n.textContent ?? ''))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

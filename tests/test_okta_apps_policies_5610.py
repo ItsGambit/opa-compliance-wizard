@@ -329,13 +329,14 @@ def test_when_the_policies_and_apps_are_both_refused_there_is_no_directory_snaps
     assert snaps[cap.KIND_POLICIES]["status"] == "refused" and snaps[cap.KIND_APPS]["status"] == "refused" and cap.KIND_DIRECTORY not in snaps
 
 
-def test_the_automatic_capture_waits_six_hours_after_a_good_one_and_a_day_after_a_refusal(tmp_audit_store):
+def test_the_automatic_capture_waits_a_day_after_a_good_one_and_a_day_after_a_refusal(tmp_audit_store):
     from datetime import datetime, timedelta, timezone
     audit_store.run_migrations()
     t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
     assert cap.capture_if_due(ENV, FakeOkta(), now=t0) is not None
-    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=5)) is None
-    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=7)) is not None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=7)) is None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=22)) is None
+    assert cap.capture_if_due(ENV, FakeOkta(), now=t0 + timedelta(hours=24)) is not None
     refuse = lambda: _err(403, "E0000006")  # noqa: E731
     t1 = t0 + timedelta(days=2)
     assert cap.capture_if_due(ENV, FakeOkta(fail={"policies:OKTA_SIGN_ON": refuse}), now=t1) is not None
@@ -375,7 +376,7 @@ def test_an_app_is_linked_to_its_policy_by_the_apps_own_link_and_by_the_mapping(
     assert apps[A_CRM]["policy"]["id"] == P_APP and apps[A_WIKI]["policy"]["id"] == P_APP and apps[A_BARE]["policy"] is None
     policy = next(p for p in r["policies"] if p["id"] == P_APP)
     assert {a["id"] for a in policy["apps"]} == {A_CRM, A_WIKI}
-    assert apps[A_CRM]["groups"][0]["name"] == "Staff" and apps[A_CRM]["direct_users"][0]["name"] == "Kim Kontractor"
+    assert apps[A_CRM]["groups"][0]["name"] == "Staff" and apps[A_CRM]["direct_users_count"] == 1 and "direct_users" not in apps[A_CRM]
     assert sorted(g["name"] for g in apps[A_WIKI]["groups"]) == ["00gDELETED00000000001 (deleted)", "Everyone"]
 
 
@@ -511,6 +512,10 @@ def test_the_model_is_reused_until_a_newer_snapshot_lands(stored):
     first = ln.get_model(ENV)
     assert ln.get_model(ENV) is first
     cap.capture_and_store(ENV, FakeOkta(), captured_at="2099-01-01T00:00:00.000Z")
+    assert ln.get_model(ENV) is first            # nothing changed, so nothing was stored and the model is still right
+    changed = FakeOkta()
+    changed.devices = changed.devices[:1]
+    cap.capture_and_store(ENV, changed, captured_at="2099-01-02T00:00:00.000Z")
     assert ln.get_model(ENV) is not first
 
 
