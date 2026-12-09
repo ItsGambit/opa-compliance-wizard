@@ -9,6 +9,7 @@ ErrorDocument 403 /404.html
 ErrorDocument 404 /404.html
 
 <IfModule mod_mime.c>
+  AddType text/javascript .js
   AddType image/webp .webp
   AddType font/woff2 .woff2
   AddType image/svg+xml .svg
