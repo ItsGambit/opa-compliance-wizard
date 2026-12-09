@@ -1,0 +1,63 @@
+# OPA Compliance Wizard website (ocw.ruchir.pw): static pages, plus two small PHP endpoints under /api/.
+# Written for Apache 2.4 syntax. The host runs LiteSpeed, which reads this file the same way.
+# website/deploy.sh checks every header and rule below against the live site after each upload.
+
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+AddDefaultCharset utf-8
+ErrorDocument 403 /404.html
+ErrorDocument 404 /404.html
+
+<IfModule mod_mime.c>
+  AddType image/webp .webp
+  AddType font/woff2 .woff2
+  AddType image/svg+xml .svg
+  AddType text/plain .txt
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # http -> https, always to this site's own name (never to a name taken from the request)
+  RewriteCond %{HTTPS} !=on
+  RewriteRule ^ https://ocw.ruchir.pw%{REQUEST_URI} [L,R=301]
+  # Nothing whose name starts with a dot is served, in any folder. The one exception is /.well-known/ (security.txt, certificate checks).
+  RewriteRule (^|/)\.(?!well-known/) - [F,L]
+</IfModule>
+
+# Files that are not pages: the deploy pointer, dotfiles, and anything source-like or left behind by an editor.
+<FilesMatch "(^\.|^app-dir\.php$|^error_log$|\.(bak|orig|old|save|swp|tmp|sql|log|ini|env|sh|py|md|json|lock|conf|example|dist|zip|gz|tar)$|~$)">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  # Everything comes from this origin: no inline script or style, no outside requests, no framing.
+  Header always set Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+  Header always set Strict-Transport-Security "max-age=31536000"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+  # No browser feature is used; each is switched off for this site and anything it could embed.
+  Header always set Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set X-Frame-Options "DENY"
+  Header always unset X-Powered-By
+
+  # Pages and the small text files change with every release: keep them five minutes.
+  Header set Cache-Control "public, max-age=300"
+  # Icons and the link-preview image keep their names: one day.
+  <FilesMatch "^(favicon\.(ico|svg)|apple-touch-icon\.png|icon-[0-9]+\.png|og\.png)$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+  # Assets carry a hash of their content in the name (site.0123456789.css), so that address never changes: one year.
+  <FilesMatch "\.[0-9a-f]{10}\.(css|js|woff2|png|webp|svg)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  # The endpoints are never cached.
+  <FilesMatch "\.php$">
+    Header always set Cache-Control "no-store"
+  </FilesMatch>
+  # The icon is an SVG with its own small style block (it turns light on a dark tab bar). A policy sent with the file itself
+  # would block that block, so this one file gets a policy that allows inline style and nothing else. It holds no script.
+  <Files "favicon.svg">
+    Header always set Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+  </Files>
+</IfModule>
