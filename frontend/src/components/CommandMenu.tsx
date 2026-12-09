@@ -7,7 +7,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { Boxes, CornerDownLeft, FileText, Lock, Navigation, Play, Search, Server, UserRound, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { activateEnvironment, checkUpgradeNow, lockSettings, startOktaCapture } from '../api/client'
-import { useEnvironments, useReportDefs } from '../api/hooks'
+import { useAddons, useEnvironments, useReportDefs } from '../api/hooks'
 import { AccessModelContext } from '../hooks/useAccessModel'
 import { useRefreshActions } from '../hooks/useRefresh'
 import { toast } from '../hooks/useToast'
@@ -31,6 +31,7 @@ export interface CommandMenuProps extends CommandMenuNav {
 export default function CommandMenu({ onClose, navigate, openSettings, canAdmin, isAdmin, canViewOverview }: CommandMenuProps) {
   const queryClient = useQueryClient()
   const { data: environments } = useEnvironments()
+  const { data: addons } = useAddons()
   const active = environments?.active ?? undefined
   const row = activeRow(environments)
   const { data: reports } = useReportDefs(active)
@@ -46,7 +47,8 @@ export default function CommandMenu({ onClose, navigate, openSettings, canAdmin,
     canRefresh: !!active && (!row || (can(row, 'sync_now') && can(row, 'live_read'))),
     canBuildEvidence: !!active && (canAdmin || !row || can(row, 'build_evidence_package')),
     unlocked, reports, environments: environments?.environments, model: accessCtx?.model ?? null,
-  }), [canAdmin, isAdmin, canViewOverview, active, row, unlocked, reports, environments, accessCtx?.model])
+    folderBuilder: !!addons?.addons['folder-builder']?.active,
+  }), [canAdmin, isAdmin, canViewOverview, active, row, unlocked, reports, environments, accessCtx?.model, addons])
 
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)

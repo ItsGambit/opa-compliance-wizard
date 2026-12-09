@@ -1,7 +1,6 @@
 /** The shared Access Explorer pieces: layout switch, zebra rows, one open row,
  * sections, filters, group removal and last accessed. */
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
-import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { aggregateResources, lastUsedFor, type AccessLookup } from '../../utils/accessResources'
 import { lastUsedText } from './lastUsedText'
@@ -11,7 +10,6 @@ import { ExplorerLayout } from './ExplorerLayout'
 import { useExplorerLayout } from './explorerContext'
 import { ExplorerRows, type ExplorerRowData } from './ExplorerRows'
 import { GrantsMain } from './GrantsMain'
-import { GroupRemoveControl } from './GroupRemoveControl'
 import { LastAccessed } from './LastAccessed'
 import { CountList, FilterMenu } from './RailParts'
 import { ResourceAccessView } from './ResourceAccessView'
@@ -610,33 +608,6 @@ describe('unresolved selector rows explain themselves (5.45.1)', () => {
     expect(screen.getByText('Only on servers labeled env=prod.')).toBeTruthy()
     expect(screen.getByText('Those servers: srv-example-1.')).toBeTruthy()
     expect(screen.getByText(/Domain: example\.test/)).toBeTruthy()
-  })
-})
-
-describe('GroupRemoveControl', () => {
-  function Wrap({ others, onConfirm }: { others: number; onConfirm: () => void }) {
-    const [pending] = useState(false)
-    return <GroupRemoveControl groupName="Example-All-Users" userName="admin@example.test" otherPolicyCount={others} pending={pending} onConfirm={onConfirm} />
-  }
-
-  it('needs a confirm step, warns about other policies, and cancels', () => {
-    const onConfirm = vi.fn()
-    render(<Wrap others={6} onConfirm={onConfirm} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove admin@example.test from Example-All-Users' }))
-    expect(onConfirm).not.toHaveBeenCalled()
-    expect(screen.getByText(/also backs 6 other policies/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText(/Remove 'admin@example.test'/)).toBeNull()
-    expect(onConfirm).not.toHaveBeenCalled()
-  })
-
-  it('removes only after "Yes, remove" and has no warning when no other policy uses the group', () => {
-    const onConfirm = vi.fn()
-    render(<Wrap others={0} onConfirm={onConfirm} />)
-    fireEvent.click(screen.getByRole('button', { name: /^Remove admin@example.test/ }))
-    expect(screen.queryByText(/also backs/)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove' }))
-    expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 })
 

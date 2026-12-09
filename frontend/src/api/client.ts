@@ -2,6 +2,8 @@ import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upg
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
 import type {
   AccessControlConfig,
+  AddonStatus,
+  AddonsResponse,
   AccessControlSaveResponse,
   AdConnectionDiscoveryConfig,
   ApiErrorBody,
@@ -22,18 +24,15 @@ import type {
   Overview,
   PrivilegedPerson,
   ComplianceReportResponse,
-  CreateGroupResponse,
   CsvRow,
   EnvironmentFormValues,
   EnvironmentsResponse,
   SettingsEnvironmentsResponse,
   SettingsStatus,
   GrantUser,
-  ExecuteResponse,
   FolderSecurityPolicy,
   IngestionScope,
   IntegrityResult,
-  NamedRef,
   OrphanedArchive,
   UpdateFrequency,
   UpgradeStatus,
@@ -43,7 +42,6 @@ import type {
   UpgradeRequestBody,
   StepUpRequiredOrResult,
   OpaGroup,
-  PreviewResponse,
   Project,
   ResourceAccessInfo,
   ResourceGroup,
@@ -221,6 +219,21 @@ export function fetchWhoami(): Promise<{ email: string | null; is_local: boolean
 
 export function fetchVersion(): Promise<{ version: string }> {
   return apiFetch('/api/version')
+}
+
+/** 5.62.0: which add-ons are on (anyone), and what is installed and why one was refused (administrators). */
+export function fetchAddons(): Promise<AddonsResponse> {
+  return apiFetch('/api/addons')
+}
+
+/** Turning an installed add-on on or off is a Settings change: in hosted mode the answer is 202 StepUpRequired first. */
+export function setAddonEnabled(name: string, enabled: boolean): Promise<{ addon: AddonStatus } | StepUpRequired> {
+  return apiFetch(`/api/addons/${enabled ? 'enable' : 'disable'}`, { method: 'POST', body: JSON.stringify({ name }) })
+}
+
+/** The Folder Builder unlock: a fresh MFA, then ten minutes in which changes in OPA and Okta are allowed. Local mode answers at once. */
+export function startFolderBuilderUnlock(): Promise<StepUpRequired | { mode: 'local'; mfa: false }> {
+  return apiFetch('/api/addons/unlock', { method: 'POST', body: JSON.stringify({ name: 'folder-builder' }) })
 }
 
 export function fetchBanner(): Promise<BannerConfig> {
@@ -454,34 +467,9 @@ export function fetchProjects(resourceGroupId: string): Promise<{ projects: Proj
   return apiFetch(`/api/resource_groups/${encodeURIComponent(resourceGroupId)}/projects`)
 }
 
-export function createResourceGroup(name: string, description: string, groupIds: string[]): Promise<{ resource_group: ResourceGroup }> {
-  return apiFetch('/api/resource_groups', {
-    method: 'POST',
-    body: JSON.stringify({ name, description, group_ids: groupIds }),
-  })
-}
-
-export function createProject(resourceGroupId: string, name: string): Promise<{ project: Project }> {
-  return apiFetch(`/api/resource_groups/${encodeURIComponent(resourceGroupId)}/projects`, {
-    method: 'POST',
-    body: JSON.stringify({ name }),
-  })
-}
-
 export function fetchExistingFolders(resourceGroupId: string, projectId: string): Promise<{ rows: CsvRow[] }> {
   return apiFetch(
     `/api/resource_groups/${encodeURIComponent(resourceGroupId)}/projects/${encodeURIComponent(projectId)}/folders`
-  )
-}
-
-export function deleteFolder(
-  resourceGroupId: string,
-  projectId: string,
-  folderId: string
-): Promise<{ deleted: string }> {
-  return apiFetch(
-    `/api/resource_groups/${encodeURIComponent(resourceGroupId)}/projects/${encodeURIComponent(projectId)}/folders/${encodeURIComponent(folderId)}`,
-    { method: 'DELETE' }
   )
 }
 
@@ -489,20 +477,8 @@ export function fetchGroups(): Promise<{ groups: OpaGroup[] }> {
   return apiFetch('/api/groups')
 }
 
-export function createGroup(name: string, description: string): Promise<CreateGroupResponse> {
-  return apiFetch('/api/groups', { method: 'POST', body: JSON.stringify({ name, description }) })
-}
-
 export function fetchServiceAccount(): Promise<ServiceAccountInfo> {
   return apiFetch('/api/service_account')
-}
-
-export function addServiceAccountToGroup(groupId: string): Promise<{ added: boolean; group_id: string }> {
-  return apiFetch('/api/service_account/groups', { method: 'POST', body: JSON.stringify({ group_id: groupId }) })
-}
-
-export function removeUserFromGroup(groupId: string, userName: string): Promise<{ removed: boolean; group_id: string; user_name: string }> {
-  return apiFetch(`/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userName)}`, { method: 'DELETE' })
 }
 
 export function fetchCsvFiles(): Promise<{ files: string[] }> {
@@ -511,24 +487,6 @@ export function fetchCsvFiles(): Promise<{ files: string[] }> {
 
 export function fetchCsv(file: string): Promise<{ rows: CsvRow[] }> {
   return apiFetch(`/api/csv?file=${encodeURIComponent(file)}`)
-}
-
-export function saveCsv(file: string, rows: CsvRow[]): Promise<{ saved: boolean; file: string; row_count: number }> {
-  return apiFetch('/api/csv', { method: 'POST', body: JSON.stringify({ file, rows }) })
-}
-
-export function preview(resourceGroupId: string, projectId: string, rows: CsvRow[]): Promise<PreviewResponse> {
-  return apiFetch('/api/preview', {
-    method: 'POST',
-    body: JSON.stringify({ resource_group_id: resourceGroupId, project_id: projectId, rows }),
-  })
-}
-
-export function execute(resourceGroupId: string, projectId: string, rows: CsvRow[]): Promise<ExecuteResponse> {
-  return apiFetch('/api/execute', {
-    method: 'POST',
-    body: JSON.stringify({ resource_group_id: resourceGroupId, project_id: projectId, rows }),
-  })
 }
 
 /** One step event of the OPA scan (the Access Explorer's scan is a background job: it is not cheap -- see build_access_model's
@@ -567,31 +525,6 @@ export function fetchResourceGroupSecurityPolicies(resourceGroupId: string): Pro
 
 export function fetchWorkloadRoles(): Promise<{ workload_roles: WorkloadRole[] }> {
   return apiFetch('/api/workload_roles')
-}
-
-export interface AssignFolderPolicyPayload {
-  mode: 'new' | 'existing'
-  policy_id?: string
-  name?: string
-  description?: string
-  folder_name: string
-  rule_name?: string
-  group_refs: NamedRef[]
-  workload_role_refs: NamedRef[]
-  privileges: Record<string, boolean>
-  mfa: { reauth_seconds: number; acr_values: string } | null
-}
-
-export function assignFolderPolicy(
-  resourceGroupId: string,
-  projectId: string,
-  folderId: string,
-  payload: AssignFolderPolicyPayload
-): Promise<{ policy: FolderSecurityPolicy }> {
-  return apiFetch(
-    `/api/resource_groups/${encodeURIComponent(resourceGroupId)}/projects/${encodeURIComponent(projectId)}/folders/${encodeURIComponent(folderId)}/policy`,
-    { method: 'POST', body: JSON.stringify(payload) }
-  )
 }
 
 export function fetchUserResourceAccess(

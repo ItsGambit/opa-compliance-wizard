@@ -1,15 +1,15 @@
 /** Users view: the reference Access Explorer layout (rail + sections + rows). */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { removeUserFromGroup } from '../api/client'
-import { useUserResourceAccess } from '../api/hooks'
+import { removeUserFromGroup } from '../addons/folder-builder/api'
+import { useAddons, useUserResourceAccess } from '../api/hooks'
 import { exampleModel, exampleUser } from '../test/accessFixtures'
 import { renderWithClient } from '../test/renderWithClient'
 import type { AccessModel } from '../types'
 import { UsersTab } from './UsersTab'
 
-vi.mock('../api/client', () => ({ removeUserFromGroup: vi.fn() }))
-vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn() }))
+vi.mock('../addons/folder-builder/api', () => ({ removeUserFromGroup: vi.fn() }))
+vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn() }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
 
 const lookupResult = (data: unknown) => ({ data, isError: false, error: null, refetch: vi.fn(), isFetching: false })
@@ -17,6 +17,8 @@ const lookupResult = (data: unknown) => ({ data, isError: false, error: null, re
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(undefined) as never)
+  // the Folder Builder add-on is on: it supplies the Remove controls (see GroupRemoveSlot)
+  vi.mocked(useAddons).mockReturnValue({ data: { addons: { 'folder-builder': { active: true } } } } as never)
   vi.mocked(removeUserFromGroup).mockResolvedValue({ group_id: 'g1' } as never)
 })
 
@@ -65,7 +67,7 @@ describe('UsersTab', () => {
     const onRemoved = open()
     fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
     const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
-    fireEvent.click(within(detail).getByRole('button', { name: 'Remove from group admin@example.test from Example-All-Users' }))
+    fireEvent.click(await within(detail).findByRole('button', { name: 'Remove from group admin@example.test from Example-All-Users' }))
     expect(removeUserFromGroup).not.toHaveBeenCalled()
     // Example-All-Users backs two policies in the fixture: one other
     expect(within(detail).getByText(/also backs 1 other policy/)).toBeTruthy()
@@ -80,11 +82,21 @@ describe('UsersTab', () => {
     fireEvent.click(within(rail).getByRole('button', { name: /3\s*groups/ }))
     // g3 (Example-No-Policy) backs no policy: listed, but not removable here
     expect(within(rail).getByText('Example-No-Policy')).toBeTruthy()
+    await within(rail).findAllByRole('button', { name: /^Remove admin@example.test from/ })
     expect(within(rail).getAllByRole('button', { name: /^Remove admin@example.test from/ }).length).toBe(2)
     fireEvent.click(within(rail).getByRole('button', { name: 'Remove admin@example.test from Example-Linux-Admins' }))
     fireEvent.click(within(rail).getByRole('button', { name: 'Yes, remove' }))
     await waitFor(() => expect(removeUserFromGroup).toHaveBeenCalledWith('g2', 'admin@example.test'))
     await waitFor(() => expect(onRemoved).toHaveBeenCalled())
+  })
+
+  it('offers no Remove control at all while the Folder Builder add-on is off', async () => {
+    vi.mocked(useAddons).mockReturnValue({ data: { addons: { 'folder-builder': { active: false } } } } as never)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
+    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
+    await new Promise(r => setTimeout(r, 20))
+    expect(within(detail).queryByRole('button', { name: /^Remove from group/ })).toBeNull()
   })
 
   it('a service account has no last-accessed lookup and says why', () => {

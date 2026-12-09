@@ -35,7 +35,7 @@ const labels = () => screen.getAllByRole('button').map(b => b.textContent)
 
 describe('SideNav groups', () => {
   it('lists Monitor, Evidence, Build and Admin as headings, with the items under them in that order', () => {
-    renderNav({ canAdmin: true })
+    renderNav({ canAdmin: true }, { folderBuilder: true })
     expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Monitor', 'Evidence', 'Build', 'Admin'])
     const l = labels()
     const order = ['Overview', 'Audit Log', 'Compliance Reports', 'Access Explorer', 'Secrets Access', 'Service Accounts', 'Okta Admins', 'AD account changes', 'Cross-checks', 'Evidence package', 'Folder Builder', 'Updates', 'Settings']
@@ -157,9 +157,18 @@ describe('SideNav Overview entry (5.51.0)', () => {
   })
 })
 
+describe('SideNav Folder Builder add-on (5.62.0)', () => {
+  it('draws no Build group and no Folder Builder entry while the add-on is off or not installed (nothing greyed, no badge)', () => {
+    renderNav({ canAdmin: true })
+    expect(screen.queryAllByText('Folder Builder')).toHaveLength(0)
+    expect(screen.queryAllByText('Build')).toHaveLength(0)
+    expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Monitor', 'Evidence', 'Admin'])
+  })
+})
+
 describe('SideNav Okta Admins (P3)', () => {
   it('is its own item after the Access Explorer and before the Folder Builder', () => {
-    renderNav({ canAdmin: true })
+    renderNav({ canAdmin: true }, { folderBuilder: true })
     const l = labels()
     expect(l.indexOf('Okta Admins')).toBeGreaterThan(l.indexOf('Access Explorer'))
     expect(l.indexOf('Okta Admins')).toBeLessThan(l.indexOf('Folder Builder'))

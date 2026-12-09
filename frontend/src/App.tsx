@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEnvironments, useUpgradeNotice, useWhoami } from './api/hooks'
+import { useAddons, useEnvironments, useUpgradeNotice, useWhoami } from './api/hooks'
 import { isSessionExpiredError, saveAccessControl, saveEnvironmentChange, type ApiError } from './api/client'
 import { useHashRoute } from './hooks/useHashRoute'
 import { toast } from './hooks/useToast'
@@ -19,7 +19,7 @@ import { setViewerIsAdmin } from './utils/viewerRole'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { Footer } from './components/Footer'
-import { FolderBuilder } from './components/FolderBuilder'
+import { FolderBuilderRoute } from './components/FolderBuilderRoute'
 import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
 import { ServiceAccountsDashboard } from './components/ServiceAccountsDashboard'
 import { OktaAdminsReport } from './components/OktaAdminsReport'
@@ -72,6 +72,7 @@ export default function App() {
   const [evidenceResume, setEvidenceResume] = useState<EvidenceResume | null>(null)
   const { data: environments, isLoading: environmentsLoading } = useEnvironments()
   const { data: whoami } = useWhoami()
+  const { data: addons } = useAddons()
   // UI-06: the Audit Log and banner settings follow what the server will
   // actually serve this caller (verified admin, or a local-mode operator).
   const canAdmin = canAdminFrom(whoami)
@@ -205,13 +206,20 @@ export default function App() {
         for (const key of ['upgrade_status', 'upgrade_notice', 'settings_status', 'audit_log']) queryClient.invalidateQueries({ queryKey: [key] })
         return
       }
+      if (pending.action === 'folder_builder.unlock') {
+        // 5.62.0: the Folder Builder unlock (ten minutes). Back to the page the person left.
+        toast({ title: 'Folder Builder is unlocked for 10 minutes', description: 'Approved via step-up MFA.', variant: 'success' })
+        setActiveTab('builder')
+        for (const key of ['addons', 'audit_log']) queryClient.invalidateQueries({ queryKey: [key] })
+        return
+      }
       const active = typeof resp.active === 'string' ? resp.active : null
       toast({
         title: resp.activated && active ? `Connected to '${active}'` : `${pending.label}: done`,
         description: 'Approved via step-up MFA.',
         variant: 'success',
       })
-      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status']) {
+      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status', 'addons']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
     },
@@ -224,7 +232,11 @@ export default function App() {
         toast({ title: 'Saved, but could not connect', description: err.message, variant: 'error' })
         return
       }
-      setRestore(pending)
+      if (pending.action === 'folder_builder.unlock') {
+        setActiveTab('builder')   // nothing to restore: the page is where the person was
+      } else {
+        setRestore(pending)
+      }
       toast({
         title: `${pending.label}: not applied`,
         description: isSessionExpiredError(err as unknown) || reason === 'expired'
@@ -298,10 +310,13 @@ export default function App() {
         // Back without finishing the MFA step (cancelled at Okta, or the
         // tab was reopened): nothing changed on the server.
         clearPendingStepUp()
-        setRestore(pending)
+        if (pending.action === 'folder_builder.unlock') setActiveTab('builder')
+        else setRestore(pending)
         toast({
           title: `${pending.label}: not applied`,
-          description: "The MFA approval wasn't completed, so nothing changed. Your input is restored.",
+          description: pending.action === 'folder_builder.unlock'
+            ? "The MFA approval wasn't completed, so nothing was unlocked."
+            : "The MFA approval wasn't completed, so nothing changed. Your input is restored.",
           variant: 'error',
         })
       }
@@ -369,6 +384,7 @@ export default function App() {
           onReportsSubTabChange={setReportsSubTab}
           canAdmin={canAdmin}
           canViewOverview={canViewOverview}
+          folderBuilder={!!addons?.addons['folder-builder']?.active}
           updateCount={canAdmin && upgradeNotice?.update_available ? 1 : 0}
           drawerOpen={drawerOpen}
           onDrawerClose={() => setDrawerOpen(false)}
@@ -402,7 +418,7 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
           {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin}
             usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
-          {activeTab === 'builder' && <FolderBuilder />}
+          {activeTab === 'builder' && <FolderBuilderRoute canAdmin={canAdmin} />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
           {activeTab === 'logs' && canAdmin && <ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters" resetKey={JSON.stringify(route.obsQuery)}><LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} /></ObsErrorBoundary>}
           {activeTab === 'activity' && canAdmin && <ObsErrorBoundary page="Activity" bareHref="#/activity" bareLabel="Open Activity without filters" resetKey={JSON.stringify(route.obsQuery)}><ActivityPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'activity', obsQuery: q })} /></ObsErrorBoundary>}

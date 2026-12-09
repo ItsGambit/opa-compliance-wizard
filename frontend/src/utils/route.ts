@@ -59,7 +59,7 @@ export const USER_STATUSES = ['privileged', 'okta_inactive', 'service'] as const
 
 /** The Settings sections, in menu order. Who sees which is decided by the page (the same flags as the old sidebar buttons); the
  * route only knows the vocabulary. */
-export const SETTINGS_SECTIONS = ['environments', 'access_control', 'shared_permissions', 'banner', 'logging', 'alerting', 'orphaned_archives', 'about'] as const
+export const SETTINGS_SECTIONS = ['environments', 'access_control', 'shared_permissions', 'banner', 'logging', 'alerting', 'addons', 'orphaned_archives', 'about'] as const
 const SETTINGS_ENV_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export interface RouteVocabulary {
