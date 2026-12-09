@@ -25,7 +25,7 @@
   Okta client secret or token in it.
 - **Release.** A signed download of a version of the tool (`ocw-X.Y.Z.tar.gz`). **Upgrade** means installing a newer release over an
   older one.
-- **Folder Builder.** The one part of the tool that creates OPA objects (vault folders, resource groups, projects, access policies).
+- **Folder Builder.** The one part of the tool that writes: it creates OPA vault folders, resource groups, projects and access policies, and can create an Okta group. Everything else reads only.
   Everything else reads only.
 - **Compliance Reports.** The pages that show archived events as reports (MFA enforcement, provisioning, and so on), each with a table
   of User, Action, Timestamp and Affected Resource.
