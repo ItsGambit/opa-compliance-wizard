@@ -1,0 +1,18 @@
+$ python3 -I verify_evidence_package.py evidence-package.zip
+OPA Compliance Wizard evidence package verifier (format v1)
+Built 2026-12-08T23:58:10.000Z by app version 5.60.0;
+  period 2026-09-10 to 2026-12-07 (UTC, inclusive)
+Checks:
+  Files: 50 listed, 50 checked against their sha256 and byte count
+  Chain: 33 manifests link from the first record to the recorded head
+  Events: 222500 in events.ndjson; 204363 match a sealed hash;
+    18137 have no seal in this package (not verified)
+  CSV files: 23 report files; 221828 rows tie to an event
+Not verified (stated, never counted as verified):
+  Exported events with no seal in this package: 18137
+  ...
+It does not prove who produced the events, that the archive was
+never altered by someone who could rewrite it, or that
+events.ndjson holds every event of the period.
+
+RESULT: PASS

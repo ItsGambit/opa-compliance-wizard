@@ -1,0 +1,4 @@
+# The build output (exactly what is uploaded) and the local deploy settings are never committed.
+dist/
+deploy.conf
+.DS_Store

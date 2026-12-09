@@ -1,0 +1,943 @@
+"""The pages: every word a visitor reads. Layout and shared blocks first, then one section per page, then PAGES.
+Claims follow the project's README, SECURITY.md and docs/; change the docs and this file together.
+Rules for the text: US spelling, no em dashes, and never "audit-ready", "compliant" or "certified" (build.py refuses them)."""
+import html, os
+
+import assets
+from config import (ADVISORY, ASSET, BASE_URL, DOCS, DOWNLOAD_URL, FEEDBACK_LIVE, FEEDBACK_RETENTION, HERE, ISSUES, KEY_ID, PUBLIC_KEY,
+                    RELEASE_DATE, RELEASE_NOTES, REPO, VERSION)
+
+H1 = "Audit evidence and compliance reporting for Okta Privileged Access."
+SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped by SOC 2 criteria, and an evidence package your auditor can check for changes."
+# The honest line that travels with the headline wherever SOC 2 and checking a package are said prominently.
+HONEST = ("The SOC 2 grouping is a proposed mapping, not reviewed by an auditor; ISO 27001 and SOX are planned. "
+          "Checking a package shows whether its files changed since it was built, not that a control is met.")
+DISCLAIMER = "An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of Okta, Inc."
+OG_ALT = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access."
+
+
+def download_meta(extra="", guide=True):
+    how = '<li><a href="/install/#computer">How to install it</a></li>' if guide else ""
+    return (f'<p class="dl-meta">Version {VERSION}, released {RELEASE_DATE}. The release file <code>{ASSET}</code>, not GitHub\'s green Code button. {extra}</p>'
+            f'<ul class="dl-links">{how}<li><a href="/install/#verify">Check the download</a></li><li><a href="{RELEASE_NOTES}">Release notes</a></li>'
+            f'<li><a href="{REPO}/releases">All releases on GitHub</a></li><li><a href="{REPO}">View the source on GitHub</a></li></ul>')
+
+
+MARK = ('<svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path class="s" d="M16 2.5 27 6.5V15c0 7.2-4.6 12-11 14.5C9.6 27 5 22.2 5 15V6.5Z" fill="none" stroke-width="2.4" stroke-linejoin="round"/>'
+        '<path class="s" d="M11 11h10M11 15.5h10" fill="none" stroke-width="2.4" stroke-linecap="round"/>'
+        '<path class="t" d="m11.5 20.5 3 3 6-6.5" fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+I_SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'
+I_MENU = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+I_WARN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5 22 20H2Z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>'
+I_ERR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.2v.3"/></svg>'
+I_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16 9.5"/></svg>'
+
+with open(os.path.join(HERE, "verify-output.txt"), encoding="utf-8") as _f:
+    VERIFY_OUT = _f.read().rstrip()   # a shortened copy of a real lab run of tools/verify_evidence_package.py
+
+NAV = [("/", "Home"), ("/features/", "Features"), ("/install/", "Install"), ("/security/", "Security"), ("/feedback/", "Feedback")]
+
+
+def shot(name, alt, caption=None, cls=""):
+    """A product screenshot from the lab (synthetic data), as a framed card: one <picture> per theme, and CSS shows the active theme's.
+    Each has a WebP for phones (the 390 px lab capture, or the wide one scaled down), a wide WebP, and a PNG for browsers without WebP.
+    Every image is lazy, so the pictures of the other themes are never fetched."""
+    themed = assets.exists(f"product/{name}-light-w.webp")
+    out = []
+    for theme in (("light", "dark", "bold") if themed else ("all",)):
+        stem = f"product/{name}-{theme}" if themed else f"product/{name}"
+        sources = []
+        if assets.exists(stem + "-p.webp"):
+            pw, ph = assets.webp_size(stem + "-p.webp")
+            sources.append(f'<source media="(max-width: 700px)" type="image/webp" srcset="{assets.url(stem + "-p.webp")}" width="{pw}" height="{ph}">')
+        w, h = assets.png_size(stem + "-w.png")
+        sources.append(f'<source type="image/webp" srcset="{assets.url(stem + "-w.webp")}" width="{w}" height="{h}">')
+        out.append(f'<picture class="t-{theme}">{"".join(sources)}<img src="{assets.url(stem + "-w.png")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture>')
+    cap = f"<figcaption>{caption}</figcaption>" if caption else ""
+    return f'<figure class="{("shot " + cls).strip()}">{"".join(out)}{cap}</figure>'
+
+
+LAB = "Screenshot from a lab with synthetic data."
+
+
+def code(label, body, out=False):
+    cls = "code out" if out else "code"
+    btn = "" if out else '<button type="button" class="copy-btn">Copy</button>'
+    return (f'<div class="{cls}"><div class="code-head"><span>{label}</span>{btn}</div>'
+            f'<pre><code>{html.escape(body)}</code></pre></div>')
+
+
+def page(path, title, desc, body, scripts=(), noindex=False):
+    """One whole document. path is the public address ("/", "/features/"); the 404 page has none and is not indexed."""
+    cur = ' aria-current="page"'
+    nav = "".join(f'<a href="{h}"{cur if h == path else ""}>{t}</a>' for h, t in NAV)
+    canonical = BASE_URL + (path or "/")
+    seo = ('<meta name="robots" content="noindex">' if noindex else
+           f'<link rel="canonical" href="{canonical}">\n'
+           f'<meta property="og:type" content="website">\n<meta property="og:site_name" content="OPA Compliance Wizard">\n'
+           f'<meta property="og:title" content="{html.escape(title)}">\n<meta property="og:description" content="{html.escape(desc)}">\n'
+           f'<meta property="og:url" content="{canonical}">\n<meta property="og:image" content="{BASE_URL}/og.png">\n'
+           f'<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{html.escape(OG_ALT)}">\n'
+           f'<meta name="twitter:card" content="summary_large_image">')
+    extra = "".join(f'\n<script src="{assets.url(s)}" defer></script>' for s in scripts)
+    return f"""<!DOCTYPE html>
+<html lang="en" class="no-js" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(title)}</title>
+<meta name="description" content="{html.escape(desc)}">
+{seo}
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="{assets.url("fonts/inter-latin-wght-normal.woff2")}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{assets.url("site.css")}">
+<script src="{assets.url("theme.js")}"></script>
+<script src="{assets.url("site.js")}" defer></script>{extra}
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="OPA Compliance Wizard, home">{MARK}<span class="long">OPA Compliance Wizard</span><span class="short" aria-hidden="true">OCW</span></a>
+    <nav class="nav" id="nav" aria-label="Main">{nav}<a class="btn btn-ghost btn-sm" href="{REPO}">View on GitHub</a></nav>
+    <label class="theme-pick"><span class="vh">Theme</span>{I_SUN}<select id="theme-select" autocomplete="off"><option value="system">System</option><option value="light" selected>Light</option><option value="dark">Dark</option><option value="bold">Bold</option></select></label>
+    <button type="button" class="icon-btn menu-btn" aria-expanded="false" aria-controls="nav">{I_MENU}<span>Menu</span></button>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+{body}
+</main>
+<p class="vh" id="copy-status" role="status" aria-live="polite"></p>
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <a class="brand" href="/">{MARK}<span>OPA Compliance Wizard</span></a>
+        <p>Evidence for OPA audits. A community project under the MIT license, provided as is, with no warranty and no support commitment.</p>
+      </div>
+      <nav aria-label="Site">
+        <h2>This site</h2>
+        <ul><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Send feedback</a></li></ul>
+      </nav>
+      <nav aria-label="Project">
+        <h2>The project</h2>
+        <ul><li><a href="{REPO}">Source code on GitHub</a></li><li><a href="{REPO}/releases/latest">Latest release</a></li><li><a href="{REPO}/blob/main/CHANGELOG.md">Changelog</a></li><li><a href="{REPO}/blob/main/SECURITY.md">Security policy</a></li><li><a href="{REPO}/blob/main/LICENSE">MIT license</a></li></ul>
+      </nav>
+    </div>
+    <p class="disclaimer">{DISCLAIMER}</p>
+  </div>
+</footer>
+</body>
+</html>
+"""
+
+
+# ───────────────────────────────────────────────────────────────── shared blocks
+
+WINDOW = f"""<figure class="window" aria-labelledby="win-t">
+  <h2 id="win-t">Okta keeps 90 days. Many audits look back 12 months.</h2>
+  <p class="vh">A timeline of fifteen months: the three months before you start, and the twelve months after. Okta's System Log holds only the last three months. The archive holds all fifteen: the three months it backfilled on the first day and every month since.</p>
+  <div class="row" aria-hidden="true">
+    <div class="row-label"><span>One year on, what Okta's System Log still holds</span><span>3 months</span></div>
+    <div class="cells">{'<i></i>' * 12}{'<i class="okta"></i>' * 3}</div>
+  </div>
+  <div class="row" aria-hidden="true">
+    <div class="row-label"><span>What your archive holds</span><span>15 months</span></div>
+    <div class="cells">{'<i class="back"></i>' * 3}{'<i class="kept"></i>' * 12}</div>
+    <div class="axis"><span>Backfill</span><span><span>The day you start</span><span>12 months later</span></span></div>
+  </div>
+  <ul class="legend" aria-hidden="true">
+    <li><b class="k-okta"></b>Still in Okta</li><li><b class="k-back"></b>Backfilled on day one</li><li><b class="k-kept"></b>Kept by the archive</li><li><b class="k-gone"></b>No longer in Okta</li>
+  </ul>
+  <figcaption>The first sync can pull the 90 days Okta still holds. After that the archive grows every day it runs. It cannot recover anything from before that first backfill, and a day that Okta drops before the tool reads it is a gap.</figcaption>
+</figure>"""
+
+FACTS = """<dl class="facts">
+    <div><dt>90 days</dt><dd>is how long Okta keeps its System Log.</dd></div>
+    <div><dt>12 months</dt><dd>is a common audit period.</dd></div>
+    <div><dt>18 reports</dt><dd>ready to open, grouped under proposed SOC 2 criteria.</dd></div>
+    <div><dt>1 zip</dt><dd>for the auditor, with a program to check its integrity offline.</dd></div>
+  </dl>"""
+
+LIMITS = f"""<dl class="limits">
+  <div><dt>It does not write your audit report</dt><dd>It supplies the underlying evidence. It does not produce a finished SOC 2, SOX or ISO 27001 report, and it does not show that a control operated effectively.</dd></div>
+  <div><dt>The SOC 2 grouping is proposed</dt><dd>Reports are grouped under criteria CC6, CC7 and CC8 as this project's suggestion. No auditor has reviewed the mapping. ISO 27001 and SOX are planned, not mapped.</dd></div>
+  <div><dt>It cannot recover what Okta has already dropped</dt><dd>Days from before the first backfill cannot be recovered. If the tool stops running for longer than Okta's 90 days, the days Okta has since dropped are gaps.</dd></div>
+  <div><dt>The archive and evidence packages are not encrypted</dt><dd>They hold names, email addresses and activity. Keep the data folder on an encrypted disk. A package is also not signed, so send it over a channel you trust.</dd></div>
+  <div><dt>No third-party security audit</dt><dd>The code has had internal review and several AI-assisted security passes. No independent third-party audit has been performed. Start with a preview or disposable org.</dd></div>
+  <div><dt>Community project, no support commitment</dt><dd>It is not an Okta product. It is provided as is under the MIT license, by one maintainer, with no guaranteed response time.</dd></div>
+</dl>"""
+
+WAYS = f"""<div class="ways">
+  <section class="way" aria-labelledby="way-c">
+    <h3 id="way-c">On your computer</h3>
+    <p>For one person who wants to try it, build reports, or prepare evidence for an audit.</p>
+    <dl>
+      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
+      <div><dt>Daily sync</dt><dd>Runs only while the tool is open and the computer is awake. It catches up the next time you open it.</dd></div>
+      <div><dt>Sign-in</dt><dd>None. It listens on your computer only.</dd></div>
+      <div><dt>Time</dt><dd>About 10 minutes of your work, plus the first sync.</dd></div>
+    </dl>
+    <a class="btn btn-primary" href="/install/#computer">Install on your computer</a>
+  </section>
+  <section class="way" aria-labelledby="way-s">
+    <h3 id="way-s">On a server</h3>
+    <p>For a team that shares the archive, signs in with Okta, and wants it to fill every day without anyone present.</p>
+    <dl>
+      <div><dt>You need</dt><dd>A Debian 12+ or Ubuntu 22.04+ server with root access and a DNS name, an Okta Identity Engine org where you can create an app and a group, and the same five values.</dd></div>
+      <div><dt>Daily sync</dt><dd>Always.</dd></div>
+      <div><dt>Sign-in</dt><dd>Okta. Changes and upgrades ask for a second factor.</dd></div>
+      <div><dt>Time</dt><dd>About 30 minutes, plus the first sync.</dd></div>
+    </dl>
+    <a class="btn btn-ghost" href="/install/#server">Install on a server</a>
+  </section>
+</div>"""
+
+CTA = f"""<section class="sec" aria-labelledby="cta-h">
+  <div class="wrap cta">
+    <div><h2 id="cta-h">Start the archive before you need it</h2>
+    <p>Okta drops events after 90 days. The sooner the first sync runs, the more history you hold when the audit starts.</p></div>
+    <div><div class="btn-row"><a class="btn btn-primary" href="{DOWNLOAD_URL}">Download OCW {VERSION}</a><a class="btn btn-ghost" href="/install/">Read the install guide</a></div>
+    <div class="dl">{download_meta("A server needs no download: the installer fetches the release itself.")}</div></div>
+  </div>
+</section>"""
+
+
+# ───────────────────────────────────────────────────────────────── Home A
+
+def what_you_get():
+    return f"""
+    <div class="feature">
+      <div class="copy">
+        <h3>A long-term archive of Okta and OPA activity</h3>
+        <p>The tool reads the Okta System Log, and what Okta Privileged Access holds, on a schedule and keeps it for as long as you choose. The first run can backfill the 90 days Okta still has. After that each run asks only for System Log events published since the last successful sync. The OPA and Okta scans are read again each time.</p>
+        <p class="note"><b>Reads only, except Folder Builder.</b> The sync and the reports never write to your tenant. Folder Builder creates, changes and deletes objects in OPA and can create a group in Okta. You do not need it for a report.</p>
+        <a class="more" href="/features/#archive">How the archive works</a>
+      </div>
+      {shot("overview-sources", "The Overview's source table: OPA access model, evidence chain, Okta configuration, System Log archive and scheduled refresh, each with the time it was last read and a status such as Current or Intact.", "Every figure says when it was read and from which source. " + LAB)}
+    </div>
+    <div class="feature flip">
+      <div class="copy">
+        <h3>18 ready-made reports, grouped under SOC 2 criteria</h3>
+        <p>MFA enforcement, provisioning, admin privilege grants, PAM sessions, policy changes and more. Each report is a table of user, action, timestamp and affected resource, with the outcome, and exports to CSV.</p>
+        <p class="note"><b>The SOC 2 grouping is a proposed mapping.</b> It is this project's suggestion for CC6, CC7 and CC8, and no auditor has reviewed it. ISO 27001 and SOX are planned, not mapped.</p>
+        <a class="more" href="/features/#reports">See the reports</a>
+      </div>
+      {shot("reports", "The Compliance Reports list: 18 reports with their proposed SOC 2 criteria, what each covers, the number of archived events and CSV export buttons.", "Reports with their proposed criteria and event counts. " + LAB)}
+    </div>
+    <div class="feature">
+      <div class="copy">
+        <h3>An evidence package your auditor can check offline</h3>
+        <p>One zip for the audit period: the events, the report files, the archive's hash chain and a checking program the auditor runs without a network. Before it builds, a coverage check counts every day of the period and names the gaps in plain text.</p>
+        <p class="note"><b>An integrity check, nothing more.</b> It shows whether the files changed since the package was built. It cannot show who produced the events or that a control is met. A package holds names and activity, and is not encrypted or signed.</p>
+        <a class="more" href="/features/#evidence">What is in a package</a>
+      </div>
+      {shot("evidence-result", "The last step of the evidence package page: the package is ready, with its event count, size, sha256, chain head, build time and coverage of the period.", "The result page gives the package's sha256 and chain head to send by a second route. " + LAB)}
+    </div>"""
+
+
+ALSO = f"""<div class="grid3">
+  <div class="item"><h3>Who has access to what</h3><p>Access Explorer resolves OPA policies down to people, groups and resources from a stored scan, so the answer is the same after a restart.</p></div>
+  <div class="item"><h3>Okta admins and cross-checks</h3><p>Who holds an Okta admin role as of any snapshot, who also holds an OPA admin role, and who left Okta but is still an OPA principal. Candidates for review, not findings.</p></div>
+  <div class="item"><h3>Secrets and service accounts</h3><p>Who created, updated, retrieved or deleted each secret, and the rotation history of each service account, including ones since deleted.</p></div>
+  <div class="item"><h3>Folder Builder</h3><p>The only part that writes. It creates OPA vault folders, resource groups, projects and access policies, can change an existing policy, and can create an Okta group and push it to OPA. Dry run first.</p></div>
+  <div class="item"><h3>System health and alerts</h3><p>On a server, a health page with warnings before a limit is reached, the server's own redacted log, and alerts to a chat webhook or an email address.</p></div>
+  <div class="item"><h3>Signed upgrades with rollback</h3><p>Releases are signed. The server installer and every upgrade verify the signature before anything changes. A rollback puts the previous code back and never touches your data.</p></div>
+</div>"""
+
+home_a = f"""
+<section class="hero hero-a" aria-labelledby="h1">
+  <div class="wrap">
+    <div class="grid">
+      <div>
+        <h1 id="h1">{H1}</h1>
+        <p class="lede">{SUB}</p>
+        <div class="btn-row"><a class="btn btn-primary" href="{DOWNLOAD_URL}">Download OCW {VERSION}</a><a class="btn btn-ghost" href="/install/#server">Install on a server</a></div>
+        <div class="dl">{download_meta()}</div>
+        <p class="fine">{HONEST}</p>
+      </div>
+      {WINDOW}
+    </div>
+    <div class="facts-inline">{FACTS}</div>
+    {shot("overview", "The Overview page of OPA Compliance Wizard: counts of people with Okta admin roles, people with privileged OPA roles, people who hold both, people who left Okta but are still in OPA, service accounts, and 90 days held in the evidence archive, above a written summary of privileged access.", "The Overview: who holds privileged access in Okta and OPA, and whether the evidence behind it is complete. " + LAB, cls="hero-shot")}
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="get-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="get-h">What you get</h2><p>OPA Compliance Wizard keeps a long-term archive of your Okta and Okta Privileged Access activity and turns it into reports and an evidence package for your auditor.</p></div>
+    {what_you_get().strip()}
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="lim-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="lim-h">What it does not do</h2><p>Read this before you plan an audit around it.</p></div>
+    {LIMITS}
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="ways-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="ways-h">Two ways to run it</h2><p>Both need the same five values from your OPA and Okta administrators. Ask for them first: it is the slowest part of the install.</p></div>
+    {WAYS}
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="also-h">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="also-h">Also included</h2></div>
+    {ALSO}
+    <p class="mt-32"><a href="/features/"><strong>All features</strong></a></p>
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="sec-h">
+  <div class="wrap grid2">
+    <div>
+      <h2 id="sec-h">Where your credentials and data live</h2>
+      <p class="dim mt-14">The OPA key secret and the Okta API token are kept in the operating system's credential store or, on a server, the application's own encrypted keyring. The update check and alerts are off until you turn them on.</p>
+      <p class="mt-18"><a href="/security/"><strong>Read the security page</strong></a></p>
+    </div>
+    <div class="callout warn">{I_WARN}<div><h3>The archive itself is not encrypted</h3><p>It holds people's names, email addresses and activity. Keep the data folder on an encrypted disk, such as FileVault, BitLocker or LUKS, and back it up: it is the only copy of events older than Okta's 90 days.</p></div></div>
+  </div>
+</section>
+{CTA}
+"""
+
+# ───────────────────────────────────────────────────────────────── Features
+
+features = f"""
+<section class="page-head">
+  <div class="wrap">
+    <h1>What each part does</h1>
+    <p class="lede">The pages of the dashboard, in the order most people meet them. Every screenshot comes from a lab with synthetic data.</p>
+    <ul class="toc" aria-label="On this page">
+      <li><a href="#archive">Archive</a></li><li><a href="#reports">Reports</a></li><li><a href="#evidence">Evidence package</a></li><li><a href="#overview">Overview</a></li><li><a href="#access">Access and admins</a></li><li><a href="#builder">Folder Builder</a></li><li><a href="#server">On a server</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="archive" aria-labelledby="f-archive">
+  <div class="wrap">
+    <div class="feature top">
+      <div class="copy">
+        <h2 id="f-archive">The archive</h2>
+        <p>Okta's System Log keeps 90 days of history. The archive is a local database that keeps what the tool reads for as long as you choose.</p>
+        <ul>
+          <li><strong>Three ways to start:</strong> backfill the last 90 days from the live Okta API, import a System Log CSV you exported, or start fresh from today.</li>
+          <li><strong>One refresh, three parts:</strong> the OPA scan, the Okta scan and the System Log sync, each reported on its own. The daily run does the same job.</li>
+          <li><strong>Scope:</strong> store only the event types the reports use, or every event type.</li>
+          <li><strong>Retention:</strong> a time window, a size cap, or both. Events the reports use are never pruned automatically.</li>
+        </ul>
+        <p class="note"><b>Good to know.</b> On a computer the daily sync runs only while the tool is open. On a server it runs every day by itself.</p>
+        <a class="more" href="{DOCS}features.md">Sync settings in the docs</a>
+      </div>
+      {shot("sync-settings", "The sync settings page of an environment: scheduled refresh turned on and set to every 6 hours, the choice between curated events only and everything, and the retention fields.", "Sync settings for one environment: schedule, scope and retention. " + LAB)}
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="reports" aria-labelledby="f-reports">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="f-reports">Compliance reports</h2><p>18 reports over the archive, each tied to a set of real Okta and OPA event types. You do not need to know event-type names or write a query.</p></div>
+    <div class="catalog">
+      <div class="cat wide"><h3>CC6, access controls <small>12 reports, 13 in the app</small> <span class="tag">Proposed mapping</span></h3>
+        <ul><li>MFA Enforcement</li><li>Provisioning and De-provisioning</li><li>Role/Group Changes</li><li>Admin Privilege Grants</li><li>JIT Access Requests</li><li>API Token Lifecycle</li><li>PAM Secrets</li><li>PAM JIT Access (Checkout/Checkin)</li><li>PAM Credential Reveals</li><li>Client Enrollment</li><li>Device Management</li><li>Credential Rotation</li></ul></div>
+      <div class="cat"><h3>CC7, system operations <small>4 reports</small> <span class="tag">Proposed mapping</span></h3>
+        <ul><li>Session Activity</li><li>Threat Detection</li><li>PAM Sessions</li><li>Active Directory Sync Activity</li></ul></div>
+      <div class="cat"><h3>CC8, change management <small>2 reports</small> <span class="tag">Proposed mapping</span></h3>
+        <ul><li>Policy Modifications</li><li>PAM Policy Modifications</li></ul></div>
+    </div>
+    <p class="small dim mt-16 measure-wide">Each report is grouped here by the first criterion it lists. The app's CC6 tab shows 13, because Threat Detection also maps to CC6.6. The mapping ships as a versioned data file with every release, with a methodology note and the known limits of each report. ISO 27001 and SOX are planned, not mapped.</p>
+    <div class="feature top mt-fluid">
+      <div class="copy">
+        <h3>One report, in the shape audit requests use</h3>
+        <p>Open a report to get a date range and a table of user, action, timestamp and affected resource, with the outcome as a word. Export the whole range as CSV.</p>
+        <p>Each report says which criteria it is proposed for, how its rows are chosen, and what it cannot show.</p>
+      </div>
+      {shot("report", "The MFA Enforcement report: its proposed mapping to SOC 2 CC6.1, its known limits, a date range, and a table of user, action, timestamp, affected resource and outcome.", "The MFA Enforcement report with its known limits above the table. " + LAB)}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="evidence" aria-labelledby="f-evidence">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="f-evidence">The evidence package</h2><p>One zip file for an audit period, built in six steps: framework, period, coverage check, control matrix, build, result.</p></div>
+    <div class="feature top">
+      <div class="copy">
+        <h3>A coverage check before anything is built</h3>
+        <p>The tool counts each day of the period: covered with events, covered with zero events, pruned by retention, not covered, before the archive began, or after the last successful sync. Gap days need an explicit confirmation, and the package lists them as gaps.</p>
+        <p>The wording of every state is text, not color.</p>
+      </div>
+      {shot("evidence-coverage", "Step 3 of the evidence package page: the coverage check for the chosen period, with the number of days covered with events, with zero events, pruned and not covered.", "Step 3, the coverage check. " + LAB)}
+    </div>
+    <div class="feature flip top">
+      <div class="copy">
+        <h3>The control matrix</h3>
+        <p>What each SOC 2 criterion will hold: its reports and the number of rows. A report that maps to two criteria appears under both. Every mapping is labelled proposed.</p>
+      </div>
+      {shot("evidence-matrix", "Step 4 of the evidence package page: a control matrix listing SOC 2 criteria with the reports and row counts each will hold, labelled as a proposed mapping.", "Step 4, the control matrix. " + LAB)}
+    </div>
+    <div class="feature top">
+      <div class="copy">
+        <h3>An integrity check the auditor runs offline</h3>
+        <p>The package includes a checking program: one file that uses only the Python standard library. It detects accidental or partial change and checks the exported events against the archive's hash chain as it stood when the package was built.</p>
+        <p class="note"><b>What the check cannot show.</b> That a control is met, who produced the events, or that the file holds every event of the period. The package is not signed and its hashes are unkeyed. Compare the zip's sha256 and the chain head with the server's build log.</p>
+        <a class="more" href="{DOCS}evidence-package.md">The administrator's guide to evidence packages</a>
+      </div>
+      <div>{code("What the auditor runs (output from the lab package)", VERIFY_OUT, out=True)}
+      <p class="small dim mt-12">Why some events are "not verified" here: the lab archive stores every event type, and the archive seals only the event types the reports use. Events outside that set are exported but have no seal, so the verifier lists them and never counts them as verified.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="overview" aria-labelledby="f-overview">
+  <div class="wrap">
+    <div class="feature top">
+      <div class="copy">
+        <h2 id="f-overview">The Overview</h2>
+        <p>Okta and OPA privileged access in one place: who can change the gate, who can open the vault, who holds both, and whether the evidence behind it is complete.</p>
+        <ul>
+          <li>Counts of Okta admin role holders, privileged OPA users and people who hold both.</li>
+          <li>People who left Okta but are still OPA principals.</li>
+          <li>Archive coverage for the last 90 days and the state of the evidence chain.</li>
+          <li>A written paragraph of the same figures to copy, and a one-page PDF.</li>
+        </ul>
+        <p class="note"><b>Counts first.</b> Everything is read from stored snapshots and the archive and stamped with its time. Lists of people are behind a click, for administrators only, and every read is audited.</p>
+      </div>
+      {shot("overview-charts", "Three charts on the Overview: admin role holders per snapshot, Okta admin privilege grants and revokes per week, and OPA access requests per week, above the audit period coverage ring showing 90 of 90 days.", "Weekly charts from the archive, and coverage of the last 90 days. " + LAB)}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="access" aria-labelledby="f-access">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="f-access">Access and admins</h2><p>Questions that need both Okta and OPA to answer.</p></div>
+    <div class="feature top">
+      <div class="copy">
+        <h3>Access Explorer</h3>
+        <p>Who can reach what in OPA: resource groups, projects, resources, policies, users and groups. It opens from a stored scan that resolves each policy rule down to the resources it grants.</p>
+        <h3 class="mt-28">Secrets access and service accounts</h3>
+        <p>For a project, every secret and folder with who created, updated, retrieved and deleted it. For the tenant, every SaaS and Okta service account with its reveals, checkouts and rotation history. Both include items that no longer exist.</p>
+      </div>
+      {shot("access", "Access Explorer with one user selected: the policies that grant them access, through which group, and the servers they can reach with the date each was last used.", "One person's access, resolved through groups and policies. " + LAB)}
+    </div>
+    <div class="feature flip top">
+      <div class="copy">
+        <h3>Okta admins and cross-checks</h3>
+        <p>Who holds an administrator role in Okta, as of any date there is a snapshot for, with the role's scope and whether access is standing or time-bound. A second table lists the Okta admins who also hold an OPA admin role.</p>
+        <p>The cross-check lists people who are still OPA principals although their Okta user is deprovisioned, suspended or gone.</p>
+        <p class="note"><b>Candidates for review, not findings.</b> Whether a combination is acceptable is your call. The Okta Admins report needs a token whose admin can view role assignments.</p>
+      </div>
+      {shot("okta-admins", "The Okta Admins report: tiles for 14 admins and 16 assignments, a table of Okta admins who also hold an OPA admin role, and a table of each admin with role, scope, access type and evidence in the archive.", "Okta admin role holders from a stored snapshot. " + LAB)}
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="builder" aria-labelledby="f-builder">
+  <div class="wrap">
+    <div class="feature top">
+      <div class="copy">
+        <h2 id="f-builder">Folder Builder</h2>
+        <p>The one part of the tool that writes to OPA. It creates vault folders, resource groups, projects and access policies from a CSV file or a visual tree. A command-line tool does the same folder creation.</p>
+        <ul>
+          <li>Load the current structure, or a CSV, into the tree editor.</li>
+          <li><strong>Preview (dry run)</strong> shows what exists and what would be created.</li>
+          <li><strong>Create Folders</strong> sits behind a confirmation and reports created, skipped or error per folder.</li>
+          <li><strong>Assign access</strong> creates a policy or adds your group to an existing one. Principals apply to the whole policy, so the group also gains what the policy's other rules grant; the dialog says how many before you commit.</li>
+          <li><strong>New Group</strong> creates the group in Okta and sets up its push to OPA.</li>
+        </ul>
+        <div class="callout warn mt-20">{I_WARN}<div><h3>It makes real changes</h3><p>Folder Builder creates and deletes real objects in your OPA and Okta tenant through real API calls. Review what it will do before you run it against production.</p></div></div>
+      </div>
+      {shot("builder", "Folder Builder with a resource group and project chosen and the current folder tree loaded: nested folders, each with a description field and a policy badge, above the Preview (dry-run) and Create Folders buttons.", "A project's folder tree loaded into the editor. " + LAB)}
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="server" aria-labelledby="f-server">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="f-server">On a server</h2><p>What a team install adds to the dashboard.</p></div>
+    <div class="feature top">
+      <div class="copy">
+        <h3>System health, logs and alerts</h3>
+        <p>A health page shows the server's process, archive database, disk, background jobs, Okta and OPA connections, updater and clock, each as OK, Warning, Critical, Unknown or Off, with the reading and what to do.</p>
+        <p>Alerts go to a chat webhook or an email address, and are off until you set one.</p>
+        <p class="note"><b>A stopped server cannot alert.</b> Add an outside check on <code>/healthz</code> as well.</p>
+      </div>
+      {shot("health", "The System health page: an overall OK line, then Process, Archive database, Disk, Background jobs, Okta and OPA connections, Updater, Time, Runtime, Alerting and Last restart, each marked OK.", "System health, group by group. " + LAB)}
+    </div>
+    <div class="feature flip top">
+      <div class="copy">
+        <h3>Sign-in, roles and the audit log</h3>
+        <p>People sign in with Okta. Each environment is private to the person who created it unless they share it, and an Okta group decides who is an administrator. By default, people an environment is shared with can use Folder Builder with the owner's credentials; administrators can turn that off under Shared permissions. Changes in Settings and upgrades ask for a fresh second factor.</p>
+        <p>The Audit Log lists every write action taken in the app, newest first.</p>
+        <h3 class="mt-28">Updates</h3>
+        <p>The Updates page shows the installed version and the latest release, upgrades now or on a schedule after an MFA approval, and keeps the history. The update check is off until an administrator turns it on.</p>
+      </div>
+      <div class="stack">{shot("mfa-gate", "The Updates page on a server before it is unlocked: a card titled Unlock Updates with MFA explains that you will be sent to Okta and back, that the unlock lasts 10 minutes, and that every save still asks again.", "Updates and protected Settings sections open only after a fresh second factor. " + LAB)}
+      {shot("activity", "The Activity page: a timeline in plain sentences of what the server did, such as starts and stops, evidence packages built and scheduled refreshes, each with a reference that links to the logs and the audit log.", "Activity: what the server did and when, in plain sentences. " + LAB)}</div>
+    </div>
+  </div>
+</section>
+{CTA}
+"""
+
+# ───────────────────────────────────────────────────────────────── Install
+
+# The docs write ocw-X.Y.Z.tar.gz and tell the reader to use the real file name; the site fills in the version it links to.
+C_UNPACK = f"mkdir -p ~/opa-wizard && tar -xzf ~/Downloads/{ASSET} -C ~/opa-wizard && cd ~/opa-wizard"
+C_UNPACK_WIN = r"cd $HOME\Downloads; mkdir $HOME\opa-wizard; tar -xzf (Get-ChildItem ocw-*.tar.gz).Name -C $HOME\opa-wizard; cd $HOME\opa-wizard"
+C_START = "python3 launch.py"
+C_START_OUT = "Frontend build is up to date.\nStarting OPA Compliance Wizard server...\n...\nPress Ctrl+C to stop."
+C_SERVER = f"curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh && sudo bash get-ocw.sh"
+C_SERVER_OUT = "the backend is active and answers /api/version as X.Y.Z\n\nDone. OPA Compliance Wizard X.Y.Z is installed and the backend is running."
+C_REDIRECT = "https://opa.example.com/authorization-code/callback\nhttps://opa.example.com/login"
+C_ENV = "sudoedit /etc/opa-compliance-wizard.env"
+C_GATE = "sudo systemctl enable --now opa-auth-gate"
+# The docs show these five lines as one block. Here the check and the run are separate blocks, and the check is chained with &&,
+# so a paste cannot run the installer after a failed check. Each command is unchanged from docs/verifying-releases.md.
+C_VERIFY = f"""curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh
+curl -fsSLO {REPO}/releases/latest/download/get-ocw.sh.minisig
+minisign -Vm get-ocw.sh -P {PUBLIC_KEY} -H && less get-ocw.sh"""
+C_VERIFY_RUN = "sudo bash get-ocw.sh"
+C_VERIFY_TAR = f"minisign -Vm {ASSET} -P {PUBLIC_KEY} -H"
+C_UP_SERVER = "sudo ocw-updater stage <version>\nsudo ocw-updater apply <version>"
+C_UP_PC = "python3 launch.py upgrade --check\npython3 launch.py upgrade"
+
+install = f"""
+<section class="page-head">
+  <div class="wrap">
+    <h1>Install OPA Compliance Wizard</h1>
+    <p class="lede">Run it on your own computer to try it, or on a server for a team. The commands on this page are the ones in the project's install guides; the guides have every detail and what to do if a step fails.</p>
+    <ul class="toc" aria-label="On this page">
+      <li><a href="#need">What to get first</a></li><li><a href="#computer">On your computer</a></li><li><a href="#server">On a server</a></li><li><a href="#verify">Check a download</a></li><li><a href="#upgrade">Upgrade</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="need" aria-labelledby="i-need">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="i-need">What to get before you start</h2><p>Both installs ask for the same five things. Administrators own them, so ask first: it is the slowest part of the whole install.</p></div>
+    <div class="table-wrap"><table class="table-stack">
+      <thead><tr><th scope="col">Get this</th><th scope="col">From</th><th scope="col">Looks like</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">OPA base domain</th><td data-l="From">OPA administrator</td><td data-l="Looks like"><code>yourorg.pam.okta.com</code>, without <code>https://</code></td></tr>
+        <tr><th scope="row">OPA team name</th><td data-l="From">OPA administrator</td><td data-l="Looks like"><code>yourteam-pam</code></td></tr>
+        <tr><th scope="row">OPA service-user key ID and key secret</th><td data-l="From">OPA administrator</td><td data-l="Looks like">Two long strings. The secret is shown once.</td></tr>
+        <tr><th scope="row">Okta URL</th><td data-l="From">Okta administrator</td><td data-l="Looks like"><code>https://yourorg.okta.com</code>, not the <code>-admin</code> address</td></tr>
+        <tr><th scope="row">Okta API token</th><td data-l="From">Okta administrator</td><td data-l="Looks like">One long string, shown once</td></tr>
+      </tbody>
+    </table></div>
+    <div class="grid2 mt-28">
+      <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The sync and the reports only read. Folder Builder is the only part that creates, changes or deletes anything in OPA or Okta, and you will not open it for a first report.</p></div></div>
+      <div class="callout warn">{I_WARN}<div><h3>Use a dedicated admin account for the Okta token</h3><p>A token has the permissions of the admin who creates it. It stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
+    </div>
+    <p class="mt-20"><a href="{DOCS}what-you-need.md"><strong>Who to ask, and a message you can copy</strong></a></p>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
+  <div class="wrap">
+    <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 10 minutes of your work, plus the first sync.</p></div>
+    <p class="dim narrow mb-36">You need Windows 10 or newer, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
+    <ol class="steps narrow measure-wide">
+      <li><h3>Download the release file and unpack it</h3>
+        <p>Download the release file. Do not use GitHub's green Code button or the "Source code" files: they have no finished web pages and would need Node.js to build them.</p>
+        <p class="mt-16"><a class="btn btn-primary" href="{DOWNLOAD_URL}">Download OCW {VERSION}</a></p>
+        <div class="dl">{download_meta(guide=False)}</div>
+        <p class="mt-16">Unpack it into a new, empty folder.</p>
+        {code("Mac or Linux (Terminal)", C_UNPACK)}
+        {code("Windows (PowerShell)", C_UNPACK_WIN)}
+      </li>
+      <li><h3>Start it</h3>
+        <p>On Windows you can double-click <code>Start OPA Compliance Wizard.bat</code> instead. The first start asks two questions: answer <code>n</code> to installing Node.js and <code>y</code> to creating the Python environment.</p>
+        {code("Mac or Linux, in that folder", C_START)}
+        {code("What you should see at the end", C_START_OUT, out=True)}
+        <p>Your browser opens at <code>http://127.0.0.1:8766/</code>. Leave the terminal window open: closing it stops the tool.</p>
+      </li>
+      <li><h3>Connect OPA and Okta</h3>
+        <p>Fill in the form from the five values and choose <strong>Save &amp; Connect</strong>. Fill in the Okta URL and the Okta API token even though the form calls them optional: the archive and every Okta report need them. The tool tests the connection straight away. The key secret and token go into your computer's encrypted credential store, not into a file.</p>
+      </li>
+      <li><h3>Fill the archive</h3>
+        <p>Under <strong>Settings</strong>, <strong>Environments</strong>, open the sync settings, turn on <strong>Enable scheduled refresh</strong> and choose <strong>Backfill last 90 days (live)</strong>. When it finishes, choose <strong>Sync now</strong> once. A very busy org can take well over an hour for the log.</p>
+      </li>
+    </ol>
+    <div class="callout mt-36 measure-wide">{I_ERR}<div><h3>One limit to know first</h3><p>On a computer the daily sync runs only while the tool is open and the computer is awake. The next time it is open it fetches everything Okta published since the last sync, so nothing is lost as long as you open it within Okta's 90 days.</p></div></div>
+    <p class="mt-20"><a href="{DOCS}install-computer.md"><strong>The full guide: Install on your computer</strong></a></p>
+  </div>
+</section>
+
+<section class="sec" id="server" aria-labelledby="i-server">
+  <div class="wrap">
+    <div class="split-head"><h2 id="i-server">On a server</h2><p>About 30 minutes, plus the first sync.</p></div>
+    <p class="dim narrow mb-14">You need a Debian 12 or newer, or Ubuntu 22.04 or newer, server with root access, 2 GB of free disk, outbound HTTPS, and a DNS name decided in advance. You also need an Okta Identity Engine org where you can create an app and a group.</p>
+    <ul class="dim narrow list-tight">
+      <li>x86-64 or ARM with systemd, and <code>curl</code> and <code>python3</code> already installed.</li>
+      <li>Ports 80 and 443 reachable by the people who sign in, and outbound HTTPS to GitHub, PyPI, your distribution's mirrors and your Okta org.</li>
+      <li>Containers, WSL1, Alpine and Red Hat family systems are refused by the installer; the manual guide covers those.</li>
+    </ul>
+    <p class="narrow mt-12 mb-14"><a href="{DOCS}install-server.md#before-you-start">The full list: Before you start</a></p>
+    {code("How it fits together", "browser  ->  nginx (HTTPS, port 443)  ->  login gate (checks you with Okta)  ->  backend (the app, 127.0.0.1:8766)", out=True)}
+    <ol class="steps measure-wide mt-40">
+      <li><h3>Prepare Okta</h3>
+        <p>Create an admin group and an OIDC web application with these two redirect addresses, require a second factor in its authentication policy, and create an API token. <code>opa.example.com</code> stands for your server's name.</p>
+        <ul>
+          <li><strong>Assignments:</strong> include the admin group and yourself, or your first sign-in is refused.</li>
+          <li><strong>Authorization server:</strong> the tool signs people in through the one named <code>default</code>. If your org has none, add <code>OKTA_AUTH_SERVER=org</code> to the settings file in step 3, or sign-in ends in <code>access_denied</code>.</li>
+        </ul>
+        {code("Sign-in and sign-out redirect URIs", C_REDIRECT, out=True)}
+      </li>
+      <li><h3>Run the installer</h3>
+        <p>This downloads a short script and then runs it. It does not pipe anything into a shell, so you can read <code>get-ocw.sh</code> first. It checks the release's signature before installing anything, and shows you a plan to accept.</p>
+        {code("On the server", C_SERVER)}
+        {code("What you should see at the end", C_SERVER_OUT, out=True)}
+      </li>
+      <li><h3>Fill in the Okta settings</h3>
+        <p>Set your Okta org URL, the app's client ID and the admin group ID in the settings file. Leave the generated secrets alone.</p>
+        {code("As root", C_ENV)}
+      </li>
+      <li><h3>Store the two Okta secrets</h3>
+        <p>The client secret and the API token go into the application's own encrypted keyring, not into the settings file. The guide has the two commands; each asks for the secret with hidden typing.</p>
+      </li>
+      <li><h3>Start the login gate</h3>
+        {code("On the server", C_GATE)}
+      </li>
+      <li><h3>Sign in and add your first environment</h3>
+        <p>Open <code>https://opa.example.com</code>, sign in through Okta, and add your OPA and Okta connection. After the first sync the server syncs every day by itself.</p>
+      </li>
+    </ol>
+    <div class="callout warn mt-36 measure-wide">{I_WARN}<div><h3>The installer runs as root and has had no independent audit</h3><p>Read its plan before you accept it. It has been tested end to end on a real Debian 13 x86-64 server; Ubuntu and ARM are covered by automated tests, not yet by a real-machine install.</p></div></div>
+    <p class="mt-20"><a href="{DOCS}install-server.md"><strong>The full guide: Install on a server</strong></a></p>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="verify" aria-labelledby="i-verify">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="i-verify">Check a download</h2><p>The server installer and every upgrade check signatures for you. What you can check only by hand is a first download: the installer script on a server, or the release file on a computer.</p></div>
+    <div class="measure-wide">
+      <h3>The release signing key</h3>
+      <p class="dim mt-8">Every release file and the installer script are signed with one key. This is its public key line, in the form <code>minisign</code> takes after <code>-P</code>. The key's id is <code>{KEY_ID}</code>.</p>
+      {code("Release signing public key", PUBLIC_KEY)}
+      <h3 class="mt-36">The server installer script</h3>
+      <p class="dim mt-8">You need <code>minisign</code> (<code>sudo apt-get install minisign</code> on recent Debian and Ubuntu). Download the script and its signature, check it, and read it.</p>
+      {code("1. Check get-ocw.sh and read it", C_VERIFY)}
+      <p class="dim mt-16">minisign should print <code>Signature and comment signature verified</code>. If it prints anything else, stop: do not run the script, and report it privately.</p>
+      {code("2. Run it only if the check passed", C_VERIFY_RUN)}
+      <h3 class="mt-36">The release file on a computer</h3>
+      <p class="dim mt-8">Download <a href="{DOWNLOAD_URL}.minisig">the signature file</a> (<code>{ASSET}.minisig</code>) into the same folder as the release file, then run this there.</p>
+      {code("With minisign", C_VERIFY_TAR)}
+      <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only proves the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
+      <p class="mt-18"><a href="{DOCS}verifying-releases.md"><strong>Verifying releases, in full</strong></a></p>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="upgrade" aria-labelledby="i-upgrade">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="i-upgrade">Upgrade</h2><p>Nothing changes by itself: the update check is off until you turn it on, and nothing is installed until you approve it.</p></div>
+    <div class="callout error mb-28 measure-wide">{I_ERR}<div><h3>Running 5.59.0 or 5.59.1 on a server?</h3><p>Do not use the Updates page, and do not restart the service. Those two versions have a fault that can damage the archive when an upgrade or a restart follows. Follow <a href="{DOCS}upgrading.md#upgrading-from-5590-or-5591">Upgrading from 5.59.0 or 5.59.1</a> first; there is no other supported route.</p></div></div>
+    <div class="grid2">
+      <div><h3>A server</h3><p class="dim mt-8">Use the <strong>Updates</strong> page in the app, or the updater from a shell.</p>{code("On the server", C_UP_SERVER)}</div>
+      <div><h3>A computer</h3><p class="dim mt-8">Check for a newer release, then upgrade. On Windows use <code>py -3</code>.</p>{code("In the tool's folder", C_UP_PC)}</div>
+    </div>
+    <p class="note measure-wide mt-28"><b>Rollback is code only.</b> A rollback puts the previous code back and never touches your data. Restoring data is a separate, typed decision, and it loses everything archived since the upgrade. The one exception, from 5.60.0: if the archive is found damaged right after the old version stops, the updater may put back the copy it took minutes earlier, and only when it can show nothing was written in between.</p>
+    <p class="mt-20"><a href="{DOCS}upgrading.md"><strong>Upgrading, rolling back and installing without internet</strong></a></p>
+  </div>
+</section>
+"""
+
+# ───────────────────────────────────────────────────────────────── Security
+
+security = f"""
+<section class="page-head">
+  <div class="wrap">
+    <h1>Security, stated plainly</h1>
+    <p class="lede">What the tool reads and writes, where it keeps credentials and data, how releases are signed, and what has not been reviewed.</p>
+    <ul class="toc" aria-label="On this page">
+      <li><a href="#status">Review status</a></li><li><a href="#tenant">Your tenant</a></li><li><a href="#stored">Credentials and data</a></li><li><a href="#server">A server install</a></li><li><a href="#releases">Signed releases</a></li><li><a href="#packages">Evidence packages</a></li><li><a href="#report">Report a vulnerability</a></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="status" aria-labelledby="s-status">
+  <div class="wrap grid2">
+    <div>
+      <h2 id="s-status">Review status</h2>
+      <div class="prose mt-16">
+        <p>The security-sensitive code has had internal review and several AI-assisted security passes, with findings checked against the code and fixed. The changelog lists the fixes.</p>
+        <p>This is a community project with one maintainer. Only the latest released version receives fixes.</p>
+      </div>
+    </div>
+    <div class="callout warn">{I_WARN}<div><h3>No independent third-party security audit has been performed</h3><p>If you evaluate this for a production tenant, start with a disposable or preview org, read the code yourself, and report anything worrying privately. Two parts deserve the most caution because they run as root: the installer and the updater.</p></div></div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="tenant" aria-labelledby="s-tenant">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="s-tenant">What it does in your tenant</h2></div>
+    <div class="grid3">
+      <div class="item"><h3>Reports and the archive only read</h3><p>The sync, the scans and every report read from Okta and OPA with the credentials you give an environment. Nothing is written to either.</p></div>
+      <div class="item"><h3>Folder Builder writes</h3><p>It creates OPA vault folders, resource groups, projects and access policies, and can change an existing policy: adding a group to one widens everything that policy grants. It can also create an Okta group and push it to OPA. These are real API calls that create and delete real objects. Preview first.</p></div>
+      <div class="item"><h3>What it can see is up to you</h3><p>The OPA service user and the Okta admin behind the token limit what the tool can read. Each screen says what it could not read.</p></div>
+    </div>
+    <p class="small dim mt-28 measure-wide">The project has not documented a minimum OPA role or a minimum built-in Okta role. Reports were tested with an OPA service user in a group holding <code>pam_admin</code>. The Okta Admins report needs a Super Administrator token, or a custom role with <code>okta.iam.read</code> plus permission to read users.</p>
+  </div>
+</section>
+
+<section class="sec" id="stored" aria-labelledby="s-stored">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="s-stored">Where credentials and data are stored</h2></div>
+    <div class="table-wrap"><table class="table-stack">
+      <thead><tr><th scope="col">What</th><th scope="col">Where it is kept</th><th scope="col">What to know</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">OPA key secret and Okta API token</th><td data-l="Where">The operating system's encrypted credential store: Windows Credential Locker, macOS Keychain or the Linux Secret Service. On a server, the application's own keyring.</td><td data-l="Know">Never written to disk in plain text. This protects secrets at rest only: on an unlocked computer, any process running as you can read what your keychain holds.</td></tr>
+        <tr><th scope="row">The archive</th><td data-l="Where">A local database in the data folder, on your computer or server.</td><td data-l="Know">Not encrypted by the tool. It holds names, email addresses and activity. Keep it on an encrypted disk and back it up.</td></tr>
+        <tr><th scope="row">The audit log</th><td data-l="Where">A plain file in the data folder.</td><td data-l="Know">Every write action taken in the app. It has no integrity protection of its own; keep it in your backups.</td></tr>
+        <tr><th scope="row">Server settings file</th><td data-l="Where">One file readable by its owner only (mode 0600).</td><td data-l="Know">It holds three generated secrets. Protect it and back it up like a password.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="server" aria-labelledby="s-server">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="s-server">On a server</h2><p>A computer install listens on <code>127.0.0.1</code> only and has no sign-in. A server install adds the following.</p></div>
+    <div class="grid3">
+      <div class="item"><h3>Okta sign-in in front of everything</h3><p>nginx is the only part the network can reach. It asks the login gate whether the visitor is signed in through Okta before a request reaches the app.</p></div>
+      <div class="item"><h3>A second factor for changes</h3><p>Settings changes, upgrades and evidence package builds ask for a fresh MFA approval through Okta's step-up.</p></div>
+      <div class="item"><h3>Private by default</h3><p>Each environment is private to the person who created it unless they share it. By default, people it is shared with can also write to OPA and Okta with the owner's credentials, for example through Folder Builder. Administrators can turn that off under Shared permissions.</p></div>
+      <div class="item"><h3>A log that leaves people out</h3><p>By design the server's own log never holds passwords, tokens, keys, request bodies, cookies, names, email addresses, client IP addresses or archived events. Redaction by pattern can miss a name printed without quotes, and the host's own journal keeps its own copy of warnings.</p></div>
+      <div class="item"><h3>Off until you turn it on</h3><p>The update check and alerts are off until an administrator turns them on. A support bundle for a failed upgrade is redacted, and it is never sent automatically.</p></div>
+      <div class="item"><h3>The app cannot rewrite itself</h3><p>A small root-run updater stages a signed release, switches versions, health-checks and rolls back. The web application asks it through an inbox.</p></div>
+    </div>
+    <p class="note measure-wide mt-32"><b>On an older Classic Engine org</b> the step-up may not prompt, so a change or upgrade may go through without a second-factor check. The server install is written for Okta Identity Engine.</p>
+  </div>
+</section>
+
+<section class="sec" id="releases" aria-labelledby="s-releases">
+  <div class="wrap grid2">
+    <div>
+      <h2 id="s-releases">Signed releases</h2>
+      <div class="prose mt-16">
+        <p>Every release is a tarball with a signature, and a manifest inside it lists the checksum of every file. The server installer verifies the signature before it unpacks anything, and every upgrade is verified before anything changes.</p>
+        <p>The signing key is held in a cloud key service, and no GitHub credential can use it. A second key, held at a different cloud provider, can only sign a revocation: a notice that the main key must no longer be trusted.</p>
+        <p>Python packages are installed with <code>pip --require-hashes</code> from the hash-pinned list inside the signed release. They are not checked again against the signed manifest after install; that re-check is planned.</p>
+        <p><a href="/install/#verify"><strong>Check a download by hand</strong></a></p>
+      </div>
+    </div>
+    <div class="stack">
+      {shot("maintenance", "The maintenance page shown while an upgrade switches versions: it says the service is being upgraded, when it started and which step it is on.", "What people see while an upgrade switches versions. Rendered in the lab.")}
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="packages" aria-labelledby="s-packages">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="s-packages">Evidence packages</h2><p>What a package is, and what it is not.</p></div>
+    <dl class="limits">
+      <div><dt>It holds personal data and is not encrypted</dt><dd>Names, email addresses, IP addresses, places and what people did. Whoever has the file has the data. There is no redaction: for someone who should see less, build a shorter period.</dd></div>
+      <div><dt>It is not signed, and the hashes are unkeyed</dt><dd>Someone who can rewrite the whole package and recompute every hash can produce one that passes the check. The server's build log is the only independent record.</dd></div>
+      <div><dt>A build needs permission, and MFA on a server</dt><dd>The environment's owner can always build. Other people need two permissions, and the second is off by default.</dd></div>
+      <div><dt>It stays on the server for 15 minutes</dt><dd>A finished package is available only to the person who built it, then the file is deleted. A downloaded package is outside the server's control.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="sec" id="report" aria-labelledby="s-report">
+  <div class="wrap grid2">
+    <div>
+      <h2 id="s-report">Report a vulnerability</h2>
+      <div class="prose mt-16">
+        <p>Do not open a public issue, and do not use the feedback form on this site. Report it privately through GitHub Security Advisories for the repository.</p>
+        <p>A genuine effort will be made to acknowledge a report promptly and fix a confirmed issue, but there is no guaranteed response time.</p>
+      </div>
+      <div class="btn-row mt-22"><a class="btn btn-primary" href="{ADVISORY}">Open a private advisory on GitHub</a><a class="btn btn-ghost" href="{REPO}/blob/main/SECURITY.md">Read the security policy</a></div>
+    </div>
+    <div class="callout error">{I_ERR}<div><h3>Never put a secret in a report</h3><p>No token, key or customer data. If a failed upgrade is part of the report, attach the redacted support bundle the updater builds, not raw logs or files from the server, and read the bundle before you attach it.</p></div></div>
+  </div>
+</section>
+"""
+
+# ───────────────────────────────────────────────────────────────── Feedback
+
+def err(id_):
+    return f'<p class="err" id="{id_}" hidden>{I_ERR}<span></span></p>'
+
+
+FEEDBACK_HEAD = """
+<section class="page-head">
+  <div class="wrap">
+    <h1>Send feedback</h1>
+    <p class="lede">Tell the maintainer what broke, what is missing, or what worked. This is not a support desk, and there is no promised response time.</p>
+  </div>
+</section>
+"""
+
+FEEDBACK_ASIDE_SECURITY = f"""<h2>Found a security problem?</h2>
+        <p>{"Do not send it through this form or a public issue." if FEEDBACK_LIVE else "Do not put it in a public issue."} Report it privately so it can be fixed before it is public.</p>
+        <p class="mt-12"><a href="{ADVISORY}"><strong>Open a private advisory on GitHub</strong></a></p>"""
+
+PUBLIC_ISSUE_CARE = f"""<div class="callout warn mt-28">{I_WARN}<div>
+          <h2>Issues are public. Leave out secrets and customer data</h2>
+          <p>Describe the problem in your own words, and leave out all of these.</p>
+          <ul><li>API tokens, keys and passwords</li><li>Tenant, org and team names, and host names</li><li>Names, email addresses or other data about your users</li><li>Log lines, System Log events and report rows</li></ul>
+        </div></div>"""
+
+# What the site shows until the form is switched on (site.json: feedback_live). No form, no script, no request to the endpoint.
+feedback_closed = FEEDBACK_HEAD + f"""
+<section class="sec">
+  <div class="wrap">
+    <div class="form-grid">
+      <div>
+        <div class="callout closed">{I_ERR}<div>
+          <h2>Feedback form opens soon</h2>
+          <p>The form for this page is not switched on yet. Meanwhile, open an issue on GitHub for a bug, an idea or a question.</p>
+        </div></div>
+        <div class="btn-row mt-22"><a class="btn btn-primary" href="{ISSUES}">Open an issue on GitHub</a></div>
+        {PUBLIC_ISSUE_CARE}
+      </div>
+      <aside class="aside" aria-label="Security reports">
+        {FEEDBACK_ASIDE_SECURITY}
+      </aside>
+    </div>
+  </div>
+</section>
+"""
+
+# The form itself. Sending needs the script (it fetches a signed time token first), so without JavaScript the page points to GitHub.
+feedback_live = FEEDBACK_HEAD + f"""
+<section class="sec">
+  <div class="wrap">
+    <div class="form-grid">
+      <div>
+        <div class="callout no-js-only">{I_ERR}<div>
+          <h2>The form needs JavaScript</h2>
+          <p>Without it, <a href="{ISSUES}">open an issue on GitHub</a> for a bug, an idea or a question. Issues are public, so leave out secrets and customer data.</p>
+        </div></div>
+
+        <div class="callout closed" id="fb-closed" tabindex="-1" hidden>{I_ERR}<div>
+          <h2>The feedback form is not available right now</h2>
+          <p>Try again later, or <a href="{ISSUES}">open an issue on GitHub</a>. Issues are public, so leave out secrets and customer data.</p>
+        </div></div>
+
+        <div class="callout ok" id="fb-success" tabindex="-1" hidden>{I_OK}<div>
+          <h2>Feedback sent</h2>
+          <p>Thank you. Your message is stored for the maintainer to read. If you left an email address, a reply may come to it; there is no promised response time.</p>
+          <p class="mt-14"><button type="button" class="btn btn-ghost btn-sm" id="fb-again">Send another message</button></p>
+        </div></div>
+
+        <div class="callout error mb-20" id="fb-summary" tabindex="-1" hidden>{I_ERR}<div><h2>Not sent yet.</h2><ul></ul></div></div>
+        <div class="callout error mb-20" id="fb-failed" tabindex="-1" hidden>{I_ERR}<div><h2>The feedback could not be sent</h2>
+          <p data-why="send">The message did not go through. It is still in the form below. Try again in a few minutes, or <a href="{ISSUES}">open an issue on GitHub</a>.</p>
+          <p data-why="rate" hidden>Too many messages came from your network today, so this one was not stored. It is still in the form below. Try again tomorrow, or <a href="{ISSUES}">open an issue on GitHub</a>.</p>
+          <p data-why="secret" hidden>The message was not stored because it looks like it contains a token or a key. Remove it, then send again.</p>
+        </div></div>
+
+        <div class="js-only" id="fb-live">
+        <div class="callout warn mb-28" id="fb-intro">{I_WARN}<div>
+          <h2>Do not paste secrets or customer data</h2>
+          <p>Leave out all of these. Describe the problem in your own words instead.</p>
+          <ul><li>API tokens, keys and passwords</li><li>Tenant, org and team names, and host names</li><li>Names, email addresses or other data about your users</li><li>Log lines, System Log events and report rows</li></ul>
+        </div></div>
+
+        <form class="form" id="fb-form" method="post" action="/api/feedback.php" novalidate>
+          <fieldset class="field">
+            <legend>What kind of feedback is it?</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="type" value="bug" id="fb-type-bug" required aria-describedby="fb-type-err"><span>Bug<small>Something is wrong</small></span></label>
+              <label class="choice"><input type="radio" name="type" value="idea" id="fb-type-idea"><span>Idea<small>Something is missing</small></span></label>
+              <label class="choice"><input type="radio" name="type" value="question" id="fb-type-question"><span>Question<small>Something is unclear</small></span></label>
+              <label class="choice"><input type="radio" name="type" value="praise" id="fb-type-praise"><span>Praise<small>Something worked</small></span></label>
+            </div>
+            {err("fb-type-err")}
+          </fieldset>
+
+          <div class="field">
+            <label for="fb-message">Your message <span class="opt">(required)</span></label>
+            <p class="hint" id="fb-message-hint">What you did, what you expected and what happened. No secrets, names or log lines.</p>
+            <textarea id="fb-message" name="message" required aria-describedby="fb-message-hint fb-message-err fb-count"></textarea>
+            <div class="under"><span id="fb-count">0 of 4,000 characters</span></div>
+            {err("fb-message-err")}
+          </div>
+
+          <div class="field">
+            <label for="fb-email">Email address for a reply <span class="opt">(optional)</span></label>
+            <p class="hint" id="fb-email-hint">Leave this empty to send the message without one. It is used only to answer this message. Example: name@example.com</p>
+            <input type="email" id="fb-email" name="email" autocomplete="email" inputmode="email" maxlength="254" aria-describedby="fb-email-hint fb-email-err">
+            {err("fb-email-err")}
+          </div>
+
+          <div class="field">
+            <label for="fb-version">OCW version <span class="opt">(optional)</span></label>
+            <p class="hint" id="fb-version-hint">For example {VERSION}. It is at the bottom of the sidebar and under Settings, About.</p>
+            <input class="w-short" type="text" id="fb-version" name="version" autocomplete="off" maxlength="20" aria-describedby="fb-version-hint fb-version-err">
+            {err("fb-version-err")}
+          </div>
+
+          <div class="hp" aria-hidden="true">
+            <label for="fb-website">Leave this field empty</label>
+            <input type="text" id="fb-website" name="website" tabindex="-1" autocomplete="off">
+          </div>
+
+          <div class="field">
+            <div class="check">
+              <input type="checkbox" id="fb-consent" name="consent" required aria-describedby="fb-consent-err">
+              <label for="fb-consent">I agree that this message, and my email address if I gave one, is stored so the maintainer can read it and reply.</label>
+            </div>
+            {err("fb-consent-err")}
+          </div>
+
+          <div class="form-foot">
+            <button type="submit" class="btn btn-primary" id="fb-send">Send feedback</button>
+            <span class="fine">Nothing is sent until you choose Send feedback.</span>
+          </div>
+        </form>
+        </div>
+      </div>
+
+      <aside class="aside" aria-label="Other ways to reach the project, and what happens to a message">
+        {FEEDBACK_ASIDE_SECURITY}
+        <hr>
+        <h2>Want a public thread?</h2>
+        <p>Bugs and ideas can also go to the project's issue tracker, where other people can see and add to them.</p>
+        <p class="mt-12"><a href="{ISSUES}"><strong>Issues on GitHub</strong></a></p>
+        <hr>
+        <h2>What happens to a message</h2>
+        <ul><li>It is stored on this site's server for the maintainer to read. It is not shown on this site.</li><li>An email address, if you give one, is used to answer this message and for nothing else.</li><li>To limit spam, the server counts messages against a scrambled form of your network address for one day. It does not store the address itself.</li><li>{html.escape(FEEDBACK_RETENTION)}</li></ul>
+      </aside>
+    </div>
+  </div>
+</section>
+"""
+
+# ───────────────────────────────────────────────────────────────── Not found
+
+not_found = """
+<section class="page-head">
+  <div class="wrap">
+    <h1>Page not found</h1>
+    <p class="lede">There is no page at this address. The link may be old or mistyped. These are the pages of this site.</p>
+    <ul class="toc" aria-label="Pages of this site">
+      <li><a href="/">Home</a></li><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Feedback</a></li>
+    </ul>
+  </div>
+</section>
+"""
+
+HOME_TITLE = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access"
+HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days, with reports under a proposed SOC 2 grouping "
+             "and an evidence package whose integrity your auditor can check. Open source.")
+
+# (output file, public path, title, meta description, body, extra scripts, noindex)
+PAGES = [
+    ("index.html", "/", HOME_TITLE, HOME_DESC, home_a, (), False),
+    ("features/index.html", "/features/", "Features: OPA Compliance Wizard", "What each page of OPA Compliance Wizard does: the archive, compliance reports, the evidence package, the Overview, access views, Folder Builder and server operations.", features, (), False),
+    ("install/index.html", "/install/", "Install: OPA Compliance Wizard", "Install OPA Compliance Wizard on your computer or on a server, check a download against the release signing key, and upgrade.", install, (), False),
+    ("security/index.html", "/security/", "Security: OPA Compliance Wizard", "What OPA Compliance Wizard reads and writes, where credentials and data are stored, how releases are signed and how to report a vulnerability.", security, (), False),
+    ("feedback/index.html", "/feedback/", "Send feedback: OPA Compliance Wizard", "Send a bug, an idea, a question or praise to the maintainer of OPA Compliance Wizard.",
+     feedback_live if FEEDBACK_LIVE else feedback_closed, ("feedback.js",) if FEEDBACK_LIVE else (), False),
+    ("404.html", "", "Page not found: OPA Compliance Wizard", "There is no page at this address.", not_found, (), True),
+]
