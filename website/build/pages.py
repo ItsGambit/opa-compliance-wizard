@@ -247,7 +247,7 @@ def what_you_get():
       <div class="copy">
         <h3>A long-term archive of Okta and OPA activity</h3>
         <p>The tool reads the Okta System Log, and what Okta Privileged Access holds, on a schedule and keeps it for as long as you choose. The first run can backfill the 90 days Okta still has. After that each run asks only for System Log events published since the last successful sync. The OPA and Okta scans are read again each time.</p>
-        <p class="note"><b>Reads only, except Folder Builder.</b> The sync and the reports never write to your tenant. Folder Builder creates, changes and deletes objects in OPA and can create a group in Okta. You do not need it for a report.</p>
+        <p class="note"><b>Reports only read.</b> The sync, the scans and the reports never write to your tenant. One tool in the current release does: see <a href="/security/#tenant">what it does in your tenant</a>.</p>
         <a class="more" href="/features/#archive">How the archive works</a>
       </div>
       {shot("overview-sources", "The Overview's source table: OPA access model, evidence chain, Okta configuration, System Log archive and scheduled refresh, each with the time it was last read and a status such as Current or Intact.", "Every figure says when it was read and from which source. " + LAB)}
@@ -276,7 +276,7 @@ ALSO = f"""<div class="grid3">
   <div class="item"><h3>Who has access to what</h3><p>Access Explorer resolves OPA policies down to people, groups and resources from a stored scan, so the answer is the same after a restart.</p></div>
   <div class="item"><h3>Okta admins and cross-checks</h3><p>Who holds an Okta admin role as of any snapshot, who also holds an OPA admin role, and who left Okta but is still an OPA principal. Candidates for review, not findings.</p></div>
   <div class="item"><h3>Secrets and service accounts</h3><p>Who created, updated, retrieved or deleted each secret, and the rotation history of each service account, including ones since deleted.</p></div>
-  <div class="item"><h3>Folder Builder</h3><p>The only part that writes. It creates OPA vault folders, resource groups, projects and access policies, can change an existing policy, and can create an Okta group and push it to OPA. Dry run first.</p></div>
+  <div class="item"><h3>Find anything fast</h3><p>A command menu (Ctrl+K, or Cmd+K on a Mac) finds pages, reports and environments, and what you type stays in your browser. Saved views keep your report filters.</p></div>
   <div class="item"><h3>System health and alerts</h3><p>On a server, a health page with warnings before a limit is reached, the server's own redacted log, and alerts to a chat webhook or an email address.</p></div>
   <div class="item"><h3>Signed upgrades with rollback</h3><p>Releases are signed. The server installer and every upgrade verify the signature before anything changes. A rollback puts the previous code back and never touches your data.</p></div>
 </div>"""
@@ -349,7 +349,7 @@ features = f"""
     <h1>What each part does</h1>
     <p class="lede">The pages of the dashboard, in the order most people meet them. Every screenshot comes from a lab with synthetic data.</p>
     <ul class="toc" aria-label="On this page">
-      <li><a href="#archive">Archive</a></li><li><a href="#reports">Reports</a></li><li><a href="#evidence">Evidence package</a></li><li><a href="#overview">Overview</a></li><li><a href="#access">Access and admins</a></li><li><a href="#builder">Folder Builder</a></li><li><a href="#server">On a server</a></li>
+      <li><a href="#archive">Archive</a></li><li><a href="#reports">Reports</a></li><li><a href="#evidence">Evidence package</a></li><li><a href="#overview">Overview</a></li><li><a href="#access">Access and admins</a></li><li><a href="#server">On a server</a></li>
     </ul>
   </div>
 </section>
@@ -471,26 +471,6 @@ features = f"""
   </div>
 </section>
 
-<section class="sec sec-alt" id="builder" aria-labelledby="f-builder">
-  <div class="wrap">
-    <div class="feature top">
-      <div class="copy">
-        <h2 id="f-builder">Folder Builder</h2>
-        <p>The one part of the tool that writes to OPA. It creates vault folders, resource groups, projects and access policies from a CSV file or a visual tree. A command-line tool does the same folder creation.</p>
-        <ul>
-          <li>Load the current structure, or a CSV, into the tree editor.</li>
-          <li><strong>Preview (dry run)</strong> shows what exists and what would be created.</li>
-          <li><strong>Create Folders</strong> sits behind a confirmation and reports created, skipped or error per folder.</li>
-          <li><strong>Assign access</strong> creates a policy or adds your group to an existing one. Principals apply to the whole policy, so the group also gains what the policy's other rules grant; the dialog says how many before you commit.</li>
-          <li><strong>New Group</strong> creates the group in Okta and sets up its push to OPA.</li>
-        </ul>
-        <div class="callout warn mt-20">{I_WARN}<div><h3>It makes real changes</h3><p>Folder Builder creates and deletes real objects in your OPA and Okta tenant through real API calls. Review what it will do before you run it against production.</p></div></div>
-      </div>
-      {shot("builder", "Folder Builder with a resource group and project chosen and the current folder tree loaded: nested folders, each with a description field and a policy badge, above the Preview (dry-run) and Create Folders buttons.", "A project's folder tree loaded into the editor. " + LAB)}
-    </div>
-  </div>
-</section>
-
 <section class="sec" id="server" aria-labelledby="f-server">
   <div class="wrap">
     <div class="sec-head"><h2 id="f-server">On a server</h2><p>What a team install adds to the dashboard.</p></div>
@@ -506,7 +486,7 @@ features = f"""
     <div class="feature flip top">
       <div class="copy">
         <h3>Sign-in, roles and the audit log</h3>
-        <p>People sign in with Okta. Each environment is private to the person who created it unless they share it, and an Okta group decides who is an administrator. By default, people an environment is shared with can use Folder Builder with the owner's credentials; administrators can turn that off under Shared permissions. Changes in Settings and upgrades ask for a fresh second factor.</p>
+        <p>People sign in with Okta. Each environment is private to the person who created it unless they share it, and an Okta group decides who is an administrator. By default, people an environment is shared with can write to OPA and Okta with the owner's credentials; administrators can turn that off under Shared permissions. Changes in Settings and upgrades ask for a fresh second factor.</p>
         <p>The Audit Log lists every write action taken in the app, newest first.</p>
         <h3 class="mt-28">Updates</h3>
         <p>The Updates page shows the installed version and the latest release, upgrades now or on a schedule after an MFA approval, and keeps the history. The update check is off until an administrator turns it on.</p>
@@ -799,7 +779,7 @@ security = f"""
     <div class="sec-head"><h2 id="s-tenant">What it does in your tenant</h2></div>
     <div class="grid3">
       <div class="item"><h3>Reports and the archive only read</h3><p>The sync, the scans and every report read from Okta and OPA with the credentials you give an environment. Nothing is written to either.</p></div>
-      <div class="item"><h3>Folder Builder writes</h3><p>It creates OPA vault folders, resource groups, projects and access policies, and can change an existing policy: adding a group to one widens everything that policy grants. It can also create an Okta group and push it to OPA. These are real API calls that create and delete real objects. Preview first.</p></div>
+      <div class="item"><h3>One tool in the current release writes</h3><p>Folder Builder creates OPA vault folders, resource groups, projects and access policies, and can change an existing policy: adding a group to one widens everything that policy grants. It can also create an Okta group and push it to OPA. These are real API calls that create and delete real objects. Preview first.</p></div>
       <div class="item"><h3>What it can see is up to you</h3><p>The OPA service user and the Okta admin behind the token limit what the tool can read. Each screen says what it could not read.</p></div>
     </div>
     <p class="small dim mt-28 measure-wide">The project has not documented a minimum OPA role or a minimum built-in Okta role. Reports were tested with an OPA service user in a group holding <code>pam_admin</code>. The Okta Admins report needs a Super Administrator token, or a custom role with <code>okta.iam.read</code> plus permission to read users.</p>
@@ -1053,7 +1033,7 @@ HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days,
 # (output file, public path, title, meta description, body, extra scripts, noindex)
 PAGES = [
     ("index.html", "/", HOME_TITLE, HOME_DESC, home_a, (), False),
-    ("features/index.html", "/features/", "Features: OPA Compliance Wizard", "What each page of OPA Compliance Wizard does: the archive, compliance reports, the evidence package, the Overview, access views, Folder Builder and server operations.", features, (), False),
+    ("features/index.html", "/features/", "Features: OPA Compliance Wizard", "What each page of OPA Compliance Wizard does: the archive, compliance reports, the evidence package, the Overview, access views and server operations.", features, (), False),
     ("install/index.html", "/install/", "Install: OPA Compliance Wizard", "Install OPA Compliance Wizard on your computer or on a server, check a download against the release signing key, and upgrade.", install, (), False),
     *[(f"install/{g.slug}/index.html", g.path, f"{g.name}: OPA Compliance Wizard", g.desc,
        guide_body(g, GUIDES[i - 1] if i else None, GUIDES[i + 1] if i + 1 < len(GUIDES) else None), (), False) for i, g in enumerate(GUIDES)],
