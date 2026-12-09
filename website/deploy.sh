@@ -48,25 +48,20 @@ case "$FEEDBACK_EXPECT" in disabled|enabled) ;; *) echo "STOP: FEEDBACK_EXPECT m
 ocw_check_paths "$WEB_DIR" "$APP_DIR" "$SITE_URL" || { echo "STOP: unsafe deploy.conf (see above). Nothing was touched."; exit 1; }
 grep -q "\"base_url\": \"$SITE_URL\"" site.json || { echo "STOP: SITE_URL in deploy.conf and base_url in site.json differ."; exit 1; }
 SSH=(ssh -o BatchMode=yes)
-MARK="$APP_DIR/.ocw-site"
+# Every server-side step is a file in remote/, sent behind remote/guard.sh, which checks the two paths again ON the server
+# (and, unless the step is --init, the marker) before anything can be written or deleted. See tests/remote_guard_test.sh.
+remote() {
+  local step=$1; shift
+  cat remote/guard.sh "remote/$step.sh" | "${SSH[@]}" "$SSH_HOST" "bash -s $(printf "'%s' " "$@")"
+}
 
 if [ "$DOWN" = 1 ]; then
-  "${SSH[@]}" "$SSH_HOST" "test -f ~/'$MARK'" || { echo "STOP: marker $MARK not found on the server: this is not an initialised OCW site."; exit 1; }
+  remote check "$WEB_DIR" "$APP_DIR" || { echo "STOP: the server refused. Nothing was changed."; exit 1; }
   site=${SITE_URL#https://}
   printf 'This removes every file of %s from its web root and puts the default page back.\nType the site name to go on: ' "$site"
   read -r typed
   [ "$typed" = "$site" ] || { echo "Not the site name. Nothing was changed."; exit 1; }
-  "${SSH[@]}" "$SSH_HOST" "bash -s '$WEB_DIR' '$APP_DIR'" <<'DOWNR'
-set -euo pipefail
-W=~/"$1"; A=~/"$2"
-[ -d "$W" ] && [ -f "$A/.ocw-site" ] || { echo "  not an initialised site"; exit 1; }
-# Everything in the web root goes, except .well-known (the host's own entries live there); the site's security.txt goes too.
-find "$W" -mindepth 1 -maxdepth 1 ! -name .well-known -exec rm -rf {} +
-rm -f "$W/.well-known/security.txt"
-if [ -f "$A/host-default-page" ]; then cp "$A/host-default-page" "$W/default.php"; chmod 644 "$W/default.php"; echo "  the site is down; the default page is back"
-else echo "  the site is down; no saved default page was found, so the web root is empty"; fi
-rm -f "$A/assets.current" "$A/assets.previous"
-DOWNR
+  remote take-down "$WEB_DIR" "$APP_DIR" || { echo "STOP: the take-down did not finish. Look at the web root before doing anything else."; exit 1; }
   echo "Taken down. $APP_DIR (settings, stored feedback, marker) is untouched. To bring the site back: website/deploy.sh"
   echo "(the web root now holds default.php; a normal deploy replaces it)."
   exit 0
@@ -83,23 +78,9 @@ PHP="${PHP:-php}" tests/run.sh || { echo "STOP: tests failed. Nothing was deploy
 
 echo "== Deploy to $WEB_DIR and $APP_DIR $([ "$DRY" = 1 ] && echo '(dry run)')"
 if [ "$INIT" = 1 ]; then
-  # Refuse unless the web root is fresh (only the host's default page) and APP_DIR does not exist or is empty.
-  "${SSH[@]}" "$SSH_HOST" "bash -s '$WEB_DIR' '$APP_DIR' '$DRY'" <<'INITR' || { echo "STOP: --init refused; nothing was changed."; exit 1; }
-set -euo pipefail
-W=~/"$1"; A=~/"$2"; DRY=$3
-[ -d "$W" ] || { echo "  $W does not exist: create the site in the host's panel first."; exit 1; }
-extra=$(ls -A "$W" | grep -vx -e 'default.php' -e '.well-known' || true)
-[ -z "$extra" ] || { echo "  the web root is not fresh. Besides the default page it holds: $(echo "$extra" | head -5 | tr '\n' ' ')"; echo "  If the host put those there, move them away by hand first; this script will not delete what it does not know."; exit 1; }
-[ ! -e "$A" ] || { [ -d "$A" ] && [ -z "$(ls -A "$A")" ]; } || { echo "  $A exists and is not empty."; exit 1; }
-if [ "$DRY" = 1 ]; then echo "  a fresh site: --init would create $A and write its marker"; exit 0; fi
-mkdir -p "$A/app" "$A/config" "$A/data"
-chmod 700 "$A" "$A/config" "$A/data"
-[ ! -f "$W/default.php" ] || cp "$W/default.php" "$A/host-default-page"
-: > "$A/.ocw-site"
-echo "  initialised (marker .ocw-site written, the default page saved for --take-down)"
-INITR
+  remote init "$WEB_DIR" "$APP_DIR" "$DRY" || { echo "STOP: --init refused; nothing was changed."; exit 1; }
 else
-  "${SSH[@]}" "$SSH_HOST" "test -f ~/'$MARK'" || { echo "STOP: marker $MARK not found on the server. This is not an initialised OCW site. For a brand-new empty site run with --init once."; exit 1; }
+  remote check "$WEB_DIR" "$APP_DIR" || { echo "STOP: the server refused (see above). For a brand-new empty site run with --init once."; exit 1; }
 fi
 
 RS=(rsync -rlt -e "ssh -o BatchMode=yes")
@@ -108,52 +89,26 @@ RS=(rsync -rlt -e "ssh -o BatchMode=yes")
 "${RS[@]}" --exclude '.DS_Store' dist/assets/ "$SSH_HOST:$WEB_DIR/assets/"
 # 2. Pages and the rest. assets/ is left alone here (step 3 tidies it). Kept on the server: the generated pointer api/app-dir.php,
 #    and everything under .well-known/ except this site's security.txt (the host writes its own entries there).
+half() {
+  echo "STOP: rsync stopped part way ($1). If it said the deletion limit was reached: the NEW PAGES ARE ALREADY LIVE, only the"
+  echo "deletions of old files, the permissions, the asset tidy and the live checks did not run. Read what it wanted to delete"
+  echo "(website/deploy.sh --dry-run). If that is right, run once with MAX_DELETE=<a higher number> in deploy.conf: the deploy then"
+  echo "finishes and checks the live site. If it is not right, roll back (website/README.md, \"Roll back\")."
+  exit 1
+}
 "${RS[@]}" --delete-after --delay-updates --max-delete="$MAX_DELETE" \
   --exclude '.DS_Store' --exclude '/assets/' --exclude '/api/app-dir.php' --include '/.well-known/security.txt' --exclude '/.well-known/*' \
-  dist/ "$SSH_HOST:$WEB_DIR/"
-"${RS[@]}" --delete-after --max-delete="$MAX_DELETE" --exclude '.DS_Store' app/ "$SSH_HOST:$APP_DIR/app/"
+  dist/ "$SSH_HOST:$WEB_DIR/" || half "pages"
+"${RS[@]}" --delete-after --max-delete="$MAX_DELETE" --exclude '.DS_Store' app/ "$SSH_HOST:$APP_DIR/app/" || half "endpoint code"
 [ "$DRY" = 1 ] && { echo "Dry run only. Nothing was changed."; exit 0; }
 
 # 3. Permissions, the pointer file, and old assets. The asset list of this build is sent as a small file next to the marker.
 LIST=$(mktemp); (cd dist/assets && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$LIST"
 rsync -t -e "ssh -o BatchMode=yes" "$LIST" "$SSH_HOST:$APP_DIR/assets.new"; rm -f "$LIST"
-"${SSH[@]}" "$SSH_HOST" "bash -s '$WEB_DIR' '$APP_DIR'" <<'PERMS'
-set -euo pipefail
-W=~/"$1"; A=~/"$2"
-new="$A/assets.new"
-[ -s "$new" ] || { echo "  no asset list received; leaving assets alone"; exit 1; }
-# Directories 755, files 644 in the web root and APP_DIR/app; config/ and data/ stay private.
-find "$W" "$A/app" -type d -exec chmod 755 {} +
-find "$W" "$A/app" -type f -exec chmod 644 {} +
-chmod 700 "$A" "$A/config" "$A/data"
-[ ! -f "$A/config/feedback.php" ] || chmod 600 "$A/config/feedback.php"
-# Tell the two endpoint files where the code is: a generated file in the web root (a path, no secret; the .htaccess refuses to serve it).
-printf '<?php\n// Generated by website/deploy.sh: where the feedback code lives. No secrets.\nreturn "%s";\n' "$A" > "$W/api/app-dir.php"
-chmod 644 "$W/api/app-dir.php"
-# Keep this release's assets and the previous release's; remove older ones.
-if [ -f "$A/assets.current" ] && ! cmp -s "$new" "$A/assets.current"; then mv "$A/assets.current" "$A/assets.previous"; fi
-mv "$new" "$A/assets.current"; chmod 600 "$A/assets.current"
-keep=$(mktemp); cat "$A/assets.current" > "$keep"; [ ! -f "$A/assets.previous" ] || cat "$A/assets.previous" >> "$keep"
-gone=0
-while IFS= read -r f; do
-  rel=${f#"$W/assets/"}
-  if ! grep -qxF -- "$rel" "$keep"; then rm -f -- "$f"; gone=$((gone+1)); fi
-done < <(find "$W/assets" -type f)
-rm -f "$keep"
-echo "  permissions set; $gone asset file(s) from older releases removed"
-PERMS
+remote finish "$WEB_DIR" "$APP_DIR"
 
 echo "== Server lint and settings check"
-"${SSH[@]}" "$SSH_HOST" "bash -s '$WEB_DIR' '$APP_DIR' '$REMOTE_PHP'" <<'REMOTE'
-set -euo pipefail
-W=~/"$1"; A=~/"$2"; PHP=$3
-command -v "$PHP" >/dev/null || { echo "  $PHP not found on the server (set REMOTE_PHP in deploy.conf to the PHP the site runs)"; exit 1; }
-"$PHP" -r 'exit(PHP_VERSION_ID >= 80100 ? 0 : 1);' || { echo "  $PHP is older than 8.1; the endpoint needs 8.1 or newer"; exit 1; }
-fails=0
-for f in "$A"/app/src/*.php "$A"/app/bin/*.php "$W"/api/*.php; do "$PHP" -l "$f" >/dev/null || { echo "  lint failed: $f"; fails=$((fails+1)); }; done
-[ "$fails" -eq 0 ] && echo "  all PHP files OK ($("$PHP" -r 'echo PHP_VERSION;'))" || exit 1
-if [ -f "$A/config/feedback.php" ]; then echo "  settings file present: the feedback endpoint follows it"; else echo "  no settings file: the feedback form is OFF (503). See website/README.md to switch it on."; fi
-REMOTE
+remote lint "$WEB_DIR" "$APP_DIR" "$REMOTE_PHP"
 
 echo "== Live checks ($SITE_URL)"
 fail=0
@@ -195,6 +150,9 @@ for h in "strict-transport-security: max-age=31536000" "x-content-type-options: 
   printf '%s\n' "$hdr" | grep -qi "^$h" && say ok "header $h" || say FAIL "header missing or different: $h"
 done
 printf '%s\n' "$hdr" | grep -qi '^strict-transport-security:.*preload' && say FAIL "HSTS must not ask for preload" || say ok "HSTS without preload"
+for p in / /feedback/ /api/feedback-token.php; do
+  curl -s -D - -o /dev/null -m 20 "$SITE_URL$p" | grep -qi '^set-cookie:' && say FAIL "$p sets a cookie (the site promises none; look for a cache or CDN option in the host panel)" || say ok "$p sets no cookie"
+done
 printf '%s\n' "$hdr" | grep -qi '^x-powered-by:' && say FAIL "X-Powered-By is sent" || say ok "no X-Powered-By"
 curl -s -D - -o /dev/null -m 20 "$SITE_URL/no-such-page-$$/" | tr -d '\r' | grep -qiF "content-security-policy: $CSP" && say ok "the 404 page carries the policy" || say FAIL "the 404 page lacks the policy"
 loc=$(curl -s -o /dev/null -m 20 -w '%{http_code} %{redirect_url}' "http://${SITE_URL#https://}/install/")

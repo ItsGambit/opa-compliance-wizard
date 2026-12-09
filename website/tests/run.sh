@@ -16,8 +16,11 @@ for t in tests/*_test.php; do
   total=$((total + n))
   if [ "$rc" -ne 0 ] || [ -n "$junk" ] || [ "$n" -lt 5 ]; then printf '%s\n' "$junk" | head -20; echo "FAIL $t (exit $rc, $n ok)"; bad=1; else echo "ok   $t ($n checks)"; fi
 done
-rc=0; out=$(bash tests/deploy_guards_test.sh 2>&1) || rc=$?
-n=$(printf '%s\n' "$out" | grep -c '^ok ' || true); total=$((total + n))
-if [ "$rc" -ne 0 ]; then printf '%s\n' "$out" | grep -v '^ok '; echo "FAIL tests/deploy_guards_test.sh"; bad=1; else echo "ok   tests/deploy_guards_test.sh ($n checks)"; fi
+for t in tests/deploy_guards_test.sh tests/remote_guard_test.sh; do
+  rc=0; out=$(bash "$t" 2>&1) || rc=$?
+  n=$(printf '%s\n' "$out" | grep -c '^ok ' || true); total=$((total + n))
+  if [ "$rc" -ne 0 ] || [ "$n" -lt 20 ]; then printf '%s\n' "$out" | grep -v '^ok '; echo "FAIL $t"; bad=1; else echo "ok   $t ($n checks)"; fi
+done
+for f in remote/*.sh; do bash -n "$f" || { echo "FAIL syntax $f"; bad=1; }; done
 python3 build/contrast.py >/dev/null && echo "ok   contrast (every pair, three themes)" || { echo "FAIL contrast"; bad=1; }
 [ "$bad" -eq 0 ] && echo "ALL PASSED: $total checks" || { echo "FAILED"; exit 1; }

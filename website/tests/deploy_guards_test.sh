@@ -7,7 +7,10 @@ fail=0; n=0
 yes() { n=$((n+1)); if ocw_check_paths "$@" 2>/dev/null; then echo "ok   accepted: $*"; else echo "FAIL should be accepted: $*"; fail=1; fi; }
 no() { n=$((n+1)); if ocw_check_paths "$@" 2>/dev/null; then echo "FAIL should be refused: $*"; fail=1; else echo "ok   refused: $*"; fi; }
 yes domains/www.example.com/public_html ocw-site https://www.example.com
-yes domains/site.example.org/public_html ocw_site.2 https://site.example.org
+yes domains/site.example.org/public_html ocw_site-2 https://site.example.org
+no  domains/site.example.org/public_html ocw.site https://site.example.org
+no  domains/site.example.org/public_html . https://site.example.org
+no  domains/site.example.org/public_html .. https://site.example.org
 no  "" ocw-site https://www.example.com
 no  domains/www.example.com/public_html "" https://www.example.com
 no  domains/www.example.com/public_html ocw-site ""

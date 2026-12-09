@@ -26,6 +26,7 @@ ocw_check_paths() {
     *public_html*) echo "APP_DIR must not be, or be under, a web root" >&2; return 1 ;;
     */*) echo "APP_DIR must be one folder name directly in the home directory" >&2; return 1 ;;
   esac
+  [[ "$app" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "APP_DIR must be one plain folder name: letters, digits, '-' and '_' only (no dot, no slash)" >&2; return 1; }
   [ "$app" != "$web" ] || { echo "APP_DIR and WEB_DIR must differ" >&2; return 1; }
   return 0
 }
