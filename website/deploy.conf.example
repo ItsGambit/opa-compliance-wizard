@@ -3,7 +3,7 @@
 # APP_DIR   the site's own folder in the home directory, outside domains/: app/ (the feedback endpoint's PHP code),
 #           config/ (feedback.php, created by hand, never uploaded), data/ (stored feedback), and the marker .ocw-site.
 # SITE_URL  the public address, https, same site name as in WEB_DIR.
-# First time only: `website/deploy.sh --init` (needs a fresh site: only the host's default.php in WEB_DIR, and no APP_DIR yet).
+# First time only: `website/deploy.sh --init` (needs a fresh site: only the host's default page in WEB_DIR, and no APP_DIR yet).
 # SSH_HOST  the alias in your ~/.ssh/config for the hosting account (key login, no password prompt).
 SSH_HOST=my-web-host
 WEB_DIR=domains/www.example.com/public_html
@@ -11,3 +11,7 @@ APP_DIR=ocw-site
 SITE_URL=https://www.example.com
 # The feedback endpoint the live checks expect: "disabled" (503, the default) or "enabled" (after config/feedback.php is in place).
 FEEDBACK_EXPECT=disabled
+# Optional. The PHP command on the server that matches the version the site runs (used to lint the endpoint after upload). Default: php
+# REMOTE_PHP=php
+# Optional. The most files one deploy may delete from the web root (not counting old assets). A higher count stops the upload. Default: 25
+# MAX_DELETE=25
