@@ -1,181 +1,407 @@
 # Install on your computer
 
-This page runs OPA Compliance Wizard on your own Windows, Mac or Linux computer. It is the quickest way to try the tool, build
-reports, and prepare evidence for one person. You do not need an Okta app, a server, or a web address.
+This guide puts OPA Compliance Wizard on your own Windows, Mac or Linux computer. It is the quickest way to try the tool, build
+reports and prepare evidence. You do not need to be technical: every step says where to click, what to type and what you should see.
 
-A first report needs only **reading**: the sync and the reports read from OPA and Okta, and the one feature that creates or deletes
-things (Folder Builder) is not involved.
+- **Time:** about 15 minutes of your own work, plus the first *sync*. A sync is the tool reading the newest records from Okta and
+  OPA into its own long-term copy, called the *archive*. It runs by itself.
+- **You need help from:** your OPA administrator and your Okta administrator, for five values (see "What to have ready").
+- **You do not need:** a server, a web address, or permission to install software for the whole company.
 
-One limit to know first: the daily sync only runs **while the tool is open and your computer is awake**. If it was closed or asleep,
-it does not stop working: the next time it is open after the daily run time, it syncs within about five minutes and fetches
-everything Okta published since the last sync, so nothing is lost as long as you open it within Okta's 90 days. For an archive that
-fills without anyone at a desk, or for a team, use [Install on a server](install-server.md).
+A first report only **reads** from OPA and Okta. The one part of the tool that creates or deletes things (Folder Builder) is not
+used in this guide.
 
-Time: about 10 minutes of your own work, plus the first sync, plus however long the administrators take to hand you the values below. Unfamiliar words (environment, archive, service user, Sync now) are explained in the
-[glossary](glossary.md).
+> [!NOTE]
+> **One limit to know first.** On your own computer the daily sync only runs while the tool is open and the computer is awake. If
+> it was closed or asleep, nothing is lost: the next time you open it, it fetches everything Okta published since the last sync, as
+> long as you open it within Okta's 90 days. For an archive that fills by itself, or for a team, a server is the better choice. That
+> install is usually done by an IT person or server administrator: give them [Install on a server](install-server.md).
 
-On this page, Mac and Linux use `python3`; on Windows use `py -3` in the place of `python3`.
+## What to have ready
 
-## Before you start
+1. **Five values from your administrators.** Ask for them now, because waiting for them is the slowest part.
+   [What to get before you start](what-you-need.md) says who to ask and has two messages you can copy and send.
+   - OPA base domain
+   - OPA team name
+   - OPA service-user key ID and key secret
+   - Okta URL
+   - Okta API token
+2. **A computer** with Windows 10 or newer, macOS, or Linux, and an internet connection.
+3. **A web browser,** such as Chrome, Edge, Firefox or Safari.
+4. **Python 3.9 or newer.** Python is a free program that this tool needs in order to run. "Check that you have Python" below
+   shows how to check whether you have it and how to get it.
 
-You need all of these.
+You do **not** need Node.js. If you see that name on the screen later, the guide tells you what to answer.
 
-- **A computer:** Windows 10 or newer, macOS, or Linux.
-- **Python 3.9 or newer.** Check with `python3 --version` (Windows: `py -3 --version`). If it is missing, get it from
-  <https://www.python.org/downloads/>; on Windows tick **Add python.exe to PATH**. It must include SQLite 3.35 or newer; the
-  python.org, Homebrew, Debian 12 and Ubuntu 22.04 builds do. You only need to check this if the tool later says SQLite is too old
-  (`python3 -c "import sqlite3; print(sqlite3.sqlite_version)"` shows it).
-- **A browser** and an internet connection (to download the tool, its Python packages, and to reach OPA and Okta).
-- **Five values from administrators:** OPA base domain, OPA team name, an OPA service-user key ID and key secret, your Okta URL, and an
-  Okta API token. Ask for them now: [What to get before you start](what-you-need.md) says who to ask and has a message you can
-  copy. The Okta System Log archive, the main reason to run this tool, cannot start without the Okta ones.
-- **Node.js: not needed.** The release you download in step 1 already contains the finished web pages.
+Words such as environment, archive and service user are explained in the [glossary](glossary.md).
+
+## How to use the commands in this guide
+
+Some steps ask you to type a **command**: a line of text that tells the computer to do one thing. You type commands in a program
+called a **terminal**: a plain window, usually with light text on a dark background, where you type a line and press Enter.
+
+You never need to type a command by hand. For each one:
+
+1. Copy it. On the website, use the **Copy** button on the command. On GitHub, use the copy icon in the corner of the box.
+2. Click inside the terminal window.
+3. Paste it: **Cmd+V** on a Mac, **Ctrl+V** on Windows, **Ctrl+Shift+V** on Linux.
+4. Press **Enter**.
+
+A command has finished when the terminal shows its **prompt** again: the short text at the start of the line where you type. On a
+Mac the prompt ends with `%`, on Linux with `$`, and on Windows with `>`.
+
+## Open a terminal
+
+**On a Mac**
+
+1. Hold **Cmd** and press the **Space bar**. A search box opens.
+2. Type `Terminal` and press **Enter**.
+
+```console A new Terminal window on a Mac
+you@laptop ~ %
+```
+
+**On Windows**
+
+1. Click the **Start** button, or press the **Windows** key.
+2. Type `PowerShell`.
+3. Click **Windows PowerShell** in the list. Do not choose "Run as administrator". That would give the window control of the whole
+   computer, and this tool does not need it.
+
+```console A new PowerShell window on Windows
+Windows PowerShell
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+PS C:\Users\you>
+```
+
+**On Linux**
+
+1. Open your list of applications.
+2. Search for `Terminal` and open it. On many systems **Ctrl+Alt+T** does the same.
+
+```console A new terminal window on Linux
+you@laptop:~$
+```
+
+Your window shows your own name where the examples show `you`. Keep this window open for the next steps.
+
+## Check that you have Python
+
+1. Copy this command, paste it into the terminal and press Enter.
+
+   Mac or Linux:
+
+   ```bash Mac or Linux
+   python3 --version
+   ```
+
+   Windows:
+
+   ```powershell Windows
+   py -3 --version
+   ```
+
+2. Look at the answer.
+
+   ```console What you should see (your numbers may differ)
+   Python 3.12.4
+   ```
+
+   If the number is **3.9 or higher**, go to step 1. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
+   higher than 3.9.
+
+**If you see something else**
+
+- **A message such as `command not found`, `is not recognized`, or a lower number than 3.9:** Python is missing or too old. Open
+  <https://www.python.org/downloads/> in your browser, download Python and install it like any other program. **On Windows, tick the
+  box "Add python.exe to PATH"** on the first screen of the installer. Then close the terminal, open a new one and run the check
+  again.
+- **On a Mac, a window offers to install "command line developer tools":** that is macOS offering its own copy of Python. Click
+  **Install**, wait for it to finish, and run the check again.
+- **On Windows, the Microsoft Store opens:** close it and install Python from the address above instead.
 
 ## Step 1. Download the tool
 
-1. Open <https://github.com/ItsGambit/opa-compliance-wizard/releases/latest>.
-2. Under **Assets**, download the file named **`ocw-X.Y.Z.tar.gz`** (X.Y.Z is the version, for example `ocw-5.53.0.tar.gz`; yours
-   may be newer). **Do not use the green "Code" button or the "Source code" files:** they have no finished web pages and would need
-   Node.js to build them.
-3. Unpack it **into a new, empty folder**. The files go straight into the folder you name, so make one first. In the commands, use
-   your file's real name: if you downloaded `ocw-5.53.0.tar.gz`, that is what replaces `ocw-X.Y.Z.tar.gz`.
+1. Open <https://github.com/ItsGambit/opa-compliance-wizard/releases/latest> in your browser. This is the page of the newest
+   release.
+2. Scroll down to the heading **Assets**.
+3. Click the file named `ocw-X.Y.Z.tar.gz`. The three numbers are the version. Your browser saves the file in your **Downloads**
+   folder, the place where your browser keeps the files it downloads.
 
-Mac or Linux (Terminal):
+<!-- site:download -->
 
-```bash
-mkdir -p ~/opa-wizard && tar -xzf ~/Downloads/ocw-X.Y.Z.tar.gz -C ~/opa-wizard && cd ~/opa-wizard
-```
+> [!WARNING]
+> **Download only that file.** Do not use the green **Code** button or the files named "Source code". They look similar but they
+> are not the finished tool, and it will not start from them.
 
-Windows (PowerShell; `tar` is built in from Windows 10 version 1803):
+Leave the file where it is. Do not double-click it or unzip it yourself: the next part does that.
 
-```powershell
-$f = "$HOME\Downloads\ocw-X.Y.Z.tar.gz"; $d = "$HOME\opa-wizard"; if (-not (Test-Path $f)) { "Stopped: $f was not found. Nothing was changed." } elseif (Test-Path $d) { "Stopped: the folder $d already exists. Nothing was changed." } else { mkdir $d | Out-Null; tar -xzf $f -C $d; cd $d }
-```
+### Unpack it into its own folder
 
-You should now see `launch.py`, `README.md` and a `frontend` folder in that folder.
+The download is one packed file, like a zip file. This part makes a new folder named `opa-wizard` in your home folder (the folder
+that holds your Documents and Downloads) and unpacks the tool into it.
 
-The Windows command names one exact file and never touches a folder that is already there. If it prints `Stopped:`, nothing was
-changed: either the file name in the command is not the name of the file you downloaded, or the folder `opa-wizard` already exists.
-If the folder holds an earlier install, do not unpack over it: see [Upgrading](upgrading.md#upgrade-a-computer-install). Otherwise
-choose another folder name in the command and run it again.
+1. Copy the command for your computer, paste it into the terminal and press Enter. If your file has a different version number,
+   change the three numbers in the command to match your file's name first.
 
-Nothing checks this first download for you (later upgrades are checked automatically). It is fine to skip that for a trial; to
-check it, see [Verifying releases](verifying-releases.md) (one command).
+   Mac or Linux:
+
+   ```bash Mac or Linux
+   mkdir ~/opa-wizard && tar -xzf ~/Downloads/ocw-X.Y.Z.tar.gz -C ~/opa-wizard && cd ~/opa-wizard
+   ```
+
+   Windows:
+
+   ```powershell Windows
+   $f = "$HOME\Downloads\ocw-X.Y.Z.tar.gz"; $d = "$HOME\opa-wizard"; if (-not (Test-Path $f)) { "Stopped: $f was not found. Nothing was changed." } elseif (Test-Path $d) { "Stopped: the folder $d already exists. Nothing was changed." } else { mkdir $d | Out-Null; tar -xzf $f -C $d; cd $d }
+   ```
+
+2. Check that it worked. When it works the command prints nothing, and the prompt now shows the new folder:
+
+   ```console What you should see on a Mac
+   you@laptop opa-wizard %
+   ```
+
+   ```console What you should see on Windows
+   PS C:\Users\you\opa-wizard>
+   ```
+
+**If you see something else**
+
+- **`Stopped: ... was not found`** (Windows), or a message from `tar` that the file could not be opened or found (Mac or Linux): the file name in the command is not
+  the name of the file you downloaded, or the file is not in Downloads. Open your Downloads folder, read the file's exact name, and
+  put that name in the command. On a Mac or Linux, first remove the empty folder the command just made, with the command below, then
+  try again.
+
+  ```bash Mac or Linux: remove the empty folder
+  rmdir ~/opa-wizard
+  ```
+
+- **`Stopped: the folder ... already exists`** (Windows) or **`File exists`** (Mac or Linux): a folder named `opa-wizard` is already
+  there. The command never touches an existing folder. If it holds an earlier install of this tool, do not unpack over it: see
+  [Upgrading](upgrading.md#upgrade-a-computer-install). Otherwise use another name, such as `opa-wizard-2`, everywhere in the
+  command.
+- **On a Mac the file in Downloads ends in `.tar` or is a folder:** Safari unpacked it for you. In Safari open **Settings**, then
+  **General**, untick **Open "safe" files after downloading**, and download the file again.
+
+Nothing checks this first download for you (later upgrades are checked automatically). That is acceptable for a trial. To check
+it, see [Check a download](verifying-releases.md).
 
 ## Step 2. Start it
 
-Mac or Linux, in that folder:
+1. Start it.
 
-```bash
+   Mac or Linux: copy this command, paste it into the same terminal and press Enter.
+
+   ```bash Mac or Linux
+   python3 launch.py
+   ```
+
+   Windows: copy this command, paste it into the same PowerShell window and press Enter.
+
+   ```powershell Windows
+   py -3 launch.py
+   ```
+
+   On Windows you can instead open the `opa-wizard` folder in File Explorer and double-click **Start OPA Compliance Wizard.bat**.
+   If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**.
+
+2. **The first start asks a question about Node.js. Type `n` and press Enter.**
+
+   ```console The first question (the lines above it differ by computer)
+   Checking prerequisites...
+   Node.js is missing (not found; this frontend's build tool needs ^20.19.0 or >=22.12.0).
+   ...
+   Install/upgrade Node.js now? [y/N]:
+   ```
+
+   The tool then prints a warning that "the dashboard likely won't start correctly without it". That warning does not apply to the
+   file you downloaded: it already contains everything Node.js would build.
+
+3. **It then asks to install its Python packages. Type `y` and press Enter.**
+
+   ```console The second question
+   The Python package 'keyring' (encrypted credential storage) isn't installed yet.
+   It will be installed into a virtual environment for this project: /Users/you/opa-wizard/.venv
+   Create it and run 'pip install -r requirements.txt' there now? [y/N]:
+   ```
+
+   This downloads a few small packages into a folder named `.venv` inside `opa-wizard`. Nothing is installed anywhere else on your
+   computer. It takes about a minute. Many lines that start with `Collecting` and `Using cached` scroll past: that is normal.
+
+4. **The Node.js question appears a second time. Type `n` and press Enter again.**
+
+5. Wait for the last lines.
+
+   ```console What you should see at the end
+   Frontend build is up to date.
+   Starting OPA Compliance Wizard server...
+   No credentials required to start -- if none are configured yet, the dashboard
+   itself will prompt you to set up an environment on first load.
+   Press Ctrl+C to stop.
+   ```
+
+   After these, lines that start with `{` keep appearing. They are the tool's own log and are normal, including one that mentions
+   the "open-file limit", which matters only on a busy server.
+
+6. Your browser opens the tool at <http://127.0.0.1:8766/>. That address means "this computer": the tool is not on the internet,
+   and nobody else can open it. If the browser does not open by itself, type that address into the address bar: the box at the top of the browser that shows web
+   addresses.
+
+> [!IMPORTANT]
+> **Leave the terminal window open.** The tool runs inside it, and closing the window stops the tool. To stop it on purpose, click in
+> the terminal, hold **Ctrl** and press **C**.
+
+The next time, open a terminal and run the two commands below. It starts at once, with no questions.
+
+```bash Mac or Linux: start it again
+cd ~/opa-wizard
 python3 launch.py
 ```
 
-Windows: double-click **`Start OPA Compliance Wizard.bat`** in the folder. Windows may show a "Windows protected your PC" notice for
-a downloaded file: choose **More info**, then **Run anyway**. A black console window opens and **stays open while the tool runs**;
-close it only to stop the tool. Or run `py -3 launch.py` in PowerShell.
-
-The first start asks a few questions. Type the answer in the box below and press Enter.
-
-- **`Install/upgrade Node.js now? [y/N]`** Answer `n`. You may see this question twice, and a warning "the dashboard likely won't
-  start correctly without it". Both are wrong for a release download; the warning does not apply.
-- **`Create it and run 'pip install -r requirements.txt' there now? [y/N]`** Answer `y`. It creates a `.venv` folder inside the tool's
-  folder and installs the Python packages there. It takes about a minute and needs internet (behind a proxy, set `https_proxy` first; without internet see
-  [Without internet access](upgrading.md#without-internet-access-offline), which covers upgrades).
-
-Lines about Node.js, pip and the frontend build scroll by; they are fine. What you should see at the end:
-
-```text
-Frontend build is up to date.
-Starting OPA Compliance Wizard server...
-...
-Press Ctrl+C to stop.
+```powershell Windows: start it again
+cd $HOME\opa-wizard
+py -3 launch.py
 ```
-
-and your browser opens at <http://127.0.0.1:8766/>. If it does not open, type that address into the browser yourself. Leave the
-terminal window open: closing it stops the tool. Press `Ctrl+C` in it to stop the tool on purpose.
-
-The next time, the same command starts it at once, with no questions.
 
 ## Step 3. Connect OPA and Okta
 
-**The form's heading says the two Okta fields are "optional, only needed to create new groups". That label is out of date: both are
-required for the Okta System Log archive and every Okta report.** Without them the tool reads only OPA, and a sync stops with "No Okta
-URL/API token configured for this environment".
+The browser shows a page titled **Set up OPA Compliance Wizard**, with a form under **Connect an environment**. An *environment*
+is one saved connection: your OPA team and your Okta org.
 
-The browser shows a page titled **Connect to Okta Privileged Access**. Fill it in from the values in
-[What to get before you start](what-you-need.md), then click **Save & Connect**. The tool tests the connection straight away. When it
-works, the dashboard opens.
+<!-- site:shot g-connect -->
 
-- **Label:** any name for this connection, such as `prod`. You can add more later (dev, uat).
-- **Base Domain:** the host you sign in to OPA at, without `https://`. If you sign in at `https://yourorg.pam.okta.com/...`, it is
-  `yourorg.pam.okta.com`.
-- **Team Name:** your OPA team, for example `yourteam-pam`. If nobody can tell you, ask the OPA administrator.
-- **Key ID** and **Key Secret:** the API key of the OPA service user.
-- **Okta URL:** `https://yourorg.okta.com` (not the `-admin` address, no path).
-- **Okta API Token:** the Okta token.
+> [!IMPORTANT]
+> **Fill in the two Okta fields, even though the form calls them optional.** The heading above them says "optional, only needed
+> to create new groups". That label is out of date. Without the Okta URL and the Okta API token the tool reads only OPA, and there
+> is no System Log archive and no Okta report.
 
-Your key secret and token are stored in your computer's own encrypted credential store (Windows Credential Locker, macOS Keychain, or the
-Secret Service on Linux), not in a file.
+1. Fill in the form from the five values your administrators gave you.
+
+   | Field | What to type |
+   |---|---|
+   | **Label** | Any short name for this connection, such as `prod`. |
+   | **Base Domain** | Your OPA base domain, for example `yourorg.pam.okta.com`. Leave out `https://`. |
+   | **Team Name** | Your OPA team name, for example `yourteam-pam`. |
+   | **Key ID** | The key ID of the OPA service user. |
+   | **Key Secret** | The key secret of the OPA service user. |
+   | **Okta URL** | Your Okta address, for example `https://yourorg.okta.com`. Not the address with `-admin` in it. |
+   | **Okta API Token** | The Okta API token. |
+
+2. Leave **Who can build evidence packages** as it is.
+3. Click **Save & Connect**. The tool tests the connection straight away. When it works, the **Overview** page opens.
+
+Your key secret and token are kept in your computer's own encrypted store for passwords (Windows Credential Locker, macOS Keychain,
+or the Secret Service on Linux). They are not written into a file.
+
+**If you see something else**
+
+- **"Could not connect":** check the base domain (no `https://`), the team name and the key. OPA's own message is shown under the
+  form. If all three look right, ask your OPA administrator to check the key.
+- **An error that mentions the keyring (Linux only):** the tool needs the desktop's password store, such as GNOME Keyring or
+  KWallet. A normal desktop has one. A computer without a desktop does not: use [Install on a server](install-server.md) there.
 
 ## Step 4. Fill the archive
 
-Okta keeps only 90 days of its System Log. The tool keeps what it reads, so the sooner you start, the more history you hold.
+Okta keeps only the last 90 days of its System Log, its record of what happened. The tool keeps what it reads, so the sooner you
+start, the more history you hold. This step fetches those 90 days and then switches on the daily sync.
 
-1. In the sidebar, click **Settings**, then **Environments**. On your environment's row click the calendar button (its tooltip says
-   **Compliance sync settings**).
-2. Tick **Enable scheduled refresh** and click **Save**.
-3. The first time, a choice appears: pick **Backfill last 90 days (live)** (it pulls everything Okta still holds; the other choices
-   are **Import from a CSV export** and **Start fresh**, which keeps no history) and click **Continue**. **Continue starts the backfill
-   itself.**
-4. When it finishes, click **Sync now** in the page footer once. It is a separate action: it also reads OPA and the Okta
-   scan, and from now on does the same job as the daily run.
+The Overview shows a card titled **Finish setting up**.
 
-**How long it takes** depends on how busy your org is. You can keep using the tool; the footer shows **Syncing…**. A very busy org can
-take well over an hour for the log part.
+<!-- site:shot g-finish-setup -->
 
-**What finished looks like:** the footer changes to **Last refresh `<date and time>`** followed by how many parts completed (for
-example "3 of 3"). If a part did not complete, hover over the line to see which.
+1. On that card, click **Open sync settings**. (Another way to the same place: **Settings** in the menu, then **Environments**,
+   then **Sync settings** on your environment's row.)
 
-**What working looks like:** open **Compliance Reports**. Report cards (MFA Enforcement, Provisioning, and so on) show events. Click a
-card to see a table with **User**, **Action**, **Timestamp** and **Affected Resource** columns and a date-range filter. A card that
-shows nothing for a period may simply have had no such events; see "If it fails" if every report is empty. A tour of every page is in
-[Features](features.md).
+2. Tick **Enable scheduled refresh**.
 
-## Where things are stored
+   <!-- site:shot g-sync-settings -->
 
-Everything the tool keeps (the archive `audit_store.db`, the audit log `audit_log.jsonl`, settings) lives in the folder you unpacked
-into. **Deleting that folder deletes your archive.** Back it up, and keep it on an encrypted disk (FileVault, BitLocker or LUKS): the archive holds people's names and e-mail addresses and is not
-encrypted by the tool. To keep the data somewhere else, set the `OPA_DATA_DIR` environment variable before you start.
+3. Click **Save**. The first time, the page asks how to start the archive.
+4. Choose **Backfill last 90 days (live)**. The other choices are **Import from a CSV export** and **Start fresh**, which keeps no
+   history.
 
-## If it fails
+   <!-- site:shot g-first-choice -->
 
-- **`No Python 3.9 or newer was found`** (the `.bat` window), or **`Python ... is below the minimum this dashboard needs`**: install
-  Python (see "Before you start"), open a **new** terminal window, and start again.
-- **`its bundled SQLite ... is below the 3.35.0`**: your Python's SQLite is too old (typical for the system Python of an old Linux).
-  Install a newer Python from python.org or your package manager.
-- **`Could not bind 127.0.0.1:8766`** or a message that port 8766 is in use: the tool, or something else, is already running. Close it,
-  or start with another port: `python3 launch.py --port 8800`.
-- **It says a dashboard from this folder is "still running" and asks to stop it:** that is a leftover from an earlier session.
-  Answer `y`. Answer `n` only if you started a second copy on purpose.
-- **`Could not create the virtual environment`** (Debian, Ubuntu): run `sudo apt-get install python3-venv`, then start again.
-- **`ERROR: npm is not available and there is no frontend build`**: you unpacked a "Source code" download. Download
-  `ocw-X.Y.Z.tar.gz` from the release's **Assets** (step 1) instead.
-- **Saving the connection fails with a keyring error (Linux):** the tool needs a running keyring service such as GNOME Keyring or
-  KWallet. A normal desktop has one; a bare server does not (use [Install on a server](install-server.md)).
-- **"Could not connect" after Save & Connect:** re-check the base domain (no `https://`), the team name and the key. OPA's message is
-  shown under the form.
-- **"No Okta URL/API token configured for this environment":** open **Environments**, edit the environment, and fill the Okta URL and
-  the Okta API token (step 3).
-- **Every report is empty after the first sync:** check the footer says **Last refresh** and not "did not complete"; check the
-  report's date range; check the Okta token still works (a token unused for 30 days stops working, and a deactivated admin's token
-  dies); then press **Sync now** again.
+5. Click **Continue**. This starts fetching the 90 days. You can keep using the tool while it works.
+6. Wait until the line at the bottom of the page says **Last refresh**, followed by a date and time.
+
+   <!-- site:shot g-footer -->
+
+7. Click **Sync now** on that same line, once. It reads OPA and the rest of Okta as well, and from now on the daily run does the
+   same job.
+
+**How long it takes** depends on how busy your organization is. A very busy one can take well over an hour for the 90 days.
+
+**How to tell it worked:** click **Compliance Reports** in the menu. Report cards such as MFA Enforcement and Provisioning show
+numbers of events. Click a card to see a table with **User**, **Action**, **Timestamp** and **Affected Resource** columns.
+
+<!-- site:shot reports -->
+
+A card that shows nothing may simply have had no such events in that period. If *every* report is empty, see "If you get stuck"
+below. A tour of every page is in [Features](features.md).
+
+## Where your data is kept
+
+Everything the tool keeps is in the `opa-wizard` folder: the archive (`audit_store.db`), its own audit log (`audit_log.jsonl`) and
+your settings.
+
+> [!WARNING]
+> **Deleting the `opa-wizard` folder deletes your archive,** and Okta no longer has the events older than 90 days. Back the folder
+> up. Keep it on an encrypted disk (FileVault on a Mac, BitLocker on Windows, LUKS on Linux): the archive holds people's names
+> and email addresses, and the tool does not encrypt it. A company laptop usually has this switched on. If you are not sure, ask
+> your IT team.
+
+To keep the data in a different folder, a technical colleague can set `OPA_DATA_DIR` before the tool starts. It is an environment
+variable: a named value that a program reads when it starts.
+
+## If you get stuck
+
+Find the message you see in this list first.
+
+- **`No Python 3.9 or newer was found`**, or **`Python ... is below the minimum this dashboard needs`:** install Python (see "Check that you have Python"),
+  open a **new** terminal window, and start again.
+- **`its bundled SQLite ... is below the 3.35.0`:** your Python is too old inside. Install a current Python (see "Check that you have
+  Python").
+- **`Could not bind 127.0.0.1:8766`**, or a message that port 8766 is in use: the tool is already running in another terminal
+  window. Find that window and use it, or close it and start again. If another program uses that number, start the tool with a
+  different one: `python3 launch.py --port 8800`.
+- **It says a dashboard from this folder is "still running" and asks to stop it:** that is a leftover from an earlier session. Type
+  `y` and press Enter.
+- **`Could not create the virtual environment`** (Debian or Ubuntu Linux): run `sudo apt-get install python3-venv`, then start
+  again.
+- **`ERROR: npm is not available and there is no frontend build`:** you unpacked a "Source code" download. Go back to step 1 and
+  download the file whose name starts with `ocw-`.
+- **The package download in step 2 fails with a network error:** some company networks only let programs reach the internet
+  through a *proxy*. Ask your IT team; they will know whether you need the `https_proxy` setting. With no internet at all, see
+  [Without internet access](upgrading.md#without-internet-access-offline).
+- **"No Okta URL/API token configured for this environment":** open **Settings**, then **Environments**, click **Edit** on your
+  environment, and fill in the Okta URL and the Okta API token (step 3).
+- **Every report is empty after the first sync:**
+  1. Check that the line at the bottom of the page says **Last refresh** and not that something did not complete.
+  2. Check the date range on the report.
+  3. Ask your Okta administrator whether the token still works. Okta switches off a token that is not used for 30 days, or whose
+     admin account was deactivated.
+  4. Click **Sync now** again.
+
+**Still stuck? Ask for help.** Open an issue at <https://github.com/ItsGambit/opa-compliance-wizard/issues> and say:
+
+- which step of this guide you were on;
+- your computer's system (Windows, Mac or Linux) and the version of the tool (the three numbers in the file name);
+- the exact words of the message you saw.
+
+> [!CAUTION]
+> **Never paste a key secret, an API token or a password into an issue,** and leave out names of people, your company's Okta
+> address and anything from your archive. Issues are public. To report a security problem, use a private report as
+> [SECURITY.md](../SECURITY.md) describes.
 
 ## Next
 
 - Learn what each page does: [Features](features.md).
 - Build a package for your auditor: [Evidence packages](evidence-package.md).
-- Update to a newer release: `python3 launch.py upgrade --check`, then see [Upgrading](upgrading.md#upgrade-a-computer-install). An
-  upgrade keeps your data.
-- Uninstall: close the tool and delete the folder (back up `audit_store.db` first if you want the archive). Delete the saved credentials from your keychain too if you want them gone.
-- Prefer a command-line tool without the dashboard: [the CLI guide](hosting.md#running-it-as-a-cli-instead) (it is in the server
-  reference page, but it works on any computer).
+- Update to a newer release later: [Upgrade a computer install](upgrading.md#upgrade-a-computer-install). An upgrade keeps your
+  data.
+- Remove the tool: close it and delete the `opa-wizard` folder. Copy `audit_store.db` somewhere safe first if you want to keep the
+  archive. To remove the saved key and token as well, delete them from your computer's password store.
+- For technical readers who prefer the command line to the dashboard: [the CLI guide](hosting.md#running-it-as-a-cli-instead).

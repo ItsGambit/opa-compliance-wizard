@@ -19,6 +19,16 @@ Those two versions can damage the archive.
 
 Nothing here changes by itself: the update check is **off** until you turn it on, and nothing is installed until you approve it.
 
+> [!NOTE]
+> **New to this?** If the tool runs on your own computer, [Upgrade a computer install](#upgrade-a-computer-install) is a short list
+> of steps and you need nothing else on this page. If it runs on a server, the upgrade is normally done by the person who looks
+> after that server; the quickest route for them is the **Updates** page inside the tool
+> ([Upgrade a server](#upgrade-a-server), part 2). The rest of this page is reference for administrators.
+
+Where this page shows a command for a server, type it in a terminal window that is signed in to the server
+([how to sign in](install-server.md#1-sign-in-to-the-server)). `sudo` in front of a command runs it with full control of the
+server and may ask for your password. Other words are in the [glossary](glossary.md).
+
 ## Upgrade a server
 
 **Before you start.** Five checks, so nothing surprises you:
@@ -40,7 +50,7 @@ Servers older than 5.53.1 must refresh their updater before they can take 5.53.1
 inside the root-owned updater itself). The old updater refuses the upgrade until you do, and nothing is changed until then. The
 refresh touches no data.
 
-```bash
+```bash On the server
 sudo bash get-ocw.sh --refresh-updater --version 5.53.1
 ```
 
@@ -50,7 +60,12 @@ too when it is needed. A server installed with 5.53.1 or newer does not need thi
 
 ### 2. Upgrade
 
-**From the browser (administrators).** Open **Updates**, then **Upgrade now** (or **Schedule...** for a later time).
+**From the browser (administrators).** Open **Updates** in the menu. The page first asks you to unlock it with a fresh Okta
+sign-in:
+
+<!-- site:shot g-updates-unlock -->
+
+Then choose **Upgrade now** (or **Schedule...** for a later time).
 
 1. The page reads the new release's signature and runs a **preflight** check (free disk space, Python and SQLite versions, no
    sync running, no evidence package waiting, the updater present). **Re-check** repeats it.
@@ -65,9 +80,9 @@ too when it is needed. A server installed with 5.53.1 or newer does not need thi
 A scheduled upgrade is held by the application and handed to the updater at the chosen time. If the application is not running
 then, it is marked **missed** and never runs late.
 
-**From a shell on the server.**
+**From a shell on the server.** Use the number of the release you are upgrading to in place of `5.53.0`.
 
-```bash
+```bash On the server
 sudo ocw-updater stage 5.53.0     # downloads, verifies, unpacks, builds the Python environment
 sudo ocw-updater apply 5.53.0     # shows what changes, asks you to type the version, then runs the whole sequence
 ```
@@ -139,7 +154,7 @@ size), and the card says "Building history…" until it is done. One small datab
 (the older version ignores them). If the counts ever look wrong, redo them from the archive on the server, as the account that runs the app and with the same data folder
 (the support command refuses, and changes nothing, when it cannot find the database or the environment id):
 
-```
+```bash On the server
 sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard <venv>/bin/python heat_rollup.py status
 sudo -u ocw env OPA_DATA_DIR=/var/lib/opa-compliance-wizard <venv>/bin/python heat_rollup.py rebuild <environment-id>
 ```
@@ -402,19 +417,68 @@ The installer adds `ocw-stage@.service` (downloads and unpacks as an unprivilege
 ## Upgrade a computer install
 
 An install made by [Install on your computer](install-computer.md) has no sign-in, so there is **no MFA** for upgrading. The guided
-upgrade asks you to **type the version** instead; everything else is the same as on a server: signed, verified, logged. Run it from the
-install folder, with the dashboard closed (it offers to stop this folder's dashboard).
+upgrade asks you to **type the version** instead; everything else is the same as on a server: signed, verified, logged. Your data is
+copied into the new version, and the old version is kept so that you can go back.
 
-```bash
-python3 launch.py upgrade --check      # is there a newer signed release? (one HTTPS request; nothing about your data is sent)
-python3 launch.py upgrade              # download, verify, prepare, ask you to type the version, swap folders
-```
+The **Updates** page inside the tool shows the same two commands:
 
-Windows: use `py -3 launch.py upgrade`.
+<!-- site:shot g-updates -->
+
+Step by step:
+
+1. **Stop the tool.** Click in the terminal window it runs in, hold **Ctrl** and press **C**. On Windows also close File Explorer
+   windows that show the tool's folder.
+2. **Open a terminal in the tool's folder.** Use the same window, or open a new one
+   ([how](install-computer.md#open-a-terminal)) and go to the folder:
+
+   ```bash Mac or Linux
+   cd ~/opa-wizard
+   ```
+
+   ```powershell Windows
+   cd $HOME\opa-wizard
+   ```
+
+3. **Ask whether there is a newer release.** This sends one request to the release host and nothing about your data.
+
+   ```bash Mac or Linux
+   python3 launch.py upgrade --check
+   ```
+
+   ```powershell Windows
+   py -3 launch.py upgrade --check
+   ```
+
+   ```console What you see when there is nothing newer (a few lines that start with { may come first)
+   Installed        X.Y.Z   (/Users/you/opa-wizard)
+   Channel          stable
+   Latest           X.Y.Z   released ...
+   You are up to date.
+   The check sent one HTTPS request to the release host and nothing about your tenant, users or data.
+   ```
+
+   If it names a newer version, go on.
+
+4. **Upgrade.** It downloads the release, checks its signature, prepares it, and shows what will change.
+
+   ```bash Mac or Linux
+   python3 launch.py upgrade
+   ```
+
+   ```powershell Windows
+   py -3 launch.py upgrade
+   ```
+
+5. **When it asks, type the version number it shows and press Enter.** That is your approval. Anything else stops the upgrade with
+   nothing changed.
+6. **Start the tool again** as usual ([Install on your computer, step 2](install-computer.md#step-2-start-it)).
+
+If a message says the upgrade was **refused** or **failed**, nothing of yours was changed, or everything was put back: the message
+says which. Read it, and see "If you get stuck" at the end of this page.
 
 Other forms:
 
-```bash
+```bash In the tool's folder
 python3 launch.py upgrade --to 5.53.0                        # a specific version (must be newer than the installed one)
 python3 launch.py upgrade --from-file ocw-5.53.0.tar.gz ocw-5.53.0.tar.gz.minisig    # files you brought (see offline, below)
 python3 launch.py upgrade --restore-previous                 # bring the previous version back (type RESTORE)
@@ -508,7 +572,7 @@ directory and is upgraded with `server/deploy.sh`. You can **migrate** it once t
 `/var/lib/opa-compliance-wizard`, the root-run updater, rollback and the Updates page). Run as root, starting with the dry run, which
 prints exactly what it would do and changes nothing:
 
-```bash
+```bash On the server, in the unpacked release
 sudo server/install.sh --dry-run
 sudo server/install.sh
 ```
@@ -523,7 +587,7 @@ A server with **additional login gates** (`setup-second-gate.sh`): neither `inst
 dry run and the end of the real run list each gate and whether its site is current. Regenerate old ones from the live main site
 (`nginx -t` runs first and the old site is put back if it fails):
 
-```bash
+```bash On the server, in the unpacked release
 sudo server/install.sh --apply-nginx --regenerate-second-sites
 ```
 
@@ -553,3 +617,19 @@ Everything on the Updates screen is also available from a shell. Run from the in
 | `audit [--since DATE] [--json]` | List the upgrade-related Audit Log entries (`upgrade.*`, `deploy.*`). |
 
 Exit codes: `0` ok, `1` a newer release is available (`check`), `2` usage error, `3` failure (the message says what to do).
+
+## If you get stuck
+
+1. **Read what the upgrade said.** A refused upgrade changed nothing. A failed one says whether everything was put back.
+2. **On a server,** read the report: `sudo ocw-updater status --report` (or **Run details** on the Updates page), starting with its
+   RESULT block ([Read the upgrade report](#read-the-upgrade-report)). If it says an operator is needed, **do not start the service
+   yourself**: follow [An operator is needed](troubleshooting.md#an-operator-is-needed).
+3. **On a computer,** your previous version is still there. `python3 launch.py upgrade --restore-previous` brings it back
+   (type `RESTORE` when asked).
+4. **Ask for help.** Open an issue at <https://github.com/ItsGambit/opa-compliance-wizard/issues> with the version you came from,
+   the version you were going to, and the exact words of the message. On a server, the support bundle is made for this
+   ([The support bundle](#the-support-bundle)): read it first, and offer it when asked instead of attaching it.
+
+> [!CAUTION]
+> **Never paste a secret, a token, the settings file or lines from your archive into an issue.** Issues are public. To report a
+> security problem, use a private report as [SECURITY.md](../SECURITY.md) describes.

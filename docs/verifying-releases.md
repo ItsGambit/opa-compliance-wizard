@@ -1,48 +1,91 @@
 # Verifying releases
 
-The server installer and every upgrade command check every signature for you. The one thing you can check only by hand is the
-first download on a computer. This page is for people who want to check a download **by hand**, want to know exactly what they are trusting, or need to
-handle a signing-key problem.
+**You do not have to do anything on this page to use the tool.** The server installer checks the release for you, and so does every
+upgrade, on a server and on a computer. This page is for people who want to check a download **by hand**, who want to know exactly
+what they are trusting, or who need to handle a signing-key problem.
+
+The one download nothing checks for you is the very first one: the installer script on a server, or the release file on a computer.
+
+## What a signature is, in plain words
+
+The project's maintainer holds a secret **signing key**. Every release file is *signed* with it: a small second file, the
+**signature**, is made from the release file and the key. Anyone can check a signature with the matching **public key**, which is not
+secret and is printed on this page. If even one character of the release file was changed after it was signed, the check fails.
+
+So a passed check tells you: this file is exactly what the holder of the project's key signed. It does not tell you that the
+software is free of faults. No independent third-party audit of this installer or the project has been performed.
+
+The program that does the check is named **minisign**. It is a small, free, widely used tool.
 
 ## What is signed, and what you trust
 
 Every release has two files that matter: `ocw-<version>.tar.gz` (the code and the finished web pages) and
-`ocw-<version>.tar.gz.minisig` (its signature). Inside the tarball a `manifest.json` lists the checksum of every file. Servers also
-use `get-ocw.sh` (the one-line installer) and its own `get-ocw.sh.minisig`.
+`ocw-<version>.tar.gz.minisig` (its signature). Inside the release file a `manifest.json` lists the checksum of every file. Servers
+also use `get-ocw.sh` (the installer script) and its own `get-ocw.sh.minisig`.
 
 The signing key is held in a cloud key service, and no GitHub credential can use it. A second, different key held at another cloud
 provider can only sign a *revocation*: a notice that the main key must no longer be trusted.
 
-When you run the one-line installer, you trust two things:
+When you run the server installer, you trust two things:
 
 1. **`get-ocw.sh` itself**, which you fetch over HTTPS from the project's GitHub release. Everything after it is checked against the
-   signing key. To avoid depending on GitHub's account for this first file, verify it before you run it (next section).
+   signing key. To avoid depending on GitHub's account for this first file, check it before you run it (next section).
 2. **Your distribution's packages** (signed by your distribution) and the Python packages, which are installed with
    `pip --require-hashes` from the hash-pinned list inside the signed release.
 
-No independent third-party audit of this installer or the project has been performed.
-
 ## Check `get-ocw.sh` before running it
 
-You need [minisign](https://jedisct1.github.io/minisign/) (`sudo apt-get install minisign` on recent Debian and Ubuntu).
+Do this on the server, in the terminal window where you are signed in
+([how to sign in](install-server.md#1-sign-in-to-the-server)). Copy each command, paste it and press Enter.
 
-```bash
-curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh
-curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh.minisig
-minisign -Vm get-ocw.sh -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H && less get-ocw.sh
-```
+1. Install minisign. This works on recent Debian and Ubuntu. Lines about packages scroll past; that is normal.
 
-`minisign` should print `Signature and comment signature verified`, and then the script opens for you to read (press `q` to close
-it). If it prints anything else, **stop**: do not run the script, and report it privately ([SECURITY.md](../SECURITY.md)).
+   ```bash On the server
+   sudo apt-get install -y minisign
+   ```
 
-Run the installer only if the check passed:
+2. Download the script and its signature, check the signature, and open the script for reading. This is one block: copy all three
+   lines together.
 
-```bash
-sudo bash get-ocw.sh
-```
+   ```bash On the server: check, then read
+   curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh
+   curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh.minisig
+   minisign -Vm get-ocw.sh -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H && less get-ocw.sh
+   ```
+
+3. Look at what happens.
+
+   **If the check passed,** the script opens on the screen so that you can read it. Use the arrow keys or the space bar to move, and
+   press `q` to close it. After you close it you see these two lines above the prompt:
+
+   ```console What you should see when the check passed (your version and the long number will differ)
+   Signature and comment signature verified
+   Trusted comment: file=get-ocw.sh version=X.Y.Z sha256=...
+   ```
+
+   **If the check failed,** the script does not open, and you see:
+
+   ```console What you see when the check failed
+   Signature verification failed
+   ```
+
+> [!CAUTION]
+> **If you see anything other than `Signature and comment signature verified`, stop.** Do not run the script. Delete the two
+> files, and report it privately ([SECURITY.md](../SECURITY.md)).
+
+4. Run the installer **only if the check passed**:
+
+   ```bash On the server: run it
+   sudo bash get-ocw.sh
+   ```
+
+   Then carry on with [Install on a server, step 2](install-server.md#step-2-run-the-installer), from the item "Watch the first
+   lines".
 
 The check and the run are two separate blocks on purpose, so that pasting the first one can never run the installer after a failed
 check.
+
+### Check the key itself
 
 The release key's id is `88DFB54FC6C0E819`, and the `-P` value above is its minisign public key. The `-H` flag is needed because the
 project signs a prehashed form.
@@ -55,23 +98,56 @@ from the same place as the key), for example from your own notes or an address a
 
 ## Check a release tarball by hand
 
-With this project's own verifier (no extra software, works offline; run it from an install folder, using that install's Python):
+The release file is the one named `ocw-X.Y.Z.tar.gz` (a "tarball" is a packed file, like a zip file). Its signature is the file with
+the same name plus `.minisig`, on the same release page under **Assets**. Download both into the same folder.
 
-```bash
-python -m server.updater.verify ocw-5.53.0.tar.gz ocw-5.53.0.tar.gz.minisig --installed-version none
+### With minisign
+
+Use this for a **first** download on a computer. You need minisign on that computer: on a Mac with Homebrew, `brew install minisign`;
+on Debian or Ubuntu, `sudo apt-get install minisign`; for Windows, see minisign's own page at <https://jedisct1.github.io/minisign/>.
+
+1. Open a terminal ([how](install-computer.md#open-a-terminal)).
+2. Go to the folder with the two files. If they are in Downloads:
+
+   ```bash Mac or Linux
+   cd ~/Downloads
+   ```
+
+3. Run the check, with your file's real name:
+
+   ```bash Check the release file
+   minisign -Vm ocw-X.Y.Z.tar.gz -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H
+   ```
+
+   ```console What you should see (the long number and the time belong to the release)
+   Signature and comment signature verified
+   Trusted comment: file=ocw-X.Y.Z.tar.gz version=X.Y.Z sha256=... timestamp=...
+   ```
+
+If you see `Signature verification failed`, or anything else, **do not unpack or run the file.** Delete it, download it again from
+the release page, and check again. If it fails twice, report it privately ([SECURITY.md](../SECURITY.md)).
+
+### With this project's own verifier
+
+Use this when you already have an install you trust, for example to check a newer release before you carry it to a computer without
+internet. It needs no extra software and works offline. Run it from the install folder, using that install's Python:
+
+```bash In the install folder
+python -m server.updater.verify ocw-X.Y.Z.tar.gz ocw-X.Y.Z.tar.gz.minisig --installed-version none
+```
+
+```console What you should see (one OK line per fact)
+OK  signature valid: key 88DFB54FC6C0E819, signed ...
+OK  version X.Y.Z, sha256 ...
 ```
 
 It prints one `OK` line per fact (signature, version, hashes), or `ERROR:` and what to do. On a server with the upgrade layout,
 `sudo ocw-updater stage <file>` does the same check and more.
 
-With the reference tool minisign, using the same public key line as above:
-
-```bash
-minisign -Vm ocw-5.53.0.tar.gz -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H
-```
-
 minisign checks the signature and the signed comment. The project's verifier additionally checks the version, the file name, the
-manifest of every file inside, and that the key is a current release key. Prefer the project's verifier.
+manifest of every file inside, and that the key is a current release key. Prefer the project's verifier when you have a trusted
+install to run it from. A verifier that came out of the very download you are checking proves nothing, which is why a first download
+is checked with minisign.
 (In the repository, the minisign form of any key in `server/release_keys.json` is printed by `tools/release.py pubkey`.)
 
 An evidence package's checking program has its own checksum, published with each release. See

@@ -1,5 +1,7 @@
 # Words used in these guides
 
+## Words about the tool
+
 - **Environment.** One saved connection in the tool: an OPA team plus, optionally, an Okta org, with the credentials for both. You can
   save several (dev, uat, prod) and switch between them. Everything the tool archives belongs to an environment.
 - **OPA (Okta Privileged Access).** Okta's product for vaulting secrets and controlling privileged access. The tool reads from it and
@@ -51,3 +53,40 @@
   not healthy.
 - **Activity.** A plain-sentence timeline of what the server did and when (5.59.0). It is not evidence; the Audit Log is the record of
   who changed what.
+
+## Words about computers and servers
+
+- **Terminal.** A plain window where you type one line of text and press Enter, and the computer answers in text. On a Mac the app
+  is named Terminal; on Windows use Windows PowerShell; on Linux it is usually named Terminal.
+- **Command.** One line of text typed in a terminal that tells the computer to do one thing. The guides give every command ready to
+  copy and paste.
+- **Prompt.** The short text at the start of the line where you type in a terminal, such as `you@laptop ~ %`. When it shows again, the
+  last command has finished.
+- **Folder.** A place that holds files, also called a directory. Your **home folder** is the one that holds your Documents and
+  Downloads. In a command, `~` (Mac and Linux) or `$HOME` (Windows PowerShell) means your home folder.
+- **Downloads folder.** The folder where your browser saves the files it downloads.
+- **`.tar.gz` file.** One packed file that holds many files, like a zip file. Also called a tarball.
+- **Server.** A computer that is always on and that other people reach over the network.
+- **SSH.** The usual way to work on a server from your own computer: you type `ssh name@server` in your terminal, and from then on
+  the commands you type run on the server.
+- **root.** The account that may change anything on a Linux server.
+- **`sudo`.** A word put in front of a command to run that one command as root. It may ask for your password; nothing appears while
+  you type it.
+- **Service.** A program the server starts by itself and keeps running. The tool has two: the app (`opa-compliance-wizard`) and the
+  login gate (`opa-auth-gate`).
+- **systemd, `systemctl`, the journal.** systemd is the part of Linux that starts and watches services. `systemctl` is the command
+  that talks to it (`start`, `stop`, `status`). The journal is where systemd keeps what services print; `journalctl` shows it.
+- **DNS name.** The name people type to reach a server, such as `opa.example.com`. A DNS record connects the name to the server.
+- **HTTPS and TLS certificate.** HTTPS is the protected form of a web address (`https://`). A TLS certificate is the file that lets a
+  browser trust it and show the padlock. A **self-signed** certificate is one the server made for itself: it protects the connection,
+  but browsers warn because nobody they trust has vouched for it.
+- **nginx, reverse proxy.** nginx is a web server program. Here it is the only part the network can reach: it receives each request,
+  asks the login gate whether the visitor is signed in, and only then passes the request to the app. A program that passes requests on
+  like that is called a reverse proxy.
+- **Environment variable.** A named value that a program reads when it starts, such as `OPA_DATA_DIR`. The settings file is a list of
+  them, one per line, which is why it is also called an environment file.
+- **Signature, minisign.** A signature is a small file made from a release file and the project's secret signing key. Anyone can
+  check it with the matching public key; if the release file was changed after signing, the check fails. minisign is the program
+  that does the check.
+- **Python.** A free program that the tool needs in order to run. **pip** is Python's own installer for add-on packages; the lines it
+  prints (`Collecting ...`, `Installing ...`) are normal.

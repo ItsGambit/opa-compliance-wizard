@@ -5,6 +5,11 @@ example), or if you want to see exactly what that installer does. It is for syst
 from the application account's home directory; afterwards you can move it to the managed upgrade layout with
 `sudo server/install.sh` (see [Upgrading](upgrading.md#older-servers-that-still-run-from-a-home-directory)).
 
+> [!IMPORTANT]
+> **This page is for experienced Linux system administrators.** It is a list of what must be in place, not a step-by-step guide,
+> and it assumes you know systemd, nginx and file permissions. If that is not you, do not follow it: use the
+> [installer](install-server.md) on a supported system, or give this page to a system administrator.
+
 The commands are for Debian and Ubuntu; adapt the package names for your distribution. The Okta setup is the same as in the
 [server guide, step 1](install-server.md#step-1-prepare-okta), and every setting is explained in the
 [settings reference](hosting.md#settings-file-reference).
@@ -63,7 +68,7 @@ placeholders (the repository does not hardcode a user or path): `__APP_USER__` (
 `__APP_USER_HOME__` (the account's home). For the in-place layout `__DATA_DIR__` is the same path as `__APP_DIR__`.
 Run this as an administrator (a user with `sudo`), after you set the four variables to your values:
 
-```bash
+```bash As an administrator, on the server
 APP_USER=<app-user>                  # the account that runs the application
 APP_DIR=/home/$APP_USER/opa-compliance-wizard   # the application folder
 APP_HOME=/home/$APP_USER
@@ -96,7 +101,7 @@ again by hand and run `systemctl daemon-reload` and `restart`. Check with `diff 
    the keyring unlocked). The two `env` settings point the command at that keyring session. Run each command as an administrator; it
    asks for the secret (hidden):
 
-   ```bash
+   ```bash As an administrator, on the server
    APP_USER=<app-user>; APP_DIR=/home/$APP_USER/opa-compliance-wizard; U=$(id -u $APP_USER)
    for n in okta_client_secret okta_admin_check_token; do
      sudo -u $APP_USER env XDG_RUNTIME_DIR=/run/user/$U DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus \
@@ -106,7 +111,7 @@ again by hand and run `systemctl daemon-reload` and `restart`. Check with `diff 
 
    (`default` is `OKTA_ENV_NAME`.) Check that both are stored, without printing them:
 
-   ```bash
+   ```bash In the same terminal
    sudo -u $APP_USER env XDG_RUNTIME_DIR=/run/user/$U DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus \
      $APP_DIR/.venv/bin/python -c "import keyring; [print(n, 'stored' if keyring.get_password('opa-compliance-wizard:default', n) else 'MISSING') for n in ('okta_client_secret', 'okta_admin_check_token')]"
    ```

@@ -3,6 +3,12 @@
 How to find out what went wrong, starting from the **reference** an error shows, and how to send what support needs without sending
 anything private. For what to watch before something breaks, see [Monitoring OCW](monitoring.md).
 
+Most of this page is for the **administrator of a server install**. If the tool runs on your own computer and something went
+wrong while installing it, start with "If you get stuck" in [Install on your computer](install-computer.md#if-you-get-stuck).
+Commands on this page are typed in a terminal that is signed in to the server
+([how to sign in](install-server.md#1-sign-in-to-the-server)); words such as service, `sudo` and journal are in the
+[glossary](glossary.md).
+
 ## Start from the reference
 
 Every error the app shows (a page, a message inside the app, an API answer) ends with a **reference** such as `3f9a-1c2b-77d0`. It is
@@ -74,7 +80,7 @@ After a failed **upgrade**, use the support bundle the updater builds instead ([
 
 ## Reading a log line
 
-```
+```json One log line (an example)
 {"v":1,"ts":"2026-12-03T05:09:31.482Z","level":"ERROR","component":"http","event":"request.failed",
  "msg":"A request failed.","correlation_id":"3f9a1c2b77d0","route":"/api/overview","method":"GET","status":503,"ms":14,
  "err":"OperationalError","kind":"database_unavailable","err_msg":"unable to open database file",
@@ -120,7 +126,7 @@ process). Run `sudo systemctl start ocw-upgrade`: the updater picks the run up a
 The service is stopped, the maintenance page is up, and the state is `failed_needs_operator`. Work in this order and do not start the
 service until step 4.
 
-```bash
+```bash On the server
 sudo ocw-updater status                 # state, reason, and the reference of the run
 sudo ocw-updater status --report        # the report: read RESULT, WHY IT FAILED and ARCHIVE (updater 5.60.0 or newer; an older
                                         # updater answers "unrecognized arguments": use the line above and the journal)
@@ -154,7 +160,7 @@ account and `sqlite3` is the command-line tool (`sudo apt-get install sqlite3`).
 (see the [changelog](../CHANGELOG.md)). Use 5.60.0 or 5.58.2. A server that still runs one of them is upgraded with the service
 stopped: [Upgrading from 5.59.0 or 5.59.1](upgrading.md#upgrading-from-5590-or-5591).
 
-```bash
+```bash On the server
 D=/var/lib/opa-compliance-wizard
 GOOD=<the backup file you chose>
 
@@ -226,7 +232,7 @@ can say why: it was gone before it could write a line. The next start says that 
 job was running, and shows the last readings it took (open files, memory, disk), which often point to the cause. The service manager is
 the one that knows how the process ended, so ask it. On the server, as an administrator:
 
-```
+```bash On the server
 sudo journalctl -u opa-compliance-wizard --since "2 hours ago" --no-pager | tail -200
 sudo journalctl -k --since "2 hours ago" | grep -i -E "oom|killed process"
 ```

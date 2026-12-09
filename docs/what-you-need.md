@@ -1,20 +1,30 @@
 # What to get before you start
 
-Both install guides ask for the same five things from OPA and Okta. They are owned by administrators, so ask for them first: it is
-the slowest part of the whole install.
+OPA Compliance Wizard reads from two systems your company already uses: **Okta**, where people sign in, and **Okta Privileged
+Access (OPA)**, which guards servers and secrets. To read from them it needs five values. You do not create these yourself: the
+administrators of the two systems do. Ask for them first, because waiting for them is the slowest part of the whole install.
+
+Both install guides use the same five values.
 
 | Get this | From | Looks like |
 |---|---|---|
-| **OPA base domain** | OPA administrator | `yourorg.pam.okta.com` (the host of the address you sign in to OPA at, without `https://`) |
-| **OPA team name** | OPA administrator | `yourteam-pam` (the name of your OPA team; it appears in OPA's API addresses as `/v1/teams/<team>/...`) |
-| **OPA service-user key ID and key secret** | OPA administrator | two long strings; the secret is shown once |
-| **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal address: not the one with `-admin` in it, no path) |
-| **Okta API token** | Okta administrator | one long string; shown once |
+| **OPA base domain** | OPA administrator | `yourorg.pam.okta.com` (the address you sign in to OPA at, without `https://`) |
+| **OPA team name** | OPA administrator | `yourteam-pam` (the name of your OPA team) |
+| **OPA service-user key ID and key secret** | OPA administrator | two long strings of letters and numbers; the secret is shown only once |
+| **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal Okta address: not the one with `-admin` in it) |
+| **Okta API token** | Okta administrator | one long string of letters and numbers; shown only once |
 
-**What the tool does with them.** The sync and the reports only **read**. The only part that creates or deletes anything in OPA is
-**Folder Builder**, and you will not open it for a first report.
+**What the tool does with them.** The sync and the reports only **read**. The one part of the tool that creates or deletes
+anything in OPA is **Folder Builder**, and you will not open it for a first report.
+
+## If you do not know who your administrators are
+
+Ask your IT help desk: "Who administers Okta, and who administers Okta Privileged Access?" In a small company it is often the same
+person or team.
 
 ## A message you can send
+
+Copy each message, paste it into an email or a chat to the right person, and send it.
 
 To the OPA administrator:
 
@@ -28,6 +38,19 @@ To the Okta administrator:
 > Okta URL. It should be created by a dedicated admin account, not a person, so it keeps working when people change jobs. The account
 > needs to read the System Log, users and groups.
 
+> [!WARNING]
+> **The key secret and the API token are passwords.** Ask for them to be sent the way your company sends passwords, for example
+> through a password manager, and not in a group chat. Do not save them in a document. You will type them into the tool once, and
+> it keeps them in an encrypted store.
+
+## When you have them
+
+Check that you have all five, then go to the install guide:
+
+- To try the tool yourself: [Install on your computer](install-computer.md). You type the values into a form in step 3.
+- For a team: [Install on a server](install-server.md), which an IT person or server administrator usually does. They need the
+  values in its step 6.
+
 ## Notes for the administrators
 
 **The OPA service user.** It is an OPA account for programs, made at **Directory → Users → Service Users → Create API Key**. What the
@@ -39,3 +62,6 @@ it is not used for 30 days or if that admin is deactivated, so use a dedicated a
 users and groups. The Okta Admins report also needs a Super Administrator or a custom role with `okta.iam.read`
 ([which Okta role the token needs](features.md#which-okta-role-the-token-needs)). The project has not documented a minimum built-in
 role.
+
+**The team name** appears in OPA's API addresses as `/v1/teams/<team>/...`, and the **base domain** is the host of the address
+people sign in to OPA at.

@@ -1,65 +1,201 @@
 # Install on a server
 
-This page gets OPA Compliance Wizard running on a Linux server that your team signs in to with Okta. The server keeps the audit
-archive up to date every day, even when nobody has the page open.
+This guide puts OPA Compliance Wizard on a Linux server that your team opens in a browser and signs in to with Okta. The server
+keeps the archive up to date every day, even when nobody has the page open.
 
-If you only want to try it on your own computer, use [Install on your computer](install-computer.md) instead. It is simpler and needs
-no Okta app. Unfamiliar words (environment, archive, service user, login gate, keyring) are explained in the [glossary](glossary.md).
+> [!IMPORTANT]
+> **This install is usually done by an IT person or a server administrator.** It needs a Linux server, a web address for it, and
+> permission to change that server. If that is not you, send this page to the person who looks after your servers: it is written so
+> that they can follow it from top to bottom. If you only want to try the tool yourself, use
+> [Install on your computer](install-computer.md) instead. It is simpler and needs no server.
 
-Time: about 30 minutes in all (15 for Okta, 15 for the install). It does not include the first sync (step 6) or the time the
-administrators need to hand you the OPA and Okta values.
+> [!WARNING]
+> **The installer runs with full control of the server, and nobody outside the project has audited it.** No independent third-party
+> audit of the installer or the project has been performed. It shows you a plan of everything it will change and waits for your
+> answer before it changes anything. Read the plan. Use a server made for this tool, not one that runs other important things.
+
+- **Time:** about 30 minutes in all: 15 for Okta, 15 for the install. That does not include the first sync (step 6), or the time
+  your administrators need to send you the values below.
+- **People you need:**
+  - someone who can sign in to the server and change it (a server administrator);
+  - an Okta administrator, for step 1;
+  - an OPA administrator, for the OPA values.
+
+  In a small company one person may be all three.
+
+## What to have ready
+
+Check every line before you start. A missing one is the most common reason an install stops.
+
+1. **A Linux server** running Debian 12 or newer, or Ubuntu 22.04 or newer. A normal virtual machine from any cloud or hosting
+   company is fine. "Check the server" below shows how to tell what you have.
+2. **A way to sign in to that server** with an account that may use `sudo` (see "Words used on this page").
+3. **A name for the server, decided now,** for example `opa.example.com`, with a DNS record that points at the server. The name may
+   work only inside your company's network. You need it in step 1, because Okta must be told the exact address.
+4. **A TLS certificate for that name (recommended).** Two files from a certificate authority your browsers trust: the certificate
+   with its chain (certbot calls it `fullchain.pem`) and the private key. Without them the installer makes a temporary one itself,
+   and browsers show a warning until you [replace it](hosting.md#dns-and-tls-for-a-server). That is fine for a trial, not for
+   daily use.
+5. **An Okta org on Okta Identity Engine** where you, or your Okta administrator, can create an app and a group (a Super
+   Administrator, or an admin role that can do both). Orgs created since 2022 are Identity Engine. If you are unsure, ask your Okta
+   administrator.
+6. **The five OPA and Okta values:** OPA base domain, OPA team name, OPA service-user key ID and key secret, Okta URL and an Okta API
+   token. Ask for them now: [What to get before you start](what-you-need.md) has two messages you can copy. You use them in step 6.
+
+## Words used on this page
+
+- **Server:** a computer that is always on and that other people reach over the network.
+- **Terminal:** a plain window where you type one line of text, a **command**, and press Enter. On a Mac open the app named
+  Terminal. On Windows open Windows PowerShell from the Start menu. On Linux open Terminal.
+- **SSH:** the usual way to work on a server from your own computer. You type a command in your terminal, and from then on the
+  commands you type run on the server.
+- **root** and **`sudo`:** *root* is the account that may change anything on a Linux server. Putting `sudo` in front of a command
+  runs that one command as root. It may ask for your password. Nothing appears on the screen while you type a password: that is
+  normal.
+- **DNS name:** the name people type to reach the server, such as `opa.example.com`. A DNS record connects that name to the server.
+- **TLS certificate:** the file that lets a browser show the padlock and use `https://`.
+- **Service:** a program that the server starts by itself and keeps running. This tool installs two: the app itself and the login
+  gate. Linux manages services with a system named **systemd**, and `systemctl` is the command that talks to it.
+- **Settings file:** a text file with one setting on each line. This tool's file is `/etc/opa-compliance-wizard.env`.
+
+More words (environment, archive, login gate, keyring) are in the [glossary](glossary.md).
 
 ## How it fits together
 
-```text
+```text The path of every request
 browser  ->  nginx (HTTPS, port 443)  ->  login gate (checks you with Okta)  ->  backend (the app, 127.0.0.1:8766)
 ```
 
-nginx is the only part the network can reach. It asks the **login gate** whether the visitor is signed in through Okta; only then does
-the request reach the **backend**, which holds the archive and the credentials. Because of this order, the site shows an error page
-until the login gate is running (step 5).
+**nginx** is a web server program that the installer sets up. It is the only part the network can reach. It asks the **login
+gate** whether the visitor is signed in through Okta. Only then does the request reach the **backend**, which holds the archive and
+the credentials. Because of this order, the site shows an error page until the login gate is running (step 5).
 
-## Before you start
+## How to use the commands on this page
 
-You need all of these. Check them first; a missing one is the most common reason an install stops.
+You never need to type a command by hand.
 
-- **A server:** Debian 12 or newer, or Ubuntu 22.04 or newer (x86-64 or ARM), with systemd. A normal virtual machine is fine.
-  A container, WSL1, Alpine, and Red Hat family systems (RHEL, Rocky, Alma, Fedora, Amazon Linux) are refused: for those, see
-  [Install on a server by hand](install-server-manual.md). It has been tested end to end on a real Debian 13 x86-64 server; Ubuntu
-  and ARM are covered by automated tests with simulated system commands, not yet by a real-machine install.
-- **Access:** `root`, or a user that can run `sudo`.
-- **Software already on the server:** `curl` and `python3` (3.9 or newer, with SQLite 3.35 or newer). Debian 12 and Ubuntu 22.04
-  already meet this. A minimal image may lack them: run `sudo apt-get install -y python3 curl` first.
-- **Disk:** 2 GB free. The archive grows with your Okta activity.
-- **Outbound HTTPS from the server** to: `github.com`, `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
-  (the release); `pypi.org` and `files.pythonhosted.org` (the Python packages, installed during the install); your distribution's
-  package mirrors; and your Okta org's address (sign-in and the admin check). No internet? See
-  [Upgrading](upgrading.md#without-internet-access-offline).
-- **A name for the server, decided now,** for example `opa.example.com`, with a DNS record pointing at the server (the name may be
-  internal-only). You need it in step 1, because Okta's redirect addresses must match it exactly. Check that your laptop resolves it:
-  `nslookup opa.example.com`. Ports 80 and 443 must be reachable by the people who sign in
+1. Copy it. On the website, use the **Copy** button on the command. On GitHub, use the copy icon in the corner of the box.
+2. Click inside the terminal window.
+3. Paste it: **Cmd+V** on a Mac, **Ctrl+V** in Windows PowerShell, **Ctrl+Shift+V** in a Linux terminal.
+4. Press **Enter**.
+
+A command has finished when the terminal shows its **prompt** again: the short text at the start of the line where you type. On a
+server the prompt usually ends with `$`.
+
+## Check the server
+
+### 1. Sign in to the server
+
+1. Open a terminal on your own computer.
+2. Copy this command, change `yourname` to your account on the server and `opa.example.com` to the server's name, paste it and press
+   Enter.
+
+   ```bash On your own computer
+   ssh yourname@opa.example.com
+   ```
+
+3. The first time, it asks whether you want to continue connecting. Type `yes` and press Enter.
+4. If it asks for a password, type your password for the server and press Enter. Nothing appears while you type.
+
+```console What you should see: the prompt now shows the server's name
+yourname@opa-server:~$
+```
+
+Every command from here on is typed in this window, on the server.
+
+**If you see something else:** `Could not resolve hostname` means your computer cannot find that name (check the DNS record).
+`Connection refused` or `timed out` means the server is not reachable from where you are. `Permission denied` means the account or
+password is wrong. Ask the person or company that gave you the server.
+
+### 2. Check that the system is supported
+
+1. Run each command below and compare the answer.
+
+   ```bash Which system is this?
+   cat /etc/os-release
+   ```
+
+   ```console What you should see (the line that matters)
+   PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+   ```
+
+   The name must be **Debian 12 or newer**, or **Ubuntu 22.04 or newer**.
+
+   ```bash Which kind of processor?
+   uname -m
+   ```
+
+   ```console What you should see
+   x86_64
+   ```
+
+   `x86_64` and `aarch64` are both fine.
+
+   ```bash Is there room, and is Python there?
+   df -h /opt /var/lib
+   python3 --version
+   ```
+
+   ```console What you should see (your numbers will differ)
+   Filesystem      Size  Used Avail Use% Mounted on
+   /dev/vda1        12G  599M   11G   6% /
+   /dev/vda1        12G  599M   11G   6% /
+   Python 3.13.5
+   ```
+
+   The **Avail** column must show at least 2G on both lines, and Python must be 3.9 or newer.
+
+   ```bash May you use sudo?
+   sudo -v && echo "sudo works"
+   ```
+
+   ```console What you should see
+   sudo works
+   ```
+
+2. If `python3` or `curl` is missing, which can happen on a very small system, install them:
+
+   ```bash On the server
+   sudo apt-get install -y python3 curl
+   ```
+
+> [!NOTE]
+> **When to stop and ask someone.** Ask an IT or server administrator, or use another server, if the system is not Debian or
+> Ubuntu (Red Hat, Rocky, Alma, Fedora, Amazon Linux and Alpine are refused by the installer), if it is a container or WSL1, if
+> `sudo` answers that you are "not in the sudoers file", or if the server runs other important software. For other systems an
+> administrator can follow [Install on a server by hand](install-server-manual.md).
+
+The installer has been tested end to end on a real Debian 13 x86-64 server. Ubuntu and ARM are covered by automated tests with
+simulated system commands, not yet by a real-machine install.
+
+### 3. Check the network
+
+- **From the server, outbound HTTPS** must be allowed to: `github.com`, `objects.githubusercontent.com` and
+  `release-assets.githubusercontent.com` (the release); `pypi.org` and `files.pythonhosted.org` (the Python packages); your
+  system's package mirrors; and your Okta org's address. A normal cloud server allows all of this. No internet? See
+  [Without internet access](upgrading.md#without-internet-access-offline).
+- **To the server, ports 80 and 443** must be reachable by the people who will sign in
   ([DNS and TLS details](hosting.md#dns-and-tls-for-a-server)).
-- **A TLS certificate (recommended):** two PEM files from a certificate authority your browsers trust: the certificate with its chain
-  (certbot's `fullchain.pem`) and the private key. Without them the installer makes a temporary self-signed certificate: browsers warn
-  until you [replace it](hosting.md#dns-and-tls-for-a-server). Fine for a trial, not for daily use. A bare IP address is accepted, but
-  Okta and certificates work best with a DNS name, and IP-only has not been tested against a real Okta org.
-- **Okta:** an Okta org on **Okta Identity Engine** where you can create an app and a group (Super Administrator, or an admin role
-  that can do both). Orgs created since 2022 are Identity Engine; if you are unsure, ask your Okta administrator. The MFA confirmation
-  uses Identity Engine's step-up: on an older Classic Engine org it may not prompt, so a change or upgrade may go through without a
-  second-factor check (sign-in itself still works).
-- **The OPA and Okta values** (base domain, team name, service-user key, Okta URL, API token): ask for them now. See
-  [What to get before you start](what-you-need.md); you use the Okta token in step 1 and the rest in step 6.
+- **The name must work.** On your own computer (open a second terminal window), run the command below. It should answer with the
+  server's address. A bare IP address instead of a name is accepted by the installer, but Okta and certificates work best with a
+  name, and IP-only has not been tested against a real Okta org.
+
+  ```bash On your own computer
+  nslookup opa.example.com
+  ```
 
 ## Step 1. Prepare Okta
 
-Do this first, so you have the values ready when the installer finishes. Below, `opa.example.com` stands for your server's name.
+This step is done in the **Okta Admin Console**, in a browser, by an Okta administrator. Do it first, so the values are ready when
+the installer finishes. Below, `opa.example.com` stands for your server's name. Write down four things as you go: the **group
+ID**, the **Client ID**, the **Client secret** and the **API token**.
 
-1. **Create the admin group first.** In the Okta Admin Console create or pick a group for the people who will administer this tool
-   (**Directory → Groups**). Open it and copy its **group ID** from the browser's address bar: the part that starts with `00g`,
-   such as `00g1a2b3c4d5e6f7g8h9`. It must be the ID, not the group name.
-2. Go to **Applications → Applications → Create App Integration**. Choose **OIDC - OpenID Connect**, then **Web Application**.
-3. Set these and save. The defaults are fine for everything not listed (leave Refresh Token and PKCE as they are; the tool needs
-   neither, and works with either).
+1. **Create the admin group.** Go to **Directory**, then **Groups**, and create or pick a group for the people who will administer
+   this tool. Open the group and copy its **group ID** from the browser's address bar: the part that starts with `00g`, such as
+   `00g1a2b3c4d5e6f7g8h9`. It must be the ID, not the group's name.
+2. **Start a new app.** Go to **Applications**, then **Applications**, then **Create App Integration**. Choose **OIDC - OpenID
+   Connect** (the kind of app that signs people in), then **Web Application**.
+3. **Set these, and save.** Leave everything that is not listed as it is.
    - **Grant type:** tick only Authorization Code.
    - **Client authentication:** client secret (the default).
    - **Sign-in redirect URI:** `https://opa.example.com/authorization-code/callback`
@@ -67,208 +203,341 @@ Do this first, so you have the values ready when the installer finishes. Below, 
    - **Assignments:** the people or groups who may sign in. **Include the admin group from item 1 and yourself**, or you will be
      refused at your first sign-in.
 
-   Both redirect addresses must start with `https://` and match the server's name **exactly** (no trailing slash). No extra scopes
-   are needed: the tool asks for `openid profile email`, and it does not need a groups claim, because it checks group membership with the
-   API token in item 6.
-4. Write down the **Client ID** and the **Client secret** shown on the app page.
-5. **Require a second factor.** Open the app's **Sign On** tab, find its **Authentication policy**, and check that a rule requires two
-   factors. If none does, add one (**Security → Authentication Policies**), or Okta will not ask: the tool then lets a change or
-   upgrade go through with no real second check.
-6. Create an Okta API token (**Security → API → Tokens → Create token**; the token's name does not matter), with a dedicated admin account
-   that can read users and groups ([what to ask for](what-you-need.md)). Write it down; Okta shows it once. The tool uses it only to
-   check, at each sign-in, whether the person is in the admin group. **Okta stops honouring a token that has not been used for 30
-   days, and one whose admin account is deactivated.** The tool uses it at every sign-in, so it stays alive in normal use.
-7. **Check the authorization server.** The tool signs people in through your org's authorization server named `default`
-   (`https://<your org>/oauth2/default`). That server belongs to Okta's API Access Management feature. Open **Security → API →
-   Authorization Servers**: if you see a server named `default`, you are fine (if you made your own policies there, one policy and
-   rule must allow this app). If you do not, either enable API Access Management, or tell the tool to use the org's own server by adding
-   `OKTA_AUTH_SERVER=org` to the settings file in step 3. If you are unsure, use `default` when it exists and `org` when it does not.
+   Both redirect addresses must start with `https://` and match the server's name **exactly**, with no `/` at the end. No extra
+   scopes are needed: the tool asks for `openid profile email`. It does not need a groups claim, because it checks group membership
+   with the API token from item 6. Refresh Token and PKCE can stay as they are.
+4. **Copy the Client ID and the Client secret** shown on the app's page.
+5. **Require a second factor.** Open the app's **Sign On** tab, find its **Authentication policy**, and check that a rule requires
+   two factors. If none does, add one under **Security**, then **Authentication Policies**. Without it Okta will not ask, and the
+   tool then lets a settings change or an upgrade go through with no real second check.
+6. **Create an Okta API token.** Go to **Security**, then **API**, then **Tokens**, then **Create token**. The token's name does not
+   matter. Create it with a dedicated admin account that can read users and groups ([what to ask for](what-you-need.md)). Copy it
+   now: Okta shows it once. The tool uses it only to check, at each sign-in, whether the person is in the admin group.
+7. **Check the authorization server.** Go to **Security**, then **API**, then **Authorization Servers**.
+   - If you see a server named `default`, you are fine. (If you made your own policies there, one policy and rule must allow this
+     app.)
+   - If you do not, write that down: in step 3 you will add one extra line, `OKTA_AUTH_SERVER=org`.
+
+> [!NOTE]
+> **Two things to know about that Okta token.** Okta stops accepting a token that has not been used for 30 days, and one whose
+> admin account was deactivated. The tool uses it at every sign-in, so it stays alive in normal use. And on an older Okta
+> Classic Engine org the second-factor check may not appear, so a change or upgrade may go through without it. Sign-in itself still
+> works.
 
 ## Step 2. Run the installer
 
-Log in to the server and run:
+1. Sign in to the server ("Check the server", part 1) if you are not signed in already.
+2. Copy this command, paste it into that window and press Enter. It is one long line.
 
-```bash
-curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh && sudo bash get-ocw.sh
-```
+   ```bash On the server
+   curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh && sudo bash get-ocw.sh
+   ```
 
-This downloads a short script and then runs it. It does not pipe anything into a shell, so you can read `get-ocw.sh` first
-(`less get-ocw.sh`). It downloads the newest release, **checks its signature before installing anything**, and shows you a plan.
+   This downloads a short script named `get-ocw.sh` and then runs it. To read the script before it runs, or to check its
+   signature yourself first, see [Check a download](verifying-releases.md#check-get-ocwsh-before-running-it).
 
-What you should see, in order (your version number will differ):
+3. Watch the first lines. Each line that starts with `ok` is a check that passed. The installer downloads the newest release and
+   **checks its signature before it installs anything**.
 
-1. Lines starting `ok` for the system check and the signature check, for example `ok  release X.Y.Z: signature valid (key ...); sha256
-   ...; N files match the signed manifest`.
-2. A question: **Public name or IP address of this server**. Type the name from "Before you start" (`opa.example.com`).
-3. A question: **TLS certificate for the web site**. Choose `1` if you have a certificate and key (it asks for the two file paths),
-   `2` (the default) for a temporary self-signed one, or `3` if another proxy or a tunnel ends TLS in front of this server (then no
-   nginx is set up here).
-4. The plan, a list of everything it will create, and `Proceed? [y/N]`. Type `y`. If nginx already serves other sites on this server,
-   they are left alone and this one is added with its own name; if something else already listens on port 443, choose `3`.
-5. A few minutes of package installation, then:
+   ```console What you should see first (your version, date and numbers will differ)
+   get-ocw.sh X.Y.Z  (log: /var/log/ocw-install/20261209T192708Z.log)
+   ok  system: Debian GNU/Linux 13 (trixie) (x86_64), systemd, Python 3.13.5, SQLite 3.46.1, 10 GB free
+   ok  existing install: none found (a fresh install)
+        asking the release server which release is the latest
+        downloading release X.Y.Z and its signature
+   ok  release X.Y.Z: signature valid (key 88DFB54FC6C0E819, signed ...); sha256 ...; 690 files match the signed manifest; no key revocation published
+   ```
 
-```text
-the backend is active and answers /api/version as X.Y.Z
+4. **It asks for the server's name.** Type the name you decided on, for example `opa.example.com`, and press Enter.
 
-Done. OPA Compliance Wizard X.Y.Z is installed and the backend is running.
-```
+   ```console The first question
+   Public name or IP address of this server (for the web address and the certificate):
+   ```
 
-Nothing opens in a browser yet. The installer then prints this (shortened) list; item 1 is step 1 above, and items 2 to 5 are steps 3
-to 6 below with your server's values filled in:
+5. **It asks about the certificate.** Type one number and press Enter.
 
-```text
-Not done yet (nothing works in a browser until this is):
-1. Register the Okta OIDC web app ...
-2. As root: sudoedit /etc/opa-compliance-wizard.env and fill OKTA_ORG_URL, OKTA_OIDC_CLIENT_ID, OKTA_ADMIN_GROUP_ID
-3. Put the client secret and the read-only admin-check token in the application's keyring ...
-4. sudo systemctl enable --now opa-auth-gate && sudo systemctl status opa-auth-gate
-5. Open https://<your server>, sign in, add your first environment ...
-```
+   ```console The second question
+   TLS certificate for the web site:
+     1) I have a certificate and key
+     2) make a temporary self-signed one for now (the browser will warn until you install a trusted one)
+     3) no nginx here (another proxy or a tunnel fronts the application)
+   Choose [2]:
+   ```
+
+   - Type `1` if you have the two certificate files. It then asks where each file is on the server.
+   - Type `2` for a temporary certificate. Browsers will show a warning until you replace it.
+   - Type `3` only if you know that another proxy or a tunnel in front of this server handles HTTPS.
+
+6. **It shows its plan and asks whether to go ahead.** The plan lists every account, folder, file and service it will create. Read
+   it. Nothing has been changed yet.
+
+   ```console The plan (shortened here; yours lists every item) and the last question
+   Plan: fresh, release X.Y.Z
+     packages from your distribution (apt-get install --no-install-recommends): python3-venv nginx gnome-keyring dbus-user-session
+     then the verified release's own installer, whose plan follows
+
+   OPA Compliance Wizard X.Y.Z: install the upgrade layout (fresh)
+     code          /opt/opa-compliance-wizard   (root-owned)
+     data          /var/lib/opa-compliance-wizard   (owned by ocw)
+     app account   ocw:ocw    updater account: ocw-updater (created if missing)
+
+   Plan:
+     - create the system account ocw-updater (no login, no home)
+     ...
+     - start the backend and check it: active with 0 restarts, /api/version = X.Y.Z on 127.0.0.1:8766, and /healthz through nginx
+     ...
+
+   Dry run: nothing was changed.
+   Proceed? [y/N]
+   ```
+
+   Type `y` and press Enter to install. Any other answer stops, with nothing changed.
+
+7. **Wait a few minutes.** Hundreds of lines scroll past while the system's own packages are installed (lines that start with
+   `Selecting`, `Preparing`, `Unpacking` and `Setting up`). That is normal. Then the installer's own steps appear, each under a line
+   that starts with `==>`.
+
+   ```console What you should see at the end
+   ==> Starting the backend
+       the backend is active and answers /api/version as X.Y.Z
+
+   Done. OPA Compliance Wizard X.Y.Z is installed and the backend is running.
+   ```
+
+8. Under "Done" the installer prints a list headed **Not done yet**. Those are steps 3 to 6 of this guide, with your server's name
+   filled in. Nothing opens in a browser until they are done.
+
+   ```console The installer's own list of what is left (shortened)
+   Not done yet (nothing works in a browser until this is):
+   1. Register the Okta OIDC web app ...
+   2. As root: sudoedit /etc/opa-compliance-wizard.env and fill OKTA_ORG_URL, OKTA_OIDC_CLIENT_ID, OKTA_ADMIN_GROUP_ID
+   3. Put the client secret and the read-only admin-check token in the application's keyring ...
+   4. sudo systemctl enable --now opa-auth-gate && sudo systemctl status opa-auth-gate
+   5. Open https://opa.example.com, sign in, add your first environment ...
+   ```
+
+**If you see something else**
+
+- **A line that starts with `refused:`** The installer stopped before changing anything, and the line says why (for example
+  `refused: python3 was not found`, or `refused: this system is ...`). Fix what it names, or use a supported system, and run the
+  same command again.
+- **The installer stops with an error, or your connection drops:** sign in again and run the **same command again**. It carries
+  on where it stopped and never overwrites your data or settings. A record of every run is kept in `/var/log/ocw-install/`.
+- **An error from `pip` such as `No matching distribution`, or a timeout:** the server cannot reach `pypi.org` and
+  `files.pythonhosted.org`. Ask whoever manages the network to allow them, or see
+  [Installer options](hosting.md#installer-options-proxy-and-mirror) for a proxy or a mirror.
+- **`The backend did not come up healthy`:** run the command below, read the last lines, fix the cause they name, and run the
+  installer again. If the cause is not clear, see "If you get stuck".
+
+  ```bash On the server
+  sudo journalctl -u opa-compliance-wizard -n 100 --no-pager
+  ```
 
 ## Step 3. Fill in the Okta settings
 
-Open the settings file as root. `sudoedit` opens your default editor (set `EDITOR=nano` first if you prefer it):
+This step puts three values from step 1 into the settings file.
 
-```bash
-sudoedit /etc/opa-compliance-wizard.env
-```
+1. Open the settings file in a simple text editor named nano:
 
-The file already holds generated secrets (`NGINX_PROXY_SECRET`, `KEYRING_UNLOCK_PASSWORD`, `INTERNAL_API_SHARED_SECRET`), the origin and
-the Okta lines as comments ([a sample](hosting.md#a-sample-settings-file)). Leave the secrets alone. Remove the `#` at the start of
-these three lines and replace the example values with yours (no quotes, no spaces around `=`):
+   ```bash On the server
+   EDITOR=nano sudoedit /etc/opa-compliance-wizard.env
+   ```
 
-```text
-OKTA_ORG_URL=https://your-org.okta.com
-OKTA_OIDC_CLIENT_ID=<the Client ID from step 1>
-OKTA_ADMIN_GROUP_ID=<the group ID from step 1>
-```
+   The terminal now shows the file. Use the arrow keys to move; the mouse does not work here.
 
-Use your normal Okta address (not the one with `-admin` in it). `DASHBOARD_ORIGIN` is already set to `https://` plus the name you gave the
-installer. Do not put the client secret or the token in this file: a file is easy to copy by accident; the keyring (step 4) is not.
-If step 1 item 7 told you to, add `OKTA_AUTH_SERVER=org`.
+   ```console The part of the file you will change
+   # The login gate (opa-auth-gate) will not start until these are filled in (docs/hosting.md, steps 1-4):
+   # OKTA_ORG_URL=https://your-org.okta.com
+   # OKTA_OIDC_CLIENT_ID=<the Client ID of your Okta OIDC web app>
+   # OKTA_ADMIN_GROUP_ID=<the id of the Okta group whose members administer this tool>
+   # OKTA_ENV_NAME=default
+   ```
 
-Leave `OKTA_ENV_NAME` as it is (default `default`): step 4 stores the secrets under that name. Nothing needs restarting yet, because the
-login gate is not running. After a later edit, see [which edit needs which restart](hosting.md#which-edit-needs-which-restart).
+2. On each of the first three of those lines, delete the `#` and the space at the start, and replace the example with your value.
+   Use no quotes, and no spaces around `=`. For the Okta address use your normal one, not the one with `-admin` in it. When you
+   are done the three lines look like this, with your values:
+
+   ```text The three lines when you are done (example values)
+   OKTA_ORG_URL=https://yourorg.okta.com
+   OKTA_OIDC_CLIENT_ID=0oa1b2c3d4e5f6g7h8i9
+   OKTA_ADMIN_GROUP_ID=00g1a2b3c4d5e6f7g8h9
+   ```
+
+3. Only if step 1 item 7 told you to: add a new line that says `OKTA_AUTH_SERVER=org`.
+4. Save and close: hold **Ctrl** and press **O**, press **Enter**, then hold **Ctrl** and press **X**.
+
+> [!WARNING]
+> **Change nothing else in this file.** The lines above (`NGINX_PROXY_SECRET`, `KEYRING_UNLOCK_PASSWORD`,
+> `INTERNAL_API_SHARED_SECRET`) are secrets the installer generated; the tool stops working if they change. Leave `OKTA_ENV_NAME`
+> and `DASHBOARD_ORIGIN` as they are too. And do **not** put the Client secret or the API token in this file: a file is easy to
+> copy by accident. They go into the keyring in step 4.
+
+Nothing needs restarting yet, because the login gate is not running. After a later edit, see
+[which edit needs which restart](hosting.md#which-edit-needs-which-restart). A full example of the file is in the
+[Hosting reference](hosting.md#a-sample-settings-file).
 
 ## Step 4. Store the two Okta secrets
 
-The client secret and the API token go into the application's own encrypted keyring, not into the settings file. Each command asks
-for the secret (the typing is hidden, and nothing is saved in your shell history). No output after you press Enter means it worked.
+The Client secret and the API token from step 1 go into the tool's **keyring**: an encrypted store for secrets, so they never sit
+in a plain file. Each command below asks for one secret. **Nothing appears while you type or paste it:** that is on purpose, and
+the secret is not saved in the terminal's history.
 
-Why a keyring: the secrets are then encrypted at rest and never sit in a plain file. The server has no desktop, so the installer set up
-a keyring for the `ocw` account and turned on *linger* (so it keeps running with nobody logged in). Both commands start with `sudo -u ocw env
-XDG_RUNTIME_DIR=... DBUS_SESSION_BUS_ADDRESS=...`; that is not a secret, it points the command at the `ocw` keyring session that the running
-backend keeps unlocked. Run them while the backend is running (it is, right now). Each is one long line: copy it whole.
+1. Copy this command, paste it and press Enter. It is one long line: use the Copy button so that you get all of it.
 
-The client secret from step 1:
+   ```bash On the server: the Client secret
+   sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import getpass, keyring; keyring.set_password('opa-compliance-wizard:default', 'okta_client_secret', getpass.getpass('client secret: '))"
+   ```
 
-```bash
-sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import getpass, keyring; keyring.set_password('opa-compliance-wizard:default', 'okta_client_secret', getpass.getpass('client secret: '))"
-```
+2. When it shows `client secret:`, paste the Client secret and press Enter. The prompt coming back with no message means it worked.
+3. Do the same for the API token:
 
-The API token from step 1:
+   ```bash On the server: the API token
+   sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import getpass, keyring; keyring.set_password('opa-compliance-wizard:default', 'okta_admin_check_token', getpass.getpass('API token: '))"
+   ```
 
-```bash
-sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import getpass, keyring; keyring.set_password('opa-compliance-wizard:default', 'okta_admin_check_token', getpass.getpass('API token: '))"
-```
+4. When it shows `API token:`, paste the API token and press Enter.
+5. Check that both are stored. This command does not show the secrets:
 
-To check that both are stored without printing them:
+   ```bash On the server: check
+   sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import keyring; [print(n, 'stored' if keyring.get_password('opa-compliance-wizard:default', n) else 'MISSING') for n in ('okta_client_secret', 'okta_admin_check_token')]"
+   ```
 
-```bash
-sudo -u ocw env XDG_RUNTIME_DIR=/run/user/$(id -u ocw) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u ocw)/bus /opt/opa-compliance-wizard/current/.venv/bin/python -c "import keyring; [print(n, 'stored' if keyring.get_password('opa-compliance-wizard:default', n) else 'MISSING') for n in ('okta_client_secret', 'okta_admin_check_token')]"
-```
+   ```console What you should see
+   okta_client_secret stored
+   okta_admin_check_token stored
+   ```
 
-You should see `okta_client_secret stored` and `okta_admin_check_token stored`. If you restart the server later and `/run/user/<id>`
-is missing, start the backend (`sudo systemctl start opa-compliance-wizard`) and run the command again.
+**If you see something else**
+
+- **`MISSING` next to a name:** run the command for that secret again.
+- **An error that mentions D-Bus, or says `/run/user/...` is missing:** the app is not running. Start it with the command below,
+  wait ten seconds, and run the keyring command again.
+
+  ```bash On the server
+  sudo systemctl start opa-compliance-wizard
+  ```
+
+**Why the commands are so long.** The server has no desktop, so the installer made a keyring for the tool's own account, named
+`ocw`, and set it to keep running when nobody is signed in. The start of each command (`sudo -u ocw env XDG_RUNTIME_DIR=...
+DBUS_SESSION_BUS_ADDRESS=...`) is not a secret: it points the command at that keyring, which the running app keeps unlocked. That is
+why the commands work only while the app is running. It is running now.
 
 ## Step 5. Start the login gate
 
-```bash
-sudo systemctl enable --now opa-auth-gate
-```
+The installer leaves the login gate switched off on purpose: it cannot start without steps 3 and 4.
 
-The installer leaves the login gate off on purpose: without steps 3 and 4 it cannot start. Check it:
+1. Switch it on, now and at every restart of the server:
 
-```bash
-sudo systemctl status opa-auth-gate
-```
+   ```bash On the server
+   sudo systemctl enable --now opa-auth-gate
+   ```
 
-You should see `active (running)`. Press `q` to leave the status view. Before you open the browser, check that the site now redirects
-to Okta:
+2. Check it:
 
-```bash
-curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' https://opa.example.com/login
-```
+   ```bash On the server
+   sudo systemctl status opa-auth-gate
+   ```
 
-You should see `302` and an address starting with your Okta org (`https://your-org.okta.com/oauth2/default/v1/authorize?...`; `-k` skips
-the certificate check, for a self-signed certificate). A `502` or `504` means the
-backend or the gate is down (`systemctl status opa-compliance-wizard opa-auth-gate`); a `500` means the gate is not running yet.
+   Look for the words `active (running)` near the top. Press `q` to leave this view.
 
-## Step 6. Sign in
+3. Check that the site now sends visitors to Okta. Change `opa.example.com` to your server's name:
 
-First check that your laptop can find the server: `nslookup opa.example.com` (or open the address). Then open
-`https://opa.example.com` in a browser. With a self-signed certificate the browser warns about the dashboard's address (only about
-that); continue past the warning. You are sent to Okta; sign in. What can happen:
+   ```bash On the server
+   curl -sk -o /dev/null -w '%{http_code} %{redirect_url}\n' https://opa.example.com/login
+   ```
+
+   You should see `302` followed by an address that starts with your Okta org, such as
+   `https://yourorg.okta.com/oauth2/default/v1/authorize?...`. (The `-k` in the command skips the certificate check, for a temporary
+   certificate.)
+
+**If you see something else**
+
+- **The status says `activating` or `failed`, or the gate keeps restarting:** run the command below and read the last lines.
+  `No okta_client_secret in keyring` means [step 4](#step-4-store-the-two-okta-secrets) was not done. A message about a missing
+  setting means [step 3](#step-3-fill-in-the-okta-settings).
+
+  ```bash On the server
+  sudo journalctl -u opa-auth-gate -n 30 --no-pager
+  ```
+
+- **`502` or `504` instead of `302`:** the login gate or the app is not running. Check both with
+  `sudo systemctl status opa-compliance-wizard opa-auth-gate`, then repeat item 1.
+
+## Step 6. Sign in and add your first environment
+
+1. On your own computer, open `https://opa.example.com` (your server's name) in a browser.
+2. With a temporary certificate the browser warns that the connection is not private. Use the browser's own way to go on (in
+   Chrome and Edge: **Advanced**, then the link to proceed). Do this only for your own server's address.
+3. You are sent to Okta's sign-in page. Sign in as usual. If Okta asks for a second factor, complete it: that is your policy
+   working.
+4. You land in the tool. If the menu shows **Audit Log** and **Updates**, and **Settings** has **Access control**, you are signed
+   in as an administrator.
+5. The tool asks you to connect your first environment. It is the same form, and the same first sync, as on a computer install.
+   Follow [Install on your computer, step 3](install-computer.md#step-3-connect-opa-and-okta) and
+   [step 4](install-computer.md#step-4-fill-the-archive), and **skip everything there about Python, `launch.py` and terminals**: this
+   server already runs the tool.
+
+After the first sync the server syncs every day by itself.
+
+**If you see something else**
 
 - **Okta says you are not assigned to the app:** add yourself, or a group you are in, under the app's **Assignments** (step 1).
-- **Okta asks for a second factor:** that is your authentication policy working. Complete it.
-- **You land in the dashboard and see everything,** including **Audit Log** and **Updates** in the sidebar and **Access control** under **Settings**: you
-  are in the admin group.
-- **You land in the dashboard but those admin items are missing:** you signed in, but you are not in the admin group. Check the group ID
-  in step 3 and your membership in Okta, then sign out and in again.
-- **Okta shows an error page** (`redirect_uri`, `access_denied`): see "If it fails" below.
+- **You land in the tool but Audit Log, Updates and Access control are missing:** you signed in, but you are not in the admin
+  group. Check the group ID in step 3 and your membership of the group in Okta, then sign out and in again.
+- **Okta shows an error page that mentions `redirect_uri`:** the redirect addresses in Okta (step 1 item 3) must match the
+  server's address exactly: `https://`, the same name, no `/` at the end.
+- **Okta shows `access_denied`, with "policy evaluation failed":** the `default` authorization server has no policy that allows this
+  app. See step 1 item 7.
+- **A plain page that says `500 Internal Server Error`:** the login gate is not running. Go back to step 5.
 
-Everyone assigned to the app in Okta can sign in and use the tool with their own, private environments; only the admin group gets the
-admin pages. To limit sign-in to particular Okta groups, use **Access control**
+Everyone assigned to the app in Okta can sign in and use the tool with their own, private environments. Only the admin group gets
+the admin pages. To limit sign-in to particular Okta groups, use **Access control**
 ([who can sign in, who is admin](hosting.md#who-can-sign-in-who-is-admin)).
 
-The dashboard then asks you to add your first environment: your OPA team's connection details and your Okta URL and API token (the values
-from [What to get before you start](what-you-need.md)). It is the same form as on a computer install; use
-[Install on your computer, step 3](install-computer.md#step-3-connect-opa-and-okta) and [step 4](install-computer.md#step-4-fill-the-archive)
-for the fields and the first sync, and **ignore everything about Python, `launch.py` and the desktop keychain**: this server already runs the
-app. After the first sync the server syncs every day by itself.
+## After the install
 
-You are done. Next:
-
-- Plan your backups ([Backups and restore](hosting.md#backups-and-restore)). The archive is the only copy of events older than Okta's
-  90 days.
-- Replace the temporary certificate with a trusted one when you can.
-- To upgrade later, see [Upgrading](upgrading.md).
-
-## If it fails
-
-- **`refused: python3 was not found` or `refused: this system is ...`:** nothing was changed. Install what it names
-  (`sudo apt-get install -y python3`), or use a supported system, and run the same command again.
-- **The installer stops with an error, or you lose your connection:** run the **same command again**. It resumes, and never overwrites
-  your data or settings. The log of every run is in `/var/log/ocw-install/`.
-- **A pip error such as `No matching distribution` or a timeout during the install:** the server cannot reach `pypi.org` and
-  `files.pythonhosted.org`. Open them, set `https_proxy` (see below), or install from a directory with `--wheelhouse DIR`.
-- **`The backend did not come up healthy`:** run `journalctl -u opa-compliance-wizard -n 100 --no-pager` and read the last lines. Fix
-  the cause and run the installer again.
-- **The browser shows a plain `500 Internal Server Error`** (see "How it fits together"): the login gate is not running yet.
-  Finish steps 3 to 5 (back to [step 3](#step-3-fill-in-the-okta-settings)) and check `sudo systemctl status opa-auth-gate`.
-- **`opa-auth-gate` keeps restarting:** run `journalctl -u opa-auth-gate -n 30 --no-pager`. `No okta_client_secret in keyring` means
-  [step 4](#step-4-store-the-two-okta-secrets) was not done (or was done for another `OKTA_ENV_NAME`); a message about a missing setting
-  means [step 3](#step-3-fill-in-the-okta-settings).
-- **The keyring command fails with a D-Bus error, or `/run/user/<id>` is missing:** the backend is not running or the `ocw` account has no
-  session. Run `sudo systemctl start opa-compliance-wizard`, wait ten seconds, and run the command again.
-- **Okta shows a `redirect_uri` error or `access_denied` after the sign-in page:** the redirect address in Okta must match
-  `DASHBOARD_ORIGIN` exactly (`https://`, no trailing slash, `/authorization-code/callback`). `access_denied` with "policy evaluation
-  failed" means the `default` authorization server has no policy that allows this app: see step 1 item 7.
-- **Sign-in worked for weeks and then stops:** the Okta API token (step 1, item 6) expired or its admin was deactivated. Create a new
-  one and repeat [step 4](#step-4-store-the-two-okta-secrets) for `okta_admin_check_token`, then
+- **Plan your backups** ([Backups and restore](hosting.md#backups-and-restore)). The archive is the only copy of events older than
+  Okta's 90 days.
+- **Replace the temporary certificate** with a trusted one when you can
+  ([DNS and TLS details](hosting.md#dns-and-tls-for-a-server)).
+- **Upgrade later:** see [Upgrading](upgrading.md#upgrade-a-server).
+- **If sign-in worked for weeks and then stops:** the Okta API token from step 1 item 6 has expired, or its admin account was
+  deactivated. Create a new token, repeat [step 4](#step-4-store-the-two-okta-secrets) for the API token, then run
   `sudo systemctl restart opa-auth-gate`.
 
-## Other things you may need
+## If you get stuck
 
-- **Look at the plan first, or run without questions:** `sudo bash get-ocw.sh --dry-run` shows the plan and changes nothing. For
-  scripts: `sudo bash get-ocw.sh --yes --server-name opa.example.com --self-signed`; with your own certificate use `--cert FILE --key
-  FILE` instead of `--self-signed`; `--no-nginx` skips the web server (see the
+1. **Find the step you were on** and read its "If you see something else" list.
+2. **Run the installer again.** Running the same command from step 2 again is safe: it carries on where it stopped and never
+   overwrites your data or settings.
+3. **Look at what the two services say:**
+
+   ```bash On the server
+   sudo systemctl status opa-compliance-wizard opa-auth-gate
+   ```
+
+4. **Ask for help.** Open an issue at <https://github.com/ItsGambit/opa-compliance-wizard/issues> and say:
+   - which step you were on, and the exact words of the message you saw;
+   - the system (the `PRETTY_NAME` line from "Check the server") and the version of the tool;
+   - whether you chose certificate option 1, 2 or 3.
+
+> [!CAUTION]
+> **Never paste the settings file, a secret, a token or a password into an issue,** and remove your server's name, your Okta
+> address and people's names from anything you paste. Issues are public. To report a security problem, use a private report as
+> [SECURITY.md](../SECURITY.md) describes.
+
+## Other things an administrator may need
+
+- **See the plan without installing, or run without questions:** `sudo bash get-ocw.sh --dry-run` shows the plan and changes
+  nothing. For scripts: `sudo bash get-ocw.sh --yes --server-name opa.example.com --self-signed`. With your own certificate use
+  `--cert FILE --key FILE` instead of `--self-signed`. `--no-nginx` skips the web server (see the
   [Hosting reference](hosting.md#hosting-on-a-server-optional) if another proxy or a tunnel sits in front).
+- **If nginx already serves other sites on this server,** they are left alone and this one is added with its own name. If something
+  else already listens on port 443, choose certificate option `3`.
 - **Another way to install** (another Linux, or to see every step): [Install on a server by hand](install-server-manual.md).
 - **Behind a proxy or a mirror:** see [Installer options](hosting.md#installer-options-proxy-and-mirror).
 - **Uninstall:** `sudo bash get-ocw.sh --uninstall --keep-data` removes the software and keeps every data file. See
   [Uninstalling](hosting.md#uninstalling).
-- **Exit status** of the installer: `0` done, `2` refused and nothing changed, `3` failed and everything put back, `4` failed and you
-  must act (the message says what).
-- **What the installer trusts and how to check it:** [Verifying releases](verifying-releases.md).
+- **Exit status** of the installer: `0` done, `2` refused and nothing changed, `3` failed and everything put back, `4` failed and
+  you must act (the message says what).
+- **What the installer trusts and how to check it:** [Check a download](verifying-releases.md).
