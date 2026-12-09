@@ -426,27 +426,30 @@ The **Updates** page inside the tool shows the same two commands:
 
 Step by step:
 
+The commands below are run from the folder that **holds** `opa-wizard` (your home folder), not from inside it. The upgrade
+renames the `opa-wizard` folder, and Windows refuses to rename a folder while a terminal window is inside it. If your folder has
+another name or place, use that in the commands.
+
 1. **Stop the tool.** Click in the terminal window it runs in, hold **Ctrl** and press **C**. On Windows also close File Explorer
    windows that show the tool's folder.
-2. **Open a terminal in the tool's folder.** Use the same window, or open a new one
-   ([how](install-computer.md#open-a-terminal)) and go to the folder:
+2. **Go to your home folder.** Use the same window, or open a new one ([how](install-computer.md#open-a-terminal)):
 
    ```bash Mac or Linux
-   cd ~/opa-wizard
+   cd ~
    ```
 
    ```powershell Windows
-   cd $HOME\opa-wizard
+   cd $HOME
    ```
 
 3. **Ask whether there is a newer release.** This sends one request to the release host and nothing about your data.
 
    ```bash Mac or Linux
-   python3 launch.py upgrade --check
+   python3 opa-wizard/launch.py upgrade --check
    ```
 
    ```powershell Windows
-   py -3 launch.py upgrade --check
+   py -3 opa-wizard\launch.py upgrade --check
    ```
 
    ```console What you see when there is nothing newer (a few lines that start with { may come first)
@@ -462,28 +465,38 @@ Step by step:
 4. **Upgrade.** It downloads the release, checks its signature, prepares it, and shows what will change.
 
    ```bash Mac or Linux
-   python3 launch.py upgrade
+   python3 opa-wizard/launch.py upgrade
    ```
 
    ```powershell Windows
-   py -3 launch.py upgrade
+   py -3 opa-wizard\launch.py upgrade
    ```
 
 5. **When it asks, type the version number it shows and press Enter.** That is your approval. Anything else stops the upgrade with
    nothing changed.
-6. **Start the tool again** as usual ([Install on your computer, step 2](install-computer.md#step-2-start-it)).
+6. **Wait for the last line.**
+
+   ```console What you should see at the end (your version numbers will differ)
+   Upgraded to X.Y.Z. The previous version (5.58.2) is kept in opa-wizard-previous.
+   ```
+
+7. **Start the tool again** with the "start it again" commands in
+   [Install on your computer, step 2](install-computer.md#step-2-start-it).
+
+If a message on Windows says the folder is **locked**, a program still has the folder open. Close the tool's window, any File
+Explorer window, editor or antivirus scan that shows the folder, and run the command in item 4 again. Nothing was changed.
 
 If a message says the upgrade was **refused** or **failed**, nothing of yours was changed, or everything was put back: the message
 says which. Read it, and see "If you get stuck" at the end of this page.
 
-Other forms:
+Other forms (Windows: `py -3 opa-wizard\launch.py ...`):
 
-```bash In the tool's folder
-python3 launch.py upgrade --to 5.53.0                        # a specific version (must be newer than the installed one)
-python3 launch.py upgrade --from-file ocw-5.53.0.tar.gz ocw-5.53.0.tar.gz.minisig    # files you brought (see offline, below)
-python3 launch.py upgrade --restore-previous                 # bring the previous version back (type RESTORE)
-python3 launch.py upgrade --discard-previous                 # delete the kept previous version (type DELETE)
-python3 launch.py upgrade --status
+```bash From the folder that holds opa-wizard
+python3 opa-wizard/launch.py upgrade --to 5.53.0                        # a specific version (must be newer than the installed one)
+python3 opa-wizard/launch.py upgrade --from-file ocw-5.53.0.tar.gz ocw-5.53.0.tar.gz.minisig    # files you brought (see offline, below)
+python3 opa-wizard/launch.py upgrade --restore-previous                 # bring the previous version back (type RESTORE)
+python3 opa-wizard/launch.py upgrade --discard-previous                 # delete the kept previous version (type DELETE)
+python3 opa-wizard/launch.py upgrade --status
 ```
 
 What it does, in order. It stops, having changed nothing you own, at any step before the last:
@@ -513,9 +526,9 @@ put back, `4` failed and you have to act (the message says how). For scripts, `-
 typed confirmation.
 
 **Windows.** Needs no admin rights and no symbolic links. Windows will not rename a folder while a program has a file in it open: close the
-dashboard (and its window), File Explorer windows on the folder and editors, and run the upgrade with the system Python
-(`py -3 launch.py upgrade`). Keep the install path short: the upgrade refuses with "The install folder's path is too long for Windows" when the path plus the longest file name passes about 240 characters. Run the upgrade from the install folder, not
-from `<folder>-previous`.
+dashboard (and its window), File Explorer windows on the folder and editors, and run the upgrade with the system Python, from the folder that holds the install
+(`py -3 opa-wizard\launch.py upgrade`), so that the PowerShell window itself is not inside the folder being renamed. Keep the install path short: the upgrade refuses with "The install folder's path is too long for Windows" when the path plus the longest file name passes about 240 characters. Run the install folder's own `launch.py`, not
+the one in `<folder>-previous`.
 
 ## The update check (off by default)
 
@@ -624,8 +637,9 @@ Exit codes: `0` ok, `1` a newer release is available (`check`), `2` usage error,
 2. **On a server,** read the report: `sudo ocw-updater status --report` (or **Run details** on the Updates page), starting with its
    RESULT block ([Read the upgrade report](#read-the-upgrade-report)). If it says an operator is needed, **do not start the service
    yourself**: follow [An operator is needed](troubleshooting.md#an-operator-is-needed).
-3. **On a computer,** your previous version is still there. `python3 launch.py upgrade --restore-previous` brings it back
-   (type `RESTORE` when asked).
+3. **On a computer,** your previous version is still there. From your home folder,
+   `python3 opa-wizard/launch.py upgrade --restore-previous` brings it back (Windows:
+   `py -3 opa-wizard\launch.py upgrade --restore-previous`). Type `RESTORE` when asked.
 4. **Ask for help.** Open an issue at <https://github.com/ItsGambit/opa-compliance-wizard/issues> with the version you came from,
    the version you were going to, and the exact words of the message. On a server, the support bundle is made for this
    ([The support bundle](#the-support-bundle)): read it first, and offer it when asked instead of attaching it.

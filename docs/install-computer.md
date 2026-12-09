@@ -4,8 +4,7 @@ This guide puts OPA Compliance Wizard on your own Windows, Mac or Linux computer
 reports and prepare evidence. You do not need to be technical: every step says where to click, what to type and what you should see.
 (OPA is short for Okta Privileged Access.)
 
-Nothing in this guide changes your computer's settings. Everything the tool installs goes into one folder, which you can delete
-later.
+Apart from Python, if you need it, everything the tool installs goes into one folder, which you can delete later.
 
 - **Time:** about 15 minutes of your own work, plus the first *sync*. A sync is the tool reading the newest records from Okta and
   OPA into its own long-term copy, called the *archive*. It runs by itself.
@@ -113,7 +112,7 @@ Your window shows your own name where the examples show `you`. Keep this window 
    Python 3.12.4
    ```
 
-   If the number is **3.9 or higher**, go to step 1. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
+   If the number is **3.9 or higher**, go on to **Step 1. Download the tool**. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
    higher than 3.9.
 
 **If you see something else**
@@ -162,6 +161,8 @@ that holds your Documents and Downloads) and unpacks the tool into it.
    $f = "$HOME\Downloads\ocw-X.Y.Z.tar.gz"; $d = "$HOME\opa-wizard"; if (-not (Test-Path $f)) { "Stopped: $f was not found. Nothing was changed." } elseif (Test-Path $d) { "Stopped: the folder $d already exists. Nothing was changed." } else { mkdir $d | Out-Null; tar -xzf $f -C $d; cd $d }
    ```
 
+   On a Mac, a window may ask whether Terminal may access files in your Downloads folder. Click **Allow** (or **OK**).
+
 2. Check that it worked. When it works the command prints nothing, and the prompt now shows the new folder:
 
    ```console What you should see on a Mac
@@ -187,6 +188,11 @@ that holds your Documents and Downloads) and unpacks the tool into it.
   there. The command never touches an existing folder. If it holds an earlier install of this tool, do not unpack over it: see
   [Upgrading](upgrading.md#upgrade-a-computer-install). Otherwise use another name, such as `opa-wizard-2`, everywhere in the
   command.
+- **On Windows, `tar` printed an error and the folder is empty:** the download is probably incomplete. Download the file again, and
+  use another folder name, such as `opa-wizard-2`, everywhere in the command.
+- **On a Mac, `Operation not permitted`:** Terminal was not allowed to read your Downloads folder. Open **System Settings**, then
+  **Privacy & Security**, then **Files and Folders**, and switch on **Downloads Folder** under Terminal. Remove the empty folder
+  with the `rmdir` command above, and try again.
 - **On a Mac the file in Downloads ends in `.tar` or is a folder:** Safari unpacked it for you. In Safari open **Settings**, then
   **General**, untick **Open "safe" files after downloading**, and download the file again.
 
@@ -215,6 +221,15 @@ it, see [Check a download](verifying-releases.md).
 2. **The first start asks a question about Node.js. Type `n` and press Enter.** The lines above the question say that Node.js is
    missing. That is expected, and nothing is wrong.
 
+   **On some computers there is no question** (most Macs, for example). You see the lines below instead. **Ignore them: do not
+   install Node.js, and do not start again.** The tool carries on by itself; wait for the next question.
+
+   ```console What you may see instead of the first question
+   Could not find a supported package manager (winget/brew/apt-get/dnf/pacman/zypper) to install Node.js automatically.
+   Please install it manually from https://nodejs.org/ (LTS release), then run this launcher again.
+   Continuing with the existing frontend build in ...
+   ```
+
    ```console The first question (the lines above it differ by computer)
    Checking prerequisites...
    Node.js is missing (not found; this frontend's build tool needs ^20.19.0 or >=22.12.0).
@@ -236,7 +251,8 @@ it, see [Check a download](verifying-releases.md).
    This downloads a few small packages into a folder named `.venv` inside `opa-wizard`. "Virtual environment" is only the name for
    that folder of packages. Nothing is installed anywhere else on your computer. It takes about a minute. Many lines that start with `Collecting` and `Using cached` scroll past: that is normal.
 
-4. **The Node.js question appears a second time. Type `n` and press Enter again.**
+4. **The Node.js question appears a second time. Type `n` and press Enter again.** If you saw the "Please install it manually" lines
+   in item 2, you see them again here instead. Ignore them again.
 
 5. Wait for the last lines.
 
@@ -259,7 +275,8 @@ it, see [Check a download](verifying-releases.md).
 > **Leave the terminal window open.** The tool runs inside it, and closing the window stops the tool. To stop it on purpose, click in
 > the terminal, hold **Ctrl** and press **C**.
 
-The next time, open a terminal and run the two commands below. It starts at once, with no questions.
+The next time, open a terminal and run the two commands below. It may ask the Node.js question once more: type `n` and press
+Enter. (Or it shows the "Please install it manually" lines again: ignore them.) Then it starts.
 
 ```bash Mac or Linux: start it again
 cd ~/opa-wizard
@@ -371,9 +388,11 @@ Find the message you see in this list first.
   open a **new** terminal window, and start again.
 - **`its bundled SQLite ... is below the 3.35.0`:** your Python is too old inside. Install a current Python (see "Check that you have
   Python").
-- **`Could not bind 127.0.0.1:8766`**, or a message that port 8766 is in use: the tool is already running in another terminal
-  window. Find that window and use it, or close it and start again. If another program uses that number, start the tool with a
-  different one: `python3 launch.py --port 8800`.
+- **`Port 8766 is in use by PID ...`**, **`Port 8766 is already in use by something we couldn't identify`**, or a line that says
+  **`Could not take the port after several attempts`:** something else on your computer is already using the number 8766, often a
+  copy of the tool in another terminal window. Find that window and use it, or close it and start again. If another program uses
+  that number, start the tool with a different one: `python3 launch.py --port 8800` (Windows: `py -3 launch.py --port 8800`), and
+  open `http://127.0.0.1:8800/` in the browser.
 - **It says a dashboard from this folder is "still running" and asks to stop it:** that is a leftover from an earlier session. Type
   `y` and press Enter.
 - **`Could not create the virtual environment`** (Debian or Ubuntu Linux): run `sudo apt-get install python3-venv`, then start
@@ -410,5 +429,7 @@ Find the message you see in this list first.
 - Update to a newer release later: [Upgrade a computer install](upgrading.md#upgrade-a-computer-install). An upgrade keeps your
   data.
 - Remove the tool: close it and delete the `opa-wizard` folder. Copy `audit_store.db` somewhere safe first if you want to keep the
-  archive. To remove the saved key and token as well, delete them from your computer's password store.
+  archive. To remove the saved key and token as well, delete them from your computer's password store: search for
+  `opa-compliance-wizard` in **Keychain Access** on a Mac, in **Credential Manager** on Windows, or in **Passwords and Keys** on
+  Linux.
 - For technical readers who prefer the command line to the dashboard: [the CLI guide](hosting.md#running-it-as-a-cli-instead).

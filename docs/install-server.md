@@ -156,7 +156,7 @@ password is wrong. Ask the person or company that gave you the server.
 2. If `python3` or `curl` is missing, which can happen on a very small system, install them:
 
    ```bash On the server
-   sudo apt-get install -y python3 curl
+   sudo apt-get update && sudo apt-get install -y python3 curl
    ```
 
 > [!NOTE]
@@ -475,7 +475,8 @@ The installer leaves the login gate switched off on purpose: it cannot start wit
 5. The tool asks you to connect your first environment. It is the same form, and the same first sync, as on a computer install.
    Follow [Install on your computer, step 3](install-computer.md#step-3-connect-opa-and-okta) and
    [step 4](install-computer.md#step-4-fill-the-archive), and **skip everything there about Python, `launch.py` and terminals**: this
-   server already runs the tool.
+   server already runs the tool. One difference on a server: when you save the connection or the sync settings, you are sent to
+   Okta for a second factor and back. That is expected.
 
    <!-- site:shot g-connect -->
 

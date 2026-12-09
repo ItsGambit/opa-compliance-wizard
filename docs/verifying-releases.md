@@ -41,7 +41,7 @@ Do this on the server, in the terminal window where you are signed in
 1. Install minisign. This works on recent Debian and Ubuntu. Lines about packages scroll past; that is normal.
 
    ```bash On the server
-   sudo apt-get install -y minisign
+   sudo apt-get update && sudo apt-get install -y minisign
    ```
 
 2. Download the script and its signature, check the signature, and open the script for reading. This is one block: copy all three
@@ -130,10 +130,15 @@ the release page, and check again. If it fails twice, report it privately ([SECU
 ### With this project's own verifier
 
 Use this when you already have an install you trust, for example to check a newer release before you carry it to a computer without
-internet. It needs no extra software and works offline. Run it from the install folder, using that install's Python:
+internet. It needs no extra software and works offline. Run it from the install folder, using that install's own Python (the one
+in its `.venv` folder):
 
-```bash In the install folder
-python -m server.updater.verify ocw-X.Y.Z.tar.gz ocw-X.Y.Z.tar.gz.minisig --installed-version none
+```bash Mac or Linux, in the install folder
+.venv/bin/python -m server.updater.verify ocw-X.Y.Z.tar.gz ocw-X.Y.Z.tar.gz.minisig --installed-version none
+```
+
+```powershell Windows, in the install folder
+.venv\Scripts\python -m server.updater.verify ocw-X.Y.Z.tar.gz ocw-X.Y.Z.tar.gz.minisig --installed-version none
 ```
 
 ```console What you should see (one OK line per fact)
