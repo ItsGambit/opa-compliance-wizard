@@ -477,6 +477,8 @@ The installer leaves the login gate switched off on purpose: it cannot start wit
    [step 4](install-computer.md#step-4-fill-the-archive), and **skip everything there about Python, `launch.py` and terminals**: this
    server already runs the tool.
 
+   <!-- site:shot g-connect -->
+
 After the first sync the server syncs every day by itself.
 
 **If you see something else**
