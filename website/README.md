@@ -16,8 +16,9 @@ website/
     set_release.py        writes release.json from a GitHub release
     prep_images.py        one-time image preparation (needs Pillow; not part of the build)
   assets/                 stylesheet, scripts, font (with its license), product screenshots (WebP, with PNG fallbacks)
-  public/                 copied to the web root as is: .htaccess, icons, link-preview image, api/ (the two endpoint files)
+  public/                 copied to the web root as is: .htaccess, icons, link-preview image, api/ (the two endpoint files, .user.ini)
   app/                    the feedback endpoint's PHP code; on the server it lives OUTSIDE the web root
+    bin/prune.php         deletes stored feedback past its retention period, by hand
     config.example.php    the settings file, with placeholders
   tests/                  PHP tests, deploy-guard tests, a local Apache setup, and browser checks
   deploy.sh               build, test, upload, then check the live site
@@ -63,34 +64,90 @@ website/deploy.sh
 ```
 
 The Download button, the release date, the file name and the commands all follow `release.json`. The link-preview image
-(`public/og.png`) is a picture of the Home hero and shows the version on the button: render it again with
-`node website/tests/browser/og.mjs https://127.0.0.1:8443 website/public/og.png` against the local server, then commit it. Two things do not, and need a
-person: warnings about specific old versions on the Install page (`pages.py`, "Upgrade"), and new screenshots if the app changed.
-If the signing key ever changes, change `docs/verifying-releases.md`; the site reads the key from there.
+(`public/og.png`) is a picture of the Home hero without the version number, so it needs a new render only when the headline or
+the hero changes: `node website/tests/browser/og.mjs https://127.0.0.1:8443 website/public/og.png` against the local server.
 
 ## Deploy
 
-`deploy.sh` needs `website/deploy.conf` (copy `deploy.conf.example`), which names an SSH alias for the hosting account. It refuses to run with
-uncommitted changes, builds, runs the tests, uploads `dist/` to the site's web root with `rsync --delete`, uploads `app/` to the
-site's own folder outside the web root, sets permissions, lints the PHP with the server's PHP, and then checks the live site.
+`deploy.sh` needs `website/deploy.conf` (copy `deploy.conf.example`), which names an SSH alias for the hosting account. It refuses
+to run with uncommitted changes, builds, runs the tests, uploads, sets permissions, lints the PHP on the server, and then checks
+the live site.
 
 ```bash
-website/deploy.sh --init       # once, on a brand-new site: refuses unless the web root holds only the host's default.php
-website/deploy.sh --dry-run    # what would change
-website/deploy.sh              # upload and check
+website/deploy.sh --init --dry-run   # first time: checks that the site is fresh and shows what the first upload would do
+website/deploy.sh --init             # first time: creates the site's own folder and its marker, then uploads and checks
+website/deploy.sh --dry-run          # later: what would change
+website/deploy.sh                    # later: upload and check
+git tag site-YYYYMMDD-HHMM           # after a deploy whose checks all passed, so there is something to roll back to
 ```
 
-Without the marker file that `--init` writes (`<APP_DIR>/.ocw-site`), a normal run refuses to copy anything. The script never
-uploads or deletes `<APP_DIR>/config`, `<APP_DIR>/data`, or `.well-known/acme-challenge` in the web root.
+Before the first deploy, in the host's panel: create the site, wait for its certificate, set its PHP to 8.2 or 8.3 (not older
+than 8.1), and switch OFF the panel's own "force HTTPS", security-header and cache or CDN options for this site. The `.htaccess`
+does all of that, and a second Content-Security-Policy from the panel fails the checks.
+
+What the script will and will not touch:
+
+- `--init` refuses unless the web root holds only the host's default page (and, if present, the host's `.well-known` folder) and
+  the site's own folder does not exist yet. If the host put anything else in the web root, move it away by hand first.
+- Without the marker that `--init` writes (`<APP_DIR>/.ocw-site`), a normal run refuses to copy anything.
+- Never uploaded or deleted: `<APP_DIR>/config`, `<APP_DIR>/data`, and anything under `.well-known/` in the web root except this
+  site's `security.txt`.
+- An upload goes in three steps so that no visitor gets a page without its stylesheet: assets first (adding only); then the pages,
+  swapped in together, with deletions last; then the assets of releases older than the previous one are removed. One deploy may
+  delete at most `MAX_DELETE` files from the web root (default 25); more stops the upload.
+
+The live checks compare every page, `robots.txt`, `sitemap.xml`, `security.txt`, the 404 page and the stylesheet with the files in
+`dist/` byte for byte, request every asset any page names (status, type, one-year cache), and check the headers, the https
+redirect, that source-like paths are refused, the download link, and the feedback endpoint.
+
+### When the live checks fail
+
+The upload is already live when the checks run. Read the FAIL lines, then:
+
+| What failed | What it means | What to do |
+|---|---|---|
+| A page "is not the bytes of dist" | A cache or proxy in front of the site is serving an old or rewritten page | Switch off the panel's cache or CDN for the site, wait five minutes, run `website/deploy.sh` again |
+| Content-Security-Policy missing, different or sent twice | The host ignores the header rules, or the panel adds its own | Switch off the panel's header and HTTPS options; if the policy is missing altogether, **roll back or take down** (the pages rely on it) |
+| A page, an asset or the 404 page is not 200/404 as expected | Incomplete upload, or the host refuses a rule in `.htaccess` (often a 500 on every address) | Run the deploy again once; if it repeats, **roll back**; if every address is 500, **take down** |
+| A refused path answers 200 | A file that must stay private is being served | **Take down**, then fix the rule |
+| The endpoint is not 503 while it should be off, or Cache-Control is not a single `no-store` | The settings file exists, or a header rule differs on this host | Check `<APP_DIR>/config`; the site itself is fine, fix and deploy again |
+| http does not redirect to https, HSTS, other headers | The host handles that rule differently | The site works; fix the rule and deploy again |
+| The download link | GitHub is unreachable, or `release.json` names a release that is not published | Check the release; fix `release.json` and deploy again |
+
+### Roll back
+
+Every good deploy is tagged (see above). To go back to one, deploy that tag from a clean, separate checkout, so the branch you
+are working on is not disturbed:
+
+```bash
+git worktree add /tmp/ocw-site-rollback site-YYYYMMDD-HHMM
+cp website/deploy.conf /tmp/ocw-site-rollback/website/
+/tmp/ocw-site-rollback/website/deploy.sh
+git worktree remove --force /tmp/ocw-site-rollback
+```
+
+The previous release's assets are still on the server, so pages already open keep working during the switch.
+
+### Take the site down
+
+```bash
+website/deploy.sh --take-down
+```
+
+It asks you to type the site's name, then removes every file of the site from the web root and puts back the host's default page
+that `--init` saved. The site's own folder (settings, stored feedback, marker) is kept, and so are the host's entries under
+`.well-known/`. A normal `website/deploy.sh` brings the site back. Browsers that visited the site remember "https only" for a year
+(HSTS), so keep the certificate valid while the name exists.
 
 Notes for this host:
 
 - The host runs LiteSpeed, which reads `.htaccess` as Apache does. The file is tested locally against Apache 2.4; the live checks
   after each deploy are what prove the host honors it.
-- The host's panel can add its own headers (for example when "Force HTTPS" is switched on there). The live check fails if the
-  Content-Security-Policy is missing, different, or sent twice.
 - `favicon.svg` is served with its own, narrower policy that allows its inline style block (it adapts to a dark tab bar).
   Nothing else on the site is allowed inline style.
+- `api/.user.ini` tells PHP not to parse posted forms for the two endpoint files. If the host's PHP does not read `.user.ini`
+  files, nothing breaks: the endpoint still never opens the body while the form is off, but PHP may have buffered it first.
+- Set `REMOTE_PHP` in `deploy.conf` to the PHP command that matches the version the site runs, so the lint after upload uses it.
 
 ## The feedback form
 
@@ -100,7 +157,7 @@ The form is off in two places, and both must change to open it:
    the real form, set it to `true` and write one sentence in `"feedback_retention"` saying how long messages are kept; the build
    refuses `true` with an empty sentence.
 2. **The server** (`<APP_DIR>/config/feedback.php`, never in the repository). While the file is absent the two endpoints answer
-   503 without reading the request. To switch them on, copy `app/config.example.php` there, generate the two secrets with the
+   503 and the code never opens the request body. To switch them on, copy `app/config.example.php` there, generate the two secrets with the
    command inside it, set `origin` to the site address and `enabled` to `true`, and set the file's mode to 600. Then set
    `FEEDBACK_EXPECT=enabled` in `deploy.conf` so the live checks expect it.
 
@@ -116,6 +173,11 @@ praise; message of 1 to 4,000 characters; optional reply address and version, bo
 a signed time token (at least 3 seconds, at most 1 hour old); a per-sender daily limit keyed by a salted hash that changes every
 day (the address itself is never stored); text that looks like a token or key is refused. Accepted messages are appended, under a
 lock, to `<APP_DIR>/data/feedback-YYYY-MM.jsonl`, up to a total size cap. Errors are fixed words; nothing typed is echoed or logged.
+
+Retention: a message is deleted once it is older than `retention_days` (default 90). That happens before every write, at most
+once a day when someone opens the form, and whenever you run `php <APP_DIR>/app/bin/prune.php <APP_DIR> <web-root>` on the server.
+No scheduler is needed. The sentence in `feedback_retention` must state the same number of days; with nobody opening the form, a
+message can outlive the period until the next visit or the next run of that command, so say "about" or run the command.
 
 Limits to know: a time token can be used more than once within its hour, so the daily limits are what bound a sender, and a
 sender with many addresses can use up the day's allowance for everyone (the form then refuses messages until the next day).
