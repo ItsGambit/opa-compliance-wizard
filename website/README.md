@@ -22,6 +22,7 @@ website/
     config.example.php    the settings file, with placeholders
   tests/                  PHP tests, deploy-guard tests, a local Apache setup, and browser checks
   deploy.sh               build, test, upload, then check the live site
+  remote/                 the steps that run on the server, each behind guard.sh
   dist/                   the build output: exactly what is uploaded (not committed)
 ```
 
@@ -94,11 +95,18 @@ What the script will and will not touch:
   site's `security.txt`.
 - An upload goes in three steps so that no visitor gets a page without its stylesheet: assets first (adding only); then the pages,
   swapped in together, with deletions last; then the assets of releases older than the previous one are removed. One deploy may
-  delete at most `MAX_DELETE` files from the web root (default 25); more stops the upload.
+  delete at most `MAX_DELETE` files from the web root (default 25). If a deploy wants to delete more, it stops AFTER the new
+  pages are live and before the deletions, the permissions, the asset tidy and the live checks. The script says so. Look at what
+  it wanted to delete (`website/deploy.sh --dry-run`); if that is right, raise `MAX_DELETE` in `deploy.conf` for one run and
+  deploy again, which finishes the job and runs the checks. If it is not right, roll back.
+- Every step that runs on the server is a file in `remote/`, sent behind `remote/guard.sh`. The guard checks the two paths again
+  on the server (the web root must be exactly `domains/<site>/public_html`, the site folder one plain name, neither a link, neither
+  inside the other, the marker present) before anything is written or deleted. `tests/remote_guard_test.sh` runs every step
+  against a fake home folder with empty and hostile values and proves nothing changes.
 
 The live checks compare every page, `robots.txt`, `sitemap.xml`, `security.txt`, the 404 page and the stylesheet with the files in
 `dist/` byte for byte, request every asset any page names (status, type, one-year cache), and check the headers, the https
-redirect, that source-like paths are refused, the download link, and the feedback endpoint.
+redirect, that source-like paths are refused, that no cookie is set, the download link, and the feedback endpoint.
 
 ### When the live checks fail
 
@@ -112,6 +120,7 @@ The upload is already live when the checks run. Read the FAIL lines, then:
 | A refused path answers 200 | A file that must stay private is being served | **Take down**, then fix the rule |
 | The endpoint is not 503 while it should be off, or Cache-Control is not a single `no-store` | The settings file exists, or a header rule differs on this host | Check `<APP_DIR>/config`; the site itself is fine, fix and deploy again |
 | http does not redirect to https, HSTS, other headers | The host handles that rule differently | The site works; fix the rule and deploy again |
+| A page sets a cookie | The host's cache or CDN adds one; the footer promises none | Switch that option off in the panel and deploy again |
 | The download link | GitHub is unreachable, or `release.json` names a release that is not published | Check the release; fix `release.json` and deploy again |
 
 ### Roll back
