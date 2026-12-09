@@ -9,7 +9,8 @@ Supported blocks:  # to #### headings (ids are GitHub's slugs), paragraphs, bull
                    which is invisible on GitHub and lets the site place a picture or a button at that spot.
 Supported inline:  `code`, **bold**, *italic*, [text](target), <https://autolink>, backslash escapes.
 Refused:           raw HTML, images, reference links and footnotes, setext headings, indented code, rules, underscore emphasis,
-                   character references, a fence without a language, headings below ####, a table row of the wrong width.
+                   character references, a fence without a language, ~~~ fences, 1) lists, headings below ####, a table row of
+                   the wrong width.
 
 A fence's first word is its language; the rest of the line is the block's label:  ```bash On the server
   bash, sh, powershell   a command to copy
@@ -161,7 +162,10 @@ class Renderer:
                 if lang not in COMMANDS and lang not in TEXTS and lang != "console":
                     self.fail("a code fence needs a language this site knows (bash, sh, powershell, text, json, ini, console)", line)
                 out.append(self.code(lang, label.strip(), "\n".join(lines[i + 1:j]))); i = j + 1; continue
-            m = re.match(r"^(#{1,6})\s+(.*?)\s*#*$", line)
+            if line.startswith("~~~"): self.fail("~~~ fences are not supported (use ```)", line)
+            if re.match(r"^\d{1,9}\) ", line): self.fail("numbered lists written 1) are not supported (use 1.)", line)
+            if re.match(r"^#{1,6}[^#\s]", line): self.fail("a heading needs a space after its # marks", line)
+            m = re.match(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$", line)   # a closing run of # needs a space before it, so "C#" keeps its #
             if m:
                 level, raw = len(m.group(1)), m.group(2)
                 if not top: self.fail("a heading inside a list or a quote", line)

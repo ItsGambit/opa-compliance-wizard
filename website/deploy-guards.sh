@@ -30,3 +30,15 @@ ocw_check_paths() {
   [ "$app" != "$web" ] || { echo "APP_DIR and WEB_DIR must differ" >&2; return 1; }
   return 0
 }
+
+# ocw_docs_ref_published <repo-dir> <docs_ref> [branch]: the commit the install guides are read from must already be on the
+# published branch (default origin/main). Pages link to files on GitHub at that commit, and those links are dead until it is there.
+# The caller fetches first. Prints the reason on stderr and returns 1 when the ref is malformed, unknown, or not on the branch.
+ocw_docs_ref_published() {
+  local repo=${1:-} ref=${2:-} branch=${3:-origin/main}
+  [[ "$ref" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]] || { echo "docs_ref in release.json must be a release tag (vX.Y.Z) or a full 40-character commit id" >&2; return 1; }
+  git -C "$repo" rev-parse --verify --quiet "$ref^{commit}" >/dev/null || { echo "docs_ref $ref is not a commit in this checkout (git fetch --tags)" >&2; return 1; }
+  git -C "$repo" rev-parse --verify --quiet "$branch^{commit}" >/dev/null || { echo "$branch is not known in this checkout (git fetch origin)" >&2; return 1; }
+  git -C "$repo" merge-base --is-ancestor "$ref^{commit}" "$branch" || { echo "docs_ref $ref is not on $branch yet. The guide pages link to GitHub at that commit, and those links would be dead. Push it to main first, then deploy." >&2; return 1; }
+  return 0
+}

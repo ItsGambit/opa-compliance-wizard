@@ -68,6 +68,10 @@ if [ "$DOWN" = 1 ]; then
 fi
 
 [ -z "$(git status --porcelain)" ] || { echo "STOP: uncommitted changes. Commit first."; exit 1; }
+# The guides are read from the commit named in release.json, and their pages link to GitHub at that commit: it must be published first.
+DOCS_REF=$(python3 -c 'import json; r = json.load(open("release.json")); print(r.get("docs_ref", r["tag"]))')
+git fetch -q --tags origin || { echo "STOP: could not fetch from origin, so it cannot be checked that docs_ref is published. Nothing was touched."; exit 1; }
+ocw_docs_ref_published .. "$DOCS_REF" origin/main || { echo "STOP: the guides' commit is not published (see above). Nothing was touched."; exit 1; }
 
 echo "== Build"
 python3 build/build.py

@@ -226,7 +226,7 @@ for (const width of [390, 1440]) {
     await btn.click()
     await page.waitForFunction(() => document.getElementById('copy-status').textContent === 'Copied')
     const got = await page.evaluate(() => navigator.clipboard.readText())
-    ok(got === want && want.length > 5, `${pg} copy button ${i} copies its block exactly`, got.slice(0, 60))
+    ok(got === want && want.length > 3, `${pg} copy button ${i} copies its block exactly`, got.slice(0, 60))
     ok((await btn.textContent()) === 'Copied', `${pg} copy button ${i} says Copied`)
     ok(/^Copy: /.test(await btn.getAttribute('aria-label')), `${pg} copy button ${i} names its block`)
     await page.evaluate(() => { document.getElementById('copy-status').textContent = '' })

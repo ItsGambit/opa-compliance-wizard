@@ -37,5 +37,29 @@ no  domains/www.example.com/public_html 'ocw$(id)' https://www.example.com
 no  domains/www.example.com/public_html "ocw'site" https://www.example.com
 no  'domains/www.example.com;x/public_html' ocw-site https://www.example.com
 no  'domains/*/public_html' ocw-site 'https://*'
+
+# ocw_docs_ref_published: the guides' commit must be on the published branch. A scratch repository stands in for the real one.
+T=$(mktemp -d); G=(git -C "$T" -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c tag.gpgsign=false)
+"${G[@]}" init -q; "${G[@]}" commit -q --allow-empty -m one; ONE=$("${G[@]}" rev-parse HEAD); "${G[@]}" tag v1.2.3
+"${G[@]}" update-ref refs/remotes/origin/main "$ONE"
+"${G[@]}" commit -q --allow-empty -m two; TWO=$("${G[@]}" rev-parse HEAD); "${G[@]}" tag v1.2.4
+pub() { n=$((n+1)); if ocw_docs_ref_published "$T" "$2" ${3:+"$3"} 2>/dev/null; then r=yes; else r=no; fi; if [ "$r" = "$1" ]; then echo "ok   docs_ref $1: $2 ${3:-}"; else echo "FAIL docs_ref expected $1: $2 ${3:-}"; fail=1; fi; }
+pub yes "$ONE"                     # a commit that is on origin/main
+pub yes v1.2.3                     # a tag that is on origin/main
+pub no  "$TWO"                     # a local commit that was never pushed
+pub no  v1.2.4                     # a local tag that was never pushed
+pub no  "${ONE:0:12}"              # a short id is not accepted
+pub no  main                       # a branch name is not accepted (it moves)
+pub no  origin/main
+pub no  ""                         # empty
+pub no  "0000000000000000000000000000000000000000"   # well formed, but no such commit
+pub no  'v1.2.3;id'
+pub no  '--upload-pack=id'
+pub no  "$ONE" origin/nope         # the published branch is unknown
+n=$((n+1)); msg=$(ocw_docs_ref_published "$T" "$TWO" 2>&1 >/dev/null); case "$msg" in *"is not on origin/main yet"*"Push it to main first"*) echo "ok   the refusal says what to do" ;; *) echo "FAIL refusal message: $msg"; fail=1 ;; esac
+"${G[@]}" update-ref refs/remotes/origin/main "$TWO"
+pub yes "$TWO"                     # after the push it is accepted
+pub yes "$ONE"                     # and an older commit on the branch still is
+rm -rf -- "$T"
 echo "$n checks, $fail failed"
 exit $fail

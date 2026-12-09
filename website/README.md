@@ -47,11 +47,11 @@ The pages under `/install/<name>/` are not written in `pages.py`. The build rend
 - **Which text.** The build reads each file with `git show <docs_ref>:docs/<file>`, never from the working tree. `docs_ref` in
   `release.json` is the release's tag, so the guides describe the release the Download button gives. `set_release.py` sets it.
   To publish a correction to a guide between releases, commit the correction and set `docs_ref` to that commit's full id; the
-  build then prints how that commit's `docs/` differs from the tag's, for the reviewer. That commit must be pushed before the
-  site is deployed, because links to guides that stay on GitHub name it.
+  build then prints how that commit's `docs/` differs from the tag's, for the reviewer. That commit must be on `main` on GitHub before
+  the site is deployed, because links to guides that stay on GitHub name it. `deploy.sh` fetches and refuses to deploy until it is.
 - **What the renderer accepts.** Headings to `####`, paragraphs, lists, tables, block quotes, GitHub alerts (`> [!WARNING]`),
   fenced code with a language, inline code, bold, italic and links. Anything else (raw HTML, an image, a fence without a
-  language, a reference link) stops the build with the file and the line. Teach `markdown.py` a new construct only with a test.
+  language, a `~~~` fence, a `1)` list, a reference link) stops the build with the file and the line. Teach `markdown.py` a new construct only with a test.
 - **Fences.** The first word is the language and the rest of the line is the block's label: ```` ```bash On the server ````.
   `bash`, `sh`, `powershell`, `text`, `json` and `ini` get a Copy button. `console` is what a terminal shows: it is drawn as a
   terminal window, as real text, with no Copy button.

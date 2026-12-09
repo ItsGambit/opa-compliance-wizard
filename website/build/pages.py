@@ -552,7 +552,7 @@ def guide_body(g, prev, nxt):
   </div>
 </section>
 <div class="wrap guide">
-  <nav class="guide-toc" aria-label="On this page"><details open><summary><h2>On this page</h2></summary><ol>{toc_html}</ol><p><a href="/install/#guides">All guides</a></p></details></nav>
+  <nav class="guide-toc" aria-label="On this page"><details open><summary>On this page</summary><ol>{toc_html}</ol><p><a href="/install/#guides">All guides</a></p></details></nav>
   <article class="md">
 {body}
   </article>
@@ -582,7 +582,7 @@ minisign -Vm get-ocw.sh -P {PUBLIC_KEY} -H && less get-ocw.sh"""
 C_VERIFY_RUN = "sudo bash get-ocw.sh"
 C_VERIFY_TAR = f"minisign -Vm {ASSET} -P {PUBLIC_KEY} -H"
 C_UP_SERVER = "sudo ocw-updater stage <version>\nsudo ocw-updater apply <version>"
-C_UP_PC = "python3 launch.py upgrade --check\npython3 launch.py upgrade"
+C_UP_PC = "python3 opa-wizard/launch.py upgrade --check\npython3 opa-wizard/launch.py upgrade"
 # Every command line of the quick path, for build.py's check against the guides (C_UP_SERVER names a placeholder version, so it is not in it).
 QUICK_COMMANDS = [C_UNPACK, C_UNPACK_WIN, C_START, C_SERVER, C_ENV, C_GATE, *C_VERIFY.split("\n"), C_VERIFY_RUN, C_VERIFY_TAR, *C_UP_PC.split("\n")]
 
@@ -599,7 +599,7 @@ install = f"""
 
 <section class="sec" id="choose" aria-labelledby="i-choose">
   <div class="wrap">
-    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer: the tool only reads from Okta and OPA and changes nothing there.</p></div>
+    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA; the one part of the tool that changes anything there, Folder Builder, is not used.</p></div>
     <div class="ways">
       <section class="way" aria-labelledby="ch-c">
         <h3 id="ch-c">I want to try it myself</h3>
@@ -609,6 +609,7 @@ install = f"""
           <div><dt>Who must help</dt><dd>Your OPA and Okta administrators, who give you five values: two addresses, a team name, a key and a token.</dd></div>
           <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
           <div><dt>Know first</dt><dd>It syncs only while the tool is open and the computer is awake.</dd></div>
+          <div><dt>Your data</dt><dd>The archive it builds on your computer holds people's names and email addresses. Keep that computer safe, with its disk encrypted.</dd></div>
         </dl>
         <a class="btn btn-primary" href="/install/computer/">Install on your computer</a>
       </section>
@@ -620,6 +621,7 @@ install = f"""
           <div><dt>Who must help</dt><dd>An Okta administrator, to create an app and a group, and your OPA administrator.</dd></div>
           <div><dt>Time</dt><dd>About 30 minutes, plus the first sync.</dd></div>
           <div><dt>Know first</dt><dd>The installer runs with full control of the server and has had no independent audit.</dd></div>
+          <div><dt>Your data</dt><dd>The archive on the server holds people's names and email addresses, and the tool does not encrypt it.</dd></div>
         </dl>
         <a class="btn btn-ghost" href="/install/server/">Install on a server</a>
       </section>
@@ -669,7 +671,7 @@ install = f"""
         {code("Windows (PowerShell)", C_UNPACK_WIN)}
       </li>
       <li><h3>Start it</h3>
-        <p>On Windows you can double-click <code>Start OPA Compliance Wizard.bat</code> instead. The first start asks two questions: answer <code>n</code> to installing Node.js (it asks twice) and <code>y</code> to creating the Python environment.</p>
+        <p>On Windows you can double-click <code>Start OPA Compliance Wizard.bat</code> instead. If the first start asks about installing Node.js, answer <code>n</code> (it can ask twice). If it tells you to install Node.js by hand, ignore that and wait. Answer <code>y</code> to creating the Python environment.</p>
         {code("Mac or Linux, in that folder", C_START)}
         {code("What you should see at the end", C_START_OUT, out=True)}
         <p>Your browser opens at <code>http://127.0.0.1:8766/</code>. Leave the terminal window open: closing it stops the tool.</p>
@@ -758,7 +760,7 @@ install = f"""
     <div class="callout error mb-28 measure-wide">{I_ERR}<div><h3>Running 5.59.0 or 5.59.1 on a server?</h3><p>Do not use the Updates page, and do not restart the service. Those two versions have a fault that can damage the archive when an upgrade or a restart follows. Follow <a href="/install/upgrade/#upgrading-from-5590-or-5591">Upgrading from 5.59.0 or 5.59.1</a> first; there is no other supported route.</p></div></div>
     <div class="grid2">
       <div><h3>A server</h3><p class="dim mt-8">Use the <strong>Updates</strong> page in the app, or the updater from a shell.</p>{code("On the server", C_UP_SERVER)}</div>
-      <div><h3>A computer</h3><p class="dim mt-8">Check for a newer release, then upgrade. On Windows use <code>py -3</code>.</p>{code("In the tool's folder", C_UP_PC)}</div>
+      <div><h3>A computer</h3><p class="dim mt-8">Stop the tool, check for a newer release, then upgrade. Run these from the folder that holds <code>opa-wizard</code>, not from inside it. On Windows use <code>py -3 opa-wizard\launch.py</code>.</p>{code("In your home folder", C_UP_PC)}</div>
     </div>
     <p class="note measure-wide mt-28"><b>Rollback is code only.</b> A rollback puts the previous code back and never touches your data. Restoring data is a separate, typed decision, and it loses everything archived since the upgrade. The one exception, from 5.60.0: if the archive is found damaged right after the old version stops, the updater may put back the copy it took minutes earlier, and only when it can show nothing was written in between.</p>
     <p class="mt-20"><a href="/install/upgrade/"><strong>The full guide: upgrading, rolling back and installing without internet</strong></a></p>

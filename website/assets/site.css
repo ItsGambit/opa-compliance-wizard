@@ -503,8 +503,7 @@ main:focus { outline: none; }
 .guide { display: grid; gap: 28px; padding-block: 28px clamp(56px, 8vw, 96px); }
 .guide > * { min-width: 0; }
 .guide-toc { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); padding: 4px 18px; font-size: 0.9688rem; line-height: 1.4; }
-.guide-toc h2 { font-size: 1rem; letter-spacing: -0.005em; }
-.guide-toc summary { display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; list-style: none; border-radius: 6px; }
+.guide-toc summary { font-size: 1rem; font-weight: var(--head-weight); letter-spacing: -0.005em; color: var(--slate); display: flex; align-items: center; justify-content: space-between; min-height: 48px; cursor: pointer; list-style: none; border-radius: 6px; }
 .guide-toc summary::-webkit-details-marker { display: none; }
 .guide-toc summary::after { content: ""; width: 8px; height: 8px; margin-right: 4px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg) translateY(-3px); }
 .guide-toc details[open] summary::after { transform: rotate(-135deg) translateY(-2px); }
@@ -565,6 +564,9 @@ main:focus { outline: none; }
 .term pre { margin: 0; padding: 12px 16px 14px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.8438rem; line-height: 1.6; color: var(--ink); white-space: pre; tab-size: 4; }
 .term pre code { all: unset; }
 .code pre:focus-visible, .term pre:focus-visible, .table-wrap:focus-visible { outline-offset: -3px; }
+/* A line that runs past the right edge shows a soft edge there until it is scrolled to its end (the first layer moves with the text and covers it). */
+.md .code pre { background: linear-gradient(var(--code-bg), var(--code-bg)) right / 28px 100% no-repeat local, linear-gradient(to left, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0)) right / 14px 100% no-repeat scroll; }
+.term pre { background: linear-gradient(var(--bg-alt), var(--bg-alt)) right / 28px 100% no-repeat local, linear-gradient(to left, var(--line-strong), rgba(128, 135, 154, 0)) right / 12px 100% no-repeat scroll; }
 
 .callout-body > * + * { margin-top: 0.6em; }
 .callout-body > p:first-of-type { margin-top: 0; }

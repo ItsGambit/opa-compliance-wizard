@@ -79,7 +79,10 @@
   function say(text) { if (status) { status.textContent = ''; setTimeout(function () { status.textContent = text }, 50) } }
   document.querySelectorAll('.copy-btn').forEach(function (btn) {
     var label = btn.closest('.code').querySelector('.code-head span')
-    if (label) btn.setAttribute('aria-label', 'Copy: ' + label.textContent)
+    /* In a guide many blocks share a label ("On the server"), so the button's name also carries the section it is in. */
+    var where = '', art = btn.closest('.md')
+    if (art) art.querySelectorAll('h2, h3').forEach(function (h) { if (h.compareDocumentPosition(btn) & 4) where = h.textContent })
+    if (label) btn.setAttribute('aria-label', 'Copy: ' + label.textContent + (where ? ' (' + where.replace(/\s+/g, ' ').trim() + ')' : ''))
     btn.addEventListener('click', function () {
       var pre = btn.closest('.code').querySelector('pre')
       var done = function () { btn.textContent = 'Copied'; say('Copied'); setTimeout(function () { btn.textContent = 'Copy' }, 2000) }

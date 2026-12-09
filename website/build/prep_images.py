@@ -17,6 +17,7 @@ GUIDE = ["g-connect", "g-finish-setup", "g-sync-settings", "g-first-choice", "g-
 NAMES = ["overview", "overview-sources", "overview-charts", "reports", "report", "evidence-coverage", "evidence-matrix", "evidence-result",
          "builder", "access", "okta-admins", "sync-settings", "health", "mfa-gate", "activity", "maintenance"]
 HERO = {"overview", *GUIDE}   # shown whole on a phone
+TOPCUT = {"g-sync-settings": 16, "g-updates": 16, "g-updates-unlock": 16}   # CSS px cut off the top: a sliver of the app's top bar
 ONE_LOOK = {"maintenance"}   # the same picture in every theme
 PHONE_W = 780                # 390 CSS px at 2x
 
@@ -49,6 +50,7 @@ for name in (sys.argv[2:] or NAMES + GUIDE):
     for theme in (["light"] if name in ONE_LOOK else ["light", "dark", "bold"]):
         stem = name if name in ONE_LOOK else f"{name}-{theme}"
         wide = Image.open(os.path.join(SRC, f"{name}-{theme}-1440.png")).convert("RGB")
+        if name in TOPCUT: wide = wide.crop((0, TOPCUT[name], wide.width, wide.height))
         if name in GUIDE: wide = trim(wide)
         write(os.path.join(OUT, stem + "-w.webp"), webp(wide))
         b = io.BytesIO(); wide.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(b, "PNG", optimize=True)
@@ -57,6 +59,7 @@ for name in (sys.argv[2:] or NAMES + GUIDE):
         phone = None
         if os.path.exists(crop):
             phone = Image.open(crop).convert("RGB")
+            if name in TOPCUT: phone = phone.crop((0, TOPCUT[name] * 2, phone.width, phone.height))
             if name in GUIDE: phone = trim(phone)
             if name not in HERO: phone = phone.crop((0, 0, phone.width, min(phone.height, round(phone.width * 500 / 390))))
         elif wide.width > 900:

@@ -27,6 +27,11 @@ The full install guides are on the site. Nobody has to go to GitHub to install, 
 - A small Markdown renderer in the build (Python standard library only). It supports the constructs the guides use and stops the
   build on anything else, so a guide can never be shown wrongly without anyone noticing.
 - Tests of the renderer and of the link rewriting, and browser checks of every guide page.
+- The deploy script refuses to deploy until the commit the guides are read from is on `main` on GitHub, because guide pages link
+  to GitHub at that commit. A test covers the guard.
+- A soft edge on the right of a command or terminal block whose line runs past it, until it is scrolled to its end.
+- Each Copy button's name for screen readers carries its block's label and the section it is in.
+- The chooser states, for both installs, that the archive holds people's names and email addresses.
 
 ### Changed
 
@@ -35,6 +40,7 @@ The full install guides are on the site. Nobody has to go to GitHub to install, 
   folder, the settings file opens in nano, and the first start is said to ask the Node.js question twice. The build fails if a
   command on Install is not, word for word, in a guide.
 - "On your computer" is now quoted as about 15 minutes of your work, as in the guide.
+- The computer upgrade commands on Install run from the folder that holds the install, as in the corrected guide.
 - The release signing key shown on Install is read from the guides at `docs_ref`, like the guides themselves.
 
 ### Security and privacy
@@ -49,6 +55,7 @@ The full install guides are on the site. Nobody has to go to GitHub to install, 
 
 - The Windows commands in the guides were checked with PowerShell 7 on a Mac, with the path separator changed for
   the test. They have not been run on a Windows computer.
+- The computer upgrade run from the parent folder was done for real on Linux (5.58.2 to 5.60.0). It has not been run on Windows.
 - The server guide's sample output is from a real install on a Debian 13 virtual machine. Signing in through Okta, and the pages
   after it, were not captured: the lab has no real Okta org, and the site shows no picture of Okta's own pages.
 - There are no pictures of Windows or macOS screens (the Downloads folder, opening a terminal); those steps are described in words.

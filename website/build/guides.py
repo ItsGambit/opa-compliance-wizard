@@ -73,7 +73,7 @@ def anchors_of(path):
         r = markdown.Renderer(lambda t, x: x or "", lambda n, a: "", lambda *a: "", path)
         for line in (text or "").split("\n"):
             if line.startswith("```"): fenced = not fenced
-            m = None if fenced else re.match(r"^#{1,6}\s+(.*?)\s*#*$", line)
+            m = None if fenced else re.match(r"^#{1,6}\s+(.*?)(?:\s+#+)?\s*$", line)
             if not m: continue
             try: slug = markdown.slugify(r.plain(m.group(1)))
             except markdown.MarkdownError: slug = markdown.slugify(re.sub(r"[`*\[\]]|\([^)]*\)", "", m.group(1)))
