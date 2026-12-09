@@ -16,7 +16,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 PINNED = {
     "server/ocw-stage@.service": "22b2868abe12e61947ec71420d74bee390815f320c4d47a0991c2ca7f61d604f",
-    "server/ocw-updater.sh": "f23269d0b4766cd177a24a361593fcc2acd126d5246a19b7bd522eaf8605ea44",
+    # 5.62.0: the `addon` command was added on purpose (existing installs run `install.sh --refresh-updater` once before upgrading to 5.62.0;
+    # install.sh OCW_INSTALL_SH_REQUIRED_SINCE, the changelog and docs/upgrading.md say so)
+    "server/ocw-updater.sh": "d6f865815233925017784299d5c495009779919e64b21a9f23c292a19dde4bab",
     "server/ocw-upgrade-due.service": "73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198",
     "server/ocw-upgrade-due.timer": "48403a8e03b106725354a229ec923e0d8e6fe7ed1994c3f911f0ef930760f168",
     "server/ocw-upgrade.path": "efc7c6c83ea8be112a7925bc5de5ce677ae1dcd0a48ce27448b8989213567f42",

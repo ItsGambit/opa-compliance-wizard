@@ -194,9 +194,12 @@ def test_5_59_0_changes_no_updater_unit_so_the_release_tool_asks_for_no_refresh_
     spec = importlib.util.spec_from_file_location("release_tool_5590", ROOT / "tools" / "release.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
-    files = {n: (0o644, (ROOT / n).read_bytes()) for n in tool.INSTALL_SH_FILES if (ROOT / n).is_file()}
+    # (read from the v5.59.0 tag, not the working tree: 5.62.0 changed the wrapper on purpose and raised the minimum itself)
+    if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "-q", "--verify", "refs/tags/v5.59.0"], capture_output=True).returncode != 0:
+        pytest.skip("the v5.59.0 tag is not in this checkout")
+    files = {n: (0o644, tool._file_at_tag(str(ROOT), "v5.59.0", n)) for n in tool.INSTALL_SH_FILES if tool._file_at_tag(str(ROOT), "v5.59.0", n) is not None}
     assert tool._install_sh_min_version(str(ROOT), files, "5.59.0") == "5.53.1"
-    unit = (ROOT / "server" / "ocw-upgrade.service").read_text()
+    unit = files["server/ocw-upgrade.service"][1].decode()
     assert "service.d" not in unit and "ProtectSystem=strict" in unit
 
 

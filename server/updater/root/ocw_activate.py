@@ -3,7 +3,7 @@
 
 THIS FILE RUNS AS ROOT. It is installed by server/install.sh into
 /opt/opa-compliance-wizard/updater/ (root:root, not writable by anyone else)
-together with ocw_crypto.py, ocw_trust.py, ocw_host.py, ocw_bundle.py, ocw_scrub.py,
+together with ocw_crypto.py, ocw_trust.py, ocw_addon.py, ocw_host.py, ocw_bundle.py, ocw_scrub.py,
 ocw_cli.py and nginx_bake.py, and it imports ONLY those and the Python
 standard library. Root never executes anything from a release tree, the
 application's virtualenv or the data directory.
@@ -61,6 +61,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 if __name__ == "__main__":  # ocw_cli imports this module by name: it must be this very module, not a second copy
     sys.modules.setdefault("ocw_activate", sys.modules["__main__"])
 
+import ocw_addon  # noqa: E402
 import ocw_bundle  # noqa: E402
 import ocw_guard  # noqa: E402
 import ocw_host  # noqa: E402
@@ -105,7 +106,9 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
            "version_failed_before", "in_flight", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
            "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "bad_trust", "internal_error", "needs_install_sh",
            "confirm_required", "rollback_unavailable", "no_backup", "action_unsupported", "prune_refused", "target_changed",
-           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed"}
+           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed",
+           # 5.62.0: add-ons (a package that is missing for the new version, or one that is not what it should be)
+           "addon_unavailable", "file_not_allowed", "unknown_addon"}
 # --- what every reason says (5.51.0) ------------------------------------------------------------------------------------
 # One source for the CLI and the web page: the activator writes reason_text (what happened), changed (whether anything on the
 # server changed) and next_step (what to do) into the run's state, so the two cannot drift. Every message says all three, in plain
@@ -155,6 +158,13 @@ REASON_TEXT = {
     "too_old": ("This release cannot be installed over the installed version.",
                 "Upgrade to an intermediate release first; the release notes say which."),
     "bad_release": ("The release archive is not in the expected shape.", "Download the release again."),
+    "addon_unavailable": ("An add-on is installed here, but its package for the new version could not be fetched or is not listed by the release. "
+                          "Nothing was changed.",
+                          "Try again with a network that reaches GitHub, or bring the add-on package next to the release file (`ocw-updater stage "
+                          "<release file>` picks it up). To upgrade without the add-on, remove it first: `sudo ocw-updater addon uninstall <name>`."),
+    "file_not_allowed": ("The add-on package contains something add-ons may not contain. Nothing was changed.",
+                         "Do not install it. Download it again; if it repeats, " + ISSUE_STEP + "."),
+    "unknown_addon": ("That is not an add-on this version knows.", "Check the name (`sudo ocw-updater addon status`)."),
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),
     "disk_space": ("There was not enough free disk space.", "Free some space (" + STATUS_STEP + " lists the backups directory), then request again."),
     "sync_in_progress": ("A refresh was still running after 10 minutes.", "Try again when it finishes (the Overview shows its progress)."),
@@ -1582,7 +1592,9 @@ class Updater:
         except ocw_host.HostError as exc:
             raise StepFailed("environment_unexpected", str(exc), "staged")
         self.check_tree(root, manifest)
-        self.finish("staged", signed_by=info["key_id"], files_verified=len(manifest["files"]), adoption=info["adoption"])
+        carried = self.carry_addons(manifest, ver, trust)   # 5.62.0: an installed add-on is verified and installed for the new version first
+        self.finish("staged", signed_by=info["key_id"], files_verified=len(manifest["files"]), adoption=info["adoption"],
+                    **({"addons_carried": carried} if carried else {}))
         self.begin("preflight")
         self.preflight(req, artifact)
         self.finish("preflight", **self.st.get("preflight", {}))
@@ -1600,6 +1612,18 @@ class Updater:
                                        "schema_before": self.st.get("schema_before"),
                                        "chain_heads_recorded": len(self.st.get("chain_heads_before") or {}),
                                        "requested_by": req.get("actor")})
+
+    def carry_addons(self, manifest, ver, trust):
+        """5.62.0: every add-on installed here gets the package that belongs to `ver` (verified with root's own trust list, listed by
+        the signed manifest, unpacked under the allow-list) BEFORE anything is switched. If one cannot be had, the upgrade stops with
+        nothing changed. A rollback needs nothing: the folder of the old version is still there."""
+        c = self.cfg
+        if not ocw_addon.installed_names(c.opt):
+            return []
+        try:
+            return ocw_addon.carry_over(c.opt, trust, ver, manifest.get("addons"), c.artifacts)
+        except ocw_addon.AddonError as exc:
+            raise StepFailed(exc.code if exc.code in REASONS else "bad_release", str(exc), "staged")
 
     def take_staged(self, ver):
         """Move staging/<ver> to releases/<ver> and return the new path. The rename comes FIRST: it pins whatever entry the
@@ -3125,6 +3149,10 @@ class Updater:
         for d in others[1:]:
             shutil.rmtree(os.path.join(c.releases, d), ignore_errors=True)
             removed.append(d)
+        try:   # 5.62.0: an add-on folder for a release that is no longer on this server goes with it
+            ocw_addon.prune_old_versions(c.opt, {d for d in os.listdir(c.releases) if _VER.match(d)})
+        except OSError:
+            pass
         return removed
 
     # --- requests from the web application (5.48.0) --------------------------------------------------------------
@@ -3713,6 +3741,7 @@ def selftest():
     import ocw_crypto  # noqa: F401
     import ocw_cli  # noqa: F401
     assert ocw_trust.version_tuple("1.2.3") == (1, 2, 3)
+    assert ocw_addon.selftest()
     print("selftest ok")
     return 0
 

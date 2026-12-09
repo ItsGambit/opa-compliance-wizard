@@ -38,7 +38,9 @@ DB_NAME = "audit_store.db"
 # Exactly these names, plus these patterns, are the user's. Anything else untracked in the old folder is
 # listed for the user and left where it is.
 DATA_FILES = ("environments.json", "audit_log.jsonl", "banner_config.json", "access_control.json", "secrets_log_cache.json",
-              "update_check.json", "release_keys.local.json", "okta-apps-policies-capture.json", ".env")
+              "update_check.json", "release_keys.local.json", "okta-apps-policies-capture.json", ".env",
+              # 5.62.0: whether an add-on is turned on, and the Folder Builder add-on's own first-time setup
+              "addons_state.json", "addon_folder_builder.json")
 DATA_GLOBS = ("environments.json.*", "audit_store.db.*", "folders_result_*.csv")
 SKIP_NAMES = {".git", ".venv", "venv", "node_modules", "__pycache__", ".DS_Store", "Thumbs.db", ".audit_log.jsonl.lock",
               DB_NAME + "-wal", DB_NAME + "-shm", ".deploy.lock", ".ocw-upgrade.json"}

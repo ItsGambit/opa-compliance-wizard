@@ -5,7 +5,7 @@
 # into /usr/local/bin/ocw-updater. It is only a dispatcher:
 #
 #   - commands that change the installation (stage, apply, cancel, rollback,
-#     restore, bundle, clear-failure, trust, nginx-sync) and `status` are run by
+#     restore, bundle, clear-failure, trust, nginx-sync, addon) and `status` are run by
 #     the root-owned updater (<opt>/updater/ocw_activate.py), which is Python
 #     standard library only and executes nothing from a release; the ones that
 #     change anything refuse to run unless you are root (use sudo);
@@ -35,6 +35,7 @@ ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted suppo
 ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
 ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
+ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
 ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | audit | keys list | keys apply-revocation FILE
                                                     the update check and key tools (run as the application account)
@@ -53,7 +54,7 @@ as_app() {
 cmd="${1:-status}"
 [ $# -gt 0 ] || set -- status
 case "$cmd" in
-  status | stage | apply | cancel | rollback | restore | bundle | clear-failure | prune-backups | trust | nginx-sync)
+  status | stage | apply | cancel | rollback | restore | bundle | clear-failure | prune-backups | trust | nginx-sync | addon)
     # A CLEAN environment: whatever the caller exported (or sudo was told to keep) never reaches the root-run updater, which
     # also ignores OCW_* test and path overrides unless a root-owned marker file exists. This wrapper is the only supported
     # sudo target.
