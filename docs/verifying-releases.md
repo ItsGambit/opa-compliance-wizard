@@ -29,13 +29,23 @@ You need [minisign](https://jedisct1.github.io/minisign/) (`sudo apt-get install
 ```bash
 curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh
 curl -fsSLO https://github.com/ItsGambit/opa-compliance-wizard/releases/latest/download/get-ocw.sh.minisig
-minisign -Vm get-ocw.sh -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H
-less get-ocw.sh
+minisign -Vm get-ocw.sh -P RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr+f7So4QAvmFg77qt3/Fcr2Ka -H && less get-ocw.sh
+```
+
+`minisign` should print `Signature and comment signature verified`, and then the script opens for you to read (press `q` to close
+it). If it prints anything else, **stop**: do not run the script, and report it privately ([SECURITY.md](../SECURITY.md)).
+
+Run the installer only if the check passed:
+
+```bash
 sudo bash get-ocw.sh
 ```
 
+The check and the run are two separate blocks on purpose, so that pasting the first one can never run the installer after a failed
+check.
+
 The release key's id is `88DFB54FC6C0E819`, and the `-P` value above is its minisign public key. The `-H` flag is needed because the
-project signs a prehashed form. `minisign` should print `Signature and comment signature verified`.
+project signs a prehashed form.
 
 That key line is published in the same repository as the script, so by itself it only proves the file matches what GitHub holds.
 To check it independently, compare the key id with the one published on a page the project controls outside GitHub:

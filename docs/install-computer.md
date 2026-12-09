@@ -49,10 +49,15 @@ mkdir -p ~/opa-wizard && tar -xzf ~/Downloads/ocw-X.Y.Z.tar.gz -C ~/opa-wizard &
 Windows (PowerShell; `tar` is built in from Windows 10 version 1803):
 
 ```powershell
-cd $HOME\Downloads; mkdir $HOME\opa-wizard; tar -xzf (Get-ChildItem ocw-*.tar.gz).Name -C $HOME\opa-wizard; cd $HOME\opa-wizard
+$f = "$HOME\Downloads\ocw-X.Y.Z.tar.gz"; $d = "$HOME\opa-wizard"; if (-not (Test-Path $f)) { "Stopped: $f was not found. Nothing was changed." } elseif (Test-Path $d) { "Stopped: the folder $d already exists. Nothing was changed." } else { mkdir $d | Out-Null; tar -xzf $f -C $d; cd $d }
 ```
 
 You should now see `launch.py`, `README.md` and a `frontend` folder in that folder.
+
+The Windows command names one exact file and never touches a folder that is already there. If it prints `Stopped:`, nothing was
+changed: either the file name in the command is not the name of the file you downloaded, or the folder `opa-wizard` already exists.
+If the folder holds an earlier install, do not unpack over it: see [Upgrading](upgrading.md#upgrade-a-computer-install). Otherwise
+choose another folder name in the command and run it again.
 
 Nothing checks this first download for you (later upgrades are checked automatically). It is fine to skip that for a trial; to
 check it, see [Verifying releases](verifying-releases.md) (one command).
@@ -118,7 +123,7 @@ Okta keeps only 90 days of its System Log. The tool keeps what it reads, so the 
 
 1. In the sidebar, click **Settings**, then **Environments**. On your environment's row click the calendar button (its tooltip says
    **Compliance sync settings**).
-2. Tick **Enable daily refresh** and click **Save**.
+2. Tick **Enable scheduled refresh** and click **Save**.
 3. The first time, a choice appears: pick **Backfill last 90 days (live)** (it pulls everything Okta still holds; the other choices
    are **Import from a CSV export** and **Start fresh**, which keeps no history) and click **Continue**. **Continue starts the backfill
    itself.**
