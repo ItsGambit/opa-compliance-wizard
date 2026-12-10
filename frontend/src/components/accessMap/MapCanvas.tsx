@@ -108,10 +108,19 @@ export function MapCanvas(p: CanvasProps) {
     if (sx < 8) dx = 8 - sx
     else if (sx + u.w * pz.k > width - 8) dx = Math.max(width - 8 - (sx + u.w * pz.k), 8 - sx)
     if (dx) pz.set(pz.k, tx + dx, 0)
-    // the page only scrolls for a keyboard move; opening a map never moves the page (the title and tabs stay where they are)
+    // The page only scrolls for a keyboard move, and only UP AND DOWN: scrollIntoView can also scroll the page sideways (it did, past the clipped
+    // drawing), so the scroll is done by hand on the page's own scroller and never touches scrollLeft. Opening a map never moves the page.
     if (!treeRef.current?.contains(document.activeElement)) return
     const el = host.current?.querySelector<SVGGraphicsElement>(`[data-path="${CSS.escape(focusPath)}"]`)
-    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    const scroller = host.current?.closest('main')
+    if (el && scroller) {
+      const r = el.getBoundingClientRect()
+      const sr = scroller.getBoundingClientRect()
+      const top = sr.top + 70
+      const bottom = sr.bottom - Math.min(sr.height * 0.5, 360)
+      if (r.top < top) scroller.scrollTop -= top - r.top
+      else if (r.bottom > bottom) scroller.scrollTop += r.bottom - bottom
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPath])
 

@@ -162,3 +162,21 @@ describe('stack footer (NEW-1)', () => {
   })
 })
 
+
+describe('never sideways', () => {
+  it('moving through the tree by keyboard never calls scrollIntoView (it can scroll the page sideways); the page is only scrolled up and down by hand', () => {
+    width(1440)
+    const scroll = vi.fn()
+    ;(Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = scroll
+    const t = personTree()
+    const onFocusPath = vi.fn()
+    draw(t, { focusPath: t.rootPath, onFocusPath })
+    const tree = screen.getByRole('tree')
+    const first = within(tree).getAllByRole('treeitem')[0]
+    first.focus()
+    fireEvent.keyDown(tree, { key: 'ArrowDown' })
+    fireEvent.keyDown(tree, { key: 'ArrowRight' })
+    expect(onFocusPath).toHaveBeenCalled()
+    expect(scroll).not.toHaveBeenCalled()
+  })
+})

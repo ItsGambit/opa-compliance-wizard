@@ -2345,14 +2345,26 @@ class Updater:
         self.rec("step.started", pre + "start", text="Starting the application")
         failed = []
         for u in self.units():
+            if label == "rollback":
+                # A release that crash-looped leaves systemd's failed state and its restart counter on the unit, and `stop` does not clear
+                # them. Clear them before the previous release starts, so its health check does not mistake the old count for its own.
+                self.host.run(["systemctl", "reset-failed", u + ".service"])
             ok, out = self.host.restart(u)
             if not ok:
                 failed.append(f"{u}: {out.strip()[-200:]}")
+        # The restart count right after OUR start: a restart by systemd after this point is what the health check looks for.
+        self._restarts_base = {u: self._nrestarts(u) for u in self.units()}
         self.st["restarted_at"] = iso(self.host.now())
         self.rec("step.finished", pre + "start", not failed, self.host.now() - t1, {"units": self.units(), "detail": "; ".join(failed)[:300]},
                  "Started %s" % ("the services" if not failed else "the services (some did not start)"))
         if failed:
             raise StepFailed("restart_failed", "a service did not restart: " + "; ".join(failed), "restarting")
+
+    def _nrestarts(self, unit):
+        try:
+            return int(self.host.unit_prop(unit, "NRestarts") or 0)
+        except ValueError:
+            return 0
 
     def _how_stopped(self, unit, ok):
         if not ok:
@@ -2618,9 +2630,10 @@ class Updater:
             if not ok:
                 return False, d
             self.host.sleep(0 if c.fast else 6)
-            bad = [f"{u} (NRestarts {self.host.unit_prop(u, 'NRestarts')})" for u in units
-                   if self.host.unit_prop(u, "NRestarts") not in ("0", "") or self.host.unit_prop(u, "ActiveState") != "active"]
-            return (not bad, "restarted by systemd: " + ", ".join(bad) if bad else f"{len(units)} units active, 0 restarts")
+            base = getattr(self, "_restarts_base", None) or {}
+            bad = [f"{u} (NRestarts {self.host.unit_prop(u, 'NRestarts')}, was {base.get(u, 0)} at the start)" for u in units
+                   if self._nrestarts(u) > base.get(u, 0) or self.host.unit_prop(u, "ActiveState") != "active"]
+            return (not bad, "restarted by systemd: " + ", ".join(bad) if bad else f"{len(units)} units active, 0 restarts since the start")
 
         def version():
             budget = self.health_budget(manifest, rollback)

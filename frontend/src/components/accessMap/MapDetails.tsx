@@ -126,7 +126,7 @@ export function MapDetails({ chain, dir, resp, loading, mode, paneWidth = 432, o
           <div className="min-w-0 flex-1 basis-72">{header}</div>
           {actions}
         </div>
-        <div className="grid gap-x-8 gap-y-5 px-4 py-4 md:grid-cols-3 [overflow-wrap:anywhere]">
+        <div className="amap-dock-grid gap-x-8 gap-y-5 px-4 py-4 [overflow-wrap:anywhere]">
           <div className="flex flex-col gap-5">{whyEl}{leadsEl}</div>
           {factsEl}
           {readEl}

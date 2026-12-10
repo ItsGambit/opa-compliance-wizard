@@ -729,3 +729,13 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .amap-nd.is-off .box { stroke: var(--map-link); stroke-width: 1.5; stroke-dasharray: 6 3; }
 .amap-heads { top: -16px; }      /* flush with the app bar: the page's padding (16 px, 28 px from 760 px) is not a gap cards can show through */
 @media (min-width: 760px) { .amap-heads { top: -28px; } .amap-dock { bottom: -28px; } }
+
+/* -- never sideways (5.63.0): the map and its details fit the page at any width and zoom; the drawing pans inside its own frame ---------------- */
+.amap-frame { overflow-x: clip; }
+.amap-canvas { min-width: 0; max-width: 100%; }
+.amap-bar > * { min-width: 0; }
+.amap-bar p { overflow-wrap: anywhere; }
+.amap-dock { container-type: inline-size; max-width: 100%; }
+.amap-dock-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+@container (min-width: 760px) { .amap-dock-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.amap-panel { max-width: 100%; }

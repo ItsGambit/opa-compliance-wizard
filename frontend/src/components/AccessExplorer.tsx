@@ -92,7 +92,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   if (subTab === 'map') {
     const { data: env } = { data: environments }
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip">
         <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} />
@@ -104,9 +104,9 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
     )
   }
   if (!displayedModel) {
-    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle /><div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
+    if (loading) return <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle /><div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
     return (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip">
       <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle />
       <div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div>
       <BootstrapProgressPanel
@@ -135,7 +135,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   const ageHours = builtAt ? Math.floor((now - new Date(builtAt).getTime()) / 3_600_000) : 0
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip">
       {stale && builtAt && !isRefreshing && (
         <div className="card p-3 border-warn/40 bg-warn/10 text-xs text-text flex items-start gap-2" role="status">
           <AlertTriangle size={14} aria-hidden="true" className="text-warn shrink-0 mt-0.5" />

@@ -537,7 +537,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const detailsEl = selChain && selNode ? <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} mode={detailsMode} paneWidth={paneWidth} onPaneWidth={w => { setPaneWidth(w); writePane(w) }} onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} /> : null
 
   return (
-    <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map" data-map-state={state}>
+    <div ref={wrap} className="flex flex-col gap-3 min-w-0 max-w-full overflow-x-clip" data-testid="access-map" data-map-state={state}>
       <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} rootLabel={root?.label ?? lastRootLabel}
         onStart={(key, d, container) => setStart(key, d, container)} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
         view={view} onView={v => { setView(v); if (v === 'map' && compact) setTimeout(() => wrap.current?.querySelector('[data-testid="map-canvas"]')?.scrollIntoView?.({ block: 'start' }), 80) }} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
@@ -579,7 +579,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           </div>
           <MapNotices compact={compact} notices={notices} />
           {view === 'map' ? (
-            <div className="amap-frame" data-testid="map-frame">
+            <div className="amap-frame min-w-0 max-w-full" data-testid="map-frame">
               {bar}
               {barRest}
               <div className={`flex ${detailsMode === 'pane' ? 'flex-row' : 'flex-col'} items-stretch`}>

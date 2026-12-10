@@ -130,6 +130,41 @@ def test_injected_health_fault_and_crash_loop_roll_back(m):
     assert result == "rolled_back" and m.read_state()["reason_code"] == "health_unit"
 
 
+def test_rollback_after_a_crash_loop_passes_when_the_restart_count_is_carried_over(m):
+    """5.63.0: systemd keeps NRestarts of a crash-looping unit across a stop. The healthy previous release must not be failed for it."""
+    m.host.sticky_restarts = True
+    m.host.crash_versions.add("5.47.0")
+    up, result = run_apply(m, cid="upg-aaaa0090")
+    assert result == "rolled_back" and m.read_state()["result"] == "rolled_back"
+    assert any(c[:2] == ("systemctl", "reset-failed") for c in m.host.calls)
+    assert m.host.units["opa-compliance-wizard"]["NRestarts"] == "0"
+
+
+def test_rollback_health_uses_a_baseline_even_if_reset_failed_does_not_clear_the_count(m):
+    m.host.sticky_restarts = True
+    m.host.reset_clears = False
+    m.host.crash_versions.add("5.47.0")
+    up, result = run_apply(m, cid="upg-aaaa0091")
+    assert m.host.units["opa-compliance-wizard"]["NRestarts"] == "2"      # the count really was carried
+    assert result == "rolled_back"
+
+
+def test_a_restart_during_the_rollbacks_health_window_still_fails_it(m):
+    m.host.crash_versions.add("5.47.0")
+    m.host.restart_in_window.add("5.46.0")      # the previous release restarts once while it is being checked
+    up, result = run_apply(m, cid="upg-aaaa0092")
+    st = m.read_state()
+    assert result == "failed_needs_operator" and "restarted by systemd" in " ".join(r["detail"] for r in st["rollback_health"] if not r["ok"])
+
+
+def test_the_forward_upgrade_still_fails_on_a_restart_in_its_window_and_does_not_reset_failed(m):
+    m.host.restart_in_window.add("5.47.0")
+    up, result = run_apply(m, cid="upg-aaaa0093")
+    assert result == "rolled_back" and m.read_state()["reason_code"] == "health_unit"
+    seq = [c for c in m.host.calls if c[:2] == ("systemctl", "reset-failed")]
+    assert len(seq) == 2        # only the rollback's start (backend and gate), none before the forward start
+
+
 def test_failed_migration_rolls_back(m):
     m.host.fail_migration.add("5.47.0")
     up, result = run_apply(m, migrate_to=10, cid="upg-aaaa0010")

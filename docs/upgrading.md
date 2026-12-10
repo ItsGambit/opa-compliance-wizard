@@ -224,7 +224,7 @@ staging step of the upgrade into 5.63.0 is run by the version you have installed
 /opt/opa-compliance-wizard/current/.venv/bin/python --version
 ```
 
-If it says 3.9 or 3.10 (use the folder you installed to, if it is not the default), do this once before upgrading to 5.63.0:
+If it prints `Python 3.9.x` or `Python 3.10.x` (use the folder you installed to, if it is not the default), do the steps below once before upgrading to 5.63.0:
 
 1. Open a drop-in for the staging service: `sudo systemctl edit ocw-stage@.service`. Paste exactly this into the editor (it works for any 3.x minor
    version, because it runs the installed release's own Python and puts that release's packages on the staging program's path only), then save and close it:
