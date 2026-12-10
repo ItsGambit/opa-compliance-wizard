@@ -1,8 +1,9 @@
 # What to get before you start
 
 > [!IMPORTANT]
-> **The tool only reads. Ask for read access only.** It never creates, changes or deletes anything in Okta or OPA. You do not need
-> write access to either one, and you should not ask for it.
+> **The tool only reads.** It never creates, changes or deletes anything in Okta or OPA. **For Okta, ask for a read-only API
+> token** (made by an account with the Read-only Administrator role): you do not need, and should not ask for, write access in Okta.
+> OPA has no read-only role, so for OPA ask for the role the tool was tested with (below).
 
 OPA Compliance Wizard reads from two systems your company already uses: **Okta**, where people sign in, and **Okta Privileged
 Access (OPA)**, which guards servers and secrets. To read from them it needs five values. You do not create these yourself: the
@@ -25,15 +26,14 @@ its connections refuse every request that is not a read. Two requests are not re
 step that trades the OPA service key for a short-lived access token, and, on a server, the sign-in gate's OpenID code exchange
 with Okta (it trades a sign-in code for tokens).
 
-**Neither system has a read-only credential you can switch on.** So "read-only" is something you set up:
-
-- **Okta.** An Okta API token has the same permissions as the admin who creates it. Okta has no read-only or limited token. So create
-  it from a dedicated admin account that holds a read-only role. See [the notes for administrators](#notes-for-the-administrators).
-- **OPA.** OPA has no read-only role. The service user holds a role that could write, but the tool never uses it to write. Keep its
-  key only in the tool's encrypted store.
+- **Okta: ask for read-only.** An Okta API token has the same permissions as the admin who creates it, so create it from a dedicated
+  admin account that holds the Read-only Administrator role. See [the notes for administrators](#notes-for-the-administrators) for
+  the two screens that need more.
+- **OPA: read-only is not available today.** OPA has no read-only role, so the service user holds a role that could write
+  (the tool was tested with `pam_admin`). The tool never uses it to write. Keep its key only in the tool's encrypted store.
 
 Folder Builder, which does create and delete things, is a separate optional add-on. You install it only if you want it, and it uses
-a credential of its own. You do not ask for write access now. See [The Folder Builder add-on](folder-builder-addon.md).
+a credential of its own. You do not ask for any extra access for it now. See [The Folder Builder add-on](folder-builder-addon.md).
 
 ## If you do not know who your administrators are
 
@@ -48,7 +48,8 @@ To the OPA administrator:
 
 > Please create an OPA **service user** for the OPA Compliance Wizard (Directory → Users → Service Users tab), create an API key for
 > it, and send me the key ID and key secret, plus our OPA base domain and team name. It only needs to read our OPA setup (resource
-> groups, projects, users, groups, policies). It has been tested with a service user in a group that holds the `pam_admin` role.
+> groups, projects, users, groups, policies) and never changes anything. OPA has no read-only role, so please put the service user
+> in a group that holds the `pam_admin` role, which is the role the tool was tested with.
 
 To the Okta administrator:
 
