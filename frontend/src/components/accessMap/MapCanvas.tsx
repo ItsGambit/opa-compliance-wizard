@@ -389,7 +389,7 @@ function CardMark({ u, tree, setTip, onSelect, forExport, state, isRoot }: MarkP
         {it.round ? <circle className="disc" cx={u.x + CARD_PAD_X + DISC / 2} cy={my + DISC / 2} r={DISC / 2} /> : <rect className="disc" x={u.x + CARD_PAD_X} y={my} width={DISC} height={DISC} rx={7} />}
         <Icon className="gl" x={u.x + CARD_PAD_X + 5} y={my + 5} width={14} height={14} strokeWidth={2} aria-hidden="true" />
         {u.nameLines.map((l, i) => { const e = <text key={i} className="lab" x={tx} y={ty}>{l}{i === 0 && !forExport && u.nameLines.join('') !== n.label.replace(/\s/g, '') && <title>{n.label}</title>}</text>; ty += NAME_LH; return e })}
-        {u.subLines.map((l, i) => { const e = <text key={`s${i}`} className={`sub ${it.review && i === 0 ? 'is-review' : ''}`} x={tx} y={ty - 1}>{l}</text>; ty += SUB_LH; return e })}
+        {u.subLines.map((l, i) => { const e = <text key={`s${i}`} className="sub" x={tx} y={ty - 1}>{l}</text>; ty += SUB_LH; return e })}
         {it.alsoVia ? <text className="also" x={tx} y={ty - 1}>Also via {plural(it.alsoVia, 'more path', 'more paths')}</text> : null}
         {it.alsoVia ? (ty += SUB_LH, null) : null}
         {u.countLine && <text className="also" x={tx} y={ty - 1}>{u.countLine}</text>}
