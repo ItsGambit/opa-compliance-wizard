@@ -3,6 +3,19 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.4.1 (2026-12-10)
+
+### Changed
+
+- The home page, the install pages and the Security page now say first that the tool only reads. For Okta, ask for a read-only API token
+  (a dedicated admin account with the Read-only Administrator role; Okta has no read-only token). For OPA, which has no read-only role
+  today, ask for the role the tool was tested with; the tool never uses it to write.
+
+### Fixed
+
+- The Features page said people an environment is shared with can write to OPA and Okta by default. The tool cannot write at all unless
+  the optional Folder Builder add-on is installed, so the line now says the owner and administrators choose what shared people may do.
+
 ## 0.4.0 (2026-12-10)
 
 ### Added
