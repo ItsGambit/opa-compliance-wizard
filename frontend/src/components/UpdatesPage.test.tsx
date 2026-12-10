@@ -316,16 +316,18 @@ describe('Navigation and brand', () => {
   })
 
   it('About has the lockup with the tagline, the product sentence and the affiliation line, and no secrets-folder framing', () => {
-    render(<AboutSection />)
+    renderWithClient(<AboutSection />)
     expect(screen.getByText('Evidence for OPA audits')).toBeTruthy()
     expect(screen.getByText(/produces audit evidence for Okta Privileged Access \(OPA\) tenants/)).toBeTruthy()
     expect(screen.getByText(/Not affiliated with or endorsed by Okta, Inc\. Okta and Okta Privileged Access are trademarks of Okta, Inc\./)).toBeTruthy()
     expect(screen.queryByText(/secret folders/i)).toBeNull()
     expect(screen.queryByText(/other users of this computer may read/)).toBeNull()  // no notice unless the server sends one
+    expect(screen.getByTestId('addon-mode').textContent).toMatch(/^Read-only: no add-on is on that can create, change or delete anything in OPA or Okta\.$/)   // 5.62.0
+    expect(screen.queryByText(/It also includes Folder Builder/)).toBeNull()
   })
 
   it('About shows the one-line notice when the Windows data folder is readable by other users of the computer', () => {
-    render(<AboutSection dataLocationNotice="The archive is in a location other users of this computer may read: C:\\ProgramData\\opa. Move it with OPA_DATA_DIR." />)
+    renderWithClient(<AboutSection dataLocationNotice="The archive is in a location other users of this computer may read: C:\\ProgramData\\opa. Move it with OPA_DATA_DIR." />)
     expect(screen.getByRole('status').textContent).toMatch(/other users of this computer may read: .*Move it with OPA_DATA_DIR/)
   })
 })

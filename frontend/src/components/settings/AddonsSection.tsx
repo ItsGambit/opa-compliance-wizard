@@ -1,17 +1,22 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { isStepUpRequired, setAddonEnabled } from '../../api/client'
 import { useAddons } from '../../api/hooks'
 import { toast } from '../../hooks/useToast'
 import type { AddonStatus } from '../../types'
 import { beginStepUp } from '../../utils/stepUp'
+import { AddonMissing } from '../AddonMissing'
 import { ADDON_DOCS_URL } from '../FolderBuilderRoute'
 import { ErrorNotice } from '../ErrorNotice'
 import { SettingsGate } from '../SettingsGate'
 import { Note } from '../ui/Note'
 
 // The credential form belongs to the add-on; it is loaded only while the add-on is on.
-const FolderBuilderSettings = lazy(() => import('../../addons/folder-builder/components/FolderBuilderSettings'))
+const settingsModules = import.meta.glob('../../addons/folder-builder/components/FolderBuilderSettings.tsx')
+const FolderBuilderSettings = lazy(() => {
+  const load = Object.values(settingsModules)[0]
+  return load ? (load() as Promise<{ default: ComponentType }>) : Promise.resolve({ default: AddonMissing })
+})
 
 /** 5.62.0: Settings > Add-ons. Installing is never done here (it needs root on the server, see the docs): this page turns an installed
  * add-on on or off and says why one was refused. Behind the Settings unlock like every Settings section; turning on or off then

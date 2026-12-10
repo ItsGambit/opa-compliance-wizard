@@ -17,7 +17,7 @@ export function AboutSection({ dataLocationNotice }: {
         {BRAND_BLURB} Folder Builder, for creating OPA vault folders, resource groups, projects, groups and
         security policies, is a separate add-on that is not part of the main download.
       </p>
-      <p role="status" data-testid="addon-mode">
+      <p data-testid="addon-mode">
         {fb?.active
           ? `Folder Builder add-on: on${fb.version ? ` (version ${fb.version})` : ''}. It can change things in OPA and Okta.`
           : 'Read-only: no add-on is on that can create, change or delete anything in OPA or Okta.'}

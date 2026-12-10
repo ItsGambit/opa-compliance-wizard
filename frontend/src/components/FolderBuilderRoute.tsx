@@ -1,11 +1,16 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ComponentType } from 'react'
 import { useAddons } from '../api/hooks'
 import { REPO_URL } from '../utils/links'
+import { AddonMissing } from './AddonMissing'
 import { Note } from './ui/Note'
 
 // The page itself lives in the Folder Builder add-on: its code is a separate download that is only there (and only loaded) when the
-// add-on is installed and turned on.
-const FolderBuilderPage = lazy(() => import('../addons/folder-builder/components/FolderBuilderPage'))
+// add-on is installed and turned on. (`import.meta.glob` finds nothing, and the build still works, where the add-on's sources are not in the tree.)
+const pageModules = import.meta.glob('../addons/folder-builder/components/FolderBuilderPage.tsx')
+const FolderBuilderPage = lazy(() => {
+  const load = Object.values(pageModules)[0]
+  return load ? (load() as Promise<{ default: ComponentType }>) : Promise.resolve({ default: AddonMissing })
+})
 
 export const ADDON_DOCS_URL = `${REPO_URL}/blob/main/docs/folder-builder-addon.md`
 
