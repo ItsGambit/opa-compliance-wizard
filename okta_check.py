@@ -29,6 +29,8 @@ FEATURES = (
     ("device_assurance", "Device assurance policies", "okta.deviceAssurance.read", "/api/v1/device-assurances", False),
     ("authenticators", "Authenticators", "okta.authenticators.read", "/api/v1/authenticators", False),
     ("iam_roles", "Admin roles and resource sets (the Okta admins report)", "okta.roles.read", "/api/v1/iam/roles?limit=1", True),
+    # the Access map's Okta groups: the OPA app's group push mappings (read by okta_apps_policies, not here)
+    ("group_push", "Group push mappings (the Access map's Okta groups)", "okta.apps.read", None, True),
 )
 
 
@@ -61,13 +63,13 @@ def classify(exc, oidc, scope, needs_role):
     challenge = getattr(exc, "auth_challenge", None) or {}
     if status == 403 or status == 401:
         if oidc and challenge.get("error") == "insufficient_scope":
-            return "missing_scope", f"The app has not been granted the scope {challenge.get('scope') or scope}. In Okta, open the app, Okta API Scopes, and grant it."
+            return "missing_scope", f"The app has not been granted the scope {scope}. In Okta, open the app, Okta API Scopes, and grant it."
         if oidc and needs_role:
             return "forbidden", ROLE_NOTE
         if oidc:
             return "forbidden", f"Okta refused this read. The app is missing the scope {scope} or the role it needs."
         return "forbidden", "Okta refused this read. The admin who created the API token needs a role that can read this."
-    if status in (404, 410):
+    if status in (404, 410) or status == "n/a":
         return "not_available", "Okta does not offer this on this organisation (feature or licence)."
     if isinstance(exc, oo.OidcError):
         return "error", exc.message
@@ -124,7 +126,12 @@ def run(creds, environment_id, key="active", client_factory=None):
             row.update(result="missing_scope", message=f"The app has not been granted the scope {scope}. In Okta, open the app, Okta API Scopes, and grant it.")
         else:
             try:
-                client.request("GET", path)
+                with engine.expected_refusals():     # a refusal here is an answer, not a failure: it is not logged as one
+                    if path is None:
+                        import okta_apps_policies
+                        okta_apps_policies.probe_group_push(client)
+                    else:
+                        client.request("GET", path)
                 row.update(result="ok", message="")
             except Exception as exc:        # any failure of one read is that feature's result, never an error of the whole test
                 result, message = classify(exc, oidc, scope, needs_role)
@@ -142,7 +149,8 @@ def _grants(client, creds, granted, warnings):
         warnings.append(note)
         return {"result": "unchecked", "message": note}
     try:
-        grants = client.request("GET", f"/api/v1/apps/{engine._path_id(creds['okta_client_id'])}/grants")
+        with engine.expected_refusals():
+            grants = client.request("GET", f"/api/v1/apps/{engine._path_id(creds['okta_client_id'])}/grants")
     except engine.OktaApiError as exc:
         if getattr(exc, "status", None) in (401, 403):
             warnings.append(note)

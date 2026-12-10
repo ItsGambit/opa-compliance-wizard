@@ -2902,6 +2902,19 @@ VENDOR_OBSERVER = None
 _DEFER_401 = contextvars.ContextVar("defer_401", default=False)   # set by OpaClient.request while a token refresh can still fix a 401
 
 
+_QUIET_FAILURES = contextvars.ContextVar("quiet_failures", default=False)   # 5.64.0: the connection test expects some refusals
+
+
+@contextlib.contextmanager
+def expected_refusals():
+    """Inside this block a vendor refusal is an answer the caller reads (the connection test), not a failure to log as a WARN."""
+    token = _QUIET_FAILURES.set(True)
+    try:
+        yield
+    finally:
+        _QUIET_FAILURES.reset(token)
+
+
 def _vendor_of(error_cls):
     return "okta" if error_cls is OktaApiError else "opa"
 
@@ -2927,6 +2940,8 @@ def _observe_vendor(error_cls, status, headers=None):
 def _vendor_failed(error_cls, url, status, body, attempts, cause=None):
     """5.59.0: the call has given up. One typed line names the vendor, the kind of call, the status, the category and the tries; the
     exception it returns is the one the caller always raised. Never raises, never logs a URL, host, id or body."""
+    if _QUIET_FAILURES.get():
+        return error_cls(status, url, body)
     try:
         vendor = _vendor_of(error_cls)
         category = _obs_vendor.category_of(status, body)

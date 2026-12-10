@@ -560,6 +560,13 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects, budge
 # ---------------------------------------------------------------------------
 # Capture: group rules and group push (5.62.0, tracker #159)
 # ---------------------------------------------------------------------------
+def probe_group_push(okta_client):
+    """5.64.0, the connection test: one-item read of the OPA app's group push mappings (statuses only, nothing is returned). Raises what Okta
+    raises: a 403 for a role that cannot read group push, an `n/a` error when there is no OPA app with group push."""
+    app = okta_client.find_privileged_access_app()
+    okta_client.list_all(f"/api/v1/apps/{urllib.parse.quote(app['id'], safe='')}/group-push/mappings?limit=1", max_items=1, stop_at_cap=True)
+
+
 GROUP_ENDPOINTS = {KIND_GROUP_RULES: "/api/v1/groups/rules", KIND_GROUP_PUSH: "/api/v1/apps/{appId}/group-push/mappings"}
 PUSH_STATUSES = ("ACTIVE", "INACTIVE", "ERROR")
 

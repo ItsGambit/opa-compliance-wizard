@@ -49,6 +49,8 @@ TOKEN_PATH = "/oauth2/v1/token"
 ASSERTION_LIFETIME_SECONDS = 300           # Okta accepts up to 60 minutes; five minutes survives small clock drift, the unique jti covers replay
 TOKEN_MAX_LIFETIME_SECONDS = 3600          # Okta fixes it at one hour
 RENEW_BEFORE_SECONDS = 300                 # renew with five minutes left, not at expiry
+NONE_GRANTED_MESSAGE = ("The app has been granted none of the read scopes the tool asks for. In Okta, open the app, Okta API Scopes, and grant the read scopes "
+                        "listed in the guide.")
 CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
 CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 RSA_BITS = 2048
@@ -184,14 +186,13 @@ def explain_token_error(status, body):
         return "dpop_required", (f"This Okta app requires DPoP (Okta answered: {err or 'invalid_dpop_proof'}). The tool does not use DPoP. In Okta, open the "
                                  "app, General, Client Credentials (or General Settings), and turn off 'Require Demonstrating Proof of Possession (DPoP) "
                                  "header in token requests'. Then test the connection again.")
-    if err == "invalid_scope" or "invalid_scope" in low:
-        return "invalid_scope", ("Okta refused one of the scopes (" + (desc[:200] or "invalid_scope") + "): the app has not been granted all the read scopes the "
-                                 "tool asks for. In Okta, open the app, Okta API Scopes, and grant the read scopes listed in the guide.")
+    if err == "consent_required" or err == "invalid_scope" or "invalid_scope" in low:
+        return "invalid_scope", NONE_GRANTED_MESSAGE
     if err in ("invalid_client", "invalid_request") or status in (400, 401):
         if "exp" in low or "iat" in low or "expired" in low or "clock" in low:
             return "clock", ("Okta says the sign-in assertion is out of date. This server's clock may be wrong: check the time (NTP) and try again.")
-        return "invalid_client", ("Okta did not accept the app's sign-in (" + (err or f"HTTP {status}") + "). Check the Client ID, that the public key shown here "
-                                  "was added to the app in Okta (Client Credentials, Public keys) and is active, and that the app is active.")
+        return "invalid_client", ("Okta did not accept the app's sign-in (" + (err or f"HTTP {status}") + "). The key in Okta does not match: paste the public key "
+                                  "again, the whole JSON including \"kid\" (Client Credentials, Public keys). Also check the Client ID and that the app is active.")
     return "token_error", f"Okta could not issue a token (HTTP {status}{', ' + err if err else ''})."
 
 
@@ -210,7 +211,6 @@ class StaticTokenAuth:
 
 
 _cache = {}                 # (org_url, client_id, kid) -> {"token", "expires_at", "scopes"}; memory only, never written anywhere
-_granted = {}               # (org_url, client_id, kid) -> the read scopes the app has been granted (worked out once; see _grantable)
 _cache_lock = threading.Lock()
 _renew_locks = {}
 RETRIES = 3
@@ -223,7 +223,7 @@ def drop_cached_tokens(org_url=None, client_id=None):
     """Forget cached tokens and granted-scope sets (credentials changed, the key was promoted, the environment was deleted)."""
     base = org_url.rstrip("/") if org_url else None
     with _cache_lock:
-        for table in (_cache, _granted, _grants_state):
+        for table in (_cache, _grants_state):
             for key in [k for k in table if (base is None or k[0] == base) and (client_id is None or k[1] == client_id)]:
                 table.pop(key, None)
         for key in [k for k in _renew_locks if (base is None or k[0] == base) and (client_id is None or k[1] == client_id)]:
@@ -274,7 +274,6 @@ class OidcAuth:
         scopes of the new token. Raises OidcError with the reason it failed."""
         with self._lock:
             with _cache_lock:
-                _granted.pop(self._key, None)
                 _cache.pop(self._key, None)
             entry = self._fetch()
             with _cache_lock:
@@ -349,44 +348,17 @@ class OidcAuth:
         raise last or OidcError("network", "The tool could not get a sign-in from Okta.")
 
     def _fetch(self):
-        with _cache_lock:
-            known = _granted.get(self._key)
-        scopes = list(known) if known else list(ALLOWED_SCOPES)
-        try:
-            resp = self._request_token(scopes)
-        except OidcError as exc:
-            if exc.code != "invalid_scope":
-                raise
-            scopes = self._grantable(exc)
-            with _cache_lock:
-                _granted[self._key] = list(scopes)
-            resp = self._request_token(scopes)
+        # Okta (live check 2026-12-10): a request for scopes that are only partly granted is answered 200 and the token's `scope` lists
+        # just the granted ones; when none is granted the answer is 400 consent_required. So the granted set is read from the token itself.
+        resp = self._request_token(list(ALLOWED_SCOPES))
         if not isinstance(resp, dict) or not isinstance(resp.get("access_token"), str) or not resp["access_token"]:
             raise OidcError("token_error", "Okta answered the sign-in without a token.")
         granted = check_granted_scopes(token_scopes(resp["access_token"], resp.get("scope")))
+        if not [x for x in granted if x in READ_SCOPES]:
+            raise OidcError("invalid_scope", NONE_GRANTED_MESSAGE)
         try:
             lifetime = int(resp.get("expires_in") or TOKEN_MAX_LIFETIME_SECONDS)
         except (TypeError, ValueError):
             lifetime = TOKEN_MAX_LIFETIME_SECONDS
         lifetime = max(60, min(lifetime, TOKEN_MAX_LIFETIME_SECONDS))
         return {"token": resp["access_token"], "expires_at": self._clock() + lifetime, "scopes": granted}
-
-    def _grantable(self, failure):
-        """The read scopes the app has been granted. First from Okta's own error text if it names the ones it refused; otherwise one
-        request per scope. Worked out ONCE and remembered until the next connection test (never on a renewal)."""
-        text = getattr(failure, "message", "") or ""
-        named = [s for s in ALLOWED_SCOPES if s in text]
-        if named and len(named) < len(ALLOWED_SCOPES):
-            return [s for s in ALLOWED_SCOPES if s not in named]
-        ok = []
-        for scope in ALLOWED_SCOPES:
-            try:
-                self._request_token([scope])
-                ok.append(scope)
-            except OidcError as exc:
-                if exc.code != "invalid_scope":
-                    raise
-        if not [x for x in ok if x in READ_SCOPES]:
-            raise OidcError("invalid_scope", "The app has been granted none of the read scopes the tool asks for. In Okta, open the app, Okta API Scopes, "
-                                             "and grant the read scopes listed in the guide.")
-        return ok

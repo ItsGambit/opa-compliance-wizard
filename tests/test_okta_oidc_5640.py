@@ -195,25 +195,28 @@ def test_dpop_required_is_named_and_says_how_to_turn_it_off(pem):
     assert e.value.code == "dpop_required" and "invalid_dpop_proof" in e.value.message and "turn off" in e.value.message
 
 
-def test_invalid_scope_is_worked_out_once_then_remembered(pem):
-    body = json.dumps({"error": "invalid_scope", "error_description": "The authorization server resource does not have any configured scopes"})
-    granted = {"okta.users.read", "okta.groups.read"}
+def test_a_partly_granted_request_is_read_from_the_token(pem):
+    """Okta answers 200 and drops the scopes the app was not granted: the granted set is whatever the token says."""
+    a = auth(pem, Exchange(scp=["okta.users.read", "okta.groups.read"], scope_field="okta.users.read okta.groups.read"))
+    a.header()
+    assert a.granted_scopes() == ["okta.users.read", "okta.groups.read"]
 
-    class Ex(Exchange):
-        def __call__(self, org_url, form):
-            self.calls.append((org_url, dict(form)))
-            asked = set(form["scope"].split())
-            if not asked <= granted:
-                raise Err(400, body)
-            return {"expires_in": 3600, "access_token": make_token(sorted(asked))}
-    ex = Ex()
-    a = auth(pem, ex)
-    a.header()
-    n = len(ex.calls)
-    assert a.granted_scopes() == sorted(granted)
-    a.on_unauthorized(a.header())
-    a.header()
-    assert len(ex.calls) == n + 1                      # a renewal asks once, with the remembered set: no probing again
+
+def test_nothing_granted_is_consent_required_and_says_so(pem):
+    body = json.dumps({"error": "consent_required", "error_description": "You are not allowed any of the requested scopes."})
+    with pytest.raises(oo.OidcError) as e:
+        auth(pem, Exchange(fail=[Err(400, body)])).header()
+    assert e.value.code == "invalid_scope" and "none of the read scopes" in e.value.message
+    with pytest.raises(oo.OidcError) as e2:                      # a token with no read scope at all is refused the same way
+        auth(pem, Exchange(scp=["okta.appGrants.read"])).header()
+    assert e2.value.code == "invalid_scope"
+
+
+def test_a_key_id_mismatch_tells_the_admin_to_paste_the_whole_public_key(pem):
+    body = json.dumps({"error": "invalid_client", "error_description": "The client_assertion signature is invalid"})
+    with pytest.raises(oo.OidcError) as e:
+        auth(pem, Exchange(fail=[Err(401, body)])).header()
+    assert e.value.code == "invalid_client" and 'including "kid"' in e.value.message and "does not match" in e.value.message
 
 
 def test_blocked_host_and_exchange_url_are_fixed(monkeypatch):
@@ -421,9 +424,30 @@ def test_the_table_lists_missing_scopes_and_the_role_sentence(monkeypatch):
 
 def test_a_403_with_an_insufficient_scope_challenge_is_a_missing_scope_not_a_role():
     exc = engine.OktaApiError(403, "u", "{}")
-    exc.auth_challenge = {"error": "insufficient_scope", "scope": "okta.users.read"}
-    result, message = okta_check.classify(exc, True, "okta.users.read", False)
-    assert result == "missing_scope" and "okta.users.read" in message
+    exc.auth_challenge = {"error": "insufficient_scope", "scope": "okta.users.read.self"}   # Okta names a .self scope: only the error code is keyed on
+    result, message = okta_check.classify(exc, True, "okta.groups.read", False)
+    assert result == "missing_scope" and "okta.groups.read" in message and ".self" not in message
+
+
+def test_the_table_has_a_group_push_row_and_an_absent_opa_app_is_not_an_error(monkeypatch):
+    import okta_apps_policies
+    seen = []
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: seen.append(1) or (_ for _ in ()).throw(engine.OktaApiError(403, "u", "{}")))
+    res = okta_check.run(_oidc_creds(), "e", client_factory=_fake_factory({}))
+    rows = {r["id"]: r for r in res["features"]}
+    assert seen and rows["group_push"]["result"] == "forbidden" and "Super Administrator" in rows["group_push"]["message"]
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: (_ for _ in ()).throw(engine.OktaApiError("n/a", "x", "no OPA app")))
+    assert {r["id"]: r for r in okta_check.run(_oidc_creds(), "e", client_factory=_fake_factory({}))["features"]}["group_push"]["result"] == "not_available"
+
+
+def test_an_expected_refusal_is_not_logged_as_a_failure(monkeypatch):
+    logged = []
+    monkeypatch.setattr(engine, "log_event", lambda *a, **k: logged.append(a))
+    with engine.expected_refusals():
+        exc = engine._vendor_failed(engine.OktaApiError, "https://x/api/v1/iam/roles", 403, "{}", 1)
+    assert isinstance(exc, engine.OktaApiError) and exc.status == 403 and not logged
+    engine._vendor_failed(engine.OktaApiError, "https://x/api/v1/iam/roles", 403, "{}", 1)
+    assert logged
 
 
 def test_a_write_grant_stops_the_test_and_the_tool():
@@ -449,7 +473,9 @@ def test_a_refused_grants_read_does_not_block(pem):
     assert a.header().startswith("Bearer ")
 
 
-def test_token_environment_table_uses_the_token_and_names_no_scopes():
+def test_token_environment_table_uses_the_token_and_names_no_scopes(monkeypatch):
+    import okta_apps_policies
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: None)
     res = okta_check.run({"okta_auth": "token", "okta_url": ORG, "okta_api_token": "00x"}, "e", client_factory=lambda c, k: (type("C", (), {"request": lambda self, m, p, **kw: []})(), None))
     assert res["ok"] and res["method"] == "token" and all(r["needs"] is None for r in res["features"])
 
