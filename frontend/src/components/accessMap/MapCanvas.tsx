@@ -483,7 +483,7 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
             <Icon className="gl" x={x + CARD_PAD_X} y={ry + ROWP} width={15} height={15} strokeWidth={2} aria-hidden="true" />
             {r.nameLines.map((l, i) => <text key={i} className="lab is-row" x={nameX} y={ry + ROWP + 12 + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(r.nameLines, n.label) && <title>{n.label}</title>}</text>)}
             {r.cells && r.cells.map((cl, i) => cl.map((t, j) => <text key={`${i}-${j}`} className="sub" x={x + tableX(u.w, i + 1)} y={ry + ROWP + 12 + j * SUB_LH}>{t}</text>))}
-            {r.sub && <text className={`sub ${it.review ? 'is-review' : ''}`} x={nameX} y={ry + ROWP + 12 + r.nameLines.length * NAME_LH - 2}>{r.sub}</text>}
+            {r.subLines.map((l, si) => <text key={`rs${si}`} className="sub" x={nameX} y={ry + ROWP + 12 + r.nameLines.length * NAME_LH - 2 + si * SUB_LH}>{l}</text>)}
             {r.review && <><TriangleAlert className="amap-warn-ic" x={nameX} y={ry + r.h - ROWP - 13} width={12} height={12} aria-hidden="true" /><text className="sub is-review" x={nameX + 16} y={ry + r.h - ROWP - 2}>To review</text></>}
             {r.alsoVia ? <text className="also" x={nameX} y={ry + r.h - ROWP - 1 - (r.review ? SUB_LH : 0)}>Also via {plural(r.alsoVia, 'more path', 'more paths')}</text> : null}
             {st.focused && <rect className="ring" x={x + 2} y={ry + 1} width={u.w - 4} height={r.h - 2} rx={4} />}

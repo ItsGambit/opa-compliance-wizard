@@ -40,7 +40,7 @@ export const OUTLINE_MAX_WIDTH = 900
 
 /** Breaks a name after `_ - . / @ :` and spaces so it wraps at word edges; a word longer than the line is cut at the line. */
 export function breakName(text: string, chars: number): string[] {
-  const parts = text.split(/(?<=[_\-./@: ])/)
+  const parts = text.split(/(?<=[_\-./@: ])|(?<=[a-z])(?=[A-Z][a-z])/)
   const lines: string[] = []
   let cur = ''
   for (const part of parts) {
@@ -104,7 +104,7 @@ export interface LaneItem {
 export interface Column { index: number; head: string; side: 'okta' | 'opa' | 'none'; x: number; w: number }
 
 export interface HalfBox { path: string; side: 'okta' | 'opa'; x: number; w: number }
-export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; alsoVia: number; cells?: string[][]; review: boolean }
+export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; subLines: string[]; alsoVia: number; cells?: string[][]; review: boolean }
 /** The share of a table's width for Name, Kind, Project and Resource group. */
 export const TABLE_SHARES = [0.36, 0.12, 0.22, 0.30] as const
 
@@ -367,7 +367,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
       const cellLines = table ? [r.kindLabel ?? '', r.project ?? '', r.resourceGroup ?? ''].map((c, ci) => (c ? breakName(c, charsFor(w * TABLE_SHARES[ci + 1] - 8, SUB_CHAR_W)) : [''])) : undefined
       const cellH = cellLines ? Math.max(...cellLines.map(c => c.length)) * SUB_LH : 0
       const h = ROW_PAD_Y * 2 + Math.max(DISC - 6, nl.length * NAME_LH + subN * SUB_LH + (r.alsoVia ? SUB_LH : 0) + (r.review ? SUB_LH : 0), cellH + (r.review ? SUB_LH : 0))
-      rows.push({ path: r.path, y, h, nameLines: nl, sub, alsoVia: r.alsoVia, review: r.review, cells: cellLines })
+      rows.push({ path: r.path, y, h, nameLines: nl, sub, subLines: sub ? breakName(sub, subChars(w, true)) : [], alsoVia: r.alsoVia, review: r.review, cells: cellLines })
       y += h
     }
     const first = run[0]
