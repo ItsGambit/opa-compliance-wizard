@@ -14,7 +14,7 @@ import { iconFor } from './mapIcons'
 // svg is as wide as the measured canvas and nothing is stretched with a viewBox.
 
 const TIP_LINE = 44     // characters per tip line
-import { HEAD_H, laneItemsFor, reviewOf } from './laneItems'
+import { HEAD_H, foldedOkta, laneItemsFor, reviewOf } from './laneItems'
 const BAND_H = 18
 const EXPORT_WIDTH = 1500
 
@@ -51,17 +51,22 @@ export function MapCanvas(p: CanvasProps) {
   const useWidth = p.forExport ? EXPORT_WIDTH : width
   // below about 900 px of map the same tree is an indented outline: full names, no panning, 44 px targets (it also reflows at 400% zoom, which a drawing cannot)
   const outline = !p.forExport && width < OUTLINE_MAX_WIDTH
+  const fold = dir === 'in' && !!tree.nodes[tree.rootPath]?.node.container
+  const folded = useMemo(() => (fold ? foldedOkta(items, tree) : new Set<string>()), [fold, items, tree])
   const { layout } = useMemo(() => {
     const rootContainer = dir === 'out' ? tree.nodes[tree.rootPath]?.node.container : undefined
     const cc = rootContainer ? containerColumns(rootContainer) : null
     const base = columnsFor(dir, rootKind, hasOkta)
-    const kinds: MapKind[] = cc ? cc.heads.map(() => 'resource' as MapKind) : base.kinds
-    const headsText = cc ? cc.heads : base.kinds.map(k => COLUMN_HEADS[dir][k])
-    const colOf = (n: MapNode): number => (cc ? cc.of(n) : base.index[n.kind])
-    const li = laneItemsFor(items, tree, dir, hasOkta, colOf)
+    const keep = fold ? base.kinds.filter(k => k !== 'okta_group') : base.kinds
+    const index = {} as Record<MapKind, number>
+    keep.forEach((k, i) => { index[k] = i })
+    const kinds: MapKind[] = cc ? cc.heads.map(() => 'resource' as MapKind) : keep
+    const headsText = cc ? cc.heads : keep.map(k => COLUMN_HEADS[dir][k])
+    const colOf = (n: MapNode): number => (cc ? cc.of(n) : index[n.kind] ?? base.index[n.kind])
+    const li = laneItemsFor(items, tree, dir, hasOkta, colOf, fold)
     const sides = kinds.map(k => (cc ? 'opa' : sideOf(k, dir)))
     return { layout: layoutLanes(li, { width: useWidth, heads: headsText, sides, forExport: p.forExport }) }
-  }, [items, dir, rootKind, hasOkta, tree, useWidth, p.forExport])
+  }, [items, dir, rootKind, hasOkta, tree, useWidth, p.forExport, fold])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
   // sideways only: the page scrolls up and down, so the map never holds a vertical offset of its own
   const maxPan = Math.max(0, layout.width * pz.k - useWidth)
@@ -116,7 +121,7 @@ export function MapCanvas(p: CanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPath])
 
-  const navItems = useMemo(() => items.filter(it => it.type !== 'note'), [items])
+  const navItems = useMemo(() => items.filter((it): it is Exclude<VisibleItem, { type: 'note' }> => it.type !== 'note' && !folded.has(it.path)), [items, folded])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
   const dimmedFor = tree.find?.text ?? null
   // phone outline: the path above the row you are on stays pinned at the top, so a deep row never loses where it sits
@@ -136,14 +141,14 @@ export function MapCanvas(p: CanvasProps) {
       case 'ArrowRight':
         if (it?.type === 'node') {
           if (it.v.node.child_count > 0 && !it.v.open) p.onToggle(it.path)
-          else if (it.v.open && it.v.childPaths.length) p.onFocusPath(it.v.childPaths[0])
+          else if (it.v.open && it.v.childPaths.length) { let k: string | undefined = it.v.childPaths[0]; while (k && folded.has(k)) k = tree.nodes[k]?.childPaths[0]; if (k) p.onFocusPath(k) }
         }
         break
       case 'ArrowLeft':
         if (it?.type === 'node') {
           if (it.v.open && it.v.childPaths.length) p.onToggle(it.path)
-          else if (it.v.parent) p.onFocusPath(it.v.parent)
-        } else if (it?.type === 'more' || it?.type === 'find') p.onFocusPath(it.parent)
+          else if (it.v.parent) { let k: string | null = it.v.parent; while (k && folded.has(k)) k = tree.nodes[k]?.parent ?? null; if (k) p.onFocusPath(k) }
+        } else if (it?.type === 'more' || it?.type === 'find') { let k: string | null = it.parent; while (k && folded.has(k)) k = tree.nodes[k]?.parent ?? null; if (k) p.onFocusPath(k) }
         break
       case 'Enter': case ' ':
         if (it?.type === 'more') p.onLoadMore(it.parent)
@@ -165,7 +170,7 @@ export function MapCanvas(p: CanvasProps) {
         }
     }
     if (handled) e.preventDefault()
-  }, [focusPath, navItems, orderIndex, p, pz])
+  }, [focusPath, navItems, orderIndex, p, pz, folded, tree.nodes])
   const typeahead = useRef({ text: '', at: 0 })
   useEffect(() => {
     const id = setInterval(() => { if (Date.now() - typeahead.current.at > 700) typeahead.current.text = '' }, 400)

@@ -74,6 +74,8 @@ export interface LaneItem {
   title: string
   /** The line under the name ("OPA group, 6 members"). */
   sub: string
+  /** A second line under it: "Pushed from Okta, active" on an OPA card that an Okta group folded into. */
+  extra?: string
   /** What the link into this item says ("member, rule group"); empty for the start. */
   caption: string
   /** The link kind, for the line style and for deciding which leaves share a stack. */
@@ -249,7 +251,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const col = Math.min(it.column, n - 1)
     const w = widths[col]
     const nameLines = lines(it.title, nameChars(w, true))
-    const subLines = it.sub ? breakName(it.sub, subChars(w, true)).slice(0, 3) : []
+    const subLines = [...(it.sub ? breakName(it.sub, subChars(w, true)).slice(0, 3) : []), ...(it.extra ? breakName(it.extra, subChars(w, true)).slice(0, 2) : [])]
     const cap = capLines(it.caption, w, it.review)
     const hasVia = it.parent !== null && (it.caption !== '' || it.linkKind !== '')
     const countLine = it.childCount > 0 && !it.open && it.countText ? it.countText : null

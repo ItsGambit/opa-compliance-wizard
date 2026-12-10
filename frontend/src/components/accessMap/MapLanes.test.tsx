@@ -123,3 +123,32 @@ describe('Access map export (H-4)', () => {
     expect(Array.from(svg.querySelectorAll('text.amap-colh')).map(t => t.textContent)).toEqual(['Person', 'Okta groups', 'OPA groups', 'Policies', 'Resources'])
   })
 })
+
+describe('Access map: Okta groups fold into the OPA card for a resource group (decision 3, H-5)', () => {
+  it('"Who can reach it" from a resource group has no Okta lane; the OPA card says it is pushed from Okta, active, and shows the push error', () => {
+    width(1440)
+    const rg: MapNode = { ...node('resource', 'rg1', 'Production Infrastructure', 'opa', null, 1, 'Resource group'), container: 'resource_group' }
+    const pol = node('policy', 'p1', 'Linux fleet: sudo', 'opa', link('named', 'named in policy'), 1, 'Policy')
+    const g = node('group', 'g1', 'PAM_Linux_Fleet_Sudo', 'opa', link('named', 'named in policy'), 1, 'OPA group, 3 members')
+    const g2 = node('group', 'g2', 'PAM_Data_Warehouse', 'opa', link('named', 'named in policy'), 1, 'OPA group, 1 member')
+    const og = node('okta_group', 'o1', 'PAM_Linux_Fleet_Sudo', 'okta', link('pushed', 'pushed, active (by name)'), 1, 'Okta group, 3 members')
+    const og2 = node('okta_group', 'o2', 'PAM_Data_Warehouse', 'okta', link('push_error', 'push error', true), 0, 'Okta group, 1 member')
+    const person = node('user', 'u1', 'avery.nair', 'person', link('member', 'member'), 0, 'Person')
+    let t = newTree(rg, 'in')
+    t = applyChildren(t, t.rootPath, resp(rg, [pol]), false)
+    t = applyChildren(t, `${t.rootPath}>policy:p1`, resp(pol, [g, g2]), false)
+    t = applyChildren(t, `${t.rootPath}>policy:p1>group:g1`, resp(g, [og]), false)
+    t = applyChildren(t, `${t.rootPath}>policy:p1>group:g2`, resp(g2, [og2]), false)
+    t = applyChildren(t, `${t.rootPath}>policy:p1>group:g1>okta_group:o1`, resp(og, [person]), false)
+    const { container } = render(<MapCanvas tree={t} items={visibleItems(t)} dir="in" hasOkta rootKind="resource" selectedPath={null} focusPath={null} phone={false} onFocusPath={noop} onSelect={noop} onToggle={noop} onLoadMore={noop} onFindInGroup={noop} onAnnounce={noop} fitSignal={0} />)
+    const heads = Array.from(container.querySelectorAll('.amap-heads text.amap-colh')).map(h => h.textContent)
+    expect(heads).not.toContain('Okta groups')
+    expect(container.querySelectorAll('.amap-pair')).toHaveLength(0)
+    const text = container.textContent ?? ''
+    expect(text).toContain('Pushed from Okta, active')
+    expect(text).toContain('Okta push: push error')
+    expect(screen.queryByTestId('node-okta_group:o1')).toBeNull()                     // no card of its own
+    expect(screen.getByTestId('node-user:u1')).toBeTruthy()                           // the people hang from the OPA card
+    expect(screen.getByTestId('node-group:g2').getAttribute('class')).toContain('is-review')      // the review flag moves to the OPA card
+  })
+})
