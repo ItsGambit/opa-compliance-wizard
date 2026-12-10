@@ -80,7 +80,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
   const [retentionMaxSizeMb, setRetentionMaxSizeMb] = useState<string>(
     initial.retention_max_size_mb != null ? String(initial.retention_max_size_mb) : ''
   )
-  // 5.61.0: Okta apps & policies capture, on unless the saved setting says otherwise (a schedule saved before 5.61.0 has no value: on).
+  // 5.61.0 (renamed 5.62.0: Okta apps, policies and groups capture), on unless the saved setting says otherwise (a schedule saved before 5.61.0 has no value: on).
   const [appsPoliciesCapture, setAppsPoliciesCapture] = useState<boolean>(initial.okta_apps_policies_capture !== false)
   const [saving, setSaving] = useState(false)
   // Kept across a Settings unlock while this dialog is open (only valid whole numbers; an empty or odd entry means "no limit").
@@ -236,10 +236,10 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                   <label className="flex items-start gap-2 text-sm text-text cursor-pointer">
                     <input type="checkbox" checked={appsPoliciesCapture} onChange={e => setAppsPoliciesCapture(e.target.checked)} className="accent-accent mt-0.5"
                       aria-describedby={`${env.id}-apps-policies-help`} />
-                    <span>Okta apps &amp; policies capture</span>
+                    <span>Okta apps, policies and groups capture</span>
                   </label>
                   <p id={`${env.id}-apps-policies-help`} className="text-xs text-text-faint mt-1">
-                    On: each refresh reads Okta's policies, apps, devices, and the groups and users they name (names, e-mail addresses and device names), at most once a day, and stores a copy only when it changed.
+                    On: each refresh reads Okta's policies, apps, devices, the groups and users they name, and the group rules and the groups pushed to Okta Privileged Access with their members (names, e-mail addresses and device names), at most once a day, and stores a copy only when it changed. Reading group push needs an Okta role that can view it; if the token's role cannot, that part is skipped and says so.
                     Off: nothing is read and nothing new is stored; what is already stored is kept and can still be viewed.
                   </p>
                 </div>

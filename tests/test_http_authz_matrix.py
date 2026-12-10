@@ -95,6 +95,15 @@ ROUTES = {
         Route("GET", "/api/environments/dev/reports/session_activity/export.csv?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_admins')"):
         Route("GET", "/api/environments/dev/okta_admins", "env", None, 200, caps=('view_archive', 'live_read')),
+    # 5.62.0: the Access map (stored snapshots only): both view_archive and live_read, like the Okta routes above.
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/access_map/expand')"):
+        Route("GET", "/api/environments/dev/access_map/expand?node=user:00uNOSUCH&dir=out", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/access_map/search')"):
+        Route("GET", "/api/environments/dev/access_map/search?kind=user&q=ab", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/access_map/paths')"):
+        Route("GET", "/api/environments/dev/access_map/paths?root=user:00uNOSUCH&dir=out", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/access_map/find')"):
+        Route("GET", "/api/environments/dev/access_map/find?root=user:00uNOSUCH&dir=out&q=ab", "env", None, 200, caps=('view_archive', 'live_read')),
     # 5.61.0: Okta apps and policies, and the links between apps, policies, groups, users and devices (stored snapshots only).
     ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_apps_policies')"):
         Route("GET", "/api/environments/dev/okta_apps_policies", "env", None, 200, caps=('view_archive', 'live_read')),
@@ -229,6 +238,8 @@ ROUTES = {
         Route("POST", "/api/environments/dev/sync/import_csv", "env", {"csv_path": "syslog_export.csv"}, 200, caps=('import_csv',), stepup='sync.import_csv'),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/okta_snapshots/capture')"):
         Route("POST", "/api/environments/dev/okta_snapshots/capture", "env", {"kind": "okta_admins"}, 200, caps=('live_read', 'sync_now')),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/access_map/export_log')"):
+        Route("POST", "/api/environments/dev/access_map/export_log", "env", {"format": "csv", "root": "user:u1", "drawn": {"resource": 3}, "omitted": {"resource": 9}}, 200, caps=('view_archive', 'live_read')),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/okta_admins/export_log')"):
         Route("POST", "/api/environments/dev/okta_admins/export_log", "env", {"format": "csv"}, 200, caps=('view_archive', 'live_read')),
     ("POST", "path == '/api/access/bootstrap/start'"): Route("POST", "/api/access/bootstrap/start", "session", {}, 200, caps=('live_read',)),

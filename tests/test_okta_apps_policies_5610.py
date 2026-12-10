@@ -17,6 +17,9 @@ GONE = "00gDELETED00000000001"
 U_ALEX, U_SAM, U_KIM = "00uALEX0000000000001", "00uSAM00000000000001", "00uKIM00000000000001"
 P_GLOBAL, P_APP, P_APP_UNUSED, P_OAMP, P_MFA = "00pGLOBAL00000000001", "rstAPPPOLICY000000001", "rstUNUSED00000000001", "rstOAMP0000000000001", "00pMFA000000000000001"
 A_CRM, A_WIKI, A_BARE = "0oaCRM0000000000001", "0oaWIKI000000000001", "0oaBARE000000000001"
+A_OPA = "0oaOPA0000000000001"   # the Okta Privileged Access app (5.62.0: the group push is read from it)
+G_ENG, G_OPS, G_ENG_APP, G_OPS_APP, G_RULE = "00gENG000000000000001", "00gOPS000000000000001", "00gAPPENG0000000001", "00gAPPOPS0000000001", "00gRULEGRP00000000001"
+RULE_1 = "0prRULE0000000000001"
 D_MAC, D_PHONE = "guoMAC0000000000001", "guoPHONE00000000001"
 ASSURANCE = "dae000000000000000001"
 
@@ -81,7 +84,18 @@ class FakeOkta:
             {"id": A_WIKI, "name": "bookmark", "label": "Wiki", "status": "ACTIVE", "signOnMode": "BOOKMARK", "created": "x", "lastUpdated": "y", "features": [],
              "_links": {"accessPolicy": {"href": f"https://example.okta.com/api/v1/policies/{P_APP}"}}},
             {"id": A_BARE, "name": "bookmark", "label": "Orphan app", "status": "ACTIVE", "signOnMode": "BOOKMARK", "created": "x", "lastUpdated": "y", "features": [], "_links": {}},
+            {"id": A_OPA, "name": "okta_privileged_access_sso", "label": "Okta Privileged Access", "status": "ACTIVE", "signOnMode": "SAML_2_0", "created": "x", "lastUpdated": "y",
+             "features": ["GROUP_PUSH", "SCIM_PROVISIONING"], "_links": {}},
         ]
+        # 5.62.0: group rules and the OPA app's group push, in the shapes a live org returned (2026-12-09; fictional ids and names). The push target is
+        # an Okta APP_GROUP whose profile holds only the name, NOT an OPA group id.
+        self.group_rules = [{"id": RULE_1, "name": "Engineers by department", "status": "ACTIVE", "type": "group_rule", "lastUpdated": "2026-01-02T00:00:00.000Z",
+                             "conditions": {"expression": {"type": "urn:okta:expression:1.0", "value": "user.department==\"Engineering\""}, "people": {"groups": {"exclude": []}}},
+                             "actions": {"assignUserToGroups": {"groupIds": [G_ENG]}}}]
+        self.push_mappings = {A_OPA: [
+            {"id": "gpm1", "sourceGroupId": G_ENG, "targetGroupId": G_ENG_APP, "status": "ACTIVE", "created": "c", "lastUpdated": "l", "lastPush": "2026-12-01T00:00:00.000Z"},
+            {"id": "gpm2", "sourceGroupId": G_OPS, "targetGroupId": G_OPS_APP, "status": "ERROR", "errorSummary": "Group name already exists", "created": "c", "lastUpdated": "l", "lastPush": None}]}
+        self.opa_members = {G_ENG: [USERS[U_ALEX], USERS[U_SAM]], G_OPS: [USERS[U_KIM]]}
         self.app_groups = {A_CRM: [{"id": STAFF, "priority": 0, "profile": {}, "_links": {}}], A_WIKI: [{"id": EVERYONE, "priority": 0}, {"id": GONE, "priority": 1}], A_BARE: []}
         self.app_users = {
             A_CRM: [{"id": U_ALEX, "scope": "GROUP", "status": "ACTIVE", "credentials": {"userName": "alex-secret-name"}, "profile": {"salary": "SHOULD-NEVER-BE-STORED"}},
@@ -93,6 +107,10 @@ class FakeOkta:
             STAFF: {"id": STAFF, "type": "OKTA_GROUP", "created": "c", "lastMembershipUpdated": "m", "profile": {"name": "Staff", "description": "Employees"}},
             EVERYONE: {"id": EVERYONE, "type": "BUILT_IN", "profile": {"name": "Everyone", "description": "All users"}},
             CONTRACTORS: {"id": CONTRACTORS, "type": "OKTA_GROUP", "profile": {"name": "Contractors", "description": ""}},
+            G_ENG: {"id": G_ENG, "type": "OKTA_GROUP", "profile": {"name": "Engineering", "description": ""}},
+            G_OPS: {"id": G_OPS, "type": "OKTA_GROUP", "profile": {"name": "Operations", "description": ""}},
+            G_ENG_APP: {"id": G_ENG_APP, "type": "APP_GROUP", "source": {"id": A_OPA}, "profile": {"name": "Engineering-OPA"}},
+            G_OPS_APP: {"id": G_OPS_APP, "type": "APP_GROUP", "source": {"id": A_OPA}, "profile": {"name": "Operations-OPA"}},
         }
         self.members = {STAFF: [USERS[U_ALEX], USERS[U_SAM]], CONTRACTORS: [USERS[U_KIM]]}
         self.devices = [
@@ -145,8 +163,16 @@ class FakeOkta:
                 for d in devices:
                     d.pop("_embedded", None)
             return devices
+        if base == "/api/v1/groups/rules":
+            self._fail("group_rules")
+            return list(self.group_rules)
+        if len(parts) == 6 and parts[2] == "apps" and parts[4] == "group-push" and parts[5] == "mappings":
+            self._fail("push_mappings")
+            return list(self.push_mappings.get(parts[3], []))
         if len(parts) == 5 and parts[2] == "groups" and parts[4] == "users":
             self._fail("group_members")
+            if parts[3] in self.opa_members:
+                return list(self.opa_members[parts[3]])
             if self.big_group and parts[3] == STAFF:
                 return [USERS[U_ALEX]] * max_items
             return list(self.members.get(parts[3], []))
@@ -316,7 +342,7 @@ def test_a_deleted_user_named_by_a_rule_is_kept_as_missing(tmp_audit_store):
 
 
 def test_capture_and_store_records_four_sealed_snapshots(stored):
-    assert set(stored) == set(cap.KINDS) and all(s["status"] == "ok" for s in stored.values())
+    assert set(stored) == set(cap.KINDS) | set(cap.GROUP_KINDS) and all(s["status"] == "ok" for s in stored.values())
     for kind, snap in stored.items():
         assert audit_store.verify_config_snapshot(ENV, snap["snapshot_id"])["valid"] is True, kind
 

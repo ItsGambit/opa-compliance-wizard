@@ -69,11 +69,11 @@ describe('SyncSettingsSection', () => {
     await waitFor(() => expect(saveSyncSchedule).toHaveBeenCalledWith('dev', expect.objectContaining({ interval_hours: null })))
   })
 
-  it('5.61.0: the Okta apps & policies capture is on by default, described, and saved when turned off', async () => {
+  it('5.61.0: the Okta apps, policies and groups capture is on by default, described, and saved when turned off', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
     vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
     renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
-    const box = await screen.findByRole('checkbox', { name: 'Okta apps & policies capture' }) as HTMLInputElement
+    const box = await screen.findByRole('checkbox', { name: 'Okta apps, policies and groups capture' }) as HTMLInputElement
     expect(box.checked).toBe(true)
     expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent).toMatch(/at most once a day.*only when it changed.*what is already stored is kept/s)
     fireEvent.click(box)

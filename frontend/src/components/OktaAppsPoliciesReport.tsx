@@ -313,7 +313,7 @@ export function OktaAppsPoliciesReport() {
       {captureOff && (
         <Note tone="warn">
           Reading Okta's apps and policies is turned off for this environment, so nothing new is captured. The snapshots already stored are kept and shown below.
-          To turn it on again, open Settings, then this environment's sync settings, and tick "Okta apps &amp; policies capture".
+          To turn it on again, open Settings, then this environment's sync settings, and tick "Okta apps, policies and groups capture".
         </Note>
       )}
 

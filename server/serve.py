@@ -2179,7 +2179,8 @@ def _refresh_part_okta(job, ctx):
         return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
 
     def do_apps_policies():
-        """5.61.0: Okta policies, applications, groups and users they name, and devices: up to four chained snapshots from one read.
+        """5.61.0: Okta policies, applications, groups and users they name, and devices: up to four chained snapshots from one read; 5.62.0 adds the
+        group rules and the OPA app's group push, read last with their own time (cut short by this part's deadline).
         A refused policy read is recorded as such (the token cannot read policies), never shown as an empty list. Off per environment
         (Sync settings); a kind whose content has not changed is not stored again."""
         import okta_apps_policies
@@ -2189,8 +2190,8 @@ def _refresh_part_okta(job, ctx):
         if left < okta_apps_policies.MIN_BUDGET_SECS + okta_apps_policies.MARGIN_SECS:
             return "skipped", "The Okta scan had almost no time left, so the apps and policies were not read this time; they are read at the next refresh.", {}
         budget = min(okta_apps_policies.CAPTURE_BUDGET_SECS, left - okta_apps_policies.MARGIN_SECS)
-        snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget) if forced
-                 else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget))
+        snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget, hard_deadline=deadline) if forced
+                 else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget, hard_deadline=deadline))
         if snaps is None:
             return "skipped", "Okta apps and policies were read recently; they are read again after the next interval.", {}
         for part_kind, part in snaps.items():
@@ -3446,6 +3447,44 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json(404, {"error": f"No environment named '{name}' visible to this user."})
             return None
         return name, meta
+
+    # -- 5.62.0: the Access map (reads the sealed snapshots only; no Okta or OPA call) ------------------------------------------
+    def _serve_access_map(self, op, found, qs):
+        """GET /api/environments/<name>/access_map/{expand,search,paths,find}. Needs view_archive AND live_read (it names people and groups).
+        Opening a map and each search are audited (never the typed text); expanding a branch is not audited one by one."""
+        name, meta = found    # the route has already checked visibility and both capabilities
+        import access_map
+        import audit_store
+        q = lambda key: (qs.get(key) or [""])[0]  # noqa: E731
+        as_of = q("as_of") or None
+        direction = q("dir") or "out"
+        env_id = meta["environment_id"]
+        try:
+            audit_store.normalize_window(None, as_of)
+            if op == "expand":
+                result = access_map.expand(env_id, q("node"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else None, ctx=q("ctx") or None)
+            elif op == "search":
+                result = access_map.search(env_id, q("kind"), q("q")[:100], as_of=as_of, within=q("within") or None)
+            elif op == "paths":
+                result = access_map.paths(env_id, q("root"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else 50,
+                                          detail=q("detail") == "1", review_only=q("review") == "1")
+            else:
+                result = access_map.find(env_id, q("root"), direction, as_of=as_of, q=q("q")[:100] or None, target=q("target") or None)
+        except ValueError as exc:   # BadRequest is a ValueError
+            return self._send_json(400, {"error": str(exc)})
+        _o, _e, actor_email, actor_sub = self._caller()
+        if op == "expand" and q("root") == "1":
+            self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": q("node")[:140], "dir": direction, "found": result is not None})
+        elif op == "search":
+            self._log_audit_event(actor_email, actor_sub, "access_map.search", {"name": name, "as_of": as_of, "kind": q("kind")[:20], "results": len((result or {}).get("results") or [])})
+        elif op == "find":
+            self._log_audit_event(actor_email, actor_sub, "access_map.find", {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction, "target": bool(q("target")),
+                                                                              "results": len((result or {}).get("results") or (result or {}).get("paths") or [])})
+        elif op == "paths" and q("after") in ("", "0") and q("detail") != "1":
+            self._log_audit_event(actor_email, actor_sub, "access_map.list_read", {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction})
+        if result is None:
+            return self._send_json(404, {"error": "That item is not in the stored snapshots."})
+        return self._send_json(200, result)
 
     def _serve_overview(self, path, qs, owner_key, engine_owner, local_env_name):
         """GET /api/overview and GET /api/overview/privileged (see the routes in do_GET)."""
@@ -5027,6 +5066,39 @@ class Handler(SimpleHTTPRequestHandler):
                     "snapshot_id": (report.get("as_of_snapshot") or {}).get("snapshot_id")})
                 return self._send_json(200, report)
 
+            # 5.62.0: the Access map (tracker #158): expand one node a page at a time, search, the list view's rows, and "find in this map".
+            if path.startswith("/api/environments/") and path.endswith("/access_map/expand"):
+                found = self._environment_from_tail(path, "/access_map/expand", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("expand", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/search"):
+                found = self._environment_from_tail(path, "/access_map/search", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("search", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/paths"):
+                found = self._environment_from_tail(path, "/access_map/paths", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("paths", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/find"):
+                found = self._environment_from_tail(path, "/access_map/find", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("find", found, qs)
+
             if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/links"):
                 # 5.61.0: what one user, group, app, policy or device is linked to, from the stored snapshots (no Okta call).
                 found = self._environment_from_tail(path, "/okta_apps_policies/links", engine_owner)
@@ -6372,6 +6444,25 @@ class Handler(SimpleHTTPRequestHandler):
                     self._request_client_ip(), self.headers.get("User-Agent"))
                 running_since = None if started else _capture_state(meta["environment_id"]).get("started_at")
                 return self._send_json(200, {"started": started, "already_running": not started, **({"started_at": running_since} if running_since else {})})
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/export_log"):
+                # 5.62.0: the image, the PDF and the CSV are built in the browser; this records that one was taken (format, root, counts drawn and left out).
+                found = self._environment_from_tail(path, "/access_map/export_log", engine_owner)
+                if found is None:
+                    return
+                name, _meta = found
+                if self._capability_refused(engine_owner, _meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                fmt, root, as_of = payload.get("format"), payload.get("root"), payload.get("as_of")
+                counts = {k: payload.get(k) for k in ("drawn", "omitted")}
+                if fmt not in ("png", "pdf", "csv") or not isinstance(root, str) or len(root) > 140 or (as_of is not None and (not isinstance(as_of, str) or len(as_of) > 40)):
+                    return self._send_json(400, {"error": "format must be png, pdf or csv, with the root as kind:id"})
+                for key, value in counts.items():
+                    if not isinstance(value, dict) or len(value) > 8 or any(not isinstance(k, str) or len(k) > 20 or not isinstance(v, int) or isinstance(v, bool) or v < 0 for k, v in value.items()):
+                        return self._send_json(400, {"error": f"{key} must be counts by kind"})
+                self._log_audit_event(actor_email, actor_sub, "access_map.exported", {"name": name, "format": fmt, "root": root, "dir": "in" if payload.get("dir") == "in" else "out",
+                                                                                      "as_of": as_of, "drawn": counts["drawn"], "omitted": counts["omitted"]})
+                return self._send_json(200, {"logged": True})
 
             if path.startswith("/api/environments/") and path.endswith("/okta_admins/export_log"):
                 # The CSV / Markdown export itself is built in the browser; this records that one was taken.
