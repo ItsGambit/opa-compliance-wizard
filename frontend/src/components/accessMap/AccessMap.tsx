@@ -146,7 +146,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         if (!resp.node) { setTree(null); setState('not_found'); return }
         if (dir === 'out' && resp.node.kind === 'resource' && !resp.node.container) { onRoute({ start, dir: 'in', asOf }); return }      // an item (not a resource group or project) can only be followed in
         let t = applyChildren(newTree(resp.node, dir), newTree(resp.node, dir).rootPath, resp, false)
-        setTree(t); setState('ok'); setFocusPath(t.rootPath); setFitSignal(n => n + 1)
+        const foldStart = dir === 'in' && !!resp.node.container         // an Okta lane that folds into the OPA cards is shown whole, after the walk, never drawn in two steps
+        setTree(t); if (!foldStart) setState('ok'); setFocusPath(t.rootPath); setFitSignal(n => n + 1)
         // Levels open while the drawing stays at 40 nodes or fewer (a phone: two levels, the rest closed)
         // A node with more than 10 children stays closed with its count on the junction ("214 servers"); the reader opens it.
         // A resource group opens with its projects all closed (each says how many items it holds), so the first screen has the start and every project;
@@ -182,7 +183,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           setTree(t)
           level = nextLevel
         }
-        setFitSignal(n => n + 1)      // centre on the root once the opening state is drawn
+        setState('ok'); setFitSignal(n => n + 1)      // centre on the root once the opening state is drawn
       } catch (e) {
         if (gen !== generation.current) return
         if (e instanceof Rebuilding) { setTree(null); setState('building'); setBuildingSince(e.startedAt); setBuildFailed(e.failed); return }
@@ -353,7 +354,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const reviewPaths = useMemo(() => items.filter(i => i.type === 'node' && (i.v.node.link?.review || (i.v.node.flags ?? []).includes('okta_inactive'))).map(i => i.path), [items])
   const stepReview = () => {
     if (view === 'list') { setReviewOnly(v => !v); return }
-    if (!reviewPaths.length) { say('No item to review is drawn. Open more branches, or use the List.'); return }
+    if (!reviewPaths.length) { const m = 'No item to review is drawn on this map. Open more branches, or use the List, which has every one.'; setReviewLine(m); say(m); return }
     const p = reviewPaths[reviewCursor % reviewPaths.length]
     setReviewCursor(c => c + 1); select(p)
     const n = tree!.nodes[p].node
@@ -486,7 +487,13 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{reviewChipText(view, reviewPaths.length, totals.review_rows)}
           </button>
         )}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+        {start && startKind && directionsFor(startKind, root?.container).length > 1 && (
+              <div role="group" aria-label="Direction" className="inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
+                {directionsFor(startKind, root?.container).map(d => <button key={d} type="button" aria-pressed={dir === d} onClick={() => onRoute({ start, dir: d, asOf })} className={`min-h-11 sm:min-h-9 px-3 text-[0.8125rem] font-medium ${dir === d ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'} ${d === 'in' ? 'border-l border-border' : ''}`}>{DIR_LABEL[d]}</button>)}
+              </div>
+            )}
+
           <label className="relative">
             <span className="sr-only">Find in this map</span>
             <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
@@ -495,7 +502,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
         </div>
       </div>
-      {inactivePolicies > 0 && <p className="amap-notcounted" data-testid="map-not-counted"><strong>Not counted:</strong> {plural(inactivePolicies, 'inactive policy', 'inactive policies')}, which {inactivePolicies === 1 ? 'grants' : 'grant'} nothing. {inactivePolicies === 1 ? 'It is' : 'They are'} drawn with a dashed outline.</p>}
+      {inactivePolicies > 0 && <p className="amap-notcounted" data-testid="map-not-counted"><strong>Not counted:</strong> {plural(inactivePolicies, 'inactive policy', 'inactive policies')}, which {inactivePolicies === 1 ? 'grants' : 'grant'} nothing. {inactivePolicies === 1 ? 'It is' : 'They are'} marked “inactive” on the map, with a grey dashed outline.</p>}
       {findStatus && (
         <div className="amap-answer" data-testid="find-answer-bar">
           <p className="m-0 text-sm flex-1 min-w-60" role="status" data-testid="find-answer">{findStatus}</p>
@@ -569,11 +576,6 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             {!asOf && !snapshots.stale && <StatusBadge label="Current" variant="active" />}
             {snapshots.stale && <StatusBadge label="Older map" variant="warn" />}
             <span>{CONFIG_SHORT}</span>
-            {start && startKind && directionsFor(startKind, root?.container).length > 1 && (
-              <div role="group" aria-label="Direction" className="ml-auto inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
-                {directionsFor(startKind, root?.container).map(d => <button key={d} type="button" aria-pressed={dir === d} onClick={() => onRoute({ start, dir: d, asOf })} className={`min-h-11 sm:min-h-9 px-3 text-[0.8125rem] font-medium ${dir === d ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'} ${d === 'in' ? 'border-l border-border' : ''}`}>{DIR_LABEL[d]}</button>)}
-              </div>
-            )}
           </div>
           <MapNotices compact={compact} notices={notices} />
           {view === 'map' ? (
@@ -589,7 +591,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
                   )}
                   <div className="px-3.5 py-2.5 flex flex-col gap-1.5 border-t border-border-sub">
                     <ul className="amap-legend" aria-label="Legend" data-testid="map-legend">
-                      {legend.map(l => <li key={l.id}><svg width="30" height="8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4" stroke={`var(${l.token})`} strokeWidth={l.width ?? 2} strokeDasharray={l.dash} strokeLinecap="round" /></svg>{l.label}</li>)}
+                      {legend.map(l => <li key={l.id}>{l.box
+                        ? <svg width="30" height="14" aria-hidden="true"><rect x="1" y="1" width="28" height="12" rx="3" fill="none" stroke={`var(${l.token})`} strokeWidth={l.width ?? 1.5} strokeDasharray={l.dash} /></svg>
+                        : <svg width="30" height="8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4" stroke={`var(${l.token})`} strokeWidth={l.width ?? 2} strokeDasharray={l.dash} strokeLinecap="round" /></svg>}{l.label}</li>)}
                       {hasOkta && <><li><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In Okta</li><li><svg width="12" height="12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="3" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In OPA</li></>}
                     </ul>
                     <p className="m-0 text-xs text-text-faint">Up and Down move through the map in order. Right opens. Left closes or goes back. Enter opens details. Ctrl or Command with scroll zooms; drag to move.</p>

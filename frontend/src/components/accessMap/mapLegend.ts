@@ -2,7 +2,7 @@ import type { MapLinkKind } from '../../types/accessMap'
 
 // The legend of the Access map: built from the link kinds that are drawn (so "To review" is always there when a review item is), each with
 // its own dash pattern and a caption, so no meaning rests on colour. `token` is the CSS variable of the line, used by the exported image.
-export interface LegendItem { id: string; label: string; token: string; dash?: string; width?: number }
+export interface LegendItem { id: string; label: string; token: string; dash?: string; width?: number; /** Drawn as a small dashed outline of a card, not a line: the outline of an inactive policy. */ box?: boolean }
 
 const ALL: Record<string, LegendItem> = {
   member: { id: 'member', label: 'Member of', token: '--color-s1' },
@@ -13,7 +13,7 @@ const ALL: Record<string, LegendItem> = {
   contains: { id: 'contains', label: 'Contains', token: '--map-contain', dash: '10 4' },
   grant: { id: 'grant', label: 'Policy grants', token: '--map-grant' },
   unknown: { id: 'unknown', label: 'Member, Okta members not fully read', token: '--map-link', dash: '3 3' },
-  inactive: { id: 'inactive', label: 'Policy inactive, grants nothing', token: '--map-warn', dash: '4 3', width: 1.75 },
+  inactive: { id: 'inactive', label: 'Policy inactive, grants nothing (grey dashed outline)', token: '--map-link', dash: '6 3', width: 1.5, box: true },
   review: { id: 'review', label: 'To review', token: '--map-warn', dash: '1.5 4', width: 2.25 },
 }
 

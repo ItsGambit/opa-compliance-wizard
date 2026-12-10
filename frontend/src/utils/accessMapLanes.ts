@@ -81,6 +81,8 @@ export interface LaneItem {
   /** The link kind, for the line style and for deciding which leaves share a stack. */
   linkKind: string
   review: boolean
+  /** A policy that is inactive in OPA and grants nothing: drawn with a grey dashed outline and the word, apart from the amber of an item to review. */
+  off?: boolean
   /** A closed branch says how many it holds. */
   childCount: number
   open: boolean
@@ -252,7 +254,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const w = widths[col]
     const nameLines = lines(it.title, nameChars(w, true))
     const subLines = [...(it.sub ? breakName(it.sub, subChars(w, true)).slice(0, 3) : []), ...(it.extra ? breakName(it.extra, subChars(w, true)).slice(0, 2) : [])]
-    const cap = capLines(it.caption, w, it.review)
+    const cap = capLines(it.caption, w, it.review && !it.off)
     const hasVia = it.parent !== null && (it.caption !== '' || it.linkKind !== '')
     const countLine = it.childCount > 0 && !it.open && it.countText ? it.countText : null
     const extra = it.alsoVia ? 1 : 0
@@ -267,7 +269,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const wa = widths[col]
     const wb = widths[col + 1]
     const w = wa + gutter + wb
-    const nameLines = lines(a.title, nameChars(w, false))
+    const nameLines = lines(a.title, nameChars(wa, false))      // the name stays on its own side of the seam
     const capA = capLines(a.caption, wa, a.review)
     const capB = capLines(b.caption, wb, b.review)
     const viaH = Math.max(VIA_H, capA.length * SUB_LH + 6, capB.length * SUB_LH + 6)
@@ -432,6 +434,13 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
 export const sideOf = (k: MapKind, dir: 'out' | 'in'): 'okta' | 'opa' | 'none' => (k === 'okta_group' ? 'okta' : k === 'user' ? (dir === 'in' ? 'none' : 'okta') : 'opa')
 
 /** "214 servers", "7 people": the stack's own noun, from what its rows are. */
+/** The footer of a stack: the button and, to its right, how many are not drawn. In a lane too narrow for both, or when the button already says "Show all N", only the button. */
+export function moreFooter(w: number, label: string, remaining: number): { label: string; right: string | null } {
+  const right = /^Show all/.test(label) ? null : `${remaining.toLocaleString()} not drawn yet`
+  const need = (label.length + (right?.length ?? 0)) * SUB_CHAR_W + CARD_PAD_X * 2 + 24
+  return { label, right: right && need <= w ? right : null }
+}
+
 export function stackNoun(it: LaneItem, n: number): string {
   const k = it.kind
   if (k && k !== 'resource') return plural(n, { user: 'person', okta_group: 'Okta group', group: 'OPA group', policy: 'policy', resource: 'item' }[k], KIND_PLURAL[k])

@@ -4,7 +4,11 @@ import { legendFor } from './mapLegend'
 describe('the legend', () => {
   const all = legendFor(['member', 'member_rule', 'pushed', 'named', 'assignment', 'contains', 'grant', 'opa_unknown', 'push_error', 'policy_inactive'])
   it('has an entry for an inactive policy, in the shipped dashed-outline style, apart from To review', () => {
-    expect(all.map(l => l.label)).toContain('Policy inactive, grants nothing')
+    expect(all.some(l => l.label.startsWith('Policy inactive, grants nothing'))).toBe(true)
+    const inactive = all.find(l => l.id === 'inactive')!
+    const review = legendFor(['push_error']).find(l => l.id === 'review')!
+    expect(inactive.box).toBe(true)                                   // its sample is the card outline, not a dotted line
+    expect(inactive.token).not.toBe(review.token)                     // grey, not the amber of To review
     expect(legendFor(['policy_inactive']).map(l => l.id)).toEqual(['inactive'])
   })
   it('no two entries look alike: entries that share a colour differ in their dash rhythm', () => {

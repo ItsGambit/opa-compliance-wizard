@@ -63,3 +63,33 @@ describe('what the map keeps in the browser', () => {
   })
 })
 
+describe('opening a map', () => {
+  it('never scrolls the page (the title and tabs stay put) and, folded, is not drawn in two steps', async () => {
+    const scroll = vi.fn()
+    ;(Element.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = scroll
+    let release: () => void = () => undefined
+    const gate = new Promise<void>(res => { release = res })
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      if (p.node === 'policy:p1') await gate          // the second step of the opening walk is still on its way
+      return ({ state: 'ok', node: node(p.node), children: kids[p.node] ?? [], total: (kids[p.node] ?? []).length, next: null, ...base, okta } as unknown as MapExpandResponse)
+    })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await waitFor(() => expect(vi.mocked(fetchMapExpand).mock.calls.some(c => c[1].node === 'policy:p1')).toBe(true))
+    expect(screen.queryByTestId('map-canvas')).toBeNull()                          // not shown half-built
+    release()
+    await screen.findByTestId('map-canvas')
+    await waitFor(() => expect(screen.getByTestId('node-group:g1')).toBeTruthy())
+    expect(scroll).not.toHaveBeenCalled()
+  })
+})
+
+
+describe('the review chip', () => {
+  it('says on screen, not only aloud, when nothing to review is drawn', async () => {
+    vi.mocked(fetchMapPaths).mockResolvedValue({ state: 'ok', rows: [], next: null, totals: { rows: 3, paths: 3, review_rows: 3, distinct: { user: 1, okta_group: 1, group: 1, policy: 1, resource: 1 } }, ...base, okta })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    const chip = await screen.findByRole('button', { name: '3 to review in the List' })
+    fireEvent.click(chip)
+    expect((await screen.findByTestId('review-line')).textContent).toContain('No item to review is drawn on this map')
+  })
+})

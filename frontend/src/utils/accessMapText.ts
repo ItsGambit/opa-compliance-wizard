@@ -88,7 +88,9 @@ export function mapDataNote(d: MapData | undefined, when: (iso: string) => strin
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
 
 /** The policies that grant: the server's distinct count less the inactive ones it reports (the same number for the sentence, the "Not counted" line and the export header). */
-export const activePolicies = (t: MapTotals): number => Math.max(0, (t.distinct.policy ?? 0) - (t.not_counted?.inactive_policies ?? 0))
+export const activePolicies = (t: MapTotals): number => t.on_path?.policy ?? Math.max(0, (t.distinct.policy ?? 0) - (t.not_counted?.inactive_policies ?? 0))
+/** What the sentence and the export header count of a kind: only groups and policies on a counted path (the server's `on_path`), every item of any other kind. */
+export const countedOf = (t: MapTotals, k: MapKind): number => (k === 'policy' ? activePolicies(t) : (k === 'group' || k === 'okta_group') && t.on_path ? t.on_path[k] : (t.distinct[k] ?? 0))
 
 /** "3 policies and 4 OPA groups", "2 policies, 3 OPA groups and 1 Okta group". */
 function joinWords(parts: string[]): string {
@@ -101,7 +103,7 @@ function joinWords(parts: string[]): string {
  * grants nothing, so the inactive policies the server reports are taken off the policy count; the caller says them in its own "Not counted" line.
  */
 export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
-  const distinct = { ...totals.distinct, policy: activePolicies(totals) }
+  const distinct = { ...totals.distinct, policy: activePolicies(totals), group: countedOf(totals, 'group'), okta_group: countedOf(totals, 'okta_group') }
   const rootKind = rootNode.kind
   if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
   if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
@@ -157,5 +159,5 @@ export const halfSub = (sub: string): string => sub.replace(/^(Okta|OPA) group,\
 export function reviewChipText(view: 'map' | 'list', drawn: number, listRows: number): string {
   if (view === 'list') return `${listRows.toLocaleString()} to review`
   if (drawn === 0) return `${listRows.toLocaleString()} to review in the List`
-  return listRows > drawn ? `${drawn.toLocaleString()} to review here, ${listRows.toLocaleString()} in the List` : `${drawn.toLocaleString()} to review`
+  return drawn === listRows ? `${drawn.toLocaleString()} to review` : `${drawn.toLocaleString()} to review on this map, ${listRows.toLocaleString()} rows in the List`
 }

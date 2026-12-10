@@ -1631,12 +1631,15 @@ def path_totals(index, kind, ident, direction):
     kinds = {"user": set(), "okta_group": set(), "group": set(), "policy": set(), "resource": set()}
     leaf = _leaf_kind(direction)
     leaf_ids, skipped = set(), set()
+    on_path = {"okta_group": set(), "group": set(), "policy": set()}
     for r in _iter_rows(index, (kind, ident), direction, False):
         rows += 1
         paths_count += r["paths"]
         review_rows += 1 if r["review"] else 0
         for n in r["chain"]:
             kinds[n["kind"]].add(n["id"])
+            if r["paths"] > 0 and n["kind"] in on_path:
+                on_path[n["kind"]].add(n["id"])
     # distinct leaves, counted once: walk the penultimate nodes again (cheap lists, no row objects); the same shared walk, so an "in Okta only" group
     # is counted itself and nothing below it is
     stack = [((kind, ident), None, False)]
@@ -1660,10 +1663,13 @@ def path_totals(index, kind, ident, direction):
     if kind == "user" and direction == "out" and index.person_not_counted(ident):
         # A map started from a person who is disabled in OPA or suspended in Okta: drawn to review, never counted as access.
         result = {"rows": rows, "paths": 0, "review_rows": max(review_rows, 1), "distinct": {k: (1 if k == "user" else 0) for k in kinds},
-                  "not_counted": {"people": 0, "self": True, "paths": paths_count, "inactive_policies": inactive_policies}}
+                  "not_counted": {"people": 0, "self": True, "paths": paths_count, "inactive_policies": inactive_policies}, "on_path": {k: 0 for k in on_path}}
         index._remember(key, result)
         return result
-    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped) if direction == "in" else 0, "inactive_policies": inactive_policies}}
+    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped) if direction == "in" else 0, "inactive_policies": inactive_policies},
+              # Groups and policies that carry at least one counted path (one that reaches a counted person or resource): what the answer sentence and the export header
+              # count. `distinct` still counts every one that appears (the List and the CSV), including a group "not in the OPA group" or one whose only policy is inactive.
+              "on_path": {k: len(v) for k, v in on_path.items()}}
     if direction == "out" and kind == "resource" and ident in index.c_kind:
         inside = index.c_all.get(ident, frozenset())
         result["contained"] = {"items": sum(1 for x in inside if x not in index.c_kind), "projects": sum(1 for x in inside if index.c_kind.get(x) == "project")}

@@ -26,10 +26,18 @@ describe('the answer sentence', () => {
   })
 })
 
+describe('groups and policies on a path', () => {
+  it('the sentence counts only the groups on a counted path, the server\'s on_path', () => {
+    const t = totals({ okta_group: 2, group: 4, policy: 3, resource: 42 }, { on_path: { okta_group: 1, group: 2, policy: 2 }, not_counted: { people: 0, inactive_policies: 1 } })
+    expect(summaryText(t, node('user', 'alex.rivera'), 'out')).toBe('alex.rivera has configured paths to 42 resources, through 2 policies, 2 OPA groups and 1 Okta group. Each counted once.')
+  })
+})
+
 describe('the review chip and the stepper count the same items', () => {
   it('in the map the chip says what is drawn; the List count is said as the List\'s', () => {
     expect(reviewChipText('map', 5, 5)).toBe('5 to review')
-    expect(reviewChipText('map', 2, 7)).toBe('2 to review here, 7 in the List')
+    expect(reviewChipText('map', 2, 7)).toBe('2 to review on this map, 7 rows in the List')
+    expect(reviewChipText('map', 5, 4)).toBe('5 to review on this map, 4 rows in the List')
     expect(reviewChipText('map', 0, 4)).toBe('4 to review in the List')
     expect(reviewChipText('list', 5, 7)).toBe('7 to review')
   })

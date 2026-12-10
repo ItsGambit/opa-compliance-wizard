@@ -15,7 +15,7 @@ export function foldedOkta(items: VisibleItem[], tree: MapTree): Set<string> {
 }
 
 /** "Pushed from Okta, active" from the push link's own words ("pushed, active", "push error"). */
-const foldLine = (cap: string): string => (cap.startsWith('pushed, ') ? `Pushed from Okta, ${cap.slice(8)}` : `Okta push: ${cap}`)
+export const foldLine = (cap: string): string => (cap.startsWith('pushed, ') ? `Pushed from Okta, ${cap.slice(8)}` : `Okta push: ${cap}`)
 
 export function laneItemsFor(items: VisibleItem[], tree: MapTree, dir: MapDir, hasOkta: boolean, colOf: (n: MapNode) => number, fold = false): LaneItem[] {
   const out: LaneItem[] = []
@@ -36,7 +36,7 @@ export function laneItemsFor(items: VisibleItem[], tree: MapTree, dir: MapDir, h
     }
     const n = it.v.node
     out.push({
-      path: it.path, parent: up(it.v.parent), type: 'node', column: colOf(n), kind: n.kind, title: n.label, sub: n.sub, extra: foldInto.get(it.path)?.line, caption: laneCaption(n.link), linkKind: n.link?.kind ?? '', review: reviewOf(n) || !!foldInto.get(it.path)?.review,
+      path: it.path, parent: up(it.v.parent), type: 'node', column: colOf(n), kind: n.kind, title: n.label, sub: n.sub, extra: foldInto.get(it.path)?.line, caption: laneCaption(n.link), linkKind: n.link?.kind ?? '', review: reviewOf(n) || !!foldInto.get(it.path)?.review, off: n.link?.kind === 'policy_inactive',
       childCount: n.child_count, open: it.v.open, alsoVia: n.also_via ?? 0, round: n.side !== 'opa', countText: n.child_count > 0 ? childCountText(dir, n, hasOkta) : undefined,
       kindLabel: n.sub.split(',')[0], project: n.project, resourceGroup: n.resource_group,
     })

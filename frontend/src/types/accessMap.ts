@@ -119,6 +119,8 @@ export interface MapTotals {
   rows: number; paths: number; review_rows: number; distinct: Record<MapKind, number>
   /** People shown to review (disabled in OPA, suspended or deprovisioned in Okta) and not counted as able to reach anything. */
   not_counted?: { people: number; self?: boolean; paths?: number; /** 5.63.0: policies in `distinct.policy` that are inactive in OPA and grant nothing, for every row. */ inactive_policies?: number }
+  /** 5.63.0: groups and policies on at least one counted path (what the answer sentence and the export header count); `distinct` counts every one that appears. */
+  on_path?: { okta_group: number; group: number; policy: number }
   /** For a resource group or a project start: what sits inside it. */
   contained?: { items: number; projects: number }
 }

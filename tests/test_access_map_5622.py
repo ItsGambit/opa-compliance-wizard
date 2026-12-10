@@ -497,3 +497,22 @@ def test_5630_the_totals_report_how_many_inactive_policies_are_in_the_count_and_
     am.clear_cache()
     seal(scan=_with(policies={}))
     assert am.paths(ENV, "user:ou-alex", "out")["totals"]["not_counted"]["inactive_policies"] == 0
+
+
+def test_5630_totals_count_the_groups_and_policies_on_a_counted_path_apart_from_the_distinct_count(db):
+    """The answer sentence and the export header use `on_path`; a group whose only policy is inactive, or that is "not in the OPA group", is in `distinct` but not on a path."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    checked = 0
+    for start, direction in (("user:ou-alex", "out"), ("group:g-eng", "out"), ("okta_group:og-eng", "in")):
+        p = am.paths(ENV, start, direction, limit=100)
+        if not p:
+            continue          # not in this fixture's snapshot
+        t, rows = p["totals"], p["rows"]
+        checked += 1
+        want = {k: {n["id"] for r in rows if r["paths"] > 0 for n in r["chain"] if n["kind"] == k} for k in ("okta_group", "group", "policy")}
+        assert t["on_path"] == {k: len(v) for k, v in want.items()}, start
+        for k in want:
+            assert t["on_path"][k] <= t["distinct"][k]
+    assert checked >= 2
+    t = am.paths(ENV, "user:ou-alex", "out")["totals"]
+    assert t["on_path"]["policy"] == t["distinct"]["policy"] - t["not_counted"]["inactive_policies"]          # the inactive policy carries no path

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MapExpandResponse, MapLink, MapNode } from '../../types/accessMap'
 import { applyChildren, newTree, visibleItems, type MapTree } from '../../utils/accessMapTree'
+import { moreFooter } from '../../utils/accessMapLanes'
 import { MapCanvas } from './MapCanvas'
 
 // 5.63.0 lanes: the pair card is two tree items, leaves that share a link are one stack, and below about 900 px the tree is an outline.
@@ -152,3 +153,12 @@ describe('Access map: Okta groups fold into the OPA card for a resource group (d
     expect(screen.getByTestId('node-group:g2').getAttribute('class')).toContain('is-review')      // the review flag moves to the OPA card
   })
 })
+
+describe('stack footer (NEW-1)', () => {
+  it('"Show all N" says it once; a narrow lane drops "not drawn yet" rather than overlap it', () => {
+    expect(moreFooter(240, 'Show all 5', 5).right).toBeNull()
+    expect(moreFooter(150, 'Show 25 more', 184).right).toBeNull()
+    expect(moreFooter(300, 'Show 25 more', 184).right).toBe('184 not drawn yet')
+  })
+})
+

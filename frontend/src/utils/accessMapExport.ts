@@ -1,6 +1,6 @@
 // Access map exports (5.62.0): the image, the PDF and the CSV. Pure parts here (counts that reconcile, the CSV rows, the evidence text,
 // the size caps, the light palette); the browser parts (canvas, print window) are in components/accessMap/mapExport.ts.
-import { activePolicies } from './accessMapText'
+import { countedOf } from './accessMapText'
 import type { MapDir, MapKind, MapNode, MapPathRow, MapSnapshots, MapTotals } from '../types/accessMap'
 import { CONFIG_SENTENCE, KIND_PLURAL, plural } from './accessMapText'
 import { toCsv, type ExportSection } from './export'
@@ -35,9 +35,9 @@ export interface KindCount { kind: MapKind; label: string; drawn: number; notDra
 export function reconcileCounts(totals: MapTotals, drawn: Record<MapKind, number>): KindCount[] {
   const order: MapKind[] = ['user', 'okta_group', 'group', 'policy', 'resource']
   return order
-    .filter(k => (k === 'policy' ? activePolicies(totals) : (totals.distinct[k] ?? 0)) > 0)
+    .filter(k => countedOf(totals, k) > 0)
     .map(k => {
-      const total = k === 'policy' ? activePolicies(totals) : (totals.distinct[k] ?? 0)       // an inactive policy grants nothing: not in the count, as on screen
+      const total = countedOf(totals, k)       // groups and policies on a counted path, as on screen
       const d = Math.min(drawn[k] ?? 0, total)
       return { kind: k, label: KIND_PLURAL[k], drawn: d, notDrawn: total - d, total }
     })

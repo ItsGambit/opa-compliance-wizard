@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
-import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, TABLE_SHARES, stackNoun, breakName, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, moreFooter, TABLE_SHARES, stackNoun, breakName, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
 import { findPath, type MapTree, type VisibleItem, type VNode } from '../../utils/accessMapTree'
 import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -14,7 +14,7 @@ import { iconFor } from './mapIcons'
 // svg is as wide as the measured canvas and nothing is stretched with a viewBox.
 
 const TIP_LINE = 44     // characters per tip line
-import { HEAD_H, foldedOkta, laneItemsFor, reviewOf } from './laneItems'
+import { HEAD_H, foldLine, foldedOkta, laneItemsFor, reviewOf } from './laneItems'
 const BAND_H = 18
 const EXPORT_WIDTH = 1500
 
@@ -108,6 +108,8 @@ export function MapCanvas(p: CanvasProps) {
     if (sx < 8) dx = 8 - sx
     else if (sx + u.w * pz.k > width - 8) dx = Math.max(width - 8 - (sx + u.w * pz.k), 8 - sx)
     if (dx) pz.set(pz.k, tx + dx, 0)
+    // the page only scrolls for a keyboard move; opening a map never moves the page (the title and tabs stay where they are)
+    if (!treeRef.current?.contains(document.activeElement)) return
     const el = host.current?.querySelector<SVGGraphicsElement>(`[data-path="${CSS.escape(focusPath)}"]`)
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -124,6 +126,8 @@ export function MapCanvas(p: CanvasProps) {
   const navItems = useMemo(() => items.filter((it): it is Exclude<VisibleItem, { type: 'note' }> => it.type !== 'note' && !folded.has(it.path)), [items, folded])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
   const dimmedFor = tree.find?.text ?? null
+  // the push an Okta group (folded into the OPA row) reports, said on the row itself, also on the phone outline
+  const foldLines = useMemo(() => { const m = new Map<string, string>(); for (const f of folded) { const v = tree.nodes[f]; if (v?.parent) m.set(v.parent, foldLine(laneCaption(v.node.link))) } return m }, [folded, tree.nodes])
   // a folded Okta group is not a level of its own: the people under it sit one level under the OPA card
   const foldedAbove = (path: string): number => { let n = 0; let cur = tree.nodes[path]?.parent ?? null; while (cur) { if (folded.has(cur)) n += 1; cur = tree.nodes[cur]?.parent ?? null } return n }
   // phone outline: the path above the row you are on stays pinned at the top, so a deep row never loses where it sits
@@ -274,7 +278,7 @@ export function MapCanvas(p: CanvasProps) {
               aria-expanded={v.node.child_count > 0 ? v.open : undefined} aria-selected={selectedPath === it.path} tabIndex={focused ? 0 : -1}
               onFocus={() => p.onFocusPath(it.path)}
               aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth - foldedAbove(it.path), pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + pairNote + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
-              {outline ? <OutlineRow it={it} v={v} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} dimmed={!!tree.find && !tree.find.paths.has(it.path)} focused={treeFocused && focusPath === it.path}
+              {outline ? <OutlineRow extra={foldLines.get(it.path)} it={it} v={v} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} dimmed={!!tree.find && !tree.find.paths.has(it.path)} focused={treeFocused && focusPath === it.path}
                 onSelect={p.onSelect} onToggle={p.onToggle} /> : v.node.label}
             </li>
           )
@@ -371,12 +375,13 @@ function Sample({ kind, x, y, review }: { kind: string; x: number; y: number; re
 
 function Via({ item, x, y, lines }: { item: LaneItem; x: number; w: number; y: number; lines: string[] }) {
   if (!item.parent) return <text className="amap-cap" x={x + CARD_PAD_X} y={y + 14}>The map starts here</text>
-  const shift = item.review ? 18 : 0
+  const warn = item.review && !item.off
+  const shift = warn ? 18 : 0
   return (
     <>
-      <Sample kind={item.linkKind} x={x + CARD_PAD_X} y={y + 10} review={item.review} />
-      {item.review && <TriangleAlert className="amap-warn-ic" x={x + CARD_PAD_X + 28} y={y + 3} width={13} height={13} aria-hidden="true" />}
-      {lines.map((l, i) => <text key={i} className={`amap-cap ${item.review ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28 + shift} y={y + 14 + i * SUB_LH}>{l}</text>)}
+      <Sample kind={item.linkKind} x={x + CARD_PAD_X} y={y + 10} review={warn} />
+      {warn && <TriangleAlert className="amap-warn-ic" x={x + CARD_PAD_X + 28} y={y + 3} width={13} height={13} aria-hidden="true" />}
+      {lines.map((l, i) => <text key={i} className={`amap-cap ${warn ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28 + shift} y={y + 14 + i * SUB_LH}>{l}</text>)}
     </>
   )
 }
@@ -392,7 +397,7 @@ function CardMark({ u, tree, setTip, onSelect, forExport, state, isRoot }: MarkP
   const my = y0 + viaH
   const tx = u.x + CARD_PAD_X + DISC + DISC_GAP
   const off = n.link?.kind === 'policy_inactive'
-  const cls = ['amap-nd', 'amap-card', isRoot ? 'is-root' : '', it.review ? 'is-review' : '', off ? 'is-off' : '', st.selected ? 'is-sel' : '', st.focused ? 'is-focus' : '', st.hit ? 'is-hit' : ''].filter(Boolean).join(' ')
+  const cls = ['amap-nd', 'amap-card', isRoot ? 'is-root' : '', it.review && !off ? 'is-review' : '', off ? 'is-off' : '', st.selected ? 'is-sel' : '', st.focused ? 'is-focus' : '', st.hit ? 'is-hit' : ''].filter(Boolean).join(' ')
   const rx = it.round ? 12 : 4
   let ty = my + 13
   return (
@@ -503,7 +508,7 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
         <g className={`amap-more is-bar ${focusedMore ? 'is-focus' : ''}`} data-testid={`more-${u.more.parent}`} onClick={() => onLoadMore(u.more!.parent)}>
           <line className="rowrule is-dash" x1={x + 1} x2={x + u.w - 1} y1={u.y + u.more.y} y2={u.y + u.more.y} />
           <text x={x + CARD_PAD_X} y={u.y + u.more.y + 21}>{u.more.label}</text>
-          <text className="sub" x={x + u.w - CARD_PAD_X} y={u.y + u.more.y + 21} textAnchor="end">{u.more.remaining.toLocaleString()} not drawn yet</text>
+          {moreFooter(u.w, u.more.label, u.more.remaining).right && <text className="sub" x={x + u.w - CARD_PAD_X} y={u.y + u.more.y + 21} textAnchor="end">{moreFooter(u.w, u.more.label, u.more.remaining).right}</text>}
         </g>
       )}
     </g>
@@ -562,7 +567,7 @@ function Tip({ x, y, h, name, grants, text, below, view }: { x: number; y: numbe
 
 
 /** One row of the phone outline: the same tree turned on its side. Indent stops at four levels; each level gets a rail of its own (5.63.0). */
-function OutlineRow({ it, v, dir, hasOkta, selected, dimmed, focused, onSelect, onToggle }: { it: Extract<VisibleItem, { type: 'node' }>; v: Extract<VisibleItem, { type: 'node' }>['v']; dir: MapDir; hasOkta: boolean; selected: boolean; dimmed: boolean; focused: boolean; onSelect: (p: string) => void; onToggle: (p: string) => void }) {
+function OutlineRow({ extra, it, v, dir, hasOkta, selected, dimmed, focused, onSelect, onToggle }: { extra?: string; it: Extract<VisibleItem, { type: 'node' }>; v: Extract<VisibleItem, { type: 'node' }>['v']; dir: MapDir; hasOkta: boolean; selected: boolean; dimmed: boolean; focused: boolean; onSelect: (p: string) => void; onToggle: (p: string) => void }) {
   const n = v.node
   const Icon = iconFor(n)
   const review = reviewOf(n)
@@ -575,7 +580,7 @@ function OutlineRow({ it, v, dir, hasOkta, selected, dimmed, focused, onSelect, 
         <span className="amap-ol-txt">
           {cap && <span className={`amap-ol-cap ${review ? 'is-review' : ''}`}>{review && <TriangleAlert size={12} aria-hidden="true" />} {cap}</span>}
           <span className="amap-ol-name">{n.label}</span>
-          <span className="amap-ol-sub">{n.sub}{n.also_via ? ` · Also via ${plural(n.also_via, 'more path', 'more paths')}` : ''}</span>
+          <span className="amap-ol-sub">{n.sub}{extra ? `, ${extra}` : ''}{n.also_via ? ` · Also via ${plural(n.also_via, 'more path', 'more paths')}` : ''}</span>
         </span>
       </button>
       {kids && <button type="button" tabIndex={-1} className="amap-ol-tog" aria-label={`${v.open ? 'Close' : 'Open'} ${n.label}: ${childCountText(dir, n, hasOkta)}`} onClick={() => onToggle(it.path)}>{v.open ? <Minus size={16} aria-hidden="true" /> : <><Plus size={16} aria-hidden="true" /><span>{childCountText(dir, n, hasOkta)}</span></>}</button>}
