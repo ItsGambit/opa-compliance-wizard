@@ -67,6 +67,9 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
   return w
 }
 
+/** The most nodes the map opens with (spec 5.62.0): a bigger branch opens closed with its count, and the reader opens it. */
+export const OPENING_BUDGET = 40
+
 export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const width = useWidth(wrap)
@@ -134,11 +137,16 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         setTree(t); setState('ok'); setFocusPath(t.rootPath); setFitSignal(n => n + 1)
         // Levels open while the drawing stays at 40 nodes or fewer (a phone: two levels, the rest closed)
         // A node with more than 10 children stays closed with its count on the junction ("214 servers"); the reader opens it.
-        let level = resp.children.map(c => ({ path: `${t.rootPath}>${c.key}`, node: c })).filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
+        // A resource group or project opens with its projects closed (each says how many items it holds) and only the first branch open, when that
+        // stays inside the budget: a big container is never drawn fully expanded.
+        const isContainer = dir === 'out' && !!resp.node.container
+        const all = resp.children.map(c => ({ path: `${t.rootPath}>${c.key}`, node: c }))
+        let level = isContainer ? (resp.node.container === 'resource_group' ? all.filter(x => x.node.child_count > 0).slice(0, 1) : []) : all.filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
         let total = 1 + resp.children.length
+        // the opening budget of the spec: at most 40 nodes drawn, on every screen size
         for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {
           const projected = level.reduce((sum, x) => sum + Math.min(10, x.node.child_count), 0)
-          if (!compact && total + projected > 40) break
+          if (total + projected > OPENING_BUDGET) break
           const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
           if (gen !== generation.current) return
           const nextLevel: typeof level = []

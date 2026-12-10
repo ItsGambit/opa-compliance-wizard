@@ -166,3 +166,16 @@ describe('container starts (QA H1)', () => {
     })
   })
 })
+
+describe('a tall start sits at the top (spec opening state)', () => {
+  it('a resource group with 206 leaves has its root at the first row, inside the first 900 px at 1440', () => {
+    const items: LayoutItem[] = [{ path: 'rg', parent: null, column: 0 }]
+    for (let p = 0; p < 4; p++) { items.push({ path: `rg/p${p}`, parent: 'rg', column: 1 }); for (let s = 0; s < 50; s++) items.push({ path: `rg/p${p}/s${s}`, parent: `rg/p${p}`, column: 2 }) }
+    const gap = gapFor(3, 1440)
+    const lay = layoutTree(items, 3, 0, gap, offsetFor(3, 1440, gap), undefined, true)
+    expect(lay.pos.rg.y).toBe(PAD_TOP + HEADER_H)
+    expect(lay.pos.rg.y).toBeLessThan(900)
+    expect(lay.pos['rg/p0'].y).toBeGreaterThan(lay.pos.rg.y - 1)
+    expect(layoutTree(items, 3, 0, gap, 0).pos.rg.y).toBeGreaterThan(900)       // without it the root is half way down the tall column
+  })
+})

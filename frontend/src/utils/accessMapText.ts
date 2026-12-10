@@ -17,6 +17,7 @@ export function childNoun(dir: MapDir, node: MapNode, hasOkta: boolean): string 
     if (node.kind === 'okta_group') return 'OPA groups'
     if (node.kind === 'group') return 'policies'
     if (node.container === 'resource_group') return 'projects'
+    if (node.container === 'project') return 'items'
     return 'resources'
   }
   if (node.kind === 'resource') return 'policies'
@@ -51,7 +52,7 @@ export function findAnswer(label: string, total: number, policies: number, grant
   return `${label} is reached by ${plural(total, 'path', 'paths')}${through}${caps}.`
 }
 
-const SINGULAR: Record<string, string> = { groups: 'group', 'OPA groups': 'OPA group', policies: 'policy', resources: 'resource', projects: 'project', people: 'person' }
+const SINGULAR: Record<string, string> = { groups: 'group', 'OPA groups': 'OPA group', policies: 'policy', resources: 'resource', projects: 'project', items: 'item', people: 'person' }
 /** "214 resources", "1 policy": the count on a closed junction. */
 export function childCountText(dir: MapDir, node: MapNode, hasOkta: boolean): string {
   const many = childNoun(dir, node, hasOkta)

@@ -103,7 +103,7 @@ export const JUNCTION_DX = 62
  * Leaves take successive rows; a parent sits at the middle of its first and last child; x comes from the column. `items` must be in
  * depth-first order (a parent before its children, children in the order they are drawn).
  */
-export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap: number = COL_W, left = 0, rowH: number = ROW_H): LayoutResult {
+export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap: number = COL_W, left = 0, rowH: number = ROW_H, rootAtTop = false): LayoutResult {
   const children = new Map<string, string[]>()
   const byPath = new Map<string, LayoutItem>()
   for (const it of items) {
@@ -127,6 +127,8 @@ export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap
   }
   const roots = items.filter(i => !i.parent)
   roots.forEach(r => place(r.path))
+  // a start with a big subtree sits at the top of its column (row 0), not half way down it, so the first screen shows it and its children
+  if (rootAtTop) for (const r of roots) pos[r.path].y = PAD_TOP + HEADER_H
   const links: { from: string; to: string }[] = []
   for (const it of items) if (it.parent) links.push({ from: it.parent, to: it.path })
   const maxCol = Math.max(columns - 1, ...items.map(i => i.column), 0)

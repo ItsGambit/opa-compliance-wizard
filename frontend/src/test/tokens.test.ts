@@ -171,12 +171,12 @@ describe('Access map tokens (5.62.0)', () => {
   for (const [name, t] of THEMES) {
     describe(name, () => {
       const m = MAP[name]
-      it('declares the four map tokens', () => { expect(Object.keys(m).sort()).toEqual(['grant', 'ground', 'link', 'warn']) })
+      it('declares the five map tokens', () => { expect(Object.keys(m).sort()).toEqual(['contain', 'grant', 'ground', 'link', 'warn']) })
       it('every colour used for TEXT on the map ground is at least 5.2:1', () => {
         for (const fg of ['text', 'text-dim', 'text-faint', 'warn', 'accent-text', 'axis']) expect(ratio(t[fg], m.ground), `${fg} on the ground`).toBeGreaterThanOrEqual(5.2)
       })
       it('every line and outline colour is at least 3.3:1 on the map ground', () => {
-        for (const line of [m.link, m.warn, m.grant, t['s1'], t['s3'], t['border-input'], t['focus']]) expect(ratio(line, m.ground)).toBeGreaterThanOrEqual(3.3)
+        for (const line of [m.link, m.warn, m.grant, m.contain, t['s1'], t['s3'], t['border-input'], t['focus']]) expect(ratio(line, m.ground)).toBeGreaterThanOrEqual(3.3)
       })
       it('the grant colour is told apart from the review colour by more than a dash (hue is not the only difference: they differ in luminance or hue by a margin)', () => {
         expect(m.grant.toLowerCase()).not.toBe(m.warn.toLowerCase())

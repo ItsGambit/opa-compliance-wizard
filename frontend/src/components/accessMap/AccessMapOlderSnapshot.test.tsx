@@ -207,3 +207,36 @@ describe('one notice area (QA M1)', () => {
     expect(await screen.findByTestId('map-data-note')).toBeTruthy()
   })
 })
+
+describe('the opening budget (spec: at most 40 nodes)', () => {
+  const rg = node({ key: 'resource:rg1', id: 'rg1', label: 'Production Infrastructure', sub: 'Resource group', container: 'resource_group', child_count: 4 })
+  const pj = (id: string, n: number) => node({ key: `resource:${id}`, id, label: `project-${id}`, sub: 'Project', container: 'project', child_count: n, link: { kind: 'contains', caption: 'contains', reason: 'Contains it.', review: false } })
+  const servers = (n: number) => Array.from({ length: n }, (_, i) => node({ key: `resource:s${i}`, id: `s${i}`, label: `srv-${i}`, sub: 'Server', child_count: 0, link: { kind: 'contains', caption: 'contains', reason: 'Contains it.', review: false } }))
+  const run = async (w: number) => {
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => w })
+    const projects = [pj('a', 8), pj('b', 136), pj('c', 32), pj('d', 30)]      // 206 items in 4 projects
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      const limit = p.limit ?? 10
+      if (p.node === 'resource:rg1') return { ...reply(undefined), node: rg, children: projects, total: 4, next: null }
+      const n = projects.find(x => x.key === p.node)?.child_count ?? 0
+      return { ...reply(undefined), node: projects.find(x => x.key === p.node) ?? rg, children: servers(Math.min(n, limit)), total: n, next: n > limit ? limit : null }
+    })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    if (w < 600) fireEvent.click(await screen.findByRole('button', { name: /Map/ }))
+    await screen.findByTestId('map-canvas')
+    await waitFor(() => expect(screen.getAllByRole('treeitem').length).toBeGreaterThan(4))
+    await new Promise(r => setTimeout(r, 200))
+    return screen.getAllByRole('treeitem')
+  }
+  it('a 206-item resource group opens with at most 40 nodes, its projects closed with their counts, and the first branch open', async () => {
+    const items = await run(1440)
+    expect(items.length).toBeLessThanOrEqual(40)
+    expect(items.length).toBe(1 + 4 + 8)      // the root, 4 projects and the first project's 8 items
+    expect(screen.getByTestId('junction-resource:b').textContent).toContain('136 items')
+    expect(items.find(i => i.textContent === 'project-b')!.getAttribute('aria-expanded')).toBe('false')
+  })
+  it('the same on a phone: the budget holds at every screen size', async () => {
+    const items = await run(390)
+    expect(items.length).toBeLessThanOrEqual(40)
+  })
+})
