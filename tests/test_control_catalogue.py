@@ -113,9 +113,11 @@ def test_catalogue_ships_in_the_release():
     attrs = os.path.join(root, ".gitattributes")
     if os.path.isfile(attrs):
         with open(attrs, encoding="utf-8") as fh:
-            # The only export-ignored path is the project website (website/), which is not part of the application.
+            # The export-ignored paths are the project website (website/), which is not part of the application, and (5.62.0) the
+            # Folder Builder add-on's own folders, which are built into the add-on package instead (tools/release.py).
             ignored = [ln.split()[0] for ln in fh.read().splitlines() if "export-ignore" in ln and not ln.lstrip().startswith("#")]
-            assert ignored in ([], ["/website"])
+            assert set(ignored) <= {"/website", "/addon-folder-builder", "/frontend/src/addons/folder-builder", "/tests/addon_folder_builder"}
+            assert "/server" not in ignored and "/server/control_catalogue.json" not in ignored
 
 
 def test_user_profile_and_lifecycle_changes_reach_the_provisioning_report():

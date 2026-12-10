@@ -2778,7 +2778,7 @@ def _refuse_write(method, url):
         _WRITE_REFUSALS[0] += 1
     host = urllib.parse.urlparse(url).netloc
     log_event("ERROR", None, "op.error", "A request that is not a read was refused: this part of the tool only reads.",
-              method=str(method)[:10], host=host)
+              method=str(method)[:10], endpoint=host)
     raise WriteRefused("This part of the tool only reads from OPA and Okta; the request was not sent.")
 
 

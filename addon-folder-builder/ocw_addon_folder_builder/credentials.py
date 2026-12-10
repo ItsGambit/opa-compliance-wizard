@@ -109,12 +109,12 @@ def ensure_state():
             try:
                 legacy = sorted(engine.list_all_environments())
             except Exception as exc:  # noqa: BLE001 - never block the add-on from loading
-                engine.log_error("addons", "op.warning", "Folder Builder could not list the environments for its first-time setup.", exc, level="WARN")
+                engine.log_error("config", "op.warning", "Folder Builder could not list the environments for its first-time setup.", exc, level="WARN")
         data = {"schema": 1, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "shared_credential_environments": legacy}
         try:
             engine._atomic_write_json(_state_path(), data, mode=0o640)
         except OSError as exc:
-            engine.log_error("addons", "op.warning", "Folder Builder could not save its first-time setup.", exc, level="WARN")
+            engine.log_error("config", "op.warning", "Folder Builder could not save its first-time setup.", exc, level="WARN")
 
 
 def shared_credential_allowed(environment_id):

@@ -275,7 +275,7 @@ def load(name):
         except AddonError:
             raise
         except Exception as exc:  # noqa: BLE001 - an add-on that fails to start is refused, never a crash of core
-            engine.log_error("addons", "op.error", "An add-on could not be started.", exc, level="ERROR")
+            engine.log_error("config", "op.error", "An add-on could not be started.", exc, level="ERROR")
             raise AddonError("start_failed", "The add-on could not be started; see the log.")
         finally:
             sys.dont_write_bytecode = previous
@@ -287,7 +287,7 @@ def load(name):
             from server import obs_routes   # the request log labels the add-on's routes by template, never by path (see obs_routes)
             obs_routes.add_templates([(r.method, template_of(r.pattern.pattern)) for r in reg.routes])
         except Exception as exc:  # noqa: BLE001 - labelling never stops an add-on from loading
-            engine.log_error("addons", "op.warning", "The add-on's routes could not be labelled for the request log.", exc, level="WARN")
+            engine.log_error("config", "op.warning", "The add-on's routes could not be labelled for the request log.", exc, level="WARN")
         _refused.pop(name, None)
         return loaded
 
@@ -302,7 +302,7 @@ def startup():
             load(name)
         except AddonError as exc:
             _refused[name] = (exc.code, str(exc))
-            engine.log_event("ERROR", None, "op.error", "An add-on is turned on but was not loaded.", addon=name, reason=exc.code)
+            engine.log_event("ERROR", "config", "op.error", f"The {name} add-on is turned on but was not loaded.", reason=exc.code)
 
 
 def active(name):
@@ -454,7 +454,7 @@ def notify_environment_deleted(environment_id):
             try:
                 fn(environment_id)
             except Exception as exc:  # noqa: BLE001
-                engine.log_error("addons", "op.warning", "An add-on could not clean up after an environment was deleted.", exc, level="WARN")
+                engine.log_error("config", "op.warning", "An add-on could not clean up after an environment was deleted.", exc, level="WARN")
 
 
 def reset_for_tests():

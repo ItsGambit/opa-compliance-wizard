@@ -62,8 +62,8 @@ Generic steps; use your own names and never write account ids, vault names or ke
 4. Alert on **every** `Sign`, and on `PutKeyPolicy`, `DisableKey`, `ScheduleKeyDeletion`, `CreateGrant`, `CancelKeyDeletion`.
    `Sign` appears in CloudTrail as a read-only management event, so an EventBridge rule needs state
    `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS` (CLI or CloudFormation, not the console). Send alerts somewhere a
-   compromised computer cannot delete (a phone number or a second mailbox). **A release makes exactly four `Sign` calls** (5.52.0: the
-   file digest, then signature + trusted comment, for the tarball and again for `get-ocw.sh`); `release.py` prints their request ids for the release log. Any other `Sign`
+   compromised computer cannot delete (a phone number or a second mailbox). **A release makes exactly six `Sign` calls** (5.52.0: the
+   file digest, then signature + trusted comment, for the tarball and again for `get-ocw.sh`; 5.62.0: and again for the Folder Builder add-on package); `release.py` prints their request ids for the release log. Any other `Sign`
    is an incident: disable the key and start the revocation procedure.
 
 **Standby key, Azure Key Vault**
@@ -114,14 +114,14 @@ for 10 minutes (`--seconds` to change it) and **fails the release** if open file
 by more than 64 MB after a 20% warm-up, or if at any moment it holds more than 60 files or 40 threads above where it started. It exists because a leak of database connections once ran a server out of file handles after 9
 hours. Do not sign a build that fails it. Run it on Python 3.14 (what production runs) as well as the oldest supported version. Its prerequisites are listed under "Running the soak" below. `build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
 `manifest.json` (version, commit, build time, `min_upgrade_from`, per-file sha256, changelog excerpt, downtime estimate) and a
-reproducible `.tar.gz`. `sign` makes the four KMS calls (two for the tarball, two for `get-ocw.sh`), writes `ocw-5.47.0.tar.gz.minisig` and `get-ocw.sh.minisig` (trusted comment capped at 4000 bytes),
+reproducible `.tar.gz`. `sign` makes the six KMS calls (two for the tarball, two for `get-ocw.sh`, two for the add-on package), writes `ocw-5.47.0.tar.gz.minisig`, `get-ocw.sh.minisig` and `ocw-addon-folder-builder-5.47.0.tar.gz.minisig` (trusted comment capped at 4000 bytes),
 and then **verifies its own output** with the app's verifier against `server/release_keys.json` and, with `--require-minisign`, with
-`minisign -V -H`; it deletes the signature and stops if either refuses. Check that the alert mailbox received exactly four Sign
+`minisign -V -H`; it deletes the signature and stops if either refuses. Check that the alert mailbox received exactly six Sign
 notifications before you publish. Then:
 
-1. On GitHub create the release for tag `v5.47.0` as a **draft**, attach exactly the five files `release.py sign` lists: `ocw-5.47.0.tar.gz`,
-   `ocw-5.47.0.tar.gz.minisig`, `manifest.json`, `get-ocw.sh` and `get-ocw.sh.minisig` (5.52.0: the one-line installer, below), paste the
-   CHANGELOG entry, then publish.
+1. On GitHub create the release for tag `v5.47.0` as a **draft**, attach exactly the seven files `release.py sign` lists: `ocw-5.47.0.tar.gz`,
+   `ocw-5.47.0.tar.gz.minisig`, `manifest.json`, `get-ocw.sh` and `get-ocw.sh.minisig` (5.52.0: the one-line installer, below), and
+   `ocw-addon-folder-builder-5.47.0.tar.gz` with its `.minisig` (5.62.0: the add-on, below), paste the CHANGELOG entry, then publish.
 2. Enable **immutable releases** in the repository settings (once): a published release's assets and tag can no longer change.
    Create the release tagged `revocation` now (marked *pre-release* so it is never "latest"); **do not** make that one immutable:
    its `revocation.json` asset is replaced when a revocation is published.
@@ -164,6 +164,19 @@ notifications before you publish. Then:
    addition, say) does **not** raise it, so existing installs are not asked to run `--refresh-updater` for nothing. **Bump the marker to
    the release version when an existing install needs the new install.sh** (a new unit setting it writes, a changed layout, a fix to
    what it does on a re-run). `release.py build` stops if the marker is missing, malformed or newer than the release being built.
+7a. **Add-on packages (5.62.0).** `release.py build` makes one package per add-on from the **same tag and the same front-end build** as the release
+   (the chunks of the add-on's pages are taken out of the core download and packed in the package, so their hashes agree), lists it in the
+   release `manifest.json` (`addons`: file name and sha256), and then **fails the build if anything of the add-on is left in the core
+   download**: a file from its folders (`addon-folder-builder/`, `frontend/src/addons/folder-builder/`, `tests/addon_folder_builder/`, all
+   `export-ignore` in `.gitattributes`), its marker or API path in a built core file, or its Python package name in a core Python file other than the
+   loader and the verifiers. `sign` signs the package too (trusted comment `file=... version=... sha256=... addon=folder-builder core=X.Y.Z
+   timestamp=...`), checks it with the app's verifier first and never calls KMS if the package is missing or is not the one the release
+   lists. `release.py verify <tarball> <sig> --addon <package> --addon-sig <sig>` checks the pair a user would download. `soak` runs twice,
+   core alone and core with the add-on on (signed for that run by a throwaway key pinned only in the scratch release). The updater, the
+   release verifier and the add-on verifier are three implementations of one rule set; `tests/test_root_addon_5620.py` pins them to each other.
+   **A change to the `ocw-updater` command or a unit asks existing installs to run `install.sh --refresh-updater` first**: raise
+   `OCW_INSTALL_SH_REQUIRED_SINCE` (5.62.0 did, for the `addon` command), say so in the changelog and in Upgrading, and update the pin
+   in `tests/test_updater_files_pinned_5600.py`.
 8. **Prereleases.** Mark a release as a *pre-release* on GitHub to offer it only to installs on the prerelease channel (they use `GET /releases`; stable installs
    keep using `/releases/latest`, which never returns a prerelease). It is built and signed exactly like any release; the tag is still `vX.Y.Z`.
 

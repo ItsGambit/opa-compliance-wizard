@@ -196,6 +196,25 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
 
+### Upgrading to 5.62.0: Folder Builder is an add-on
+
+Folder Builder is no longer in the main download. **If you use it, install the add-on after the upgrade; if you do not, nothing changes
+for you and nothing needs to be done.** The steps:
+
+1. **First, once:** on the server, from the 5.62.0 download, run `sudo server/install.sh --refresh-updater`. The `ocw-updater` command
+   gained `addon`, and the command is rendered by the installer, which is why the upgrade asks for this first (the Updates page and
+   `sudo ocw-updater status` say so too).
+2. Upgrade as usual.
+3. If you used Folder Builder: `sudo ocw-updater addon install folder-builder`, then **Settings > Add-ons > Turn on** (an administrator, with a
+   second factor). Your data, folder templates and Audit Log history are untouched; environments that used Folder Builder keep writing with
+   the credential they have until you give them one of their own. Changes now need a fresh second factor (10 minutes), which they did not
+   before. Everything is in [The Folder Builder add-on](folder-builder-addon.md).
+4. From here on, an upgrade carries the add-on along: it downloads, verifies and installs the add-on for the new version before switching
+   anything, and stops with nothing changed if it cannot.
+
+**Rolling back to 5.61.0** is code only and safe: the older release has Folder Builder built in and ignores the new files (the add-on
+folder and the add-on setting). The write credential you entered stays in the credential store, unused.
+
 ### Which protections apply from which upgrade
 
 The updater is a separate, root-owned program. It replaces itself only after an upgrade has completed successfully. So **the
@@ -406,6 +425,7 @@ anyone asks. From 5.60.0 its first file is the [upgrade report](#read-the-upgrad
 | `bundle [--correlation ID] [--include-hosts]`, `clear-failure` | Support bundle; allow a failed version again. |
 | `prune-backups --keep N` or `--name FILE ...` with `--confirm PRUNE` | Delete old pre-upgrade archive copies. |
 | `trust list`, `trust seed`, `trust apply <revocation.json>`, `trust add <key.json>` | The signing keys root trusts. |
+| `addon status [--json]`, `addon install <name> [--from-file F]`, `addon uninstall <name>` | The Folder Builder add-on (5.62.0): verify and install the package for the installed version, remove it, say what is there. Root. See [The Folder Builder add-on](folder-builder-addon.md). |
 | `nginx-sync` | Apply the current release's nginx template (the maintenance page). |
 | `check`, `enable-check`, `disable-check`, `verify`, `audit`, `keys ...` | The update check and key tools (run as the application's account automatically). |
 
@@ -573,6 +593,8 @@ like any other, and `pip` refuses any package whose sha256 is not in that releas
   `python -m server.updater keys apply-revocation revocation.json`.
 - **First install of a server:** `sudo bash get-ocw.sh --from-dir DIR` where `DIR` holds the three files or the offline bundle
   (add `--wheelhouse DIR` for packages from a directory instead).
+- **Server upgrade with an add-on installed (5.62.0):** put `ocw-addon-folder-builder-<version>.tar.gz` and its `.minisig` in the same folder as the
+  release file before `sudo ocw-updater stage`; the updater verifies both and installs the add-on with the release.
 - **Server upgrade:** `sudo ocw-updater stage ocw-<version>.tar.gz` then `sudo ocw-updater apply <version>` stage and apply the
   release from the file. The updater builds the release's Python environment while staging and **cannot yet install packages from an
   offline bundle**, so the server needs a route to a Python package index (a mirror or proxy is fine; proxy settings go in

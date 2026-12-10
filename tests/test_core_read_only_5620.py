@@ -272,7 +272,7 @@ def test_the_refusal_is_logged_and_counted_not_silent(monkeypatch):
     monkeypatch.setattr(engine, "log_event", lambda *a, **k: seen.append((a, k)))
     with pytest.raises(engine.WriteRefused):
         engine.http_json_request("DELETE", "https://opa.example.com/v1/x")
-    assert seen and seen[0][0][2] == "op.error" and seen[0][1]["method"] == "DELETE" and seen[0][1]["host"] == "opa.example.com"
+    assert seen and seen[0][0][2] == "op.error" and seen[0][1]["method"] == "DELETE" and seen[0][1]["endpoint"] == "opa.example.com"
 
 
 def test_main_of_the_engine_file_says_where_folder_builder_went(capsys):

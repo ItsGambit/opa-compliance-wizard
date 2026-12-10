@@ -616,8 +616,8 @@ this tool's original single-user design.
 **What shared users may do (5.42.0).** Sharing is the owner's decision;
 what a shared user may then do with someone else's environment is an
 admin's. A shared user acts with the owner's stored OPA key and Okta
-token, so each of these is a separate setting: view archived reports,
-live read queries, write to the OPA tenant / Okta org (resource groups,
+token (and, for the Folder Builder add-on, the owner's separate write credential), so each of these is a separate setting: view archived reports,
+live read queries, write to the OPA tenant / Okta org (checked only by the Folder Builder add-on: resource groups,
 projects, folders, policies, group membership, new Okta groups), import a
 CSV into the archive, reset the sync watermark, run Sync now, change sync
 settings. Admins set a global default in **Settings** › **Shared permissions**
@@ -855,10 +855,13 @@ Additional login gates (`opa-auth-gate-*`, their environment files, sites and se
 
 ## Running it as a CLI instead
 
-Everything below is a second, independent way to use this project's
-folder-creation engine: a scriptable command-line tool
-(`create_secret_folders.py`), separate from the dashboard above. Same
-engine code, same credentials, no dashboard required.
+Since 5.62.0 the folder-creation command line is part of the **Folder Builder add-on**, not of the main download
+([The Folder Builder add-on](folder-builder-addon.md)); `python create_secret_folders.py` only says so. With the add-on installed
+(`python launch.py addon install folder-builder`, or the server's `sudo ocw-updater addon install folder-builder`), run it from the
+add-on's folder with `python -m ocw_addon_folder_builder.cli` in place of `python create_secret_folders.py` everywhere below.
+Everything below is a second, independent way to use the add-on's folder-creation engine: a scriptable command-line tool, separate from
+the dashboard above. Same engine code, no dashboard required. Unlike the dashboard it has no second factor and no separate write
+credential: it uses the four values you give it, so give it the credential you would give the add-on.
 
 ## CLI Setup
 

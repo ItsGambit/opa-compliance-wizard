@@ -26,7 +26,10 @@
 - **Release.** A signed download of a version of the tool (`ocw-X.Y.Z.tar.gz`). **Upgrade** means installing a newer release over an
   older one.
 - **Folder Builder.** The one part of the tool that writes: it creates OPA vault folders, resource groups, projects and access policies, and can create an Okta group. Everything else reads only.
-  Everything else reads only.
+  Since 5.62.0 it is an **add-on**: a separate signed download that someone with root installs on purpose. The main download contains no
+  code that creates, changes or deletes anything in OPA or Okta. See [The Folder Builder add-on](folder-builder-addon.md).
+- **Add-on.** A separate signed download that adds something the main tool does not do by itself. It is installed from the server's
+  command line by someone with root, and turned on by an administrator in Settings. It must be the same version as the tool.
 - **Compliance Reports.** The pages that show archived events as reports (MFA enforcement, provisioning, and so on), each with a table
   of User, Action, Timestamp and Affected Resource.
 - **Proposed grouping.** Reports are grouped under SOC 2 criteria as a suggestion by this project. No auditor has reviewed it.

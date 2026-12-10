@@ -208,6 +208,22 @@ needs a fresh MFA approval, the same step-up the Access Control save uses;
 a form whose approval doesn't complete reopens with your input (secrets
 excepted). See [Hosting on a server](hosting.md#hosting-on-a-server-optional).
 
+### Folder Builder is an add-on (5.62.0)
+
+The three sections that follow (**Resource Groups, Projects, and Groups**, **Building the folder tree** and **Policy assignment
+(Folder Builder)**) describe Folder Builder, the one part of the tool that creates, changes or deletes anything in OPA or Okta. Since
+5.62.0 it is **not part of the main download**: it is a separate signed add-on, installed on the server by someone with root, turned on by
+an administrator in **Settings > Add-ons**, and used with a write credential of its own and a fresh second factor for every change. The
+main download contains no code that creates, changes or deletes anything in OPA or Okta. Without the add-on the **Build** group is
+not in the menu, and nothing about it is shown. Everything in [The Folder Builder add-on](folder-builder-addon.md): install, turn on and off, the
+credential, the second factor, upgrades and removal.
+
+What moved with it: the folder tree, Preview and Create, the pickers that create a resource group, a project or a group, **Assign
+access**, deleting an empty folder, and the **Remove from group** control in the Access Explorer. The command-line folder creator
+(`python create_secret_folders.py --csv ...`) is part of the add-on too (`python -m ocw_addon_folder_builder.cli`). The audit actions
+it writes are unchanged, and it adds `addon.installed`, `addon.enabled`, `addon.disabled`, `addon.refused`, `addon.uninstalled`,
+`addon.credentials_saved`, `addon.credentials_removed` and `folder_builder.unlocked`.
+
 ### Resource Groups, Projects, and Groups
 
 Dropdowns for **Resource Group** and **Project** are populated live
@@ -258,7 +274,7 @@ to `http://localhost:8766`) with `python serve.py` running separately.
 A top-level sidebar item (since 5.56.0 the menu is in groups: Monitor, with
 the Overview and the admin-only Audit Log; Evidence, with Compliance Reports,
 Access Explorer, Secrets Access, Service Accounts, Okta Admins, AD account
-changes, Cross-checks and Evidence package; Build, with Folder Builder; and
+changes, Cross-checks and Evidence package; Build, with Folder Builder (only while that add-on is on); and
 Admin, with the admin-only Updates and Settings) for answering "who has
 access to what." Since 5.51.0 it opens from the **stored OPA scan**: the
 scan (`build_access_model`, run as the OPA part of the refresh job:
@@ -691,7 +707,7 @@ privileges → refetch showed one updated rule, not two).
 ## Data this tool stores locally
 
 The Overview, the Access Explorer, the Okta Admins report and the cross-checks read your OPA team and your Okta org with the
-environment's existing credentials (read-only: nothing is written to either, apart from the Folder Builder's own actions) and store the
+environment's existing credentials (read-only: this download contains no code that writes to either) and store the
 result locally, in this app's archive. One **Refresh** (on the Overview, or **Sync now** in the footer) reads the OPA scan, the Okta scan and
 the System Log in one job; the daily schedule runs the same job.
 
