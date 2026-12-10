@@ -196,6 +196,21 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
 
+### If an upgrade says it needs a newer installer
+
+The refusal `needs_install_sh` ("5.63.0 needs installer version 5.63.0 or newer; this server's installer is 5.62.0") means the release changed
+something only the installer replaces (the systemd units or the `ocw-updater` command). Nothing was changed on the server. Run the command that
+matches how the server was installed (the report and `ocw-updater status` say which):
+
+| Installed with | Run, on the server |
+|---|---|
+| the one-line installer (`get-ocw.sh`) | `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` |
+| an unpacked release folder | `sudo server/install.sh --refresh-updater` from the folder of release X.Y.Z |
+
+Then `sudo ocw-updater clear-failure` and upgrade again. Do not run `sudo server/install.sh` without `--refresh-updater`: that is a full reinstall.
+The refresh touches no data. A server installed before 5.63.0 did not record how it was installed, so its report names both commands; the next
+refresh records it. `sudo ocw-updater status` shows "installer X (method)" on its updater line.
+
 ### Upgrading to 5.62.0: Folder Builder is an add-on
 
 **Before upgrading a server to 5.62.0, run `sudo server/install.sh --refresh-updater` from the 5.62.0 download (with the one-line installer: `sudo bash get-ocw.sh --refresh-updater --version 5.62.0`).** Every existing server needs this, with or

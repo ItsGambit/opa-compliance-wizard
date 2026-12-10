@@ -509,6 +509,22 @@ describe('09 success and 10 failure', () => {
     expect(screen.queryByText(/can be tried again/)).toBeNull()
   })
 
+  it('needs_install_sh: the failure card names the exact command (#163)', async () => {
+    const step = 'Run `sudo bash get-ocw.sh --refresh-updater --version 5.48.0`. Then run `sudo ocw-updater clear-failure` and upgrade again.'
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'needs_install_sh', failed_step: 'staged', backup: null, bundle: null,
+      reason_text: '5.48.0 needs installer version 5.48.0 or newer; this server\'s installer is 5.47.0.', next_step: step }) }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    expect(await screen.findByText(/needs installer version 5.48.0 or newer; this server's installer is 5.47.0/)).toBeTruthy()
+    expect(screen.getByText(/sudo bash get-ocw.sh --refresh-updater --version 5.48.0/)).toBeTruthy()
+    expect(screen.queryByText(/Run `sudo server\/install.sh`/)).toBeNull()
+  })
+
+  it('needs_install_sh from an older updater (no next step): the card still names the command', async () => {
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'needs_install_sh', failed_step: 'staged', backup: null, bundle: null, reason_text: null, next_step: null }) }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    expect((await screen.findAllByText(/sudo server\/install.sh --refresh-updater/)).length).toBeGreaterThan(0)
+  })
+
   it('refused before anything was switched', async () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'hash_mismatch', failed_step: 'staged', backup: null, bundle: null }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
