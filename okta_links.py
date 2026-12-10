@@ -236,7 +236,7 @@ class Model:
             return True
         if uid in self.members.get(gid, ()):
             return True
-        if g.get("members_state") == "unreadable" or g.get("truncated") or g.get("missing"):
+        if g.get("members_state") in ("unreadable", "not_read") or g.get("truncated") or g.get("missing"):
             return None
         return False
 
@@ -434,7 +434,7 @@ def group_row(model, group):
         policies.append({"id": pid, "name": p.get("name"), "category": p.get("category"), "roles": sorted(roles)})
     policies.sort(key=lambda p: (p["name"] or "").lower())
     return {"id": gid, "name": model.group_name(gid), "missing": bool(group.get("missing")), "type": group.get("type"), "type_label": group_type_label(group.get("type")), "description": group.get("description"),
-            "members_read": group.get("members_read"), "members_state": group.get("members_state"), "truncated": bool(group.get("truncated")),
+            "members_read": group.get("members_read"), "members_state": group.get("members_state"), "named": group.get("named", True), "truncated": bool(group.get("truncated")),
             "apps": apps, "policies": policies}
 
 
@@ -590,6 +590,11 @@ def build_report(environment_id, as_of=None, now=None, last_read=None, last_read
                 notes.append(f"Some {label} lists were longer than the capture limit and are partial.")
             if meta.get("apps_truncated"):
                 notes.append(f"The org has more than {cap.MAX_APPS} apps; only the first {cap.MAX_APPS} were read, so more are not shown.")
+            if meta.get("groups_list_capped"):
+                notes.append(f"The org has more than {cap.MAX_GROUPS_LISTED} groups; only the first {cap.MAX_GROUPS_LISTED} are listed, so more are not shown.")
+            if meta.get("groups_members_not_read"):
+                why = "the step ran out of time" if meta.get("members_time_expired") else f"members are read for up to {cap.MAX_GROUP_MEMBER_READS} groups per capture, the groups an app or policy names first"
+                notes.append(f"Members were not read for {meta['groups_members_not_read']} groups ({why}); they are listed, and a person's groups here cover only the groups whose members were read.")
             if meta.get("groups_not_read"):
                 notes.append(f"{meta['groups_not_read']} more referenced groups were not read (the limit is {cap.MAX_GROUPS} per capture), so more are not shown.")
             if meta.get("users_not_read"):
@@ -621,7 +626,7 @@ def build_report(environment_id, as_of=None, now=None, last_read=None, last_read
             "apps": {"total": len(app_rows), "active": sum(1 for a in app_rows if a["status"] == "ACTIVE"), "without_policy": sum(1 for a in app_rows if a["status"] == "ACTIVE" and not a["policy"]),
                      "with_direct_users": sum(1 for a in app_rows if a["direct_users_count"])},
             "policies": {"total": len(policy_rows), "by_category": by_category, "rules": sum(r["rule_count"] for r in policy_rows)},
-            "groups": {"referenced": len(group_rows), "deleted": sum(1 for g in group_rows if g["missing"])},
+            "groups": {"referenced": len(group_rows), "named": sum(1 for g in group_rows if g["named"]), "deleted": sum(1 for g in group_rows if g["missing"])},
             "devices": {"total": len(device_rows), "managed": sum(1 for d in device_rows if d["managed"]), "registered": sum(1 for d in device_rows if d["registered"]),
                         "by_platform": _count(d["platform"] or "UNKNOWN" for d in device_rows)},
             "users": {"known": sum(1 for u in model.users.values() if not u.get("missing"))},
@@ -712,7 +717,7 @@ def _links_user(model, uid):
         return None
     sections = []
     gids = sorted(model.groups_of(uid) - model.everyone, key=lambda g: model.group_name(g).lower())
-    sections.append(_section("groups", "Groups the user is in (among the groups apps and policies name)", [_group_item(model, g) for g in gids] +
+    sections.append(_section("groups", "Groups the user is in (among the groups whose members were read)", [_group_item(model, g) for g in gids] +
                              [_group_item(model, g, via="everyone") for g in sorted(model.everyone)]))
     apps = _apps_for_user(model, uid)
     sections.append(_section("apps", "Apps the user is assigned", [_app_item(model, model.apps[a], via="; ".join(r)) for a, r in sorted(apps.items(), key=lambda kv: (model.apps.get(kv[0]) or {}).get("label") or "") if a in model.apps]))

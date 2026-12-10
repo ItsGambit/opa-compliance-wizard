@@ -144,10 +144,10 @@ function assignedText(a: Report['apps'][number]): string {
 
 function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Selection) => void; query: string }) {
   const rows = report.groups.filter(g => matches(`${g.name} ${g.description ?? ''}`, query))
-  if (rows.length === 0) return <Empty>{report.groups.length === 0 ? 'No groups are named by an app or a policy.' : 'No group matches.'}</Empty>
+  if (rows.length === 0) return <Empty>{report.groups.length === 0 ? 'No groups were read.' : 'No group matches.'}</Empty>
   return (
     <>
-      <div className="text-xs text-text-faint">Only the groups that an app is assigned to, or that a policy or rule names, are listed (not every group in the org).</div>
+      <div className="text-xs text-text-faint">Every group in the org. Groups that an app is assigned to, or that a policy or rule names, show what they are linked to; members are read for up to 500 groups, the named ones first, and a group whose members were not read says so.</div>
       <TableCard label="Groups" shown={Math.min(rows.length, ROW_LIMIT)} total={rows.length}>
         <Head cols={['Group', 'Members', 'Apps assigned', 'Policies naming it', '']} />
         <tbody>
@@ -155,7 +155,7 @@ function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Sele
             <tr key={g.id} className="border-b border-border/50 align-top">
               <td className="px-3 py-1.5"><div className="text-text">{g.name}</div><div className="text-xs text-text-faint">{g.type_label ?? g.type ?? '—'}{g.missing ? ' · no longer in Okta' : ''}</div></td>
               <td className="px-3 py-1.5 text-text-dim tabular-nums">
-                {g.members_state === 'everyone' ? 'Everyone' : g.members_state === 'unreadable' ? 'not read' : `${g.members_read ?? 0}${g.truncated ? '+ (partial)' : ''}`}
+                {g.members_state === 'everyone' ? 'Everyone' : g.members_state === 'unreadable' || g.members_state === 'not_read' ? 'not read' : `${g.members_read ?? 0}${g.truncated ? '+ (partial)' : ''}`}
               </td>
               <td className="px-3 py-1.5 text-xs text-text-dim">{g.apps.length ? names(g.apps.map(a => ({ name: a.label }))) : '—'}</td>
               <td className="px-3 py-1.5 text-xs text-text-dim">{g.policies.length ? names(g.policies.map(p => ({ name: `${p.name} (${p.roles.join('/')})` }))) : '—'}</td>
@@ -324,7 +324,7 @@ export function OktaAppsPoliciesReport() {
           <EvidenceStrip aria-label="Okta apps and policies in the snapshot" cells={[
             { key: 'apps', label: 'Apps', value: s.apps?.total ?? 0, lead: true, evidence: `${s.apps?.active ?? 0} active` },
             { key: 'policies', label: 'Policies', value: s.policies?.total ?? 0, evidence: `${s.policies?.rules ?? 0} rules` },
-            { key: 'groups', label: 'Groups named', value: s.groups?.referenced ?? 0, tone: (s.groups?.deleted ?? 0) > 0 ? 'flag' : 'default', evidence: (s.groups?.deleted ?? 0) > 0 ? `${s.groups?.deleted} no longer exist` : undefined },
+            { key: 'groups', label: 'Groups', value: s.groups?.referenced ?? 0, tone: (s.groups?.deleted ?? 0) > 0 ? 'flag' : 'default', evidence: (s.groups?.deleted ?? 0) > 0 ? `${s.groups?.deleted} no longer exist` : `${s.groups?.named ?? 0} named by an app or policy` },
             { key: 'devices', label: 'Devices', value: s.devices?.total ?? 0, evidence: `${s.devices?.managed ?? 0} managed` },
             { key: 'nopolicy', label: 'Apps without a sign-in policy', value: s.apps?.without_policy ?? 0, tone: (s.apps?.without_policy ?? 0) > 0 ? 'flag' : 'default' },
             { key: 'direct', label: 'Apps with direct users', value: s.apps?.with_direct_users ?? 0 },

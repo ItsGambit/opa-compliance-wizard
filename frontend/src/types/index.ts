@@ -2031,7 +2031,7 @@ export interface OktaAppRow {
   direct_users_count: number; direct_users_without_names?: number; group_users_count: number; assignments_truncated: boolean
 }
 export interface OktaGroupRow {
-  id: string; name: string; missing: boolean; type: string | null; type_label?: string | null; description: string | null; members_read: number | null; members_state: string | null; truncated: boolean
+  id: string; name: string; missing: boolean; type: string | null; type_label?: string | null; description: string | null; members_read: number | null; members_state: string | null; named?: boolean; truncated: boolean
   apps: { id: string; label: string }[]; policies: { id: string; name: string | null; category: OktaPolicyCategory; roles: string[] }[]
 }
 export interface OktaDeviceRow {
@@ -2047,7 +2047,7 @@ export interface OktaAppsPoliciesReport {
   summary: {
     apps?: { total: number; active: number; without_policy: number; with_direct_users: number }
     policies?: { total: number; by_category: Record<string, { policies: number; active: number; rules: number }>; rules: number }
-    groups?: { referenced: number; deleted: number }
+    groups?: { referenced: number; named?: number; deleted: number }
     devices?: { total: number; managed: number; registered: number; by_platform: Record<string, number> }
     users?: { known: number }
     observations?: { total: number; high: number }

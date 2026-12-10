@@ -24,7 +24,7 @@ const report = (over: Partial<Report> = {}): Report => ({
   summary: {
     apps: { total: 2, active: 2, without_policy: 1, with_direct_users: 1 },
     policies: { total: 3, rules: 5, by_category: { global_session: { policies: 1, active: 1, rules: 1 }, app_sign_in: { policies: 1, active: 1, rules: 2 }, account_management: { policies: 1, active: 1, rules: 2 } } },
-    groups: { referenced: 2, deleted: 1 }, devices: { total: 2, managed: 1, registered: 2, by_platform: { MACOS: 1, IOS: 1 } }, users: { known: 3 }, observations: { total: 2, high: 1 },
+    groups: { referenced: 2, named: 2, deleted: 1 }, devices: { total: 2, managed: 1, registered: 2, by_platform: { MACOS: 1, IOS: 1 } }, users: { known: 3 }, observations: { total: 2, high: 1 },
   },
   policies: [
     policy(),
@@ -288,5 +288,16 @@ describe('OktaAppsPoliciesReport', () => {
     fireEvent.change(await screen.findByLabelText('Search this list'), { target: { value: 'nothing-like-this' } })
     expect(await screen.findByText(/No device in the first rows matches/)).toBeTruthy()
     expect(screen.getByText(/carries the first 2 of/)).toBeTruthy()
+  })
+
+  it('lists every group, says which have no members read, and keeps the wording about all groups', async () => {
+    const r = report()
+    r.groups.push({ id: 'g9', name: 'Unreferenced group', missing: false, type: 'OKTA_GROUP', description: null, members_read: 0, members_state: 'not_read', named: false, truncated: false, apps: [], policies: [] })
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(r)
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Groups/ }))
+    expect(await screen.findByText(/Every group in the org/)).toBeTruthy()
+    const row = (await screen.findByText('Unreferenced group')).closest('tr')!
+    expect(within(row).getByText('not read')).toBeTruthy()
   })
 })

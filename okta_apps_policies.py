@@ -87,7 +87,9 @@ MAX_APP_USERS_READ = 1200      # assignments read per app (6 pages); direct (USE
 MAX_DIRECT_USERS_KEPT = 1000   # direct assignments kept per app (the rest are counted)
 DIRECT_USERS_WITH_DETAIL = 100  # of those, this many keep login, e-mail and names; the rest keep id and status only (names are in the directory
                                 # snapshot when the user is in a referenced group). Keeps one app's item far below the store's size limit.
-MAX_GROUPS = 1000              # referenced groups read per capture
+MAX_GROUPS = 1000              # groups an app is assigned to (read per app), and named groups missing from the list that are fetched one by one
+MAX_GROUPS_LISTED = 5000       # groups listed per capture (every group in the org)
+MAX_GROUP_MEMBER_READS = 500   # groups whose members are read per capture: the groups an app or policy names first, then the rest
 MAX_GROUP_MEMBERS = 5000       # members read per group (BUILT_IN groups such as Everyone are never read)
 MAX_REFERENCED_USERS = 1000    # users named by a policy condition that are looked up one by one
 MAX_DIRECTORY_USERS = 25000    # users kept in one directory snapshot
@@ -432,52 +434,91 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects, budge
     meta = {"unreadable": [], "groups_total": 0, "groups_read": 0, "users_total": 0, "truncated_groups": 0, "missing_groups": 0, "missing_users": 0}
     source = "/api/v1/groups"
     group_ids, user_ids = referenced_ids(policy_objects, app_assignment_objects)
-    meta["groups_total"] = len(group_ids)
     items, users = [], {}
-    meta["groups_not_read"] = max(len(group_ids) - MAX_GROUPS, 0)
-    for gid in sorted(group_ids)[:MAX_GROUPS]:
+    # EVERY group in the org is listed (name, type and description come from the list, no call per group), so the Groups tab is complete.
+    # A group an app or policy names that is not in the list is fetched one by one, so a deleted one shows as "no longer exists".
+    raws = {}
+    try:
+        for g in okta_client.list_all("/api/v1/groups?limit=200", max_items=MAX_GROUPS_LISTED, stop_at_cap=True):
+            if isinstance(g.get("id"), str):
+                raws[g["id"]] = g
+        meta["groups_listed"] = len(raws)
+        meta["groups_list_capped"] = len(raws) >= MAX_GROUPS_LISTED
+    except OktaApiError as exc:   # not permitted to list: fall back to the named groups only, one by one
+        meta["unreadable"].append(oa._part_error("group_list", exc))
+    unlisted = sorted(group_ids - set(raws))
+    meta["groups_not_read"] = max(len(unlisted) - MAX_GROUPS, 0)
+    for gid in unlisted[:MAX_GROUPS]:
         _checkpoint(budget)
-        quoted = urllib.parse.quote(gid, safe="")
         try:
-            raw = okta_client.request("GET", f"/api/v1/groups/{quoted}")
+            raw = okta_client.request("GET", f"/api/v1/groups/{urllib.parse.quote(gid, safe='')}")
+            if isinstance(raw, dict):
+                raws[gid] = raw
         except OktaApiError as exc:
             if oa.is_not_found(exc):
                 items.append((f"group:{gid}", {"kind": "group", "id": gid, "missing": True}))
                 meta["missing_groups"] += 1
             else:
                 meta["unreadable"].append({**oa._part_error("group", exc), "id": gid})
-            continue
-        if not isinstance(raw, dict):
-            continue
+    meta["groups_total"] = len(raws) + meta["missing_groups"]
+    # Members: the groups an app or policy names first, then the others by name, up to MAX_GROUP_MEMBER_READS groups. Everyone is never read.
+    named_first = sorted(g for g in raws if g in group_ids)
+    others = sorted((g for g in raws if g not in group_ids), key=lambda g: (((raws[g].get("profile") or {}).get("name") or "").lower(), g))
+    member_reads, out_of_time = 0, False
+    for gid in named_first + others:
+        raw = raws[gid]
+        quoted = urllib.parse.quote(gid, safe="")
         profile = raw.get("profile") if isinstance(raw.get("profile"), dict) else {}
         obj = {"kind": "group", "id": gid, "name": _text(profile.get("name")), "description": _text(profile.get("description"), DESCRIPTION_CHARS),
                "type": _text(raw.get("type")), "created": _text(raw.get("created")), "last_membership_updated": _text(raw.get("lastMembershipUpdated")),
-               "members": [], "members_read": 0, "members_state": "read", "truncated": False}
+               "named": gid in group_ids, "members": [], "members_read": 0, "members_state": "read", "truncated": False}
         if raw.get("type") == "BUILT_IN":
             obj["members_state"] = "everyone"  # Okta's Everyone group: every user; its member list is never read
+        elif member_reads >= MAX_GROUP_MEMBER_READS or out_of_time:
+            obj["members_state"] = "not_read"  # past the per-capture limit (or the step's time): listed, never shown as empty
+            meta["groups_members_not_read"] = meta.get("groups_members_not_read", 0) + 1
         else:
             try:
-                members = okta_client.list_all(f"/api/v1/groups/{quoted}/users?limit=200", max_items=MAX_GROUP_MEMBERS, stop_at_cap=True)
-                obj["truncated"] = len(members) >= MAX_GROUP_MEMBERS
-                ids = []
-                for m in members:
-                    cleaned = oa._clean_user(m)
-                    if cleaned.get("id"):
-                        ids.append(cleaned["id"])
-                        if len(users) < MAX_DIRECTORY_USERS:
-                            users[cleaned["id"]] = cleaned
-                obj["members"] = sorted(set(ids))
-                obj["members_read"] = len(obj["members"])
-            except OktaApiError as exc:
-                obj["members_state"] = "unreadable"
-                meta["unreadable"].append({**oa._part_error("group_members", exc), "id": gid})
+                _checkpoint(budget)
+            except BudgetExceeded:             # the step's own time is used: this and every later group keep their place but not their members
+                out_of_time = True
+                meta["members_time_expired"] = True
+                obj["members_state"] = "not_read"
+                meta["groups_members_not_read"] = meta.get("groups_members_not_read", 0) + 1
+            else:
+                member_reads += 1
+                try:
+                    members = okta_client.list_all(f"/api/v1/groups/{quoted}/users?limit=200", max_items=MAX_GROUP_MEMBERS, stop_at_cap=True)
+                    obj["truncated"] = len(members) >= MAX_GROUP_MEMBERS
+                    ids = []
+                    for m in members:
+                        cleaned = oa._clean_user(m)
+                        if cleaned.get("id"):
+                            ids.append(cleaned["id"])
+                            if len(users) < MAX_DIRECTORY_USERS:
+                                users[cleaned["id"]] = cleaned
+                    obj["members"] = sorted(set(ids))
+                    obj["members_read"] = len(obj["members"])
+                except BudgetExceeded:         # raised from inside the paging: this group is partial in the sense of unread
+                    out_of_time = True
+                    meta["members_time_expired"] = True
+                    obj["members_state"] = "not_read"
+                    meta["groups_members_not_read"] = meta.get("groups_members_not_read", 0) + 1
+                except OktaApiError as exc:
+                    obj["members_state"] = "unreadable"
+                    meta["unreadable"].append({**oa._part_error("group_members", exc), "id": gid})
         if obj["truncated"]:
             meta["truncated_groups"] += 1
         items.append((f"group:{gid}", _fit(obj, "members")))
         meta["groups_read"] += 1
     meta["users_not_read"] = max(len(user_ids - set(users)) - MAX_REFERENCED_USERS, 0)
     for uid in sorted(user_ids - set(users))[:MAX_REFERENCED_USERS]:
-        _checkpoint(budget)
+        try:
+            _checkpoint(budget)
+        except BudgetExceeded:   # out of time: keep what the directory has; the named users not looked up are counted
+            meta["members_time_expired"] = True
+            meta["users_not_read"] = len(user_ids - set(users))
+            break
         try:
             cleaned = oa._clean_user(okta_client.get_user(uid))
             if cleaned.get("id"):

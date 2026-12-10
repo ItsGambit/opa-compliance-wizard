@@ -499,9 +499,11 @@ def test_the_devices_read_stops_when_the_time_is_used_even_inside_a_long_list(tm
 def test_more_apps_groups_or_named_users_than_the_caps_are_said_on_the_page(tmp_audit_store, monkeypatch):
     audit_store.run_migrations()
     monkeypatch.setattr(cap, "MAX_APPS", 2)
-    monkeypatch.setattr(cap, "MAX_GROUPS", 1)
+    monkeypatch.setattr(cap, "MAX_GROUPS", 1)   # one unlisted named group is fetched, the rest are counted
     monkeypatch.setattr(cap, "MAX_REFERENCED_USERS", 0)
     fake = FakeOkta()
+    from test_okta_apps_policies_5610 import A_WIKI
+    fake.app_groups[A_WIKI] += [{"id": "00gGONEMORE0000000001", "priority": 2}, {"id": "00gGONEMORE0000000002", "priority": 3}]   # named, deleted, not in the list
     fake.rules[next(iter(fake.rules))][0]["conditions"] = {"people": {"users": {"include": ["00uNAMED00000000001", "00uNAMED00000000002"]}}}
     cap.capture_and_store(ENV, fake)
     ln._MODEL_CACHE.clear()
@@ -613,3 +615,151 @@ def test_an_unreadable_setting_file_is_warned_about_once_not_on_every_call(tmp_a
     open(engine._apps_policies_setting_path(), "w").write("{still broken")      # the file changed: reported again
     engine.get_apps_policies_capture(ENV)
     assert len(warnings) == 2
+
+
+# -- 5.61.0 all groups: every group is listed, members are read for a bounded number, named first ---------------------------------
+from test_okta_apps_policies_5610 import CONTRACTORS, EVERYONE, GONE, LONELY, P_OAMP  # noqa: E402
+
+
+class CountingGroups(FakeOkta):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.member_reads, self.group_gets, self.list_calls = [], [], 0
+
+    def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+        base = path.split("?")[0]
+        if base == "/api/v1/groups":
+            self.list_calls += 1
+        parts = base.strip("/").split("/")
+        if len(parts) == 5 and parts[2] == "groups" and parts[4] == "users":
+            self.member_reads.append(parts[3])
+        return super().list_all(path, list_key, max_items, stop_at_cap)
+
+    def request(self, method, path, body=None, return_headers=False):
+        parts = path.strip("/").split("/")
+        if len(parts) == 4 and parts[2] == "groups":
+            self.group_gets.append(parts[3])
+        return super().request(method, path, body, return_headers)
+
+
+def _directory(fake, budget=None):
+    pol = cap.capture_policies(fake)
+    apps = cap.capture_apps(fake)
+    return cap.capture_directory(fake, [o for k, o in pol["items"] if k.startswith("policy:")], [o for k, o in apps["items"] if k.startswith("app_assignments:")], budget)
+
+
+def test_a_group_nothing_names_still_appears_and_the_list_is_one_call_not_one_per_group(tmp_audit_store):
+    fake = CountingGroups()
+    result = _directory(fake)
+    items = dict(result["items"])
+    assert items[f"group:{LONELY}"]["named"] is False and items[f"group:{LONELY}"]["name"] == "Unreferenced group"
+    assert items[f"group:{STAFF}"]["named"] is True
+    assert fake.list_calls == 1 and fake.group_gets == [GONE]        # only the deleted, named one is fetched alone
+    assert result["meta"]["groups_listed"] == 4 and result["meta"]["groups_total"] == 5 and result["meta"]["missing_groups"] == 1
+
+
+def test_the_members_of_everyone_are_never_read(tmp_audit_store):
+    fake = CountingGroups()
+    items = dict(_directory(fake)["items"])
+    assert EVERYONE not in fake.member_reads and items[f"group:{EVERYONE}"]["members_state"] == "everyone"
+    assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS, LONELY])   # every other listed group
+
+
+def test_past_the_member_read_limit_a_group_is_listed_as_not_read_never_as_empty_and_named_ones_come_first(tmp_audit_store, monkeypatch):
+    monkeypatch.setattr(cap, "MAX_GROUP_MEMBER_READS", 2)
+    fake = CountingGroups()
+    result = _directory(fake)
+    items = dict(result["items"])
+    assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS])        # the two named groups; the unnamed one is not read
+    lonely = items[f"group:{LONELY}"]
+    assert lonely["members_state"] == "not_read" and lonely["members"] == [] and result["meta"]["groups_members_not_read"] == 1
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta())         # the page, with the same limit still in force
+    ln._MODEL_CACHE.clear()
+    report = ln.build_report(ENV)
+    assert any("Members were not read for 1 groups" in n and "up to 2 groups per capture" in n for n in report["notes"])
+    row = next(g for g in report["groups"] if g["id"] == LONELY)
+    assert row["named"] is False and row["members_state"] == "not_read" and row["members_read"] == 0
+    assert report["summary"]["groups"]["named"] == 4 and report["summary"]["groups"]["referenced"] == 5
+
+
+def test_an_unread_group_gives_unknown_never_a_false_no(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "MAX_GROUP_MEMBER_READS", 0)
+    cap.capture_and_store(ENV, FakeOkta())
+    ln._MODEL_CACHE.clear()
+    model = ln.get_model(ENV)
+    assert model.people_match({"people": {"groups": {"include": [LONELY]}}}, U_ALEX) == "unknown"
+
+
+def test_a_deleted_named_group_still_shows_as_missing_when_the_list_works(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta())
+    ln._MODEL_CACHE.clear()
+    report = ln.build_report(ENV)
+    gone = next(g for g in report["groups"] if g["id"] == GONE)
+    assert gone["missing"] is True and report["summary"]["groups"]["deleted"] == 1
+
+
+def test_when_the_time_runs_out_in_the_member_reads_the_rest_are_marked_not_read_and_the_directory_is_kept(tmp_audit_store):
+    audit_store.run_migrations()
+    clock = _Clock()
+
+    class SlowMembers(CountingGroups):
+        def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+            out = super().list_all(path, list_key, max_items, stop_at_cap)
+            if "/users" in path and "/groups/" in path:
+                clock.now += 600          # each member read takes 10 minutes of the fake clock
+            return out
+    fake = SlowMembers()
+    budget = cap.Budget(15 * 60, clock)
+    result = _directory(fake, budget)
+    items = dict(result["items"])
+    states = {gid: items[f"group:{gid}"]["members_state"] for gid in (STAFF, CONTRACTORS, LONELY, EVERYONE)}
+    assert states[EVERYONE] == "everyone" and list(states.values()).count("not_read") >= 1 and list(states.values()).count("read") >= 1
+    assert result["meta"]["members_time_expired"] is True and result["meta"]["groups_members_not_read"] >= 1
+    assert result["status"] == "ok" and f"group:{GONE}" in items                               # the directory is stored, not lost
+    assert all(items[f"group:{g}"]["members"] == [] for g in (STAFF, CONTRACTORS, LONELY) if states[g] == "not_read")
+
+
+def test_a_token_that_cannot_list_groups_falls_back_to_the_named_ones(tmp_audit_store):
+    fake = CountingGroups(fail={"group_list": _err(403, "E0000006")})
+    result = _directory(fake)
+    items = dict(result["items"])
+    assert LONELY not in {k.split(":", 1)[1] for k in items} and f"group:{STAFF}" in items and any(u["part"] == "group_list" for u in result["meta"]["unreadable"])
+
+
+# -- the handoff's other notes: already handled ---------------------------------------------------------------------------------
+def test_the_account_management_policy_is_never_asked_for_mappings_and_a_400_there_would_be_not_applicable(tmp_audit_store):
+    asked = []
+
+    class Strict(FakeOkta):
+        def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+            if "/mappings" in path:
+                asked.append(path)
+                if P_OAMP in path:
+                    raise _err(400, "E0000001", "not supported in the Okta account management policy")
+            return super().list_all(path, list_key, max_items, stop_at_cap)
+    result = cap.capture_policies(Strict())
+    policy = dict(result["items"])[f"policy:{P_OAMP}"]
+    assert policy["mappings_state"] == "not_supported_by_okta" and policy["app_ids"] is None
+    assert not any(P_OAMP in p for p in asked) and result["meta"]["unreadable"] == []
+
+
+def test_a_400_for_a_policy_type_the_org_does_not_offer_is_noted_not_an_error(tmp_audit_store):
+    result = cap.capture_policies(FakeOkta())
+    assert "DEVICE_SIGNAL_COLLECTION" in result["meta"]["unavailable_types"] and result["meta"]["unreadable"] == []
+
+
+def test_okta_first_party_policy_with_no_app_is_not_a_policy_no_app_uses(tmp_audit_store):
+    audit_store.run_migrations()
+    fake = FakeOkta()
+    dashboard = {"id": "rstDASHBOARD00000001", "name": "Okta Dashboard", "status": "ACTIVE", "priority": 9, "system": True, "conditions": None,
+                 "type": "ACCESS_POLICY", "_embedded": {"resourceType": "APP"}}
+    fake.policies["ACCESS_POLICY"].append(dashboard)
+    fake.rules[dashboard["id"]] = []
+    fake.mappings[dashboard["id"]] = []
+    cap.capture_and_store(ENV, fake)
+    ln._MODEL_CACHE.clear()
+    unused = [o["label"] for o in ln.build_report(ENV)["observations"] if o["code"] == "policy_unused"]
+    assert "Okta Dashboard" not in unused and "Nobody uses this" in unused          # a real unused policy is still a candidate

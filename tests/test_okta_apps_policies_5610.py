@@ -14,6 +14,7 @@ EVERYONE = "00gEVERYONE0000001"
 STAFF = "00gSTAFF000000000001"
 CONTRACTORS = "00gCONTRACTORS00001"
 GONE = "00gDELETED00000000001"
+LONELY = "00gLONELY0000000000001"
 U_ALEX, U_SAM, U_KIM = "00uALEX0000000000001", "00uSAM00000000000001", "00uKIM00000000000001"
 P_GLOBAL, P_APP, P_APP_UNUSED, P_OAMP, P_MFA = "00pGLOBAL00000000001", "rstAPPPOLICY000000001", "rstUNUSED00000000001", "rstOAMP0000000000001", "00pMFA000000000000001"
 A_CRM, A_WIKI, A_BARE = "0oaCRM0000000000001", "0oaWIKI000000000001", "0oaBARE000000000001"
@@ -93,6 +94,7 @@ class FakeOkta:
             STAFF: {"id": STAFF, "type": "OKTA_GROUP", "created": "c", "lastMembershipUpdated": "m", "profile": {"name": "Staff", "description": "Employees"}},
             EVERYONE: {"id": EVERYONE, "type": "BUILT_IN", "profile": {"name": "Everyone", "description": "All users"}},
             CONTRACTORS: {"id": CONTRACTORS, "type": "OKTA_GROUP", "profile": {"name": "Contractors", "description": ""}},
+            LONELY: {"id": LONELY, "type": "OKTA_GROUP", "profile": {"name": "Unreferenced group", "description": ""}},   # named by nothing
         }
         self.members = {STAFF: [USERS[U_ALEX], USERS[U_SAM]], CONTRACTORS: [USERS[U_KIM]]}
         self.devices = [
@@ -145,6 +147,9 @@ class FakeOkta:
                 for d in devices:
                     d.pop("_embedded", None)
             return devices
+        if base == "/api/v1/groups":
+            self._fail("group_list")
+            return [{**g, "_links": {}} for g in self.groups.values()]
         if len(parts) == 5 and parts[2] == "groups" and parts[4] == "users":
             self._fail("group_members")
             if self.big_group and parts[3] == STAFF:
@@ -294,7 +299,8 @@ def test_directory_reads_only_the_groups_and_users_that_are_named(tmp_audit_stor
     apps = cap.capture_apps(fake)
     result = cap.capture_directory(fake, [o for k, o in pol["items"] if k.startswith("policy:")], [o for k, o in apps["items"] if k.startswith("app_assignments:")])
     items = dict(result["items"])
-    assert set(k for k in items if k.startswith("group:")) == {f"group:{g}" for g in (STAFF, EVERYONE, CONTRACTORS, GONE)}
+    assert set(k for k in items if k.startswith("group:")) == {f"group:{g}" for g in (STAFF, EVERYONE, CONTRACTORS, GONE, LONELY)}  # every group, named or not
+    assert items[f"group:{LONELY}"]["named"] is False and items[f"group:{STAFF}"]["named"] is True
     assert items[f"group:{EVERYONE}"]["members_state"] == "everyone" and items[f"group:{EVERYONE}"]["members"] == []
     assert items[f"group:{GONE}"]["missing"] is True and result["meta"]["missing_groups"] == 1
     assert items[f"group:{STAFF}"]["members"] == sorted([U_ALEX, U_SAM])
