@@ -30,8 +30,9 @@ export function writePane(w: number): void {
   if (id) try { store()?.setItem(`${PREFIX}${id}.pane`, String(snapPane(w))) } catch { /* a full or blocked store only loses the preference */ }
 }
 
-/** Ties what is kept here to the person signed in. `subject` is hashed with a salt kept only here, and neither the subject nor the hash leaves the
- * browser; when the hash differs from the one stored (another person signed in on this browser, or a session that ended without Log out), everything is
+/** Ties what is kept here to the person signed in. `subject` is the gate's opaque subject (never an e-mail address: whoami's `sub`), hashed with a salt kept
+ * only here; neither the subject nor the hash leaves the browser. Residual risk, accepted: the salt sits beside the hash, so someone who can read this browser's
+ * storage AND holds a list of the organisation's subjects could confirm which one used the map last on it. It is pseudonymous, not a name, and it is all there is; when the hash differs from the one stored (another person signed in on this browser, or a session that ended without Log out), everything is
  * removed first. Without WebCrypto nothing is bound. Resolves to true when it cleared. */
 export async function bindPrefsToPerson(subject: string | null | undefined): Promise<boolean> {
   const s = store()

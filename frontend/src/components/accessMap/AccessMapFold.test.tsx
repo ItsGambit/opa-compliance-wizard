@@ -49,3 +49,17 @@ describe('Okta groups folded into the OPA card (resource group, Who can reach it
     expect(within(tree).queryByRole('treeitem', { name: /^PAM_Linux_Fleet_Sudo, okta_group/ })).toBeNull()
   })
 })
+
+describe('what the map keeps in the browser', () => {
+  it('ties it to the sign-in\'s opaque subject, and keeps neither the subject nor the e-mail address', async () => {
+    localStorage.clear()
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: 'admin@example.com', sub: 'opaque-subject-1', is_local: false, is_admin: true })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-canvas')
+    await waitFor(() => expect(localStorage.getItem('ocw.amap.person')).toMatch(/^[0-9a-f]{64}$/))
+    const all = Object.entries(localStorage).map(([k, v]) => `${k}=${v}`).join(' ')
+    expect(all).not.toContain('admin@example.com')
+    expect(all).not.toContain('opaque-subject-1')
+  })
+})
+

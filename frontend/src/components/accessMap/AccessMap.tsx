@@ -71,6 +71,10 @@ function useWidth(ref: React.RefObject<HTMLElement | null>): number {
 
 /** The most nodes the map opens with (spec 5.62.0): a bigger branch opens closed with its count, and the reader opens it. */
 export const OPENING_BUDGET = 40
+/** The rows the opening walk may draw in all (a stack of ten rows is one node of the budget above, but it is ten rows), and the branches it opens in one step. */
+const OPENING_ROWS = 150
+const OPENING_PARALLEL = 8
+const FIRST_PAGE_ROWS = 10
 
 export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
@@ -158,15 +162,21 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         let level = isContainer ? [] : all.filter(x => opens(x.node))
         let total = 1 + resp.children.length
         // the opening budget of the spec: at most 40 nodes drawn, on every screen size
+        // A stack counts as one node of the budget, but it draws up to ten rows and costs a request: so the rows drawn are capped too, and no more than a
+        // few branches open at once (design review M-1 and fix-check N3).
+        let real = 1 + resp.children.length
         for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {
+          level = level.slice(0, OPENING_PARALLEL)
           const projected = level.reduce((sum, x) => sum + cost(x.node), 0)
-          if (total + projected > OPENING_BUDGET) break
+          const projectedRows = level.reduce((sum, x) => sum + Math.min(FIRST_PAGE_ROWS, x.node.child_count), 0)
+          if (total + projected > OPENING_BUDGET || real + projectedRows > OPENING_ROWS) break
           const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
           if (gen !== generation.current) return
           const nextLevel: typeof level = []
           for (const pg of pages) if (pg) {
             t = applyChildren(t, pg.x.path, pg.r, false)
             total += endsChain(pg.x.node) ? 1 : pg.r.children.length
+            real += pg.r.children.length
             for (const c of pg.r.children) if (opens(c)) nextLevel.push({ path: `${pg.x.path}>${c.key}`, node: c })
           }
           setTree(t)
@@ -327,7 +337,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const closeDetails = () => { const p = selected; setSelected(null); if (p) setFocusPath(p); setTimeout(() => wrap.current?.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(p ?? '')}"]`)?.focus(), 0) }
 
   // what this browser kept belongs to one person: when another signs in, it goes
-  useEffect(() => { void bindPrefsToPerson(who?.email).then(cleared => { if (cleared) setPaneWidth(readPane()) }) }, [who?.email])
+  useEffect(() => { void bindPrefsToPerson(who?.sub).then(cleared => { if (cleared) setPaneWidth(readPane()) }) }, [who?.sub])
 
   // -- picking where to start -----------------------------------------------------------------------------------------------------
   const setStart = (key: string | null, nextDir?: MapDir, container?: MapNode['container']) => {

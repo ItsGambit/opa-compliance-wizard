@@ -106,12 +106,11 @@ export function MapDetails({ chain, dir, resp, loading, mode, paneWidth = 432, o
           onKeyDown={e => {
             // the sheet is modal: Tab and Shift+Tab stay inside it while it is open
             if (e.key !== 'Tab') return
-            const f = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+            const f = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
             if (!f.length) return
             const first = f[0], last = f[f.length - 1]
             if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
             else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
-            else if (!e.currentTarget.contains(document.activeElement)) { e.preventDefault(); first.focus() }
           }}>
           <div className="px-4 pt-5 pb-2.5 border-b border-border-sub">{header}</div>
           <div className="overflow-auto px-4 py-3" aria-busy={loading}>{body}</div>
