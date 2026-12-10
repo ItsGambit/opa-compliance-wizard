@@ -556,7 +556,7 @@ def test_after_a_timeout_the_parts_that_were_not_reached_say_they_were_not_read(
     changed.policies["OKTA_SIGN_ON"] = []
     cap.capture_and_store(ENV, changed, captured_at=cap.oa._iso(now), budget_secs=15 * 60, clock=changed.clock, read_at=now)
     last, kinds = _read_info()
-    assert set(kinds) == {cap.KIND_POLICIES, cap.KIND_DIRECTORY, cap.KIND_DEVICES, cap.KIND_APPS}     # all four were read on day 1 ...
+    assert set(kinds) == {cap.KIND_POLICIES, cap.KIND_DIRECTORY, cap.KIND_DEVICES, cap.KIND_APPS} | set(cap.GROUP_KINDS)     # all of them were read on day 1 ...
     assert kinds[cap.KIND_POLICIES] > kinds[cap.KIND_DIRECTORY]                                       # ... only policies were read on day 2
     ln._MODEL_CACHE.clear()
     notes = ln.build_report(ENV, last_read=last, last_read_kinds=kinds)["notes"]

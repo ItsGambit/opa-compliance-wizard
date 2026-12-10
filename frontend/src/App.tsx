@@ -401,7 +401,8 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'okta_apps' && <OktaAppsPoliciesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}
           {activeTab === 'access' && <AccessExplorer subTab={accessSubTab} onSubTabChange={setAccessSubTab} onOpenEnvironments={() => openSettings('environments')} canAdmin={canAdmin}
-            usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })} />}
+            usersStatuses={route.statuses} onUsersStatusesChange={statuses => navigate({ tab: 'access', accessSubTab: 'users', statuses })}
+            mapRoute={route.map} onMapRouteChange={map => navigate({ tab: 'access', accessSubTab: 'map', map })} />}
           {activeTab === 'builder' && <FolderBuilder />}
           {activeTab === 'audit_log' && canAdmin && <AuditLogPage />}
           {activeTab === 'logs' && canAdmin && <ObsErrorBoundary page="Logs" bareHref="#/logs" bareLabel="Open Logs without filters" resetKey={JSON.stringify(route.obsQuery)}><LogsPage query={route.obsQuery} onQueryChange={q => navigate({ tab: 'logs', obsQuery: q })} /></ObsErrorBoundary>}

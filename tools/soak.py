@@ -42,6 +42,26 @@ def route_samples():
     return sorted({r.sample for r in module.ROUTES.values() if r.method == "GET"})
 
 
+SEED = """
+import os, sys
+sys.path.insert(0, os.environ["SOAK_REPO"]); sys.path.insert(0, os.environ["SOAK_REPO"] + "/tests")
+import create_secret_folders as engine
+import audit_store
+engine.keyring_set = lambda *a, **k: None
+engine.keyring_get = lambda *a, **k: None
+audit_store.run_migrations()
+_, env_id = engine.upsert_environment("dev", {"base_domain": "a.example.com", "team_name": "t", "key_id": "k", "key_secret": "s", "okta_url": "https://a.example.com", "okta_api_token": "tok"}, owner=os.environ["SOAK_OWNER"])
+import access_map_fixture as fx
+fx.seal(env=env_id); fx.seal_okta(env=env_id)
+print(env_id)
+"""
+MAP_PATHS = ["/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex",
+             "/api/environments/dev/access_map/expand?node=group:g-eng&dir=in&via=resource:s1&limit=100",
+             "/api/environments/dev/access_map/paths?root=user:ou-alex&dir=out&detail=1&limit=500",
+             "/api/environments/dev/access_map/find?root=user:ou-alex&dir=out&target=resource:s1",
+             "/api/environments/dev/access_map/search?kind=user&q=al"]
+
+
 def _read_proc(pid):
     """(open files, threads, rss MB) of a process, from /proc (Linux) or lsof and ps (macOS)."""
     if os.path.isdir(f"/proc/{pid}/fd"):
@@ -65,6 +85,12 @@ def run(root, seconds=600, threads=8, out=print):
     sock.close()
     env = dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_AUDIT_DB_PATH=tmp + "/audit_store.db", HOME=tmp, OPA_DATA_DIR=tmp,
                DEPLOYMENT_MODE="hosted", NGINX_PROXY_SECRET=SECRET, PYTHONDONTWRITEBYTECODE="1")
+    # 5.62.0: a seeded environment with a sealed OPA state and an Okta push, so the Access map routes build, save and serve a real index under load
+    seeded = subprocess.run([sys.executable, "-c", SEED], env=dict(env, SOAK_REPO=str(REPO), SOAK_OWNER="00uSOAKADMIN"), cwd=str(REPO), capture_output=True, text=True)
+    if seeded.returncode != 0:
+        out("soak: could not seed the Access map data: " + seeded.stderr.strip()[-300:])
+        return 2
+    paths = paths + MAP_PATHS
     proc = subprocess.Popen([sys.executable, str(Path(root) / "server" / "serve.py"), "--port", str(port), "--no-browser"],
                             env=env, cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -78,6 +104,20 @@ def run(root, seconds=600, threads=8, out=print):
                     out("soak: the server did not start")
                     return 2
                 time.sleep(0.2)
+        # the map must build in the background and then answer: a build that never finishes fails the soak
+        built = False
+        for _ in range(300):
+            try:
+                body = urllib.request.urlopen(urllib.request.Request(base + MAP_PATHS[0], headers=HEADERS), timeout=15).read()
+                if b'"state": "ok"' in body or b'"state":"ok"' in body:
+                    built = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.2)
+        if not built:
+            out("soak: FAIL, the Access map was not built in the background")
+            return 1
         start_files, start_threads, _ = _read_proc(proc.pid)
         stop = threading.Event()
         count = [0]

@@ -29,7 +29,7 @@ export function pageMeta({ tab, reportsSubTab, updatesSubtitle }: PageMetaInput)
       return { group: 'Evidence', ...m }
     }
     case 'access':
-      return { group: 'Evidence', title: 'Access Explorer', subtitle: 'Who can reach what in OPA: resource groups, projects, resources, policies, relationships, users and groups, resolved from the stored OPA scan. Live lookups (last accessed, resource evidence) say so where they appear.' }
+      return { group: 'Evidence', title: 'Access Explorer', subtitle: 'Who can reach what in OPA, and how they come to have it: from a person in Okta, through groups and policies, to servers and secrets. The Access map draws it; the other tabs list resource groups, projects, resources, policies, relationships, users and groups from the stored OPA scan.' }
     case 'builder':
       return { group: 'Build', title: 'Folder Builder', subtitle: 'Pick or create a resource group and project, build the folder tree, then preview and create.' }
     case 'audit_log':

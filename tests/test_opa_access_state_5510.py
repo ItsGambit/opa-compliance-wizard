@@ -16,7 +16,7 @@ from test_okta_routes_5500 import _audit_actions
 from test_okta_admins_5500 import _model
 
 ENV = "77777777-7777-7777-7777-777777777777"
-RESOURCE_NAME = "Payments Production Vault"  # a resource name: it must never reach the sealed items
+RESOURCE_NAME = "Payments Production Vault"  # a fictional resource name; since 5.62.0 it is sealed (Access map labels)
 
 
 def _scan():
@@ -55,12 +55,21 @@ def test_items_are_per_user_group_and_policy_with_ids_only_for_resources(db):
     assert items["group:g-admins"] == {"id": "g-admins", "name": "PAM-Admins", "roles": ["end_user", "pam_admin"], "member_count": 1}
     p = items["policy:p1"]
     assert p["active"] is True and p["principal_group_ids"] == ["g-users"] and p["relationship_ids"] == ["rel1"]
-    assert p["rules"] == [{"resource_type": "secret_based_resource", "resource_kinds": ["secret_folder"], "privilege_flags": ["list", "secret_reveal"],
+    assert p["rules"] == [{"name": "r", "privileges": [{"type": "secret", "flags": ["list", "secret_reveal"]}], "conditions": [],
+                           "resource_type": "secret_based_resource", "resource_kinds": ["secret_folder"], "privilege_flags": ["list", "secret_reveal"],
                            "resolved_project_ids": ["pr1"], "resolved_resource_ids": ["s1"]}]
-    blob = json.dumps(items)
-    assert RESOURCE_NAME not in blob  # resource and project names stay in the stored scan and the exports
-    for denied in engine.MODEL_REDACTED_KEYS - {"value"}:
-        assert f'"{denied}"' not in blob.lower()
+    chunk = items["resources:00000"]  # 5.62.0: names are sealed in chunks so the Access map can label what it draws
+    assert chunk["entries"] == [{"id": "s1", "kind": "secret_folder", "name": RESOURCE_NAME, "project_id": "pr1", "project_name": RESOURCE_NAME}]
+    def _keys(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                yield str(k).lower()
+                yield from _keys(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from _keys(v)
+
+    assert not (engine.MODEL_REDACTED_KEYS - {"value"}) & set(_keys(items))  # a privilege type may be called "secret"; a KEY never is
     assert items["summary:counts"]["counts"]["opa.policies"] == 2 and items["summary:counts"]["unreadable_sections"] == []
 
 
@@ -177,3 +186,86 @@ def test_the_sealed_state_is_audited_with_the_same_trigger_as_the_other_captures
     rows = [r for r in rig.audit(tmp_audit_log) if r["action"] == "okta_snapshot.captured"]
     assert {r["details"]["kind"]: r["details"]["trigger"] for r in rows if r["details"]["kind"] in ("opa_access_state", "okta_admins", "inventory_counts")} \
         == ({"opa_access_state": expected} if parts else {"opa_access_state": expected, "okta_admins": expected, "inventory_counts": expected})
+
+
+def _scan_with_assignments():
+    model = _scan()
+    model["relationships"] = [{"id": "rel1", "name": "Safe_Owners"}]
+    model["assignments"] = [{"id": "as1", "name": "Finance", "relationship_assignments": [{"relationship": {"id": "rel1", "name": "Safe_Owners"}, "principal": {"id": "g-admins", "name": "PAM-Admins"}}],
+                             "resolved_resources": [{"kind": "resolved", "id": "f9", "name": "Finance vault", "resource_kind": "relationship_assignment:secret_folder"}, {"kind": "condition", "description": "x"}]}]
+    return model
+
+
+def test_relationships_and_assignments_are_sealed_with_their_group_and_resources(db):
+    items = _items(oas.capture_if_due(ENV, _scan_with_assignments()))
+    assert items["relationships:00000"] == {"kind": "relationship_chunk", "entries": [{"id": "rel1", "name": "Safe_Owners"}]}
+    assert items["assignments:00000"] == {"kind": "assignment_chunk", "entries": [{"id": "as1", "name": "Finance", "resource_ids": ["f9"],
+                                                                                   "grants": [{"relationship_id": "rel1", "relationship_name": "Safe_Owners", "principal_group_id": "g-admins"}]}]}
+    assert {"id": "f9", "kind": "relationship_assignment:secret_folder", "name": "Finance vault", "project_id": None, "project_name": None} in items["resources:00000"]["entries"]
+
+
+def test_resource_chunks_stay_small_and_hold_every_entry_once(db, monkeypatch):
+    monkeypatch.setattr(oas, "RESOURCE_CHUNK_ENTRIES", 3)
+    model = _scan()
+    model["projects"] = [{"id": f"pr{i:03d}", "name": f"Project {i}"} for i in range(10)]
+    snap = oas.capture_if_due(ENV, model)
+    chunks = [v for k, v in _items(snap).items() if k.startswith("resources:")]
+    ids = [e["id"] for c in chunks for e in c["entries"]]
+    assert len(chunks) >= 4 and len(ids) == len(set(ids)) and {"pr000", "pr009", "s1"} <= set(ids) and all(len(c["entries"]) <= 3 for c in chunks)
+
+
+def test_a_5610_reader_ignores_the_new_item_keys_so_a_rollback_only_loses_the_map(db):
+    """5.61.0 reads this kind only through the generic snapshot store: list, items, diff and export treat every key alike. The new keys
+    (resources:, relationship:, assignment:) must therefore pass through them untouched, and a snapshot without them (an older one) must
+    still be a valid snapshot of the kind."""
+    snap = oas.capture_if_due(ENV, _scan_with_assignments())
+    full = audit_store.get_config_snapshot(ENV, snap["snapshot_id"])
+    keys = {i["key"] for i in full["items"]}
+    assert {"assignments:00000", "relationships:00000", "resources:00000"} <= keys
+    old = audit_store.record_config_snapshot(ENV, oas.KIND, [("user:u1", {"id": "u1"}), ("policy:p1", {"id": "p1", "rules": []})], captured_at="2020-01-01T00:00:00.000Z")
+    assert audit_store.get_config_snapshot(ENV, old["snapshot_id"])["kind"] == oas.KIND
+    assert audit_store.diff_config_snapshots(ENV, old["snapshot_id"], snap["snapshot_id"]) is not None if hasattr(audit_store, "diff_config_snapshots") else True
+
+
+# -- M6: the map's extra items never push a snapshot over its item limit --------------------------------------------------------
+def _many_users(n):
+    model = _scan()
+    model["users"] = [{"id": f"u{i:04d}", "name": f"user{i:04d}@example.com", "status": "ACTIVE", "user_type": "human", "details": {"email": f"user{i:04d}@example.com"}, "groups": [{"id": "g-users"}]} for i in range(n)]
+    model["groups"] = [{"id": "g-users", "name": "Everyone", "roles": []}]
+    model["policies"] = _scan()["policies"][:1]
+    model["relationships"] = [{"id": "rel1", "name": "Safe_Owners"}]
+    model["assignments"] = [{"id": f"as{i:03d}", "name": f"A{i}", "relationship_assignments": [{"relationship": {"id": "rel1"}, "principal": {"id": "g-users"}}],
+                             "resolved_resources": [{"kind": "resolved", "id": f"f{i:03d}", "name": f"F{i}", "resource_kind": "relationship_assignment:secret_folder"}]} for i in range(300)]
+    return model
+
+
+def test_many_assignments_are_chunks_not_one_item_each(db):
+    items, meta = oas.build_items(_many_users(5))
+    keys = [k for k, _o in items]
+    assert sum(1 for k in keys if k.startswith("assignments:")) == 2 and not any(k.startswith("assignment:") for k in keys) and "map_partial" not in meta
+
+
+def test_extra_items_that_do_not_fit_are_left_out_and_the_snapshot_still_seals(db, monkeypatch):
+    monkeypatch.setattr(audit_store, "SNAPSHOT_MAX_ITEMS", 30)
+    model = _many_users(24)           # 24 users + 1 group + 1 policy + summary = 27 base items: room for 3 extras
+    snap = oas.capture_if_due(ENV, model)
+    assert snap is not None and snap["status"] == "ok" and snap["item_count"] <= 30
+    items = _items(snap)
+    assert sum(1 for k in items if k.startswith("user:")) == 24 and "summary:counts" in items          # the 5.61.0 evidence is never traded for the map
+    assert items["summary:counts"]["map_partial"] and snap["meta"]["map_partial"] == items["summary:counts"]["map_partial"]
+
+
+def test_extras_that_exactly_fit_are_kept_and_nothing_is_marked_partial(db, monkeypatch):
+    items, _meta = oas.build_items(_many_users(24))
+    base = len([k for k, _o in items if not k.startswith(("assignments:", "relationships:", "resources:"))])
+    extras = len(items) - base
+    monkeypatch.setattr(audit_store, "SNAPSHOT_MAX_ITEMS", base + extras)
+    snap = oas.capture_if_due(ENV, _many_users(24))
+    assert snap["item_count"] == base + extras and "map_partial" not in snap["meta"]
+
+
+def test_a_grants_list_that_is_cut_says_so(db):
+    model = _scan_with_assignments()
+    model["assignments"][0]["relationship_assignments"] = [{"relationship": {"id": "rel1"}, "principal": {"id": f"g{i}"}} for i in range(250)]
+    entry = _items(oas.capture_if_due(ENV, model))["assignments:00000"]["entries"][0]
+    assert len(entry["grants"]) == 200 and entry["grants_truncated"] is True

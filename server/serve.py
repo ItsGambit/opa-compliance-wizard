@@ -760,6 +760,11 @@ def _seal_access_state(environment_id, model, built_at, audit_ctx):
         return {"state": "not_due"}
     _audit_for(audit_ctx, "okta_snapshot.captured", {"kind": opa_access_state.KIND, "snapshot_id": snap["snapshot_id"], "status": snap["status"],
                                                       "item_count": snap["item_count"], "trigger": (audit_ctx or {}).get("snapshot_trigger") or (audit_ctx or {}).get("trigger")})
+    try:
+        import access_map
+        access_map.prebuild(environment_id)       # 5.62.0: a new snapshot set is built into the Access map in the background, not on the first request
+    except Exception:
+        pass
     return {"state": "sealed", "snapshot_id": snap["snapshot_id"], "items": snap["item_count"]}
 
 
@@ -2179,7 +2184,8 @@ def _refresh_part_okta(job, ctx):
         return "error", "OPA did not answer; the failure was recorded.", {"snapshot_id": snap["snapshot_id"]}
 
     def do_apps_policies():
-        """5.61.0: Okta policies, applications, groups and users they name, and devices: up to four chained snapshots from one read.
+        """5.61.0: Okta policies, applications, groups and users they name, and devices: up to four chained snapshots from one read; 5.62.0 adds the
+        group rules and the OPA app's group push, read last with their own time (cut short by this part's deadline).
         A refused policy read is recorded as such (the token cannot read policies), never shown as an empty list. Off per environment
         (Sync settings); a kind whose content has not changed is not stored again."""
         import okta_apps_policies
@@ -2189,10 +2195,15 @@ def _refresh_part_okta(job, ctx):
         if left < okta_apps_policies.MIN_BUDGET_SECS + okta_apps_policies.MARGIN_SECS:
             return "skipped", "The Okta scan had almost no time left, so the apps and policies were not read this time; they are read at the next refresh.", {}
         budget = min(okta_apps_policies.CAPTURE_BUDGET_SECS, left - okta_apps_policies.MARGIN_SECS)
-        snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget) if forced
-                 else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget))
+        snaps = (okta_apps_policies.capture_and_store(env_id, okta_client, budget_secs=budget, hard_deadline=deadline) if forced
+                 else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget, hard_deadline=deadline))
         if snaps is None:
             return "skipped", "Okta apps and policies were read recently; they are read again after the next interval.", {}
+        try:
+            import access_map
+            access_map.prebuild(env_id)           # 5.62.0: the Okta groups and push just stored are built into the map in the background
+        except Exception:
+            pass
         for part_kind, part in snaps.items():
             if part.get("unchanged"):
                 _audit_for(audit, "okta_snapshot.verified_unchanged", {"kind": part_kind, "snapshot_id": part["snapshot_id"], "sha256": part.get("sha256"), "trigger": trigger})
@@ -2676,6 +2687,22 @@ class _DbThread(threading.Thread):
             super().run()
         finally:
             audit_store.close_thread_connection()
+
+
+_MAP_OPENED = {}
+_map_opened_lock = threading.Lock()
+
+
+def _map_open_is_new(key, window=60.0):
+    """True unless the same caller opened the same map within the last minute (so a click on the root's details is not a second opening)."""
+    now = time.monotonic()
+    with _map_opened_lock:
+        for k in [k for k, t in _MAP_OPENED.items() if now - t > window]:
+            _MAP_OPENED.pop(k)
+        if key in _MAP_OPENED:
+            return False
+        _MAP_OPENED[key] = now
+        return True
 
 
 class StrictBindHTTPServer(ThreadingHTTPServer):
@@ -3447,6 +3474,54 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return name, meta
 
+    # -- 5.62.0: the Access map (reads the sealed snapshots only; no Okta or OPA call) ------------------------------------------
+    def _serve_access_map(self, op, found, qs):
+        """GET /api/environments/<name>/access_map/{expand,search,paths,find}. Needs view_archive AND live_read (it names people and groups).
+        Opening a map and each search are audited (never the typed text); expanding a branch is not audited one by one."""
+        name, meta = found    # the route has already checked visibility and both capabilities
+        import access_map
+        import audit_store
+        q = lambda key: (qs.get(key) or [""])[0]  # noqa: E731
+        as_of = q("as_of") or None
+        direction = q("dir") or "out"
+        env_id = meta["environment_id"]
+        try:
+            audit_store.normalize_window(None, as_of)
+            if op == "expand":
+                result = access_map.expand(env_id, q("node"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else None, ctx=q("ctx") or None, via=q("via") or None)
+            elif op == "search":
+                result = access_map.search(env_id, q("kind"), q("q")[:100], as_of=as_of, within=q("within") or None, ctx=q("ctx") or None)
+            elif op == "paths":
+                result = access_map.paths(env_id, q("root"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else 50,
+                                          detail=q("detail") == "1", review_only=q("review") == "1", review_first=q("first") == "review")
+            else:
+                result = access_map.find(env_id, q("root"), direction, as_of=as_of, q=q("q")[:100] or None, target=q("target") or None)
+        except access_map.Building as exc:
+            return self._send_json(200, {"state": "building", "started_at": (exc.info or {}).get("started"), "failed": bool((exc.info or {}).get("error")),
+                                         "message": "Building the access map from the latest snapshots."})
+        except ValueError as exc:   # BadRequest is a ValueError
+            return self._send_json(400, {"error": str(exc)})
+        _o, _e, actor_email, actor_sub = self._caller()
+        # What is audited is decided here, never by the client. Every expand names a root: the `via` it sends (the map it is a step of) or, with none,
+        # the node itself. Each root is recorded the first time it is seen within a minute, so a script cannot walk a map without a line for it, and
+        # a script that claims a different `via` on every call leaves a line for every one. A real page's steps all name one `via`: one line.
+        if op == "expand":
+            root = (q("via") or q("node"))[:140]
+            if _map_open_is_new((actor_email, actor_sub, env_id, root, direction, as_of)):
+                self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": root, "dir": direction, "found": result is not None})
+        elif op == "search":
+            self._log_audit_event(actor_email, actor_sub, "access_map.search", {"name": name, "as_of": as_of, "kind": q("kind")[:20], "results": len((result or {}).get("results") or [])})
+        elif op == "find":
+            self._log_audit_event(actor_email, actor_sub, "access_map.find", {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction, "target": bool(q("target")),
+                                                                              "results": len((result or {}).get("results") or (result or {}).get("paths") or [])})
+        elif op == "paths" and q("after") in ("", "0"):
+            # the List (first page) and the detailed rows an export pages through (first page): both read the whole path list of one start
+            self._log_audit_event(actor_email, actor_sub, "access_map.export_read" if q("detail") == "1" else "access_map.list_read",
+                                  {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction})
+        if result is None:
+            return self._send_json(404, {"error": "That item is not in the stored snapshots."})
+        return self._send_json(200, result)
+
     def _serve_overview(self, path, qs, owner_key, engine_owner, local_env_name):
         """GET /api/overview and GET /api/overview/privileged (see the routes in do_GET)."""
         # 5.50.0: counts only (/api/overview), or the audited list of the privileged people behind the
@@ -3974,6 +4049,11 @@ class Handler(SimpleHTTPRequestHandler):
             return None, None
         try:
             counts = audit_store.purge_environment_archive(archive_id)
+            try:
+                import access_map
+                access_map.purge_cache(archive_id)      # 5.62.0: an orphaned archive's built Access map goes with it
+            except Exception:
+                pass
         except ValueError as exc:
             return 409, {"error": str(exc)}
         if not any(counts.values()):
@@ -5026,6 +5106,39 @@ class Handler(SimpleHTTPRequestHandler):
                     "name": name, "as_of": as_of, "state": report["state"], "admins": report["summary"].get("admins"),
                     "snapshot_id": (report.get("as_of_snapshot") or {}).get("snapshot_id")})
                 return self._send_json(200, report)
+
+            # 5.62.0: the Access map (tracker #158): expand one node a page at a time, search, the list view's rows, and "find in this map".
+            if path.startswith("/api/environments/") and path.endswith("/access_map/expand"):
+                found = self._environment_from_tail(path, "/access_map/expand", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("expand", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/search"):
+                found = self._environment_from_tail(path, "/access_map/search", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("search", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/paths"):
+                found = self._environment_from_tail(path, "/access_map/paths", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("paths", found, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/access_map/find"):
+                found = self._environment_from_tail(path, "/access_map/find", engine_owner)
+                if found is None:
+                    return
+                if self._capability_refused(engine_owner, found[1]["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_access_map("find", found, qs)
 
             if path.startswith("/api/environments/") and path.endswith("/okta_apps_policies/links"):
                 # 5.61.0: what one user, group, app, policy or device is linked to, from the stored snapshots (no Okta call).
@@ -6373,6 +6486,25 @@ class Handler(SimpleHTTPRequestHandler):
                 running_since = None if started else _capture_state(meta["environment_id"]).get("started_at")
                 return self._send_json(200, {"started": started, "already_running": not started, **({"started_at": running_since} if running_since else {})})
 
+            if path.startswith("/api/environments/") and path.endswith("/access_map/export_log"):
+                # 5.62.0: the image, the PDF and the CSV are built in the browser; this records that one was taken (format, root, counts drawn and left out).
+                found = self._environment_from_tail(path, "/access_map/export_log", engine_owner)
+                if found is None:
+                    return
+                name, _meta = found
+                if self._capability_refused(engine_owner, _meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                fmt, root, as_of = payload.get("format"), payload.get("root"), payload.get("as_of")
+                counts = {k: payload.get(k) for k in ("drawn", "omitted")}
+                if fmt not in ("png", "pdf", "csv") or not isinstance(root, str) or len(root) > 140 or (as_of is not None and (not isinstance(as_of, str) or len(as_of) > 40)):
+                    return self._send_json(400, {"error": "format must be png, pdf or csv, with the root as kind:id"})
+                for key, value in counts.items():
+                    if not isinstance(value, dict) or len(value) > 8 or any(not isinstance(k, str) or len(k) > 20 or not isinstance(v, int) or isinstance(v, bool) or v < 0 for k, v in value.items()):
+                        return self._send_json(400, {"error": f"{key} must be counts by kind"})
+                self._log_audit_event(actor_email, actor_sub, "access_map.exported", {"name": name, "format": fmt, "root": root, "dir": "in" if payload.get("dir") == "in" else "out",
+                                                                                      "as_of": as_of, "drawn": counts["drawn"], "omitted": counts["omitted"]})
+                return self._send_json(200, {"logged": True})
+
             if path.startswith("/api/environments/") and path.endswith("/okta_admins/export_log"):
                 # The CSV / Markdown export itself is built in the browser; this records that one was taken.
                 found = self._environment_from_tail(path, "/okta_admins/export_log", engine_owner)
@@ -7207,6 +7339,8 @@ def main():
         monitor.degraded_reasons.append({"part": "database", "why": "The archive could not be opened at start-up."})
         monitor.breaker.note_failure(); monitor.breaker.note_failure(); monitor.breaker.note_failure()
     _install_health_hooks()
+    import access_map
+    access_map.set_background(True)    # 5.62.0: an Access map that is not built yet is built in the background; requests answer "building" at once
     monitor.start_up()
     monitor.marker.install_hooks(log_fn=_health_log, updater_switching_fn=obs_health.updater_switching)
     _sweep_orphaned_scans()

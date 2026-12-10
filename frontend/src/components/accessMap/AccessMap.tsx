@@ -1,0 +1,562 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Download, List as ListIcon, Network, Search, X } from 'lucide-react'
+import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, logMapExport } from '../../api/client'
+import { useWhoami } from '../../api/hooks'
+import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSnapshots } from '../../types/accessMap'
+import { toast } from '../../hooks/useToast'
+import { COMPACT_MAX_WIDTH } from '../explorer/layout'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer } from '../../utils/accessMapText'
+import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
+import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
+import { downloadTextFile, toCsv } from '../../utils/export'
+import { formatDateTimeZone } from '../../utils/format'
+import type { MapRoute } from '../../utils/route'
+import { ActionMenu } from '../ActionMenu'
+import { StatusBadge } from '../StatusBadge'
+import { MapCanvas } from './MapCanvas'
+import { MapDetails } from './MapDetails'
+import { MapList } from './MapList'
+import { legendFor } from './mapLegend'
+import { bakeSvg, composeExportSvg, downloadPng, lightHost, printPage } from './mapExport'
+import { createRoot } from 'react-dom/client'
+
+// The Access map tab of the Access Explorer (5.62.0, tracker #158): pick a person, an Okta group, an OPA group, a policy or a server, and see
+// every CONFIGURED path to the other end of the chain, drawn left to right and as a list. It reads the sealed snapshots only, one node's
+// children at a time; it never loads the whole access model and never says whether a connection would succeed.
+
+const START_KINDS: { value: MapKind; label: string }[] = [
+  { value: 'user', label: 'Person' }, { value: 'group', label: 'OPA group' }, { value: 'okta_group', label: 'Okta group' }, { value: 'policy', label: 'Policy' }, { value: 'resource', label: 'Server or other resource' },
+]
+
+interface Props {
+  environment: string
+  route: MapRoute
+  onRoute: (r: MapRoute) => void
+  onOpenTab: (node: MapNode) => void
+}
+
+/** The map for the newest snapshots is still being built (and no older one is kept): the caller says so and asks again later. */
+class Rebuilding extends Error {
+  startedAt: string | null
+  failed: boolean
+  constructor(startedAt: string | null, failed: boolean) { super('The access map is being built'); this.startedAt = startedAt; this.failed = failed }
+}
+function ready<T extends { state: string }>(r: T | MapBuilding): T {
+  if (isBuilding(r)) throw new Rebuilding(r.started_at, r.failed)
+  return r
+}
+
+function useWidth(ref: React.RefObject<HTMLElement | null>): number {
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const measure = () => setW(el.clientWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [ref])
+  return w
+}
+
+export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
+  const wrap = useRef<HTMLDivElement>(null)
+  const width = useWidth(wrap)
+  const compact = width > 0 && width < COMPACT_MAX_WIDTH
+  const { data: who } = useWhoami()
+  const start = route.start
+  const dir = route.dir
+  const asOf = route.asOf
+  const [view, setView] = useState<'map' | 'list'>('map')
+  const [tree, setTree] = useState<MapTree | null>(null)
+  const treeRef = useRef<MapTree | null>(null)
+  treeRef.current = tree
+  const [snapshots, setSnapshots] = useState<MapSnapshots | null>(null)
+  const [state, setState] = useState<'idle' | 'loading' | 'building' | 'ok' | 'no_snapshot' | 'not_found' | 'error'>('idle')
+  const [buildingSince, setBuildingSince] = useState<string | null>(null)
+  const [buildFailed, setBuildFailed] = useState(false)
+  const [reloadTick, setReloadTick] = useState(0)
+  const [errorText, setErrorText] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [focusPath, setFocusPath] = useState<string | null>(null)
+  const [fitSignal, setFitSignal] = useState(0)
+  const [announce, setAnnounce] = useState('')
+  const [reviewOnly, setReviewOnly] = useState(false)
+  const [reviewCursor, setReviewCursor] = useState(0)
+  const generation = useRef(0)
+  const listOpenedRef = useRef(false)
+
+  // A phone opens on the List, with Map one tap away.
+  useEffect(() => {
+    if (width > 0 && !listOpenedRef.current) { listOpenedRef.current = true; if (width < COMPACT_MAX_WIDTH) setView('list') }
+  }, [width])
+
+  const hasOkta = !!snapshots?.okta.has_push
+  const root = tree ? tree.nodes[tree.rootPath].node : null
+
+  const say = useCallback((t: string) => setAnnounce(t), [])
+
+  // While an older map is served and a newer one is built, ask again every 10 seconds; when the note is gone, redraw from the new one.
+  const newerBuilding = !!snapshots?.stale && state === 'ok'
+  useEffect(() => {
+    if (!newerBuilding || !start) return
+    const id = setInterval(() => {
+      fetchMapExpand(environment, { node: start, dir, asOf, limit: 0 }).then(r => { if (!isBuilding(r) && !r.stale) setReloadTick(n => n + 1) }).catch(() => undefined)
+    }, 10000)
+    return () => clearInterval(id)
+  }, [newerBuilding, environment, start, dir, asOf])
+
+  // -- the first draw: the root, its first page, and the second level when it is small enough ---------------------------------
+  useEffect(() => {
+    if (!start) { setTree(null); setState('idle'); return }
+    const gen = ++generation.current
+    setState('loading'); setSelected(null); setFocusPath(null); setErrorText(null)
+    void (async () => {
+      try {
+        const resp = ready(await fetchMapExpand(environment, { node: start, dir, asOf }))
+        if (gen !== generation.current) return
+        setSnapshots(resp)
+        if (resp.state === 'no_snapshot') { setTree(null); setState('no_snapshot'); return }
+        if (!resp.node) { setTree(null); setState('not_found'); return }
+        let t = applyChildren(newTree(resp.node, dir), newTree(resp.node, dir).rootPath, resp, false)
+        setTree(t); setState('ok'); setFocusPath(t.rootPath); setFitSignal(n => n + 1)
+        // Levels open while the drawing stays at 40 nodes or fewer (a phone: two levels, the rest closed)
+        // A node with more than 10 children stays closed with its count on the junction ("214 servers"); the reader opens it.
+        let level = resp.children.map(c => ({ path: `${t.rootPath}>${c.key}`, node: c })).filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
+        let total = 1 + resp.children.length
+        for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {
+          const projected = level.reduce((sum, x) => sum + Math.min(10, x.node.child_count), 0)
+          if (!compact && total + projected > 40) break
+          const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
+          if (gen !== generation.current) return
+          const nextLevel: typeof level = []
+          for (const pg of pages) if (pg) {
+            t = applyChildren(t, pg.x.path, pg.r, false)
+            total += pg.r.children.length
+            for (const c of pg.r.children) if (c.child_count > 0 && c.child_count <= 10) nextLevel.push({ path: `${pg.x.path}>${c.key}`, node: c })
+          }
+          setTree(t)
+          level = nextLevel
+        }
+        setFitSignal(n => n + 1)      // centre on the root once the opening state is drawn
+      } catch (e) {
+        if (gen !== generation.current) return
+        if (e instanceof Rebuilding) { setTree(null); setState('building'); setBuildingSince(e.startedAt); setBuildFailed(e.failed); return }
+        const status = (e as { status?: number } | null)?.status
+        setState(status === 404 ? 'not_found' : 'error'); setErrorText(status === 403 ? 'The Access map needs the View archive and Live read permissions on this environment. Ask its owner or an administrator.' : (e as Error).message)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [environment, start, dir, asOf, reloadTick])
+
+  // While the map is built in the background the page asks again every few seconds; a failed build waits longer.
+  useEffect(() => {
+    if (state !== 'building') return
+    const id = setTimeout(() => setReloadTick(n => n + 1), buildFailed ? 15000 : 3000)
+    return () => clearTimeout(id)
+  }, [state, buildFailed, reloadTick])
+
+  // Opening a map is audited by the server (a request that names no `via`, or names itself); a step down always names the start as `via`.
+  const fetchChildren = useCallback(async (path: string, append: boolean) => {
+    const t = treeRef.current
+    const v = t?.nodes[path]
+    if (!t || !v) return
+    const gen = generation.current
+    setTree(cur => (cur ? setLoading(cur, path, true) : cur))
+    try {
+      const resp: MapExpandResponse = ready(await fetchMapExpand(environment, { node: v.node.key, dir, asOf, ctx: v.node.ctx, after: append ? (v.next ?? v.childPaths.length) : 0, via: start ?? undefined }))
+      if (gen !== generation.current) return
+      setTree(cur => {
+        if (!cur) return cur
+        const next = applyChildren(cur, path, resp, append)
+        const left = next.nodes[path]
+        say(left.next !== null ? `Showing ${left.childPaths.length.toLocaleString()} of ${resp.total.toLocaleString()}` : next.limitReached ? `This map is at its limit of ${NODE_CEILING} items. Close a branch, or use the List view, which has every path.` : `Showing ${resp.total.toLocaleString()} of ${resp.total.toLocaleString()}`)
+        return next
+      })
+    } catch (e) {
+      if (gen !== generation.current) return
+      setTree(cur => (cur ? setLoading(cur, path, false, (e as Error).message) : cur))
+      say(e instanceof Rebuilding ? 'The access map is being rebuilt. Try again in a moment.' : `Could not load this branch: ${(e as Error).message}`)
+    }
+  }, [environment, dir, asOf, start, say])
+
+  const toggle = useCallback((path: string) => {
+    const v = treeRef.current?.nodes[path]
+    if (!v) return
+    if (v.open) { setTree(cur => (cur ? setOpen(cur, path, false) : cur)); say(`${v.node.label} closed`); return }
+    if (v.loaded) { setTree(cur => (cur ? setOpen(cur, path, true) : cur)); say(`${v.node.label} open`); return }
+    void fetchChildren(path, false)
+  }, [fetchChildren, say])
+
+  const loadMore = useCallback((parent: string) => { void fetchChildren(parent, true) }, [fetchChildren])
+
+  const items = useMemo(() => (tree ? visibleItems(tree) : []), [tree])
+  const rootKind: MapKind = root?.kind ?? 'user'
+
+  // -- the List: the same paths, 50 rows at a time --------------------------------------------------------------------------------
+  const [rows, setRows] = useState<MapPathRow[]>([])
+  const [rowsNext, setRowsNext] = useState<number | null>(null)
+  const [rowsLoading, setRowsLoading] = useState(false)
+  const pathsFirst = useQuery({
+    queryKey: ['map_paths', environment, start, dir, asOf, reviewOnly],
+    queryFn: async () => ready(await fetchMapPaths(environment, { root: start!, dir, asOf, limit: 50, reviewFirst: true, review: reviewOnly })),
+    enabled: !!start && state === 'ok', retry: false, refetchOnWindowFocus: false,
+  })
+  useEffect(() => { if (pathsFirst.data) { setRows(pathsFirst.data.rows); setRowsNext(pathsFirst.data.next) } }, [pathsFirst.data])
+  const totals = pathsFirst.data?.totals
+  const moreRows = async () => {
+    if (rowsNext === null || !start) return
+    setRowsLoading(true)
+    try {
+      const r = ready(await fetchMapPaths(environment, { root: start, dir, asOf, limit: 50, after: rowsNext, reviewFirst: true, review: reviewOnly }))
+      setRows(cur => [...cur, ...r.rows]); setRowsNext(r.next)
+    } finally { setRowsLoading(false) }
+  }
+
+  // -- find in this map -------------------------------------------------------------------------------------------------------
+  const [findText, setFindText] = useState('')
+  const [findResults, setFindResults] = useState<MapNode[] | null>(null)
+  const [findStatus, setFindStatus] = useState<string | null>(null)
+  const [groupFind, setGroupFind] = useState<string | null>(null)
+  const [groupText, setGroupText] = useState('')
+  const [groupResults, setGroupResults] = useState<MapNode[] | null>(null)
+  useEffect(() => {
+    const q = findText.trim()
+    if (q.length < 2 || !start || state !== 'ok') { setFindResults(null); return }
+    const id = setTimeout(() => {
+      fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { const x = ready(r); setFindResults(x.results ?? []); say(`${(x.results ?? []).length} results`) }).catch(() => setFindResults([]))
+    }, 300)
+    return () => clearTimeout(id)
+  }, [findText, environment, start, dir, asOf, state, say])
+  useEffect(() => {
+    const q = groupText.trim()
+    if (q.length < 2 || !groupFind) { setGroupResults(null); return }
+    const id = setTimeout(() => {
+      const gn = tree?.nodes[groupFind]?.node
+      fetchMapSearch(environment, { kind: dir === 'in' ? 'user' : 'resource', q, asOf, within: gn?.key, ctx: gn?.ctx }).then(r => { const x = ready(r); setGroupResults(x.results); say(`${x.results.length} results`) }).catch(() => setGroupResults([]))
+    }, 300)
+    return () => clearTimeout(id)
+  }, [groupText, groupFind, environment, asOf, dir, tree, say])
+
+  const chooseFind = async (target: MapNode) => {
+    if (!start) return
+    try {
+      const r = ready(await fetchMapFind(environment, { root: start, dir, asOf, target: target.key }))
+      const chains = r.paths ?? []
+      setTree(cur => (cur ? mergeChains(cur, chains, target.label) : cur))
+      const sentence = findAnswer(target.label, r.total_paths ?? 0, r.policy_count ?? 0, r.grants ?? [])
+      setFindStatus(sentence); say(sentence); setFindResults(null); setFindText(''); setGroupFind(null); setGroupResults(null); setGroupText('')
+      if (view === 'map' && (r.total_paths ?? 0) > (r.shown_paths ?? 0)) say(`${sentence} The map draws ${r.shown_paths} of them; the List has every path.`)
+    } catch (e) { say(`Find failed: ${(e as Error).message}`) }
+  }
+  const clearFindNow = () => { setTree(cur => (cur ? clearFind(cur) : cur)); setFindStatus(null); say('Find cleared') }
+
+  // -- details --------------------------------------------------------------------------------------------------------------------
+  const selChain = tree && selected ? chainOf(tree, selected) : null
+  const selNode = selChain ? selChain[selChain.length - 1].node : null
+  const facts = useQuery({
+    queryKey: ['map_node', environment, selNode?.key, dir, selNode?.ctx ?? null, asOf],
+    queryFn: async () => ready(await fetchMapExpand(environment, { node: selNode!.key, dir, asOf, limit: 0, ctx: selNode!.ctx, via: start })),
+    enabled: !!selNode, retry: false, refetchOnWindowFocus: false,
+  })
+  const select = (path: string) => { setSelected(path); setFocusPath(path) }
+  const closeDetails = () => { const p = selected; setSelected(null); if (p) setFocusPath(p); setTimeout(() => wrap.current?.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(p ?? '')}"]`)?.focus(), 0) }
+
+  // -- picking where to start -----------------------------------------------------------------------------------------------------
+  const setStart = (key: string | null, nextDir?: MapDir) => {
+    const kind = key ? (key.split(':')[0] as MapKind) : 'user'
+    const allowed = directionsFor(kind)
+    const d = nextDir && allowed.includes(nextDir) ? nextDir : allowed.includes(dir) ? dir : allowed[0]
+    onRoute({ start: key, dir: d, asOf })
+    setFindStatus(null); setReviewOnly(false)
+  }
+  const startFromHere = (n: MapNode) => { setSelected(null); setStart(n.key, directionsFor(n.kind).includes(dir) ? dir : directionsFor(n.kind)[0]) }
+
+  // -- review items ---------------------------------------------------------------------------------------------------------------
+  const reviewPaths = useMemo(() => items.filter(i => i.type === 'node' && (i.v.node.link?.review || (i.v.node.flags ?? []).includes('okta_inactive'))).map(i => i.path), [items])
+  const stepReview = () => {
+    if (view === 'list') { setReviewOnly(v => !v); return }
+    if (!reviewPaths.length) { say('No item to review is drawn. Open more branches, or use the List.'); return }
+    const p = reviewPaths[reviewCursor % reviewPaths.length]
+    setReviewCursor(c => c + 1); select(p)
+    say(`${tree?.nodes[p].node.label}: to review`)
+  }
+
+  // -- export ---------------------------------------------------------------------------------------------------------------------
+  const exportRef = useRef<HTMLDivElement>(null)
+  const drawnByKind = useMemo(() => {
+    const seen: Record<MapKind, Set<string>> = { user: new Set(), okta_group: new Set(), group: new Set(), policy: new Set(), resource: new Set() }
+    if (tree) for (const v of Object.values(tree.nodes)) seen[v.node.kind].add(v.node.id)
+    return { user: seen.user.size, okta_group: seen.okta_group.size, group: seen.group.size, policy: seen.policy.size, resource: seen.resource.size } as Record<MapKind, number>
+  }, [tree])
+
+  const header = (): EvidenceHeader | null => {
+    if (!tree || !root || !snapshots || !totals) return null
+    return { title: `Access map: ${root.label}`, environment, rootLabel: root.label, dir, snapshots: snapshots.snapshots, asOf, exportedBy: who?.email ?? null, exportedAt: new Date().toISOString(),
+      counts: reconcileCounts(totals, drawnByKind) }
+  }
+  const audit = (format: 'png' | 'pdf' | 'csv', counts: ReturnType<typeof reconcileCounts>) => {
+    if (!start) return
+    void logMapExport(environment, { format, root: start, dir, as_of: asOf, drawn: Object.fromEntries(counts.map(c => [c.kind, c.drawn])), omitted: Object.fromEntries(counts.map(c => [c.kind, c.notDrawn])) }).catch(() => undefined)
+  }
+  const [busy, setBusy] = useState<string | null>(null)
+  const renderForExport = async (): Promise<{ svg: string; w: number; h: number } | null> => {
+    if (!tree || !exportRef.current) return null
+    const host = lightHost()
+    document.body.appendChild(host)
+    const mount = document.createElement('div')
+    host.appendChild(mount)
+    const rootEl = createRoot(mount)
+    try {
+      rootEl.render(<MapCanvas tree={tree} items={items} dir={dir} hasOkta={hasOkta} rootKind={rootKind} selectedPath={null} focusPath={null} phone={false} forExport idPrefix="amap-x"
+        onFocusPath={() => undefined} onSelect={() => undefined} onToggle={() => undefined} onLoadMore={() => undefined} onFindInGroup={() => undefined} onAnnounce={() => undefined} fitSignal={0} />)
+      await new Promise(r => setTimeout(r, 60))
+      const svg = mount.querySelector('svg.amap-svg') as SVGSVGElement | null
+      if (!svg) return null
+      const w = Number(svg.getAttribute('width')) || 1200
+      const h = Number(svg.getAttribute('height')) || 800
+      svg.querySelectorAll('[data-testid="map-pan"]').forEach(g => g.setAttribute('transform', 'translate(0 0) scale(1)'))
+      svg.querySelectorAll('.amap-zoom').forEach(g => g.remove())
+      return { svg: bakeSvg(svg), w, h }
+    } finally { rootEl.unmount(); host.remove() }
+  }
+  const exportImage = async (kind: 'png' | 'pdf') => {
+    const hd = header()
+    if (!hd) return
+    setBusy(kind)
+    try {
+      const inner = await renderForExport()
+      if (!inner) throw new Error('The map could not be drawn for export.')
+      const legend = legendFor(Object.values(tree!.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])))
+      const note = hd.counts.some(c => c.notDrawn > 0) ? undefined : undefined
+      const page = composeExportSvg(inner.svg, inner.w, inner.h, hd, legend, note)
+      const base = `access-map-${(root?.label ?? 'map').replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40)}`
+      if (kind === 'png') await downloadPng(page, base)
+      else if (!printPage(page, hd.title)) { toast({ title: 'The browser blocked the new window', description: 'Allow pop-ups for this page and try again.', variant: 'error' }); return }
+      audit(kind, hd.counts)
+    } catch (e) {
+      toast({ title: kind === 'png' ? 'The image could not be exported' : 'The PDF could not be prepared', description: (e as Error).message, variant: 'error' })
+    } finally { setBusy(null) }
+  }
+  const exportCsv = async () => {
+    const hd = header()
+    if (!hd || !start || !root) return
+    setBusy('csv')
+    try {
+      const all: Record<string, string>[] = []
+      let after: number | null = 0
+      while (after !== null) {
+        const r: MapPathsResponse = ready(await fetchMapPaths(environment, { root: start, dir, asOf, limit: 500, after, detail: true }))
+        all.push(...pathRowsToCsv(r.rows, root.label, dir))
+        after = r.next
+      }
+      const body = all.length ? all : [Object.fromEntries(CSV_COLUMNS.map(c => [c, ''])) as Record<string, string>]
+      const evidence = [...evidenceLines(hd).map(l => ({ Item: l.label, Value: l.value })), { Item: 'Configuration', Value: CONFIG_SENTENCE }]
+      const csv = toCsv([{ title: `Access map: ${root.label}`, rows: body }, { title: 'Evidence', rows: evidence }])      // every cell through the shared formula-safe writer
+      downloadTextFile(`access-map-${root.label.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40)}.csv`, csv, 'text/csv')
+      audit('csv', hd.counts)
+    } catch (e) { toast({ title: 'The CSV could not be exported', description: (e as Error).message, variant: 'error' }) } finally { setBusy(null) }
+  }
+
+  // -- render ---------------------------------------------------------------------------------------------------------------------
+  const opaAt = snapshots?.snapshots.opa_access_state?.captured_at
+  const oktaAt = snapshots?.snapshots.okta_group_push?.captured_at
+  const apart = opaAt && oktaAt ? Math.abs(new Date(opaAt).getTime() - new Date(oktaAt).getTime()) > 86_400_000 : false
+  const okta = snapshots?.okta
+  const summary = totals && root ? summaryText(totals.distinct, root.kind, dir) : null
+  const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
+  const kindNow = (start?.split(':')[0] as MapKind | undefined) ?? 'user'
+  const [pickKind, setPickKind] = useState<MapKind>(kindNow)
+  useEffect(() => { if (start) setPickKind(start.split(':')[0] as MapKind) }, [start])
+
+  return (
+    <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map">
+      <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null}
+        onStart={(key, d) => setStart(key, d)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
+        view={view} onView={setView} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
+
+      {state === 'idle' && <div className="card p-6 text-sm text-text-dim" role="status">Pick a person, a group, a policy or a server above to see every configured path to the other end of the chain. {CONFIG_SHORT}.</div>}
+      {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the map…</div>}
+      {state === 'building' && (
+        <div className="card p-6 text-sm text-text-dim text-center" role="status" data-testid="map-building">
+          {buildFailed
+            ? <><strong className="text-text">The access map could not be built from the latest snapshots.</strong> It will try again in a moment. If this stays, open System health.</>
+            : <><strong className="text-text">Building the access map from the latest snapshots…</strong>{buildingSince ? ` (started ${formatDateTimeZone(buildingSince)})` : ''} This page opens by itself when it is ready; a large organisation can take a minute or two.</>}
+        </div>
+      )}
+      {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily sealed snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
+      {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
+      {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'} Try again in a moment; if it keeps failing, open System health.</div>}
+
+      {state === 'ok' && tree && root && snapshots && (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] text-text-dim" data-testid="map-times">
+            <span>OPA scan <b className="font-medium text-text">{opaAt ? formatDateTimeZone(opaAt) : 'none'}</b></span>
+            {okta?.has_push && oktaAt && <span>Okta groups, rules and push <b className="font-medium text-text">{formatDateTimeZone(oktaAt)}</b></span>}
+            {!asOf && !snapshots.stale && <StatusBadge label="Current" variant="active" />}
+            {snapshots.stale && <StatusBadge label="Older map" variant="warn" />}
+            <span>{CONFIG_SHORT}</span>
+            {apart && <span className="text-warn font-medium">The two snapshots are more than a day apart.</span>}
+          </div>
+          {snapshots.stale && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-stale-note">
+              {snapshots.stale.reason === 'failed'
+                ? <><strong>A newer map could not be built ({snapshots.stale.error ?? 'an error'}{snapshots.stale.since ? `, ${formatDateTimeZone(snapshots.stale.since)}` : ''}); showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works.</>
+                : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
+            </div>
+          )}
+          {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-sealed-partial">
+              <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
+            </div>
+          )}
+          {okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured' && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status">
+              {okta.push.state === 'refused' ? <><strong>Group push could not be read with this token&apos;s role.</strong> Okta refused it{okta.push.error_code ? ` (${okta.push.error_code})` : ''}. {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'} Group rules, if read, are still shown. This is not an error of the capture.</>
+                : <><strong>The latest read of group push did not finish.</strong> {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'}</>}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="m-0 text-[0.9375rem]" data-testid="map-summary">{summary ?? 'Counting…'}</p>
+            {totals && totals.review_rows > 0 && (
+              <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : false} onClick={stepReview}>
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
+              </button>
+            )}
+            <div className="ml-auto flex items-center gap-1.5">
+              <label className="relative">
+                <span className="sr-only">Find in this map</span>
+                <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
+                <input className="text-input pl-8 w-64 max-w-full" placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} aria-describedby="amap-find-help" />
+              </label>
+              {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
+            </div>
+          </div>
+          <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
+          {findResults && (
+            <ul className="card m-0 p-1 list-none max-h-64 overflow-auto" role="listbox" aria-label="Find results" data-testid="find-results">
+              {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start. Try fewer letters.</li>}
+              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>)}
+            </ul>
+          )}
+          {findStatus && <p className="m-0 px-3 py-2 rounded border border-accent-border bg-accent-dim text-sm" role="status" data-testid="find-answer">{findStatus}</p>}
+          {groupFind && (
+            <div className="card p-3 flex flex-col gap-2" data-testid="group-find">
+              <label className="text-sm font-medium" htmlFor="amap-group-find">Find a {dir === 'in' ? 'person' : 'resource'} in {tree.nodes[groupFind]?.node.label}</label>
+              <div className="flex gap-2"><input id="amap-group-find" className="text-input flex-1" value={groupText} onChange={e => setGroupText(e.target.value)} autoFocus /><button type="button" className="btn-secondary" onClick={() => { setGroupFind(null); setGroupText('') }}>Close</button></div>
+              {groupResults && <ul className="m-0 p-0 list-none">{groupResults.length === 0 && <li className="text-sm text-text-dim">No match.</li>}{groupResults.map(r => <li key={r.key}><button type="button" className="w-full text-left px-2 py-1 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}>{r.label}<span className="ml-2 text-xs text-text-faint">{r.sub}</span></button></li>)}</ul>}
+            </div>
+          )}
+          {tree.limitReached && <p className="m-0 px-3 py-2 rounded border border-warn/40 bg-warn/10 text-sm" role="status">This map is at its limit of {NODE_CEILING} items. Close a branch, or use the List view, which has every path.</p>}
+
+          {view === 'map' ? (
+            <div className="flex flex-col">
+              <div className={`flex ${compact ? 'flex-col' : 'flex-row'} items-stretch`}>
+                <div className="min-w-0 flex-1 flex flex-col">
+                  <MapCanvas tree={tree} items={items} dir={dir} hasOkta={hasOkta} rootKind={rootKind} selectedPath={selected} focusPath={focusPath} phone={compact}
+                    onFocusPath={setFocusPath} onSelect={select} onToggle={toggle} onLoadMore={loadMore} onFindInGroup={p => { setGroupFind(p); setGroupText('') }} onAnnounce={say} fitSignal={fitSignal} />
+                  {!hasOkta && (okta?.push.state === 'never_captured' || okta?.push.state === 'ok' || !okta) && (
+                    <p className="m-0 px-3.5 py-2.5 border border-t-0 border-border-sub bg-warn-soft text-[0.8125rem] text-text" data-testid="stage-a-note"><strong className="text-warn">{STAGE_A_NOTE_TITLE}</strong> {STAGE_A_NOTE}</p>
+                  )}
+                  <div className="amap-canvas !rounded-t-none border-t-0 px-3.5 py-2.5 flex flex-col gap-1.5">
+                    <ul className="amap-legend" aria-label="Legend" data-testid="map-legend">
+                      {legend.map(l => <li key={l.id}><svg width="30" height="8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4" stroke={`var(${l.token})`} strokeWidth={l.width ?? 2} strokeDasharray={l.dash} strokeLinecap="round" /></svg>{l.label}</li>)}
+                      {hasOkta && <><li><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In Okta</li><li><svg width="12" height="12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="3" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In OPA</li></>}
+                    </ul>
+                    <p className="m-0 text-xs text-text-faint">Up and Down move through the map in order. Right opens. Left closes or goes back. Enter opens details. Ctrl or Command with scroll zooms; drag to move.</p>
+                  </div>
+                </div>
+                {selChain && selNode && !compact && <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} asSheet={false} onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} />}
+              </div>
+            </div>
+          ) : (
+            <MapList rows={rows} dir={dir} totals={totals} rootLabel={root.label} hasOkta={hasOkta} reviewOnly={reviewOnly} onReviewOnly={setReviewOnly} hasMore={rowsNext !== null} onMore={() => void moreRows()} loading={rowsLoading || pathsFirst.isFetching} compact={compact}
+              onOpenNode={(n: MapChainNode) => { setView('map'); const hit = tree && Object.values(tree.nodes).find(v => v.node.key === n.key); if (hit) select(hit.path) }} />
+          )}
+          {selChain && selNode && compact && <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} asSheet onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} />}
+        </>
+      )}
+
+      <p className="m-0 max-w-[86ch] text-[0.8125rem] text-text-dim" data-testid="config-sentence">{CONFIG_SENTENCE}</p>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="map-live">{announce}</div>
+      <div ref={exportRef} hidden />
+    </div>
+  )
+}
+
+function summaryText(distinct: Record<MapKind, number>, rootKind: MapKind, dir: MapDir): string {
+  const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
+  const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
+  const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
+  return parts.length ? `${parts.join(', ')}. Each counted once.` : 'No configured path from here in the stored snapshots.'
+}
+
+// -- the start picker --------------------------------------------------------------------------------------------------------------
+function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, onStart, onDir, onAsOf, view, onView, canExport, onExport, busy }: {
+  environment: string; asOf: string | null; kind: MapKind; onKind: (k: MapKind) => void; dir: MapDir; start: string | null; rootLabel: string | null
+  onStart: (key: string | null, dir?: MapDir) => void; onDir: (d: MapDir) => void; onAsOf: (v: string) => void
+  view: 'map' | 'list'; onView: (v: 'map' | 'list') => void; canExport: boolean; onExport: (k: 'png' | 'pdf' | 'csv') => void; busy: string | null
+}) {
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState<MapNode[] | null>(null)
+  const [announceN, setAnnounceN] = useState('')
+  useEffect(() => { setQ(rootLabel ?? '') }, [rootLabel])
+  useEffect(() => {
+    const text = q.trim()
+    if (text.length < 2 || text === rootLabel) { setResults(null); return }
+    const id = setTimeout(() => {
+      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { setResults([]); setAnnounceN('The access map is being built. Try again in a moment.'); return } setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
+    }, 300)
+    return () => clearTimeout(id)
+  }, [q, kind, environment, asOf, rootLabel])
+  const dirs = directionsFor(kind)
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-[0.8125rem] font-medium text-text-dim" htmlFor="amap-kind">Start from</label>
+          <select id="amap-kind" className="text-input !w-auto" value={kind} onChange={e => { onKind(e.target.value as MapKind); setQ(''); setResults(null) }}>
+            {START_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
+          </select>
+          <div className="relative">
+            <label className="sr-only" htmlFor="amap-q">Name to look for</label>
+            <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
+            <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" placeholder="Type 2 or more letters" value={q} onChange={e => setQ(e.target.value)} />
+            {results && (
+              <ul id="amap-q-list" role="listbox" aria-label="Start items" className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none">
+                {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match. Try fewer letters.</li>}
+                {results.map(r => (
+                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key) }}>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <span className="sr-only" role="status" aria-live="polite">{announceN}</span>
+          {start && dirs.length > 1 && (
+            <div role="group" aria-label="Direction" className="inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
+              {dirs.map(d => <button key={d} type="button" aria-pressed={dir === d} onClick={() => onDir(d)} className={`min-h-9 px-3 text-[0.8125rem] font-medium ${dir === d ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'} ${d === 'in' ? 'border-l border-border' : ''}`}>{DIR_LABEL[d]}</button>)}
+            </div>
+          )}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[0.8125rem] text-text-dim">As of <input type="date" className="text-input !w-auto" value={asOf ?? ''} onChange={e => onAsOf(e.target.value)} aria-describedby="amap-asof-help" /></label>
+          <span id="amap-asof-help" className="sr-only">Draws the stored snapshots as they were at the end of that day. Empty means the latest.</span>
+          <div role="group" aria-label="View" className="inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
+            <button type="button" aria-pressed={view === 'map'} onClick={() => onView('map')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium ${view === 'map' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><Network size={14} aria-hidden="true" />Map</button>
+            <button type="button" aria-pressed={view === 'list'} onClick={() => onView('list')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium border-l border-border ${view === 'list' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><ListIcon size={14} aria-hidden="true" />List</button>
+          </div>
+          <ActionMenu label={busy ? 'Exporting…' : 'Export'} menuLabel="Export the map" buttonClassName="btn-secondary" items={[
+            { key: 'png', label: 'PNG image (light theme)', disabled: !canExport || !!busy || view === 'list' && false, onSelect: () => onExport('png') },
+            { key: 'pdf', label: 'PDF (print dialog)', disabled: !canExport || !!busy, onSelect: () => onExport('pdf') },
+            { key: 'csv', label: 'CSV of every path', disabled: !canExport || !!busy, onSelect: () => onExport('csv') },
+          ]} buttonContent={<><Download size={14} aria-hidden="true" /> {busy ? 'Exporting…' : 'Export'}</>} />
+        </div>
+      </div>
+      {start && <p className="m-0 text-xs text-text-faint">Exports contain names and e-mail addresses from the map, and the e-mail address of the person exporting.</p>}
+    </div>
+  )
+}
+

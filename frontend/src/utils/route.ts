@@ -51,6 +51,20 @@ export interface AppRoute {
   statuses: string[]
   /** 5.59.0, only on the Logs and Activity pages: the validated filters from the hash (see obsRoute.ts). */
   obsQuery: ObsQuery
+  /** 5.62.0, only on the Access map: the item it starts from, the direction and the date (`?start=<kind>:<id>&dir=out&as_of=`). Open branches are not kept. */
+  map: MapRoute
+}
+
+export interface MapRoute { start: string | null; dir: 'out' | 'in'; asOf: string | null }
+export const EMPTY_MAP_ROUTE: MapRoute = { start: null, dir: 'out', asOf: null }
+const MAP_START_PATTERN = /^(user|okta_group|group|policy|resource):[A-Za-z0-9_.:-]{1,120}$/
+const MAP_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+/** The map's hash query, read against what it may hold; anything else is dropped. */
+export function pickMapRoute(q: URLSearchParams): MapRoute {
+  const start = q.get('start')
+  const asOf = q.get('as_of')
+  return { start: start && MAP_START_PATTERN.test(start) ? start : null, dir: q.get('dir') === 'in' ? 'in' : 'out', asOf: asOf && MAP_DATE_PATTERN.test(asOf) ? asOf : null }
 }
 
 /** The reports-list criteria and the Users status chips: the only values the `?` part of a hash may carry. Anything else is dropped. */
@@ -71,7 +85,7 @@ export interface RouteVocabulary {
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
-  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null, criterion: null, statuses: [], obsQuery: {} }
+  return { tab: vocab.tabs[0], reportsSubTab: vocab.reportsSubTabs[0], accessSubTab: vocab.accessSubTabs[0], reportKey: null, settingsSection: SETTINGS_SECTIONS[0], settingsEnv: null, criterion: null, statuses: [], obsQuery: {}, map: EMPTY_MAP_ROUTE }
 }
 
 function segments(hash: string): string[] {
@@ -119,6 +133,7 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
     if (route.accessSubTab === 'users') route.statuses = pickEnumerated(queryOf(hash).get('status'), USER_STATUSES)
+    if (route.accessSubTab === 'map') route.map = pickMapRoute(queryOf(hash))
   } else if (tab === 'logs' || tab === 'activity') {
     route.obsQuery = pickObsQuery(tab, queryOf(hash))
   } else if (tab === 'settings') {
@@ -144,6 +159,11 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
   if (route.tab === 'access') {
     const base = `#/access/${encodeURIComponent(route.accessSubTab)}`
     const statuses = route.accessSubTab === 'users' ? pickEnumerated(route.statuses.join(','), USER_STATUSES) : []
+    if (route.accessSubTab === 'map') {
+      const m = pickMapRoute(new URLSearchParams({ ...(route.map.start ? { start: route.map.start } : {}), dir: route.map.dir, ...(route.map.asOf ? { as_of: route.map.asOf } : {}) }))
+      if (!m.start) return base
+      return `${base}?start=${encodeURIComponent(m.start).replace(/%3A/g, ':')}&dir=${m.dir}${m.asOf ? `&as_of=${m.asOf}` : ''}`
+    }
     return statuses.length ? `${base}?status=${statuses.join(',')}` : base
   }
   if (route.tab === 'settings') {
@@ -158,5 +178,6 @@ export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
     && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
+    && a.map.start === b.map.start && a.map.dir === b.map.dir && a.map.asOf === b.map.asOf
     && JSON.stringify(a.obsQuery) === JSON.stringify(b.obsQuery)
 }

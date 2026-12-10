@@ -44,7 +44,12 @@ KIND_APPS = "okta_apps"
 KIND_DIRECTORY = "okta_directory"
 KIND_DEVICES = "okta_devices"
 KINDS = (KIND_POLICIES, KIND_APPS, KIND_DIRECTORY, KIND_DEVICES)
-CAPTURE_KIND = "okta_apps_policies"  # the one capture/refresh step that records all four
+# 5.62.0 (tracker #159): Okta group rules and the OPA app's group push, read last with their own time. They are kept out of KINDS so the
+# 5.61.0 report, its links model and its "N of 4 parts" wording are unchanged; the Access map reads them.
+KIND_GROUP_RULES = "okta_group_rules"
+KIND_GROUP_PUSH = "okta_group_push"
+GROUP_KINDS = (KIND_GROUP_RULES, KIND_GROUP_PUSH)
+CAPTURE_KIND = "okta_apps_policies"  # the one capture/refresh step that records all of them
 
 # (Okta policy type, plain-English label). The four the report is built around come first.
 POLICY_TYPES = (
@@ -76,7 +81,7 @@ MISSING_POLICIES_MESSAGE = (
     "(for example Read-only Administrator, or a custom admin role with that permission)."
 )
 
-CAPTURE_OFF_MESSAGE = ("Okta apps and policies capture is turned off for this environment (Sync settings > Okta apps & policies capture). "
+CAPTURE_OFF_MESSAGE = ("The Okta apps, policies and groups capture is turned off for this environment (Sync settings > Okta apps, policies and groups capture). "
                        "The snapshots already stored are kept and can still be viewed.")
 
 MAX_POLICIES = 2000
@@ -95,6 +100,13 @@ MAX_GROUP_MEMBERS = 5000       # members read per group (BUILT_IN groups such as
 MAX_REFERENCED_USERS = 1000    # users named by a policy condition that are looked up one by one
 MAX_DIRECTORY_USERS = 25000    # users kept in one directory snapshot
 MAX_DEVICES = 20000
+MAX_GROUP_RULES = 2000
+MAX_PUSH_MAPPINGS = 5000       # mappings of the OPA app read (Okta pages up to 1,000)
+MAX_PUSH_SOURCE_MEMBERS = 25000   # members read per push-source group (the map follows people past the 5,000 of other groups); partial above it
+PUSH_MEMBER_CHUNK = 2000       # [id, login] pairs per stored member item (an item is limited to 256 KiB)
+MAX_PUSH_INACTIVE = 2000       # members who are suspended or deprovisioned that are named (the rest are counted)
+GROUP_BUDGET_SECS = 10 * 60    # the group part's own time, run after the four parts above; never taken from theirs
+OPA_APP_NAME_PREFIX = "okta_privileged_access"
 ITEM_SOFT_LIMIT = 200 * 1024   # an item is trimmed below the store's 256 KiB hard limit
 DESCRIPTION_CHARS = 500
 
@@ -543,10 +555,149 @@ def capture_directory(okta_client, policy_objects, app_assignment_objects, budge
     return {"status": "ok", "items": items, "meta": meta, "source_endpoint": source}
 
 
+
+# ---------------------------------------------------------------------------
+# Capture: group rules and group push (5.62.0, tracker #159)
+# ---------------------------------------------------------------------------
+GROUP_ENDPOINTS = {KIND_GROUP_RULES: "/api/v1/groups/rules", KIND_GROUP_PUSH: "/api/v1/apps/{appId}/group-push/mappings"}
+PUSH_STATUSES = ("ACTIVE", "INACTIVE", "ERROR")
+
+
+def _group_ids_of_rule(raw):
+    actions = raw.get("actions") if isinstance(raw.get("actions"), dict) else {}
+    assign = actions.get("assignUserToGroups") if isinstance(actions.get("assignUserToGroups"), dict) else {}
+    return sorted({g for g in (assign.get("groupIds") if isinstance(assign.get("groupIds"), list) else []) if isinstance(g, str)})
+
+
+def capture_group_rules(okta_client, budget=None):
+    """Group rules: id, name, status, the groups each assigns people to, and the expression text. READ-ONLY (GET /api/v1/groups/rules).
+    A token that cannot read them is recorded as `refused`; the map then says so and draws no rule caption."""
+    from create_secret_folders import OktaApiError
+    meta = {"unreadable": [], "rules_total": 0, "truncated": False}
+    source = GROUP_ENDPOINTS[KIND_GROUP_RULES]
+    _checkpoint(budget)
+    try:
+        raws = okta_client.list_all("/api/v1/groups/rules?limit=200", max_items=MAX_GROUP_RULES, stop_at_cap=True)
+    except OktaApiError as exc:
+        state = oa._classify(exc)
+        meta.update({"error_code": oa.error_code(exc), "endpoint": source, "http_status": str(exc.status)[:12]})
+        return {"status": "refused" if state == "refused" else "error", "items": [], "meta": meta, "source_endpoint": source}
+    items = []
+    for raw in raws:
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+            continue
+        cond = raw.get("conditions") if isinstance(raw.get("conditions"), dict) else {}
+        expression = cond.get("expression") if isinstance(cond.get("expression"), dict) else {}
+        items.append((f"rule:{raw['id']}", {"kind": "group_rule", "id": raw["id"], "name": _text(raw.get("name")), "status": _text(raw.get("status")),
+                                            "assigns_to_group_ids": _group_ids_of_rule(raw), "expression": _text(expression.get("value"), 1000),
+                                            "last_updated": _text(raw.get("lastUpdated"))}))
+    meta["rules_total"] = len(items)
+    meta["truncated"] = len(raws) >= MAX_GROUP_RULES
+    return {"status": "ok", "items": sorted(items), "meta": meta, "source_endpoint": source}
+
+
+def opa_app_ids(app_objects):
+    """Ids of the Okta app(s) that are Okta Privileged Access, from app items (kind "app")."""
+    return sorted(a["id"] for a in app_objects if isinstance(a, dict) and a.get("kind") == "app" and isinstance(a.get("name"), str)
+                  and a["name"].startswith(OPA_APP_NAME_PREFIX))
+
+
+def _clean_mapping(raw):
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+        return None
+    status = raw.get("status")
+    return {"id": raw["id"], "source_group_id": _text(raw.get("sourceGroupId")), "target_group_id": _text(raw.get("targetGroupId")),
+            "status": status if status in PUSH_STATUSES else (_text(status, 32) or None), "last_push": _text(raw.get("lastPush")),
+            "last_updated": _text(raw.get("lastUpdated")), "error_summary": _text(raw.get("errorSummary"), 300)}
+
+
+def capture_group_push(okta_client, app_ids, budget=None):
+    """The push mappings of the OPA app(s), the names of the Okta groups on both ends, and the members of each push SOURCE group
+    (id and login, up to MAX_PUSH_SOURCE_MEMBERS, then partial). READ-ONLY. `targetGroupId` is an Okta APP_GROUP, not an OPA group (checked in a
+    live org); the map joins it to the OPA group by exact name and labels the link "matched by name".
+
+    Items: mapping:<id>, group:<id> (a source or target group: name, type, how its members were read), members:<id>:<n> (member [id, login] pairs in
+    chunks). A 403 on the mappings call (a token whose role cannot read group push) is `refused`, never an error that fails the capture."""
+    from create_secret_folders import OktaApiError
+    meta = {"unreadable": [], "apps": len(app_ids), "mappings_total": 0, "source_groups": 0, "truncated_groups": 0, "partial_groups": []}
+    source = GROUP_ENDPOINTS[KIND_GROUP_PUSH]
+    if not app_ids:
+        meta.update({"error_code": "no_opa_app", "endpoint": source})
+        return {"status": "error", "items": [], "meta": meta, "source_endpoint": source}
+    mappings = []
+    for app_id in app_ids:
+        _checkpoint(budget)
+        try:
+            raws = okta_client.list_all(f"/api/v1/apps/{urllib.parse.quote(app_id, safe='')}/group-push/mappings?limit=1000", max_items=MAX_PUSH_MAPPINGS, stop_at_cap=True)
+        except OktaApiError as exc:
+            state = oa._classify(exc)
+            if state in ("refused", "feature_off") or str(getattr(exc, "status", "")) in ("403", "401"):
+                meta.update({"error_code": oa.error_code(exc), "endpoint": source, "http_status": str(exc.status)[:12], "app_id_count": len(app_ids)})
+                return {"status": "refused", "items": [], "meta": meta, "source_endpoint": source}
+            meta["unreadable"].append({**oa._part_error("push_mappings", exc), "id": app_id})
+            continue
+        mappings.extend(m for m in map(_clean_mapping, raws) if m)
+    if not mappings and meta["unreadable"]:
+        meta.update({"error_code": meta["unreadable"][0].get("error_code") or "read_failed", "endpoint": source})
+        return {"status": "error", "items": [], "meta": meta, "source_endpoint": source}
+    meta["mappings_total"] = len(mappings)
+    items = [(f"mapping:{m['id']}", {"kind": "mapping", **m}) for m in mappings]
+    sources = sorted({m["source_group_id"] for m in mappings if m["source_group_id"]})
+    targets = sorted({m["target_group_id"] for m in mappings if m["target_group_id"]} - set(sources))
+    meta["source_groups"] = len(sources)
+    for gid in sources + targets:
+        _checkpoint(budget)
+        quoted = urllib.parse.quote(gid, safe="")
+        is_source = gid in sources
+        try:
+            raw = okta_client.request("GET", f"/api/v1/groups/{quoted}")
+        except OktaApiError as exc:
+            if oa.is_not_found(exc):
+                items.append((f"group:{gid}", {"kind": "group", "id": gid, "missing": True, "role": "source" if is_source else "target"}))
+            else:
+                meta["unreadable"].append({**oa._part_error("push_group", exc), "id": gid})
+            continue
+        if not isinstance(raw, dict):
+            continue
+        profile = raw.get("profile") if isinstance(raw.get("profile"), dict) else {}
+        obj = {"kind": "group", "id": gid, "role": "source" if is_source else "target", "name": _text(profile.get("name")), "type": _text(raw.get("type")),
+               "members_state": "not_read", "members_read": 0, "truncated": False, "inactive": {}, "inactive_total": 0}
+        if is_source:
+            if raw.get("type") == "BUILT_IN":
+                obj["members_state"] = "everyone"   # the Everyone group: never read
+            else:
+                try:
+                    members = okta_client.list_all(f"/api/v1/groups/{quoted}/users?limit=200", max_items=MAX_PUSH_SOURCE_MEMBERS, stop_at_cap=True)
+                    people, inactive = {}, {}
+                    for m in members:
+                        if isinstance(m, dict) and isinstance(m.get("id"), str):
+                            profile_m = m.get("profile") if isinstance(m.get("profile"), dict) else {}
+                            login = _text(profile_m.get("login"), 200)
+                            people[m["id"]] = login.lower() if login else None   # the login matches the OPA user (by login, then e-mail)
+                            if m.get("status") in oa.INACTIVE_OKTA_STATES:
+                                inactive[m["id"]] = m["status"]
+                    pairs = sorted(people.items())
+                    obj.update({"members_state": "read", "members_read": len(pairs), "truncated": len(members) >= MAX_PUSH_SOURCE_MEMBERS,
+                                "inactive_total": len(inactive), "inactive": dict(sorted(inactive.items())[:MAX_PUSH_INACTIVE])})
+                    for n in range(0, len(pairs), PUSH_MEMBER_CHUNK):
+                        items.append((f"members:{gid}:{n // PUSH_MEMBER_CHUNK:04d}", {"kind": "members", "group_id": gid,
+                                                                                         "people": [[i, l] for i, l in pairs[n:n + PUSH_MEMBER_CHUNK]]}))
+                    if obj["truncated"]:
+                        meta["truncated_groups"] += 1
+                        meta["partial_groups"].append({"id": gid, "read": len(pairs)})
+                except OktaApiError as exc:
+                    obj["members_state"] = "unreadable"
+                    meta["unreadable"].append({**oa._part_error("push_group_members", exc), "id": gid})
+        items.append((f"group:{gid}", obj))
+    meta["unreadable"] = meta["unreadable"][:200]
+    meta["partial_groups"] = meta["partial_groups"][:200]
+    return {"status": "ok", "items": sorted(items, key=lambda kv: kv[0]), "meta": meta, "source_endpoint": source}
+
 # ---------------------------------------------------------------------------
 # Capture + store
 # ---------------------------------------------------------------------------
-SOURCE_ENDPOINTS = {KIND_POLICIES: "/api/v1/policies", KIND_APPS: "/api/v1/apps", KIND_DEVICES: "/api/v1/devices", KIND_DIRECTORY: "/api/v1/groups"}
+SOURCE_ENDPOINTS = {KIND_POLICIES: "/api/v1/policies", KIND_APPS: "/api/v1/apps", KIND_DEVICES: "/api/v1/devices", KIND_DIRECTORY: "/api/v1/groups",
+                    KIND_GROUP_RULES: GROUP_ENDPOINTS[KIND_GROUP_RULES], KIND_GROUP_PUSH: GROUP_ENDPOINTS[KIND_GROUP_PUSH]}
 
 
 def _store(environment_id, kind, result, captured_at):
@@ -594,8 +745,11 @@ class _CallCounter:
                     pass
 
 
-def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, clock=time.monotonic, read_at=None):
-    """Reads Okta and records up to four snapshots (policies, apps, the directory of what they point at, devices).
+def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, clock=time.monotonic, read_at=None,
+                      group_budget_secs=GROUP_BUDGET_SECS, hard_deadline=None):
+    """Reads Okta and records up to four snapshots (policies, apps, the directory of what they point at, devices), then (5.62.0) the group
+    rules and the OPA app's group push: those two have their own time (`group_budget_secs`, cut short by `hard_deadline`, a `clock`
+    reading, when the caller's part ends sooner) and run last, so a slow group read never costs the four above their time.
     Returns {kind: snapshot}. A refused or failed read is recorded as a snapshot of that status, never as an empty list.
 
     * One kind failing never stops the others: an exception while reading or storing a kind records an `error` snapshot for that kind
@@ -626,16 +780,17 @@ def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot
             on_snapshot(snap)
         return snap
 
-    def run(kind, fn):
+    def run(kind, fn, budget=budget, group_part=False):
         """Runs one kind's read and stores it. Returns its result (None when it failed or the step ran out of time)."""
-        if timed_out[0]:
+        if timed_out[0] and not group_part:
             return None
         with _CallCounter(okta_client, budget) as counter:
             try:
                 _checkpoint(budget)   # a kind does not start once the time is used
                 result = fn()
             except BudgetExceeded:
-                timed_out[0] = True
+                if not group_part:
+                    timed_out[0] = True
                 result = _failed(kind, "timed_out")
             except Exception as exc:
                 from create_secret_folders import log_error
@@ -652,6 +807,17 @@ def capture_and_store(environment_id, okta_client, captured_at=None, on_snapshot
         assignment_objects = [o for k, o in (apps or {"items": []})["items"] if k.startswith("app_assignments:")]
         run(KIND_DIRECTORY, lambda: capture_directory(okta_client, policy_objects, assignment_objects, budget))
     run(KIND_DEVICES, lambda: capture_devices(okta_client, budget))
+    # The group part: its own time, last. It needs the OPA app's id, from the apps just read or else the newest stored apps snapshot.
+    group_secs = group_budget_secs if hard_deadline is None else min(group_budget_secs, hard_deadline - clock() - MARGIN_SECS)
+    if group_secs >= MIN_BUDGET_SECS:
+        gbudget = Budget(group_secs, clock)
+        app_objects = [o for k, o in (apps or {"items": []})["items"] if k.startswith("app:")]
+        if not app_objects:
+            stored = audit_store.latest_config_snapshot(environment_id, KIND_APPS)
+            app_objects = [i["object"] for i in (stored["items"] if stored and stored["status"] == "ok" else []) if isinstance(i.get("object"), dict)]
+        opa_ids = opa_app_ids(app_objects)
+        run(KIND_GROUP_RULES, lambda: capture_group_rules(okta_client, gbudget), gbudget, True)
+        run(KIND_GROUP_PUSH, lambda: capture_group_push(okta_client, opa_ids, gbudget), gbudget, True)
     _record_read(environment_id, read_at or _now(), [k for k, v in out.items() if v["status"] == "ok"])   # a part never reached, or that failed, is not marked read
     return out
 
@@ -670,7 +836,7 @@ def _record_read(environment_id, when, kinds=()):
         pass
 
 
-def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS):
+def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None, budget_secs=CAPTURE_BUDGET_SECS, hard_deadline=None):
     """The automatic capture after a sync: skipped when Okta was read for this environment in the last 23 hours (24 after a refused or
     failed read): by the newest stored policies snapshot, or by the last read that stored nothing because nothing had changed (kept
     in a small file beside the archive). A manual capture (capture_and_store) is never held back. Returns {kind: snapshot} or None."""
@@ -687,13 +853,41 @@ def capture_if_due(environment_id, okta_client, now=None, on_snapshot=None, budg
             taken = max(taken or "", read_at)
         if taken and taken > oa._iso(now - wait):
             return None
-    return capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot, budget_secs=budget_secs, read_at=now)
+    return capture_and_store(environment_id, okta_client, captured_at=stamped, on_snapshot=on_snapshot, budget_secs=budget_secs, read_at=now, hard_deadline=hard_deadline)
+
+
+GROUP_PART_LABELS = {KIND_GROUP_RULES: "group rules", KIND_GROUP_PUSH: "group push"}
+
+
+def group_part_notes(snaps):
+    """One sentence per group part that did not store a good read, for the refresh result. A refused read (the token's role cannot read
+    it) is a plain statement, not a failure of the capture."""
+    notes = []
+    for kind in GROUP_KINDS:
+        snap = snaps.get(kind)
+        if snap is None or snap["status"] == "ok":
+            continue
+        label = GROUP_PART_LABELS[kind]
+        code = (snap.get("meta") or {}).get("error_code")
+        if snap["status"] == "refused":
+            notes.append(f"The {label} could not be read with this token's role (Okta refused it); the Access map shows no {label} data.")
+        elif code == "timed_out":
+            notes.append(f"The {label} used their time and were read at the next refresh.")
+        elif code == "no_opa_app":
+            notes.append("No Okta Privileged Access app was found among the Okta apps, so the group push was not read.")
+        else:
+            notes.append(f"Okta did not answer for the {label}; the failure was recorded.")
+    return notes
 
 
 def refresh_result(snaps):
     """(state, message, extra) the refresh job shows for a finished capture_and_store/capture_if_due."""
+    notes = group_part_notes(snaps)
+    group_snaps = {k: v for k, v in snaps.items() if k in GROUP_KINDS}
+    snaps = {k: v for k, v in snaps.items() if k not in GROUP_KINDS}
     pol = snaps.get(KIND_POLICIES)
     extra = {"snapshot_id": pol["snapshot_id"]} if pol else {}
+    tail = (" " + " ".join(notes)) if notes else ""
     if pol and pol["status"] == "refused":
         return "refused", MISSING_POLICIES_MESSAGE, extra
     timed_out = [k for k, v in snaps.items() if (v.get("meta") or {}).get("error_code") == "timed_out"]
@@ -701,13 +895,23 @@ def refresh_result(snaps):
         kept = [k for k, v in snaps.items() if v["status"] == "ok"]
         return "timed_out", ("Reading Okta's apps and policies took longer than the time this step is given, so it stopped. "
                              + (f"{len(kept)} of 4 parts were stored before that; " if kept else "") + "the rest is read at the next refresh. "
-                             "The other Okta captures in this refresh were not affected."), extra
+                             "The other Okta captures in this refresh were not affected." + tail), extra
     failed = [k for k, v in snaps.items() if v["status"] != "ok"]
     if failed:
-        return "error", "Okta did not answer for part of the apps and policies; the failure was recorded.", extra
+        return "error", "Okta did not answer for part of the apps and policies; the failure was recorded." + tail, extra
     changed = [k for k, v in snaps.items() if not v.get("unchanged")]
     unchanged = len(snaps) - len(changed)
     counts = {k: v["item_count"] for k, v in snaps.items()}
     text = (f"{counts.get(KIND_POLICIES, 0)} policy item(s), {counts.get(KIND_APPS, 0)} app item(s) and {counts.get(KIND_DEVICES, 0)} device(s) read; "
             + (f"{unchanged} of {len(snaps)} parts unchanged since the last capture, not stored again." if unchanged else "all parts stored."))
-    return "ok", text, {**extra, "items": sum(counts.values())}
+    if group_snaps:
+        rules = group_snaps.get(KIND_GROUP_RULES)
+        push = group_snaps.get(KIND_GROUP_PUSH)
+        bits = []
+        if rules and rules["status"] == "ok":
+            bits.append(f"{rules['item_count']} group rule(s)")
+        if push and push["status"] == "ok":
+            bits.append(f"{(push.get('meta') or {}).get('mappings_total', 0)} push mapping(s)")
+        if bits:
+            text += " " + " and ".join(bits) + " read."
+    return "ok", text + tail, {**extra, "items": sum(counts.values())}

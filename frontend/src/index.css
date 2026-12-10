@@ -49,6 +49,13 @@
   --color-brand-shield:   #1E293B;
   --color-brand-tick:     #B45309;
 
+  /* Access map (5.62.0): the canvas ground, the neutral link, the review (warn) line and the grant line. tokens.test.ts holds the
+     text on the ground to 5.2:1 and each line colour to 3.3:1, in all three themes. */
+  --map-ground:           #FBFCFD;
+  --map-link:             #6B7385;
+  --map-warn:             #A86A00;
+  --map-grant:            #7A4FD0;
+
   --shadow-sm:  0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow-md:  0 4px 6px -1px rgba(16, 24, 40, 0.07), 0 2px 4px -2px rgba(16, 24, 40, 0.05);
   --shadow-xl:  0 8px 24px rgba(16, 24, 40, 0.16);
@@ -98,6 +105,11 @@ html[data-theme="dark"] {
   --color-brand-shield:   #E2E8F0;
   --color-brand-tick:     #F59E0B;
 
+  --map-ground:           #111419;
+  --map-link:             #8E929C;
+  --map-warn:             #F0B64B;
+  --map-grant:            #B79CF5;
+
   --shadow-sm:  0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md:  0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.4);
   --shadow-xl:  0 20px 25px -5px rgb(0 0 0 / 0.5), 0 8px 10px -6px rgb(0 0 0 / 0.5);
@@ -146,6 +158,11 @@ html[data-theme="bold"] {
   --color-heat-4:               #97B6E6;
   --color-brand-shield:   #E2E8F0;
   --color-brand-tick:     #F59E0B;
+
+  --map-ground:           #0F1522;
+  --map-link:             #9AA7BE;
+  --map-warn:             #F6C25B;
+  --map-grant:            #C2A8FF;
 
   --shadow-sm:  0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md:  0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -505,3 +522,85 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
 .critical-banner-button:hover { background-color: #FBE6E7; }
 .critical-banner-button:disabled { opacity: 0.75; cursor: progress; }
 .critical-banner :is(button):focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+
+/* ── Access map (5.62.0): hand-written SVG, classes and tokens only (no inline style, so a strict style-src still holds) ───────── */
+.amap-canvas { position: relative; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--map-ground); box-shadow: var(--shadow-sm); overflow: hidden; }
+html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
+.amap-svg { display: block; width: 100%; touch-action: none; cursor: grab; user-select: none; }
+.amap-svg.is-panning { cursor: grabbing; }
+.amap-svg text { font-family: var(--font-family-sans); }
+.amap-headrule { stroke: var(--color-border-sub); stroke-width: 1; }
+.amap-colh { font-size: 12px; font-weight: 600; fill: var(--color-text-faint); }
+.amap-seam { stroke: var(--color-border-input); stroke-width: 1; stroke-dasharray: 2 5; opacity: 0.7; }
+.amap-seamt { font-size: 12px; fill: var(--color-text-faint); }
+.amap-lk { fill: none; stroke-width: 1.75; stroke: var(--map-link); }
+.amap-lk.k-stem { stroke-width: 1.5; }
+.amap-lk.k-member, .amap-lk.k-opa_member { stroke: var(--color-s1); }
+.amap-lk.k-member_rule { stroke: var(--color-s1); stroke-dasharray: 9 3 2 3; }
+.amap-lk.k-pushed { stroke: var(--color-s3); stroke-dasharray: 5 4; }
+.amap-lk.k-named { stroke: var(--map-link); }
+.amap-lk.k-grant { stroke: var(--map-grant); }
+.amap-lk.k-assignment { stroke: var(--map-link); stroke-dasharray: 12 4; }
+.amap-lk.k-opa_only, .amap-lk.k-in_okta_only, .amap-lk.k-push_error { stroke: var(--map-warn); stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 2.25; }
+.amap-lk.is-match { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 2.25; }
+.amap-lk.is-on { stroke-width: 2.75; }
+.amap-cap { font-size: 12px; fill: var(--color-text-dim); }
+.amap-cap.is-review { fill: var(--color-warn); font-weight: 600; }
+.amap-jn circle.hit { fill: transparent; stroke: none; }
+.amap-jn circle.dot { fill: var(--color-bg-card); stroke: var(--map-link); stroke-width: 1.5; }
+.amap-jn path { stroke: var(--color-text-dim); stroke-width: 1.75; stroke-linecap: round; fill: none; }
+.amap-jn.is-closed circle.dot { fill: var(--color-accent-dim); stroke: var(--color-accent-text); }
+.amap-jn.is-closed path { stroke: var(--color-accent-text); }
+.amap-jn { cursor: pointer; }
+.amap-jn-count { font-size: 12px; fill: var(--color-text-dim); }
+.amap-nd { cursor: pointer; }
+.amap-nd .disc { fill: var(--color-bg-card); stroke: var(--color-border-input); stroke-width: 1.25; }
+.amap-nd .gl { color: var(--color-text-dim); }
+.amap-nd .lab { font-size: 13px; font-weight: 600; fill: var(--color-text); }
+.amap-nd .sub { font-size: 12px; fill: var(--color-text-faint); }
+.amap-nd .sub.is-review { fill: var(--color-warn); font-weight: 600; }
+.amap-nd .also { font-size: 12px; fill: var(--color-text-dim); }
+.amap-nd.is-root .disc { fill: var(--color-accent); stroke: var(--color-accent); }
+.amap-nd.is-root .gl { color: #fff; }
+.amap-nd.is-root .lab { font-size: 14px; }
+.amap-nd.is-review .disc { stroke: var(--map-warn); stroke-width: 1.75; stroke-dasharray: 3 2.5; }
+.amap-nd .ring { fill: none; stroke: var(--color-focus); stroke-width: 2; display: none; }
+.amap-nd.is-focus .ring { display: block; }
+.amap-nd.is-sel .disc { fill: var(--color-accent-dim); stroke: var(--color-accent-text); stroke-width: 2; }
+.amap-nd.is-sel .gl { color: var(--color-accent-text); }
+.amap-nd.is-hit .disc { fill: var(--color-accent-dim); stroke: var(--color-accent-text); stroke-width: 2; }
+.amap-nd.is-hit .gl { color: var(--color-accent-text); }
+.amap-dim { opacity: 0.5; }
+.amap-more { cursor: pointer; }
+.amap-more rect { fill: var(--color-bg-card); stroke: var(--color-border-input); stroke-dasharray: 3 3; }
+.amap-more text { font-size: 12px; font-weight: 600; fill: var(--color-accent-text); }
+.amap-more .sub { font-weight: 400; fill: var(--color-text-dim); }
+.amap-more.is-focus rect { stroke: var(--color-focus); stroke-width: 2; stroke-dasharray: none; }
+.amap-tip rect { fill: var(--color-text); stroke: none; }
+.amap-tip path { fill: var(--color-text); }
+.amap-tip text { font-size: 12px; fill: var(--color-bg-card); }
+.amap-tip .t1 { font-weight: 600; }
+.amap-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-bg-card); box-shadow: var(--shadow-sm); }
+.amap-zoom button { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; background: none; color: var(--color-text-dim); cursor: pointer; }
+.amap-zoom button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.amap-zoom span { min-width: 44px; text-align: center; font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--color-text-dim); }
+.amap-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; font-size: 0.75rem; color: var(--color-text-dim); }
+.amap-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.amap-legend svg line { stroke-width: 2; }
+.amap-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--color-border-input); background: var(--color-bg-card); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
+.amap-chip.is-warn { color: var(--color-warn); border-color: var(--color-warn); background: var(--color-warn-soft); }
+.amap-chip[aria-pressed="true"] { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.amap-sheet-scrim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.45); z-index: 40; }
+.amap-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 85dvh; display: flex; flex-direction: column; background: var(--color-bg-elevated); border-top: 1px solid var(--color-border); border-radius: 14px 14px 0 0; box-shadow: var(--shadow-xl); }
+.amap-panel { background: var(--color-bg-elevated); }
+.amap-fade { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+@media (prefers-reduced-motion: reduce) { .amap-svg * { transition: none !important; animation: none !important; } }
+.amap-headbg { fill: var(--map-ground); }
+.amap-more.is-note { cursor: default; }
+.amap-more.is-note rect { stroke: var(--map-warn); stroke-width: 1.5; }
+.amap-more.is-note text.is-review { fill: var(--color-warn); }
+/* A halo in the ground colour, so a caption or a name stays readable where a link line passes behind it. */
+.amap-nd .lab, .amap-nd .sub, .amap-nd .also, .amap-cap, .amap-jn-count { paint-order: stroke; stroke: var(--map-ground); stroke-width: 4px; stroke-linejoin: round; }
+@media (max-width: 560px) { .amap-zoom button { width: 44px; height: 44px; } }
+.amap-lk.k-opa_unknown { stroke: var(--map-link); stroke-dasharray: 3 3; }

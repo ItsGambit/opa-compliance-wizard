@@ -189,7 +189,7 @@ describe('OktaAppsPoliciesReport', () => {
     vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(report({ capture_enabled: false }))
     renderWithClient(<OktaAppsPoliciesReport />)
     expect(await screen.findByText(/turned off for this environment, so nothing new is captured/)).toBeTruthy()
-    expect(screen.getByText(/tick "Okta apps & policies capture"/)).toBeTruthy()
+    expect(screen.getByText(/tick "Okta apps, policies and groups capture"/)).toBeTruthy()
     expect(screen.getByText('Global default')).toBeTruthy()
     expect((screen.getByRole('button', { name: /Read Okta now/ }) as HTMLButtonElement).disabled).toBe(true)
   })

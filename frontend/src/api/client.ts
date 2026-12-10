@@ -1,5 +1,6 @@
 import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upgradeOutage'
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
+import type { MapBuilding, MapDir, MapExpandResponse, MapFindResponse, MapKind, MapPathsResponse, MapSearchResponse } from '../types/accessMap'
 import type {
   AccessControlConfig,
   AccessControlSaveResponse,
@@ -795,6 +796,34 @@ export function fetchOktaPolicyDetail(environment: string, id: string, asOf?: st
   const q = new URLSearchParams({ id })
   if (asOf) q.set('as_of', asOf)
   return apiFetch(envPath(environment, `okta_apps_policies/policy?${q.toString()}`))
+}
+
+// ── Access map (5.62.0): one node's children at a time, from the stored snapshots (no OPA or Okta call) ──
+function mapQuery(params: Record<string, string | number | null | undefined>): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, String(v))
+  return q.toString()
+}
+
+export function fetchMapExpand(environment: string, p: { node: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; ctx?: string | null; root?: boolean; via?: string | null }): Promise<MapExpandResponse | MapBuilding> {
+  return apiFetch(envPath(environment, `access_map/expand?${mapQuery({ node: p.node, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, ctx: p.ctx, root: p.root ? 1 : undefined, via: p.via })}`))
+}
+
+export function fetchMapSearch(environment: string, p: { kind: MapKind; q: string; asOf?: string | null; within?: string | null; ctx?: string | null }): Promise<MapSearchResponse | MapBuilding> {
+  return apiFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within, ctx: p.ctx })}`))
+}
+
+export function fetchMapPaths(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; detail?: boolean; review?: boolean; reviewFirst?: boolean }): Promise<MapPathsResponse | MapBuilding> {
+  return apiFetch(envPath(environment, `access_map/paths?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, detail: p.detail ? 1 : undefined, review: p.review ? 1 : undefined, first: p.reviewFirst ? 'review' : undefined })}`))
+}
+
+export function fetchMapFind(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; q?: string; target?: string }): Promise<MapFindResponse | MapBuilding> {
+  return apiFetch(envPath(environment, `access_map/find?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, q: p.q, target: p.target })}`))
+}
+
+/** Records that the image, the PDF or the CSV was taken (the file itself is built in the browser). */
+export function logMapExport(environment: string, body: { format: 'png' | 'pdf' | 'csv'; root: string; dir: MapDir; as_of?: string | null; drawn: Record<string, number>; omitted: Record<string, number> }): Promise<{ logged: boolean }> {
+  return apiFetch(envPath(environment, 'access_map/export_log'), { method: 'POST', body: JSON.stringify(body) })
 }
 
 export function fetchAdAccountChanges(environment: string, asOf?: string): Promise<AdAccountChangesReport> {
