@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { peekMapHandoff } from '../utils/mapHandoff'
 import type { AccessModel } from '../types'
 import { aggregateResources } from '../utils/accessResources'
 import type { ExportSection } from '../utils/export'
@@ -19,7 +20,7 @@ interface Props {
 }
 
 export function GroupsTab({ model }: Props) {
-  const [groupId, setGroupId] = useState<string | undefined>(undefined)
+  const [groupId, setGroupId] = useState<string | undefined>(() => { const h = peekMapHandoff('group'); return h && model.groups.some(g => g.id === h.id) ? h.id : undefined })
   const [now] = useState(() => Date.now())
   const group = model.groups.find(g => g.id === groupId)
 

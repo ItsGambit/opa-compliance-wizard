@@ -65,7 +65,7 @@ describe('Start from Resource group and Project', () => {
     await waitFor(() => expect(fetchMapSearch).toHaveBeenCalledWith('prod-example', expect.objectContaining({ kind: 'project', q: 'data' })))
     expect(option.textContent).toContain('in resource group Platform Resource Group')
     expect(option.textContent).toContain('name from the latest scan')
-    fireEvent.click(option.querySelector('button')!)
+    fireEvent.click(option)
     expect(onRoute).toHaveBeenCalledWith({ start: 'resource:pr1', dir: 'out', asOf: null })
   })
 })
@@ -88,5 +88,14 @@ describe('pushed Okta groups with no OPA group of that name, and long search lis
     const option = await screen.findByRole('option', { name: /orphan-db-01/ })
     expect(option.textContent).toContain('no configured path')
     expect(screen.getByText(/Type more letters to narrow it/)).toBeTruthy()
+  })
+})
+
+describe('a server start cannot be followed outwards', () => {
+  it('moves a What it can reach request for an item that is not a resource group or project to Who can reach it', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...reply(undefined), node: node({ key: 'resource:s1', id: 's1', label: 'prod-db-01', sub: 'Server' }) })
+    const onRoute = vi.fn()
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:s1', dir: 'out', asOf: null }} onRoute={onRoute} onOpenTab={vi.fn()} />)
+    await waitFor(() => expect(onRoute).toHaveBeenCalledWith({ start: 'resource:s1', dir: 'in', asOf: null }))
   })
 })

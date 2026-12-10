@@ -48,9 +48,9 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
   const why = chain.slice(1).reverse().map(v => v.node).filter(n => n.link)
   const body = (
     <>
-      <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">{dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>
-      {why.length === 0 ? <p className="text-sm text-text-dim">This is where the map starts.</p> : (
-        <ol className="list-decimal pl-5 text-sm text-text m-0 flex flex-col gap-1.5" data-testid="why-chain">
+      {why.length > 0 && <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">{dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>}
+      {why.length === 0 ? <p className="text-sm text-text-dim mt-4 mb-0">This is where the map starts.</p> : (
+        <ol className="list-decimal pl-5 text-sm text-text m-0 flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-testid="why-chain">
           {why.map(n => <li key={n.key}><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {n.link!.reason}</li>)}
         </ol>
       )}
@@ -70,7 +70,7 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
   const header = (
     <div className="flex items-center gap-2.5">
       <span className={`inline-flex h-8 w-8 items-center justify-center border-[1.5px] border-accent-text bg-accent-dim text-accent-text ${node.side === 'opa' ? 'rounded-[7px]' : 'rounded-full'}`}><Icon size={16} aria-hidden="true" /></span>
-      <div className="min-w-0 flex-1"><h2 id="amap-details-title" className="m-0 text-[1.0625rem] font-semibold break-words">{node.label}</h2><p className="m-0 text-[0.8125rem] text-text-dim">{node.sub}</p></div>
+      <div className="min-w-0 flex-1"><h2 id="amap-details-title" className="m-0 text-[1.0625rem] font-semibold [overflow-wrap:anywhere]" title={node.label}><BreakableName text={node.label} /></h2><p className="m-0 text-[0.8125rem] text-text-dim">{node.sub}</p></div>
       <button ref={closeRef} type="button" className="btn-secondary !px-0 w-11 h-11 justify-center" aria-label="Close details" onClick={onClose}><X size={16} aria-hidden="true" /></button>
     </div>
   )
@@ -94,7 +94,7 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
     )
   }
   return (
-    <aside className="amap-panel border-l border-border p-4 overflow-auto lg:w-[372px] shrink-0 max-h-[820px]" aria-labelledby="amap-details-title" data-testid="map-details" aria-busy={loading}>
+    <aside className="amap-panel border-l border-border p-4 overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] lg:w-[clamp(372px,26vw,520px)] shrink-0 max-h-[820px]" aria-labelledby="amap-details-title" data-testid="map-details" aria-busy={loading}>
       {header}
       {body}
       <div className="mt-4">{actions}</div>
@@ -123,12 +123,18 @@ function Leads({ node, facts, dir }: { node: MapNode; facts: Facts; dir: MapDir 
   return <p className="text-sm m-0">{childCountText(dir, node, true)}</p>
 }
 
+/** A name that may be long with no spaces (OPA_Group_Service_Account): break after _ - . and / first, so a break never lands mid-word. */
+function BreakableName({ text }: { text: string }) {
+  const parts = text.split(/(?<=[_\-./])/)
+  return <>{parts.map((part, i) => <span key={i}>{part}{i < parts.length - 1 && <wbr />}</span>)}</>
+}
+
 function CopyId({ id }: { id: string }) {
   const [done, setDone] = useState(false)
   return (
-    <span className="inline-flex items-center gap-2">
-      <code className="text-xs break-all">{id}</code>
-      <button type="button" className="text-accent-text underline underline-offset-2 text-xs min-h-6" onClick={() => { void navigator.clipboard?.writeText(id).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }) }}>{done ? 'Copied' : 'Copy'}</button>
+    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <code className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="map-id">{id}</code>
+      <button type="button" className="text-accent-text underline underline-offset-2 text-xs shrink-0 min-h-11 min-w-11 px-3 -my-3.5 -mx-1.5" onClick={() => { void navigator.clipboard?.writeText(id).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }) }}>{done ? 'Copied' : 'Copy'}</button>
     </span>
   )
 }
@@ -144,7 +150,7 @@ function FactList({ node, facts }: { node: MapNode; facts: Facts }) {
   } else if (node.kind === 'okta_group') {
     rows.push(['Members read', `${(num(facts.members_read) ?? 0).toLocaleString()}${facts.truncated ? ' (partly read)' : ''}`])
     const pushes = Array.isArray(facts.pushes_to) ? (facts.pushes_to as { name?: string; status?: string; last_push?: string | null; error_summary?: string | null }[]) : []
-    for (const p of pushes) rows.push([`Push to ${p.name ?? 'an OPA group'}`, `${(p.status ?? 'unknown').toLowerCase()} (matched by name)${p.last_push ? `, last ${formatDateTimeZone(p.last_push)}` : ''}${p.error_summary ? `, ${p.error_summary}` : ''}`])
+    for (const p of pushes) rows.push(['Push to OPA', `${pushes.length > 1 ? `${p.name ?? 'an OPA group'}: ` : ''}${(p.status ?? 'unknown').toLowerCase()} (matched by name)${p.last_push ? `, last ${formatDateTimeZone(p.last_push)}` : ''}${p.error_summary ? `, ${p.error_summary}` : ''}`])
     const rules = Array.isArray(facts.rules) ? (facts.rules as { name?: string | null; expression?: string | null }[]) : []
     rows.push(['Rule that assigns to the Okta group', rules.length ? rules.map(r => r.name ?? 'a rule').join(', ') : 'No rule'])
   } else if (node.kind === 'user') {
@@ -163,13 +169,16 @@ function FactList({ node, facts }: { node: MapNode; facts: Facts }) {
   } else {
     rows.push(['Kind', str(facts.kind_label) ?? 'Resource'])
     if (facts.project) rows.push(['Project', String(facts.project)])
+    if (facts.resource_group) rows.push(['Resource group', String(facts.resource_group)])
+    if (typeof facts.contains === 'number') rows.push(['Holds', plural(facts.contains, 'item', 'items')])
     rows.push(['Policies', (num(facts.policies) ?? 0).toLocaleString()])
-    if (facts.name_sealed === false) rows.push(['Name', 'Not in this older snapshot; the id is shown'])
+    if (facts.name_from === 'latest_scan') rows.push(['Name', `${node.label} (from the latest scan; the sealed snapshot has none)`])
+    else if (facts.name_sealed === false) rows.push(['Name', 'Not in this older snapshot; the id is shown'])
   }
   rows.push([`${KIND_LABEL[node.kind]} ID`, <CopyId key="id" id={node.id} />])
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-3.5 gap-y-1.5 m-0 text-[0.8125rem]">
-      {rows.map(([k, v]) => <div key={k} className="contents"><dt className="text-text-dim">{k}</dt><dd className="m-0 break-words">{v}</dd></div>)}
+    <dl className="flex flex-col gap-2.5 m-0 text-[0.8125rem]" data-testid="map-facts">
+      {rows.map(([k, v], i) => <div key={`${k}-${i}`} className="flex flex-col gap-0.5 min-w-0"><dt className="text-text-dim">{k}</dt><dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{v}</dd></div>)}
     </dl>
   )
 }

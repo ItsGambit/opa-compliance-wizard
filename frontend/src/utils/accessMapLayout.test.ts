@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { COL_W, PAD_LEFT, PAD_TOP, HEADER_H, ROW_H, columnsFor, layoutTree, linkPath } from './accessMapLayout'
+import { CAP_CHAR_W, COL_W, HEADER_H, LABEL_CHARS, LABEL_CHAR_W, LABEL_HALF, MAX_COL_W, PAD_LEFT, PAD_RIGHT, PAD_TOP, ROW_H, captionChars, columnsFor, gapFor, layoutTree, linkPath, offsetFor, type LayoutItem } from './accessMapLayout'
 
 describe('layoutTree', () => {
   const items = [
@@ -58,5 +58,82 @@ describe('linkPath', () => {
     expect(d.endsWith('L110,80')).toBe(true)
     expect(d).toContain('Q')
     expect(linkPath(10, 20, 110, 20)).toBe('M10,20 L110,20')
+  })
+})
+
+// Long-name layouts (tracker #165): a map with 40+ character names and captions in every column, at the widths of a laptop and a wide
+// monitor. The text is not measured in a test, so the boxes use the same per-character widths the layout reserves (rounded up).
+interface Box { what: string; x1: number; x2: number; y1: number; y2: number }
+const hit = (a: Box, b: Box) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2
+
+function longItems(columns: number): LayoutItem[] {
+  // a root, two children per node down to the last column, three rows at the end: wide enough to have every neighbour
+  const items: LayoutItem[] = [{ path: 'r', parent: null, column: 0 }]
+  const grow = (parent: string, col: number) => {
+    if (col >= columns) return
+    for (let i = 0; i < (col === columns - 1 ? 3 : 2); i++) {
+      const path = `${parent}/n${col}${i}`
+      items.push({ path, parent, column: col })
+      grow(path, col + 1)
+    }
+  }
+  grow('r', 1)
+  return items
+}
+
+function boxesFor(items: LayoutItem[], width: number, columns: number) {
+  const gap = gapFor(columns, width)
+  const lay = layoutTree(items, columns, 0, gap, offsetFor(columns, width, gap))
+  const boxes: Box[] = []
+  const nameW = LABEL_CHARS * LABEL_CHAR_W
+  const capW = captionChars(gap) * CAP_CHAR_W
+  for (const it of items) {
+    const at = lay.pos[it.path]
+    boxes.push({ what: `label ${it.path}`, x1: at.x - nameW / 2, x2: at.x + nameW / 2, y1: at.y + 17, y2: at.y + 31 })
+    boxes.push({ what: `sub ${it.path}`, x1: at.x - 34 * CAP_CHAR_W / 2, x2: at.x + 34 * CAP_CHAR_W / 2, y1: at.y + 34, y2: at.y + 47 })
+    if (it.parent) boxes.push({ what: `edge ${it.path}`, x1: at.x - 21 - capW, x2: at.x - 21, y1: at.y - 21, y2: at.y - 9 })
+  }
+  return { lay, boxes, gap }
+}
+
+describe.each([2, 3, 5])('long names in %i columns', columns => {
+  describe.each([1280, 2200])('on a %i px canvas', width => {
+    const items = longItems(columns)
+    const { lay, boxes, gap } = boxesFor(items, width, columns)
+
+    it('no label box overlaps another (node names, captions under them, edge labels)', () => {
+      const clashes: string[] = []
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i], boxes[j])) clashes.push(`${boxes[i].what} x ${boxes[j].what}`)
+      expect(clashes).toEqual([])
+    })
+
+    it('the columns use the width the canvas has, up to the widest gap', () => {
+      expect(gap).toBeGreaterThanOrEqual(COL_W)
+      expect(gap).toBeLessThanOrEqual(MAX_COL_W)
+      const last = lay.columnX[lay.columnX.length - 1]
+      if ((width - PAD_LEFT - PAD_RIGHT) / (columns - 1) >= COL_W) {
+        // it fits: it fills the canvas (or is at the widest gap, never cramped on the left)
+        expect(gap === MAX_COL_W || last + PAD_RIGHT >= width - 2).toBe(true)
+        // and when the widest gap still leaves room, the map is centred, not packed at the left
+        expect(lay.columnX[0]).toBeGreaterThanOrEqual(PAD_LEFT)
+        const used = last + PAD_RIGHT - lay.left
+        expect(Math.abs(lay.left - (width - used - lay.left)) ).toBeLessThanOrEqual(2 + PAD_LEFT)
+      } else expect(gap).toBe(COL_W)      // too narrow to fit: the minimum, and the canvas pans
+    })
+  })
+})
+
+describe('gapFor and captionChars', () => {
+  it('two columns on a wide canvas spread to the widest gap, not the old fixed 232', () => {
+    expect(gapFor(2, 2200)).toBe(MAX_COL_W)
+    expect(gapFor(2, 1280)).toBeGreaterThan(COL_W)
+    expect(gapFor(5, 1280)).toBeGreaterThanOrEqual(COL_W)
+    expect(gapFor(5, 900)).toBe(COL_W)
+    expect(gapFor(1, 2200)).toBe(COL_W)
+  })
+  it('an edge label is shortened to what fits between the parent name and the child disc', () => {
+    expect(captionChars(COL_W)).toBeLessThan(LABEL_CHARS)
+    expect(captionChars(MAX_COL_W)).toBeGreaterThan(captionChars(COL_W))
+    expect(captionChars(COL_W) * CAP_CHAR_W + LABEL_HALF + 21).toBeLessThanOrEqual(COL_W)
   })
 })

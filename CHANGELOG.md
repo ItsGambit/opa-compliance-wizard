@@ -16,6 +16,12 @@ No database change, no `install.sh --refresh-updater` needed, and rolling back t
 - **Fixed (Who can reach it from an Okta group).** It was offered but always empty; it now lists the people in the Okta group who match an OPA user.
 - **Fixed (search).** Typing words finds names written with underscores, dashes or dots ("AWS Service" finds `OPA_AWS_ServiceAccount_Full`); the list says when more than 25 match; servers that no policy reaches are sealed and found, drawn with "No configured path"; a pushed Okta group whose push target matches no OPA group by exact name can be found and a line above the map names it.
 - **Changed (wording).** Conditions say "every 1 hour" and "expires after 2 hours" instead of seconds.
+- **Fixed (details panel, #165).** The facts are stacked (label above value, full width), long ids sit on one line with a Copy button (at least 44 px high), the title wraps at underscores and dashes, the label says "Push to OPA" instead of repeating the group name, and the panel is wider on a large screen.
+- **Fixed (map layout, #165).** Full names show on hover and on keyboard focus (and in the exported image, wrapped instead of cut). The columns use the width of the window instead of sitting at the left, and no node label overlaps another label or a link label. A start item is no longer clipped at the left edge. The "Grants:" tooltip is clearer and Escape closes it.
+- **Fixed (start and direction).** A person can no longer be put in "Who can reach it", and no start leaves the page on "Counting..." for ever. A server or other item asked for "What it can reach" moves to "Who can reach it".
+- **Fixed (Open in).** "Open in Policies / Groups / Users" opens that item, not the whole list.
+- **Fixed (search).** A failed or rebuilding search says so instead of "No match". Both searches (Start from and Find in this map) work from the keyboard: Down and Up choose, Enter picks, Escape closes.
+- **Changed (List).** Sorting says it applies to the loaded rows, and a Grant column is added.
 - **Known limitations.** A resource group or project draws only the items that the OPA scan resolved from policies and assignments, not every item in it. Names read from the latest scan can be newer than the sealed snapshot they sit beside, until the next snapshot is sealed. The updater-side fixes from the same report (the exact command for a refused upgrade, the support report wording) are planned for 5.63.0.
 
 5.62.1 — **Charts on the Overview now draw at their real size on a wide window.**

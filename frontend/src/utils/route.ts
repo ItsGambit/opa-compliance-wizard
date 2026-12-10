@@ -1,3 +1,5 @@
+import type { MapKind } from '../types/accessMap'
+import { directionsFor } from './accessMapText'
 // In-app navigation as URL hash routes (5.40.1). Every tab, sub-tab and
 // opened compliance report maps to a hash like:
 //   #/reports/browse                 Compliance Reports home
@@ -64,7 +66,13 @@ const MAP_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 export function pickMapRoute(q: URLSearchParams): MapRoute {
   const start = q.get('start')
   const asOf = q.get('as_of')
-  return { start: start && MAP_START_PATTERN.test(start) ? start : null, dir: q.get('dir') === 'in' ? 'in' : 'out', asOf: asOf && MAP_DATE_PATTERN.test(asOf) ? asOf : null }
+  const ok = start && MAP_START_PATTERN.test(start) ? start : null
+  const asked = q.get('dir') === 'in' ? 'in' : 'out'
+  // 5.62.2: a direction the start cannot be followed in (a person "Who can reach it") is replaced by the one it can, never kept
+  // a resource start may be a resource group or project (both ways) or an item (in only); the page asks the server and corrects it
+  const startKind = ok ? (ok.split(':')[0] as MapKind) : null
+  const dirs = startKind && startKind !== 'resource' ? directionsFor(startKind) : (['out', 'in'] as const)
+  return { start: ok, dir: dirs.includes(asked) ? asked : dirs[0], asOf: asOf && MAP_DATE_PATTERN.test(asOf) ? asOf : null }
 }
 
 /** The reports-list criteria and the Users status chips: the only values the `?` part of a hash may carry. Anything else is dropped. */

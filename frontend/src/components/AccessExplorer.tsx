@@ -21,6 +21,7 @@ import { StatusBadge } from './StatusBadge'
 import { AccessMap } from './accessMap/AccessMap'
 import type { MapRoute } from '../utils/route'
 import type { MapNode } from '../types/accessMap'
+import { setMapHandoff } from '../utils/mapHandoff'
 
 // Exported so App.tsx / SideNav can render these as sidebar sub-nav items
 // (this used to be an internal tab bar rendered inside this component --
@@ -97,16 +98,17 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
           <Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} />
         </div>
         {env?.active
-          ? <AccessMap environment={env.active} route={mapRoute ?? { start: null, dir: 'out', asOf: null }} onRoute={r => onMapRouteChange?.(r)} onOpenTab={n => onSubTabChange(TAB_FOR_NODE[n.kind])} />
+          ? <AccessMap environment={env.active} route={mapRoute ?? { start: null, dir: 'out', asOf: null }} onRoute={r => onMapRouteChange?.(r)} onOpenTab={n => { setMapHandoff({ kind: n.kind, id: n.id, name: n.label }); onSubTabChange(TAB_FOR_NODE[n.kind]) }} />
           : <div className="card p-4 text-sm text-text-dim">No active environment. Pick one in the top bar.</div>}
       </div>
     )
   }
   if (!displayedModel) {
-    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} /><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
+    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} /><div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
     return (
       <div className="flex flex-col gap-4">
       <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} />
+      <div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div>
       <BootstrapProgressPanel
         phase={loadError ? 'error' : job.phase}
         stepDefs={job.stepDefs}

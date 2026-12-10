@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { peekMapHandoff } from '../utils/mapHandoff'
 import { AdConnectionRulesPanel } from './AdConnectionRulesPanel'
 import type {
   AccessActiveDirectoryAccount,
@@ -352,7 +353,7 @@ function ResourceDetail({ headers, row, isAdConnection }: { headers: string[]; r
 
 export function ResourcesTab({ model }: Props) {
   const [kind, setKind] = useState(RESOURCE_KINDS[0].value)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(() => peekMapHandoff('resource')?.name ?? '')   // 5.62.2: Open in Resources from the Access map
 
   // Real bug found and fixed 2026-09-30: EVERY OPA-managed server has
   // "broker" in services[] (confirmed live -- it's the always-present
