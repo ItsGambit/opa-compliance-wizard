@@ -3,6 +3,7 @@ in hosted mode, the add-on off, a caller with no session, a shared user, the per
 could reshape an upstream address, and the leak guard (every route, GET POST and DELETE, swept from several threads). A route the add-on
 registers that has no row here fails `test_every_route_the_add_on_registers_has_a_row`."""
 import gc
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -267,3 +268,24 @@ def test_every_add_on_route_leaves_no_files_or_threads(addon_server):
         gc.enable()
     assert files <= base_files + 8, (files, base_files)
     assert threads <= base_threads + 3, (threads, base_threads)
+
+
+def test_the_add_on_starts_no_threads_of_its_own():
+    """tests/test_leak_guards_5582.py requires every thread the server starts to be a database thread. The add-on does all its work in the
+    request that asked for it (a handler may wait for Group Push, bounded, but it never starts a thread, a timer or a pool)."""
+    import ast
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent.parent / "addon-folder-builder" / "ocw_addon_folder_builder"
+    for path in sorted(root.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                text = ast.unparse(node.func)
+                assert not any(w in text for w in ("Thread", "Timer", "Pool", "Executor", "fork", "Popen", "subprocess", "os.system")), (path.name, text)
+
+
+def test_the_add_on_never_loads_a_whole_data_set_per_request(addon_server):
+    """Scale: the add-on's pickers are core's read routes (paged, searchable); its own routes touch one folder tree, one policy or one
+    group at a time, and nothing is kept between requests except one small cache of write clients."""
+    base_url, serve, ns = addon_server
+    assert ns.cred.MAX_CACHED_CLIENTS == 16

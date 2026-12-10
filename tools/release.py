@@ -1038,20 +1038,27 @@ def cmd_rotate(a):
 def cmd_soak(a):
     """5.58.2: runs the built release's own server under load on every GET route and fails when open files, threads or memory
     grow past the budget in tools/soak.py (a leak shows in minutes here, not hours in production). Run it on every release
-    build before signing."""
+    build before signing. 5.62.0: a release with add-on packages soaks twice, core alone and then with each add-on on."""
     import soak
     tar_path = Path(a.tarball)
     if not tar_path.is_file():
         raise ReleaseError(f"{tar_path} is not a file")
+    with tarfile.open(tar_path, "r:gz") as tar:
+        listed = json.loads(tar.extractfile("manifest.json").read()).get("addons") or {}
+    runs = [("core alone", None)] + [(f"core with the {n} add-on on", tar_path.parent / info["file"]) for n, info in sorted(listed.items())]
     with tempfile.TemporaryDirectory(prefix="opa-soak-release-") as tmp:
         with tarfile.open(tar_path) as tar:
             tar.extractall(tmp, filter="data") if sys.version_info >= (3, 12) else tar.extractall(tmp)
         roots = [p.parent.parent for p in Path(tmp).glob("**/server/serve.py")]
         if not roots:
             raise ReleaseError("the tarball has no server/serve.py")
-        code = soak.run(roots[0], seconds=a.seconds, threads=a.threads)
-    if code != 0:
-        raise ReleaseError("the soak check failed: do not sign or publish this build")
+        for label, package in runs:
+            if package is not None and not package.is_file():
+                raise ReleaseError(f"{package} must be next to the tarball to soak the add-on (`release.py build` writes it there)")
+            print(f"==> soak: {label}")
+            code = soak.run(roots[0], seconds=a.seconds, threads=a.threads, addon_package=str(package) if package else None)
+            if code != 0:
+                raise ReleaseError(f"the soak check failed ({label}): do not sign or publish this build")
     return 0
 
 
