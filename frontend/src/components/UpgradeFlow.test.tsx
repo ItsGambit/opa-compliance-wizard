@@ -482,6 +482,20 @@ describe('09 success and 10 failure', () => {
     expect(screen.queryByText('Restore the pre-upgrade archive copy')).toBeNull()
   })
 
+  it('closed failure: the Upgrade now card leads and the failure is one line with a details toggle (#163)', async () => {
+    const closed = makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'needs_install_sh', failed_step: 'staged', backup: null, bundle: null, operator_closed_at: new Date().toISOString() })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: closed }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    expect(await screen.findByRole('button', { name: /Upgrade now/ })).toBeTruthy()
+    expect(screen.getByText(/Closed: the upgrade to 5.48.0 failed/)).toBeTruthy()
+    expect(screen.queryByText('The upgrade to 5.48.0 failed before anything was switched')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    expect(await screen.findByText('The upgrade to 5.48.0 failed before anything was switched')).toBeTruthy()
+    expect(screen.queryByText(/The rollback put the previous code back/)).toBeNull()
+    expect(screen.queryByText(/Clearing \(step-up\) allows/)).toBeNull()
+    expect(screen.getAllByText(/can be tried again/).length).toBeGreaterThan(0)
+  })
+
   it('refused before anything was switched', async () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'hash_mismatch', failed_step: 'staged', backup: null, bundle: null }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)

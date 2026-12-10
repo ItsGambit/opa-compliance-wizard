@@ -20,7 +20,7 @@ import { RunDetails } from './upgrade/RunDetails'
 import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
 import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
 import { ProgressCard, WhileRestarting } from './upgrade/ProgressCard'
-import { FailureCards, SuccessCards } from './upgrade/ResultCards'
+import { ClosedFailureLine, FailureCards, SuccessCards } from './upgrade/ResultCards'
 import { EventsCard, ScheduledCard } from './upgrade/ScheduledCard'
 import { ScheduleDialog, type ScheduleChoice } from './upgrade/ScheduleDialog'
 import { ApprovalTravels, StartingCard } from './upgrade/StartingCard'
@@ -533,7 +533,9 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
   // The new version answered: the result first (steps, times, health checks), then the reload.
   if (finished && run) return <UpgradeFinishedCard run={run} zone={zone} autoReloadSeconds={alreadyReloaded ? Infinity : reloadAfterSeconds} onReload={reloadNow} />
   // Artboard 10: after a failure the page is the result (and what to do about it), nothing else.
-  if (failureShown && run) {
+  // A closed (cleared) failure no longer leads the page: it collapses to one line below the Update available card.
+  const failureClosed = failureShown && !!run?.operator_closed_at
+  if (failureShown && !failureClosed && run) {
     return <div className="flex flex-col gap-5"><FailureCards run={run} status={status} /><RunReportCard run={run.correlation_id} /></div>
   }
 
@@ -579,6 +581,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
               onSchedule={() => openSchedule('schedule')}
               onSecondApproval={() => { setMode('second'); setView('confirm') }} />)
         : sched?.status !== 'scheduled' && <StatusCard status={status} onCheckNow={() => checkNow.mutate()} checking={checkNow.isPending} disabled={busy} />}
+      {failureClosed && run && <ClosedFailureLine run={run} status={status} />}
       {isLocal && state !== 'update_available' && <LocalModeCard status={status} />}
       {pending && !pending.mine && state !== 'update_available' && (
         <section className="card p-4 border-accent/50">

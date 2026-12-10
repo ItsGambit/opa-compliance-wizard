@@ -10,7 +10,7 @@ import {
   HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
 } from '../../utils/upgradeFlow'
 import { bundleCoolingDown, openAuditLogFor } from '../../utils/upgradeRequested'
-import { StepSummary } from './FinishedCard'
+import { RunReportCard, StepSummary } from './FinishedCard'
 import { Badge, CARD_TITLE, CommandBlock, KV, Row, SEC_LABEL } from './parts'
 import { TypedConfirmDialog } from './TypedConfirmDialog'
 import { useOperationsBlock, useUpgradeRequest } from './useUpgradeRequest'
@@ -125,6 +125,22 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
   )
 }
 
+/** A failed run an operator has closed: one line, with the details one click away, so the page leads with what to do next
+ * (the Update available card) instead of the failure (#163). */
+export function ClosedFailureLine({ run, status }: { run: UpgradeRun; status: UpgradeStatus }) {
+  const [open, setOpen] = useState(false)
+  const step = run.failed_step ?? run.failure?.step
+  return (
+    <section className="flex flex-col gap-5" aria-label="Closed failed upgrade">
+      <p className="m-0 text-xs text-text-dim flex items-center gap-2 flex-wrap" role="status">
+        <span>Closed: the upgrade to {run.version_to} failed{step ? <> at <strong className="text-text">{step}</strong></> : null}.</span>
+        <button type="button" className="btn-secondary !text-text-dim" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
+      </p>
+      {open && <><FailureCards run={run} status={status} /><RunReportCard run={run.correlation_id} /></>}
+    </section>
+  )
+}
+
 /** Artboard 10: failed. Rolled back automatically (the common case), failed before anything was switched, or a rollback that
  * could not complete (an operator must act). */
 export function FailureCards({ run, status }: { run: UpgradeRun; status: UpgradeStatus }) {
@@ -197,8 +213,10 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                 )}
                 {run.reason_code === 'archive_restored'
                   ? <li><strong className="text-text">The archive was restored from the backup taken for this upgrade.</strong> Run details names the checks and what the restore means for the data. Syncs continue.</li>
-                  : <li><strong className="text-text">The rollback put the previous code back.</strong> What the checks found about the archive is on the Archive line in Run details. Syncs continue.</li>}
-                <li>{run.version_to} will not be retried until an admin clears this failure. {total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: contact the maintainers with the bundle.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
+                  : rolled
+                    ? <li><strong className="text-text">The rollback put the previous code back.</strong> What the checks found about the archive is on the Archive line in Run details. Syncs continue.</li>
+                    : <li><strong className="text-text">Nothing was switched, so there was nothing to roll back.</strong> The previous code kept running the whole time. Syncs continue.</li>}
+                <li>{run.operator_closed_at ? <>This failure is closed, so {run.version_to} can be tried again. </> : <>{run.version_to} will not be retried until an admin clears this failure. </>}{total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: contact the maintainers with the bundle.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
               </ul>
             )}
           </div>
@@ -245,7 +263,9 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                 <p className="text-xs text-muted mt-2 mb-0">
                   {operator
                     ? <>An operator must act first; once the server is healthy again, clear the failure there: <code className="font-mono">sudo ocw-updater clear-failure</code>.</>
-                    : <>Clearing (step-up) allows {run.version_to} to be tried again, for example after a fixed release is out. From the server: <code className="font-mono">sudo ocw-updater clear-failure</code></>}
+                    : run.operator_closed_at
+                      ? <>{run.version_to} can be tried again now.</>
+                      : <>Clearing (step-up) allows {run.version_to} to be tried again, for example after a fixed release is out. From the server: <code className="font-mono">sudo ocw-updater clear-failure</code></>}
                   {block && <> {block}</>}
                 </p>
                 <TypedConfirmDialog open={clearOpen} onOpenChange={setClearOpen} title="Clear the recorded failure?" confirmLabel="Clear failure"
