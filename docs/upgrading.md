@@ -223,7 +223,7 @@ upgrade into 5.63.0 is run by the version you have installed, so the fix only he
 1. Make the staging step use the system Python with the application's packages (the paths are the defaults; use your install folder if you changed it):
    `sudo systemctl edit ocw-stage@.service`, and put in the editor:
 
-   ```
+   ```ini
    [Service]
    ExecStart=
    ExecStart=/usr/bin/python3 -m server.updater.stage %i
