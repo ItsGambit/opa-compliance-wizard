@@ -63,7 +63,8 @@ def addons_root():
     """The folder that holds add-ons. OCW_ADDONS_DIR moves it (tests only use it). Server layout: <install>/addons next to
     releases/ (the code runs from <install>/releases/<version>); anything else (a computer, a checkout): <data folder>/installed-addons."""
     override = os.environ.get("OCW_ADDONS_DIR")
-    if override and os.path.isabs(override):
+    # (a test run only: a production process never lets the environment move the one folder add-ons are loaded from)
+    if override and os.path.isabs(override) and ("pytest" in sys.modules or os.environ.get("OCW_TEST_MODE") == "1" or os.environ.get("OCW_SOAK") == "1"):
         return Path(override)
     here = Path(__file__).resolve().parent
     if here.parent.name == "releases":
@@ -306,10 +307,28 @@ def startup():
 
 
 def active(name):
-    """The loaded add-on if it is turned on (and was genuine when it loaded), else None. Cheap: no disk access."""
+    """The loaded add-on if it is turned on (and was genuine when it loaded), else None. Cheap: one stat of its own folder, so that an
+    add-on that was uninstalled while the service runs stops answering at once (its code stays in memory, but nothing reaches it)."""
     with _lock:
         loaded = _loaded.get(name)
-        return loaded if (loaded is not None and _state_cache.get(name, False)) else None
+        if loaded is None or not _state_cache.get(name, False):
+            return None
+        if not os.path.isdir(loaded.dir):
+            _drop_removed(name)
+            return None
+        return loaded
+
+
+def _drop_removed(name):
+    """The folder is gone (uninstalled): turn it off in the setting too, forget it, and say why on the Settings card."""
+    _loaded.pop(name, None)
+    _refused[name] = ("not_installed", "The add-on was removed from this machine, so it was turned off. Install it again to use it.")
+    try:
+        _set_enabled(name, False, "removed from disk")
+    except OSError:
+        _state_cache[name] = False
+    drop_unlocks(name)
+    engine.log_event("WARN", "config", "op.warning", f"The {name} add-on was removed from disk while running; it was turned off.")
 
 
 def enable(name, actor=None):
@@ -358,6 +377,7 @@ def _inspect_for_status(name):
 
 def status(name, detail=True):
     """The page's picture of one add-on. `detail=False` is what any signed-in person may see (nothing about keys or files)."""
+    active(name)       # notices an add-on that was removed while running (and turns it off)
     enabled = is_enabled(name)
     out = {"name": name, "title": ADDONS[name]["title"], "core_version": core_version(), "enabled": enabled,
            "active": active(name) is not None, "installed": False, "version": None, "state": "not_installed",
@@ -464,7 +484,7 @@ def asset_file(path):
 
 
 def audit_allowed(name, action):
-    loaded = _loaded.get(name)
+    loaded = active(name)
     return bool(loaded and action in loaded.registration.audit_actions)
 
 

@@ -2,15 +2,17 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithClient } from '../../../test/renderWithClient'
+import { fetchAddons } from '../../../api/client'
 import { fetchFolderBuilderStatus, saveWriteCredential, removeWriteCredential } from '../api'
 import FolderBuilderSettings from './FolderBuilderSettings'
 
+vi.mock('../../../api/client', () => ({ fetchAddons: vi.fn(), isStepUpRequired: () => false }))
 vi.mock('../api', () => ({ fetchFolderBuilderStatus: vi.fn(), saveWriteCredential: vi.fn(), removeWriteCredential: vi.fn() }))
 vi.mock('./UnlockBar', () => ({ UnlockBar: () => <div>unlock bar</div> }))
 
 const status = (mode: 'separate' | 'shared' | 'missing', opa = mode !== 'missing', okta = false) =>
   vi.mocked(fetchFolderBuilderStatus).mockResolvedValue({ environment: 'prod-example', write_credential: { opa, okta, okta_needed: true, mode } })
-beforeEach(() => { vi.clearAllMocks() })
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(fetchAddons).mockRejectedValue(new Error('none')) })
 
 describe('FolderBuilderSettings', () => {
   it('no credential yet: says Folder Builder cannot change anything here, and saving sends the typed values then clears the boxes', async () => {
@@ -21,12 +23,12 @@ describe('FolderBuilderSettings', () => {
     expect(screen.getByText(/OPA service-user key: not set/)).toBeTruthy()
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
-    fireEvent.change(screen.getByPlaceholderText('OPA service-user key id'), { target: { value: 'wk' } })
-    fireEvent.change(screen.getByLabelText('OPA service-user key secret'), { target: { value: 'shh' } })
+    fireEvent.change(screen.getByLabelText('OPA write key id'), { target: { value: 'wk' } })
+    fireEvent.change(screen.getByLabelText('OPA write key secret'), { target: { value: 'shh' } })
     expect(save.disabled).toBe(false)
     fireEvent.click(save)
     await vi.waitFor(() => expect(saveWriteCredential).toHaveBeenCalledWith({ key_id: 'wk', key_secret: 'shh', okta_api_token: '' }))
-    await vi.waitFor(() => expect((screen.getByLabelText('OPA service-user key secret') as HTMLInputElement).value).toBe(''))
+    await vi.waitFor(() => expect((screen.getByLabelText('OPA write key secret') as HTMLInputElement).value).toBe(''))
   })
 
   it('shared with reporting: says so and warns it never goes back', async () => {
@@ -51,5 +53,15 @@ describe('FolderBuilderSettings', () => {
     vi.mocked(fetchFolderBuilderStatus).mockRejectedValue(Object.assign(new Error('No active environment configured.'), { status: 409 }))
     renderWithClient(<FolderBuilderSettings />)
     expect(await screen.findByText(/belongs to an environment\. Connect to one first/)).toBeTruthy()
+  })
+
+  it('on a server the boxes stay shut until the fresh MFA is done, and say why', async () => {
+    status('missing')
+    vi.mocked(fetchAddons).mockResolvedValue({ mode: 'hosted', addons: { 'folder-builder': { name: 'folder-builder', title: 'Folder Builder', active: true, enabled: true, unlock: { required: true, seconds_left: 0 } } } })
+    renderWithClient(<FolderBuilderSettings />)
+    await screen.findByText(/Confirm with MFA above first; the boxes open afterwards/)
+    expect((screen.getByLabelText('OPA write key id') as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByLabelText('OPA write key secret') as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
   })
 })

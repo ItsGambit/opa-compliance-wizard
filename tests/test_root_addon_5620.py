@@ -20,6 +20,10 @@ from release_helpers import TestKey, TestStandby, key_list, make_release_tar, si
 from server.updater import addon_verify as av
 
 REPO = Path(__file__).resolve().parent.parent
+
+# these build a real add-on package, so they need its sources (which are not in the main download)
+pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+
 NAME = "folder-builder"
 
 
@@ -469,3 +473,23 @@ def test_the_next_step_the_updater_names_for_a_missing_package_is_a_real_command
     from ocw_activate import REASON_TEXT
     assert "sudo ocw-updater addon uninstall" in REASON_TEXT["addon_unavailable"][1]
     assert ocw_cli.build_parser().parse_args(["addon", "uninstall", NAME]).addon_cmd == "uninstall"
+
+
+def test_uninstall_turns_the_setting_off_for_the_application_and_says_the_service_notices(m, capsys, monkeypatch):
+    tar, sig, _ = make_addon(m, "5.46.0")
+    install(m, tar, sig)
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}, "history": []}))
+    assert cli(m, "addon", "uninstall", NAME, "--confirm-text", NAME) == 0
+    out = capsys.readouterr().out
+    assert "notices the folder is gone on its next request" in out
+    assert json.loads((m.data / "addons_state.json").read_text())["enabled"] == {}
+    assert [e for e in m.audit_actions() if e["action"] == "addon.uninstalled"][0]["details"]["turned_off"] is True
+
+
+def test_mark_disabled_never_follows_a_link_and_ignores_a_missing_file(m, tmp_path):
+    assert ocw_addon.mark_disabled(str(m.data), NAME) is True                         # no file: nothing to do
+    target = tmp_path / "victim"
+    target.write_text(json.dumps({"enabled": {NAME: True}}))
+    (m.data / "addons_state.json").symlink_to(target)
+    assert ocw_addon.mark_disabled(str(m.data), NAME) is True                         # the link is not read, so nothing is rewritten through it
+    assert json.loads(target.read_text()) == {"enabled": {NAME: True}}

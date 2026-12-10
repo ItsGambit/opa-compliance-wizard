@@ -5,9 +5,10 @@ Okta group and push it to OPA. It is the only part of OPA Compliance Wizard that
 Since 5.62.0 it is **not part of the main download**. It is a separate, signed add-on that you install only if you want it.
 
 - **What the main download can do:** read from OPA and Okta, and keep what it read. Its connections to OPA and Okta refuse every
-  request that is not a read (the one exception is the sign-in step that trades the service key for a token). A check in every release
-  confirms that the download contains no code that creates, changes or deletes anything in OPA or Okta.
-- **What the add-on adds:** Folder Builder, with its own credential, its own sign-in step for every change, and its own entries in the
+  request that is not a read. The only two that are not reads create nothing in OPA or Okta: the sign-in step that trades the OPA service
+  key for a token, and, on a server, the sign-in gate's OpenID code exchange with Okta. A check in every release checks that the download
+  contains no code that creates, changes or deletes anything in OPA or Okta.
+- **What the add-on adds:** Folder Builder, with its own credential for new setups (see below), a fresh second factor before changes on a server, and its own entries in the
   Audit Log.
 
 This is separation by design and by review. It is not a sandbox: once you turn the add-on on, its code runs inside the same server
@@ -61,7 +62,8 @@ Run these on the server. The add-on must be the **same version** as the installe
 
 Reading and writing use different credentials. Reports keep using the environment's reporting credential, which can be as narrow as the
 vendors allow. Folder Builder writes with a credential of its own, kept in the operating system's credential store under a different
-name, and read only by the add-on.
+name, and read only by the add-on. The one exception is below: an environment that used Folder Builder before 5.62.0 and has not been
+given a write credential yet.
 
 - **New setups:** Folder Builder does nothing until you enter a write credential: an OPA service-user key for the roles that creating
   folders, projects and policies needs, and an Okta API token if you create Okta groups.
@@ -141,4 +143,5 @@ To check the package by hand, see [Verifying releases](verifying-releases.md#the
 - The add-on shares the server's process. Review it as you would any code you run with credentials.
 - The write credential is entered in the browser over your normal sign-in. It is kept in the operating system's credential store.
 - System health does not yet show a refused add-on; **Settings > Add-ons** and the Audit Log do.
-- On a computer, an upgrade does not install the new version's add-on by itself.
+- On a computer, an upgrade does not install the new version's add-on by itself. In local mode the web page turns the add-on on with one click, while the command line asks for the typed name; both are recorded in the Audit Log.
+- "Installed only by someone with root" holds for the server layout (`/opt/opa-compliance-wizard/addons`). On a server that does not run from `releases/<version>`, the add-on's folder is in the data folder, which the application's account can write: there, treat installing as an application-account action.

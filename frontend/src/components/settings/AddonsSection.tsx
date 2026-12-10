@@ -110,7 +110,7 @@ function FolderBuilderCard({ addon }: { addon: AddonStatus }) {
         {addon.state === 'on' && (
           <>
             <Note tone="info">
-              On (version {addon.version}). Changes in OPA and Okta use a credential of their own, kept apart from the one that reads.
+              On (version {addon.version}). New setups change things in OPA and Okta with a credential of their own. An environment that used Folder Builder before 5.62.0 keeps using its reporting credential until you enter one; the form below says which applies.
             </Note>
             <Suspense fallback={<div className="text-xs text-text-faint">Loading…</div>}>
               <FolderBuilderSettings />

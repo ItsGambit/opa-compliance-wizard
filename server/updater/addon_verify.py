@@ -68,7 +68,7 @@ def _wrap(exc):
 
 def path_allowed(name, rel):
     spec = ADDONS.get(name)
-    return bool(spec) and rel != MANIFEST_NAME and bool(spec["allowed"].match(rel)) and _bootstrap._safe_relpath(rel) == rel
+    return bool(spec) and rel != MANIFEST_NAME and bool(spec["allowed"].fullmatch(rel)) and _bootstrap._safe_relpath(rel) == rel
 
 
 def check_manifest(manifest, name, version, core):

@@ -81,40 +81,50 @@ def _read_state():
         return None
 
 
-def _audit_shows_use():
-    """True when the audit log already holds a Folder Builder change. Streams the file (never loads it) and stops at the first
-    hit or after MAX_AUDIT_LINES_SCANNED lines."""
+def _legacy_environment_names():
+    """Names of the environments the audit log shows Folder Builder was used on BEFORE the add-on existed: entries older than the first
+    entry that mentions an add-on (installed, enabled, unlocked, credential saved...), or all of them when there is none yet. Streams the
+    file (never loads it) and gives up after MAX_AUDIT_LINES_SCANNED lines. Returns a set of display names."""
+    first_addon_entry = None
+    earliest = {}                  # environment name -> timestamp of its oldest Folder Builder entry
     try:
-        path = engine._audit_log_path()
         needles = tuple(f'"action":"{a}"' for a in LEGACY_ACTIONS) + tuple(f'"action": "{a}"' for a in LEGACY_ACTIONS)
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open(engine._audit_log_path(), encoding="utf-8", errors="replace") as fh:
             for i, line in enumerate(fh):
                 if i >= MAX_AUDIT_LINES_SCANNED:
-                    return False
-                if any(n in line for n in needles):
-                    return True
+                    break
+                is_addon = '"action":"addon.' in line or '"action": "addon.' in line or "folder_builder.unlocked" in line
+                if not is_addon and not any(n in line for n in needles):
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                stamp = str(entry.get("timestamp") or "")
+                action = str(entry.get("action") or "")
+                if action.startswith("addon.") or action == "folder_builder.unlocked":
+                    if first_addon_entry is None or stamp < first_addon_entry:
+                        first_addon_entry = stamp
+                elif action in LEGACY_ACTIONS:
+                    name = (entry.get("details") or {}).get("env_name")
+                    if isinstance(name, str) and name and (name not in earliest or stamp < earliest[name]):
+                        earliest[name] = stamp
     except OSError:
-        return False
-    return False
+        return set()
+    return {n for n, stamp in earliest.items() if first_addon_entry is None or stamp < first_addon_entry}
 
 
 def ensure_state():
-    """Run when the add-on loads. The first time ever, records which environments existed and may keep one credential (only if
-    the audit log shows Folder Builder was used). Later runs change nothing."""
+    """Run when the add-on loads. The first time ever, records which environments may keep sharing the reporting credential: only those
+    the audit log shows Folder Builder was used on before the add-on existed, never one created (or first used) since. If the record cannot
+    be saved the add-on does NOT load (an empty, unsaved list would be rebuilt later from a log that by then holds newer entries)."""
     with _lock:
         if _read_state() is not None:
             return
-        legacy = []
-        if _audit_shows_use():
-            try:
-                legacy = sorted(engine.list_all_environments())
-            except Exception as exc:  # noqa: BLE001 - never block the add-on from loading
-                engine.log_error("config", "op.warning", "Folder Builder could not list the environments for its first-time setup.", exc, level="WARN")
+        names = _legacy_environment_names()
+        legacy = sorted(i for i, meta in engine.list_all_environments().items() if meta.get("name") in names) if names else []
         data = {"schema": 1, "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "shared_credential_environments": legacy}
-        try:
-            engine._atomic_write_json(_state_path(), data, mode=0o640)
-        except OSError as exc:
-            engine.log_error("config", "op.warning", "Folder Builder could not save its first-time setup.", exc, level="WARN")
+        engine._atomic_write_json(_state_path(), data, mode=0o640)     # may raise: then the add-on is refused, not loaded
 
 
 def shared_credential_allowed(environment_id):

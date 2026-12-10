@@ -209,7 +209,8 @@ export default function App() {
       if (pending.action === 'folder_builder.unlock') {
         // 5.62.0: the Folder Builder unlock (ten minutes). Back to the page the person left.
         toast({ title: 'Folder Builder is unlocked for 10 minutes', description: 'Approved via step-up MFA.', variant: 'success' })
-        setActiveTab('builder')
+        if (pending.reopen === 'addons') openSettings('addons')   // started in Settings: back to Settings
+        else setActiveTab('builder')
         for (const key of ['addons', 'audit_log']) queryClient.invalidateQueries({ queryKey: [key] })
         return
       }
@@ -233,7 +234,8 @@ export default function App() {
         return
       }
       if (pending.action === 'folder_builder.unlock') {
-        setActiveTab('builder')   // nothing to restore: the page is where the person was
+        if (pending.reopen === 'addons') openSettings('addons')
+        else setActiveTab('builder')   // nothing to restore: the page is where the person was
       } else {
         setRestore(pending)
       }
@@ -310,7 +312,7 @@ export default function App() {
         // Back without finishing the MFA step (cancelled at Okta, or the
         // tab was reopened): nothing changed on the server.
         clearPendingStepUp()
-        if (pending.action === 'folder_builder.unlock') setActiveTab('builder')
+        if (pending.action === 'folder_builder.unlock') { if (pending.reopen === 'addons') openSettings('addons'); else setActiveTab('builder') }
         else setRestore(pending)
         toast({
           title: `${pending.label}: not applied`,

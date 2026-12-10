@@ -213,7 +213,7 @@ excepted). See [Hosting on a server](hosting.md#hosting-on-a-server-optional).
 The three sections that follow (**Resource Groups, Projects, and Groups**, **Building the folder tree** and **Policy assignment
 (Folder Builder)**) describe Folder Builder, the one part of the tool that creates, changes or deletes anything in OPA or Okta. Since
 5.62.0 it is **not part of the main download**: it is a separate signed add-on, installed on the server by someone with root, turned on by
-an administrator in **Settings > Add-ons**, and used with a write credential of its own and a fresh second factor for every change. The
+an administrator in **Settings > Add-ons**, and used with a write credential of its own (an environment that used it before 5.62.0 keeps using its reporting credential until one is entered) and, on a server, a fresh second factor within the last 10 minutes before any change. The
 main download contains no code that creates, changes or deletes anything in OPA or Okta. Without the add-on the **Build** group is
 not in the menu, and nothing about it is shown. Everything in [The Folder Builder add-on](folder-builder-addon.md): install, turn on and off, the
 credential, the second factor, upgrades and removal.

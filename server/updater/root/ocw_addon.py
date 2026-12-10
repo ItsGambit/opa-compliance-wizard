@@ -72,7 +72,7 @@ def package_file_name(name, version):
 
 def path_allowed(name, rel):
     spec = ADDONS.get(name)
-    return bool(spec) and rel != MANIFEST_NAME and bool(spec["allowed"].match(rel)) and bv._safe_relpath(rel) == rel
+    return bool(spec) and rel != MANIFEST_NAME and bool(spec["allowed"].fullmatch(rel)) and bv._safe_relpath(rel) == rel
 
 
 # -- verification (root's own trust list) ----------------------------------------------------------------------------------------
@@ -352,6 +352,40 @@ def remove_all(opt, name):
     versions = installed_versions(opt, name)
     shutil.rmtree(base)
     return versions
+
+
+def mark_disabled(data_dir, name, uid=None, gid=None):
+    """After an uninstall: turn the add-on off in the setting the application reads (<data>/addons_state.json), so a restart does not
+    try to load it and Settings says it is not installed. The data folder is the application's, so nothing here follows a link.
+    Returns True when the setting was written (or already off)."""
+    path = os.path.join(data_dir, "addons_state.json")
+    state = {}
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as fh:
+            if stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                state = json.loads(fh.read(1 << 20).decode("utf-8", "replace"))
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    enabled = dict(state.get("enabled") or {})
+    if name not in enabled:
+        return True
+    enabled.pop(name)
+    state["enabled"] = enabled
+    tmp = f"{path}.tmp-{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if uid is not None and os.geteuid() == 0:
+        os.chown(tmp, uid, gid if gid is not None else -1)
+    os.replace(tmp, path)
+    return True
 
 
 def prune_old_versions(opt, keep_versions):

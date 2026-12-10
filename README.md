@@ -13,7 +13,7 @@ labelled *proposed*; ISO 27001 and SOX are planned, not mapped. It supplies the 
 SOC 2, SOX or ISO 27001 report. Reports and the archive only **read** from your tenant, and the download contains no code that creates,
 changes or deletes anything in OPA or Okta. **Folder Builder** is a separate, signed
 [add-on](docs/folder-builder-addon.md) that you install only if you want it: it creates OPA vault folders, resource groups, projects and
-access policies (from a CSV file or a visual tree), with a credential of its own and a fresh second factor for every change.
+access policies (from a CSV file or a visual tree), with a credential of its own (environments that used it before 5.62.0 keep their reporting credential until one is entered) and, on a server, a fresh second factor at most 10 minutes old before any change.
 
 *An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of
 Okta, Inc.*

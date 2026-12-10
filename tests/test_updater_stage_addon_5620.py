@@ -13,6 +13,10 @@ from server.updater import addon_verify as av
 from server.updater import stage as stagemod
 from test_root_addon_5620 import _sources, _tool
 
+
+# these build a real add-on package, so they need its sources (which are not in the main download)
+pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+
 NAME = "folder-builder"
 VERSION = "9.9.99"
 

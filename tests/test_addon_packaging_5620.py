@@ -17,6 +17,10 @@ from server.updater import keys as keylib
 from server.updater import verify as verifylib
 
 REPO = Path(__file__).resolve().parent.parent
+
+# these build a real add-on package, so they need its sources (which are not in the main download)
+pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+
 NAME = "folder-builder"
 CHUNK = "assets/addon-folder-builder-FolderBuilderPage-abc123.js"
 

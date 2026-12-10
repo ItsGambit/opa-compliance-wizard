@@ -44,8 +44,14 @@ class _CsvWriteRefused(Exception):
     """The CSV target exists but must not be overwritten (409)."""
 
 
+MAX_POLICY_LOCKS = 512
+
+
 def _policy_write_lock(environment_id, policy_id):
     with _policy_write_locks_guard:
+        if len(_policy_write_locks) >= MAX_POLICY_LOCKS:     # bounded: forget the locks nobody holds (a held one stays)
+            for key in [k for k, lock in _policy_write_locks.items() if not lock.locked()]:
+                del _policy_write_locks[key]
         return _policy_write_locks.setdefault((environment_id, policy_id), threading.Lock())
 
 

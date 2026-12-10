@@ -134,7 +134,7 @@ def install_addon(root, package, addons_dir, data_dir):
             "print('installed', info.version)\n"
         )
         proc = subprocess.run([sys.executable, "-c", code, str(pkg), str(pkg) + ".minisig", "folder-builder", str(addons_dir)], cwd=str(root),
-                              env=dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_DATA_DIR=str(data_dir), OCW_ADDONS_DIR=str(addons_dir),
+                              env=dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_DATA_DIR=str(data_dir), OCW_ADDONS_DIR=str(addons_dir), OCW_SOAK="1",
                                        PYTHONDONTWRITEBYTECODE="1"),
                               capture_output=True, text=True)
     return None if proc.returncode == 0 else (proc.stderr or proc.stdout)[-400:]
@@ -157,6 +157,7 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
             out("soak: could not install the add-on package: " + problem)
             return 2
         env["OCW_ADDONS_DIR"] = str(Path(tmp) / "addons")
+        env["OCW_SOAK"] = "1"
     proc = subprocess.Popen([sys.executable, str(Path(root) / "server" / "serve.py"), "--port", str(port), "--no-browser"],
                             env=env, cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"

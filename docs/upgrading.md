@@ -198,12 +198,13 @@ in the sections that follow. The **update check, the signature check and rollbac
 
 ### Upgrading to 5.62.0: Folder Builder is an add-on
 
-Folder Builder is no longer in the main download. **If you use it, install the add-on after the upgrade; if you do not, nothing changes
-for you and nothing needs to be done.** The steps:
+**Before upgrading a server to 5.62.0, run `sudo server/install.sh --refresh-updater` from the 5.62.0 download.** Every existing server needs this, with or
+without Folder Builder; the upgrade is refused (nothing changes) until it has been done. Folder Builder is no longer in the main download:
+if you use it, install the add-on after the upgrade; if you do not, nothing else needs doing. The steps:
 
 1. **First, once:** on the server, from the 5.62.0 download, run `sudo server/install.sh --refresh-updater`. The `ocw-updater` command
-   gained `addon`, and the command is rendered by the installer, which is why the upgrade asks for this first (the Updates page and
-   `sudo ocw-updater status` say so too).
+   gained `addon`, and the command is rendered by the installer, which is why the upgrade asks for this first. The release notes on the Updates page say so in their first sentence, before you approve
+   anything.
 2. Upgrade as usual.
 3. If you used Folder Builder: `sudo ocw-updater addon install folder-builder`, then **Settings > Add-ons > Turn on** (an administrator, with a
    second factor). Your data, folder templates and Audit Log history are untouched; environments that used Folder Builder keep writing with

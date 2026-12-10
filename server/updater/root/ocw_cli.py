@@ -461,8 +461,15 @@ def cmd_addon(a, cfg, host):
         except (ocw_addon.AddonError, OSError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return EXIT_REFUSED
-        _audit(cfg, host, "addon.uninstalled", {"correlation_id": cid, "name": name, "versions": removed, "via": "cli"})
+        uid, gid = cfg.ids()
+        try:
+            off = ocw_addon.mark_disabled(cfg.data, name, uid, gid)
+        except OSError:
+            off = False
+        _audit(cfg, host, "addon.uninstalled", {"correlation_id": cid, "name": name, "versions": removed, "via": "cli", "turned_off": off})
         print(f"removed {name} ({', '.join(removed)}).")
+        print("The running service notices the folder is gone on its next request: the add-on's routes answer 'not found' and Settings says it is "
+              "not installed, with no restart." + ("" if off else " (Its setting could not be changed from here; Settings shows it as removed.)"))
         print("Its write credential is kept in the application's credential store: remove it under Settings > Add-ons first, or it stays there "
               "until the add-on is installed again and removed.")
         return EXIT_OK

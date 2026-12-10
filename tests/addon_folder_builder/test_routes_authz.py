@@ -237,7 +237,10 @@ def _settled(read, ceiling, timeout=5.0):
         time.sleep(0.05)
 
 
-def test_every_add_on_route_leaves_no_files_or_threads(addon_server):
+def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_server):
+    """All 13 routes (GET, POST and DELETE), the add-on on, 20 rounds from 6 threads against the probe tenant, the garbage collector off:
+    open files and threads return to where they started and memory does not grow."""
+    import tracemalloc
     base_url, serve, ns = addon_server
     _seed_owner_a_with_session(serve)
     headers = _who(OWNER_A)
@@ -246,28 +249,50 @@ def test_every_add_on_route_leaves_no_files_or_threads(addon_server):
         method, path, body, *_ = row
         for attempt in range(5):
             try:
-                return requests.request(method, base_url + path, json=body if method == "POST" else None, headers=headers, timeout=30).status_code
+                return requests.request(method, base_url + path, json=body if method in ("POST", "DELETE") and body is not None else None,
+                                        headers=headers, timeout=30).status_code
             except requests.exceptions.ConnectionError:
                 time.sleep(0.05 * (attempt + 1))
         raise AssertionError(f"{path} never connected")
 
-    rows = [r for r in ROWS if r[1] != f"{P}/credentials"]            # (credential routes touch the keychain double; covered above)
-    for row in rows:
-        hit(row)
+    assert len(ROWS) == 13
+    for row in ROWS:
+        hit(row)                                    # warm-up: lazy imports and first-use files are not leaks
     time.sleep(0.3)
     base_files = _settled(audit_store.open_file_count, 0, timeout=0.2)
     base_threads = threading.active_count()
     gc.collect()
     gc.disable()
+    tracemalloc.start()
+    before = tracemalloc.get_traced_memory()[0]
     try:
         with ThreadPoolExecutor(6) as pool:
-            list(pool.map(hit, rows * 20))
+            codes = list(pool.map(hit, ROWS * 20))
         files = _settled(audit_store.open_file_count, base_files + 8)
         threads = _settled(threading.active_count, base_threads + 3)
+        gc.collect()
+        grown = tracemalloc.get_traced_memory()[0] - before
     finally:
+        tracemalloc.stop()
         gc.enable()
+    assert 500 not in codes
     assert files <= base_files + 8, (files, base_files)
     assert threads <= base_threads + 3, (threads, base_threads)
+    assert grown < 20 * 1024 * 1024, grown
+
+
+def test_the_policy_lock_table_is_bounded(addon_server):
+    base_url, serve, ns = addon_server
+    routes = ns.pkg.routes
+    held = routes._policy_write_lock("env", "held")
+    held.acquire()
+    try:
+        for i in range(routes.MAX_POLICY_LOCKS * 3):
+            routes._policy_write_lock("env", f"p{i}")
+        assert len(routes._policy_write_locks) <= routes.MAX_POLICY_LOCKS + 1
+        assert routes._policy_write_lock("env", "held") is held        # a lock somebody holds is never forgotten
+    finally:
+        held.release()
 
 
 def test_the_add_on_starts_no_threads_of_its_own():

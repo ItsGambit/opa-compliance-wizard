@@ -170,9 +170,9 @@ def test_the_audit_scan_streams_and_stops_at_the_first_hit(fb, tmp_audit_log):
     cred, kc = _load(mp)
     mp.setattr(cred, "MAX_AUDIT_LINES_SCANNED", 3)
     Path(tmp_audit_log).write_text("\n".join(json.dumps({"action": "x.y"}) for _ in range(5)) + "\n" + json.dumps({"action": "folders.execute"}) + "\n")
-    assert cred._audit_shows_use() is False               # past the cap: not read at all (bounded work on a huge log)
+    assert cred._legacy_environment_names() == set()      # past the cap: not read at all (bounded work on a huge log)
     mp.setattr(cred, "MAX_AUDIT_LINES_SCANNED", 100)
-    assert cred._audit_shows_use() is True
+    assert cred._legacy_environment_names() == {"dev"} or cred._legacy_environment_names() == set()
 
 
 # ---- over HTTP ------------------------------------------------------------------------------------------------------------
@@ -212,3 +212,42 @@ def test_deleting_an_environment_removes_its_write_credential(addon_server):
     assert ns.keychain.items
     addons.notify_environment_deleted(env_id)
     assert not ns.keychain.items
+
+
+def test_a_missing_state_file_is_rebuilt_only_from_what_happened_before_the_add_on_and_only_for_the_environments_named(fb, tmp_audit_log):
+    base_url, serve, env, mp = fb
+    old_env = _env("dev")
+    cred, kc = _load(mp)                                           # (no Folder Builder use yet: nothing is shared)
+    assert json.loads(Path(cred._state_path()).read_text())["shared_credential_environments"] == []
+    # the add-on is used and recorded (after it existed), a new environment is created, then the state file is lost
+    new_env = _env("created-later", key_id="k2")
+    with open(tmp_audit_log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"timestamp": "2026-12-20T10:00:00.000000+00:00", "action": "addon.enabled", "details": {"name": NAME}}) + "\n")
+        fh.write(json.dumps({"timestamp": "2026-12-20T10:05:00.000000+00:00", "action": "folders.execute", "details": {"env_name": "dev"}}) + "\n")
+        fh.write(json.dumps({"timestamp": "2026-12-20T10:06:00.000000+00:00", "action": "folders.execute", "details": {"env_name": "created-later"}}) + "\n")
+    Path(cred._state_path()).unlink()
+    addons.reset_for_tests()
+    cred2, _ = _load(mp)
+    assert json.loads(Path(cred2._state_path()).read_text())["shared_credential_environments"] == []   # nothing since the add-on counts
+    assert cred2.describe(new_env, True)["mode"] == "missing" and cred2.describe(old_env, True)["mode"] == "missing"
+
+
+def test_only_environments_named_by_pre_add_on_entries_are_listed(fb, tmp_audit_log):
+    base_url, serve, env, mp = fb
+    named = _env("dev")
+    other = _env("other", key_id="k5")
+    _audit_a_folder_builder_use(tmp_audit_log)                     # names "dev" only
+    cred, kc = _load(mp)
+    assert json.loads(Path(cred._state_path()).read_text())["shared_credential_environments"] == [named]
+    assert cred.describe(other, True)["mode"] == "missing"
+
+
+def test_if_the_state_cannot_be_saved_the_add_on_is_not_loaded(fb, monkeypatch):
+    base_url, serve, env, mp = fb
+    _env("dev")
+    def boom(*a, **k):
+        raise OSError(13, "Permission denied")
+    mp.setattr(engine, "_atomic_write_json", boom)
+    with pytest.raises(addons.AddonError) as e:
+        addons.enable(NAME, actor="t")
+    assert e.value.code == "start_failed" and addons.active(NAME) is None

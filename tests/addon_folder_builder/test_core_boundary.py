@@ -354,3 +354,19 @@ def test_remove_deletes_every_version(tmp_path, built_addon):
     addon_install.install(built_addon["tar"], built_addon["sig"], NAME, built_addon["version"], root, built_addon["key_list"])
     assert addon_install.remove(NAME, root) == [built_addon["version"]]
     assert not (root / NAME).exists()
+
+
+def test_an_add_on_removed_while_the_service_runs_stops_answering_at_once_and_is_shown_as_removed(matrix_server, addon_env):
+    base_url, serve = matrix_server
+    _seed_owner_a_with_session(serve)
+    addons.enable(NAME, actor="t")
+    assert _call(base_url, "GET", "/api/addons/folder-builder/status", None, _who(OWNER_A)).status_code == 200
+    shutil.rmtree(addon_env["root"])                           # what `sudo ocw-updater addon uninstall` does, with no restart after it
+    for method, path in [("GET", "status"), ("POST", "execute"), ("POST", "resource_groups"), ("DELETE", "credentials")]:
+        assert _call(base_url, method, f"/api/addons/folder-builder/{path}", {}, _who(OWNER_A)).status_code == 404, path
+    admin = requests.get(base_url + "/api/addons", headers=_who(ADMIN, admin=True), timeout=10).json()["addons"][NAME]
+    assert admin["active"] is False and admin["enabled"] is False and admin["state"] == "not_installed"
+    assert json.loads(Path(addons._state_path()).read_text())["enabled"] == {}      # and it stays off after a restart
+    addons.reset_for_tests()
+    addons.startup()
+    assert addons.active(NAME) is None

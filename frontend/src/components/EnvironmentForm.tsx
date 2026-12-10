@@ -76,7 +76,7 @@ export function EnvironmentForm({ initial, draft, submitLabel, onSubmit, isSubmi
       </Field>
 
       <div className="border-t border-border-sub pt-3 mt-1">
-        <span className="section-label">Okta (optional — only needed to create new groups)</span>
+        <span className="section-label">Okta (needed for the Okta reports and the archive's System Log)</span>
       </div>
       <Field label="Okta URL">
         {id => <input id={id} value={values.okta_url} onChange={set('okta_url')} placeholder="https://yourorg.okta.com" className="text-input" />}

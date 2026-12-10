@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useResourceGroups, useProjects, useResourceGroupSecurityPolicies } from '../../../api/hooks'
 import { resolveFolderAccess } from '../utils/folderAccess'
@@ -11,12 +11,15 @@ import { LoadExistingStructureButton } from './LoadExistingStructureButton'
 import { ResourceGroupSelect } from './ResourceGroupSelect'
 import { ProjectSelect } from './ProjectSelect'
 import { ResultsPanel } from './ResultsPanel'
+import { saveDraft, takeDraft } from '../utils/draft'
 import type { ExecuteResponse, FolderNode, PreviewResponse } from '../../../types'
 
 export function FolderBuilder() {
-  const [resourceGroupId, setResourceGroupId] = useState<string | undefined>(undefined)
-  const [projectId, setProjectId] = useState<string | undefined>(undefined)
-  const [nodes, setNodes] = useState<FolderNode[]>([])
+  // After a fresh MFA the page is rebuilt; the tree, resource group and project come back (never a credential: there is none here).
+  const [restored] = useState(() => takeDraft())
+  const [resourceGroupId, setResourceGroupId] = useState<string | undefined>(restored?.resourceGroupId)
+  const [projectId, setProjectId] = useState<string | undefined>(restored?.projectId)
+  const [nodes, setNodes] = useState<FolderNode[]>(restored?.nodes ?? [])
   const [previewResp, setPreviewResp] = useState<PreviewResponse | null>(null)
   const [executeResp, setExecuteResp] = useState<ExecuteResponse | null>(null)
   // Real OPA folder IDs are the one thing this component tracks by path
@@ -27,6 +30,8 @@ export function FolderBuilder() {
   // win over a stale load, since they're more recent.
   const [loadedFolderIds, setLoadedFolderIds] = useState<Map<string, string>>(new Map())
   const [assigning, setAssigning] = useState<{ path: string; folderId: string; folderName: string } | null>(null)
+
+  useEffect(() => { saveDraft({ nodes, resourceGroupId, projectId }) }, [nodes, resourceGroupId, projectId])
 
   const queryClient = useQueryClient()
   const { data: resourceGroups } = useResourceGroups(true)

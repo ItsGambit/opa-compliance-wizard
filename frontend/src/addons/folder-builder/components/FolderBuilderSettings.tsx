@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAddons } from '../../../api/hooks'
 import { fetchFolderBuilderStatus, removeWriteCredential, saveWriteCredential } from '../api'
 import { toast } from '../../../hooks/useToast'
 import { ErrorNotice } from '../../../components/ErrorNotice'
@@ -16,6 +17,9 @@ export default function FolderBuilderSettings() {
   const [keySecret, setKeySecret] = useState('')
   const [oktaToken, setOktaToken] = useState('')
   const wc = data?.write_credential
+  const unlockInfo = useAddons().data?.addons['folder-builder']?.unlock
+  // On a server the form stays shut until the fresh MFA is done: the approval leaves the page, and a typed secret would not survive it.
+  const locked = !!unlockInfo?.required && unlockInfo.seconds_left === 0
 
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['folder_builder_status'] }); void queryClient.invalidateQueries({ queryKey: ['audit_log'] }) }
   const save = useMutation({
@@ -41,7 +45,7 @@ export default function FolderBuilderSettings() {
   const canSave = (keyId.trim() && keySecret.trim()) || oktaToken.trim()
   return (
     <div className="flex flex-col gap-3">
-      <UnlockBar />
+      <UnlockBar returnTo="addons" />
       <SettingsRow title={`Write credential for '${data.environment}'`} description={
         wc.mode === 'separate' ? 'Folder Builder changes things with its own credential.'
           : wc.mode === 'shared' ? 'This environment still writes with the same credential it reads with. That works, but a credential of its own is better.'
@@ -51,15 +55,20 @@ export default function FolderBuilderSettings() {
           {wc.okta_needed && <li>Okta API token: {wc.okta ? (wc.mode === 'shared' ? 'shared with reporting' : 'saved') : 'not set (needed only to create Okta groups)'}</li>}
         </ul>
       </SettingsRow>
-      <SettingsRow title="Enter or replace" htmlFor="fb-key-id" description="Use a service user that has the roles creating folders, projects and policies needs. The values are kept in this computer's credential store and never shown again.">
+      <SettingsRow title="Enter or replace" description={`Use a service user that has the roles creating folders, projects and policies needs. The values are kept in the credential store of the account this server runs as, and never shown again.${locked ? ' Confirm with MFA above first; the boxes open afterwards.' : ''}`}>
         <div className="flex max-w-[420px] flex-col gap-2">
-          <input id="fb-key-id" className="text-input w-full" autoComplete="off" placeholder="OPA service-user key id" value={keyId} onChange={e => setKeyId(e.target.value)} />
-          <input aria-label="OPA service-user key secret" className="text-input w-full" type="password" autoComplete="new-password" placeholder="OPA service-user key secret" value={keySecret} onChange={e => setKeySecret(e.target.value)} />
+          <label htmlFor="fb-key-id" className="text-xs font-medium text-text">OPA write key id</label>
+          <input id="fb-key-id" className="text-input w-full" autoComplete="off" disabled={locked} value={keyId} onChange={e => setKeyId(e.target.value)} />
+          <label htmlFor="fb-key-secret" className="text-xs font-medium text-text">OPA write key secret</label>
+          <input id="fb-key-secret" className="text-input w-full" type="password" autoComplete="new-password" disabled={locked} value={keySecret} onChange={e => setKeySecret(e.target.value)} />
           {wc.okta_needed && (
-            <input aria-label="Okta API token for writing" className="text-input w-full" type="password" autoComplete="new-password" placeholder="Okta API token (to create Okta groups)" value={oktaToken} onChange={e => setOktaToken(e.target.value)} />
+            <>
+              <label htmlFor="fb-okta-token" className="text-xs font-medium text-text">Okta write API token (only to create Okta groups)</label>
+              <input id="fb-okta-token" className="text-input w-full" type="password" autoComplete="new-password" disabled={locked} value={oktaToken} onChange={e => setOktaToken(e.target.value)} />
+            </>
           )}
           <div className="flex gap-2">
-            <button type="button" className="btn-primary" disabled={!canSave || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
+            <button type="button" className="btn-primary" disabled={locked || !canSave || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</button>
             {wc.mode === 'separate' && (
               <button type="button" className="btn-secondary" disabled={remove.isPending} onClick={() => remove.mutate()}>{remove.isPending ? 'Removing…' : 'Remove'}</button>
             )}
