@@ -197,10 +197,10 @@ const stackKey = (i: LaneItem): string => `${i.linkKind}|${i.caption}|${i.kind}`
 
 /** An empty lane (nothing drawn in it yet) keeps just enough room for its heading, so the lanes that hold cards get the width. */
 export const EMPTY_LANE_W = 104
-export function columnMetrics(n: number, W: number, weights: number[], lastStretch: boolean, empty: boolean[] = []): { widths: number[]; gutter: number } {
+export function columnMetrics(n: number, W: number, weights: number[], lastStretch: boolean, empty: boolean[] = [], headMin: number[] = []): { widths: number[]; gutter: number } {
   const w = weights.map((x, i) => (empty[i] ? 0.4 : x))
   const sum = w.reduce((a, b) => a + b, 0)
-  const minOf = (i: number) => (empty[i] ? EMPTY_LANE_W : MIN_COL_W)
+  const minOf = (i: number) => (empty[i] ? Math.max(EMPTY_LANE_W, headMin[i] ?? 0) : MIN_COL_W)
   let gut = MIN_GUTTER
   let unit = (W - 2 * PAD - (n - 1) * gut) / sum
   let widths: number[]
@@ -225,7 +225,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
   const heads = o.heads.concat(Array(Math.max(0, n - o.heads.length)).fill(''))
   const weights = o.weights ?? heads.map(() => 1)
   const usedCol = Array.from({ length: n }, (_, i) => items.some(it => it.column === i))
-  const { widths, gutter } = columnMetrics(n, o.width, weights, true, usedCol.map(u => !u))
+  const { widths, gutter } = columnMetrics(n, o.width, weights, true, usedCol.map(u => !u), heads.map(h => Math.ceil(h.length * 7.4) + 12))
   const xs: number[] = []
   let x = PAD
   for (let i = 0; i < n; i++) { xs.push(x); x += widths[i] + gutter }
