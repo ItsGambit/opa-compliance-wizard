@@ -464,3 +464,32 @@ def test_one_test_at_a_time_with_a_cooldown():
     assert e.value.wait <= 30
     okta_check._claim("env-x", now=1031)
     okta_check._release("env-x")
+
+
+def test_key_state_and_credentials_never_carry_a_private_key(ring):
+    engine.create_pending_oidc_key("e2")
+    engine.promote_pending_oidc_key("e2")
+    engine.create_pending_oidc_key("e2")
+    shown = json.dumps(engine.oidc_key_state("e2"))
+    assert "PRIVATE" not in shown and "BEGIN" not in shown and '"d"' not in shown and '"p"' not in shown
+    assert not any(f in engine.ENVIRONMENT_SECRET_FIELDS for f in engine.ENVIRONMENT_KEY_FIELDS)
+    creds = {"okta_url": ORG}
+    ring[("e2", "okta_auth")] = "oidc"
+    ring[("e2", "okta_client_id")] = CLIENT
+    settings = engine._okta_auth_settings("e2")
+    assert settings == {"okta_auth": "oidc", "okta_client_id": CLIENT}
+    assert "okta_oidc_private_key" not in json.dumps(settings)
+
+
+def test_a_deleted_environment_clears_every_key_field(ring):
+    engine.create_pending_oidc_key("e3")
+    engine.promote_pending_oidc_key("e3")
+    for f in engine.ENVIRONMENT_SECRET_FIELDS + engine.ENVIRONMENT_OKTA_AUTH_FIELDS + engine.ENVIRONMENT_KEY_FIELDS:
+        engine.keyring_delete("e3", f)
+    assert not [k for k in ring if k[0] == "e3"]
+
+
+def test_okta_auth_defaults_to_token_and_ignores_unknown_values(ring):
+    assert engine._okta_auth_settings("e4")["okta_auth"] == "token"
+    ring[("e4", "okta_auth")] = "bogus"
+    assert engine._okta_auth_settings("e4")["okta_auth"] == "token"

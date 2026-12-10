@@ -3489,6 +3489,8 @@ def okta_client_for(creds, allow_methods=READ_METHODS):
                                   _okta_client_credentials_exchange, grants_fetch=grants_fetch)
         return OktaClient(creds["okta_url"], None, allow_methods=allow_methods, auth=auth)
     if creds.get("okta_api_token"):
+        if allow_methods is READ_METHODS:   # the common case: constructed exactly as before 5.64.0
+            return OktaClient(creds["okta_url"], creds["okta_api_token"])
         return OktaClient(creds["okta_url"], creds["okta_api_token"], allow_methods=allow_methods)
     return None
 

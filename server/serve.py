@@ -1356,7 +1356,7 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
         # escapes the scheduler tick and skips every other environment.
         return _refuse(str(exc))
     if not engine.has_okta_credential(creds):
-        return _refuse("No Okta URL and sign-in (API token or OIDC app) configured for this environment.")
+        return _refuse("No Okta URL/API token configured for this environment.")
     try:
         okta_client = engine.okta_client_for(creds)
     except engine.okta_oidc.OidcError as exc:
@@ -1487,7 +1487,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     try:
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
         if kind not in ("mfa_aggregates", "ad_accounts") and not engine.has_okta_credential(creds):
-            raise ValueError("No Okta URL and sign-in (API token or OIDC app) configured for this environment.")
+            raise ValueError("No Okta URL/API token configured for this environment.")
         okta_client = engine.okta_client_for(creds) if engine.has_okta_credential(creds) else None
         if kind == "mfa_aggregates":
             import signin_mfa
@@ -2835,7 +2835,7 @@ def activate_environment(owner_key, name, environment_id=None):
         try:
             new_okta_client = engine.okta_client_for(creds)
         except engine.okta_oidc.OidcError as exc:   # a key that cannot be read: Okta stays off for this session, the rest of the environment works
-            engine.log("WARN", f"Okta sign-in is not available for environment '{name}': {exc.code}")
+            engine.log_event("WARN", "config", "op.warning", "Okta sign-in is not available for an environment (its stored key cannot be used); Okta stays off for this session.", err=exc.code)
 
     with _sessions_lock:
         _sessions[owner_key] = {

@@ -88,6 +88,7 @@ def test_dotenv_file_is_ignored_when_the_opt_out_is_set(tmp_path):
     the engine in a temp dir -- never by writing a .env into the real
     checkout, which may hold the developer's own."""
     shutil.copy(REPO_ROOT / "create_secret_folders.py", tmp_path / "create_secret_folders.py")
+    shutil.copy(REPO_ROOT / "okta_oidc.py", tmp_path / "okta_oidc.py")   # 5.64.0: the engine imports it
     # 5.59.0: the engine imports the structured log (server/ocwlog.py and the registry and scrubber beside it), so the copy brings its server package
     shutil.copytree(REPO_ROOT / "server", tmp_path / "server", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (tmp_path / ".env").write_text("DEPLOYMENT_MODE=hosted\nOPA_TEST_DOTENV_MARKER=loaded\n", encoding="utf-8")
