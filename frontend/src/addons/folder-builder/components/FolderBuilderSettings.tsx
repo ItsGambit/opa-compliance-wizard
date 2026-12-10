@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchFolderBuilderStatus, removeWriteCredential, saveWriteCredential } from '../api'
 import { toast } from '../../../hooks/useToast'
+import { ErrorNotice } from '../../../components/ErrorNotice'
 import { Note } from '../../../components/ui/Note'
 import { SettingsRow } from '../../../components/ui/SettingsRow'
 import { UnlockBar } from './UnlockBar'
@@ -10,7 +11,7 @@ import { UnlockBar } from './UnlockBar'
  * removing it needs the Folder Builder unlock (a fresh MFA, ten minutes). Values are never shown again after they are saved. */
 export default function FolderBuilderSettings() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['folder_builder_status'], queryFn: fetchFolderBuilderStatus })
+  const { data, error, refetch } = useQuery({ queryKey: ['folder_builder_status'], queryFn: fetchFolderBuilderStatus, retry: false })
   const [keyId, setKeyId] = useState('')
   const [keySecret, setKeySecret] = useState('')
   const [oktaToken, setOktaToken] = useState('')
@@ -28,6 +29,14 @@ export default function FolderBuilderSettings() {
     onError: (err: Error & { body?: { error?: string } }) => toast({ title: 'Could not remove the credential', description: err.body?.error ?? err.message, variant: 'error' }),
   })
 
+  if (error) {
+    return (
+      <div className="flex flex-col gap-2">
+        <Note tone="neutral">The write credential belongs to an environment. Connect to one first (the environment picker at the top), then come back here.</Note>
+        <ErrorNotice title="Could not read the write credential's state" error={error} onRetry={() => void refetch()} />
+      </div>
+    )
+  }
   if (!data || !wc) return <div className="text-xs text-text-faint">Loading…</div>
   const canSave = (keyId.trim() && keySecret.trim()) || oktaToken.trim()
   return (
