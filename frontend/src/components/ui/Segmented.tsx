@@ -29,7 +29,7 @@ export function Segmented<T extends string>({ label, value, options, onChange }:
         const on = o.value === value
         return (
           <button key={o.value} type="button" aria-pressed={on} onClick={() => onChange(o.value)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-[0.8125rem] whitespace-nowrap ${
+            className={`inline-flex h-7 max-sm:h-11 items-center gap-1.5 rounded-[var(--radius-sm)] px-2.5 text-[0.8125rem] whitespace-nowrap ${
               on ? 'bg-accent-dim font-semibold text-accent-text' : 'text-text-dim hover:bg-bg-hover'}`}>
             {o.label}
             {o.count !== undefined && <span className="tabular-nums text-text-faint">{o.count}</span>}

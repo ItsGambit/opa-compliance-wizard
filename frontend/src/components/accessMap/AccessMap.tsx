@@ -112,6 +112,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
 
   const hasOkta = !!snapshots?.okta.has_push
   const root = tree ? tree.nodes[tree.rootPath].node : null
+  // the Start field keeps the name while the map is being built or reloaded
+  const [lastRootLabel, setLastRootLabel] = useState<string | null>(null)
+  useEffect(() => { if (root?.label) setLastRootLabel(root.label) }, [root?.label])
 
   const say = useCallback((t: string) => setAnnounce(t), [])
 
@@ -464,7 +467,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           <label className="relative">
             <span className="sr-only">Find in this map</span>
             <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
-            <input className="text-input pl-8 w-64 max-w-full" role="combobox" aria-expanded={!!findResults} aria-controls="amap-find-list" aria-autocomplete="list" aria-activedescendant={findNav.activeId('amap-find-list')} placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} onKeyDown={findNav.onKeyDown} aria-describedby="amap-find-help" />
+            <input className="text-input pl-8 w-64 max-w-full max-sm:min-h-11" role="combobox" aria-expanded={!!findResults} aria-controls="amap-find-list" aria-autocomplete="list" aria-activedescendant={findNav.activeId('amap-find-list')} placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} onKeyDown={findNav.onKeyDown} aria-describedby="amap-find-help" />
           </label>
           {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
         </div>
@@ -505,8 +508,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
 
   return (
     <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map" data-map-state={state}>
-      <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null} rootContainer={root?.container}
-        onStart={(key, d, container) => setStart(key, d, container)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
+      <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} rootLabel={root?.label ?? lastRootLabel}
+        onStart={(key, d, container) => setStart(key, d, container)} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
         view={view} onView={v => { setView(v); if (v === 'map' && compact) setTimeout(() => wrap.current?.querySelector('[data-testid="map-canvas"]')?.scrollIntoView?.({ block: 'start' }), 80) }} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
 
       {state === 'idle' && (
@@ -543,6 +546,11 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             {!asOf && !snapshots.stale && <StatusBadge label="Current" variant="active" />}
             {snapshots.stale && <StatusBadge label="Older map" variant="warn" />}
             <span>{CONFIG_SHORT}</span>
+            {start && startKind && directionsFor(startKind, root?.container).length > 1 && (
+              <div role="group" aria-label="Direction" className="ml-auto inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
+                {directionsFor(startKind, root?.container).map(d => <button key={d} type="button" aria-pressed={dir === d} onClick={() => onRoute({ start, dir: d, asOf })} className={`min-h-11 sm:min-h-9 px-3 text-[0.8125rem] font-medium ${dir === d ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'} ${d === 'in' ? 'border-l border-border' : ''}`}>{DIR_LABEL[d]}</button>)}
+              </div>
+            )}
           </div>
           <MapNotices compact={compact} notices={notices} />
           {view === 'map' ? (
@@ -597,9 +605,9 @@ function errorWords(e: unknown): string {
 }
 
 // -- the start picker --------------------------------------------------------------------------------------------------------------
-function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, rootContainer, onStart, onDir, onAsOf, view, onView, canExport, onExport, busy }: {
-  environment: string; asOf: string | null; kind: MapSearchKind; onKind: (k: MapSearchKind) => void; dir: MapDir; start: string | null; rootLabel: string | null; rootContainer?: MapNode['container']
-  onStart: (key: string | null, dir?: MapDir, container?: MapNode['container']) => void; onDir: (d: MapDir) => void; onAsOf: (v: string) => void
+function StartPicker({ environment, asOf, kind, onKind, rootLabel, onStart, onAsOf, view, onView, canExport, onExport, busy }: {
+  environment: string; asOf: string | null; kind: MapSearchKind; onKind: (k: MapSearchKind) => void; rootLabel: string | null
+  onStart: (key: string | null, dir?: MapDir, container?: MapNode['container']) => void; onAsOf: (v: string) => void
   view: 'map' | 'list'; onView: (v: 'map' | 'list') => void; canExport: boolean; onExport: (k: 'png' | 'pdf' | 'csv') => void; busy: string | null
 }) {
   const [q, setQ] = useState('')
@@ -617,37 +625,30 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, r
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])
   const nav = useComboNav(results, r => { setResults(null); onStart(r.key, undefined, r.container) }, () => { setResults(null); setProblem(null) })
-  const startKind = (start?.split(':')[0] ?? null) as MapKind | null
-  const dirs = start && startKind ? directionsFor(startKind, rootContainer) : []      // the toggle follows the item the map starts from, not the picker's choice
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-[0.8125rem] font-medium text-text-dim" htmlFor="amap-kind">Start from</label>
-          <select id="amap-kind" className="text-input !w-auto" value={kind} onChange={e => { onKind(e.target.value as MapSearchKind); setQ(''); setResults(null) }}>
+          <select id="amap-kind" className="text-input !w-auto max-sm:min-h-11" value={kind} onChange={e => { onKind(e.target.value as MapSearchKind); setQ(''); setResults(null) }}>
             {START_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
           </select>
           <div className="relative">
             <label className="sr-only" htmlFor="amap-q">Name to look for</label>
             <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
-            <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" aria-activedescendant={nav.activeId('amap-q-list')} placeholder="Type 2 or more letters" title={q || undefined} value={q} onChange={e => setQ(e.target.value)} onKeyDown={nav.onKeyDown} />
+            <input id="amap-q" className="text-input pl-8 w-52 max-w-full max-sm:min-h-11" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" aria-activedescendant={nav.activeId('amap-q-list')} placeholder="Type 2 or more letters" title={q || undefined} value={q} onChange={e => setQ(e.target.value)} onKeyDown={nav.onKeyDown} />
             {results && <ComboList id="amap-q-list" query={q} hint="Up and Down choose. Enter starts the map. Escape closes." label="Start items" items={results} active={nav.active} onPick={r => { setResults(null); onStart(r.key, undefined, r.container) }} empty="No match. Try fewer letters, or other words from the name." problem={problem} more={more} className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none" />}
           </div>
           <span className="sr-only" role="status" aria-live="polite">{announceN}</span>
-          {start && dirs.length > 1 && (
-            <div role="group" aria-label="Direction" className="inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
-              {dirs.map(d => <button key={d} type="button" aria-pressed={dir === d} onClick={() => onDir(d)} className={`min-h-9 px-3 text-[0.8125rem] font-medium ${dir === d ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'} ${d === 'in' ? 'border-l border-border' : ''}`}>{DIR_LABEL[d]}</button>)}
-            </div>
-          )}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-[0.8125rem] text-text-dim">As of <input type="date" className="text-input !w-auto" value={asOf ?? ''} onChange={e => onAsOf(e.target.value)} aria-describedby="amap-asof-help" /></label>
+          <label className="inline-flex items-center gap-1.5 text-[0.8125rem] text-text-dim">As of <input type="date" className="text-input !w-auto max-sm:min-h-11" value={asOf ?? ''} onChange={e => onAsOf(e.target.value)} aria-describedby="amap-asof-help" /></label>
           <span id="amap-asof-help" className="sr-only">Draws the stored snapshots as they were at the end of that day. Empty means the latest.</span>
           <div role="group" aria-label="View" className="inline-flex rounded-[var(--radius)] border border-border-input bg-bg-card overflow-hidden">
-            <button type="button" aria-pressed={view === 'map'} onClick={() => onView('map')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium ${view === 'map' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><Network size={14} aria-hidden="true" />Map</button>
-            <button type="button" aria-pressed={view === 'list'} onClick={() => onView('list')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium border-l border-border ${view === 'list' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><ListIcon size={14} aria-hidden="true" />List</button>
+            <button type="button" aria-pressed={view === 'map'} onClick={() => onView('map')} className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 text-[0.8125rem] font-medium ${view === 'map' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><Network size={14} aria-hidden="true" />Map</button>
+            <button type="button" aria-pressed={view === 'list'} onClick={() => onView('list')} className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3 text-[0.8125rem] font-medium border-l border-border ${view === 'list' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><ListIcon size={14} aria-hidden="true" />List</button>
           </div>
-          <ActionMenu label={busy ? 'Exporting…' : 'Export'} menuLabel="Export the map" menuHeader="Exports contain names and e-mail addresses from the map, and the e-mail address of the person exporting." buttonClassName="btn-secondary" items={[
+          <ActionMenu label={busy ? 'Exporting…' : 'Export'} menuLabel="Export the map" menuHeader="Exports contain names and e-mail addresses from the map, and the e-mail address of the person exporting." buttonClassName="btn-secondary max-sm:min-h-11" items={[
             { key: 'png', label: 'PNG image (light theme)', disabled: !canExport || !!busy || view === 'list' && false, onSelect: () => onExport('png') },
             { key: 'pdf', label: 'PDF (print dialog)', disabled: !canExport || !!busy, onSelect: () => onExport('pdf') },
             { key: 'csv', label: 'CSV of every path', disabled: !canExport || !!busy, onSelect: () => onExport('csv') },

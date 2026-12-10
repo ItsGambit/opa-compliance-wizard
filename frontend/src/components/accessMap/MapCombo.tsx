@@ -36,7 +36,7 @@ export function ComboList({ id, label, items, active, onPick, empty, problem, cl
         <li key={r.key} id={`${id}-opt-${i}`} role="option" aria-selected={i === active} tabIndex={-1}
           className={`cursor-pointer px-2 py-1.5 rounded ${i === active ? 'bg-bg-hover outline outline-2 -outline-offset-2 outline-[var(--color-focus)]' : 'hover:bg-bg-hover'}`}
           onMouseDown={e => e.preventDefault()} onClick={() => onPick(r)}>
-          {showKind && <span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>}<Marked text={r.label} query={query} /><span className="block text-xs text-text-faint">{resultSub(r)}</span>
+          {showKind && <span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>}<Marked text={r.label} query={query} /><span className="block text-xs text-text-faint">{showKind ? resultSub(r).replace(new RegExp(`^${KIND_LABEL[r.kind]}(, | · |$)`, 'i'), '') || '\u00a0' : resultSub(r)}</span>
         </li>
       ))}
       {(more || items.length >= 25) && <li role="presentation" className="px-2 py-1.5 text-xs text-text-faint">Showing the first 25. Type more letters to narrow it down.</li>}

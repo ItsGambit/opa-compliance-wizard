@@ -188,6 +188,8 @@ describe('one notice area (QA M1)', () => {
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: '2027-05-01' }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     const area = await screen.findByTestId('map-notices')
     expect(screen.getAllByTestId('map-notices')).toHaveLength(1)
+    expect(area.textContent).toContain('3 notes about this map')              // two or more notes are one line on every screen
+    fireEvent.click(within(area).getByRole('button', { name: /Show/ }))
     for (const id of ['map-future-note', 'map-data-note', 'map-unmatched-push']) expect(area.contains(screen.getByTestId(id))).toBe(true)
     expect(within(screen.getByTestId('map-future-note')).getByRole('button', { name: 'Show today' })).toBeTruthy()
     expect(within(screen.getByTestId('map-data-note')).getByRole('button', { name: /Scan now/ })).toBeTruthy()

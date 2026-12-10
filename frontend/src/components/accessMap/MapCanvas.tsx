@@ -266,7 +266,7 @@ export function MapCanvas(p: CanvasProps) {
           }
           const v = it.v
           const pair = layout.unitOf[it.path]?.type === 'pair'
-          const pairNote = pair ? `. One card with ${v.node.kind === 'okta_group' ? 'the OPA group' : 'the Okta group'} of the same name, joined by the push` : ''
+          const pairNote = pair ? ` One card with ${v.node.kind === 'okta_group' ? 'the OPA group' : 'the Okta group'} of the same name, joined by the push.` : ''
           return (
             <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize}
               aria-expanded={v.node.child_count > 0 ? v.open : undefined} aria-selected={selectedPath === it.path} tabIndex={focused ? 0 : -1}
