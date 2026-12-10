@@ -720,3 +720,5 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .amap-ol.amap-dim { opacity: 1; }
 .amap-ol.amap-dim .amap-ol-name, .amap-ol.amap-dim .amap-ol-sub, .amap-ol.amap-dim .amap-ol-cap { color: var(--color-text-faint); font-weight: 500; }
 @media (pointer: coarse) { .amap-tile.is-recent { min-height: 44px; } }
+.amap-svg text.lab { font-size: 13px; font-weight: 600; fill: var(--color-text); }
+.amap-svg .amap-nd.is-root text.lab { fill: #fff; }
