@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest'
+import type { MapNode, MapTotals } from '../types/accessMap'
+import { reviewChipText, summaryText } from './accessMapText'
+
+const node = (kind: MapNode['kind'], label: string): MapNode => ({ key: `${kind}:x`, kind, id: 'x', side: 'opa', label, sub: '', link: null, child_count: 1 })
+const totals = (distinct: Partial<MapTotals['distinct']>, extra: Partial<MapTotals> = {}): MapTotals => ({ rows: 3, paths: 9, review_rows: 0, distinct: { user: 0, okta_group: 0, group: 0, policy: 0, resource: 0, ...distinct }, ...extra })
+
+describe('the answer sentence', () => {
+  it('names the person, what they reach and through what, counting each once', () => {
+    expect(summaryText(totals({ okta_group: 2, group: 4, policy: 3, resource: 42 }), node('user', 'alex.rivera'), 'out'))
+      .toBe('alex.rivera has configured paths to 42 resources, through 3 policies, 4 OPA groups and 2 Okta groups. Each counted once.')
+  })
+  it('names the server and who reaches it', () => {
+    expect(summaryText(totals({ user: 35, group: 3, policy: 2 }), node('resource', 'prod-db-01'), 'in'))
+      .toBe('35 people have a configured path to prod-db-01, through 2 policies and 3 OPA groups. Each counted once.')
+    expect(summaryText(totals({ user: 1, policy: 1 }), node('resource', 'prod-db-01'), 'in')).toBe('1 person has a configured path to prod-db-01, through 1 policy. Each counted once.')
+  })
+  it('an inactive policy grants nothing, so it is not in the count', () => {
+    expect(summaryText(totals({ group: 4, policy: 3, resource: 42 }), node('user', 'alex.rivera'), 'out', 1)).toContain('through 2 policies and 4 OPA groups')
+    expect(summaryText(totals({ group: 4, policy: 1, resource: 42 }), node('user', 'alex.rivera'), 'out', 1)).not.toContain('polic')
+  })
+  it('a resource group or project says what it holds; no path says so', () => {
+    expect(summaryText(totals({}, { contained: { items: 8, projects: 0 } }), { ...node('resource', 'gateways'), container: 'project' }, 'out')).toBe('8 items in gateways.')
+    expect(summaryText(totals({}), node('user', 'a'), 'out')).toMatch(/^No configured path from here/)
+  })
+})
+
+describe('the review chip and the stepper count the same items', () => {
+  it('in the map the chip says what is drawn; the List count is said as the List\'s', () => {
+    expect(reviewChipText('map', 5, 5)).toBe('5 to review')
+    expect(reviewChipText('map', 2, 7)).toBe('2 to review here, 7 in the List')
+    expect(reviewChipText('map', 0, 4)).toBe('4 to review in the List')
+    expect(reviewChipText('list', 5, 7)).toBe('7 to review')
+  })
+})

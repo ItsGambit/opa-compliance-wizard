@@ -86,23 +86,41 @@ export function mapDataNote(d: MapData | undefined, when: (iso: string) => strin
 }
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
 
-/** The one line under the map's start: what the start reaches (or who reaches it) with each kind counted once. Always a sentence once totals exist, for every start kind and direction. */
-export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
-  const distinct = totals.distinct
+/** "3 policies and 4 OPA groups", "2 policies, 3 OPA groups and 1 Okta group". */
+function joinWords(parts: string[]): string {
+  return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+/**
+ * The answer, in a sentence, once totals exist, for every start kind and direction: "alex.rivera has configured paths to 42 resources, through 3 policies
+ * and 4 OPA groups." or "35 people have a configured path to prod-db-01, through 2 policies and 3 OPA groups." Each kind counted once. An inactive policy
+ * grants nothing, so `inactivePolicies` (counted by the caller from the rows it has) is taken off the policy count; the caller says them in its own
+ * "Not counted" line, never here.
+ */
+export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir, inactivePolicies = 0): string {
+  const distinct = { ...totals.distinct, policy: Math.max(0, (totals.distinct.policy ?? 0) - inactivePolicies) }
   const rootKind = rootNode.kind
   if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
   if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
     const c = totals.contained
-    return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')}.`
+    return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')} in ${rootNode.label}.`
   }
-  const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
   const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
-  const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
+  const count = (k: MapKind) => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`
   const skipped = totals.not_counted?.people ?? 0
   const extra = skipped > 0 ? ` ${plural(skipped, 'more person is', 'more people are')} disabled in OPA or suspended in Okta: shown to review, not counted.` : ''
+  const target: MapKind = dir === 'out' ? 'resource' : 'user'
+  const through = (dir === 'out' ? ['policy', 'group', 'okta_group'] : ['policy', 'group', 'okta_group'] as MapKind[]).filter(k => k !== rootKind && k !== target && (distinct[k as MapKind] ?? 0) > 0).map(k => count(k as MapKind))
+  if (rootKind !== target && (distinct[target] ?? 0) > 0) {
+    const via = through.length ? `, through ${joinWords(through)}` : ''
+    const n = distinct[target]
+    const head = dir === 'out' ? `${rootNode.label} has configured paths to ${count(target)}` : `${count(target)} ${n === 1 ? 'has' : 'have'} a configured path to ${rootNode.label}`
+    return `${head}${via}. Each counted once.${extra}`
+  }
+  const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
+  const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(count)
   return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
 }
-
 
 /** "ssh: admin" is how the server words a grant; the map says it in the Policies view's words: "SSH, admin". Several grants stay separated by semicolons. */
 export function grantWords(caption: string): string {
@@ -124,3 +142,10 @@ export function laneCaption(link: MapNode['link']): string {
 
 /** One half of a pair card: "Okta group, 302 members" is "Okta: 302 members". */
 export const halfSub = (sub: string): string => sub.replace(/^(Okta|OPA) group,\s*/, '$1: ')
+
+/** The review chip. In the map the chip and the stepper count the same thing, the items drawn that are to review; the List has its own count (rows), said as such. */
+export function reviewChipText(view: 'map' | 'list', drawn: number, listRows: number): string {
+  if (view === 'list') return `${listRows.toLocaleString()} to review`
+  if (drawn === 0) return `${listRows.toLocaleString()} to review in the List`
+  return listRows > drawn ? `${drawn.toLocaleString()} to review here, ${listRows.toLocaleString()} in the List` : `${drawn.toLocaleString()} to review`
+}

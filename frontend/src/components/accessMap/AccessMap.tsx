@@ -6,7 +6,7 @@ import { useWhoami } from '../../api/hooks'
 import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, summaryText } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural, reviewChipText, summaryText } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -363,7 +363,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       if (!svg) return null
       const w = Number(svg.getAttribute('width')) || 1200
       const h = Number(svg.getAttribute('height')) || 800
-      svg.querySelectorAll('[data-testid="map-pan"]').forEach(g => g.setAttribute('transform', 'translate(0 0) scale(1)'))
+      // the drawing already sits below its heading strip (translate 0, HEAD_H): resetting the transform here put the headings over the first row
       svg.querySelectorAll('.amap-zoom').forEach(g => g.remove())
       return { svg: bakeSvg(svg), w, h }
     } finally { rootEl.unmount(); host.remove() }
@@ -437,7 +437,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       : <p className="m-0 flex-1 min-w-60"><strong>The latest read of group push did not finish.</strong> {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'}</p> })
   }
   if (apart) notices.push({ id: 'apart', testId: 'map-apart-note', node: <p className="m-0 flex-1 min-w-60"><strong>The two snapshots are more than a day apart.</strong> The OPA scan and the Okta read were taken on different days, so a path can reflect either.</p> })
-  const summary = totals && root ? summaryText(totals, root, dir) : null
+  // an inactive policy grants nothing: counted from the rows loaded, taken off the policy count, and said once under the sentence
+  const inactivePolicies = useMemo(() => { const ids = new Set<string>(); for (const r of rows) for (const n of r.chain) if (n.kind === 'policy' && n.link?.kind === 'policy_inactive') ids.add(n.key); return ids.size }, [rows])
+  const summary = totals && root ? summaryText(totals, root, dir, inactivePolicies) : null
   const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
   const kindNow = ((root?.container ?? start?.split(':')[0]) as MapSearchKind | undefined) ?? 'user'
   const [pickKind, setPickKind] = useState<MapSearchKind>(kindNow)
@@ -449,7 +451,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         <p className="m-0 text-[0.9375rem]" data-testid="map-summary" data-for={`${start}|${dir}|${asOf ?? ''}`} data-counted={summary ? 'yes' : 'no'} role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
         {totals && totals.review_rows > 0 && (
           <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : undefined} onClick={stepReview}>
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{reviewChipText(view, reviewPaths.length, totals.review_rows)}
           </button>
         )}
         <div className="ml-auto flex items-center gap-1.5">
@@ -461,6 +463,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
         </div>
       </div>
+      {inactivePolicies > 0 && <p className="amap-notcounted" data-testid="map-not-counted"><strong>Not counted:</strong> {plural(inactivePolicies, 'inactive policy', 'inactive policies')}, which {inactivePolicies === 1 ? 'grants' : 'grant'} nothing. {inactivePolicies === 1 ? 'It is' : 'They are'} drawn with a dashed outline.</p>}
       {findStatus && (
         <div className="amap-answer" data-testid="find-answer-bar">
           <p className="m-0 text-sm flex-1 min-w-60" role="status" data-testid="find-answer">{findStatus}</p>

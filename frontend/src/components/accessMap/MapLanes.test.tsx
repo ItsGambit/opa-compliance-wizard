@@ -109,3 +109,17 @@ describe('Access map phone outline: pinned ancestors', () => {
     expect(pin.textContent).not.toContain('Linux fleet: sudo')       // the row itself is not in its own ancestor line
   })
 })
+
+describe('Access map export (H-4)', () => {
+  it('draws the headings once above the drawing: the drawing is offset by the strip height and every card is below it', () => {
+    const { container } = draw(personTree(), { forExport: true })
+    const pan = container.querySelector('[data-testid="map-pan"]')!
+    const m = /translate\(0 (\d+)\)/.exec(pan.getAttribute('transform') ?? '')
+    expect(m).not.toBeNull()
+    expect(Number(m![1])).toBeGreaterThanOrEqual(50)                     // HEAD_H
+    const svg = container.querySelector('svg.amap-svg')!
+    expect(Number(svg.getAttribute('height'))).toBeGreaterThan(Number(m![1]))
+    expect(container.querySelectorAll('.amap-heads').length).toBe(0)     // the sticky strip is for the page; the export draws its own inside the svg
+    expect(Array.from(svg.querySelectorAll('text.amap-colh')).map(t => t.textContent)).toEqual(['Person', 'Okta groups', 'OPA groups', 'Policies', 'Resources'])
+  })
+})

@@ -149,8 +149,8 @@ describe('the summary always says something once totals exist', () => {
         expect(text).not.toMatch(/undefined|NaN|null/)
       }
     }
-    expect(summaryText({ rows: 1, paths: 17, review_rows: 0, distinct: D({ policy: 1, resource: 17 }) }, roots[3], 'out')).toBe('17 resources. Each counted once.')
-    expect(summaryText({ rows: 1, paths: 9, review_rows: 0, distinct: D({ user: 9, okta_group: 1, group: 1, policy: 1 }) }, roots[3], 'in')).toBe('1 OPA group, 1 Okta group, 9 people. Each counted once.')
+    expect(summaryText({ rows: 1, paths: 17, review_rows: 0, distinct: D({ policy: 1, resource: 17 }) }, roots[3], 'out')).toBe('Policy has configured paths to 17 resources. Each counted once.')
+    expect(summaryText({ rows: 1, paths: 9, review_rows: 0, distinct: D({ user: 9, okta_group: 1, group: 1, policy: 1 }) }, roots[3], 'in')).toBe('9 people have a configured path to Policy, through 1 OPA group and 1 Okta group. Each counted once.')
   })
 })
 
