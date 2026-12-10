@@ -54,7 +54,7 @@ describe('the Updates page and a refresh of the updater\'s own files', () => {
     const card = title.closest('section') as HTMLElement
     expect(card.textContent).toMatch(/could not refresh its own files \(a unit did not load after the change\)\. Everything it tried was put back, so nothing has changed/)
     expect(screen.getByLabelText("Repair the updater's own files").textContent).toBe('sudo ocw-updater refresh-updater')
-    expect(card.textContent).toMatch(/If that is refused, run `sudo bash get-ocw.sh --refresh-updater --version 5.48.0`\. It touches no data/)
+    expect(card.textContent).toMatch(/If that is refused, or says its record cannot be used, run `sudo bash get-ocw.sh --refresh-updater --version 5.48.0`\. It touches no data/)
     expect(card.textContent).not.toMatch(/sudo server\/install\.sh`\./)               // never the bare, full reinstall
   })
 
