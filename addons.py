@@ -322,6 +322,9 @@ def active(name):
 def _drop_removed(name):
     """The folder is gone (uninstalled): turn it off in the setting too, forget it, and say why on the Settings card."""
     _loaded.pop(name, None)
+    package = ADDONS[name]["package"]
+    for mod in [m for m in sys.modules if m == package or m.startswith(package + ".")]:
+        del sys.modules[mod]                       # so a reinstall of the same version imports what is on disk, not what was cached
     _refused[name] = ("not_installed", "The add-on was removed from this machine, so it was turned off. Install it again to use it.")
     try:
         _set_enabled(name, False, "removed from disk")

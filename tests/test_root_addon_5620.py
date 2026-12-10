@@ -22,7 +22,9 @@ from server.updater import addon_verify as av
 REPO = Path(__file__).resolve().parent.parent
 
 # these build a real add-on package, so they need its sources (which are not in the main download)
-pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+pytestmark = pytest.mark.skipif(
+    not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir() and not (Path(__file__).resolve().parent.parent / ".git").exists(),
+    reason="the add-on's sources are not in this download (in a git checkout they must be there, and a missing folder fails the tests instead of skipping them)")
 
 NAME = "folder-builder"
 
@@ -325,6 +327,13 @@ def test_the_two_allow_lists_and_file_names_are_the_same_in_root_and_the_applica
 # ---------------------------------------------------------------------------------------------------------------------
 # the command line
 # ---------------------------------------------------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _app_account_is_the_test_runner(monkeypatch):
+    """The application's account in the fakes is a system one; the settings files here belong to whoever runs the tests."""
+    import ocw_activate
+    monkeypatch.setattr(ocw_activate.Cfg, "ids", lambda self: (os.getuid(), os.getgid()))
+
+
 def cli(m, *argv):
     return ocw_cli.main(list(argv), m.cfg(), m.host)
 
@@ -475,21 +484,127 @@ def test_the_next_step_the_updater_names_for_a_missing_package_is_a_real_command
     assert ocw_cli.build_parser().parse_args(["addon", "uninstall", NAME]).addon_cmd == "uninstall"
 
 
-def test_uninstall_turns_the_setting_off_for_the_application_and_says_the_service_notices(m, capsys, monkeypatch):
+def _turned_off(m):
+    return [e for e in m.audit_actions() if e["action"] == "addon.uninstalled"][-1]["details"]["turned_off"]
+
+
+def test_uninstall_turns_the_setting_off_for_the_application_and_says_the_service_notices(m, capsys):
     tar, sig, _ = make_addon(m, "5.46.0")
     install(m, tar, sig)
     (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}, "history": []}))
     assert cli(m, "addon", "uninstall", NAME, "--confirm-text", NAME) == 0
-    out = capsys.readouterr().out
-    assert "notices the folder is gone on its next request" in out
+    assert "notices the folder is gone on its next request" in capsys.readouterr().out
     assert json.loads((m.data / "addons_state.json").read_text())["enabled"] == {}
-    assert [e for e in m.audit_actions() if e["action"] == "addon.uninstalled"][0]["details"]["turned_off"] is True
+    assert _turned_off(m) == "ok"
 
 
-def test_mark_disabled_never_follows_a_link_and_ignores_a_missing_file(m, tmp_path):
-    assert ocw_addon.mark_disabled(str(m.data), NAME) is True                         # no file: nothing to do
+def test_mark_disabled_with_no_file_or_nothing_on_changes_nothing(m):
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "ok"
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {}}))
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "ok"
+    assert not [p for p in m.data.iterdir() if "tmp" in p.name]
+
+
+def test_a_link_in_the_settings_files_place_is_refused_and_not_followed(m, tmp_path):
     target = tmp_path / "victim"
     target.write_text(json.dumps({"enabled": {NAME: True}}))
     (m.data / "addons_state.json").symlink_to(target)
-    assert ocw_addon.mark_disabled(str(m.data), NAME) is True                         # the link is not read, so nothing is rewritten through it
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "refused_link"
     assert json.loads(target.read_text()) == {"enabled": {NAME: True}}
+
+
+def test_a_settings_file_that_is_not_a_plain_file_is_refused(m):
+    (m.data / "addons_state.json").mkdir()
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "refused_link"
+    os.rmdir(m.data / "addons_state.json")
+    os.mkfifo(m.data / "addons_state.json")
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "refused_link"          # (a pipe never blocks the command)
+
+
+def test_a_data_folder_that_is_itself_a_link_is_refused(m, tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}}))
+    link = tmp_path / "datalink"
+    link.symlink_to(real)
+    assert ocw_addon.mark_disabled(str(link), NAME) == "refused_link"
+    assert json.loads((real / "addons_state.json").read_text())["enabled"] == {NAME: True}
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[1,2]", b'{"enabled": 5}', b'{"enabled": [1]}', b"\xff\xfe", b"[" * 100000, b'{"enabled": ' + b"[" * 100000])
+def test_hostile_settings_are_invalid_json_and_never_raise(m, body):
+    (m.data / "addons_state.json").write_bytes(body)
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "invalid_json"
+    assert (m.data / "addons_state.json").read_bytes() == body
+
+
+def test_uninstall_still_removes_the_files_and_always_audits_when_the_settings_are_hostile(m, capsys):
+    tar, sig, _ = make_addon(m, "5.46.0")
+    install(m, tar, sig)
+    (m.data / "addons_state.json").write_bytes(b'{"enabled": ' + b"[" * 100000)
+    assert cli(m, "addon", "uninstall", NAME, "--confirm-text", NAME) == 0
+    assert not ocw_addon.installed_versions(m.opt, NAME)
+    assert _turned_off(m) == "invalid_json"
+
+
+def test_uninstall_audits_even_when_the_turn_off_blows_up(m, monkeypatch):
+    tar, sig, _ = make_addon(m, "5.46.0")
+    install(m, tar, sig)
+    monkeypatch.setattr(ocw_addon, "mark_disabled", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert cli(m, "addon", "uninstall", NAME, "--confirm-text", NAME) == 0
+    assert not ocw_addon.installed_versions(m.opt, NAME)
+    assert _turned_off(m) == "error"
+
+
+def test_swapping_the_temp_file_for_a_link_cannot_make_root_change_anything_else(m, tmp_path, monkeypatch):
+    """The application's account plants a link where the temp file will be, as late as it can (just before the owner is set). Root must
+    neither follow it nor change the owner or mode of what it points at."""
+    victim = tmp_path / "root-owned-file"
+    victim.write_text("x")
+    victim.chmod(0o600)
+    before = os.stat(victim)
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}}))
+    real_fchown, calls = os.fchown, []
+
+    def swap_then_chown(fd, u, g):
+        calls.append(fd)
+        for p in m.data.iterdir():                                  # the swap: delete the temp file, put a link under its name
+            if p.name.startswith(".addons_state.json.tmp-"):
+                p.unlink()
+                p.symlink_to(victim)
+        return real_fchown(fd, u, g)
+    monkeypatch.setattr(os, "fchown", swap_then_chown)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    me = os.getuid()
+    result = ocw_addon.mark_disabled(str(m.data), NAME, me, os.getgid())
+    after = os.stat(victim)
+    assert calls and (after.st_uid, after.st_mode, victim.read_text()) == (before.st_uid, before.st_mode, "x")
+    assert result == "error"                                       # the swap is noticed: nothing is put in place, nothing else is touched
+    assert not any(p.is_symlink() for p in m.data.iterdir() if p.name == "addons_state.json")
+    assert json.loads((m.data / "addons_state.json").read_text())["enabled"] == {NAME: True}
+
+
+def test_a_temp_name_taken_by_a_link_is_never_followed(m, tmp_path, monkeypatch):
+    victim = tmp_path / "victim2"
+    victim.write_text("keep")
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}}))
+    monkeypatch.setattr(ocw_addon.secrets, "token_hex", lambda n: "00")
+    (m.data / f".addons_state.json.tmp-{os.getpid()}-00").symlink_to(victim)
+    assert ocw_addon.mark_disabled(str(m.data), NAME) == "error"   # O_EXCL: the name is taken, nothing is written through it
+    assert victim.read_text() == "keep"
+
+
+def test_a_hard_link_to_someone_elses_file_is_refused(m, tmp_path):
+    """A file with a second hard link (the application account linked a root file in as its settings file) is refused, and so is a file
+    owned by anyone but the application; nothing is written and the file is untouched."""
+    secret = tmp_path / "root-data.json"
+    secret.write_text(json.dumps({"enabled": {NAME: True}, "secret": "x"}))
+    os.link(secret, m.data / "addons_state.json")
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid(), os.getgid()) == "refused_link"
+    assert json.loads(secret.read_text())["secret"] == "x" and not [p for p in m.data.iterdir() if "tmp" in p.name]
+    (m.data / "addons_state.json").unlink()
+    secret.unlink()
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}}))
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid() + 1, os.getgid()) == "refused_link"        # wrong owner
+    assert json.loads((m.data / "addons_state.json").read_text())["enabled"] == {NAME: True}
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid(), os.getgid()) == "ok"                      # the right owner works

@@ -15,7 +15,9 @@ from test_root_addon_5620 import _sources, _tool
 
 
 # these build a real add-on package, so they need its sources (which are not in the main download)
-pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+pytestmark = pytest.mark.skipif(
+    not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir() and not (Path(__file__).resolve().parent.parent / ".git").exists(),
+    reason="the add-on's sources are not in this download (in a git checkout they must be there, and a missing folder fails the tests instead of skipping them)")
 
 NAME = "folder-builder"
 VERSION = "9.9.99"
