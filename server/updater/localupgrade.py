@@ -36,6 +36,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import baseinterp
 from . import check
 from . import keys as keylib
 from . import localswap
@@ -72,7 +73,10 @@ class Host:
         return False
 
     def pip_python(self):
-        return getattr(sys, "_base_executable", None) or sys.executable
+        try:
+            return baseinterp.base_interpreter()
+        except baseinterp.BaseInterpreterError as exc:
+            raise Refused("venv_failed", str(exc), EXIT_FAILED)
 
 
 def _actor():
