@@ -48,6 +48,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 import create_secret_folders as engine  # noqa: E402
 import addons  # noqa: E402  (5.62.0: the add-on boundary)
+import okta_check  # noqa: E402  (5.64.0: the Okta connection test)
+import okta_oidc  # noqa: E402  (5.64.0: the OIDC service app)
 from server import refresh_jobs as rj  # noqa: E402
 from server import evidence_jobs  # noqa: E402
 from server import error_tracker as _error_tracker  # noqa: E402
@@ -219,6 +221,8 @@ ENV_CHANGE_ACTION_TYPES = (
     # 5.62.0: add-ons. Turning one on or off is a Settings change (a fresh MFA, like the rest); the Folder Builder unlock is its
     # own type so it never opens Settings (it is not in SETTINGS_RENEWING_ACTION_TYPES, and no Settings approval opens it; nor do these two renew the Settings unlock).
     "addon.enable", "addon.disable", "folder_builder.unlock",
+    # 5.64.0: the Okta OIDC app's key pair: make a new (pending) key, and promote it once it has obtained a token. A fresh MFA each.
+    "okta_oidc.key_create", "okta_oidc.key_promote",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -255,7 +259,7 @@ MAX_OPEN_ENV_CHANGES_PER_USER = 20
 # capped (a secret this long is not a real API key or token).
 # 5.53.0: "evidence_builders" is the form's "Who can build evidence packages" choice: "owner" or "shared" (stored as the
 # environment's build_evidence_package permission override).
-ENV_FORM_FIELDS = ("id", "name", "base_domain", "team_name", "key_id", "okta_url", "key_secret", "okta_api_token", "evidence_builders")
+ENV_FORM_FIELDS = ("id", "name", "base_domain", "team_name", "key_id", "okta_url", "key_secret", "okta_api_token", "evidence_builders", "okta_auth", "okta_client_id")
 MAX_ENV_FIELD_CHARS = 4096
 _pending_env_secrets_lock = threading.Lock()
 _pending_env_secrets = {}  # action_id -> (expires_monotonic, {field: value})
@@ -1351,9 +1355,12 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
         # (recorded, so the scheduler backs off) -- never an exception that
         # escapes the scheduler tick and skips every other environment.
         return _refuse(str(exc))
-    if not creds.get("okta_url") or not creds.get("okta_api_token"):
-        return _refuse("No Okta URL/API token configured for this environment.")
-    okta_client = engine.OktaClient(creds["okta_url"], creds["okta_api_token"])
+    if not engine.has_okta_credential(creds):
+        return _refuse("No Okta URL and sign-in (API token or OIDC app) configured for this environment.")
+    try:
+        okta_client = engine.okta_client_for(creds)
+    except engine.okta_oidc.OidcError as exc:
+        return _refuse(exc.message)
     start_details = {"name": env_name, "ingestion_scope": ingestion_scope}
     if minutes_late is not None:
         # Only ever set for trigger="scheduled" (see _scheduler_loop) --
@@ -1479,9 +1486,9 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     engine.CORRELATION_ID.set(correlation_id)
     try:
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
-        if kind not in ("mfa_aggregates", "ad_accounts") and (not creds.get("okta_url") or not creds.get("okta_api_token")):
-            raise ValueError("No Okta URL/API token configured for this environment.")
-        okta_client = engine.OktaClient(creds["okta_url"], creds["okta_api_token"]) if creds.get("okta_api_token") else None
+        if kind not in ("mfa_aggregates", "ad_accounts") and not engine.has_okta_credential(creds):
+            raise ValueError("No Okta URL and sign-in (API token or OIDC app) configured for this environment.")
+        okta_client = engine.okta_client_for(creds) if engine.has_okta_credential(creds) else None
         if kind == "mfa_aggregates":
             import signin_mfa
             result = signin_mfa.refresh(env_id)
@@ -1919,7 +1926,7 @@ def _store_clients(job, ctx, need_opa=True):
     built, so only the OPA part builds it (need_opa): the Okta part must not depend on OPA accepting the key."""
     creds = engine.get_environment_credentials_by_id(job.environment_id, owner=ctx["owner"])
     opa_client = engine.OpaClient(creds["base_domain"], creds["team_name"], creds["key_id"], creds["key_secret"]) if need_opa else None
-    okta_client = engine.OktaClient(creds["okta_url"], creds["okta_api_token"]) if creds.get("okta_url") and creds.get("okta_api_token") else None
+    okta_client = engine.okta_client_for(creds) if engine.has_okta_credential(creds) else None
     return opa_client, okta_client
 
 
@@ -2733,7 +2740,7 @@ class StrictBindHTTPServer(ThreadingHTTPServer):
 
 
 # 5.53.0: the entry fields only the Settings unlock may read (see GET /api/settings/environments).
-ENV_CONFIG_FIELDS = ("base_domain", "team_name", "key_id", "okta_url", "has_okta_token", "sync_schedule")
+ENV_CONFIG_FIELDS = ("base_domain", "team_name", "key_id", "okta_url", "has_okta_token", "okta_auth", "okta_client_id", "has_okta_oidc_key", "sync_schedule")
 # A random per-process key: the `scope` token below is only ever compared with an earlier copy of itself.
 _SCOPE_TOKEN_KEY = os.urandom(32)
 
@@ -2744,6 +2751,21 @@ def _connection_scope(meta):
     (5.53.0). A keyed hash with a per-process key: it reveals nothing about the values and changes at a restart."""
     text = "\n".join(str(meta.get(field, "")) for field in ("base_domain", "team_name", "okta_url"))
     return hmac.new(_SCOPE_TOKEN_KEY, text.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def _okta_key_state_public(environment_id):
+    """What the Settings screen may show about an environment's OIDC keys: the PUBLIC key (JWK), its id and age. Never a private key."""
+    state = engine.oidc_key_state(environment_id)
+    out = {}
+    for label in ("active", "pending"):
+        item = state.get(label)
+        out[label] = None if item is None else {"jwk": item.get("jwk"), "created": item.get("created"), "unreadable": bool(item.get("unreadable"))}
+    return out
+
+
+def _okta_auth_of(environment_id):
+    method = engine.keyring_get(environment_id, "okta_auth") or "token"
+    return method if method in engine.OKTA_AUTH_METHODS else "token"
 
 
 def _public_entry(environment_id, name, meta, requesting_owner, full=True):
@@ -2774,6 +2796,10 @@ def _public_entry(environment_id, name, meta, requesting_owner, full=True):
             "key_id": meta.get("key_id", ""),
             "okta_url": meta.get("okta_url", ""),
             "has_okta_token": bool(engine.keyring_get(environment_id, "okta_api_token")),
+            # 5.64.0: the OIDC app (second way to sign in to Okta): the chosen method, the app's client id (not secret) and whether a key exists
+            "okta_auth": _okta_auth_of(environment_id),
+            "okta_client_id": engine.keyring_get(environment_id, "okta_client_id") or "",
+            "has_okta_oidc_key": engine.has_oidc_key(environment_id),
             "sync_schedule": {**meta.get("sync_schedule", dict(engine.SYNC_SCHEDULE_DEFAULTS)),
                               "okta_apps_policies_capture": engine.get_apps_policies_capture(environment_id)},
         })
@@ -2805,8 +2831,11 @@ def activate_environment(owner_key, name, environment_id=None):
 
     new_client = engine.OpaClient(creds["base_domain"], creds["team_name"], creds["key_id"], creds["key_secret"])
     new_okta_client = None
-    if creds.get("okta_url") and creds.get("okta_api_token"):
-        new_okta_client = engine.OktaClient(creds["okta_url"], creds["okta_api_token"])
+    if engine.has_okta_credential(creds):
+        try:
+            new_okta_client = engine.okta_client_for(creds)
+        except engine.okta_oidc.OidcError as exc:   # a key that cannot be read: Okta stays off for this session, the rest of the environment works
+            engine.log("WARN", f"Okta sign-in is not available for environment '{name}': {exc.code}")
 
     with _sessions_lock:
         _sessions[owner_key] = {
@@ -2885,6 +2914,8 @@ _ENV_CHANGE_EXECUTORS = {
     "addon.enable": "_exec_addon_enable",
     "addon.disable": "_exec_addon_disable",
     "folder_builder.unlock": "_exec_folder_builder_unlock",
+    "okta_oidc.key_create": "_exec_okta_oidc_key_create",
+    "okta_oidc.key_promote": "_exec_okta_oidc_key_promote",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -3647,6 +3678,12 @@ class Handler(SimpleHTTPRequestHandler):
             # someone else's credentials is now explicit in the log.
             "environment_id": upserted_id, "edited_other_owner": not caller_owns_target,
         }
+        if payload.get("okta_auth"):
+            details["okta_auth"] = payload["okta_auth"]            # 5.64.0: how the tool signs in to Okta (never the credential itself)
+        if payload.get("okta_client_id"):
+            details["okta_client_id_set"] = True
+        if payload.get("okta_auth") or payload.get("okta_client_id") or payload.get("okta_api_token"):
+            okta_oidc.drop_cached_tokens()                          # a changed sign-in never reuses a token from the old one
         if evidence_builders is not None:
             # 5.53.0: who may build evidence packages from this environment's archive; owners always can.
             changed = engine.set_shared_permissions(
@@ -3686,6 +3723,58 @@ class Handler(SimpleHTTPRequestHandler):
         except engine.OpaApiError as exc:
             return 502, {"error": f"Saved, but could not connect: {exc}", "saved": True}
         return 200, {"activated": True, "active": name}
+
+    def _okta_env_owned(self, name):
+        """(creds-meta, error response) for an environment the caller OWNS (or any, for an administrator): the same rule as saving its
+        credentials. A shared environment's other users cannot touch its Okta sign-in."""
+        owner_key, engine_owner, _e, _s = self._caller()
+        meta = engine.list_environments_for(engine_owner).get(name)
+        if meta is None:
+            return None, (404, {"error": f"No saved environment named '{name}'"})
+        if meta.get("owner") != engine_owner and not _is_admin_from_headers(self.headers):
+            return None, (403, {"error": "Only the environment's owner or an administrator can change its Okta sign-in."})
+        return meta, None
+
+    def _exec_okta_oidc_key_create(self, params, dry_run, via_step_up):
+        owner_key, engine_owner, actor_email, actor_sub = self._caller()
+        meta, err = self._okta_env_owned(params.get("name") or "")
+        if err:
+            return err
+        if dry_run:
+            return None, {"environment_id": meta["environment_id"]}
+        bound = params.get("bound")
+        if bound is not None and bound.get("environment_id") != meta["environment_id"]:
+            return self._target_changed()
+        jwk = engine.create_pending_oidc_key(meta["environment_id"])
+        self._log_audit_event(actor_email, actor_sub, "okta_oidc.key_create", {"name": meta["name"], "kid": jwk["kid"], "step_up_verified": bool(via_step_up)})
+        return 200, {"jwk": jwk, "state": _okta_key_state_public(meta["environment_id"])}
+
+    def _exec_okta_oidc_key_promote(self, params, dry_run, via_step_up):
+        owner_key, engine_owner, actor_email, actor_sub = self._caller()
+        meta, err = self._okta_env_owned(params.get("name") or "")
+        if err:
+            return err
+        env_id = meta["environment_id"]
+        if dry_run:
+            return None, {"environment_id": env_id}
+        bound = params.get("bound")
+        if bound is not None and bound.get("environment_id") != env_id:
+            return self._target_changed()
+        if not engine.pending_oidc_key_pem(env_id):
+            return 409, {"error": "There is no pending key. Create one first."}
+        creds = engine.get_environment_credentials_by_id(env_id, owner=engine_owner)
+        creds = {**creds, "okta_auth": "oidc"}
+        try:
+            result = okta_check.run(creds, env_id, key="pending")
+        except Exception as exc:   # never let the promotion run on an unfinished test
+            return 502, {"error": "The pending key could not be tested.", "detail": type(exc).__name__}
+        sign_in = result.get("sign_in") or {}
+        if sign_in.get("result") != "ok" or (result.get("grants") or {}).get("result") == "blocked":
+            return 409, {"error": "The pending key did not get a token, so it was not promoted.", "test": result}
+        jwk = engine.promote_pending_oidc_key(env_id)
+        self._log_audit_event(actor_email, actor_sub, "okta_oidc.key_promote", {"name": meta["name"], "kid": jwk["kid"], "step_up_verified": bool(via_step_up)})
+        _drop_sessions_for_environment(env_id, except_owner=None, reactivate=True)
+        return 200, {"promoted": True, "kid": jwk["kid"], "test": result, "state": _okta_key_state_public(env_id)}
 
     def _exec_environment_share(self, params, dry_run, via_step_up):
         owner_key, engine_owner, actor_email, actor_sub = self._caller()
@@ -5045,6 +5134,18 @@ class Handler(SimpleHTTPRequestHandler):
 
             if path == "/api/settings/status":
                 return self._send_json(200, self._settings_status(qs))
+
+            if path.startswith("/api/environments/") and path.endswith("/okta/key"):
+                # 5.64.0: the OIDC app's keys: the PUBLIC key (JWK), its id and age. Behind the Settings unlock; the owner or an administrator.
+                if not self._require_settings_unlock():
+                    return
+                name = unquote(path[len("/api/environments/"):-len("/okta/key")])
+                meta, err = self._okta_env_owned(name)
+                if err:
+                    return self._send_json(*err)
+                return self._send_json(200, {"state": _okta_key_state_public(meta["environment_id"]),
+                                             "okta_auth": _okta_auth_of(meta["environment_id"]),
+                                             "client_id": engine.keyring_get(meta["environment_id"], "okta_client_id") or ""})
 
             if path == "/api/settings/environments":
                 # 5.53.0: today's full environment entries (no secrets), same owner/admin scoping, behind the unlock.
@@ -6440,6 +6541,48 @@ class Handler(SimpleHTTPRequestHandler):
                     details["environment_id"] = expected_id
                 self._log_audit_event(actor_email, actor_sub, "environment.activate", details)
                 return self._send_json(200, {"activated": True, "active": name})
+
+            if path.startswith("/api/environments/") and path.endswith("/okta/key/promote"):
+                # 5.64.0: the pending key becomes the active one, only after it has just obtained a token (a fresh MFA in hosted mode).
+                if not self._require_settings_unlock():
+                    return
+                name = unquote(path[len("/api/environments/"):-len("/okta/key/promote")])
+                return self._environment_change("okta_oidc.key_promote", {"name": name})
+
+            if path.startswith("/api/environments/") and path.endswith("/okta/key"):
+                # 5.64.0: a new key pair for the OIDC app: the private half goes to the credential store as the PENDING key, the public key
+                # (JWK) comes back. A fresh MFA in hosted mode.
+                if not self._require_settings_unlock():
+                    return
+                name = unquote(path[len("/api/environments/"):-len("/okta/key")])
+                return self._environment_change("okta_oidc.key_create", {"name": name})
+
+            if path.startswith("/api/environments/") and path.endswith("/okta/test"):
+                # 5.64.0: "Test the Okta connection": reads only, statuses only. The owner or an administrator, behind the Settings unlock;
+                # one at a time per environment with a cooldown.
+                if not self._require_settings_unlock():
+                    return
+                name = unquote(path[len("/api/environments/"):-len("/okta/test")])
+                meta, err = self._okta_env_owned(name)
+                if err:
+                    return self._send_json(*err)
+                which = payload.get("key") if isinstance(payload, dict) else None
+                which = which if which in ("active", "pending") else "active"
+                env_id = meta["environment_id"]
+                try:
+                    okta_check._claim(env_id)
+                except okta_check.TooSoon as exc:
+                    return self._send_json(429, {"error": f"A test ran a moment ago. Try again in {exc.wait} seconds.", "retry_after": exc.wait})
+                try:
+                    creds = engine.get_environment_credentials_by_id(env_id, owner=engine_owner)
+                    if isinstance(payload, dict) and payload.get("method") in engine.OKTA_AUTH_METHODS:
+                        creds = {**creds, "okta_auth": payload["method"]}
+                    result = okta_check.run(creds, env_id, key=which)
+                finally:
+                    okta_check._release(env_id)
+                self._log_audit_event(actor_email, actor_sub, "okta_oidc.tested", {"name": name, "method": result.get("method"), "ok": bool(result.get("ok")),
+                                                                                   "sign_in": (result.get("sign_in") or {}).get("result")})
+                return self._send_json(200, result)
 
             if path.startswith("/api/environments/") and path.endswith("/share"):
                 name = unquote(path[len("/api/environments/"):-len("/share")])

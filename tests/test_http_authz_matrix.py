@@ -224,6 +224,16 @@ ROUTES = {
               {"name": "mine", "base_domain": "b.example.com", "team_name": "t", "key_id": "k", "key_secret": "s"}, 200, stepup='environment.upsert'),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/activate')"):
         Route("POST", "/api/environments/dev/activate", "env", {}, 200, caps=()),
+    # 5.64.0: the Okta OIDC app. Key state: owner or admin, behind the Settings unlock. Creating or promoting a key: a fresh MFA in hosted
+    # mode. The connection test: a read behind the Settings unlock, one at a time per environment.
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta/key')"):
+        Route("GET", "/api/environments/dev/okta/key", "env", None, 200, caps=()),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key')"):
+        Route("POST", "/api/environments/dev/okta/key", "env", {"action": "create"}, 200, caps=(), stepup='okta_oidc.key_create'),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key/promote')"):
+        Route("POST", "/api/environments/dev/okta/key/promote", "env", {}, 409, caps=(), stepup='okta_oidc.key_promote'),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/test')"):
+        Route("POST", "/api/environments/dev/okta/test", "env", {}, 200, caps=()),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/share')"):
         Route("POST", "/api/environments/dev/share", "env", {"shared": False}, 200, caps=(), stepup='environment.share'),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/sync/reset_watermark')"):
@@ -1056,6 +1066,11 @@ NO_CAPABILITY_ROUTES = {
     ("POST", "path.startswith('/api/environments/') and path.endswith('/activate')"),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/share')"),
     ("DELETE", "path.startswith('/api/environments/')"),
+    # 5.64.0: the Okta sign-in's keys and test: the environment's owner or an administrator (a shared environment's other users are refused)
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key/promote')"),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/test')"),
 }
 
 
@@ -1264,7 +1279,7 @@ def test_shared_sync_worker_uses_the_owners_credentials_by_id(matrix_server, mon
     engine.upsert_environment("dev", {"base_domain": "x.example.com", "team_name": "t", "key_id": "k", "key_secret": "s",
                                       "okta_url": "https://x.example.com", "okta_api_token": "other"}, owner=OWNER_B)
     built = []
-    monkeypatch.setattr(engine, "OktaClient", lambda url, token: built.append((url, token)) or _UpstreamProbe())
+    monkeypatch.setattr(engine, "OktaClient", lambda url, token, **kw: built.append((url, token)) or _UpstreamProbe())
     assert serve._start_sync_job(env_id, "dev", "curated", owner=OWNER_A, trigger="manual") is True
     assert built == [("https://a.example.com", "tok")]
 
@@ -1561,6 +1576,8 @@ def _stepup_case(serve, route):
                                        "pending_approval": None, "last": None})
     elif route.stepup == "environment.share":
         body = {"shared": False}
+    elif route.stepup == "okta_oidc.key_promote":
+        engine.create_pending_oidc_key(env_id)
     elif route.stepup == "evidence_package.build":
         # the owner's "dev" gets an archive that covers the sample period (fixed dates in 2020), so the build can start
         from evidence_fixtures import seed_fixed_archive
@@ -1582,8 +1599,10 @@ def _state():
 def test_every_environment_change_needs_a_step_up_bound_to_it(matrix_server, monkeypatch, tmp_audit_log, route):
     base_url, serve = matrix_server
     env_id, who, admin, sample, body = _stepup_case(serve, route)
+    if route.stepup == "okta_oidc.key_promote":    # no Okta here: the pending key's test is stood in for
+        monkeypatch.setattr(serve.okta_check, "run", lambda *a, **k: {"sign_in": {"result": "ok"}, "grants": None})
     monkeypatch.setattr(serve, "DEPLOYMENT_MODE", "hosted")
-    if route.stepup == "alerts.update":
+    if route.stepup in ("alerts.update", "okta_oidc.key_create", "okta_oidc.key_promote"):
         _unlock(serve, who)         # the alert settings sit behind the Settings unlock as well as the approval
     before = _state()
     resp = _call(base_url, route.method, sample, body, _who(who, admin=admin))
@@ -1860,7 +1879,7 @@ def test_sync_worker_credentials_follow_the_id_not_a_same_named_environment(matr
     conn.execute("UPDATE app_environments SET created_at = '2000-01-01T00:00:00.000Z' WHERE environment_id = ?", (ids[0],))
     conn.commit()
     built = []
-    monkeypatch.setattr(engine, "OktaClient", lambda url, token: built.append(token) or _UpstreamProbe())
+    monkeypatch.setattr(engine, "OktaClient", lambda url, token, **kw: built.append(token) or _UpstreamProbe())
     assert serve._start_sync_job(ids[0], "dev", "curated", owner=None, trigger="manual") is True
     assert built == ["tok-1"]
 
@@ -2420,11 +2439,15 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
              ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
                  ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
                  ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/logs/settings'"),
-                 ("POST", "path == '/api/addons/enable'"), ("POST", "path == '/api/addons/disable'")]
+                 ("POST", "path == '/api/addons/enable'"), ("POST", "path == '/api/addons/disable'"),
+                 ("GET", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
+                 ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
+                 ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key/promote')"),
+                 ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/test')")]
     for key in gated:
         src = ast.unparse(nodes[key])
         assert "self._require_settings_unlock()" in src, key
-        if key[1] != "path == '/api/settings/environments'":
+        if key[1] != "path == '/api/settings/environments'" and "/okta/" not in key[1]:   # the Okta routes check ownership (owner or admin) instead
             assert src.index("_can_admin(") < src.index("_require_settings_unlock()"), key
     ungated = [k for k, n in nodes.items() if "_require_settings_unlock" in ast.unparse(n)]
     assert sorted(ungated) == sorted(gated)

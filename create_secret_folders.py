@@ -63,6 +63,7 @@ from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import okta_oidc
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
@@ -561,6 +562,13 @@ KEYRING_SERVICE_PREFIX = "opa-compliance-wizard"
 _LEGACY_KEYRING_SERVICE_PREFIX = "opa-secrets-wizard"
 ENVIRONMENT_METADATA_FIELDS = ("base_domain", "team_name", "key_id", "okta_url")
 ENVIRONMENT_SECRET_FIELDS = ("key_secret", "okta_api_token")
+# 5.64.0: the OIDC app's private keys (active signs; pending is waiting to be tested and promoted). Deliberately NOT in
+# ENVIRONMENT_SECRET_FIELDS: that tuple is loaded into every credentials dict (sessions, jobs, the add-on's shared fallback) and popped
+# out of form bodies; a private key must be read only by the code that signs, and is deleted with the environment.
+ENVIRONMENT_KEY_FIELDS = ("okta_oidc_private_key", "okta_oidc_private_key_pending", "okta_oidc_key_created", "okta_oidc_pending_created")
+# Plain settings stored beside them (not secrets, but kept in the same per-environment store so no database change is needed).
+ENVIRONMENT_OKTA_AUTH_FIELDS = ("okta_auth", "okta_client_id")
+OKTA_AUTH_METHODS = ("token", "oidc")
 
 # ENG1-02 (external review, 2026-10-05): base_domain becomes OpaClient's
 # base_url as f"https://{base_domain}" verbatim, with no validation at
@@ -1364,6 +1372,16 @@ def upsert_environment(name, fields, owner=LOCAL_OWNER_KEY, is_admin=False, envi
         raise ValueError("Environment name is required (e.g. dev, uat, prod).")
     name = name.strip()
     secret_values = {f: (fields.get(f) or "").strip() for f in ENVIRONMENT_SECRET_FIELDS}
+    # 5.64.0: the Okta sign-in choice and the OIDC app's client id are stored beside the secrets (a blank leaves what is stored alone)
+    okta_auth_values = {}
+    if (fields.get("okta_auth") or "").strip():
+        method = fields["okta_auth"].strip()
+        if method not in OKTA_AUTH_METHODS:
+            raise ValueError("okta_auth must be 'token' or 'oidc'.")
+        okta_auth_values["okta_auth"] = method
+    if (fields.get("okta_client_id") or "").strip():
+        okta_auth_values["okta_client_id"] = okta_oidc.validate_client_id(fields["okta_client_id"])
+    secret_values.update(okta_auth_values)
     import audit_store
     conn = audit_store._get_connection()
 
@@ -1557,8 +1575,9 @@ def delete_environment(name, owner=LOCAL_OWNER_KEY, is_admin=False, environment_
     with audit_store._db_lock:
         conn.execute("DELETE FROM app_environments WHERE environment_id = ?", (target_id,))
         conn.commit()
-    for field in ENVIRONMENT_SECRET_FIELDS:
+    for field in ENVIRONMENT_SECRET_FIELDS + ENVIRONMENT_OKTA_AUTH_FIELDS + ENVIRONMENT_KEY_FIELDS:
         keyring_delete(target_id, field)
+    okta_oidc.drop_cached_tokens()   # the cache is keyed by (org, client id, key id): clear it so nothing of a deleted environment lingers
     # 5.51.0: the stored OPA scan is derived data holding names and e-mails: it goes with the environment whether or not the
     # archive (the evidence) is kept. If this fails the environment stays deleted and the start-up sweep removes the row.
     cache_removed = False
@@ -1573,6 +1592,69 @@ def delete_environment(name, owner=LOCAL_OWNER_KEY, is_admin=False, environment_
         log_error("archive", "op.warning", "The saved Access map of a deleted environment could not be removed now.", exc, level="WARN")
     archive_counts = audit_store.purge_environment_archive(target_id) if purge_archive else None
     return {"was_active": was_active, "environment_id": target_id, "archive": archive_counts, "opa_scan_removed": cache_removed}
+
+
+def _okta_auth_settings(environment_id):
+    """The environment's chosen Okta sign-in method and client id (5.64.0). Absent = "token", so every environment saved before this
+    version behaves as it always did. (Read from the credential store, so no database change is needed and a rollback is safe.)"""
+    method = keyring_get(environment_id, "okta_auth") or "token"
+    out = {"okta_auth": method if method in OKTA_AUTH_METHODS else "token", "okta_client_id": ""}
+    if out["okta_auth"] == "oidc" or keyring_get(environment_id, "okta_client_id"):
+        out["okta_client_id"] = keyring_get(environment_id, "okta_client_id") or ""
+    return out
+
+
+def has_oidc_key(environment_id):
+    return bool(keyring_get(environment_id, "okta_oidc_private_key"))
+
+
+def oidc_key_state(environment_id):
+    """What the Settings screen may show about the keys: the PUBLIC JWK of the active key and of the pending one, and when each was
+    made. Never a private key."""
+    out = {}
+    for label, field, created in (("active", "okta_oidc_private_key", "okta_oidc_key_created"),
+                                  ("pending", "okta_oidc_private_key_pending", "okta_oidc_pending_created")):
+        pem = keyring_get(environment_id, field)
+        if pem:
+            try:
+                out[label] = {"jwk": okta_oidc.public_jwk(pem), "created": keyring_get(environment_id, created) or ""}
+            except okta_oidc.OidcError:
+                out[label] = {"jwk": None, "created": "", "unreadable": True}
+        else:
+            out[label] = None
+    return out
+
+
+def create_pending_oidc_key(environment_id):
+    """A new RSA key pair; the private half goes straight into the credential store as the PENDING key (it signs nothing yet) and the
+    public JWK is returned for the admin to add to the app in Okta. Replaces an earlier pending key."""
+    pem = okta_oidc.generate_private_key_pem()
+    keyring_set(environment_id, "okta_oidc_private_key_pending", pem)
+    keyring_set(environment_id, "okta_oidc_pending_created", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    return okta_oidc.public_jwk(pem)
+
+
+def promote_pending_oidc_key(environment_id):
+    """The pending key becomes the active one and the old active key is deleted from the credential store. Called only after the pending
+    key has just obtained a token. Signing always uses the active key; there is no fallback between keys."""
+    pem = keyring_get(environment_id, "okta_oidc_private_key_pending")
+    if not pem:
+        raise KeyError("There is no pending key to promote.")
+    keyring_set(environment_id, "okta_oidc_private_key", pem)
+    keyring_set(environment_id, "okta_oidc_key_created", keyring_get(environment_id, "okta_oidc_pending_created") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    keyring_delete(environment_id, "okta_oidc_private_key_pending")
+    keyring_delete(environment_id, "okta_oidc_pending_created")
+    okta_oidc.drop_cached_tokens()
+    return okta_oidc.public_jwk(pem)
+
+
+def discard_pending_oidc_key(environment_id):
+    keyring_delete(environment_id, "okta_oidc_private_key_pending")
+    keyring_delete(environment_id, "okta_oidc_pending_created")
+
+
+def pending_oidc_key_pem(environment_id):
+    return keyring_get(environment_id, "okta_oidc_private_key_pending")
 
 
 def get_environment_credentials(name, owner=LOCAL_OWNER_KEY):
@@ -1591,6 +1673,7 @@ def get_environment_credentials(name, owner=LOCAL_OWNER_KEY):
     creds = dict(meta)
     for field in ENVIRONMENT_SECRET_FIELDS:
         creds[field] = keyring_get(environment_id, field) or ""
+    creds.update(_okta_auth_settings(environment_id))
     creds["name"] = name
     return creds
 
@@ -1625,6 +1708,7 @@ def get_environment_credentials_by_id(environment_id, owner=LOCAL_OWNER_KEY):
     creds = _row_to_environment_meta(row)
     for field in ENVIRONMENT_SECRET_FIELDS:
         creds[field] = keyring_get(environment_id, field) or ""
+    creds.update(_okta_auth_settings(environment_id))
     creds["name"] = row["display_name"]
     return creds
 
@@ -2479,7 +2563,25 @@ class OktaApiError(Exception):
         self.status = status
         self.url = url
         self.body = body
+        # 5.64.0: what Okta's WWW-Authenticate header said about a refused call ({"error": "insufficient_scope", "scope": "okta.x.read"}),
+        # parsed; never the raw header. None when there was none. It tells a missing SCOPE (fixed on the app's scopes) from a missing ROLE.
+        self.auth_challenge = None
         super().__init__(_api_error_message(status, url, body))
+
+
+_CHALLENGE_PARAM = re.compile(r'(\w+)="([^"]{0,200})"')
+
+
+def _attach_challenge(exc, headers):
+    """Copy the parsed `error` and `scope` of a WWW-Authenticate: Bearer challenge onto an OktaApiError (5.64.0)."""
+    try:
+        raw = headers.get("WWW-Authenticate") if headers is not None else None
+        if raw and isinstance(exc, OktaApiError):
+            found = dict(_CHALLENGE_PARAM.findall(raw))
+            exc.auth_challenge = {k: found[k] for k in ("error", "scope") if k in found} or None
+    except Exception:
+        pass
+    return exc
 
 
 def _is_network_error(exc):
@@ -2844,7 +2946,7 @@ def _vendor_retry_fields(error_cls, url, attempt, **extra):
 
 
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
-                      idempotent=None, rate_limit_wait=True, allow_methods=READ_METHODS):
+                      idempotent=None, rate_limit_wait=True, allow_methods=READ_METHODS, form=None):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
     OktaClient, so the retry/backoff logic lives in exactly one place.
     Tracks x-ratelimit-* response headers per host and proactively waits
@@ -2886,10 +2988,12 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
     if str(method).upper() not in allow_methods:
         _refuse_write(method, url)
     data = json.dumps(body).encode("utf-8") if body is not None else None
+    if form is not None:   # 5.64.0: the OAuth token request is form-encoded (never JSON)
+        data = urllib.parse.urlencode(form).encode("ascii")
     headers = dict(headers or {})
     headers.setdefault("Accept", "application/json")
     if data is not None:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = "application/x-www-form-urlencoded" if form is not None else "application/json"
     if idempotent is None:
         idempotent = method.upper() in _IDEMPOTENT_METHODS
 
@@ -2943,8 +3047,8 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                     _cancellable_sleep(RETRY_BACKOFF_SECS * error_attempt)
                     continue
             if e.code == 401 and _DEFER_401.get():
-                raise error_cls(e.code, url, raw_body) from None  # the caller refreshes its token and tries once more; it logs if that fails too
-            raise _vendor_failed(error_cls, url, e.code, raw_body, max(error_attempt, 1)) from None
+                raise _attach_challenge(error_cls(e.code, url, raw_body), e.headers) from None  # the caller refreshes its token and tries once more; it logs if that fails too
+            raise _attach_challenge(_vendor_failed(error_cls, url, e.code, raw_body, max(error_attempt, 1)), e.headers) from None
         except urllib.error.URLError as e:
             if idempotent or _is_connect_phase_error(e.reason):
                 error_attempt += 1
@@ -3335,22 +3439,106 @@ class OpaClient:
 
 
 
+def _okta_host_is_public(host):
+    """False when the Okta URL's host resolves to a loopback, private, link-local or otherwise non-public address (5.64.0): the sign-in and
+    the connection test must not turn a saved Okta URL into a way to probe internal services."""
+    import ipaddress
+    try:
+        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return True   # cannot resolve: the request itself will fail with a clear network error
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False
+    return True
+
+
+def _okta_client_credentials_exchange(org_url, form):
+    """THE one POST the Okta client can send (5.64.0): the OAuth client-credentials token request, form-encoded, to exactly
+    <org>/oauth2/v1/token. Not retried by the transport (idempotent=False, no rate-limit wait): okta_oidc.OidcAuth retries it itself and
+    signs a NEW assertion for every attempt. Creates nothing in Okta."""
+    base = org_url.rstrip("/")
+    url = base + okta_oidc.TOKEN_PATH
+    if url != base + "/oauth2/v1/token":       # runtime pin: no other URL can ever be sent a POST by this function
+        raise okta_oidc.OidcError("token_error", "internal error: unexpected token URL")
+    host = urllib.parse.urlsplit(base).hostname or ""
+    if not _okta_host_is_public(host):
+        raise okta_oidc.OidcError("blocked_host", "The Okta URL points to an address inside this network, so the tool did not send the sign-in there. "
+                                                  "Use your Okta organisation's address (for example https://your-org.okta.com).")
+    return http_json_request("POST", url, form=form, error_cls=OktaApiError, idempotent=False, rate_limit_wait=False,
+                             allow_methods=frozenset({"POST"}))
+
+
+def okta_client_for(creds, allow_methods=READ_METHODS):
+    """The OktaClient for one environment's credentials, or None when it has none (5.64.0). The method is the environment's own choice
+    (`okta_auth`: "token", the default, or "oidc"); an OIDC environment that cannot sign in NEVER falls back to a stored token."""
+    if not creds.get("okta_url"):
+        return None
+    if (creds.get("okta_auth") or "token") == "oidc":
+        if not (creds.get("okta_client_id") and creds.get("environment_id") and has_oidc_key(creds["environment_id"])):
+            return None
+        env_id = creds["environment_id"]
+        base = creds["okta_url"].rstrip("/")
+        cid = creds["okta_client_id"]
+
+        def grants_fetch(bearer):   # the app's own grants (GET): the daily check that no write scope has been granted to it
+            return http_json_request("GET", f"{base}/api/v1/apps/{_path_id(cid)}/grants", headers={"Authorization": bearer}, error_cls=OktaApiError,
+                                     allow_methods=READ_METHODS)
+        auth = okta_oidc.OidcAuth(creds["okta_url"], cid, lambda: keyring_get(env_id, "okta_oidc_private_key"),
+                                  _okta_client_credentials_exchange, grants_fetch=grants_fetch)
+        return OktaClient(creds["okta_url"], None, allow_methods=allow_methods, auth=auth)
+    if creds.get("okta_api_token"):
+        return OktaClient(creds["okta_url"], creds["okta_api_token"], allow_methods=allow_methods)
+    return None
+
+
+def has_okta_credential(creds):
+    """True when this environment has a complete Okta credential for its chosen method (no client is built, no network)."""
+    if not creds.get("okta_url"):
+        return False
+    if (creds.get("okta_auth") or "token") == "oidc":
+        return bool(creds.get("okta_client_id") and creds.get("environment_id") and has_oidc_key(creds["environment_id"]))
+    return bool(creds.get("okta_api_token"))
+
+
 class OktaClient:
     """Core Okta Identity Engine API (NOT OPA/PAM): reads only here (the
     System Log, users, groups, apps, policies, devices, admin roles). The
     Folder Builder add-on builds its own write client from this class with
     its own credential; this file never does."""
 
-    def __init__(self, org_url, api_token, allow_methods=READ_METHODS):
+    def __init__(self, org_url, api_token=None, allow_methods=READ_METHODS, auth=None):
         self.allow_methods = frozenset(allow_methods)   # 5.62.0: reads only unless a caller (the add-on) widens it at construction
         self.base_url = org_url.rstrip("/")
         self.api_token = api_token
+        # 5.64.0: how this client signs in. The API token (SSWS) is the default and works exactly as before; an OIDC service app
+        # (okta_oidc.OidcAuth) is the second way. Every header is made here and nowhere else.
+        self.auth = auth if auth is not None else okta_oidc.StaticTokenAuth(api_token)
 
-    def request(self, method, path, body=None, return_headers=False, idempotent=None):
+    def request(self, method, path, body=None, return_headers=False, idempotent=None, _retried_auth=False):
         url = self.base_url + path
-        headers = {"Authorization": f"SSWS {self.api_token}"}
-        return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
-                                  return_headers=return_headers, idempotent=idempotent, allow_methods=getattr(self, "allow_methods", READ_METHODS))
+        header = self.auth.header()
+        headers = {"Authorization": header}
+        allowed = getattr(self, "allow_methods", READ_METHODS)
+        if not self.auth.oidc:
+            return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
+                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed)
+        defer = _DEFER_401.set(not _retried_auth)   # a 401 is not final while one new token can still fix it
+        try:
+            return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
+                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed)
+        except OktaApiError as e:
+            if e.status == 401 and not _retried_auth:
+                log_event("WARN", None, "vendor.retrying", "An Okta access token was rejected (401); getting a new one and retrying once.")
+                self.auth.on_unauthorized(header)
+                _DEFER_401.reset(defer)
+                defer = None
+                return self.request(method, path, body=body, return_headers=return_headers, idempotent=idempotent, _retried_auth=True)
+            raise
+        finally:
+            if defer is not None:
+                _DEFER_401.reset(defer)
 
     def find_apps_by_catalog_name(self, catalog_name):
         query = urllib.parse.quote(f'name eq "{catalog_name}"')
@@ -6880,6 +7068,10 @@ class ModelRedactionError(ValueError):
         super().__init__(message)
 
 
+# 5.64.0: a private key block (the OIDC app's signing key), as written, or with its line breaks as the two characters \n
+_PEM_PRIVATE_KEY_SHAPE = re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----")
+
+
 def _entropy_bits_per_char(text):
     from collections import Counter
     counts = Counter(text)
@@ -6894,7 +7086,7 @@ def _mixed_and_entropic(text):
 
 def _exact_credential_shape(text):
     """A JWT or an Okta SSWS token, anywhere in the string: refuses the scan wherever it appears."""
-    return bool(_JWT_SHAPE.search(text) or _SSWS_SHAPE.search(text))
+    return bool(_JWT_SHAPE.search(text) or _SSWS_SHAPE.search(text) or _PEM_PRIVATE_KEY_SHAPE.search(text))
 
 
 def _prefix_credential_shape(text):
