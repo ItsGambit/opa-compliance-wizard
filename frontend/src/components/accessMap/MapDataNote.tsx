@@ -1,0 +1,30 @@
+import { Loader2, RefreshCw } from 'lucide-react'
+import { useEnvironments } from '../../api/hooks'
+import { useRefreshActions, useRefreshStatus } from '../../hooks/useRefresh'
+import type { MapData } from '../../types/accessMap'
+import { mapDataNote } from '../../utils/accessMapText'
+import { activeRow, can } from '../../utils/environmentRows'
+import { formatDateTimeZone } from '../../utils/format'
+
+/** One line above the map while the sealed snapshot was taken by a version before this one's map data (5.62.2, #164 and #166): what is missing,
+ * where it is read from meanwhile, and when a new snapshot is sealed. Offers the same permission-checked scan as the footer's Sync now. */
+export function MapDataNote({ environment, data }: { environment: string; data: MapData | undefined }) {
+  const note = mapDataNote(data, formatDateTimeZone)
+  const { data: environments } = useEnvironments()
+  const { start } = useRefreshActions(environment)
+  const { data: status } = useRefreshStatus(environment)
+  if (!note) return null
+  const row = activeRow(environments)
+  const canScan = !row || (can(row, 'sync_now') && can(row, 'live_read'))
+  const running = status?.status === 'running'
+  return (
+    <div className="card p-3 text-xs border-warn/40 bg-warn/10 flex flex-wrap items-center gap-x-3 gap-y-2" role="status" data-testid="map-data-note">
+      <p className="m-0 flex-1 min-w-60"><strong>{note.headline}</strong> {note.body}</p>
+      {canScan && (
+        <button type="button" className="btn-secondary min-h-11 sm:min-h-8" disabled={running} onClick={() => void start(undefined, 'Scan now')}>
+          {running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}{running ? 'Scanning…' : 'Scan now'}
+        </button>
+      )}
+    </div>
+  )
+}

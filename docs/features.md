@@ -289,6 +289,18 @@ Nothing is drawn below an "in Okta only" group: not in Find, the List, the CSV, 
 than 25,000, the Everyone group, a failed read), the people it feeds are shown as "not known (members not read)" and are neither flagged for review nor counted
 as "in Okta only".
 
+**Resource groups and projects as starts (5.62.2).** Start from can also be a **Resource group** or a **Project**. *What it can reach* draws the resource group's
+projects, and a project's servers, secret folders and other resources that a policy names (only items the sealed scan knows are drawn: the hierarchy comes from
+the OPA scan's resource groups, projects and the resolved resources, not from a separate listing of everything in OPA). *Who can reach it* draws every policy that
+reaches the container or anything inside it, then the groups and people, each person counted once, with the path through the group that reaches it. Search results
+show the project and resource group an item sits in.
+
+**Snapshots sealed by an older version (5.62.2).** The map reads the daily sealed snapshot. One sealed by 5.61.0 has no resource names; one sealed by 5.62.0 or 5.62.1
+has names but not which resource group each project and resource sits in. When the latest snapshot lacks this version's map data, the next successful scan seals a
+new snapshot once, whatever the 20 hour gate says, and the audit entry `okta_snapshot.captured` carries `reason: map_data_added`. Until then the map and its search
+read names and resource groups from the latest stored scan, and say so ("name from the latest scan"); a one-line note above the map says what appears after the next
+sealed snapshot, when one is due, and offers **Scan now** to anyone allowed to refresh. If no scan is stored either, resources show ids and the note says so.
+
 **It reads the archive, one node at a time.** No OPA or Okta call is made when a map is drawn, and the browser never receives the whole access
 model: each request returns one node's children, sorted by name, 10 on the first call and 25 per "Show 25 more", with the true total and each
 child's own count. Closed junctions show counts from a server-side index.

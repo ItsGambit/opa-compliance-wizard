@@ -1,6 +1,6 @@
 import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upgradeOutage'
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
-import type { MapBuilding, MapDir, MapExpandResponse, MapFindResponse, MapKind, MapPathsResponse, MapSearchResponse } from '../types/accessMap'
+import type { MapBuilding, MapDir, MapExpandResponse, MapFindResponse, MapPathsResponse, MapSearchKind, MapSearchResponse } from '../types/accessMap'
 import type {
   AccessControlConfig,
   AddonStatus,
@@ -742,7 +742,7 @@ export function fetchMapExpand(environment: string, p: { node: string; dir: MapD
   return apiFetch(envPath(environment, `access_map/expand?${mapQuery({ node: p.node, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, ctx: p.ctx, root: p.root ? 1 : undefined, via: p.via })}`))
 }
 
-export function fetchMapSearch(environment: string, p: { kind: MapKind; q: string; asOf?: string | null; within?: string | null; ctx?: string | null }): Promise<MapSearchResponse | MapBuilding> {
+export function fetchMapSearch(environment: string, p: { kind: MapSearchKind; q: string; asOf?: string | null; within?: string | null; ctx?: string | null }): Promise<MapSearchResponse | MapBuilding> {
   return apiFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within, ctx: p.ctx })}`))
 }
 

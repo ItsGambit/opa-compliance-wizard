@@ -3,10 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, List as ListIcon, Network, Search, X } from 'lucide-react'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, logMapExport } from '../../api/client'
 import { useWhoami } from '../../api/hooks'
-import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSnapshots } from '../../types/accessMap'
+import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, whereText } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -15,6 +15,7 @@ import type { MapRoute } from '../../utils/route'
 import { ActionMenu } from '../ActionMenu'
 import { StatusBadge } from '../StatusBadge'
 import { MapCanvas } from './MapCanvas'
+import { MapDataNote } from './MapDataNote'
 import { MapDetails } from './MapDetails'
 import { MapList } from './MapList'
 import { legendFor } from './mapLegend'
@@ -25,8 +26,9 @@ import { createRoot } from 'react-dom/client'
 // every CONFIGURED path to the other end of the chain, drawn left to right and as a list. It reads the sealed snapshots only, one node's
 // children at a time; it never loads the whole access model and never says whether a connection would succeed.
 
-const START_KINDS: { value: MapKind; label: string }[] = [
-  { value: 'user', label: 'Person' }, { value: 'group', label: 'OPA group' }, { value: 'okta_group', label: 'Okta group' }, { value: 'policy', label: 'Policy' }, { value: 'resource', label: 'Server or other resource' },
+const START_KINDS: { value: MapSearchKind; label: string }[] = [
+  { value: 'user', label: 'Person' }, { value: 'group', label: 'OPA group' }, { value: 'okta_group', label: 'Okta group' }, { value: 'policy', label: 'Policy' },
+  { value: 'resource_group', label: 'Resource group' }, { value: 'project', label: 'Project' }, { value: 'resource', label: 'Server or other resource' },
 ]
 
 interface Props {
@@ -266,14 +268,14 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const closeDetails = () => { const p = selected; setSelected(null); if (p) setFocusPath(p); setTimeout(() => wrap.current?.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(p ?? '')}"]`)?.focus(), 0) }
 
   // -- picking where to start -----------------------------------------------------------------------------------------------------
-  const setStart = (key: string | null, nextDir?: MapDir) => {
+  const setStart = (key: string | null, nextDir?: MapDir, container?: MapNode['container']) => {
     const kind = key ? (key.split(':')[0] as MapKind) : 'user'
-    const allowed = directionsFor(kind)
+    const allowed = directionsFor(kind, container)
     const d = nextDir && allowed.includes(nextDir) ? nextDir : allowed.includes(dir) ? dir : allowed[0]
     onRoute({ start: key, dir: d, asOf })
     setFindStatus(null); setReviewOnly(false)
   }
-  const startFromHere = (n: MapNode) => { setSelected(null); setStart(n.key, directionsFor(n.kind).includes(dir) ? dir : directionsFor(n.kind)[0]) }
+  const startFromHere = (n: MapNode) => { setSelected(null); setStart(n.key, directionsFor(n.kind, n.container).includes(dir) ? dir : directionsFor(n.kind, n.container)[0], n.container) }
 
   // -- review items ---------------------------------------------------------------------------------------------------------------
   const reviewPaths = useMemo(() => items.filter(i => i.type === 'node' && (i.v.node.link?.review || (i.v.node.flags ?? []).includes('okta_inactive'))).map(i => i.path), [items])
@@ -368,14 +370,14 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const okta = snapshots?.okta
   const summary = totals && root ? summaryText(totals.distinct, root.kind, dir) : null
   const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
-  const kindNow = (start?.split(':')[0] as MapKind | undefined) ?? 'user'
-  const [pickKind, setPickKind] = useState<MapKind>(kindNow)
-  useEffect(() => { if (start) setPickKind(start.split(':')[0] as MapKind) }, [start])
+  const kindNow = ((root?.container ?? start?.split(':')[0]) as MapSearchKind | undefined) ?? 'user'
+  const [pickKind, setPickKind] = useState<MapSearchKind>(kindNow)
+  useEffect(() => { if (start) setPickKind(((root?.container ?? start.split(':')[0]) as MapSearchKind)) }, [start, root?.container])
 
   return (
     <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map">
       <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null}
-        onStart={(key, d) => setStart(key, d)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
+        onStart={(key, d, container) => setStart(key, d, container)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
         view={view} onView={setView} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
 
       {state === 'idle' && <div className="card p-6 text-sm text-text-dim" role="status">Pick a person, a group, a policy or a server above to see every configured path to the other end of the chain. {CONFIG_SHORT}.</div>}
@@ -408,6 +410,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
                 : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
             </div>
           )}
+          {!asOf && <MapDataNote environment={environment} data={snapshots.map_data} />}
           {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-sealed-partial">
               <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
@@ -439,7 +442,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {findResults && (
             <ul className="card m-0 p-1 list-none max-h-64 overflow-auto" role="listbox" aria-label="Find results" data-testid="find-results">
               {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start. Try fewer letters.</li>}
-              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>)}
+              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : ''].filter(Boolean).join(' · ')}</span></button></li>)}
             </ul>
           )}
           {findStatus && <p className="m-0 px-3 py-2 rounded border border-accent-border bg-accent-dim text-sm" role="status" data-testid="find-answer">{findStatus}</p>}
@@ -496,8 +499,8 @@ function summaryText(distinct: Record<MapKind, number>, rootKind: MapKind, dir: 
 
 // -- the start picker --------------------------------------------------------------------------------------------------------------
 function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, onStart, onDir, onAsOf, view, onView, canExport, onExport, busy }: {
-  environment: string; asOf: string | null; kind: MapKind; onKind: (k: MapKind) => void; dir: MapDir; start: string | null; rootLabel: string | null
-  onStart: (key: string | null, dir?: MapDir) => void; onDir: (d: MapDir) => void; onAsOf: (v: string) => void
+  environment: string; asOf: string | null; kind: MapSearchKind; onKind: (k: MapSearchKind) => void; dir: MapDir; start: string | null; rootLabel: string | null
+  onStart: (key: string | null, dir?: MapDir, container?: MapNode['container']) => void; onDir: (d: MapDir) => void; onAsOf: (v: string) => void
   view: 'map' | 'list'; onView: (v: 'map' | 'list') => void; canExport: boolean; onExport: (k: 'png' | 'pdf' | 'csv') => void; busy: string | null
 }) {
   const [q, setQ] = useState('')
@@ -512,13 +515,14 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
     }, 300)
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])
-  const dirs = directionsFor(kind)
+  const container = kind === 'resource_group' || kind === 'project' ? kind : undefined
+  const dirs = directionsFor(container ? 'resource' : (kind as MapKind), container)
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <label className="text-[0.8125rem] font-medium text-text-dim" htmlFor="amap-kind">Start from</label>
-          <select id="amap-kind" className="text-input !w-auto" value={kind} onChange={e => { onKind(e.target.value as MapKind); setQ(''); setResults(null) }}>
+          <select id="amap-kind" className="text-input !w-auto" value={kind} onChange={e => { onKind(e.target.value as MapSearchKind); setQ(''); setResults(null) }}>
             {START_KINDS.map(k => <option key={k.value} value={k.value}>{k.label}</option>)}
           </select>
           <div className="relative">
@@ -529,7 +533,7 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
               <ul id="amap-q-list" role="listbox" aria-label="Start items" className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none">
                 {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match. Try fewer letters.</li>}
                 {results.map(r => (
-                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key) }}>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>
+                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key, undefined, r.container) }}>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : ''].filter(Boolean).join(' · ')}</span></button></li>
                 ))}
               </ul>
             )}

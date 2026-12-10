@@ -1,6 +1,6 @@
 // The words of the Access map (5.62.0): one place, so the drawing, the tree names, the List and the export say the same thing.
 // No claim words anywhere (tests/test_claims_wording.py watches the repo, and AccessMap.test.tsx the drawn text): the map shows configuration, never a verdict.
-import type { MapDir, MapKind, MapNode } from '../types/accessMap'
+import type { MapData, MapDir, MapKind, MapNode } from '../types/accessMap'
 
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'
 export const CONFIG_SHORT = 'Configured paths, not a test of access'
@@ -16,6 +16,7 @@ export function childNoun(dir: MapDir, node: MapNode, hasOkta: boolean): string 
     if (node.kind === 'user') return hasOkta ? 'groups' : 'OPA groups'
     if (node.kind === 'okta_group') return 'OPA groups'
     if (node.kind === 'group') return 'policies'
+    if (node.container === 'resource_group') return 'projects'
     return 'resources'
   }
   if (node.kind === 'resource') return 'policies'
@@ -49,7 +50,7 @@ export function findAnswer(label: string, total: number, policies: number, grant
   return `${label} is reached by ${plural(total, 'path', 'paths')}${through}${caps}.`
 }
 
-const SINGULAR: Record<string, string> = { groups: 'group', 'OPA groups': 'OPA group', policies: 'policy', resources: 'resource', people: 'person' }
+const SINGULAR: Record<string, string> = { groups: 'group', 'OPA groups': 'OPA group', policies: 'policy', resources: 'resource', projects: 'project', people: 'person' }
 /** "214 resources", "1 policy": the count on a closed junction. */
 export function childCountText(dir: MapDir, node: MapNode, hasOkta: boolean): string {
   const many = childNoun(dir, node, hasOkta)
@@ -57,5 +58,21 @@ export function childCountText(dir: MapDir, node: MapNode, hasOkta: boolean): st
 }
 
 /** A person can only be followed outwards, a resource only inwards; the other kinds offer both. */
-export function directionsFor(kind: MapKind): MapDir[] { return kind === 'user' ? ['out'] : kind === 'resource' ? ['in'] : ['out', 'in'] }
+export function directionsFor(kind: MapKind, container?: MapNode['container']): MapDir[] { return kind === 'user' ? ['out'] : kind === 'resource' && !container ? ['in'] : ['out', 'in'] }
+
+/** "in project data-platform, resource group Platform": where a resource sits, for search results and the details (empty when not known). */
+export function whereText(n: Pick<MapNode, 'project' | 'resource_group'>): string {
+  const parts = [n.project ? `project ${n.project}` : null, n.resource_group ? `resource group ${n.resource_group}` : null].filter(Boolean)
+  return parts.length ? `in ${parts.join(', ')}` : ''
+}
+
+export interface MapDataNoteText { headline: string; body: string }
+/** The one line above the map when the sealed snapshot was taken by a version before this one's map data (#164, #166). `when` formats a time. Null when nothing needs saying. */
+export function mapDataNote(d: MapData | undefined, when: (iso: string) => string): MapDataNoteText | null {
+  if (!d || !d.older_snapshot) return null
+  const missing = !d.names_sealed ? 'Resource names' : 'The resource group of each project and resource'
+  const fromScan = d.names_from_scan ? ` Until then they are read from the latest OPA scan${d.scan_at ? ` (${when(d.scan_at)})` : ''}.` : !d.names_sealed ? ' Until then resources show their ids.' : ' Until then it is not known.'
+  const due = d.seal_on_next_scan ? 'The next scan seals a new snapshot.' : d.next_seal_at ? `The next snapshot is due after ${when(d.next_seal_at)}.` : 'The next scan seals a new snapshot.'
+  return { headline: `${missing} appear after the next sealed snapshot.`, body: `This snapshot was taken by an older version.${fromScan} ${due}` }
+}
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }

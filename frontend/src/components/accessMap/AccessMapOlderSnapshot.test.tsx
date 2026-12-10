@@ -1,0 +1,71 @@
+/** 5.62.2: the note above the map for a snapshot sealed by an older version (#164), and the Resource group and Project starts (#166). */
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchMapExpand, fetchMapSearch, fetchWhoami } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import type { MapData, MapExpandResponse, MapNode } from '../../types/accessMap'
+import { mapDataNote } from '../../utils/accessMapText'
+import { AccessMap } from './AccessMap'
+
+vi.mock('../../api/client', async orig => ({
+  ...(await orig<typeof import('../../api/client')>()),
+  fetchMapExpand: vi.fn(), fetchMapSearch: vi.fn(), fetchMapPaths: vi.fn(), fetchMapFind: vi.fn(), logMapExport: vi.fn(), fetchWhoami: vi.fn(),
+}))
+
+const OLD: MapData = { format: 0, current_format: 2, older_snapshot: true, names_sealed: false, names_from_scan: true, scan_at: '2026-12-09T20:00:00.000Z', hierarchy_known: true, seal_on_next_scan: true, next_seal_at: '2026-12-10T09:00:00Z' }
+const base = { snapshots: { opa_access_state: { snapshot_id: 7, captured_at: '2026-12-09T09:12:00.000Z', status: 'ok' }, okta_group_push: null }, as_of: null, index: { built_seconds: 0, bytes_estimate: 0 },
+  okta: { push: { state: 'never_captured' as const }, rules: { state: 'never_captured' as const }, has_push: false, mappings: 0, unmatched_targets: 0, partial_groups: [] } }
+const node = (over: Partial<MapNode>): MapNode => ({ key: 'resource:pr1', kind: 'resource', id: 'pr1', side: 'opa', label: 'data-platform', sub: 'Project', link: null, child_count: 0, ...over })
+const reply = (map_data?: MapData): MapExpandResponse => ({ state: 'ok', node: node({ container: 'project', resource_group: 'Platform Resource Group' }), children: [], total: 0, next: null, ...base, map_data })
+
+beforeEach(() => {
+  vi.mocked(fetchWhoami).mockResolvedValue({ email: 'admin@example.com', is_local: true, is_admin: true })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1100 })
+})
+
+describe('the note about an older snapshot', () => {
+  it('says what appears after the next sealed snapshot, where it is read from meanwhile and when one is due', () => {
+    const t = (iso: string) => `T(${iso})`
+    expect(mapDataNote(OLD, t)).toEqual({ headline: 'Resource names appear after the next sealed snapshot.', body: expect.stringContaining('The next scan seals a new snapshot.') })
+    expect(mapDataNote(OLD, t)!.body).toContain('read from the latest OPA scan')
+    expect(mapDataNote({ ...OLD, names_from_scan: false }, t)!.body).toContain('resources show their ids')
+    expect(mapDataNote({ ...OLD, seal_on_next_scan: false }, t)!.body).toContain('due after T(2026-12-10T09:00:00Z)')
+    expect(mapDataNote({ ...OLD, names_sealed: true }, t)!.headline).toContain('resource group of each project')
+    expect(mapDataNote({ ...OLD, older_snapshot: false }, t)).toBeNull()
+    expect(mapDataNote(undefined, t)).toBeNull()
+  })
+
+  it('is shown above the map with a Scan now button, and not for a past date or a current snapshot', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply(OLD))
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    const note = await screen.findByTestId('map-data-note')
+    expect(note.textContent).toContain('Resource names appear after the next sealed snapshot.')
+    expect(screen.getByRole('button', { name: /Scan now/ })).toBeTruthy()
+  })
+
+  it('is absent when the snapshot is current', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply({ ...OLD, older_snapshot: false, names_sealed: true, names_from_scan: false }))
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-times')
+    expect(screen.queryByTestId('map-data-note')).toBeNull()
+  })
+})
+
+describe('Start from Resource group and Project', () => {
+  it('offers both, searches the container kind, shows where each result sits and opens with both directions', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply(undefined))
+    vi.mocked(fetchMapSearch).mockResolvedValue({ state: 'ok', results: [node({ container: 'project', resource_group: 'Platform Resource Group', name_from: 'latest_scan' })], ...base })
+    const onRoute = vi.fn()
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: null, dir: 'out', asOf: null }} onRoute={onRoute} onOpenTab={vi.fn()} />)
+    const select = await screen.findByLabelText('Start from')
+    expect(Array.from((select as HTMLSelectElement).options).map(o => o.textContent)).toEqual(['Person', 'OPA group', 'Okta group', 'Policy', 'Resource group', 'Project', 'Server or other resource'])
+    fireEvent.change(select, { target: { value: 'project' } })
+    fireEvent.change(screen.getByLabelText('Name to look for'), { target: { value: 'data' } })
+    const option = await screen.findByRole('option', { name: /data-platform/ })
+    await waitFor(() => expect(fetchMapSearch).toHaveBeenCalledWith('prod-example', expect.objectContaining({ kind: 'project', q: 'data' })))
+    expect(option.textContent).toContain('in resource group Platform Resource Group')
+    expect(option.textContent).toContain('name from the latest scan')
+    fireEvent.click(option.querySelector('button')!)
+    expect(onRoute).toHaveBeenCalledWith({ start: 'resource:pr1', dir: 'out', asOf: null })
+  })
+})

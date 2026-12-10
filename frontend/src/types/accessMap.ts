@@ -1,6 +1,8 @@
 // The Access map (5.62.0, tracker #158): the shapes the four read routes under /api/environments/{name}/access_map/ return.
 
 export type MapKind = 'user' | 'okta_group' | 'group' | 'policy' | 'resource'
+/** What the Start from list searches: the five node kinds, plus the two kinds of container that are drawn as resources (5.62.2). */
+export type MapSearchKind = MapKind | 'resource_group' | 'project'
 export type MapDir = 'out' | 'in'
 
 export type MapLinkKind =
@@ -41,6 +43,13 @@ export interface MapNode {
   partial?: string
   end?: boolean
   resource_kind?: string | null
+  /** 5.62.2: the project and the resource group a resource sits in (names), when the sealed snapshot or the latest scan says. */
+  project?: string | null
+  resource_group?: string | null
+  /** 5.62.2: set on a resource group or a project, which can start a map in both directions. */
+  container?: 'resource_group' | 'project'
+  /** 5.62.2: the name is the latest scan's, not the sealed snapshot's (an older snapshot had none). */
+  name_from?: 'latest_scan'
   /** "Also via N more paths": the root reaches this leaf another way too. */
   also_via?: number
   facts?: Record<string, unknown>
@@ -59,6 +68,22 @@ export interface MapSnapshots {
   stale?: { reason: 'building' | 'failed'; error?: string | null; since?: string | null; newer_snapshot_at?: string | null } | null
   /** Parts of the map's extra sealed items that did not fit in that snapshot (resources, assignments). */
   sealed_partial?: string[]
+  /** 5.62.2: where names and resource groups come from, and when the next sealed snapshot is due. Absent from an older server. */
+  map_data?: MapData
+}
+
+export interface MapData {
+  format: number
+  current_format: number
+  /** The latest sealed snapshot was taken by a version before this one's map data. */
+  older_snapshot: boolean
+  names_sealed: boolean
+  names_from_scan: boolean
+  scan_at: string | null
+  hierarchy_known: boolean
+  /** The next successful scan seals a new snapshot at once (outside the 20 hour gate). */
+  seal_on_next_scan: boolean
+  next_seal_at: string | null
 }
 
 export interface MapExpandResponse extends MapSnapshots {
