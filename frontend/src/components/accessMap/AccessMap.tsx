@@ -348,7 +348,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Building the map index…</div>}
       {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily sealed snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
       {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
-      {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'}</div>}
+      {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'} Try again in a moment; if it keeps failing, open System health.</div>}
 
       {state === 'ok' && tree && root && snapshots && (
         <>
@@ -384,7 +384,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
           {findResults && (
             <ul className="card m-0 p-1 list-none max-h-64 overflow-auto" role="listbox" aria-label="Find results" data-testid="find-results">
-              {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start.</li>}
+              {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start. Try fewer letters.</li>}
               {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>)}
             </ul>
           )}
@@ -478,7 +478,7 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
             <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" placeholder="Type 2 or more letters" value={q} onChange={e => setQ(e.target.value)} />
             {results && (
               <ul id="amap-q-list" role="listbox" aria-label="Start items" className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none">
-                {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match.</li>}
+                {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match. Try fewer letters.</li>}
                 {results.map(r => (
                   <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key) }}>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>
                 ))}

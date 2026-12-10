@@ -600,3 +600,6 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-more.is-note { cursor: default; }
 .amap-more.is-note rect { stroke: var(--map-warn); stroke-width: 1.5; }
 .amap-more.is-note text.is-review { fill: var(--color-warn); }
+/* A halo in the ground colour, so a caption or a name stays readable where a link line passes behind it. */
+.amap-nd .lab, .amap-nd .sub, .amap-nd .also, .amap-cap, .amap-jn-count { paint-order: stroke; stroke: var(--map-ground); stroke-width: 4px; stroke-linejoin: round; }
+@media (max-width: 560px) { .amap-zoom button { width: 44px; height: 44px; } }
