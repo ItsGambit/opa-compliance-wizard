@@ -59,7 +59,7 @@ def test_items_are_per_user_group_and_policy_with_ids_only_for_resources(db):
                            "resource_type": "secret_based_resource", "resource_kinds": ["secret_folder"], "privilege_flags": ["list", "secret_reveal"],
                            "resolved_project_ids": ["pr1"], "resolved_resource_ids": ["s1"]}]
     chunk = items["resources:00000"]  # 5.62.0: names are sealed in chunks so the Access map can label what it draws
-    assert chunk["entries"] == [{"id": "s1", "kind": "secret_folder", "name": RESOURCE_NAME, "project_id": "pr1", "project_name": RESOURCE_NAME}]
+    assert chunk["entries"] == [{"id": "s1", "kind": "secret_folder", "name": RESOURCE_NAME, "project_id": "pr1", "project_name": RESOURCE_NAME, "resource_group_id": None}]
     def _keys(node):
         if isinstance(node, dict):
             for k, v in node.items():
@@ -201,7 +201,7 @@ def test_relationships_and_assignments_are_sealed_with_their_group_and_resources
     assert items["relationships:00000"] == {"kind": "relationship_chunk", "entries": [{"id": "rel1", "name": "Safe_Owners"}]}
     assert items["assignments:00000"] == {"kind": "assignment_chunk", "entries": [{"id": "as1", "name": "Finance", "resource_ids": ["f9"],
                                                                                    "grants": [{"relationship_id": "rel1", "relationship_name": "Safe_Owners", "principal_group_id": "g-admins"}]}]}
-    assert {"id": "f9", "kind": "relationship_assignment:secret_folder", "name": "Finance vault", "project_id": None, "project_name": None} in items["resources:00000"]["entries"]
+    assert {"id": "f9", "kind": "relationship_assignment:secret_folder", "name": "Finance vault", "project_id": None, "project_name": None, "resource_group_id": None} in items["resources:00000"]["entries"]
 
 
 def test_resource_chunks_stay_small_and_hold_every_entry_once(db, monkeypatch):
