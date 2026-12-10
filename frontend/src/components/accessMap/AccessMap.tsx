@@ -425,7 +425,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   useEffect(() => { if (start) setPickKind(((root?.container ?? start.split(':')[0]) as MapSearchKind)) }, [start, root?.container])
 
   return (
-    <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map">
+    <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map" data-map-state={state}>
       <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null} rootContainer={root?.container}
         onStart={(key, d, container) => setStart(key, d, container)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
         view={view} onView={v => { setView(v); if (v === 'map' && compact) setTimeout(() => wrap.current?.querySelector('[data-testid="map-canvas"]')?.scrollIntoView?.({ block: 'start' }), 80) }} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
@@ -454,7 +454,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           </div>
           <MapNotices compact={compact} notices={notices} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="m-0 text-[0.9375rem]" data-testid="map-summary" role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
+            <p className="m-0 text-[0.9375rem]" data-testid="map-summary" data-for={`${start}|${dir}|${asOf ?? ''}`} data-counted={summary ? 'yes' : 'no'} role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
             {totals && totals.review_rows > 0 && (
               <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : undefined} onClick={stepReview}>
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
