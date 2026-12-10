@@ -126,7 +126,8 @@ STATUS_STEP = "`sudo ocw-updater status`"
 LOG_STEP = "`sudo ocw-updater status --report`"
 # The commands next_step may name (the test checks each against the real command line parser).
 NEXT_STEP_COMMANDS = ("sudo ocw-updater bundle", "sudo ocw-updater status", "sudo ocw-updater status --report", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
-                      "sudo server/install.sh --refresh-updater", "sudo server/install.sh")
+                      "sudo server/install.sh --refresh-updater", "sudo server/install.sh",
+                      "sudo ocw-updater stage", "sudo ocw-updater addon uninstall", "sudo ocw-updater addon status")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
                 "health_quick_check": "the database did not open or failed its integrity check",
@@ -159,10 +160,10 @@ REASON_TEXT = {
                 "Upgrade to an intermediate release first; the release notes say which."),
     "bad_release": ("The release archive is not in the expected shape.", "Download the release again."),
     "addon_unavailable": ("An add-on is installed here, but its package for the new version could not be fetched or is not listed by the release. "
-                          "Nothing was changed.",
-                          "Try again with a network that reaches GitHub, or bring the add-on package next to the release file (`ocw-updater stage "
+                          "The updater stopped before switching anything.",
+                          "Try again with a network that reaches GitHub, or bring the add-on package next to the release file (`sudo ocw-updater stage "
                           "<release file>` picks it up). To upgrade without the add-on, remove it first: `sudo ocw-updater addon uninstall <name>`."),
-    "file_not_allowed": ("The add-on package contains something add-ons may not contain. Nothing was changed.",
+    "file_not_allowed": ("The add-on package contains something add-ons may not contain. The updater stopped before switching anything.",
                          "Do not install it. Download it again; if it repeats, " + ISSUE_STEP + "."),
     "unknown_addon": ("That is not an add-on this version knows.", "Check the name (`sudo ocw-updater addon status`)."),
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),

@@ -310,7 +310,7 @@ def test_every_opa_client_id_parameter_is_quoted_into_one_path_segment():
         assert seen, name
         for path in seen:
             assert "../" not in path and "?" not in path and "#" not in path, (name, path)
-    assert exercised >= 15
+    assert exercised >= 12      # (5.62.0: the write methods moved to the add-on; its own copy of this check is in tests/addon_folder_builder/test_clients.py)
 
 
 def test_secrets_report_filter_refuses_a_hostile_project_id(monkeypatch):

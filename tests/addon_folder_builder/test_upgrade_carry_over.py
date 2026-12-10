@@ -9,7 +9,7 @@ import requests
 
 import addons
 import create_secret_folders as engine
-from conftest import Keychain
+from addon_pytest import Keychain
 from test_http_authz_matrix import OWNER_A, _call, _seed_owner_a_with_session, _who
 from test_review_batch4_engine import FolderClient
 

@@ -53,7 +53,7 @@ def test_retries_carry_the_vendor_the_kind_of_call_and_the_try_number_then_one_l
     url = "https://opa.example.com/v1/teams/acme/service_token"
     monkeypatch.setattr(engine, "_SAFE_OPENER", _ScriptedOpener([_FakeHTTPError(url, 500)] * 4))
     with pytest.raises(engine.OpaApiError):
-        engine.http_json_request("POST", url, error_cls=engine.OpaApiError, idempotent=True)
+        engine.http_json_request("POST", url, error_cls=engine.OpaApiError, idempotent=True, allow_methods=frozenset({"GET", "POST"}))
     retries = [e for e in events if e["event"] == "vendor.retrying"]
     assert [r["attempts"] for r in retries] == [1, 2, 3] and all(r["vendor"] == "opa" and r["status"] == 500 and r["endpoint"] == "service_token" for r in retries)
     failed = [e for e in events if e["event"] == "vendor.failed"]

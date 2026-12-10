@@ -3049,7 +3049,7 @@ class OpaClient:
         # reduced to a same-origin path first -- see _next_page_path.
         url = self.base_url + path
         headers = {"Authorization": f"Bearer {self.bearer_token}"} if authed else {}
-        allowed = self.allow_methods
+        allowed = getattr(self, "allow_methods", READ_METHODS)
         if not authed and str(method).upper() == "POST" and path == TOKEN_PATH.format(team=self.team_name):
             allowed = allowed | {"POST"}   # the one request that is not a read: it only exchanges the service key for a token
         return http_json_request(method, url, headers=headers, body=body, error_cls=OpaApiError,
@@ -3345,7 +3345,7 @@ class OktaClient:
         url = self.base_url + path
         headers = {"Authorization": f"SSWS {self.api_token}"}
         return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
-                                  return_headers=return_headers, idempotent=idempotent, allow_methods=self.allow_methods)
+                                  return_headers=return_headers, idempotent=idempotent, allow_methods=getattr(self, "allow_methods", READ_METHODS))
 
     def find_apps_by_catalog_name(self, catalog_name):
         query = urllib.parse.quote(f'name eq "{catalog_name}"')

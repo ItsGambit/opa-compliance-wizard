@@ -1,5 +1,5 @@
-"""Fixtures for the Folder Builder add-on's tests (this folder is `export-ignore`: it belongs with the add-on, not with the core
-download). The add-on is built and signed once per session with a throwaway key (the real signing code and a fake KMS), installed
+"""Fixtures for the Folder Builder add-on's tests (registered by the root conftest.py as a plugin, so a second file called conftest.py never
+shadows the first). The add-on is built and signed once per session with a throwaway key (the real signing code and a fake KMS), installed
 into a temporary add-ons folder per test the way `launch.py addon install` does, and turned on through core's own loader."""
 import json
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import addon_fixtures as af  # noqa: E402
 import addons  # noqa: E402

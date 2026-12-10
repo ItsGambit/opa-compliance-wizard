@@ -14,10 +14,13 @@ from pathlib import Path
 
 import pytest
 
+pytest_plugins = ["addon_pytest"]   # 5.62.0: fixtures for the Folder Builder add-on's tests (tests/addon_pytest.py)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # 5.62.0: the Folder Builder add-on's source (it is not part of core; the unit tests of its pieces import it from here, the tests of the
 # loader install a signed build of it instead -- see tests/addon_fixtures.py).
 sys.path.insert(0, str(Path(__file__).resolve().parent / "addon-folder-builder"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tests"))   # (for the addon_pytest plugin below)
 
 # TEST-07 (external review, 2026-10-05): the suite must not depend on the
 # developer's own environment. A repo-root .env (documented for CLI use via

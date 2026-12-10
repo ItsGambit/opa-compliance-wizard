@@ -10,7 +10,7 @@ import requests
 
 import addons
 import create_secret_folders as engine
-from conftest import Keychain
+from addon_pytest import Keychain
 from test_http_authz_matrix import OWNER_A, OWNER_B, SESSION_COOKIE_NAME, _call, _seed_owner_a_with_session, _who
 
 REPO = Path(__file__).resolve().parent.parent.parent
