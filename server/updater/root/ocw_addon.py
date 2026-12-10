@@ -388,8 +388,11 @@ def mark_disabled(data_dir, name, uid=None, gid=None):
         except OSError as exc:
             return "refused_link" if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EMLINK) else "error"
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return "refused_link"
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+                return "refused_link"                       # (a second hard link: it may be a root file the application linked in)
+            if uid is not None and st.st_uid != uid:
+                return "refused_link"                       # (not the application's own file: never copy its contents into a new one)
             raw = os.read(fd, (1 << 20) + 1)
         finally:
             os.close(fd)

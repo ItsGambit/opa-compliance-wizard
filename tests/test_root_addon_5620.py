@@ -327,6 +327,13 @@ def test_the_two_allow_lists_and_file_names_are_the_same_in_root_and_the_applica
 # ---------------------------------------------------------------------------------------------------------------------
 # the command line
 # ---------------------------------------------------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def _app_account_is_the_test_runner(monkeypatch):
+    """The application's account in the fakes is a system one; the settings files here belong to whoever runs the tests."""
+    import ocw_activate
+    monkeypatch.setattr(ocw_activate.Cfg, "ids", lambda self: (os.getuid(), os.getgid()))
+
+
 def cli(m, *argv):
     return ocw_cli.main(list(argv), m.cfg(), m.host)
 
@@ -585,3 +592,19 @@ def test_a_temp_name_taken_by_a_link_is_never_followed(m, tmp_path, monkeypatch)
     (m.data / f".addons_state.json.tmp-{os.getpid()}-00").symlink_to(victim)
     assert ocw_addon.mark_disabled(str(m.data), NAME) == "error"   # O_EXCL: the name is taken, nothing is written through it
     assert victim.read_text() == "keep"
+
+
+def test_a_hard_link_to_someone_elses_file_is_refused(m, tmp_path):
+    """A file with a second hard link (the application account linked a root file in as its settings file) is refused, and so is a file
+    owned by anyone but the application; nothing is written and the file is untouched."""
+    secret = tmp_path / "root-data.json"
+    secret.write_text(json.dumps({"enabled": {NAME: True}, "secret": "x"}))
+    os.link(secret, m.data / "addons_state.json")
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid(), os.getgid()) == "refused_link"
+    assert json.loads(secret.read_text())["secret"] == "x" and not [p for p in m.data.iterdir() if "tmp" in p.name]
+    (m.data / "addons_state.json").unlink()
+    secret.unlink()
+    (m.data / "addons_state.json").write_text(json.dumps({"enabled": {NAME: True}}))
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid() + 1, os.getgid()) == "refused_link"        # wrong owner
+    assert json.loads((m.data / "addons_state.json").read_text())["enabled"] == {NAME: True}
+    assert ocw_addon.mark_disabled(str(m.data), NAME, os.getuid(), os.getgid()) == "ok"                      # the right owner works
