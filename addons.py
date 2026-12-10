@@ -488,3 +488,8 @@ def reset_for_tests():
         _state_cache.clear()
         _unlocks.clear()
         _inspect_memo.clear()
+    try:
+        from server import obs_routes
+        del obs_routes._ADDON_TEMPLATES[:]
+    except ImportError:
+        pass
