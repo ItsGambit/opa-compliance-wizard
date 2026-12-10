@@ -3,7 +3,7 @@
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
 Unreleased (docs) — **The guides lead with read-only access.** Documentation only; no code, version or install change.
-- **Changed.** "What to get before you start" now opens with one clear statement: the tool only reads, so ask for a read-only Okta API token; OPA has no read-only role today, so for OPA ask for the role the tool was tested with. The message to the Okta administrator asks for read-only access, and the administrator notes say plainly that Okta has no read-only token (use a dedicated account with the Read-only Administrator role, and what that role does not cover) and that OPA has no read-only role. The README and the computer install guide say the same.
+- **Changed.** "What to get before you start" now opens with one clear statement: the tool only reads, so ask for an Okta API token created by a dedicated Read-only Administrator account; OPA has no read-only role today, so for OPA ask for the role the tool was tested with. The message to the Okta administrator asks for that account, and the administrator notes say plainly that an Okta API token cannot be limited by itself (use a dedicated account with the Read-only Administrator role, and what that role does not cover) and that OPA has no read-only role. The README and the computer install guide say the same.
 
 5.62.2 — **The Access map fills in names and resource groups the same day, and can start from a resource group or a project.**
 No database change, no `install.sh --refresh-updater` needed, and rolling back to 5.62.1 is safe (the extra snapshot is a row the older version ignores).

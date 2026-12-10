@@ -1,9 +1,10 @@
 # What to get before you start
 
 > [!IMPORTANT]
-> **The tool only reads.** It never creates, changes or deletes anything in Okta or OPA. **For Okta, ask for a read-only API
-> token** (made by an account with the Read-only Administrator role): you do not need, and should not ask for, write access in Okta.
-> OPA has no read-only role, so for OPA ask for the role the tool was tested with (below).
+> **The tool only reads.** It never creates, changes or deletes anything in Okta or OPA. **For Okta, ask for an API token created by
+> a dedicated account with the Read-only Administrator role.** You do not need write access in Okta. Two screens need more; see
+> [Notes for the administrators](#notes-for-the-administrators). OPA has no read-only role, so for OPA ask for the role the tool
+> was tested with (below).
 
 OPA Compliance Wizard reads from two systems your company already uses: **Okta**, where people sign in, and **Okta Privileged
 Access (OPA)**, which guards servers and secrets. To read from them it needs five values. You do not create these yourself: the
@@ -26,11 +27,12 @@ its connections refuse every request that is not a read. Two requests are not re
 step that trades the OPA service key for a short-lived access token, and, on a server, the sign-in gate's OpenID code exchange
 with Okta (it trades a sign-in code for tokens).
 
-- **Okta: ask for read-only.** An Okta API token has the same permissions as the admin who creates it, so create it from a dedicated
-  admin account that holds the Read-only Administrator role. See [the notes for administrators](#notes-for-the-administrators) for
+- **Okta: create the token from a read-only admin.** An Okta API token cannot be limited by itself: it has the permissions of the
+  admin who creates it. So create it from a dedicated admin account that holds the Read-only Administrator role. See [the notes for administrators](#notes-for-the-administrators) for
   the two screens that need more.
 - **OPA: read-only is not available today.** OPA has no read-only role, so the service user holds a role that could write
-  (the tool was tested with `pam_admin`). The tool never uses it to write. Keep its key only in the tool's encrypted store.
+  (the tool was tested with `pam_admin`). The tool never uses it to write. Treat its key as a write credential: keep it only in the tool's encrypted store, limit who can reach
+  the tool's computer or server, and rotate the key if it is exposed.
 
 Folder Builder, which does create and delete things, is a separate optional add-on. You install it only if you want it, and it uses
 a credential of its own. You do not ask for any extra access for it now. See [The Folder Builder add-on](folder-builder-addon.md).
@@ -54,9 +56,9 @@ To the OPA administrator:
 To the Okta administrator:
 
 > Please create an Okta API token (Security → API → Tokens → Create token) for the OPA Compliance Wizard, and send me the token and our
-> Okta URL. The tool only reads, so I need **read-only access**, not write. Okta has no read-only token: a token has the permissions
-> of the admin who creates it. So please create it from a dedicated admin account (not a person, so it keeps working when people
-> change jobs) that holds the **Read-only Administrator** role. It needs to read the System Log, users and groups.
+> Okta URL. The tool only reads, so the token should not be able to write. An Okta API token cannot be limited by itself: it has the
+> permissions of the admin who creates it. So please create it from a dedicated admin account (not a person, so it keeps working when
+> people change jobs) that holds the **Read-only Administrator** role. It needs to read the System Log, users and groups.
 
 > [!WARNING]
 > **The key secret and the API token are passwords.** Ask for them to be sent the way your company sends passwords, for example
@@ -75,15 +77,15 @@ Check that you have all five, then go to the install guide:
 
 **The OPA service user.** It is an OPA account for programs, made at **Directory → Users → Service Users → Create API Key**. What the
 tool can see is limited by what that user may do in OPA. OPA has no read-only or auditor role, and the minimum role has not been
-documented by the project. Reports were tested with a group holding `pam_admin`, which can write. The tool only reads with it. Keep
-the key secret only in the tool's encrypted store. Each screen says what it could not read.
+documented by the project. Reports were tested with a group holding `pam_admin`, which can write. The tool only reads with it. Treat
+the key as a write credential: keep it only in the tool's encrypted store, limit who can reach the tool's computer or server, and rotate it if it is exposed. Each screen says what it could not read.
 
-**The Okta API token.** Okta has no read-only or limited API token. The token has the permissions of the admin who creates it, and
+**The Okta API token.** An Okta API token cannot be limited by itself. It has the permissions of the admin who creates it, and
 it changes if that admin's role changes. It stops working if it is not used for 30 days or if that admin is deactivated. So use a
 dedicated account that holds a read-only role. Start with the **Read-only Administrator** role. It can read the System Log, users,
 groups, and the policies, apps and devices that the Okta apps & policies report reads. It does not cover two things:
 
-- The **Okta Admins report** needs a Super Administrator or a custom role with `okta.iam.read`
+- The **Okta Admins report** needs a Super Administrator token (a smaller custom role that can read admin roles has not been confirmed)
   ([which Okta role the token needs](features.md#which-okta-role-the-token-needs)).
 - The **Access map's Okta groups** need group push, which a Read-only Administrator token cannot read. This was tested. The smallest
   role that can read it was not tested.
