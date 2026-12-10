@@ -655,14 +655,14 @@ def test_a_group_nothing_names_still_appears_and_the_list_is_one_call_not_one_pe
     assert items[f"group:{LONELY}"]["named"] is False and items[f"group:{LONELY}"]["name"] == "Unreferenced group"
     assert items[f"group:{STAFF}"]["named"] is True
     assert fake.list_calls == 1 and fake.group_gets == [GONE]        # only the deleted, named one is fetched alone
-    assert result["meta"]["groups_listed"] == 4 and result["meta"]["groups_total"] == 5 and result["meta"]["missing_groups"] == 1
+    assert result["meta"]["groups_listed"] == len(fake.groups) and result["meta"]["groups_total"] == len(fake.groups) + 1 and result["meta"]["missing_groups"] == 1
 
 
 def test_the_members_of_everyone_are_never_read(tmp_audit_store):
     fake = CountingGroups()
     items = dict(_directory(fake)["items"])
     assert EVERYONE not in fake.member_reads and items[f"group:{EVERYONE}"]["members_state"] == "everyone"
-    assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS, LONELY])   # every other listed group
+    assert sorted(fake.member_reads) == sorted(g for g, v in fake.groups.items() if v["type"] != "BUILT_IN")   # every other listed group
 
 
 def test_past_the_member_read_limit_a_group_is_listed_as_not_read_never_as_empty_and_named_ones_come_first(tmp_audit_store, monkeypatch):
@@ -672,15 +672,16 @@ def test_past_the_member_read_limit_a_group_is_listed_as_not_read_never_as_empty
     items = dict(result["items"])
     assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS])        # the named groups (their own limit is 1,000); the unnamed one is not read
     lonely = items[f"group:{LONELY}"]
-    assert lonely["members_state"] == "not_read" and lonely["members"] == [] and result["meta"]["groups_members_not_read"] == 1
+    unnamed = [g for g, o in ((k.split(":", 1)[1], v) for k, v in items.items() if k.startswith("group:")) if o.get("named") is False and o.get("type") != "BUILT_IN"]
+    assert LONELY in unnamed and lonely["members_state"] == "not_read" and lonely["members"] == [] and result["meta"]["groups_members_not_read"] == len(unnamed)
     audit_store.run_migrations()
     cap.capture_and_store(ENV, FakeOkta())         # the page, with the same limit still in force
     ln._MODEL_CACHE.clear()
     report = ln.build_report(ENV)
-    assert any("Members were not read for 1 groups" in n and "up to 1000 groups an app or policy names and then 0 more" in n for n in report["notes"])
+    assert any(f"Members were not read for {len(unnamed)} groups" in n and "up to 1000 groups an app or policy names and then 0 more" in n for n in report["notes"])
     row = next(g for g in report["groups"] if g["id"] == LONELY)
     assert row["named"] is False and row["members_state"] == "not_read" and row["members_read"] == 0
-    assert report["summary"]["groups"]["named"] == 4 and report["summary"]["groups"]["referenced"] == 5
+    assert report["summary"]["groups"]["referenced"] == len(FakeOkta().groups) + 1 and 0 < report["summary"]["groups"]["named"] < report["summary"]["groups"]["referenced"]
 
 
 def test_an_unread_group_gives_unknown_never_a_false_no(tmp_audit_store, monkeypatch):

@@ -41,6 +41,9 @@ FORBIDDEN_NAMES = {
 FORBIDDEN_STRINGS = ("/api/addons/folder-builder/resource_groups", "/api/addons/folder-builder/execute", "/api/addons/folder-builder/groups",
                      "/api/addons/folder-builder/csv", "/api/addons/folder-builder/preview", "/secret_folders", "/group-push/mappings")
 READ_PATH_OK = {"/secret_folders"}      # the read of a folder tree (GET) names the same path segment; reads are allowed to
+# The Access map's capture LISTS the OPA app's group push mappings with a GET (list_all only ever reads); the same path is what the add-on
+# POSTs to create one. Only this one file may name it, and the call is a read: the transport guard refuses anything but GET and HEAD.
+READ_STRING_FILES = {"/group-push/mappings": {"okta_apps_policies.py"}}
 
 
 def core_python_files(root=REPO):
@@ -107,7 +110,8 @@ def violations(files=None, root=REPO):
         for name in sorted(names & FORBIDDEN_NAMES):
             bad.append(f"{rel}: names {name}")
         for s in FORBIDDEN_STRINGS:
-            if s in text and s not in READ_PATH_OK and not (s == "/secret_folders" and rel == "create_secret_folders.py"):
+            if s in text and s not in READ_PATH_OK and not (s == "/secret_folders" and rel == "create_secret_folders.py") \
+                    and rel not in READ_STRING_FILES.get(s, ()):
                 bad.append(f"{rel}: mentions {s}")
     return bad
 

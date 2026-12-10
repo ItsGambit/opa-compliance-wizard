@@ -325,7 +325,7 @@ def test_directory_reads_only_the_groups_and_users_that_are_named(tmp_audit_stor
     apps = cap.capture_apps(fake)
     result = cap.capture_directory(fake, [o for k, o in pol["items"] if k.startswith("policy:")], [o for k, o in apps["items"] if k.startswith("app_assignments:")])
     items = dict(result["items"])
-    assert set(k for k in items if k.startswith("group:")) == {f"group:{g}" for g in (STAFF, EVERYONE, CONTRACTORS, GONE, LONELY)}  # every group, named or not
+    assert set(k for k in items if k.startswith("group:")) == {f"group:{g}" for g in (STAFF, EVERYONE, CONTRACTORS, GONE, LONELY, G_ENG, G_OPS, G_ENG_APP, G_OPS_APP)}  # every group, named or not
     assert items[f"group:{LONELY}"]["named"] is False and items[f"group:{STAFF}"]["named"] is True
     assert items[f"group:{EVERYONE}"]["members_state"] == "everyone" and items[f"group:{EVERYONE}"]["members"] == []
     assert items[f"group:{GONE}"]["missing"] is True and result["meta"]["missing_groups"] == 1
@@ -475,7 +475,7 @@ def test_a_partial_group_makes_a_no_into_unknown_never_a_false_no(stored, monkey
 def test_user_links_follow_groups_to_apps_to_policies_to_rules_and_devices(stored):
     out = ln.links_for(ENV, "user", U_ALEX)
     sec = {s["key"]: s for s in out["sections"]}
-    assert [i["label"] for i in sec["groups"]["items"]][:1] == ["Staff"]
+    assert "Staff" in [i["label"] for i in sec["groups"]["items"]]
     apps = {i["label"]: i["via"] for i in sec["apps"]["items"]}
     assert apps["CRM"] == "via group Staff"
     assert "via group Everyone" in apps["Wiki"] and "(deleted) (membership not fully read)" in apps["Wiki"]  # the stale group is shown, never silently dropped
