@@ -5,7 +5,7 @@ import { childCountText, laneCaption } from '../../utils/accessMapText'
 
 export const HEAD_H = 50
 
-const reviewOf = (n: MapNode): boolean => !!n.link?.review || (n.flags ?? []).includes('okta_inactive')
+export const reviewOf = (n: MapNode): boolean => !!n.link?.review || (n.flags ?? []).includes('okta_inactive')
 /** The items of the tree as the lane layout wants them. */
 export function laneItemsFor(items: VisibleItem[], tree: MapTree, dir: MapDir, hasOkta: boolean, colOf: (n: MapNode) => number): LaneItem[] {
   const out: LaneItem[] = []

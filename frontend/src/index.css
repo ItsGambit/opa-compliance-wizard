@@ -658,7 +658,7 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-more rect { rx: 6; }
 .amap-more .amap-find-ic { color: var(--color-text-faint); }
 .amap-more text.is-find { fill: var(--color-text-dim); font-weight: 400; }
-.amap-nd, .amap-row { scroll-margin-top: 70px; scroll-margin-bottom: 24px; }
+.amap-nd, .amap-row { scroll-margin-top: 70px; scroll-margin-bottom: 50vh; }
 .amap-card text, .amap-half text, .amap-nd text { paint-order: normal; stroke: none; }
 @media (prefers-reduced-motion: reduce) { .amap-svg * { transition: none !important; animation: none !important; } }
 
@@ -684,3 +684,30 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-building-bar span { display: block; width: 35%; height: 100%; border-radius: 999px; background: var(--color-accent); animation: amap-slide 1.6s ease-in-out 3; }
 @keyframes amap-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
 @media (prefers-reduced-motion: reduce) { .amap-building-bar span { animation: none; width: 60%; } }
+
+/* -- 5.63.0 phone outline: the tree turned on its side. One rail per level (indent stops at four levels), 44 px targets. -- */
+.amap-outline { list-style: none; margin: 0; padding: 4px 0; background: var(--map-ground); }
+.amap-outline > li { outline: none; }
+.amap-outline > li:focus-visible .amap-ol { box-shadow: inset 0 0 0 2px var(--color-focus); }
+.amap-ol { position: relative; display: flex; align-items: stretch; border-bottom: 1px solid var(--color-border-sub); background: var(--color-bg-card); }
+.amap-ol.is-sel { background: var(--color-accent-dim); }
+.amap-ol.is-review { box-shadow: inset 3px 0 0 var(--map-warn); }
+.amap-ol-main { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 10px 8px 10px 0; background: none; border: 0; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.amap-ol-disc { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1.25px solid var(--color-border-input); color: var(--color-text-dim); background: var(--color-bg-card); }
+.amap-ol.is-okta .amap-ol-disc { border-radius: 999px; }
+.amap-ol.is-opa .amap-ol-disc { border-radius: 7px; }
+.amap-ol-txt { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.amap-ol-cap { font-size: 0.75rem; color: var(--color-text-dim); }
+.amap-ol-cap.is-review { color: var(--color-warn); font-weight: 600; }
+.amap-ol-name { font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
+.amap-ol-sub { font-size: 0.75rem; color: var(--color-text-dim); }
+.amap-ol-tog { flex: none; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 8px; background: none; border: 0; border-left: 1px solid var(--color-border-sub); color: var(--color-accent-text); font-size: 0.75rem; cursor: pointer; }
+.amap-ol-tog span { font-size: 0.75rem; max-width: 76px; text-align: center; line-height: 1.15; }
+.amap-ol-btn { display: flex; flex-direction: column; width: 100%; min-height: 44px; padding: 8px 12px; text-align: left; background: var(--color-bg-card); border: 0; border-bottom: 1px solid var(--color-border-sub); color: var(--color-accent-text); font-weight: 600; font-size: 0.8125rem; cursor: pointer; }
+.amap-ol-btn span { color: var(--color-text-dim); font-weight: 400; font-size: 0.75rem; }
+.amap-ind-0 { padding-left: 12px; }
+.amap-ind-1 { padding-left: 24px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%; background-repeat: no-repeat; background-position: 14px 0; }
+.amap-ind-2 { padding-left: 36px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%, 2px 100%; background-repeat: no-repeat; background-position: 14px 0, 26px 0; }
+.amap-ind-3 { padding-left: 48px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%, 2px 100%, 2px 100%; background-repeat: no-repeat; background-position: 14px 0, 26px 0, 38px 0; }
+.amap-ind-4 { padding-left: 60px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%, 2px 100%, 2px 100%, 2px 100%; background-repeat: no-repeat; background-position: 14px 0, 26px 0, 38px 0, 50px 0; }
+.amap-ol.amap-ind-1, .amap-ol.amap-ind-2, .amap-ol.amap-ind-3, .amap-ol.amap-ind-4, .amap-ol-btn.amap-ind-1, .amap-ol-btn.amap-ind-2, .amap-ol-btn.amap-ind-3, .amap-ol-btn.amap-ind-4 { background-color: var(--color-bg-card); }

@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
-import { CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, STACK_HEAD_H, SUB_LH, VIA_H, layoutLanes, sideOf, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, STACK_HEAD_H, SUB_LH, VIA_H, layoutLanes, sideOf, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
 import { findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
-import { KIND_PLURAL, halfSub, nodeSentence, plural } from '../../utils/accessMapText'
+import { KIND_PLURAL, childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
 import { iconFor } from './mapIcons'
 
@@ -14,7 +14,7 @@ import { iconFor } from './mapIcons'
 // svg is as wide as the measured canvas and nothing is stretched with a viewBox.
 
 const TIP_LINE = 44     // characters per tip line
-import { HEAD_H, laneItemsFor } from './laneItems'
+import { HEAD_H, laneItemsFor, reviewOf } from './laneItems'
 const BAND_H = 18
 const EXPORT_WIDTH = 1500
 
@@ -49,6 +49,8 @@ export function MapCanvas(p: CanvasProps) {
   const [tipPath, setTipPath] = useState<string | null>(null)
   const [treeFocused, setTreeFocused] = useState(false)
   const useWidth = p.forExport ? EXPORT_WIDTH : width
+  // below about 900 px of map the same tree is an indented outline: full names, no panning, 44 px targets (it also reflows at 400% zoom, which a drawing cannot)
+  const outline = !p.forExport && width < OUTLINE_MAX_WIDTH
   const { layout } = useMemo(() => {
     const rootContainer = dir === 'out' ? tree.nodes[tree.rootPath]?.node.container : undefined
     const cc = rootContainer ? containerColumns(rootContainer) : null
@@ -191,6 +193,7 @@ export function MapCanvas(p: CanvasProps) {
 
   return (
     <div ref={host} className="amap-canvas" data-testid="map-canvas">
+      {!outline && (<>
       {!p.forExport && <svg className="amap-heads" width={width} height={HEAD_H} aria-hidden="true" focusable="false">{headSvg}</svg>}
       <svg
         ref={pz.svgRef}
@@ -228,15 +231,16 @@ export function MapCanvas(p: CanvasProps) {
           <button type="button" aria-label="Fit the map to the screen" onClick={() => { const k = Math.min(1, (width - 16) / layout.width); pz.set(Math.max(k, MIN_ZOOM), 0, 0); p.onAnnounce('Map fitted to the screen') }}><Maximize2 size={14} aria-hidden="true" /></button>
         </div>
       )}
+      </>)}
       {/* the tree: real elements with roles, one tab stop, the focus lives here; the drawing above mirrors it */}
-      <ul ref={treeRef} role="tree" aria-label="Access map tree. The List view has the same paths." className="sr-only" onKeyDown={onKeyDown} onFocus={() => setTreeFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTreeFocused(false) }} data-testid="map-tree">
+      <ul ref={treeRef} role="tree" aria-label="Access map tree. The List view has the same paths." className={outline ? 'amap-outline' : 'sr-only'} onKeyDown={onKeyDown} onFocus={() => setTreeFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTreeFocused(false) }} data-testid="map-tree">
         {navItems.map(it => {
           const focused = (focusPath ?? tree.rootPath) === it.path
           if (it.type === 'more') {
             return (
               <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize} tabIndex={focused ? 0 : -1}
                 onFocus={() => p.onFocusPath(it.path)} aria-label={`Show more. ${it.remaining.toLocaleString()} more. Press Enter to load the next page. Level ${it.depth}, ${it.posInSet} of ${it.setSize}.`}>
-                Show more
+                {outline ? <button type="button" tabIndex={-1} className={`amap-ol-btn amap-ind-${Math.min(it.depth - 1, 4)}`} onClick={() => p.onLoadMore(it.parent)}>{it.remaining <= 25 ? `Show all ${it.remaining.toLocaleString()}` : 'Show 25 more'}<span>{it.remaining.toLocaleString()} not drawn yet</span></button> : 'Show more'}
               </li>
             )
           }
@@ -244,7 +248,7 @@ export function MapCanvas(p: CanvasProps) {
             return (
               <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize} tabIndex={focused ? 0 : -1}
                 onFocus={() => p.onFocusPath(it.path)} aria-label={`Find in this group. The map never draws all of them. Press Enter to search. Level ${it.depth}, ${it.posInSet} of ${it.setSize}.`}>
-                Find in this group
+                {outline ? <button type="button" tabIndex={-1} className={`amap-ol-btn amap-ind-${Math.min(it.depth - 1, 4)}`} onClick={() => p.onFindInGroup(it.parent)}>Find in this group</button> : 'Find in this group'}
               </li>
             )
           }
@@ -256,7 +260,8 @@ export function MapCanvas(p: CanvasProps) {
               aria-expanded={v.node.child_count > 0 ? v.open : undefined} aria-selected={selectedPath === it.path} tabIndex={focused ? 0 : -1}
               onFocus={() => p.onFocusPath(it.path)}
               aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth, pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + pairNote + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
-              {v.node.label}
+              {outline ? <OutlineRow it={it} v={v} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} dimmed={!!tree.find && !tree.find.paths.has(it.path)} focused={treeFocused && focusPath === it.path}
+                onSelect={p.onSelect} onToggle={p.onToggle} /> : v.node.label}
             </li>
           )
         })}
@@ -428,7 +433,7 @@ function PairMark({ u, tree, setTip, onSelect, forExport, state }: MarkProps & {
       <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={u.y + 4} y2={u.y + u.h - 4} />
       {half(0, u.a, na, sa, u.capA)}
       {half(1, u.b, nb, sb, u.capB)}
-      {u.nameLines.map((l, i) => <text key={i} className="lab" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && <title>{na.label}</title>}</text>)}
+      {u.nameLines.map((l, i) => <text key={i} className="lab" pointerEvents="none" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && <title>{na.label}</title>}</text>)}
       <rect x={bx} y={u.y} width={0} height={0} aria-hidden="true" />
     </g>
   )
@@ -547,3 +552,25 @@ function Tip({ x, y, h, name, grants, text, below, view }: { x: number; y: numbe
   )
 }
 
+
+/** One row of the phone outline: the same tree turned on its side. Indent stops at four levels; each level gets a rail of its own (5.63.0). */
+function OutlineRow({ it, v, dir, hasOkta, selected, dimmed, focused, onSelect, onToggle }: { it: Extract<VisibleItem, { type: 'node' }>; v: Extract<VisibleItem, { type: 'node' }>['v']; dir: MapDir; hasOkta: boolean; selected: boolean; dimmed: boolean; focused: boolean; onSelect: (p: string) => void; onToggle: (p: string) => void }) {
+  const n = v.node
+  const Icon = iconFor(n)
+  const review = reviewOf(n)
+  const kids = n.child_count > 0
+  const cap = laneCaption(n.link)
+  return (
+    <div className={`amap-ol amap-ind-${Math.min(it.depth - 1, 4)} ${selected ? 'is-sel' : ''} ${review ? 'is-review' : ''} ${dimmed ? 'amap-dim' : ''} ${focused ? 'is-focus' : ''} ${n.side === 'opa' ? 'is-opa' : 'is-okta'}`} data-testid={`node-${n.key}`}>
+      <button type="button" tabIndex={-1} className="amap-ol-main" onClick={() => onSelect(it.path)} aria-label={`Details of ${n.label}`}>
+        <span className="amap-ol-disc" aria-hidden="true"><Icon size={14} strokeWidth={2} /></span>
+        <span className="amap-ol-txt">
+          {cap && <span className={`amap-ol-cap ${review ? 'is-review' : ''}`}>{review && <TriangleAlert size={12} aria-hidden="true" />} {cap}</span>}
+          <span className="amap-ol-name">{n.label}</span>
+          <span className="amap-ol-sub">{n.sub}{n.also_via ? ` · Also via ${plural(n.also_via, 'more path', 'more paths')}` : ''}</span>
+        </span>
+      </button>
+      {kids && <button type="button" tabIndex={-1} className="amap-ol-tog" aria-label={`${v.open ? 'Close' : 'Open'} ${n.label}: ${childCountText(dir, n, hasOkta)}`} onClick={() => onToggle(it.path)}>{v.open ? <Minus size={16} aria-hidden="true" /> : <><Plus size={16} aria-hidden="true" /><span>{childCountText(dir, n, hasOkta)}</span></>}</button>}
+    </div>
+  )
+}

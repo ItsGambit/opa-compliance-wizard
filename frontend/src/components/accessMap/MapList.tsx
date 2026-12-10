@@ -32,9 +32,11 @@ function cells(r: MapPathRow, dir: MapDir) {
     : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : 'None'
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
   // a resource group or project start: every link is "contains", so a row is named by its project (5.63.0: the phone List named every row after the resource group)
-  const holds = r.chain.length > 0 && r.chain.every(n => n.link?.kind === 'contains')
+  const below = r.chain.slice(1)
+  const holds = below.length > 0 && below.every(n => n.link?.kind === 'contains')
+  const proj = holds ? below.find(n => n.sub === 'Project') : undefined
   return {
-    holds, project: holds ? (r.chain.length > 1 ? r.chain[0].label : '') : '', heading: holds ? r.chain[0].label : '',
+    holds, project: proj?.label ?? '', heading: holds ? (proj ?? below[0]).label : '',
     okta: og?.label ?? '', rule: og ? (og.link?.rules?.length ? og.link.rules.join('; ') : 'No rule') : '', group: g?.label ?? (r.end === 'in_okta_only' ? '' : ''),
     grant: r.chain.find(n => n.link?.kind === 'grant')?.link?.caption ?? '',
     named: named?.kind === 'assignment' ? 'By assignment' : named?.kind === 'named' ? 'Named in policy' : '', policy: pol?.label ?? '', leafText, sample,
