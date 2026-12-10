@@ -226,3 +226,35 @@ def test_find_through_the_okta_half_names_the_okta_group(db):
     r = am.find(ENV, "user:ou-alex", "out", target="resource:s1")
     kinds = [[n["kind"] for n in p] for p in r["paths"]]
     assert ["user", "okta_group", "group", "policy", "resource"] in kinds and r["total_paths"] == 2
+
+
+def test_a_leaf_that_the_root_also_reaches_another_way_says_how_many_other_paths(db):
+    seal()
+    r = am.expand(ENV, "policy:p-ssh", "out", ctx="group:g-eng", via="user:ou-alex")
+    by = {c["key"]: c for c in r["children"]}
+    assert "also_via" not in by["resource:s3"]                         # prod-db-01 is the one Alex reaches twice
+    r = am.expand(ENV, "policy:p-ops", "out", ctx="group:g-ops", via="user:ou-alex")
+    assert r["children"][0]["key"] == "resource:s1" and r["children"][0]["also_via"] == 1
+    r = am.expand(ENV, "group:g-eng", "in", via="resource:s1")
+    assert [c.get("also_via") for c in r["children"]] == [1, None, None]      # Alex reaches prod-db-01 through two groups
+
+
+def test_rows_to_review_come_first_and_can_be_the_only_rows(db):
+    seal(); seal_okta()
+    first = am.paths(ENV, "user:ou-alex", "out", review_first=True)
+    flags = [r["review"] for r in first["rows"]]
+    assert flags == sorted(flags, reverse=True) and any(flags)        # the push error to Ops is the review row
+    only = am.paths(ENV, "user:ou-alex", "out", review_only=True)
+    assert only["rows"] and all(r["review"] for r in only["rows"]) and first["totals"]["review_rows"] == len([r for r in am.paths(ENV, "user:ou-alex", "out", limit=100)["rows"] if r["review"]])
+
+
+def test_a_person_under_an_okta_group_counts_every_path_to_the_resource_when_a_push_was_read(db):
+    seal(); seal_okta()
+    r = am.expand(ENV, "okta_group:og-eng", "in", ctx="group:g-eng", via="resource:s1")
+    by = {c["key"]: c for c in r["children"]}
+    assert by["user:ou-alex"].get("also_via") == 1 and "also_via" not in by["user:ou-sam"]       # Alex reaches prod-db-01 through Ops as well
+    f = am.find(ENV, "resource:s1", "in", target="user:ou-alex")
+    kinds = sorted(tuple(n["kind"] for n in p) for p in f["paths"])
+    assert f["total_paths"] == 2 and ("resource", "policy", "group", "okta_group", "user") in kinds
+    lee = am.find(ENV, "resource:s1", "in", target="user:ou-lee")                               # Lee is in OPA only: a direct child of the group
+    assert lee["total_paths"] == 1 and [n["kind"] for n in lee["paths"][0]] == ["resource", "policy", "group", "user"]

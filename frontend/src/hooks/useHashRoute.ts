@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { type AppRoute, type RouteVocabulary, parseRoute, routeToHash, sameRoute } from '../utils/route'
+import { type AppRoute, type RouteVocabulary, EMPTY_MAP_ROUTE, parseRoute, routeToHash, sameRoute } from '../utils/route'
 
 /** The app's navigation state, backed by the URL hash (5.40.1).
  *
@@ -40,6 +40,7 @@ export function useHashRoute(vocab: RouteVocabulary) {
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.reportKey = null
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.criterion = null
       if (next.tab !== 'access' || next.accessSubTab !== 'users') next.statuses = []
+      if (next.tab !== 'access' || next.accessSubTab !== 'map') next.map = EMPTY_MAP_ROUTE
       if (next.tab !== 'logs' && next.tab !== 'activity') next.obsQuery = {}
       if (next.tab !== 'settings' || next.settingsSection !== 'environments') next.settingsEnv = null
       const hash = routeToHash(next, vocab)

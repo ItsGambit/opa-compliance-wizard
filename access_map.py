@@ -509,11 +509,12 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
             node["okta_status"] = state
             node["flags"] = ["okta_inactive"]
     elif kind == "group":
-        node["sub"] = f"OPA group, {_group_member_count(index, ident):,} members"
+        n_m = _group_member_count(index, ident)
+        node["sub"] = f"OPA group, {n_m:,} member{'' if n_m == 1 else 's'}"
     elif kind == "okta_group":
         g = index.okta_groups.get(ident) or {}
         n = g.get("members_read") if isinstance(g.get("members_read"), int) else 0
-        node["sub"] = f"Okta group, {n:,} members" + (" (partly read)" if g.get("truncated") else "")
+        node["sub"] = f"Okta group, {n:,} member{'' if n == 1 else 's'}" + (" (partly read)" if g.get("truncated") else "")
         if g.get("truncated"):
             node["partial"] = f"members partly read: {n:,}"
     elif kind == "policy":
@@ -532,13 +533,17 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
 # ---------------------------------------------------------------------------
 # Children
 # ---------------------------------------------------------------------------
+def _when(iso):
+    return (iso[:16].replace("T", " ") + " UTC") if isinstance(iso, str) and len(iso) >= 16 else iso
+
+
 def _push_link(index, m, person_in_group=True):
     status = m.get("status")
     if status == "ERROR":
         return _link("push_error", "push error", "The push of this Okta group to the OPA group reported an error" + (f": {m['error_summary']}" if m.get("error_summary") else "")
-                     + (f". Last push {m['last_push']}." if m.get("last_push") else ". It has no recorded push time.") + " The OPA group was found by name.", review=True, matched_by_name=True)
+                     + (f". Last push {_when(m['last_push'])}." if m.get("last_push") else ". It has no recorded push time.") + " The OPA group was found by name.", review=True, matched_by_name=True)
     word = "inactive" if status == "INACTIVE" else "active"
-    return _link("pushed", f"pushed, {word} (by name)", f"This Okta group is pushed to the OPA group of the same name; the push is {word}" + (f", last push {m['last_push']}" if m.get("last_push") else "")
+    return _link("pushed", f"pushed, {word} (by name)", f"This Okta group is pushed to the OPA group of the same name; the push is {word}" + (f", last push {_when(m['last_push'])}" if m.get("last_push") else "")
                  + ". The OPA group was found by name.", matched_by_name=True)
 
 
@@ -557,7 +562,8 @@ def _children(index, kind, ident, direction, ctx=None):
                     rules = index.rules_by_group.get(og, [])
                     if rules:
                         names = ", ".join(index.rules[r].get("name") or r for r in rules[:3])
-                        link = _link("member_rule", "member, rule group", f"Rule {names} assigns people to this Okta group. This person is a member.")
+                        link = _link("member_rule", "member, rule group", f"Rule {names} assigns people to this Okta group. This person is a member.",
+                                     rules=[index.rules[r].get("name") or r for r in rules])
                     else:
                         link = _link("member", "member", "This person is a member of this Okta group.")
                     out.append(("okta_group", og, link, {}))
@@ -607,7 +613,9 @@ def _children(index, kind, ident, direction, ctx=None):
             if index.has_push and index.g_sources.get(ident):
                 for og in index.g_sources[ident]:
                     m = next((mm for g, mm in index.og_targets.get(og, []) if g == ident), {})
-                    out.append(("okta_group", og, _push_link(index, m), {}))
+                    link = _push_link(index, m)
+                    link["rules"] = [index.rules[r].get("name") or r for r in index.rules_by_group.get(og, [])]   # a rule assigns to the Okta group: said of the group, never of a person
+                    out.append(("okta_group", og, link, {}))
                 for uid in index.direct_members(ident):
                     out.append(("user", uid, _link("opa_only", "in OPA only", "The OPA scan lists this person in the OPA group; no Okta group pushed to it contains them.", review=True, matched_by="login"), {}))
             else:
@@ -743,7 +751,7 @@ def _has_node(index, kind, ident):
         (kind == "resource" and (ident in index.r_pol or any(ident in s for s in index.assign_res_set.values())))
 
 
-def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx=None):
+def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx=None, via=None):
     """One node's children in one direction, a page at a time. Returns the node (with its facts) and `children`, `total`, `next`."""
     if direction not in DIRECTIONS:
         raise BadRequest("dir must be out or in")
@@ -763,6 +771,16 @@ def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx
     kids = _children(index, kind, ident, direction, cx)
     parent = (kind, ident)
     nodes = [_finish_child(index, c, direction, parent) for c in kids[after:after + size]]
+    if via:
+        # "Also via N more paths": a leaf (a resource, or a person the other way) that the root also reaches another way says so, whether or not
+        # the other branch is open. Counted from the index, so it costs a lookup per leaf of the page.
+        root = parse_node(via)
+        leaf = _leaf_kind(direction)
+        for n in nodes:
+            if n["kind"] == leaf:
+                _chains, total_paths = _find_chains(index, root, direction, (n["kind"], n["id"]), 0)
+                if total_paths > 1:
+                    n["also_via"] = total_paths - 1
     nxt = after + size if after + size < len(kids) else None
     root = make_node(index, kind, ident, ctx=cx, direction=direction)
     root["facts"] = node_facts(index, kind, ident)
@@ -849,7 +867,7 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None):
         yield from _iter_rows(index, (c[0], c[1]), direction, detail, chain + [_chain_node(index, c[0], c[1], n["link"])], child_ctx(direction, kind, ident, c[0]))
 
 
-def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail=False, review_only=False):
+def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail=False, review_only=False, review_first=False):
     """Rows of the List view, a page at a time (`detail` gives one row per resource or person, which the CSV pages through)."""
     if direction not in DIRECTIONS:
         raise BadRequest("dir must be out or in")
@@ -869,6 +887,8 @@ def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail
     gen = _iter_rows(index, (kind, ident), direction, detail)
     if review_only:
         gen = (r for r in gen if r["review"])
+    elif review_first:      # rows to review come first, so a reader (and a phone) never has to page to them
+        gen = itertools.chain((r for r in _iter_rows(index, (kind, ident), direction, detail) if r["review"]), (r for r in _iter_rows(index, (kind, ident), direction, detail) if not r["review"]))
     window = list(itertools.islice(gen, after, after + limit + 1))
     rows = window[:limit]
     out = {"state": "ok", "root": make_node(index, kind, ident, direction=direction), "dir": direction, "rows": rows, "next": after + limit if len(window) > limit else None,
@@ -941,23 +961,30 @@ def _find_chains(index, root, direction, target, limit):
             return
         # last hop: test membership instead of listing thousands of children
         if tk == _leaf_kind(direction) and _is_last_hop(kind, direction):
-            if _contains(index, kind, ident, direction, ctx, target):
-                kids = [c for c in _children_for_target(index, kind, ident, direction, ctx, target)]
-                for c in kids:
+            sourced = direction == "in" and kind == "group" and index.has_push and bool(index.g_sources.get(ident))
+            if sourced:
+                # a person is a direct child only when no pushed Okta group of this OPA group contains them; the others hang under the Okta group
+                if ti in set(index.direct_members(ident)):
                     total += 1
                     if len(chains) < limit:
-                        n = _finish_child(index, c, direction, (kind, ident))
-                        chains.append(chain + [_chain_node(index, c[0], c[1], n["link"])])
-            return
+                        c = ("user", ti, _link("opa_only", "in OPA only", "The OPA scan lists this person in the OPA group; no Okta group pushed to it contains them.", review=True, matched_by="login"), {})
+                        chains.append(chain + [_finish_child(index, c, direction, (kind, ident))])
+            elif _contains(index, kind, ident, direction, ctx, target):
+                for c in _children_for_target(index, kind, ident, direction, ctx, target):
+                    total += 1
+                    if len(chains) < limit:
+                        chains.append(chain + [_finish_child(index, c, direction, (kind, ident))])
+            if not sourced:
+                return
         for c in _children(index, kind, ident, direction, ctx):
-            if c[0] == _leaf_kind(direction) and c[0] != tk:
-                continue
+            if c[0] == _leaf_kind(direction):
+                continue      # leaves are tested by membership above, never walked one by one
             if not keep(c[0], c[1]):
                 continue
             n = _finish_child(index, c, direction, (kind, ident))
-            walk((c[0], c[1]), chain + [_chain_node(index, c[0], c[1], n["link"])], child_ctx(direction, kind, ident, c[0]))
+            walk((c[0], c[1]), chain + [n], child_ctx(direction, kind, ident, c[0]))
 
-    walk(root, [_chain_node(index, root[0], root[1], None)], None)
+    walk(root, [make_node(index, root[0], root[1], direction=direction)], None)
     return chains, total
 
 

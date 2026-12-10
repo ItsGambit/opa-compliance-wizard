@@ -3462,12 +3462,12 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             audit_store.normalize_window(None, as_of)
             if op == "expand":
-                result = access_map.expand(env_id, q("node"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else None, ctx=q("ctx") or None)
+                result = access_map.expand(env_id, q("node"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else None, ctx=q("ctx") or None, via=q("via") or None)
             elif op == "search":
                 result = access_map.search(env_id, q("kind"), q("q")[:100], as_of=as_of, within=q("within") or None)
             elif op == "paths":
                 result = access_map.paths(env_id, q("root"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else 50,
-                                          detail=q("detail") == "1", review_only=q("review") == "1")
+                                          detail=q("detail") == "1", review_only=q("review") == "1", review_first=q("first") == "review")
             else:
                 result = access_map.find(env_id, q("root"), direction, as_of=as_of, q=q("q")[:100] or None, target=q("target") or None)
         except ValueError as exc:   # BadRequest is a ValueError

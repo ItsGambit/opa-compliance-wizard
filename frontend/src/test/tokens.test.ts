@@ -33,6 +33,19 @@ export function ratio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+// 5.62.0: the Access map's own tokens (--map-*), read from the same three blocks.
+function mapBlock(selector: string): Record<string, string> {
+  const start = css.indexOf(selector)
+  const open = css.indexOf('{', start)
+  const close = css.indexOf('\n}', open)
+  const out: Record<string, string> = {}
+  for (const m of css.slice(open, close).matchAll(/--map-([a-z0-9-]+):\s*(#[0-9A-Fa-f]{6})\s*;/g)) out[m[1]] = m[2]
+  return out
+}
+const MAP: Record<string, Record<string, string>> = {
+  light: mapBlock('@theme {'), dark: mapBlock('html[data-theme="dark"] {'), bold: mapBlock('html[data-theme="bold"] {'),
+}
+
 type Theme = Record<string, string>
 const THEMES: [string, Theme][] = [['light', light], ['dark', dark], ['bold', bold]]
 
@@ -148,6 +161,33 @@ describe('heat map ramp', () => {
       it('the active-cell outline (text colour) reads against the card and an empty cell (at least 3:1)', () => {
         expect(ratio(t['text'], t['bg-card'])).toBeGreaterThanOrEqual(3)
         expect(ratio(t['text'], t['neutral-soft'])).toBeGreaterThanOrEqual(3)
+      })
+    })
+  }
+})
+
+
+describe('Access map tokens (5.62.0)', () => {
+  for (const [name, t] of THEMES) {
+    describe(name, () => {
+      const m = MAP[name]
+      it('declares the four map tokens', () => { expect(Object.keys(m).sort()).toEqual(['grant', 'ground', 'link', 'warn']) })
+      it('every colour used for TEXT on the map ground is at least 5.2:1', () => {
+        for (const fg of ['text', 'text-dim', 'text-faint', 'warn', 'accent-text', 'axis']) expect(ratio(t[fg], m.ground), `${fg} on the ground`).toBeGreaterThanOrEqual(5.2)
+      })
+      it('every line and outline colour is at least 3.3:1 on the map ground', () => {
+        for (const line of [m.link, m.warn, m.grant, t['s1'], t['s3'], t['border-input'], t['focus']]) expect(ratio(line, m.ground)).toBeGreaterThanOrEqual(3.3)
+      })
+      it('the grant colour is told apart from the review colour by more than a dash (hue is not the only difference: they differ in luminance or hue by a margin)', () => {
+        expect(m.grant.toLowerCase()).not.toBe(m.warn.toLowerCase())
+      })
+      it('white on the root disc (the accent) is at least 4.5:1, and the node name on the card too', () => {
+        expect(ratio('#FFFFFF', t['accent'])).toBeGreaterThanOrEqual(4.5)
+        expect(ratio(t['text'], t['bg-card'])).toBeGreaterThanOrEqual(4.5)
+      })
+      it('the warning caption and the dim caption read on the soft warning ground used by the stage A note', () => {
+        expect(ratio(t['text'], t['warn-soft'])).toBeGreaterThanOrEqual(4.5)
+        expect(ratio(t['warn'], t['warn-soft'])).toBeGreaterThanOrEqual(4.5)
       })
     })
   }

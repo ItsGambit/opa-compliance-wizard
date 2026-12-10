@@ -636,7 +636,7 @@ def capture_group_push(okta_client, app_ids, budget=None):
                                                                                          "people": [[i, l] for i, l in pairs[n:n + PUSH_MEMBER_CHUNK]]}))
                     if obj["truncated"]:
                         meta["truncated_groups"] += 1
-                        meta["partial_groups"].append({"id": gid, "read": len(ids)})
+                        meta["partial_groups"].append({"id": gid, "read": len(pairs)})
                 except OktaApiError as exc:
                     obj["members_state"] = "unreadable"
                     meta["unreadable"].append({**oa._part_error("push_group_members", exc), "id": gid})
