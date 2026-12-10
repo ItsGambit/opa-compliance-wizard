@@ -193,6 +193,18 @@ describe('Access map: invalid directions, search states and keyboard', () => {
     expect(screen.queryByTestId('find-results')).toBeNull()
   })
 
+  it('Find suggestions mark the typed letters, show kind and where, and say the keys', async () => {
+    vi.mocked(fetchMapFind).mockResolvedValue({ state: 'ok', results: [longPolicyNode()] } as never)
+    await open('policy:p1')
+    const input = screen.getByRole('combobox', { name: 'Find in this map' })
+    const word = longPolicyNode().label.slice(0, 4)
+    fireEvent.change(input, { target: { value: word } })
+    const list = await screen.findByTestId('find-results', undefined, { timeout: 2000 })
+    expect(list.querySelector('mark')!.textContent!.toLowerCase()).toBe(word.toLowerCase())
+    expect(list.textContent).toContain('Policy')
+    expect(list.textContent).toContain('Up and Down choose. Enter shows its paths. Escape closes.')
+  })
+
   it('M6: a failed Find says "Search failed", not "No match"', async () => {
     vi.mocked(fetchMapFind).mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
     await open('policy:p1')

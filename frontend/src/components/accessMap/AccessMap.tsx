@@ -259,7 +259,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     if (q.length < 2 || !start || state !== 'ok') { setFindResults(null); setFindProblem(null); return }
     const id = setTimeout(() => {
       fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { const x = ready(r); setFindProblem(null); setFindResults(x.results ?? []); say(`${(x.results ?? []).length} results`) }).catch(e => { const m = e instanceof Rebuilding ? 'The map is being rebuilt; try again in a moment.' : `Search failed: ${errorWords(e)}`; setFindProblem(m); setFindResults([]); say(m) })
-    }, 300)
+    }, 250)
     return () => clearTimeout(id)
   }, [findText, environment, start, dir, asOf, state, say])
   useEffect(() => {
@@ -268,7 +268,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     const id = setTimeout(() => {
       const gn = tree?.nodes[groupFind]?.node
       fetchMapSearch(environment, { kind: dir === 'in' ? 'user' : 'resource', q, asOf, within: gn?.key, ctx: gn?.ctx }).then(r => { const x = ready(r); setGroupResults(x.results); say(`${x.results.length} results`) }).catch(() => setGroupResults([]))
-    }, 300)
+    }, 250)
     return () => clearTimeout(id)
   }, [groupText, groupFind, environment, asOf, dir, tree, say])
 
@@ -482,7 +482,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const barRest = (
     <>
           <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
-      {findResults && <ComboList id="amap-find-list" label="Find results" items={findResults} active={findNav.active} onPick={r => void chooseFind(r)} empty={`Nothing on this map matches “${findText.trim()}”.`} problem={findProblem} showKind testId="find-results" className="amap-pop m-0 p-1 list-none max-h-64 overflow-auto" />}
+      {findResults && <ComboList id="amap-find-list" label="Find results" items={findResults} active={findNav.active} onPick={r => void chooseFind(r)} empty={`Nothing on this map matches “${findText.trim()}”.`} problem={findProblem} showKind query={findText} hint="Up and Down choose. Enter shows its paths. Escape closes." testId="find-results" className="amap-pop m-0 p-1 list-none max-h-64 overflow-auto" />}
       {groupFind && (
         <div className="card p-3 flex flex-col gap-2" data-testid="group-find">
           <label className="text-sm font-medium" htmlFor="amap-group-find">Find a {dir === 'in' ? 'person' : 'resource'} in {tree?.nodes[groupFind]?.node.label}</label>
@@ -619,7 +619,7 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, r
     if (text.length < 2 || text === rootLabel) { setResults(null); setProblem(null); return }
     const id = setTimeout(() => {
       fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { const m = 'The map is being built. Try again in a moment.'; setProblem(m); setResults([]); setAnnounceN(m); return } setProblem(null); setResults(r.results); setMore(!!r.more); setAnnounceN(`${r.results.length}${r.more ? ' or more' : ''} results`) }).catch(e => { const m = `Search failed: ${errorWords(e)}`; setProblem(m); setResults([]); setAnnounceN(m) })
-    }, 300)
+    }, 250)
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])
   const nav = useComboNav(results, r => { setResults(null); onStart(r.key, undefined, r.container) }, () => { setResults(null); setProblem(null) })
@@ -637,7 +637,7 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, r
             <label className="sr-only" htmlFor="amap-q">Name to look for</label>
             <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
             <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" aria-activedescendant={nav.activeId('amap-q-list')} placeholder="Type 2 or more letters" title={q || undefined} value={q} onChange={e => setQ(e.target.value)} onKeyDown={nav.onKeyDown} />
-            {results && <ComboList id="amap-q-list" label="Start items" items={results} active={nav.active} onPick={r => { setResults(null); onStart(r.key, undefined, r.container) }} empty="No match. Try fewer letters, or other words from the name." problem={problem} more={more} className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none" />}
+            {results && <ComboList id="amap-q-list" query={q} hint="Up and Down choose. Enter starts the map. Escape closes." label="Start items" items={results} active={nav.active} onPick={r => { setResults(null); onStart(r.key, undefined, r.container) }} empty="No match. Try fewer letters, or other words from the name." problem={problem} more={more} className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none" />}
           </div>
           <span className="sr-only" role="status" aria-live="polite">{announceN}</span>
           {start && dirs.length > 1 && (
