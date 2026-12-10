@@ -47,7 +47,7 @@
 #                              the updater refuses a release whose newest change to those files is newer than that version.
 #                              Touches no data. This is the command a refused upgrade asks for ("needs_install_sh").
 #   --self-refresh | --no-self-refresh   let (the default) or stop the updater from refreshing its own units and command during an upgrade;
-#                              recorded as `self_refresh` in the updater's config.json and kept across re-runs (5.65.0)
+#                              recorded as `self_refresh` in the updater's config.json and kept across re-runs (a value that is not exactly on or off is kept as off)
 #   --regenerate-second-sites  regenerate the nginx site of every additional login gate (opa-auth-gate-*) from the live main site
 #                              with this release's deny rules (every denied route), with `nginx -t` first and a restore on failure
 #   --yes                      do not ask for confirmation (a fresh install must then name its certificate choice)
@@ -194,6 +194,8 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
+
+[ -z "$SELF_REFRESH_ARG" ] || [ -z "$UNINSTALL" ] || die "--self-refresh and --no-self-refresh set a value in the updater's config.json, which an uninstall does not write; nothing was changed"
 
 # --log: run this script again with everything it prints also appended to the log (created 0600), and pass its exit status on
 if [ -n "$LOG_FILE" ] && [ -z "${OCW_INSTALL_LOGGING:-}" ]; then
@@ -1081,7 +1083,11 @@ note "==> The root-owned updater"
 if [ -z "$LAYOUT_PRESENT" ] || [ -n "$REFRESH_UPDATER" ]; then
   # The code goes into a new versioned directory and <updater>/current is flipped to it (the same way a self-update works);
   # <updater>/ocw_activate.py is the fixed launcher that follows that link.
-  _lib="$OPT_DIR/updater/lib/install-$STAMP0"
+  # named for the release it comes from (v<version>), so the updater knows which release its own code is and never puts an older one over it
+  _libid="v$VERSION"
+  _libn=1
+  while [ -e "$OPT_DIR/updater/lib/$_libid" ]; do _libn=$((_libn + 1)); _libid="v$VERSION-$_libn"; done
+  _lib="$OPT_DIR/updater/lib/$_libid"
   mkdir -p "$_lib"
   for _f in "$SOURCE_DIR"/server/updater/root/*.py; do
     _name="$(basename -- "$_f")"
@@ -1093,7 +1099,7 @@ if [ -z "$LAYOUT_PRESENT" ] || [ -n "$REFRESH_UPDATER" ]; then
   own root:root 0644 "$_lib/nginx_bake.py"
   own root:root 0755 "$_lib/ocw_activate.py"
   own root:root 0755 "$_lib"
-  ln -sfn "lib/install-$STAMP0" "$OPT_DIR/updater/current"
+  ln -sfn "lib/$_libid" "$OPT_DIR/updater/current"
   cp "$SOURCE_DIR/server/updater/root/ocw_launcher.py" "$OPT_DIR/updater/ocw_activate.py.new"
   own root:root 0755 "$OPT_DIR/updater/ocw_activate.py.new"
   mv "$OPT_DIR/updater/ocw_activate.py.new" "$OPT_DIR/updater/ocw_activate.py"
@@ -1114,12 +1120,17 @@ except Exception:
 def ver(k):
     v = c.get(k, "")
     return v if isinstance(v, str) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v) else "-"
-sr = c.get("self_refresh", "")
-print(ver("install_sh_version"), ver("updater_files_version"), sr if sr in ("on", "off") else "-")' "$OPT_DIR/updater/config.json")"
+sr = c.get("self_refresh") if "self_refresh" in c else "-"
+# present and not exactly "on" or "off": kept as "off" (fails closed), and the shell says so
+print(ver("install_sh_version"), ver("updater_files_version"), sr if sr in ("on", "off", "-") else "bad")' "$OPT_DIR/updater/config.json")"
   read -r _prev_isv _prev_ufv _prev_sr <<<"$_prev"
   [ "$_prev_isv" != "-" ] || _prev_isv=""
   [ "$_prev_ufv" != "-" ] || _prev_ufv=""
   [ "$_prev_sr" != "-" ] || _prev_sr=""
+  if [ "$_prev_sr" = "bad" ]; then
+    _prev_sr="off"
+    note "    NOTE: self_refresh in $OPT_DIR/updater/config.json was not 'on' or 'off'; it is kept as 'off' (the updater will not refresh its own files). Run with --self-refresh to turn it on."
+  fi
 fi
 [ -z "$SELF_REFRESH_ARG" ] || _prev_sr="$SELF_REFRESH_ARG"
 _isv_json=""

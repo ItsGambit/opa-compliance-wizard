@@ -1,13 +1,14 @@
-#!/bin/bash
+#!/bin/bash -p
 # ocw-updater: the operator's command line for upgrades.
 #
 # server/install.sh renders this file (the double-underscore words below are filled in) into /usr/local/bin/ocw-updater.
 #
-# This is a TRAMPOLINE and nothing else (5.65.0): five assignments and one `exec`. Every command, the usage text (`ocw-updater help`) and the
+# This is a TRAMPOLINE and nothing else: five assignments and one `exec`. Every command, the usage text (`ocw-updater help`) and the
 # choice of account (the update check and the key tools run as the application's account) live in the root-owned updater's own Python
 # (<opt>/updater/ocw_cli.py), which the updater keeps current. A new command therefore never needs this file replaced, and the updater can
 # check this file against a fixed grammar and run it before it puts it in place (server/updater/root/ocw_wrapper.py).
 #
+# (`-p` makes bash ignore BASH_ENV, ENV and imported shell functions before `env -i` runs.)
 # The caller's environment never reaches the root-run updater: `env -i` starts it clean. Only the proxy settings the update check may need
 # pass through, by name, and ocw_cli drops them again for every command that changes the installation. This wrapper is the only supported
 # sudo target. Run `ocw-updater help` for the commands. See docs/upgrading.md.

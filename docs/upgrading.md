@@ -196,6 +196,29 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
 
+### The release that makes `ocw-updater` a fixed command: run the installer once first
+
+The release that carries the updater's self-refresh changes the `ocw-updater` command (a fixed starter; the commands now live in the updater's own
+code, which the updater keeps current) and adds a unit. A server's updater cannot replace those files itself, so **run the installer once, from
+that release, before you upgrade to it**. Until you do, the upgrade is refused before anything changes ("needs the installer"), and nothing is lost.
+Run the command that matches how the server was installed:
+
+| Installed with | Run, on the server |
+|---|---|
+| the one-line installer (`get-ocw.sh`) | `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` |
+| an unpacked release folder | `sudo server/install.sh --refresh-updater` from the folder of release X.Y.Z |
+
+It touches no data. After it, the units, the `ocw-updater` command and the updater's own code are the new release's, and later releases that only
+change those files (and keep every sandbox setting as strict or stricter) need no manual step: the updater refreshes them itself, records it in
+the audit log and the upgrade report, and undoes it if anything fails. A release that adds a unit, loosens a sandbox or changes anything else the
+installer does will still ask for the command above. To keep the updater from ever changing these files by itself, run the installer with
+`--no-self-refresh`; `ocw-updater status` shows the switch.
+
+**What changes for the command line.** `ocw-updater` starts the updater in a clean environment. The update check and the key tools
+(`check`, `enable-check`, `disable-check`, `verify`, `audit`, `keys`) run as the application's account and read their settings (the update
+channel, the mirror, the revocation address, the certificate file) from the application's own settings file, as the service does, not from the
+environment you run them in; only the proxy settings (`https_proxy`, `http_proxy`, `no_proxy` and their upper-case forms) still pass through.
+
 ### Upgrading to 5.62.0: Folder Builder is an add-on
 
 **Before upgrading a server to 5.62.0, run `sudo server/install.sh --refresh-updater` from the 5.62.0 download (with the one-line installer: `sudo bash get-ocw.sh --refresh-updater --version 5.62.0`).** Every existing server needs this, with or

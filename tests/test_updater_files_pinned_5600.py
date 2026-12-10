@@ -19,7 +19,7 @@ PINNED = {
     # 5.62.0: the `addon` command was added on purpose (existing installs run `install.sh --refresh-updater` once before upgrading to 5.62.0;
     # install.sh OCW_INSTALL_SH_REQUIRED_SINCE, the changelog and docs/upgrading.md say so)
     # 5.65.0: the command became a fixed trampoline on purpose (dispatch moved into ocw_cli); the release that ships it needs the installer once
-    "server/ocw-updater.sh": "269718c4fa4340b12123fd77bb1ae350b53c05c1add6cc1346b94be9a5302c59",
+    "server/ocw-updater.sh": "6d1b02729edbe6f621f1d932d216fee3a1fed9b9b317e21ff0b8adec8469c04b",
     "server/ocw-upgrade-due.service": "73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198",
     "server/ocw-upgrade-due.timer": "48403a8e03b106725354a229ec923e0d8e6fe7ed1994c3f911f0ef930760f168",
     "server/ocw-upgrade.path": "efc7c6c83ea8be112a7925bc5de5ce677ae1dcd0a48ce27448b8989213567f42",

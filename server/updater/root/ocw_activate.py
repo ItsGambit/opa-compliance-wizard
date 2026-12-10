@@ -350,9 +350,10 @@ class Cfg:
         self.backend_port = int(c.get("backend_port", 8766))
         v = c.get("install_sh_version")
         self.install_sh_version = v if isinstance(v, str) else ""   # written by server/install.sh: the release it was last run from
-        v = c.get("updater_files_version")   # 5.65.0: the release whose units and command are installed (install.sh, or the updater's own refresh)
+        v = c.get("updater_files_version")   # Self-refresh release: the release whose units and command are installed (install.sh, or the updater's own refresh)
         self.updater_files_version = v if isinstance(v, str) else ""
-        self.self_refresh = c.get("self_refresh") if c.get("self_refresh") in ("on", "off") else "on"   # root-owned switch; a request file never carries it
+        # root-owned switch; a request file never carries it. Fails closed: a value that is present and is not exactly "on" is off.
+        self.self_refresh = "on" if ("self_refresh" not in c or c.get("self_refresh") == "on") else "off"
         sites = c.get("second_gate_sites_dir")
         self.second_gate_sites_dir = sites if isinstance(sites, str) and sites.startswith("/") else "/etc/nginx/sites-available"
         self.faults = set()
@@ -637,6 +638,9 @@ def dir_size(path):
     return total
 
 
+KNOWN_REFRESH_SCHEMAS = (1,)
+
+
 def _version_or_none(text):
     try:
         return ocw_trust.version_tuple(text) if isinstance(text, str) and text else None
@@ -648,7 +652,7 @@ def install_sh_decision(manifest, ver, install_sh_version, updater_files_version
     """What to do about the units, the ocw-updater command and install.sh for release `ver`: ("proceed", None), ("refresh", reason) or
     ("refuse", reason). Pure: reads nothing from the machine (the caller says whether this updater can refresh its own files).
 
-    Two records (5.65.0): `install_sh_version` is written only when install.sh itself ran; `updater_files_version` also when the updater refreshed
+    Two records (self-refresh release): `install_sh_version` is written only when install.sh itself ran; `updater_files_version` also when the updater refreshed
     the files. Rule, in this order:
       1. max(both) >= the manifest's install_sh_min_version (or `ver` when only the old boolean says so): nothing to do;
       2. a manifest that carries `updater_refresh`, a well-formed `install_sh_operator_version` the install.sh record has reached, a capable updater
@@ -666,8 +670,9 @@ def install_sh_decision(manifest, ver, install_sh_version, updater_files_version
     have = [t for t in (_version_or_none(install_sh_version), _version_or_none(updater_files_version)) if t is not None]
     if have and max(have) >= need_t:
         return "proceed", None
-    if "updater_refresh" not in manifest or not isinstance(manifest.get("updater_refresh"), dict):
-        return "refuse", "no_refresh_block"
+    block = manifest.get("updater_refresh")
+    if not isinstance(block, dict) or isinstance(block.get("version"), bool) or block.get("version") not in KNOWN_REFRESH_SCHEMAS:
+        return "refuse", "no_refresh_block"   # absent, or built for an updater that knows another layout
     if not capable:
         return "refuse", "not_capable"
     if self_refresh == "off":
@@ -3127,6 +3132,11 @@ class Updater:
         flip <updater>/current to it atomically (the launcher at <updater>/ocw_activate.py follows that link). The previous
         directory is kept; older ones are removed."""
         c = self.cfg
+        have, new = _version_or_none(updater_release(c)), _version_or_none(ver)
+        if have is not None and new is not None and new < have:
+            # a command file refreshed by a newer release speaks to the newer code: never put an older release's code under it
+            log("INFO", f"the updater of release {ver} is older than the one installed ({updater_release(c)}): kept")
+            return "kept (this release's updater is older than the installed one)"
         src_root = os.path.join(c.releases, ver, "server", "updater", "root")
         nb = os.path.join(c.releases, ver, "server", "nginx_bake.py")
         if not os.path.isdir(src_root):
@@ -3807,7 +3817,7 @@ def main(argv=None):
         return selftest()
     cfg = Cfg()
     uid, gid = cfg.ids()
-    harmless = argv[:1] == ["cli"] and argv[1:2] in (["status"], ["trust"], ["help"])
+    harmless = argv[:1] == ["cli"] and (len(argv) == 1 or argv[1:2] in (["status"], ["trust"], ["help"], ["-h"], ["--help"]))
     if os.geteuid() == 0 and uid is None and argv and not harmless:
         # Without the application account, the database tool would run as root and could leave root-owned -wal/-shm files.
         print(f"{os.path.join(cfg.updater_dir, 'config.json')} has no valid app_user: re-run server/install.sh", file=sys.stderr)

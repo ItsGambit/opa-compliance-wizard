@@ -1203,16 +1203,69 @@ ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | au
 """
 
 # The update check, `verify`, `audit` and `keys` are the application's own `python -m server.updater`, run as the APPLICATION account (as root
-# this drops to it with runuser, so files are never created root-owned). Before 5.65.0 the shell wrapper did this; the wrapper is now a fixed
+# this drops to it with runuser, so files are never created root-owned). Before the trampoline the shell wrapper did this; the wrapper is now a fixed
 # trampoline and this is where the choice lives.
 APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "keys")
 
 
+# What the update check reads from the application's own settings file (the service's EnvironmentFile): the names that decide where it looks
+# and how it reaches the network. Nothing else in that file (it holds secrets) is passed on. The trampoline carries only the proxy names from
+# the caller; these come from the file, so the command line behaves like the service does.
+APP_SETTING_NAMES = ("OPA_UPDATE_CHECK", "OPA_UPDATE_CHANNEL", "OPA_RELEASE_API_URL", "OPA_RELEASE_LIST_URL", "OPA_REVOCATION_URL_BASE",
+                     "OPA_REVOCATION_URL", "OPA_RELEASE_BASE_URL", "SSL_CERT_FILE", "SSL_CERT_DIR") + ocw_wrapper.PROXY_VARS
+_SETTING_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def read_app_settings(path, max_bytes=64 * 1024):
+    """{name: value} for the allow-listed names in the settings file: a plain file (a link is refused), at most 64 KiB, `NAME=value` lines with
+    optional single or double quotes, values without control characters. Anything unreadable gives {}."""
+    out = {}
+    if not path:
+        return out
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return out
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return out
+        raw = os.read(fd, max_bytes + 1)
+    except OSError:
+        return out
+    finally:
+        os.close(fd)
+    if len(raw) > max_bytes:
+        return out
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        m = _SETTING_LINE.match(line)
+        if not m or m.group(1) not in APP_SETTING_NAMES:
+            continue
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if value and len(value) <= 2048 and all(" " <= c <= "~" for c in value):
+            out[m.group(1)] = value
+    return out
+
+
+def _caller_name():
+    try:
+        import pwd
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (ImportError, KeyError):
+        return "root" if os.geteuid() == 0 else "unknown"
+
+
 def run_app_command(argv, cfg, run=None):
-    """Run `python -m server.updater <argv>` from the current release as the application account. Only the proxy settings the update check
-    may need are passed on; nothing else of the caller's environment."""
+    """Run `python -m server.updater <argv>` from the current release as the application account. The child gets a fixed small environment, the
+    allow-listed settings of the application's own settings file, and the caller's proxy settings (which win); nothing else of the caller's."""
     py = os.path.join(cfg.opt, "current", ".venv", "bin", "python")
-    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1"}
+    name = _caller_name()
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1",
+           "LOGNAME": name, "USER": name}   # the update check's audit entries name the person who ran it (under sudo, root), as before
+    env.update(read_app_settings(cfg.env_file))
     env.update({k: os.environ[k] for k in ocw_wrapper.PROXY_VARS if os.environ.get(k)})
     cmd = [py, "-m", "server.updater"] + list(argv)
     run = run or subprocess.run
@@ -1222,10 +1275,13 @@ def run_app_command(argv, cfg, run=None):
             return EXIT_REFUSED
         cmd = ["runuser", "-u", cfg.app_user, "--"] + cmd
     try:
-        return run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+        rc = run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+    except KeyboardInterrupt:
+        return 130
     except OSError as exc:
         print(f"ocw-updater: could not run {argv[0]}: {exc.strerror or type(exc).__name__}", file=sys.stderr)
         return EXIT_REFUSED
+    return 128 - rc if rc < 0 else rc    # a child killed by a signal exits like a shell would (128 + n)
 
 
 JSON_SELF = ("status", "log", "addon")

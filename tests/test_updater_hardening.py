@@ -679,6 +679,7 @@ def _git_repo(tmp_path, tags):
     for version, changes in tags.items():
         state.update(changes)
         for n, text in state.items():
+            (repo / n).parent.mkdir(parents=True, exist_ok=True)
             (repo / n).write_text(text)
         run("add", "-A")
         run("commit", "-q", "--allow-empty", "-m", version)
