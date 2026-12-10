@@ -273,7 +273,7 @@ def what_you_get():
 
 
 ALSO = f"""<div class="grid3">
-  <div class="item"><h3>Who can reach what, and how</h3><p>The Access map in Access Explorer shows the configured paths from a person, an Okta group, an OPA group, a policy or a server, built from stored snapshots. It shows how access is set up, not whether a sign-in would work.</p></div>
+  <div class="item"><h3>Who can reach what, and how</h3><p>The Access map in Access Explorer shows the configured paths from a person, an Okta group, an OPA group, a policy, a server, a resource group or a project, built from stored snapshots. It shows how access is set up, not whether a sign-in would work.</p></div>
   <div class="item"><h3>Okta admins and cross-checks</h3><p>Who holds an Okta admin role as of any snapshot, who also holds an OPA admin role, and who left Okta but is still an OPA principal. Candidates for review, not findings.</p></div>
   <div class="item"><h3>Secrets and service accounts</h3><p>Who created, updated, retrieved or deleted each secret, and the rotation history of each service account, including ones since deleted.</p></div>
   <div class="item"><h3>Find anything fast</h3><p>A command menu (Ctrl+K, or Cmd+K on a Mac) finds pages, reports and environments, and what you type stays in your browser. Saved views keep your report filters.</p></div>
@@ -453,13 +453,25 @@ features = f"""
     <div class="feature top" id="access-map">
       <div class="copy">
         <h3>Access map</h3>
-        <p>The first tab of Access Explorer. Pick a person, an OPA group, an Okta group, a policy or a server, and it draws every configured path from there: person, Okta group, OPA group, policy, resource. Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV.</p>
+        <p>The first tab of Access Explorer. Pick a person, an Okta group, an OPA group or a policy, and it draws every configured path from there: person, Okta group, OPA group, policy, resource. Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV.</p>
         <p>Access comes only from OPA group membership in the stored OPA scan. Someone in a pushed Okta group but not in the OPA group is marked "Not in the OPA group", and their path ends there. Opening the map makes no call to OPA or Okta: it is built in the background from stored snapshots, and the page says when it is still building.</p>
+        <p>An inactive policy, and a person who is disabled in OPA or suspended or deprovisioned in Okta, are shown and listed to review, but not counted as access.</p>
+        <p>Select an item for its details, with a Copy button for ids. Full names show on hover and keyboard focus, and search finds names with underscores, dashes or dots. One card above the map holds any notes about it.</p>
         <p class="note"><b>Configured paths, not a test of access.</b> Approvals and conditions are shown, not evaluated. Okta groups appear only when the Okta apps, policies and groups capture is on, and only groups pushed to OPA. A Read-only Administrator token cannot read group push; the map then says so and shows no Okta groups. Exports hold names and email addresses.</p>
       </div>
-      {shot("access-map", "The Access map for one person: their paths through four Okta groups and OPA groups to policies, servers and a secret folder. Two groups are flagged to review: one not in the OPA group, one with a push error. On a phone, the same paths appear as a list of cards.", "One person's configured paths, from Okta groups through OPA groups and policies to resources. " + LAB)}
+      {shot("access-map", "The Access map for one person. Paths run from the person through three Okta groups and four OPA groups to policies. Two policies are marked inactive and one OPA group is marked in OPA only; all three are flagged as to review. Two active policies each lead to a count of resources. A card of three notes sits above the map. On a phone, the same paths appear as a list of cards.", "One person's configured paths, from Okta groups through OPA groups and policies to resources. Inactive policies are flagged and grant nothing. " + LAB)}
     </div>
-    <div class="feature flip top">
+    <div class="feature flip top" id="access-map-container">
+      <div class="copy">
+        <h3>Start from a resource group or a project</h3>
+        <p>Choose Resource group or Project, then What it can reach. The map draws the resource group's projects, and each project's servers and the other items that policies and assignments name, in columns from left to right. Each project opens closed and says how many items it holds; open one to see them.</p>
+        <p>Choose Who can reach it to go the other way: every policy, group and person that reaches the resource group, the project or anything inside it, with each person counted once.</p>
+        <p>The first scan after an upgrade from an older release saves a new snapshot at once, so resource names and resource groups show the same day instead of after the next daily snapshot.</p>
+        <p class="note"><b>Not everything is listed.</b> A resource group or project lists its servers and the items that policies and assignments name. Secret folders and accounts that no policy names are not listed.</p>
+      </div>
+      {shot("access-map-container", "The Access map started from the resource group Production Infrastructure, set to What it can reach. Three columns: the resource group, its four projects, and the resources in them. The project gateways is open and lists eight servers; the other three projects show 136, 32 and 30 items. On a phone, the same kind of map for one project appears as a list of cards.", "A resource group, its projects and their resources, in columns. " + LAB)}
+    </div>
+    <div class="feature top">
       <div class="copy">
         <h3>Access Explorer</h3>
         <p>Who can reach what in OPA: resource groups, projects, resources, policies, users and groups. It opens from a stored scan that resolves each policy rule down to the resources it grants.</p>
@@ -468,7 +480,7 @@ features = f"""
       </div>
       {shot("access", "Access Explorer with one user selected: the policies that grant them access, through which group, and the servers they can reach with the date each was last used.", "One person's access, resolved through groups and policies. " + LAB)}
     </div>
-    <div class="feature top">
+    <div class="feature flip top">
       <div class="copy">
         <h3>Okta admins and cross-checks</h3>
         <p>Who holds an administrator role in Okta, as of any date there is a snapshot for, with the role's scope and whether access is standing or time-bound. A second table lists the Okta admins who also hold an OPA admin role.</p>

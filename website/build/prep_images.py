@@ -15,7 +15,7 @@ SRC = sys.argv[1]
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "product")
 GUIDE = ["g-connect", "g-finish-setup", "g-sync-settings", "g-first-choice", "g-footer", "g-updates", "g-updates-unlock"]
 NAMES = ["overview", "overview-sources", "overview-charts", "reports", "report", "evidence-coverage", "evidence-matrix", "evidence-result",
-         "builder", "access", "access-map", "okta-admins", "sync-settings", "health", "mfa-gate", "activity", "maintenance"]
+         "builder", "access", "access-map", "access-map-container", "okta-admins", "sync-settings", "health", "mfa-gate", "activity", "maintenance"]
 HERO = {"overview", *GUIDE}   # shown whole on a phone
 TOPCUT = {"g-sync-settings": 16, "g-updates": 16, "g-updates-unlock": 16}   # CSS px cut off the top: a sliver of the app's top bar
 ONE_LOOK = {"maintenance"}   # the same picture in every theme
