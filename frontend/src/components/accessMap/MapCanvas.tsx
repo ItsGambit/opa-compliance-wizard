@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, Maximize2 } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
-import { COLUMN_HEADS, HEADER_H, JUNCTION_DX, PAD_TOP, colX, columnsFor, layoutTree, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
+import { COLUMN_HEADS, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
 import { FIND_IN_GROUP_MIN, findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
 import { childCountText, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -59,8 +59,10 @@ export function MapCanvas(p: CanvasProps) {
   const { columns, layout, nodeItems } = useMemo(() => {
     const cols = columnsFor(dir, rootKind, hasOkta)
     const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? cols.index[it.v.node.kind] : it.type === 'note' ? cols.index.user : childColumn(items, it, cols.index) }))
-    return { columns: cols, layout: layoutTree(li, cols.kinds.length, items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0), nodeItems: items }
-  }, [items, dir, rootKind, hasOkta, tree.nodes])
+    const extra = items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0
+    const ncols = Math.max(cols.kinds.length, ...li.map(i => i.column + 1))
+    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra)) })(), nodeItems: items }
+  }, [items, dir, rootKind, hasOkta, tree.nodes, width, p.forExport])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
 
   useLayoutEffect(() => {
@@ -117,7 +119,7 @@ export function MapCanvas(p: CanvasProps) {
 
   const navItems = useMemo(() => items.filter(it => it.type !== 'note'), [items])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
-  const seamX = useMemo(() => seamPosition(columns.kinds, hasOkta), [columns, hasOkta])
+  const seamX = useMemo(() => seamPosition(columns.kinds, hasOkta, layout.gap, layout.left), [columns, hasOkta, layout.gap, layout.left])
   const dimmedFor = tree.find?.text ?? null
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -201,13 +203,16 @@ export function MapCanvas(p: CanvasProps) {
             : it.type === 'find' ? null
             : <MoreMark key={it.path} it={it} layout={layout} focused={treeFocused && focusPath === it.path && !p.forExport} findFocused={treeFocused && focusPath === findPath(it.parent)}
                 onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} tree={tree} />)}
-          {tipFor && tipNode?.type === 'node' && tipNode.v.node.link && !p.forExport && <Tip x={tipFor.x} y={tipFor.y} title={tipNode.v.node.link.caption || tipNode.v.node.link.kind.replace('_', ' ')} text={tipNode.v.node.link.reason} />}
+          {tipFor && tipNode?.type === 'node' && !p.forExport && (tipNode.v.node.link || tipNode.v.node.label.length > LABEL_CHARS) && (
+            <Tip x={tipFor.x} y={tipFor.y} below={tipFor.y * pz.k + pz.ty < 150} view={{ k: pz.k, tx: pz.tx, width }} name={tipNode.v.node.label.length > LABEL_CHARS ? tipNode.v.node.label : undefined}
+              title={tipNode.v.node.link ? tipNode.v.node.link.caption || tipNode.v.node.link.kind.replace('_', ' ') : ''} text={tipNode.v.node.link?.reason ?? ''} />
+          )}
         </g>
         {/* pinned column headings: they follow the pan sideways only */}
         <g aria-hidden="true">
           <rect className="amap-headbg" x={0} y={0} width={width} height={HEADER_H} />
           <line className="amap-headrule" x1={0} x2={width} y1={HEADER_H} y2={HEADER_H} />
-          {columns.kinds.map((k, i) => <text key={k} className="amap-colh" x={colX(i) * pz.k + pz.tx} y={HEADER_H / 2 + 4} textAnchor="middle">{COLUMN_HEADS[dir][k]}</text>)}
+          {columns.kinds.map((k, i) => <text key={k} className="amap-colh" x={(layout.columnX[i] ?? 0) * pz.k + pz.tx} y={HEADER_H / 2 + 4} textAnchor="middle">{COLUMN_HEADS[dir][k]}</text>)}
         </g>
       </svg>
       {!p.forExport && (
@@ -282,7 +287,7 @@ function Link({ layout, from, to, visible, tree, tipPath, setTip }: { layout: La
     <g className={dim ? 'amap-dim' : undefined} onMouseEnter={() => child?.type === 'node' && setTip(to)} onMouseLeave={() => tipPath === to && setTip(null)}>
       <path d={`M${a.x + R},${a.y} L${jx},${a.y}`} className="amap-lk k-stem" />
       <path d={linkPath(jx, a.y, x2, b.y)} className={`amap-lk k-${kind} ${link?.matched_by_name ? 'is-match' : ''} ${on ? 'is-on' : ''}`} />
-      {link?.caption && <text className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9} textAnchor="end">{trunc(link.caption, 26)}</text>}
+      {link?.caption && <text className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9} textAnchor="end">{trunc(link.caption, captionChars(layout.gap))}<title>{link.caption}</title></text>}
     </g>
   )
 }
@@ -311,7 +316,7 @@ function NodeMark({ it, layout, tree, dir, hasOkta, selected, focused, onSelect,
           : <rect className="disc" x={at.x - R} y={at.y - R} width={R * 2} height={R * 2} rx={7} />}
         <Icon className="gl" x={at.x - 8} y={at.y - 8} width={16} height={16} strokeWidth={2} aria-hidden="true" />
         {focused && (round ? <circle className="ring" cx={at.x} cy={at.y} r={R + 4} /> : <rect className="ring" x={at.x - R - 4} y={at.y - R - 4} width={R * 2 + 8} height={R * 2 + 8} rx={10} />)}
-        <text className="lab" x={at.x} y={at.y + 28} textAnchor="middle">{trunc(n.label, 26)}<title>{n.label}</title></text>
+        <text className="lab" x={at.x} y={at.y + 28} textAnchor="middle">{trunc(n.label, LABEL_CHARS)}<title>{n.label}</title></text>
         <text className={`sub ${review ? 'is-review' : ''}`} x={at.x} y={at.y + 44} textAnchor="middle">{trunc(subText(n), 34)}</text>
         {n.also_via ? <text className="also" x={at.x} y={at.y + 59} textAnchor="middle">Also via {plural(n.also_via, 'more path', 'more paths')}</text> : null}
       </g>
@@ -368,19 +373,42 @@ function MoreMark({ it, layout, focused, findFocused, onLoadMore, onFindInGroup,
   )
 }
 
-function Tip({ x, y, title, text }: { x: number; y: number; title: string; text: string }) {
-  const lines = wrap(text, TIP_LINE)
-  const w = Math.min(Math.max(...lines.map(l => l.length), title.length) * 6.6 + 24, 340)
-  const h = 22 + lines.length * 16
-  const tx = x - w / 2
-  const ty = y - R - 18 - h
+function Tip({ x, y, title, text, name, below, view }: { view?: { k: number; tx: number; width: number }; x: number; y: number; title: string; text: string; name?: string; below?: boolean }) {
+  // the full name (when the label is cut), then the link's caption and reason; every line is wrapped so a long name never runs off the tip
+  const nameLines = name ? breakLong(name, TIP_LINE) : []
+  const lines = text ? wrap(text, TIP_LINE) : []
+  const head = title ? 1 : 0
+  const count = nameLines.length + head + lines.length
+  const longest = Math.max(1, ...nameLines.map(l => l.length), ...lines.map(l => l.length), title.length)
+  const w = Math.min(longest * 6.6 + 24, 340)
+  const h = 12 + count * 16
+  let tx = x - w / 2
+  if (view) { const lo = (8 - view.tx) / view.k; const hi = (view.width - 8 - view.tx) / view.k - w; tx = Math.max(lo, Math.min(hi, tx)) }       // keep the tip on screen (a phone is narrower than the tip)
+  // above the node; below its labels when there is no room above (the first row sits under the pinned column headings)
+  const ty = below ? y + 66 : y - R - 18 - h
+  let row = 0
+  const at = () => ty + 17 + 16 * row++
   return (
-    <g className="amap-tip" pointerEvents="none" aria-hidden="true">
+    <g className="amap-tip" pointerEvents="none" aria-hidden="true" data-testid="map-tip">
       <rect x={tx} y={ty} width={w} height={h} rx={6} />
-      <path d={`M${x - 6},${ty + h} L${x},${ty + h + 7} L${x + 6},${ty + h}`} />
-      <text className="t1" x={tx + 12} y={ty + 17}>{title}</text>
-      {lines.map((l, i) => <text key={i} x={tx + 12} y={ty + 17 + 16 * (i + 1)}>{l}</text>)}
+      <path d={below ? `M${x - 6},${ty} L${x},${ty - 7} L${x + 6},${ty}` : `M${x - 6},${ty + h} L${x},${ty + h + 7} L${x + 6},${ty + h}`} />
+      {nameLines.map((l, i) => <text key={`n${i}`} className="t1" x={tx + 12} y={at()}>{l}</text>)}
+      {title && <text className={name ? '' : 't1'} x={tx + 12} y={at()}>{title}</text>}
+      {lines.map((l, i) => <text key={i} x={tx + 12} y={at()}>{l}</text>)}
     </g>
   )
 }
 
+/** Breaks a name with no spaces after _ - . and / so it wraps at word edges. */
+function breakLong(text: string, width: number): string[] {
+  const parts = text.split(/(?<=[_\-./ ])/)
+  const lines: string[] = []
+  let cur = ''
+  for (const part of parts) {
+    if (cur && cur.length + part.length > width) { lines.push(cur); cur = '' }
+    cur += part
+    while (cur.length > width) { lines.push(cur.slice(0, width)); cur = cur.slice(width) }
+  }
+  if (cur) lines.push(cur)
+  return lines
+}
