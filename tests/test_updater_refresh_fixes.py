@@ -525,3 +525,115 @@ def test_the_documents_state_what_the_rules_do_not_judge_and_who_controls_the_ch
     assert "nothing may be added to what a unit may write or do" not in sec
     doc = (REPO / "server" / "updater" / "root" / "ocw_refresh.py").read_text()
     assert "NOT_JUDGED" in doc.split('"""')[1]
+
+
+# ================= the fix-check of fixes 1 to 6 (A1, A2, B4 to B8) =================================================================================
+def test_a_refresh_refused_before_the_journal_leaves_no_plan_after_a_completed_upgrade(m):
+    set_cfg(m, install_sh_version="5.46.0")
+    release_with(m, "5.47.0", commented)
+    m.host.analyze_output = (1, "/x/ocw-upgrade.path:3: Failed to parse boolean value, ignoring: maybe\n")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00009001")) == "completed"
+    state = rf.read_state(m.cfg())
+    assert state["state"] == "failed" and state["code"] == "verify_failed"
+    assert not os.path.exists(rf.plan_path(m.cfg())) and rf.journal_state(m.cfg()) == "none"
+    # a bare start of the helper now finds nothing to apply
+    assert rf.apply_plan(m.cfg(), m.host)[1] == "no_plan"
+
+
+def test_a_leftover_plan_for_a_release_that_is_not_installed_is_removed_at_the_next_run(m):
+    prepare(m, version="5.99.0")
+    assert os.path.exists(rf.plan_path(m.cfg()))
+    act.run(m.cfg(), m.host)
+    assert not os.path.exists(rf.plan_path(m.cfg()))
+
+
+def test_the_verify_step_logs_what_it_ran_and_counts_only_lines_about_our_files(m, capsys):
+    cfg, plan = prepare(m)
+    m.host.analyze_output = (1, "/etc/systemd/system/some-other.service:2: Failed to parse boolean value, ignoring: x\nUnit other.timer: Invalid argument\n")
+    ok, code, msg = rf.apply_plan(cfg, m.host)
+    err = capsys.readouterr().err
+    assert ok, (code, msg)                                                         # a complaint about an unrelated unit does not refuse our refresh
+    assert "systemd-analyze verify: rc=1" in err and "0 complaint(s)" in err and "unit file(s) checked" in err
+    assert rf.LAST["verify"]["rc"] == 1 and rf.LAST["verify"]["kept"] == []
+    install_baseline(m)
+    cfg, plan = prepare(m)
+    m.host.analyze_output = (1, "/x/ocw-refresh.service:9: Failed to parse boolean value, ignoring: maybe\n")
+    ok, code, msg = rf.apply_plan(cfg, m.host)
+    assert not ok and code == "verify_failed" and rf.LAST["verify"]["kept"]
+    rf.remove_plan(cfg)
+    cfg, plan = prepare(m)
+    m.host.analyze_output = (127, "")
+    assert rf.apply_plan(cfg, m.host)[0]
+    assert "NOT checked" in capsys.readouterr().err
+
+
+def test_the_helper_result_carries_what_the_verify_step_did(m):
+    cfg, plan = prepare(m)
+    assert ocw_cli.main(["refresh-apply"], cfg, m.host) == 0
+    doc = rf.read_json_file(rf.result_path(cfg))
+    assert doc["ok"] and doc["verify"]["checked"] and doc["verify"]["rc"] == 0
+
+
+def test_a_helper_that_was_stopped_part_way_is_started_once_more_at_once(m, monkeypatch):
+    set_cfg(m, install_sh_version="5.46.0")
+    before = snapshot(m)
+    release_with(m, "5.47.0", commented)
+    calls = {"n": 0}
+    real = m.host.start
+
+    def killed_first(unit, timeout=0):
+        if unit == "ocw-refresh.service":
+            calls["n"] += 1
+        if unit == "ocw-refresh.service" and calls["n"] == 1:
+            cfg = m.cfg()
+            cfg.faults = {"refresh_after_unit"}
+            try:
+                rf.apply_plan(cfg, m.host)
+            except rf.Killed:
+                pass
+            return False, "killed"
+        return real(unit, timeout)
+    monkeypatch.setattr(m.host, "start", killed_first)
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00009002")) == "completed"
+    state = rf.read_state(m.cfg())
+    assert state["state"] == "failed" and rf.journal_state(m.cfg()) == "none" and snapshot(m) == before and calls["n"] >= 2
+
+
+def test_a_plan_with_no_installed_release_or_a_bad_target_list_is_refused_cleanly(m):
+    cfg, plan = prepare(m)
+    os.unlink(cfg.current)
+    ok, code, _ = rf.apply_plan(cfg, m.host)
+    assert not ok and code == "stale_plan"
+    os.symlink("releases/5.46.0", cfg.current)
+    doc = json.loads(Path(rf.plan_path(cfg)).read_text())
+    doc["targets"] = "nope"
+    Path(rf.plan_path(cfg)).write_text(json.dumps(doc))
+    assert rf.apply_plan(cfg, m.host)[1] == "bad_plan"
+
+
+def test_a_cleaned_recovery_writes_its_own_result(m):
+    cfg, plan = prepare(m)
+    assert rf.apply_plan(cfg, m.host)[0]
+    rf.write_result(cfg, False, "undone", "an older result")
+    rf.write_json_private(rf.journal_path(cfg), {"schema": 1, "stage": "committed", "targets": []})
+    assert rf.recover(cfg, m.host) == "cleaned"
+    assert rf.read_json_file(rf.result_path(cfg))["code"] == "cleaned"
+
+
+def test_a_journal_this_updater_would_refuse_is_never_written(m, monkeypatch):
+    cfg, plan = prepare(m)
+    monkeypatch.setattr(rf, "validate_journal", lambda doc: (_ for _ in ()).throw(rf.RefreshError("corrupt", "no")))
+    with pytest.raises(rf.RefreshError):
+        rf.apply_plan(cfg, m.host)
+    assert not os.path.exists(rf.journal_path(cfg))
+
+
+def test_a_loose_refresh_folder_is_named_for_what_it_is_and_refresh_updater_does_not_traceback(m, capsys):
+    cfg = m.cfg()
+    d = Path(rf.refresh_dir(cfg))
+    d.mkdir(mode=0o755)
+    os.chmod(d, 0o755)
+    msg = rf.blocks_apply(cfg)
+    assert "refresh folder is not as it should be" in msg and "mode 0700" in msg and "interrupted" not in msg
+    assert ocw_cli.main(["refresh-updater"], cfg, m.host) in (2, 4)
+    assert "Traceback" not in capsys.readouterr().err

@@ -1378,7 +1378,11 @@ class HealthMonitor(object):
         if st["state"] == "ok":
             self._set(key, label, "updater", "ok", "The updater's own files are current (refreshed for %s)." % (st.get("version") or "the installed release"), now=now)
             return
-        reason = (st.get("message") or "no reason recorded").rstrip(".")
+        reason = (st.get("reason") or "it did not finish").rstrip(".")
+        if st.get("unfinished"):
+            self._set(key, label, "updater", "warning", "A refresh of the updater's own files did not finish (%s); some of them may be half-replaced." % reason,
+                      TODO["updater_files_recover"], now, logs_filter="component=updater")
+            return
         self._set(key, label, "updater", "warning", "The updater's own files are older than this release needs (%s)." % reason, TODO["updater_files"], now,
                   logs_filter="component=updater")
 

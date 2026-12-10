@@ -2096,10 +2096,13 @@ export interface OktaLinks { entity: OktaEntity; id: string; item: OktaLinkItem;
 /** The state of the updater's own units and the ocw-updater command, shown while a refresh failed or was skipped (null otherwise). */
 export interface UpdaterFiles {
   state: 'failed' | 'skipped'
-  message: string | null
+  /** A fixed sentence for the reason (never the raw text the root side wrote). */
+  reason: string
+  /** The refresh did not finish: some files may be half-replaced and a record waits; the repair is `--recover`. */
+  unfinished: boolean
   version: string | null
   at: number | null
-  /** The one command that repairs it. */
+  /** The one command that repairs it (`--recover` when it did not finish). */
   command: string
   /** The installer command for how this server was installed (what to run if the repair is refused). */
   installer_command: string

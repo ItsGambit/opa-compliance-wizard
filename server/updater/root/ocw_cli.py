@@ -616,7 +616,7 @@ def cmd_refresh_apply(a, cfg, host):
     if fd is None:
         print("another refresh is running", file=sys.stderr)
         return 75
-    ok, code, msg, run_id = False, "internal_error", "the refresh did not finish", None
+    ok, code, msg, run_id, plan = False, "internal_error", "the refresh did not finish", None, None
     try:
         try:
             state = ocw_refresh.journal_state(cfg)
@@ -629,7 +629,6 @@ def cmd_refresh_apply(a, cfg, host):
                 what = ocw_refresh.recover(cfg, host)
                 print(f"interrupted refresh: {what}")
                 return EXIT_OK if what != "undo_failed" else EXIT_REFUSED
-            plan = None
             try:
                 plan = ocw_refresh.read_json_file(ocw_refresh.plan_path(cfg))
             except ocw_refresh.RefreshError:
@@ -641,7 +640,7 @@ def cmd_refresh_apply(a, cfg, host):
         except Exception as exc:  # noqa: BLE001 - always leave a result the caller can read
             ok, code, msg = False, "internal_error", f"{type(exc).__name__}"
         try:
-            ocw_refresh.write_result(cfg, ok, code, msg, run_id=run_id, version=(plan or {}).get("version"))
+            ocw_refresh.write_result(cfg, ok, code, msg, run_id=run_id, version=(plan or {}).get("version"), verify=ocw_refresh.LAST.get("verify"))
         except Exception:  # noqa: BLE001
             pass
         print(msg, file=sys.stdout if ok else sys.stderr)
@@ -661,7 +660,11 @@ def cmd_refresh_updater(a, cfg, host):
         print("An upgrade is running; run this again when it has finished.", file=sys.stderr)
         return EXIT_REFUSED
     try:
-        rfd = ocw_refresh.take_refresh_lock(cfg)
+        try:
+            rfd = ocw_refresh.take_refresh_lock(cfg)
+        except (ocw_refresh.RefreshError, OSError):
+            print(ocw_refresh.blocks_apply(cfg) or "The updater's refresh folder is not usable.", file=sys.stderr)
+            return EXIT_OPERATOR
         if rfd is None:
             print("Another refresh is running.", file=sys.stderr)
             return EXIT_REFUSED

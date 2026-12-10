@@ -315,6 +315,8 @@ HEALTH_TODO = {
     "service_settings": "From the unpacked release folder run `sudo ./install.sh --refresh-updater`, then restart the service at a quiet time.",
     "updater_files": "Run `sudo ocw-updater refresh-updater` on the server. If it is refused, run the installer: `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` "
                      "(installed with get-ocw.sh) or `sudo server/install.sh --refresh-updater` from the unpacked release folder.",
+    "updater_files_recover": "Run `sudo ocw-updater refresh-updater --recover` on the server. If it says the record cannot be used, run the installer: "
+                             "`sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` (installed with get-ocw.sh) or `sudo server/install.sh --refresh-updater` from the unpacked release folder.",
     "update_check": "Check that the server can reach the release host.",
     "clock": "Turn on time sync on the server. Sign-in and log windows fail with a wrong clock.",
     "python": "Install a supported Python (see the guide).",

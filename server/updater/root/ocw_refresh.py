@@ -24,6 +24,7 @@ import json
 import os
 import re
 import stat
+import sys
 import time
 
 import ocw_wrapper
@@ -503,6 +504,11 @@ INSTALLER_MESSAGE = ("run the installer, which also clears this record: `sudo se
 
 def blocks_apply(cfg):
     """The sentence that stops `apply` and `stage` (and nothing else) while a journal is unreadable or an interrupted refresh is not undone yet; None otherwise."""
+    try:
+        check_private_dir(refresh_dir(cfg))
+    except RefreshError:
+        return ("The updater's refresh folder is not as it should be (a real folder, owned by root, mode 0700), so upgrades are paused. One step: "
+                + INSTALLER_MESSAGE + ". status, rollback, restore and bundle still work.")
     state = journal_state(cfg)
     if state == "corrupt":
         return ("An interrupted refresh of the updater's own files left a record this updater cannot use, so upgrades are paused. One step: "
@@ -694,6 +700,7 @@ def recover(cfg, host):
     clean_temp_files(cfg)
     remove_plan(cfg)
     remove_quietly(journal_path(cfg))
+    write_result(cfg, True, "cleaned", "The refresh had finished; leftovers were removed.")
     return "cleaned"
 
 
@@ -712,8 +719,11 @@ def apply_plan(cfg, host, expect_run_id=None, now=None):
     for d in (cfg.systemd_dir, cfg.bin_dir):
         check_directory(d)
     # the plan must still describe this machine: this release, files that are still what it was made against, and not too old
-    if plan.get("version") != installed_release(cfg):
+    cur = installed_release(cfg)
+    if cur is None or not isinstance(plan.get("version"), str) or not _VERSION_RE.fullmatch(plan["version"]) or plan["version"] != cur:
         return False, "stale_plan", "The plan is for a release that is not the installed one."
+    if not isinstance(plan.get("targets"), list):
+        return False, "bad_plan", "the plan's list of files is not usable"
     created = plan.get("created")
     if not isinstance(created, int) or isinstance(created, bool) or not 0 <= now - created <= PLAN_MAX_AGE:
         return False, "stale_plan", "The plan is too old (or dated in the future)."
@@ -747,8 +757,8 @@ def apply_plan(cfg, host, expect_run_id=None, now=None):
     journal = {"schema": SCHEMA, "stage": "applying", "version": plan.get("version"), "run_id": plan.get("run_id"),
                "targets": [{"name": n, "existed": True, "old_b64": base64.b64encode(o).decode("ascii"), "old_sha256": sha(o), "new_sha256": sha(d)}
                            for n, d, o in changed]}
+    entries = validate_journal(journal)            # a journal this updater would refuse is never put on disk
     write_json_private(journal_path(cfg), journal)
-    entries = validate_journal(journal)
     _fault(cfg, "after_journal")
     try:
         for n, data, old in changed:
@@ -799,6 +809,9 @@ def apply_plan(cfg, host, expect_run_id=None, now=None):
     return True, "refreshed", f"{len(changed)} of 7 files replaced" if changed else "the files were already current"
 
 
+LAST = {}   # what the last verify step did (for result.json): {"rc", "checked", "kept"}
+
+
 def verify_with_systemd(cfg, host, changed):
     """Before the first rename: `systemd-analyze verify` on the new unit files, written to the refresh folder. Returns a sentence when systemd says
     one is broken (a setting it cannot parse), else None. A missing systemd-analyze, or a warning about an executable or a path, is not a refusal."""
@@ -830,10 +843,17 @@ def verify_with_systemd(cfg, host, changed):
             os.rmdir(d)
         except OSError:
             pass
-    if rc == 127:
-        return None
-    bad = [ln.strip() for ln in out.splitlines() if re.search(r"Failed to parse|Invalid|invalid|bad setting|Failed to load", ln)
+    names = [p_.rsplit("/", 1)[-1] for p_ in paths] + [d]
+    mine = [ln.strip()[:300] for ln in out.splitlines() if any(n in ln for n in names)]      # only lines about our own files count
+    bad = [ln for ln in mine if re.search(r"Failed to parse|Invalid|invalid|bad setting|Failed to load", ln)
            and "executable" not in ln and "No such file" not in ln and "not found" not in ln]
+    LAST["verify"] = {"rc": rc, "checked": [os.path.basename(p_) for p_ in paths], "kept": mine[:20]}
+    sys.stderr.write(f"systemd-analyze verify: rc={rc}, {len(paths)} unit file(s) checked, {len(mine)} line(s) about them, {len(bad)} complaint(s)\n")
+    for ln in mine[:20]:
+        sys.stderr.write("  " + ln + "\n")
+    if rc == 127:
+        sys.stderr.write("systemd-analyze is not available here: the units were NOT checked before they were written\n")
+        return None
     return ("systemd says a new unit file is not valid: " + bad[0][:200]) if bad else None
 
 

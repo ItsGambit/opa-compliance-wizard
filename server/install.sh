@@ -1054,7 +1054,6 @@ mkd "$UPD_OWNER" 0755 "$OPT_DIR/staging"
 if id "$UPDATER_USER" >/dev/null 2>&1; then mkd "root:$UPDATER_USER" 0750 "$OPT_DIR/handoff"; else mkd root:root 0750 "$OPT_DIR/handoff"; fi
 mkd root:root 0755 "$OPT_DIR/updater"
 mkd root:root 0700 "$OPT_DIR/updater/refresh"
-mkd root:root 0700 "$OPT_DIR/updater/refresh"
 mkd root:root 0755 "$OPT_DIR/maintenance"
 # root-owned with the sticky bit and group write for the application's account: it can create and replace ITS files
 # here (the archive, the audit log) but cannot rename or remove the root-owned upgrade/ directory, so root never

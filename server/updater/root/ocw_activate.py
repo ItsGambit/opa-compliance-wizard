@@ -1857,12 +1857,19 @@ class Updater:
                 return "refreshed: " + str(result.get("message") or "")
             code = (result or {}).get("code") or ("helper_failed" if not ok else "no_result")
             msg = (result or {}).get("message") or ("the helper unit did not finish: " + str(out)[-120:])
+            if ocw_refresh.journal_state(c) == "applying":
+                # the helper was stopped half-way: run it once more now (it undoes first), rather than leave the files half-replaced until the next run
+                self.host.start("ocw-refresh.service", timeout=330)
+            if ocw_refresh.journal_state(c) == "none":
+                ocw_refresh.remove_plan(c)     # refused before the journal: nothing may be left to apply later
             note = f"not applied: {msg}"
             ocw_refresh.write_state(c, "failed", code, msg, ver, command=self.refresh_command(ver))
             self.audit("upgrade.step", {"step": "updater_refresh_skipped", "detail": f"{code}: {msg}", "version_to": ver})
             return note
         ocw_refresh.write_state(c, "skipped", "skipped", note, ver, command=self.refresh_command(ver))
         self.audit("upgrade.step", {"step": "updater_refresh_skipped", "detail": note, "version_to": ver})
+        if ocw_refresh.journal_state(c) == "none":
+            ocw_refresh.remove_plan(c)
         return note
 
     def refresh_command(self, ver):
@@ -3911,6 +3918,12 @@ def run(cfg, host):
                 log("WARN", f"the helper unit could not be started: {type(exc).__name__}")
         up.resume()
         up.st = None
+        try:   # a run that was interrupted and then failed or rolled back leaves no plan behind: one for a release that is not installed goes
+            plan = ocw_refresh.read_json_file(ocw_refresh.plan_path(cfg))
+            if plan is not None and ocw_refresh.journal_state(cfg) == "none" and plan.get("version") != ocw_refresh.installed_release(cfg):
+                ocw_refresh.remove_plan(cfg)
+        except ocw_refresh.RefreshError:
+            pass
         process_directory(up, cfg.requests)
         process_directory(up, cfg.schedule, due_only=True)
         up.trim_housekeeping()

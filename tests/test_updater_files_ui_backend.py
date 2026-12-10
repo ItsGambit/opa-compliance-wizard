@@ -98,15 +98,33 @@ def test_a_release_that_changes_nothing_there_adds_no_line_and_the_preview_view_
     assert upgrade._manifest_view(bad, "5.65.0")["updater_refresh_version"] is None
 
 
-def test_the_updates_page_state_shows_only_a_failed_or_skipped_refresh(app):
+def test_the_updates_page_state_shows_only_a_failed_or_skipped_refresh_with_fixed_sentences(app):
     assert upgrade.updater_files_view() is None
     path = app.data / "upgrade" / "refresh-state.json"
     path.write_text(json.dumps({"schema": 1, "state": "ok", "code": "refreshed", "message": "fine", "version": "5.65.0", "at": 1, "command": None}))
     assert upgrade.updater_files_view() is None
     app.records(install_sh_version="5.62.0", install_method="get-ocw")
-    path.write_text(json.dumps({"schema": 1, "state": "failed", "code": "unit_not_loaded", "message": "x" * 900, "version": "5.65.0", "at": 7, "command": "rm -rf /"}))
+    path.write_text(json.dumps({"schema": 1, "state": "failed", "code": "unit_not_loaded", "message": "/opt/x/updater/refresh/plan.json " + "x" * 900,
+                               "version": "5.65.0", "at": 7, "command": "rm -rf /"}))
     v = upgrade.updater_files_view()
-    assert v["state"] == "failed" and len(v["message"]) == 300 and v["command"] == "sudo ocw-updater refresh-updater"      # the command is fixed, never the file's text
+    assert v["state"] == "failed" and v["unfinished"] is False and v["reason"] == "a unit did not load after the change"
+    assert "/opt" not in json.dumps(v) and "message" not in v                          # the raw text (it can carry paths) is never sent
+    assert v["command"] == "sudo ocw-updater refresh-updater"                           # fixed, never the file's text
     assert v["installer_command"] == "`sudo bash get-ocw.sh --refresh-updater --version 5.65.0`"
     path.write_text("not json")
     assert upgrade.updater_files_view() is None
+
+
+@pytest.mark.parametrize("code", ["undo_failed", "helper_failed", "no_result", "internal_error", "corrupt"])
+def test_a_refresh_that_did_not_finish_gets_the_recover_command(app, code):
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": code, "message": "x", "version": "5.65.0"}))
+    v = upgrade.updater_files_view()
+    assert v["unfinished"] is True and v["command"] == "sudo ocw-updater refresh-updater --recover"
+
+
+def test_the_version_in_the_state_file_is_checked_before_it_goes_into_a_command(app):
+    app.records(install_sh_version="5.62.0", install_method="get-ocw")
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "smoke_failed", "message": "x",
+                                                                          "version": "5.47.0; rm -rf /", "at": 1}))
+    v = upgrade.updater_files_view()
+    assert v["version"] is None and "rm -rf" not in json.dumps(v) and "--version X.Y.Z" in v["installer_command"]

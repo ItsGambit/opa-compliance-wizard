@@ -471,12 +471,14 @@ def installer_step(manifest, version):
 
 
 def updater_files_view():
-    """The state of the updater's own units and command for the Updates page: only when a refresh failed or was skipped (None otherwise)."""
+    """The state of the updater's own units and command for the Updates page: only when a refresh failed or was skipped (None otherwise). Fixed sentences
+    only (never the raw text the root side wrote); `unfinished` means some files may be half-replaced and the repair is `--recover`."""
     st = service.refresh_state()
     if not st or st["state"] == "ok":
         return None
     records = updater_records()
-    return {"state": st["state"], "message": st["message"], "version": st["version"], "at": st["at"], "command": "sudo ocw-updater refresh-updater",
+    return {"state": st["state"], "reason": st["reason"], "unfinished": st["unfinished"], "version": st["version"], "at": st["at"],
+            "command": "sudo ocw-updater refresh-updater --recover" if st["unfinished"] else "sudo ocw-updater refresh-updater",
             "installer_command": installer_command(records.get("install_method"), st["version"] or "X.Y.Z")}
 
 
