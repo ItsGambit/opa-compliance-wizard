@@ -726,3 +726,4 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .amap-pin { position: sticky; top: 0; z-index: 3; padding: 6px 12px; font-size: 0.75rem; color: var(--color-text-dim); background: var(--color-bg-elevated); border-bottom: 1px solid var(--color-border-input); overflow-wrap: anywhere; }
 .amap-pin-k { font-weight: 600; color: var(--color-text); }
 .amap-notcounted { margin: 0 -14px -12px; padding: 7px 14px; font-size: 0.8125rem; background: var(--color-bg-subtle); border-top: 1px solid var(--color-border-sub); color: var(--color-text-dim); }
+.amap-lk.k-policy_inactive { stroke: var(--map-warn); stroke-dasharray: 4 3; }

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import type { MapChainNode, MapDir, MapKind, MapPathRow, MapTotals } from '../../types/accessMap'
-import { plural } from '../../utils/accessMapText'
+import { grantWords, plural } from '../../utils/accessMapText'
 import { Badge } from '../ui/Badge'
 
 // The List view of the Access map (5.62.0): the same paths as a real table, one row per path (a row stands for many paths when a policy
@@ -38,7 +38,7 @@ function cells(r: MapPathRow, dir: MapDir) {
   return {
     holds, project: proj?.label ?? '', heading: holds ? (proj ?? below[0]).label : '',
     okta: og?.label ?? '', rule: og ? (og.link?.rules?.length ? og.link.rules.join('; ') : 'No rule') : '', group: g?.label ?? (r.end === 'in_okta_only' ? '' : ''),
-    grant: r.chain.find(n => n.link?.kind === 'grant')?.link?.caption ?? '',
+    grant: grantWords(r.chain.find(n => n.link?.kind === 'grant')?.link?.caption ?? ''),
     named: named?.kind === 'assignment' ? 'By assignment' : named?.kind === 'named' ? 'Named in policy' : '', policy: pol?.label ?? '', leafText, sample,
     note: r.end === 'in_okta_only' ? 'No path through this group' : '',
   }

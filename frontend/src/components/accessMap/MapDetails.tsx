@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import type { MapDir, MapExpandResponse, MapKind, MapNode } from '../../types/accessMap'
 import { formatDateTimeZone } from '../../utils/format'
 import type { VNode } from '../../utils/accessMapTree'
-import { KIND_LABEL, childCountText, plural } from '../../utils/accessMapText'
+import { KIND_LABEL, childCountText, grantReason, plural } from '../../utils/accessMapText'
 import { iconFor } from './mapIcons'
 import { PANE_WIDTHS, snapPane } from '../../utils/accessMapPrefs'
 
@@ -55,7 +55,7 @@ export function MapDetails({ chain, dir, resp, loading, mode, paneWidth = 432, o
       <h3 id="amap-why-h" className="amap-dh">{why.length === 0 ? 'Start' : dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>
       {why.length === 0 ? <p className="text-sm text-text-dim m-0">This is where the map starts.</p> : (
         <ol className="list-none p-0 text-sm text-text m-0 flex flex-col gap-2 [overflow-wrap:anywhere]" data-testid="why-chain">
-          {why.map((n, i) => <li key={n.key} className="grid grid-cols-[22px_1fr] gap-x-2"><span className="amap-step" aria-hidden="true">{i + 1}</span><span><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {n.link!.reason}</span></li>)}
+          {why.map((n, i) => <li key={n.key} className="grid grid-cols-[22px_1fr] gap-x-2"><span className="amap-step" aria-hidden="true">{i + 1}</span><span><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {grantReason(n.link!)}</span></li>)}
         </ol>
       )}
       {node.partial && <p className="text-xs text-warn mt-3 mb-0">{node.partial}. Members past that were not read, so an absent person is not shown as having no access.</p>}

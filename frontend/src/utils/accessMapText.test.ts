@@ -33,3 +33,15 @@ describe('the review chip and the stepper count the same items', () => {
     expect(reviewChipText('list', 5, 7)).toBe('7 to review')
   })
 })
+
+import { grantReason, grantWords } from './accessMapText'
+describe('words from the server, in the page\'s words', () => {
+  it('a grant says "SSH, admin", and a time in a reason uses the page format', () => {
+    expect(grantWords('ssh: admin')).toBe('SSH, admin')
+    expect(grantWords('rdp: user; ssh: sudo')).toBe('RDP, user; SSH, sudo')
+    expect(grantReason({ kind: 'grant', caption: 'rdp: user', reason: 'x', review: false })).toBe('The policy grants this on the resource: RDP, user.')
+    const r = grantReason({ kind: 'pushed', caption: 'pushed, active', reason: 'The push is active, last push 2026-12-08 18:52 UTC.', review: false })
+    expect(r).not.toContain('2026-12-08 18:52 UTC')
+    expect(r).toMatch(/Dec 8, 2026/)
+  })
+})

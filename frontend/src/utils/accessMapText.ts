@@ -1,5 +1,6 @@
 // The words of the Access map (5.62.0): one place, so the drawing, the tree names, the List and the export say the same thing.
 // No claim words anywhere (tests/test_claims_wording.py watches the repo, and AccessMap.test.tsx the drawn text): the map shows configuration, never a verdict.
+import { formatDateTimeZone } from './format'
 import type { MapData, MapDir, MapKind, MapNode, MapTotals } from '../types/accessMap'
 
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'
@@ -34,7 +35,7 @@ export function plural(n: number, one: string, many: string): string {
 /** The accessible name of a tree item: a sentence, with the link's meaning, the child count, the level and the position. */
 export function nodeSentence(node: MapNode, o: { dir: MapDir; hasOkta: boolean; level: number; pos: number; size: number; dimmedFor?: string | null; open?: boolean }): string {
   const parts = [`${node.label}, ${node.sub}`]
-  if (node.link) parts.push(node.link.caption ? `${node.link.caption}. ${node.link.reason}` : node.link.reason)
+  if (node.link) parts.push(node.link.caption ? `${laneCaption(node.link)}. ${grantReason(node.link)}` : node.link.reason)
   if (node.partial) parts.push(node.partial)
   if (node.okta_status) parts.push(`Okta status ${node.okta_status.toLowerCase()}`)
   if (node.also_via) parts.push(`Also via ${plural(node.also_via, 'more path', 'more paths')}`)
@@ -48,7 +49,7 @@ export function findAnswer(label: string, total: number, policies: number, grant
   if (notCounted) return `${label} is shown to review (${notCounted.reason}): ${plural(notCounted.paths, 'path', 'paths')}, not counted.`
   if (total === 0) return `${label} is not reached from here by any configured path in the stored snapshots.`
   const through = policies > 0 ? ` through ${plural(policies, 'policy', 'policies')}` : ''
-  const caps = grants.length ? `: ${grants.join('; ')}` : ''
+  const caps = grants.length ? `: ${grants.map(grantWords).join('; ')}` : ''
   return `${label} is reached by ${plural(total, 'path', 'paths')}${through}${caps}.`
 }
 
@@ -123,6 +124,13 @@ export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir, i
 }
 
 /** "ssh: admin" is how the server words a grant; the map says it in the Policies view's words: "SSH, admin". Several grants stay separated by semicolons. */
+/** The reason of a link, with a grant's privileges in the Policies view's words ("ssh: admin" is "SSH, admin"). */
+export function grantReason(link: NonNullable<MapNode['link']>): string {
+  if (link.kind === 'grant' && link.caption) return `The policy grants this on the resource: ${grantWords(link.caption)}.`
+  // the server writes a time as "2026-12-08 18:52 UTC"; the facts beside it use the page's format, so the reason does too
+  return link.reason.replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g, (m, d: string, t: string) => { const when = new Date(`${d}T${t}:00Z`); return Number.isNaN(when.getTime()) ? m : formatDateTimeZone(when.toISOString()) })
+}
+
 export function grantWords(caption: string): string {
   return caption.split(';').map(part => {
     const m = /^\s*([A-Za-z][\w ]{0,23}):\s*(.+)$/.exec(part)

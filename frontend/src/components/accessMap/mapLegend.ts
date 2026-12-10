@@ -13,11 +13,12 @@ const ALL: Record<string, LegendItem> = {
   contains: { id: 'contains', label: 'Contains', token: '--map-contain', dash: '10 4' },
   grant: { id: 'grant', label: 'Policy grants', token: '--map-grant' },
   unknown: { id: 'unknown', label: 'Member, Okta members not fully read', token: '--map-link', dash: '3 3' },
+  inactive: { id: 'inactive', label: 'Policy inactive, grants nothing', token: '--map-warn', dash: '4 3', width: 1.75 },
   review: { id: 'review', label: 'To review', token: '--map-warn', dash: '1.5 4', width: 2.25 },
 }
 
 const GROUP: Partial<Record<MapLinkKind, string>> = {
-  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review', policy_inactive: 'review', okta_inactive: 'review', opa_disabled: 'review', contains: 'contains',
+  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review', policy_inactive: 'inactive', okta_inactive: 'review', opa_disabled: 'review', contains: 'contains',
   named: 'named', assignment: 'assignment', grant: 'grant',
 }
 

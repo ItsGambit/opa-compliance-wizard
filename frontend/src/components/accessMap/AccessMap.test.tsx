@@ -206,7 +206,7 @@ describe('Access map: views and export', () => {
     const result = await screen.findByRole('option', { name: /host-03/ }, { timeout: 2000 })
     fireEvent.click(result)
     const answer = await screen.findByTestId('find-answer')
-    expect(answer.textContent).toBe('host-03 is reached by 1 path through 1 policy: ssh: admin.')
+    expect(answer.textContent).toBe('host-03 is reached by 1 path through 1 policy: SSH, admin.')
     await waitFor(() => expect(screen.getByTestId('node-resource:s3')).toBeTruthy())
     expect(items().find(i => i.textContent === 'Ops')!.getAttribute('aria-label')).toContain('Not on a path to host-03')
     fireEvent.click(screen.getByRole('button', { name: /Clear/ }))
