@@ -2057,6 +2057,8 @@ export interface OktaAppsPoliciesReport {
   capture?: { status: string; kind?: string; error?: string | null; finished_at?: string | null; started_at?: string | null }
   /** 5.61.0: false when this environment's capture is turned off in Sync settings (the stored snapshots are still shown). */
   capture_enabled?: boolean
+  /** True when the token could not list groups: only the groups an app or policy names are shown. */
+  groups_listing_failed?: boolean
   /** 5.61.0: when Okta was last read for this environment, changed or not (an unchanged read stores no snapshot). */
   last_read?: string | null
 }

@@ -666,18 +666,18 @@ def test_the_members_of_everyone_are_never_read(tmp_audit_store):
 
 
 def test_past_the_member_read_limit_a_group_is_listed_as_not_read_never_as_empty_and_named_ones_come_first(tmp_audit_store, monkeypatch):
-    monkeypatch.setattr(cap, "MAX_GROUP_MEMBER_READS", 2)
+    monkeypatch.setattr(cap, "MAX_OTHER_GROUP_MEMBER_READS", 0)
     fake = CountingGroups()
     result = _directory(fake)
     items = dict(result["items"])
-    assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS])        # the two named groups; the unnamed one is not read
+    assert sorted(fake.member_reads) == sorted([STAFF, CONTRACTORS])        # the named groups (their own limit is 1,000); the unnamed one is not read
     lonely = items[f"group:{LONELY}"]
     assert lonely["members_state"] == "not_read" and lonely["members"] == [] and result["meta"]["groups_members_not_read"] == 1
     audit_store.run_migrations()
     cap.capture_and_store(ENV, FakeOkta())         # the page, with the same limit still in force
     ln._MODEL_CACHE.clear()
     report = ln.build_report(ENV)
-    assert any("Members were not read for 1 groups" in n and "up to 2 groups per capture" in n for n in report["notes"])
+    assert any("Members were not read for 1 groups" in n and "up to 1000 groups an app or policy names and then 0 more" in n for n in report["notes"])
     row = next(g for g in report["groups"] if g["id"] == LONELY)
     assert row["named"] is False and row["members_state"] == "not_read" and row["members_read"] == 0
     assert report["summary"]["groups"]["named"] == 4 and report["summary"]["groups"]["referenced"] == 5
@@ -685,7 +685,7 @@ def test_past_the_member_read_limit_a_group_is_listed_as_not_read_never_as_empty
 
 def test_an_unread_group_gives_unknown_never_a_false_no(tmp_audit_store, monkeypatch):
     audit_store.run_migrations()
-    monkeypatch.setattr(cap, "MAX_GROUP_MEMBER_READS", 0)
+    monkeypatch.setattr(cap, "MAX_OTHER_GROUP_MEMBER_READS", 0)
     cap.capture_and_store(ENV, FakeOkta())
     ln._MODEL_CACHE.clear()
     model = ln.get_model(ENV)
@@ -763,3 +763,57 @@ def test_okta_first_party_policy_with_no_app_is_not_a_policy_no_app_uses(tmp_aud
     ln._MODEL_CACHE.clear()
     unused = [o["label"] for o in ln.build_report(ENV)["observations"] if o["code"] == "policy_unused"]
     assert "Okta Dashboard" not in unused and "Nobody uses this" in unused          # a real unused policy is still a candidate
+
+
+# -- review of the all-groups change ---------------------------------------------------------------------------------------------
+def test_the_named_groups_keep_their_own_member_limit_and_the_unnamed_ones_have_theirs(tmp_audit_store, monkeypatch):
+    assert cap.MAX_NAMED_GROUP_MEMBER_READS == 1000 and cap.MAX_OTHER_GROUP_MEMBER_READS == 500   # no fewer named groups than before
+    monkeypatch.setattr(cap, "MAX_NAMED_GROUP_MEMBER_READS", 1)
+    fake = CountingGroups()
+    items = dict(_directory(fake)["items"])
+    states = {g: items[f"group:{g}"]["members_state"] for g in (STAFF, CONTRACTORS, LONELY)}
+    assert states[CONTRACTORS] == "read" and states[STAFF] == "not_read"      # one named group read, the next named one past its limit
+    assert states[LONELY] == "read"                                            # the unnamed group has its own allowance, not used up by the named ones
+
+
+def test_links_for_a_group_whose_members_were_not_read_says_so_for_members_and_devices(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "MAX_OTHER_GROUP_MEMBER_READS", 0)
+    cap.capture_and_store(ENV, FakeOkta())
+    ln._MODEL_CACHE.clear()
+    links = ln.links_for(ENV, "group", LONELY)
+    sections = {s["key"]: s for s in links["sections"]}
+    assert sections["members"]["total"] == 0 and "not read in this capture" in sections["members"]["note"]
+    assert "not read in this capture" in sections["devices"]["note"]
+    read = {s["key"]: s for s in ln.links_for(ENV, "group", STAFF)["sections"]}
+    assert not read["members"].get("note") and not read["devices"].get("note")
+
+
+def test_both_reasons_are_given_when_the_limit_and_the_time_both_applied(tmp_audit_store, monkeypatch):
+    audit_store.run_migrations()
+    monkeypatch.setattr(cap, "MAX_NAMED_GROUP_MEMBER_READS", 1)   # the second named group is past its limit; the time then runs out on the unnamed one
+    clock = _Clock()
+
+    class SlowMembers(CountingGroups):
+        def list_all(self, path, list_key=None, max_items=100000, stop_at_cap=False):
+            out = super().list_all(path, list_key, max_items, stop_at_cap)
+            if "/users" in path and "/groups/" in path:
+                clock.now += 600
+            return out
+    result = _directory(SlowMembers(), cap.Budget(5 * 60, clock))
+    meta = result["meta"]
+    assert meta["groups_not_read_by_limit"] >= 1 and meta["groups_not_read_by_time"] >= 1
+    cap.capture_and_store(ENV, SlowMembers(), budget_secs=5 * 60, clock=clock)
+    ln._MODEL_CACHE.clear()
+    note = next(n for n in ln.build_report(ENV)["notes"] if "Members were not read for" in n)
+    assert "and then" in note and "ran out of time" in note
+
+
+def test_the_report_says_when_the_token_could_not_list_groups(tmp_audit_store):
+    audit_store.run_migrations()
+    cap.capture_and_store(ENV, FakeOkta(fail={"group_list": _err(403, "E0000006")}))
+    ln._MODEL_CACHE.clear()
+    report = ln.build_report(ENV)
+    assert report["groups_listing_failed"] is True and any("could not list the org's groups" in n for n in report["notes"])
+    ln._MODEL_CACHE.clear()
+    audit_store.run_migrations()

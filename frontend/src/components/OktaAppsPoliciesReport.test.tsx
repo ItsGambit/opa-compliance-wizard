@@ -300,4 +300,20 @@ describe('OktaAppsPoliciesReport', () => {
     const row = (await screen.findByText('Unreferenced group')).closest('tr')!
     expect(within(row).getByText('not read')).toBeTruthy()
   })
+
+  it('writes "not read" in the Groups export for a group whose members were not read, never 0, and marks named groups', async () => {
+    const { exportSections } = await import('../utils/export')
+    const r = report({ groups_listing_failed: true })
+    r.groups.push({ id: 'g9', name: 'Unreferenced group', missing: false, type: 'OKTA_GROUP', description: null, members_read: 0, members_state: 'not_read', named: false, truncated: false, apps: [], policies: [] })
+    r.groups[0] = { ...r.groups[0], named: true }
+    vi.mocked(fetchOktaAppsPolicies).mockResolvedValue(r)
+    renderWithClient(<OktaAppsPoliciesReport />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Groups/ }))
+    expect(await screen.findByText(/Only the groups an app or policy names could be listed/)).toBeTruthy()
+    expect(screen.getAllByText(/named by an app or policy/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getAllByTitle(/Export as CSV/i)[0])
+    const sections = vi.mocked(exportSections).mock.calls.at(-1)?.[0] as { title: string; rows: Record<string, string>[] }[] | undefined
+    const groups = sections?.find(x => x.title === 'Groups')
+    expect(groups?.rows.find(x => x.Group === 'Unreferenced group')?.Members).toBe('not read')
+  })
 })

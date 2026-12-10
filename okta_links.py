@@ -40,6 +40,8 @@ def _where_text(where):
     return "the policy itself" if where == "policy" else where.replace("rule: ", "rule ", 1)
 
 NOT_CAPTURED = "never_captured"
+NOT_READ_NOTE = ("The members of this group were not read in this capture (members are read for up to 1,000 groups an app or policy names and then 500 more, "
+                 "or the step ran out of time), so this list is empty only because nothing was read.")
 
 
 _MODEL_CACHE = {}          # environment id -> {"latest": (key, model), "earlier": (key, model)}: at most two models per environment
@@ -593,12 +595,19 @@ def build_report(environment_id, as_of=None, now=None, last_read=None, last_read
             if meta.get("groups_list_capped"):
                 notes.append(f"The org has more than {cap.MAX_GROUPS_LISTED} groups; only the first {cap.MAX_GROUPS_LISTED} are listed, so more are not shown.")
             if meta.get("groups_members_not_read"):
-                why = "the step ran out of time" if meta.get("members_time_expired") else f"members are read for up to {cap.MAX_GROUP_MEMBER_READS} groups per capture, the groups an app or policy names first"
-                notes.append(f"Members were not read for {meta['groups_members_not_read']} groups ({why}); they are listed, and a person's groups here cover only the groups whose members were read.")
+                reasons = []
+                if meta.get("groups_not_read_by_limit"):
+                    reasons.append(f"members are read for up to {cap.MAX_NAMED_GROUP_MEMBER_READS} groups an app or policy names and then {cap.MAX_OTHER_GROUP_MEMBER_READS} more per capture")
+                if meta.get("groups_not_read_by_time") or meta.get("members_time_expired"):
+                    reasons.append("the step ran out of time")
+                notes.append(f"Members were not read for {meta['groups_members_not_read']} groups ({' and '.join(reasons) or 'see the capture limits'}); they are listed, and a person's groups here cover only the groups whose members were read.")
             if meta.get("groups_not_read"):
                 notes.append(f"{meta['groups_not_read']} more referenced groups were not read (the limit is {cap.MAX_GROUPS} per capture), so more are not shown.")
             if meta.get("users_not_read"):
                 notes.append(f"{meta['users_not_read']} more users named by policies were not read (the limit is {cap.MAX_REFERENCED_USERS}), so more are not shown.")
+    base["groups_listing_failed"] = any(isinstance(u, dict) and u.get("part") == "group_list" for u in ((model.snaps.get(cap.KIND_DIRECTORY) or {}).get("meta") or {}).get("unreadable") or [])
+    if base["groups_listing_failed"]:
+        notes.append("The token could not list the org's groups, so only the groups an app or policy names are shown.")
     spread = _capture_spread(model)
     if spread:
         notes.append(spread)
@@ -768,7 +777,8 @@ def _links_group(model, gid):
     if group is None:
         return None
     members = sorted(model.members.get(gid, ()), key=lambda u: model.user_name(u).lower())
-    note = {"everyone": "Okta's Everyone group: every user is a member. The list is not read.", "unreadable": "The members could not be read."}.get(group.get("members_state"))
+    note = {"everyone": "Okta's Everyone group: every user is a member. The list is not read.", "unreadable": "The members could not be read.",
+            "not_read": NOT_READ_NOTE}.get(group.get("members_state"))
     if group.get("truncated"):
         note = "The group has more members than the capture limit; this list is partial."
     sections = [_section("members", "Members", [_user_item(model, u) for u in members], note)]
@@ -778,7 +788,8 @@ def _links_group(model, gid):
         pol.append(_policy_item(model, model.policies[pid], via=f"{role}d in {_where_text(where)}"))
     sections.append(_section("policies", "Policies and rules that name the group", sorted(pol, key=lambda i: i["label"].lower())))
     dev_ids = sorted({d for u in members for d in model.user_devices.get(u, ())})
-    sections.append(_section("devices", "Devices of the group's members", [_device_item(model.devices[d]) for d in dev_ids if d in model.devices]))
+    sections.append(_section("devices", "Devices of the group's members", [_device_item(model.devices[d]) for d in dev_ids if d in model.devices],
+                             NOT_READ_NOTE if group.get("members_state") == "not_read" else None))
     return {"entity": "group", "id": gid, "item": _group_item(model, gid), "sections": sections}
 
 

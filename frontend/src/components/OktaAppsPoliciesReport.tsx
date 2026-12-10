@@ -147,13 +147,13 @@ function GroupsTab({ report, onOpen, query }: { report: Report; onOpen: (s: Sele
   if (rows.length === 0) return <Empty>{report.groups.length === 0 ? 'No groups were read.' : 'No group matches.'}</Empty>
   return (
     <>
-      <div className="text-xs text-text-faint">Every group in the org. Groups that an app is assigned to, or that a policy or rule names, show what they are linked to; members are read for up to 500 groups, the named ones first, and a group whose members were not read says so.</div>
+      <div className="text-xs text-text-faint">{report.groups_listing_failed ? "Only the groups an app or policy names could be listed (the token cannot list groups)." : 'Every group in the org.'} Groups that an app is assigned to, or that a policy or rule names, are marked "named" and show what they are linked to; members are read for up to 1,000 named groups and then 500 more, and a group whose members were not read says so.</div>
       <TableCard label="Groups" shown={Math.min(rows.length, ROW_LIMIT)} total={rows.length}>
         <Head cols={['Group', 'Members', 'Apps assigned', 'Policies naming it', '']} />
         <tbody>
           {rows.slice(0, ROW_LIMIT).map(g => (
             <tr key={g.id} className="border-b border-border/50 align-top">
-              <td className="px-3 py-1.5"><div className="text-text">{g.name}</div><div className="text-xs text-text-faint">{g.type_label ?? g.type ?? '—'}{g.missing ? ' · no longer in Okta' : ''}</div></td>
+              <td className="px-3 py-1.5"><div className="text-text">{g.name}</div><div className="text-xs text-text-faint">{g.type_label ?? g.type ?? '—'}{g.named ? ' · named by an app or policy' : ''}{g.missing ? ' · no longer in Okta' : ''}</div></td>
               <td className="px-3 py-1.5 text-text-dim tabular-nums">
                 {g.members_state === 'everyone' ? 'Everyone' : g.members_state === 'unreadable' || g.members_state === 'not_read' ? 'not read' : `${g.members_read ?? 0}${g.truncated ? '+ (partial)' : ''}`}
               </td>
@@ -242,7 +242,7 @@ export function OktaAppsPoliciesReport() {
     return [
       { title: 'Policies', rows: report.policies.map(p => ({ Policy: p.name ?? '', Kind: p.category_label, Status: p.status ?? '', Priority: String(p.priority ?? ''), 'Built in': p.system ? 'yes' : 'no', Rules: String(p.rule_count), 'Active rules': String(p.active_rule_count), Apps: p.apps.map(a => a.label).join('; '), Groups: p.groups.map(g => `${g.name} (${g.role}, ${g.where})`).join('; '), Users: p.users.map(u => `${u.name} (${u.role}, ${u.where})`).join('; ') })) },
       { title: 'Apps', rows: report.apps.map(a => ({ App: a.label ?? '', Name: a.name ?? '', Status: a.status ?? '', 'Sign-on mode': a.sign_on_mode ?? '', 'Sign-in policy': a.policy?.name ?? '', Groups: a.groups.map(g => g.name).join('; '), 'Direct users': String(a.direct_users_count), 'Users through groups': `${a.group_users_count}${a.assignments_truncated ? ' or more' : ''}` })) },
-      { title: 'Groups', rows: report.groups.map(g => ({ Group: g.name, Type: g.type_label ?? g.type ?? '', Members: g.members_state === 'everyone' ? 'Everyone' : String(g.members_read ?? ''), Apps: g.apps.map(a => a.label).join('; '), Policies: g.policies.map(p => p.name).join('; ') })) },
+      { title: 'Groups', rows: report.groups.map(g => ({ Group: g.name, Type: g.type_label ?? g.type ?? '', Members: g.members_state === 'everyone' ? 'Everyone' : g.members_state === 'unreadable' || g.members_state === 'not_read' ? 'not read' : String(g.members_read ?? ''), Apps: g.apps.map(a => a.label).join('; '), Policies: g.policies.map(p => p.name).join('; ') })) },
       { title: report.devices_truncated ? `Devices (first ${report.devices.length} of ${report.summary.devices?.total ?? report.devices.length})` : 'Devices', rows: report.devices.map(d => ({ Device: d.display_name, Platform: d.platform ?? '', 'OS version': d.os_version ?? '', Registered: d.registered == null ? '' : d.registered ? 'yes' : 'no', Managed: d.managed ? 'yes' : 'no', Users: d.users.map(u => u.login ?? u.name).join('; ') })) },
       { title: 'Review candidates', rows: report.observations.map(o => ({ Check: o.title, Item: o.label, Detail: o.detail })) },
     ]
