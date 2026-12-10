@@ -3,13 +3,13 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, List as ListIcon, Network, Search, X } from 'lucide-react'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, logMapExport } from '../../api/client'
 import { useWhoami } from '../../api/hooks'
-import type { MapDir, MapExpandResponse, MapKind, MapNode, MapPathRow, MapChainNode, MapSnapshots } from '../../types/accessMap'
+import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
 import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
-import { CSV_COLUMNS, csvForPaths, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
-import { downloadTextFile } from '../../utils/export'
+import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
+import { downloadTextFile, toCsv } from '../../utils/export'
 import { formatDateTimeZone } from '../../utils/format'
 import type { MapRoute } from '../../utils/route'
 import { ActionMenu } from '../ActionMenu'
@@ -34,6 +34,17 @@ interface Props {
   route: MapRoute
   onRoute: (r: MapRoute) => void
   onOpenTab: (node: MapNode) => void
+}
+
+/** The map for the newest snapshots is still being built (and no older one is kept): the caller says so and asks again later. */
+class Rebuilding extends Error {
+  startedAt: string | null
+  failed: boolean
+  constructor(startedAt: string | null, failed: boolean) { super('The access map is being built'); this.startedAt = startedAt; this.failed = failed }
+}
+function ready<T extends { state: string }>(r: T | MapBuilding): T {
+  if (isBuilding(r)) throw new Rebuilding(r.started_at, r.failed)
+  return r
 }
 
 function useWidth(ref: React.RefObject<HTMLElement | null>): number {
@@ -64,7 +75,10 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const treeRef = useRef<MapTree | null>(null)
   treeRef.current = tree
   const [snapshots, setSnapshots] = useState<MapSnapshots | null>(null)
-  const [state, setState] = useState<'idle' | 'loading' | 'ok' | 'no_snapshot' | 'not_found' | 'error'>('idle')
+  const [state, setState] = useState<'idle' | 'loading' | 'building' | 'ok' | 'no_snapshot' | 'not_found' | 'error'>('idle')
+  const [buildingSince, setBuildingSince] = useState<string | null>(null)
+  const [buildFailed, setBuildFailed] = useState(false)
+  const [reloadTick, setReloadTick] = useState(0)
   const [errorText, setErrorText] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [focusPath, setFocusPath] = useState<string | null>(null)
@@ -85,6 +99,16 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
 
   const say = useCallback((t: string) => setAnnounce(t), [])
 
+  // While an older map is served and a newer one is built, ask again every 10 seconds; when the note is gone, redraw from the new one.
+  const newerBuilding = !!snapshots?.building && state === 'ok'
+  useEffect(() => {
+    if (!newerBuilding || !start) return
+    const id = setInterval(() => {
+      fetchMapExpand(environment, { node: start, dir, asOf, limit: 0 }).then(r => { if (!isBuilding(r) && !r.building) setReloadTick(n => n + 1) }).catch(() => undefined)
+    }, 10000)
+    return () => clearInterval(id)
+  }, [newerBuilding, environment, start, dir, asOf])
+
   // -- the first draw: the root, its first page, and the second level when it is small enough ---------------------------------
   useEffect(() => {
     if (!start) { setTree(null); setState('idle'); return }
@@ -92,7 +116,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     setState('loading'); setSelected(null); setFocusPath(null); setErrorText(null)
     void (async () => {
       try {
-        const resp = await fetchMapExpand(environment, { node: start, dir, asOf, root: true })
+        const resp = ready(await fetchMapExpand(environment, { node: start, dir, asOf }))
         if (gen !== generation.current) return
         setSnapshots(resp)
         if (resp.state === 'no_snapshot') { setTree(null); setState('no_snapshot'); return }
@@ -106,7 +130,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {
           const projected = level.reduce((sum, x) => sum + Math.min(10, x.node.child_count), 0)
           if (!compact && total + projected > 40) break
-          const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => ({ x, r })).catch(() => null)))
+          const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
           if (gen !== generation.current) return
           const nextLevel: typeof level = []
           for (const pg of pages) if (pg) {
@@ -120,14 +144,22 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         setFitSignal(n => n + 1)      // centre on the root once the opening state is drawn
       } catch (e) {
         if (gen !== generation.current) return
+        if (e instanceof Rebuilding) { setTree(null); setState('building'); setBuildingSince(e.startedAt); setBuildFailed(e.failed); return }
         const status = (e as { status?: number } | null)?.status
         setState(status === 404 ? 'not_found' : 'error'); setErrorText(status === 403 ? 'The Access map needs the View archive and Live read permissions on this environment. Ask its owner or an administrator.' : (e as Error).message)
       }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [environment, start, dir, asOf])
+  }, [environment, start, dir, asOf, reloadTick])
 
-  // the audit line for opening a map is written by the first call that carries root=1; the call above passes it through the client
+  // While the map is built in the background the page asks again every few seconds; a failed build waits longer.
+  useEffect(() => {
+    if (state !== 'building') return
+    const id = setTimeout(() => setReloadTick(n => n + 1), buildFailed ? 15000 : 3000)
+    return () => clearTimeout(id)
+  }, [state, buildFailed, reloadTick])
+
+  // Opening a map is audited by the server (a request that names no `via`, or names itself); a step down always names the start as `via`.
   const fetchChildren = useCallback(async (path: string, append: boolean) => {
     const t = treeRef.current
     const v = t?.nodes[path]
@@ -135,7 +167,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     const gen = generation.current
     setTree(cur => (cur ? setLoading(cur, path, true) : cur))
     try {
-      const resp: MapExpandResponse = await fetchMapExpand(environment, { node: v.node.key, dir, asOf, ctx: v.node.ctx, after: append ? v.childPaths.length : 0, via: start ?? undefined })
+      const resp: MapExpandResponse = ready(await fetchMapExpand(environment, { node: v.node.key, dir, asOf, ctx: v.node.ctx, after: append ? (v.next ?? v.childPaths.length) : 0, via: start ?? undefined }))
       if (gen !== generation.current) return
       setTree(cur => {
         if (!cur) return cur
@@ -147,7 +179,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     } catch (e) {
       if (gen !== generation.current) return
       setTree(cur => (cur ? setLoading(cur, path, false, (e as Error).message) : cur))
-      say(`Could not load this branch: ${(e as Error).message}`)
+      say(e instanceof Rebuilding ? 'The access map is being rebuilt. Try again in a moment.' : `Could not load this branch: ${(e as Error).message}`)
     }
   }, [environment, dir, asOf, start, say])
 
@@ -170,7 +202,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const [rowsLoading, setRowsLoading] = useState(false)
   const pathsFirst = useQuery({
     queryKey: ['map_paths', environment, start, dir, asOf, reviewOnly],
-    queryFn: () => fetchMapPaths(environment, { root: start!, dir, asOf, limit: 50, reviewFirst: true, review: reviewOnly }),
+    queryFn: async () => ready(await fetchMapPaths(environment, { root: start!, dir, asOf, limit: 50, reviewFirst: true, review: reviewOnly })),
     enabled: !!start && state === 'ok', retry: false, refetchOnWindowFocus: false,
   })
   useEffect(() => { if (pathsFirst.data) { setRows(pathsFirst.data.rows); setRowsNext(pathsFirst.data.next) } }, [pathsFirst.data])
@@ -179,7 +211,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     if (rowsNext === null || !start) return
     setRowsLoading(true)
     try {
-      const r = await fetchMapPaths(environment, { root: start, dir, asOf, limit: 50, after: rowsNext, reviewFirst: true, review: reviewOnly })
+      const r = ready(await fetchMapPaths(environment, { root: start, dir, asOf, limit: 50, after: rowsNext, reviewFirst: true, review: reviewOnly }))
       setRows(cur => [...cur, ...r.rows]); setRowsNext(r.next)
     } finally { setRowsLoading(false) }
   }
@@ -195,7 +227,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     const q = findText.trim()
     if (q.length < 2 || !start || state !== 'ok') { setFindResults(null); return }
     const id = setTimeout(() => {
-      fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { setFindResults(r.results ?? []); say(`${(r.results ?? []).length} results`) }).catch(() => setFindResults([]))
+      fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { const x = ready(r); setFindResults(x.results ?? []); say(`${(x.results ?? []).length} results`) }).catch(() => setFindResults([]))
     }, 300)
     return () => clearTimeout(id)
   }, [findText, environment, start, dir, asOf, state, say])
@@ -203,7 +235,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     const q = groupText.trim()
     if (q.length < 2 || !groupFind) { setGroupResults(null); return }
     const id = setTimeout(() => {
-      fetchMapSearch(environment, { kind: dir === 'in' ? 'user' : 'resource', q, asOf, within: tree?.nodes[groupFind]?.node.key }).then(r => { setGroupResults(r.results); say(`${r.results.length} results`) }).catch(() => setGroupResults([]))
+      const gn = tree?.nodes[groupFind]?.node
+      fetchMapSearch(environment, { kind: dir === 'in' ? 'user' : 'resource', q, asOf, within: gn?.key, ctx: gn?.ctx }).then(r => { const x = ready(r); setGroupResults(x.results); say(`${x.results.length} results`) }).catch(() => setGroupResults([]))
     }, 300)
     return () => clearTimeout(id)
   }, [groupText, groupFind, environment, asOf, dir, tree, say])
@@ -211,7 +244,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const chooseFind = async (target: MapNode) => {
     if (!start) return
     try {
-      const r = await fetchMapFind(environment, { root: start, dir, asOf, target: target.key })
+      const r = ready(await fetchMapFind(environment, { root: start, dir, asOf, target: target.key }))
       const chains = r.paths ?? []
       setTree(cur => (cur ? mergeChains(cur, chains, target.label) : cur))
       const sentence = findAnswer(target.label, r.total_paths ?? 0, r.policy_count ?? 0, r.grants ?? [])
@@ -226,7 +259,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const selNode = selChain ? selChain[selChain.length - 1].node : null
   const facts = useQuery({
     queryKey: ['map_node', environment, selNode?.key, dir, selNode?.ctx ?? null, asOf],
-    queryFn: () => fetchMapExpand(environment, { node: selNode!.key, dir, asOf, limit: 0, ctx: selNode!.ctx }),
+    queryFn: async () => ready(await fetchMapExpand(environment, { node: selNode!.key, dir, asOf, limit: 0, ctx: selNode!.ctx, via: start })),
     enabled: !!selNode, retry: false, refetchOnWindowFocus: false,
   })
   const select = (path: string) => { setSelected(path); setFocusPath(path) }
@@ -316,12 +349,13 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       const all: Record<string, string>[] = []
       let after: number | null = 0
       while (after !== null) {
-        const r: Awaited<ReturnType<typeof fetchMapPaths>> = await fetchMapPaths(environment, { root: start, dir, asOf, limit: 500, after, detail: true })
+        const r: MapPathsResponse = ready(await fetchMapPaths(environment, { root: start, dir, asOf, limit: 500, after, detail: true }))
         all.push(...pathRowsToCsv(r.rows, root.label, dir))
         after = r.next
       }
       const body = all.length ? all : [Object.fromEntries(CSV_COLUMNS.map(c => [c, ''])) as Record<string, string>]
-      const csv = [csvForPaths(body, `Access map: ${root.label}`), '', ...CSV_HEADER_LINES(hd)].join('\n')
+      const evidence = [...evidenceLines(hd).map(l => ({ Item: l.label, Value: l.value })), { Item: 'Configuration', Value: CONFIG_SENTENCE }]
+      const csv = toCsv([{ title: `Access map: ${root.label}`, rows: body }, { title: 'Evidence', rows: evidence }])      // every cell through the shared formula-safe writer
       downloadTextFile(`access-map-${root.label.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 40)}.csv`, csv, 'text/csv')
       audit('csv', hd.counts)
     } catch (e) { toast({ title: 'The CSV could not be exported', description: (e as Error).message, variant: 'error' }) } finally { setBusy(null) }
@@ -345,7 +379,14 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         view={view} onView={setView} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
 
       {state === 'idle' && <div className="card p-6 text-sm text-text-dim" role="status">Pick a person, a group, a policy or a server above to see every configured path to the other end of the chain. {CONFIG_SHORT}.</div>}
-      {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Building the map index…</div>}
+      {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the map…</div>}
+      {state === 'building' && (
+        <div className="card p-6 text-sm text-text-dim text-center" role="status" data-testid="map-building">
+          {buildFailed
+            ? <><strong className="text-text">The access map could not be built from the latest snapshots.</strong> It will try again in a moment. If this stays, open System health.</>
+            : <><strong className="text-text">Building the access map from the latest snapshots…</strong>{buildingSince ? ` (started ${formatDateTimeZone(buildingSince)})` : ''} This page opens by itself when it is ready; a large organisation can take a minute or two.</>}
+        </div>
+      )}
       {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily sealed snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
       {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
       {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'} Try again in a moment; if it keeps failing, open System health.</div>}
@@ -359,6 +400,16 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             <span>{CONFIG_SHORT}</span>
             {apart && <span className="text-warn font-medium">The two snapshots are more than a day apart.</span>}
           </div>
+          {snapshots.building && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-stale-note">
+              <strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong> (started {formatDateTimeZone(snapshots.building.started_at)}). This page updates by itself when it is ready.
+            </div>
+          )}
+          {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-sealed-partial">
+              <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
+            </div>
+          )}
           {okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured' && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status">
               {okta.push.state === 'refused' ? <><strong>Group push could not be read with this token&apos;s role.</strong> Okta refused it{okta.push.error_code ? ` (${okta.push.error_code})` : ''}. {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'} Group rules, if read, are still shown. This is not an error of the capture.</>
@@ -433,11 +484,6 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   )
 }
 
-function CSV_HEADER_LINES(h: EvidenceHeader): string[] {
-  return ['Evidence', ...[`Environment,${h.environment}`, `Exported,${h.exportedAt}${h.exportedBy ? ` by ${h.exportedBy}` : ''}`, `OPA scan,${h.snapshots.opa_access_state ? `${h.snapshots.opa_access_state.captured_at} (snapshot ${h.snapshots.opa_access_state.snapshot_id})` : 'none'}`,
-    `Okta groups and push,${h.snapshots.okta_group_push ? `${h.snapshots.okta_group_push.captured_at} (snapshot ${h.snapshots.okta_group_push.snapshot_id})` : 'not collected'}`, `"${CONFIG_SENTENCE}"`]]
-}
-
 function summaryText(distinct: Record<MapKind, number>, rootKind: MapKind, dir: MapDir): string {
   const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
   const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
@@ -459,7 +505,7 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
     const text = q.trim()
     if (text.length < 2 || text === rootLabel) { setResults(null); return }
     const id = setTimeout(() => {
-      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
+      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { setResults([]); setAnnounceN('The access map is being built. Try again in a moment.'); return } setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
     }, 300)
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])

@@ -47,10 +47,14 @@ export function drawnCount(tree: MapTree): number {
 export type VisibleItem =
   | { type: 'node'; path: string; depth: number; v: VNode; posInSet: number; setSize: number }
   | { type: 'more'; path: string; parent: string; depth: number; remaining: number; posInSet: number; setSize: number }
+  | { type: 'find'; path: string; parent: string; depth: number; posInSet: number; setSize: number }
   | { type: 'note'; path: string; parent: string; depth: number; count: number }
 
 export const morePath = (parent: string): string => `${parent}>__more`
 export const notePath = (parent: string): string => `${parent}>__note`
+export const findPath = (parent: string): string => `${parent}>__find`
+/** Above this many children a group offers "Find in this group" and says the map never draws them all. */
+export const FIND_IN_GROUP_MIN = 200
 
 export function visibleItems(tree: MapTree): VisibleItem[] {
   const out: VisibleItem[] = []
@@ -61,9 +65,11 @@ export function visibleItems(tree: MapTree): VisibleItem[] {
     if (!v.open) return
     const kids = v.childPaths
     const hasMore = v.next !== null
-    const setSize = kids.length + (hasMore ? 1 : 0)
+    const hasFind = v.total > FIND_IN_GROUP_MIN && hasMore
+    const setSize = kids.length + (hasMore ? 1 : 0) + (hasFind ? 1 : 0)
     kids.forEach((c, i) => walk(c, depth + 1, i + 1, setSize))
-    if (hasMore) out.push({ type: 'more', path: morePath(path), parent: path, depth: depth + 1, remaining: Math.max(v.total - kids.length, 0), posInSet: setSize, setSize })
+    if (hasMore) out.push({ type: 'more', path: morePath(path), parent: path, depth: depth + 1, remaining: Math.max(v.total - kids.length, 0), posInSet: kids.length + 1, setSize })
+    if (hasFind) out.push({ type: 'find', path: findPath(path), parent: path, depth: depth + 1, posInSet: setSize, setSize })
     if ((v.inOktaOnly ?? 0) > 0) out.push({ type: 'note', path: notePath(path), parent: path, depth: depth + 1, count: v.inOktaOnly! })
   }
   walk(tree.rootPath, 1, 1, 1)

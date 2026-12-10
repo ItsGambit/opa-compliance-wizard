@@ -159,6 +159,7 @@ function FactList({ node, facts }: { node: MapNode; facts: Facts }) {
     const rel = Array.isArray(facts.relationships) ? (facts.relationships as { name?: string | null }[]) : []
     if (rel.length) rows.push(['Relationships', rel.map(r => r.name ?? 'a relationship').join(', ')])
     if (facts.truncated) rows.push(['Resources', 'Too many to seal; counts only'])
+    if (facts.scope_partial) rows.push(['Assignments', 'Too large to seal: for those groups the whole list of the policy is shown'])
   } else {
     rows.push(['Kind', str(facts.kind_label) ?? 'Resource'])
     if (facts.project) rows.push(['Project', String(facts.project)])

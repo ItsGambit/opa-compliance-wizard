@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2 } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, HEADER_H, JUNCTION_DX, PAD_TOP, colX, columnsFor, layoutTree, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
-import type { MapTree, VisibleItem } from '../../utils/accessMapTree'
+import { FIND_IN_GROUP_MIN, findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
 import { childCountText, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
 import { iconFor } from './mapIcons'
@@ -58,8 +58,8 @@ export function MapCanvas(p: CanvasProps) {
   const [treeFocused, setTreeFocused] = useState(false)
   const { columns, layout, nodeItems } = useMemo(() => {
     const cols = columnsFor(dir, rootKind, hasOkta)
-    const li = items.map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? cols.index[it.v.node.kind] : it.type === 'note' ? cols.index.user : childColumn(items, it, cols.index) }))
-    return { columns: cols, layout: layoutTree(li, cols.kinds.length, items.some(it => it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > 200) ? 170 : 0), nodeItems: items }
+    const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? cols.index[it.v.node.kind] : it.type === 'note' ? cols.index.user : childColumn(items, it, cols.index) }))
+    return { columns: cols, layout: layoutTree(li, cols.kinds.length, items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0), nodeItems: items }
   }, [items, dir, rootKind, hasOkta, tree.nodes])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
 
@@ -141,10 +141,11 @@ export function MapCanvas(p: CanvasProps) {
         if (it?.type === 'node') {
           if (it.v.open && it.v.childPaths.length) p.onToggle(it.path)
           else if (it.v.parent) p.onFocusPath(it.v.parent)
-        } else if (it?.type === 'more') p.onFocusPath(it.parent)
+        } else if (it?.type === 'more' || it?.type === 'find') p.onFocusPath(it.parent)
         break
       case 'Enter': case ' ':
         if (it?.type === 'more') p.onLoadMore(it.parent)
+        else if (it?.type === 'find') p.onFindInGroup(it.parent)
         else if (it?.type === 'node') p.onSelect(it.path)
         break
       case '+': case '=': pz.zoomBy(1.2); break
@@ -169,8 +170,9 @@ export function MapCanvas(p: CanvasProps) {
     return () => clearInterval(id)
   }, [])
 
-  const tipFor = tipPath ? layout.pos[tipPath] : null
-  const tipNode = tipPath ? (visible.get(tipPath) as Extract<VisibleItem, { type: 'node' }> | undefined) : undefined
+  const shownTip = tipPath ?? (treeFocused ? focusPath : null)       // the link's reason shows for the focused item too, not only under the pointer
+  const tipFor = shownTip ? layout.pos[shownTip] : null
+  const tipNode = shownTip ? (visible.get(shownTip) as Extract<VisibleItem, { type: 'node' }> | undefined) : undefined
 
   return (
     <div ref={host} className="amap-canvas" data-testid="map-canvas">
@@ -196,8 +198,10 @@ export function MapCanvas(p: CanvasProps) {
           {nodeItems.map(it => it.type === 'note' ? <NoteMark key={it.path} it={it} layout={layout} /> : it.type === 'node'
             ? <NodeMark key={it.path} it={it} layout={layout} tree={tree} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} focused={treeFocused && focusPath === it.path && !p.forExport}
                 onSelect={p.onSelect} onToggle={p.onToggle} setTip={setTipPath} dimmed={!!tree.find && !tree.find.paths.has(it.path)} hit={!!tree.find?.hits.has(it.path)} />
-            : <MoreMark key={it.path} it={it as Extract<VisibleItem, { type: 'more' }>} layout={layout} focused={treeFocused && focusPath === it.path && !p.forExport} onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} tree={tree} />)}
-          {tipFor && tipNode?.v.node.link && !p.forExport && <Tip x={tipFor.x} y={tipFor.y} title={tipNode.v.node.link.caption || tipNode.v.node.link.kind.replace('_', ' ')} text={tipNode.v.node.link.reason} />}
+            : it.type === 'find' ? null
+            : <MoreMark key={it.path} it={it} layout={layout} focused={treeFocused && focusPath === it.path && !p.forExport} findFocused={treeFocused && focusPath === findPath(it.parent)}
+                onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} tree={tree} />)}
+          {tipFor && tipNode?.type === 'node' && tipNode.v.node.link && !p.forExport && <Tip x={tipFor.x} y={tipFor.y} title={tipNode.v.node.link.caption || tipNode.v.node.link.kind.replace('_', ' ')} text={tipNode.v.node.link.reason} />}
         </g>
         {/* pinned column headings: they follow the pan sideways only */}
         <g aria-hidden="true">
@@ -226,6 +230,14 @@ export function MapCanvas(p: CanvasProps) {
               </li>
             )
           }
+          if (it.type === 'find') {
+            return (
+              <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize} tabIndex={focused ? 0 : -1}
+                onFocus={() => p.onFocusPath(it.path)} aria-label={`Find in this group. The map never draws all of them. Press Enter to search. Level ${it.depth}, ${it.posInSet} of ${it.setSize}.`}>
+                Find in this group
+              </li>
+            )
+          }
           const v = it.v
           return (
             <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize}
@@ -241,7 +253,7 @@ export function MapCanvas(p: CanvasProps) {
   )
 }
 
-function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' }>, index: Record<MapKind, number>): number {
+function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' | 'find' }>, index: Record<MapKind, number>): number {
   const sib = items.filter(i => i.type === 'node' && i.v.parent === more.parent)
   const last = sib[sib.length - 1]
   if (last && last.type === 'node') return index[last.v.node.kind]
@@ -334,7 +346,7 @@ function NoteMark({ it, layout }: { it: Extract<VisibleItem, { type: 'note' }>; 
   )
 }
 
-function MoreMark({ it, layout, focused, onLoadMore, onFindInGroup, tree }: { it: Extract<VisibleItem, { type: 'more' }>; layout: LayoutResult; focused: boolean; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; tree: MapTree }) {
+function MoreMark({ it, layout, focused, findFocused, onLoadMore, onFindInGroup, tree }: { it: Extract<VisibleItem, { type: 'more' }>; layout: LayoutResult; focused: boolean; findFocused: boolean; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; tree: MapTree }) {
   const at = layout.pos[it.path]
   if (!at) return null
   const label = it.remaining <= 25 ? `${it.remaining.toLocaleString()} more` : 'Show 25 more'
@@ -346,8 +358,8 @@ function MoreMark({ it, layout, focused, onLoadMore, onFindInGroup, tree }: { it
         <text x={at.x} y={at.y + 4} textAnchor="middle">{label}</text>
         <text className="sub" x={at.x} y={at.y + 31} textAnchor="middle">{it.remaining.toLocaleString()} not drawn yet</text>
       </g>
-      {parent && parent.total > 200 && (
-        <g className="amap-more" data-testid={`find-in-${it.parent}`} onClick={() => onFindInGroup(it.parent)}>
+      {parent && parent.total > FIND_IN_GROUP_MIN && (
+        <g className={`amap-more ${findFocused ? 'is-focus' : ''}`} data-testid={`find-in-${it.parent}`} onClick={() => onFindInGroup(it.parent)}>
           <rect x={at.x + 84} y={at.y - 14} width={150} height={28} rx={14} />
           <text x={at.x + 159} y={at.y + 4} textAnchor="middle">Find in this group</text>
         </g>

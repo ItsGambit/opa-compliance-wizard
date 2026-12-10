@@ -11,7 +11,7 @@ call. Items are small and keyed, so snapshots compare and export like every othe
 
     resources:<n>   (5.62.0) chunks of {id, kind, name, project_id, project_name} for every resolved resource, project and resource group,
                     so the Access map can be labelled from sealed, dated data. Older snapshots have none; the map then shows ids.
-    relationship:<id>, assignment:<id>   (5.62.0) a relationship's name; an assignment's name, which group it names for which
+    relationships:<n>, assignments:<n>   (5.62.0) chunks: relationships' names; each assignment's name, which group it names for which
                     relationship, and the ids of the resources it grants. Rule names, privilege types and condition summaries are on the policy.
 
 The names and e-mails are in the items on purpose (evidence of who held access), and since 5.62.0 so are the names of resources,
@@ -121,11 +121,15 @@ def _resource_chunks(entries):
     return [(f"resources:{i:05d}", {"kind": "resource_chunk", "entries": c}) for i, c in enumerate(chunks)]
 
 
-def _relationship_and_assignment_items(model):
-    items = []
-    for rel in _dicts(model.get("relationships")):
-        if isinstance(rel.get("id"), str):
-            items.append((f"relationship:{rel['id']}", {"id": rel["id"], "name": rel.get("name") if isinstance(rel.get("name"), str) else None}))
+ASSIGNMENT_CHUNK_ENTRIES = 150
+ASSIGNMENT_GRANTS_MAX = 200
+
+
+def _assignment_entries(model):
+    """(relationship entries, assignment entries). A grants list cut at ASSIGNMENT_GRANTS_MAX says so (`grants_truncated`), and an assignment whose
+    resource ids are too large says so (`truncated`): the map then marks the policy's scope as not fully known, never as complete."""
+    rels = [{"id": r["id"], "name": r.get("name") if isinstance(r.get("name"), str) else None} for r in _dicts(model.get("relationships")) if isinstance(r.get("id"), str)]
+    out = []
     for a in _dicts(model.get("assignments")):
         if not isinstance(a.get("id"), str):
             continue
@@ -137,10 +141,32 @@ def _relationship_and_assignment_items(model):
                 grants.append({"relationship_id": rel["id"], "relationship_name": rel.get("name") if isinstance(rel.get("name"), str) else None,
                                "principal_group_id": principal["id"]})
         refs = sorted({r["id"] for r in _dicts(a.get("resolved_resources")) if r.get("kind") == "resolved" and isinstance(r.get("id"), str)})
-        item = {"id": a["id"], "name": a.get("name") if isinstance(a.get("name"), str) else None, "grants": grants[:200], "resource_ids": refs}
-        if len(audit_store._canonical_json(item).encode("utf-8")) > audit_store.SNAPSHOT_MAX_ITEM_BYTES:
-            item["resource_count"], item["resource_ids"], item["truncated"] = len(refs), [], True
-        items.append((f"assignment:{a['id']}", item))
+        entry = {"id": a["id"], "name": a.get("name") if isinstance(a.get("name"), str) else None, "grants": grants[:ASSIGNMENT_GRANTS_MAX], "resource_ids": refs}
+        if len(grants) > ASSIGNMENT_GRANTS_MAX:
+            entry["grants_truncated"] = True
+        if len(audit_store._canonical_json(entry).encode("utf-8")) > audit_store.SNAPSHOT_MAX_ITEM_BYTES // 2:
+            entry["resource_count"], entry["resource_ids"], entry["truncated"] = len(refs), [], True
+        out.append(entry)
+    return rels, out
+
+
+def _assignment_chunks(model):
+    """Relationships and assignments in chunks (a tenant with many assignments must not add one snapshot item each: the snapshot's item limit is shared
+    with every user)."""
+    rels, assigns = _assignment_entries(model)
+    chunks, current, size = [], [], 0
+    for e in assigns:
+        n = len(audit_store._canonical_json(e).encode("utf-8")) + 2
+        if current and (len(current) >= ASSIGNMENT_CHUNK_ENTRIES or size + n > RESOURCE_CHUNK_BYTES):
+            chunks.append(current)
+            current, size = [], 0
+        current.append(e)
+        size += n
+    if current:
+        chunks.append(current)
+    items = [(f"assignments:{i:05d}", {"kind": "assignment_chunk", "entries": c}) for i, c in enumerate(chunks)]
+    if rels:
+        items.insert(0, ("relationships:00000", {"kind": "relationship_chunk", "entries": rels}))
     return items
 
 
@@ -180,13 +206,26 @@ def build_items(model):
             item = _policy_item(p)
             truncated += 1 if item.get("truncated") else 0
             items.append((f"policy:{p['id']}", item))
-    items.extend(_resource_chunks(_resource_entries(model)))
-    items.extend(_relationship_and_assignment_items(model))
+    # The map's extra items (names of resources, relationships, assignments) never push the snapshot over its item limit: the 5.61.0 items (people,
+    # groups, policies, counts) are the evidence and come first. If the extras do not fit, the later ones are left out and the summary says so.
+    extras = _assignment_chunks(model) + _resource_chunks(_resource_entries(model))
+    room = max(audit_store.SNAPSHOT_MAX_ITEMS - len(items) - 1, 0)
+    map_partial = []
+    if len(extras) > room:
+        dropped = extras[room:]
+        extras = extras[:room]
+        map_partial = sorted({k.split(":")[0] for k, _o in dropped})
+    items.extend(extras)
     unreadable = [w.get("section") for w in _dicts(model.get("warnings")) if isinstance(w.get("section"), str) and w.get("status") != "redacted"]
-    items.append(("summary:counts", {"counts": inventory_counts.opa_counts(model), "unreadable_sections": sorted(unreadable)}))
+    summary = {"counts": inventory_counts.opa_counts(model), "unreadable_sections": sorted(unreadable)}
+    if map_partial:
+        summary["map_partial"] = map_partial     # parts of the Access map's extra items that did not fit in the snapshot (resources, assignments)
+    items.append(("summary:counts", summary))
     if not (users or groups or policies):
         raise ValueError("the OPA scan holds no users, groups or policies to record")
     meta = {"unreadable_sections": sorted(unreadable), "truncated_policies": truncated, "users": len(users), "groups": len(groups), "policies": len(policies)}
+    if map_partial:
+        meta["map_partial"] = map_partial
     return items, meta
 
 

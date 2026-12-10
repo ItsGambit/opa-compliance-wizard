@@ -5,7 +5,7 @@ import type { MapDir, MapKind, MapNode } from '../types/accessMap'
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'
 export const CONFIG_SHORT = 'Configured paths, not a test of access'
 export const STAGE_A_NOTE_TITLE = 'Okta groups, group rules and group push are not collected yet.'
-export const STAGE_A_NOTE = 'The map starts from the OPA user that matches this person by login. It cannot yet show which Okta group feeds an OPA group, or flag a push that failed.'
+export const STAGE_A_NOTE = 'The map matches this person to an OPA user by their Okta login and starts from there. It cannot yet show which Okta group feeds an OPA group, or flag a push that failed.'
 
 export const KIND_LABEL: Record<MapKind, string> = { user: 'Person', okta_group: 'Okta group', group: 'OPA group', policy: 'Policy', resource: 'Resource' }
 export const KIND_PLURAL: Record<MapKind, string> = { user: 'people', okta_group: 'Okta groups', group: 'OPA groups', policy: 'policies', resource: 'resources' }

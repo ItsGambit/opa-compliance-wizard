@@ -268,13 +268,23 @@ and export. Access comes **only** from OPA group membership in the OPA scan: a p
 resources, only if the scan lists them in it. An Okta group and a push explain how they got there; they never grant anything on the map. A person
 who is in the pushed Okta group but not in the OPA group gets a link marked "Not in the OPA group" that ends there, and in "Who can reach it" the
 group shows "N in Okta only, not in OPA" instead of listing them. A group named through an OPA relationship's **assignment** is drawn ("by
-assignment") with only that assignment's own resources, never everything the policy reaches.
+assignment") with that assignment's own resources plus what the policy's ordinary rules grant to every principal, never everything its relationship rules reach.
+Nothing is drawn below an "in Okta only" group: not in Find, the List, the CSV, the counts or "Also via". When an Okta group's members were read only in part (more
+than 25,000, the Everyone group, a failed read), the people it feeds are shown as "not known (members not read)" and are neither flagged for review nor counted
+as "in Okta only".
 
 **It reads the archive, one node at a time.** No OPA or Okta call is made when a map is drawn, and the browser never receives the whole access
 model: each request returns one node's children, sorted by name, 10 on the first call and 25 per "Show 25 more", with the true total and each
-child's own count. Closed junctions show counts from a server-side index (built once per set of snapshots, shared by everyone, kept under one
-memory cap of 512 MB for all environments; the setting `OCW_ACCESS_MAP_CACHE_MB` changes it; an index that was evicted is rebuilt on the next
-request, and the page says "Building the map index" while that runs). The map draws at most 400 items and then says so: "Close a branch, or use
+child's own count. Closed junctions show counts from a server-side index.
+
+**The map is built in the background and kept.** When a new set of snapshots lands (or on first use) the server builds the index in **one background
+job**, one at a time for the whole server, yielding as it goes so other requests stay responsive. Until it is ready the page says "Building the access
+map from the latest snapshots… (started 04:41 PM)" and opens by itself. If an older map is built, it keeps being served with the note "Showing the map from
+&lt;time&gt;; a newer one is being built". The built map is kept in memory under one cap for all environments (512 MB; `OCW_ACCESS_MAP_CACHE_MB` changes it; the
+lists an index keeps for later pages count against it) **and saved on disk** beside the archive (`access-map-cache/`, one file per environment and slot, owner-only),
+keyed by the snapshot ids, so a restart or an unchanged day costs no rebuild. It is a derived cache: never the source of truth, safe to delete, ignored by 5.61.0,
+**not part of the backup set and left out of the support file**, and removed with the environment. A saved file is checksummed and read with a loader that accepts
+only plain data, so a damaged or planted file is ignored and rebuilt. If a build fails the page says so and tries again later. The map draws at most 400 items and then says so: "Close a branch, or use
 the List view, which has every path". The map opens with the small branches open (at most 40 nodes) and the larger ones closed with their count
 ("214 resources"). Measured on the lab archive (100,000 users, 3,000 groups, 500 policies, 60,000 resources, a 25,000-member group and an Okta push
 with 60 mappings): see the CHANGELOG for the numbers.
@@ -303,8 +313,8 @@ environment, each snapshot's time and id, who exported and when, the legend, how
 the total for every kind) and the configuration sentence; and a **CSV of every path** (never capped; names that start with `=`, `+`, `-` or `@` are
 neutralised by the same code every other export uses). An image is twice the drawn size, capped at 16 million pixels and 8,000 px on the long side; a
 larger map says so and points to the PDF and the CSV. The exports contain names and e-mail addresses from the map and the e-mail address of the person
-exporting; the menu says so. Each export is recorded in the Audit Log (format, start item, counts), and so is opening a map and each search (the kind and the
-number of results, never what was typed).
+exporting; the menu says so. Each export is recorded in the Audit Log (format, start item, counts), and so is opening a map (decided by the server: any request for a start item that is not a step
+down from an open map), the first page of the detailed path list an export reads, and each search (the kind and the number of results, never what was typed).
 
 **Who can use it.** The four read routes (`GET /api/environments/<name>/access_map/{expand,search,paths,find}`) need both **View archive** and **Live
 read**, like the Okta routes, because they name people and groups. Nothing can be changed from the map.

@@ -1604,6 +1604,11 @@ def delete_environment(name, owner=LOCAL_OWNER_KEY, is_admin=False, environment_
         cache_removed = audit_store.delete_opa_model_cache(target_id)
     except Exception as exc:
         log_error("archive", "op.warning", "The stored OPA scan of a deleted environment could not be removed now; the next start-up removes it.", exc, level="WARN")
+    try:
+        import access_map
+        access_map.purge_cache(target_id)       # 5.62.0: the saved Access map holds names and e-mails too, and goes with the environment
+    except Exception as exc:
+        log_error("archive", "op.warning", "The saved Access map of a deleted environment could not be removed now.", exc, level="WARN")
     archive_counts = audit_store.purge_environment_archive(target_id) if purge_archive else None
     return {"was_active": was_active, "environment_id": target_id, "archive": archive_counts, "opa_scan_removed": cache_removed}
 

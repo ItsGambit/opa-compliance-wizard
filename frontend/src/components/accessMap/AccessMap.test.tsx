@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, fetchWhoami, logMapExport } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
-import type { MapExpandResponse, MapNode } from '../../types/accessMap'
+import type { MapBuilding, MapExpandResponse, MapNode } from '../../types/accessMap'
 import { downloadTextFile } from '../../utils/export'
 import { AccessMap } from './AccessMap'
 
@@ -58,7 +58,8 @@ describe('Access map: drawing and tree', () => {
     await open()
     expect(screen.getByTestId('node-group:g1')).toBeTruthy()
     expect(screen.getByTestId('node-group:g2')).toBeTruthy()
-    expect(vi.mocked(fetchMapExpand).mock.calls[0][1]).toMatchObject({ node: 'user:u1', dir: 'out', root: true })
+    expect(vi.mocked(fetchMapExpand).mock.calls[0][1]).toMatchObject({ node: 'user:u1', dir: 'out' })
+    expect(vi.mocked(fetchMapExpand).mock.calls[0][1]).not.toHaveProperty('via')       // the opening names no `via`: the server audits it, whatever the client says
     expect(screen.queryByText(/access\/model/)).toBeNull()
   })
 
@@ -226,3 +227,108 @@ describe('Access map: views and export', () => {
   })
 })
 
+
+
+describe('Access map: review fixes', () => {
+  const big = (n: number) => Array.from({ length: n }, (_, i) => mk('user', `p${String(i).padStart(4, '0')}`, `person ${String(i).padStart(4, '0')}`, 0, { link: link('opa_member', 'OPA member') }))
+  const many = big(260)
+
+  it('M7: "Find in this group" is a tree item a keyboard reaches, and Enter opens the search with the group above it', async () => {
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      if (p.node === 'group:g1') { const after = p.after ?? 0; const size = p.limit ?? (after === 0 ? 10 : 25); return { ...expand({ node: 'group:g1' }), children: many.slice(after, after + size), total: 260, next: after + size < 260 ? after + size : null } }
+      return expand(p)
+    })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'group:g1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-canvas')
+    const find = await within(tree_()).findByRole('treeitem', { name: /Find in this group/ })
+    expect(find.getAttribute('aria-posinset')).toBe(find.getAttribute('aria-setsize'))
+    await act(async () => find.focus())
+    fireEvent.keyDown(tree_(), { key: 'Enter' })
+    expect(await screen.findByTestId('group-find')).toBeTruthy()
+    vi.mocked(fetchMapSearch).mockClear()
+    fireEvent.change(screen.getByLabelText(/Find a person in/), { target: { value: 'person 02' } })
+    await waitFor(() => expect(vi.mocked(fetchMapSearch)).toHaveBeenCalled(), { timeout: 2000 })
+    expect(vi.mocked(fetchMapSearch).mock.calls.at(-1)![1]).toMatchObject({ within: 'group:g1', kind: 'user' })
+  })
+
+  it('M7: the link reason shows for the focused item, not only under the pointer', async () => {
+    await open()
+    await act(async () => items()[0].focus())
+    fireEvent.keyDown(tree_(), { key: 'ArrowDown' })
+    await waitFor(() => expect(focusedName()).toContain('Engineering-Admins'))
+    await waitFor(() => expect(document.querySelector('.amap-tip')?.textContent).toContain('OPA member'))
+  })
+
+  it('a map that is being built says so with the start time, asks again by itself and then draws', async () => {
+    let calls = 0
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      calls += 1
+      if (calls === 1) return { state: 'building', started_at: '2026-12-09T10:00:00.000Z', failed: false, message: '' } as MapBuilding
+      return expand(p)
+    })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      renderWithClient(<AccessMap environment="prod-example" route={{ start: 'user:u1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+      const msg = await screen.findByTestId('map-building')
+      expect(msg.textContent).toMatch(/Building the access map from the latest snapshots/)
+      expect(msg.textContent).toMatch(/started/)
+      await act(async () => { await vi.advanceTimersByTimeAsync(3500) })
+      await waitFor(() => expect(screen.getByTestId('node-user:u1')).toBeTruthy())
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a build that failed says so plainly and keeps trying later', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue({ state: 'building', started_at: null, failed: true, message: '' } as MapBuilding)
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'user:u1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    expect((await screen.findByTestId('map-building')).textContent).toMatch(/could not be built/)
+  })
+
+  it('while a newer map is built the older one is shown with a note that says when it started', async () => {
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ ...expand(p), building: { started_at: '2026-12-09T11:00:00.000Z' } }))
+    await open()
+    const note = await screen.findByTestId('map-stale-note')
+    expect(note.textContent).toMatch(/Showing the map from .*; a newer one is being built/)
+  })
+
+  it('M3: a member the Okta groups cannot place is not flagged for review and the legend says why', async () => {
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      const r = expand(p)
+      if (p.node === 'user:u1') return { ...r, children: [mk('group', 'g1', 'Engineering-Admins', 0, { link: { kind: 'opa_unknown', caption: 'not known (members not read)', reason: 'x', review: false } })] }
+      return r
+    })
+    await open()
+    expect(screen.getByTestId('map-legend').textContent).toContain('Okta members not fully read')
+    expect(screen.queryByText(/to review/)).toBeNull()
+  })
+
+  it('L2: the next page starts where the server said, not at the number of nodes drawn', async () => {
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => {
+      if (p.node === 'policy:p1') return { ...expand(p), next: 12 }       // a found item was added above, so 11 are drawn but the next page starts at 12
+      return expand(p)
+    })
+    await open()
+    await waitFor(() => expect(screen.getByTestId('node-policy:p1')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('junction-policy:p1'))
+    await waitFor(() => expect(screen.getByTestId('more-user:u1>group:g1>policy:p1')).toBeTruthy())
+    fireEvent.click(screen.getByTestId('more-user:u1>group:g1>policy:p1'))
+    await waitFor(() => expect(vi.mocked(fetchMapExpand).mock.calls.some(c => c[1].node === 'policy:p1' && c[1].after === 12)).toBe(true))
+  })
+
+  it('L1: the evidence lines of the CSV go through the same formula-safe writer', async () => {
+    await open()
+    await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toMatch(/policy/))
+    fireEvent.click(screen.getByRole('button', { name: /Export/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /CSV of every path/ }))
+    await waitFor(() => expect(vi.mocked(downloadTextFile)).toHaveBeenCalled())
+    const csv = vi.mocked(downloadTextFile).mock.calls.at(-1)![1]
+    expect(csv).toMatch(/Evidence\nItem,Value\n/)
+    expect(csv).toContain('Okta group rules,not collected')
+    expect(csv).toContain('Drawn: ')
+    expect(csv).toContain('Configuration')
+  })
+
+  it('L3: the stage A note says the map matches the person to an OPA user by login', async () => {
+    await open()
+    expect(screen.getByTestId('stage-a-note').textContent).toContain('matches this person to an OPA user by their Okta login and starts from there')
+  })
+})

@@ -760,6 +760,11 @@ def _seal_access_state(environment_id, model, built_at, audit_ctx):
         return {"state": "not_due"}
     _audit_for(audit_ctx, "okta_snapshot.captured", {"kind": opa_access_state.KIND, "snapshot_id": snap["snapshot_id"], "status": snap["status"],
                                                       "item_count": snap["item_count"], "trigger": (audit_ctx or {}).get("snapshot_trigger") or (audit_ctx or {}).get("trigger")})
+    try:
+        import access_map
+        access_map.prebuild(environment_id)       # 5.62.0: a new snapshot set is built into the Access map in the background, not on the first request
+    except Exception:
+        pass
     return {"state": "sealed", "snapshot_id": snap["snapshot_id"], "items": snap["item_count"]}
 
 
@@ -2194,6 +2199,11 @@ def _refresh_part_okta(job, ctx):
                  else okta_apps_policies.capture_if_due(env_id, okta_client, budget_secs=budget, hard_deadline=deadline))
         if snaps is None:
             return "skipped", "Okta apps and policies were read recently; they are read again after the next interval.", {}
+        try:
+            import access_map
+            access_map.prebuild(env_id)           # 5.62.0: the Okta groups and push just stored are built into the map in the background
+        except Exception:
+            pass
         for part_kind, part in snaps.items():
             if part.get("unchanged"):
                 _audit_for(audit, "okta_snapshot.verified_unchanged", {"kind": part_kind, "snapshot_id": part["snapshot_id"], "sha256": part.get("sha256"), "trigger": trigger})
@@ -2677,6 +2687,22 @@ class _DbThread(threading.Thread):
             super().run()
         finally:
             audit_store.close_thread_connection()
+
+
+_MAP_OPENED = {}
+_map_opened_lock = threading.Lock()
+
+
+def _map_open_is_new(key, window=60.0):
+    """True unless the same caller opened the same map within the last minute (so a click on the root's details is not a second opening)."""
+    now = time.monotonic()
+    with _map_opened_lock:
+        for k in [k for k, t in _MAP_OPENED.items() if now - t > window]:
+            _MAP_OPENED.pop(k)
+        if key in _MAP_OPENED:
+            return False
+        _MAP_OPENED[key] = now
+        return True
 
 
 class StrictBindHTTPServer(ThreadingHTTPServer):
@@ -3464,24 +3490,32 @@ class Handler(SimpleHTTPRequestHandler):
             if op == "expand":
                 result = access_map.expand(env_id, q("node"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else None, ctx=q("ctx") or None, via=q("via") or None)
             elif op == "search":
-                result = access_map.search(env_id, q("kind"), q("q")[:100], as_of=as_of, within=q("within") or None)
+                result = access_map.search(env_id, q("kind"), q("q")[:100], as_of=as_of, within=q("within") or None, ctx=q("ctx") or None)
             elif op == "paths":
                 result = access_map.paths(env_id, q("root"), direction, as_of=as_of, after=q("after") or 0, limit=int(q("limit")) if q("limit").isdigit() else 50,
                                           detail=q("detail") == "1", review_only=q("review") == "1", review_first=q("first") == "review")
             else:
                 result = access_map.find(env_id, q("root"), direction, as_of=as_of, q=q("q")[:100] or None, target=q("target") or None)
+        except access_map.Building as exc:
+            return self._send_json(200, {"state": "building", "started_at": (exc.info or {}).get("started"), "failed": bool((exc.info or {}).get("error")),
+                                         "message": "Building the access map from the latest snapshots."})
         except ValueError as exc:   # BadRequest is a ValueError
             return self._send_json(400, {"error": str(exc)})
         _o, _e, actor_email, actor_sub = self._caller()
-        if op == "expand" and q("root") == "1":
-            self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": q("node")[:140], "dir": direction, "found": result is not None})
+        # What is audited is decided here, never by the client: any expand that is not a step down from an already open map (it names no `via`, or it names
+        # itself as the start) is the opening of a map, whatever the caller sends. Repeats of the same opening within a minute are one line.
+        if op == "expand" and not q("ctx") and (not q("via") or q("via") == q("node")):
+            if _map_open_is_new((actor_email, actor_sub, env_id, q("node"), direction, as_of)):
+                self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": q("node")[:140], "dir": direction, "found": result is not None})
         elif op == "search":
             self._log_audit_event(actor_email, actor_sub, "access_map.search", {"name": name, "as_of": as_of, "kind": q("kind")[:20], "results": len((result or {}).get("results") or [])})
         elif op == "find":
             self._log_audit_event(actor_email, actor_sub, "access_map.find", {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction, "target": bool(q("target")),
                                                                               "results": len((result or {}).get("results") or (result or {}).get("paths") or [])})
-        elif op == "paths" and q("after") in ("", "0") and q("detail") != "1":
-            self._log_audit_event(actor_email, actor_sub, "access_map.list_read", {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction})
+        elif op == "paths" and q("after") in ("", "0"):
+            # the List (first page) and the detailed rows an export pages through (first page): both read the whole path list of one start
+            self._log_audit_event(actor_email, actor_sub, "access_map.export_read" if q("detail") == "1" else "access_map.list_read",
+                                  {"name": name, "as_of": as_of, "root": q("root")[:140], "dir": direction})
         if result is None:
             return self._send_json(404, {"error": "That item is not in the stored snapshots."})
         return self._send_json(200, result)
@@ -7298,6 +7332,8 @@ def main():
         monitor.degraded_reasons.append({"part": "database", "why": "The archive could not be opened at start-up."})
         monitor.breaker.note_failure(); monitor.breaker.note_failure(); monitor.breaker.note_failure()
     _install_health_hooks()
+    import access_map
+    access_map.set_background(True)    # 5.62.0: an Access map that is not built yet is built in the background; requests answer "building" at once
     monitor.start_up()
     monitor.marker.install_hooks(log_fn=_health_log, updater_switching_fn=obs_health.updater_switching)
     _sweep_orphaned_scans()

@@ -1,6 +1,6 @@
 import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upgradeOutage'
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
-import type { MapDir, MapExpandResponse, MapFindResponse, MapKind, MapPathsResponse, MapSearchResponse } from '../types/accessMap'
+import type { MapBuilding, MapDir, MapExpandResponse, MapFindResponse, MapKind, MapPathsResponse, MapSearchResponse } from '../types/accessMap'
 import type {
   AccessControlConfig,
   AccessControlSaveResponse,
@@ -805,19 +805,19 @@ function mapQuery(params: Record<string, string | number | null | undefined>): s
   return q.toString()
 }
 
-export function fetchMapExpand(environment: string, p: { node: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; ctx?: string | null; root?: boolean; via?: string | null }): Promise<MapExpandResponse> {
+export function fetchMapExpand(environment: string, p: { node: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; ctx?: string | null; root?: boolean; via?: string | null }): Promise<MapExpandResponse | MapBuilding> {
   return apiFetch(envPath(environment, `access_map/expand?${mapQuery({ node: p.node, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, ctx: p.ctx, root: p.root ? 1 : undefined, via: p.via })}`))
 }
 
-export function fetchMapSearch(environment: string, p: { kind: MapKind; q: string; asOf?: string | null; within?: string | null }): Promise<MapSearchResponse> {
-  return apiFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within })}`))
+export function fetchMapSearch(environment: string, p: { kind: MapKind; q: string; asOf?: string | null; within?: string | null; ctx?: string | null }): Promise<MapSearchResponse | MapBuilding> {
+  return apiFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within, ctx: p.ctx })}`))
 }
 
-export function fetchMapPaths(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; detail?: boolean; review?: boolean; reviewFirst?: boolean }): Promise<MapPathsResponse> {
+export function fetchMapPaths(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; detail?: boolean; review?: boolean; reviewFirst?: boolean }): Promise<MapPathsResponse | MapBuilding> {
   return apiFetch(envPath(environment, `access_map/paths?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, detail: p.detail ? 1 : undefined, review: p.review ? 1 : undefined, first: p.reviewFirst ? 'review' : undefined })}`))
 }
 
-export function fetchMapFind(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; q?: string; target?: string }): Promise<MapFindResponse> {
+export function fetchMapFind(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; q?: string; target?: string }): Promise<MapFindResponse | MapBuilding> {
   return apiFetch(envPath(environment, `access_map/find?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, q: p.q, target: p.target })}`))
 }
 

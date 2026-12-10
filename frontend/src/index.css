@@ -603,3 +603,4 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 /* A halo in the ground colour, so a caption or a name stays readable where a link line passes behind it. */
 .amap-nd .lab, .amap-nd .sub, .amap-nd .also, .amap-cap, .amap-jn-count { paint-order: stroke; stroke: var(--map-ground); stroke-width: 4px; stroke-linejoin: round; }
 @media (max-width: 560px) { .amap-zoom button { width: 44px; height: 44px; } }
+.amap-lk.k-opa_unknown { stroke: var(--map-link); stroke-dasharray: 3 3; }

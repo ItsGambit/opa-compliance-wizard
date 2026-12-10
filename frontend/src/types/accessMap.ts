@@ -5,7 +5,7 @@ export type MapDir = 'out' | 'in'
 
 export type MapLinkKind =
   | 'member' | 'member_rule' | 'pushed' | 'push_error' | 'opa_only' | 'in_okta_only'
-  | 'opa_member' | 'named' | 'assignment' | 'grant'
+  | 'opa_member' | 'opa_unknown' | 'named' | 'assignment' | 'grant'
 
 export interface MapLink {
   kind: MapLinkKind
@@ -53,6 +53,10 @@ export interface MapSnapshots {
   as_of: string | null
   okta: { push: OktaPartState; rules: OktaPartState; has_push: boolean; mappings: number; unmatched_targets: number; partial_groups: string[] }
   index: { built_seconds: number; bytes_estimate: number }
+  /** Set while a newer map is being built and this answer comes from the older one. */
+  building?: { started_at: string } | null
+  /** Parts of the map's extra sealed items that did not fit in that snapshot (resources, assignments). */
+  sealed_partial?: string[]
 }
 
 export interface MapExpandResponse extends MapSnapshots {
@@ -95,3 +99,7 @@ export interface MapFindResponse extends MapSnapshots {
   policy_count?: number
   grants?: string[]
 }
+
+/** What every map route answers while the map for the newest snapshots is not built yet (and no older one is kept): the page says so and asks again. */
+export interface MapBuilding { state: 'building'; started_at: string | null; failed: boolean; message: string }
+export const isBuilding = (r: { state: string }): r is MapBuilding => r.state === 'building'
