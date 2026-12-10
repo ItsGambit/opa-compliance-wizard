@@ -32,7 +32,7 @@ export const MORE_H = 34
 export const SIBLING_GAP = 12
 export const ROOT_SIBLING_GAP = 20
 /** A name is cut (middle ellipsis keeping the end) only past this many lines; the whole name is in the tip and the details. */
-export const MAX_NAME_LINES = 3
+export const MAX_NAME_LINES = 4
 /** A stack of this width or wider is a small table (Name, Kind, Project, Resource group). */
 export const TABLE_MIN_W = 520
 /** Below this much room for the map the layout is the phone outline. */
@@ -102,7 +102,9 @@ export interface LaneItem {
 export interface Column { index: number; head: string; side: 'okta' | 'opa' | 'none'; x: number; w: number }
 
 export interface HalfBox { path: string; side: 'okta' | 'opa'; x: number; w: number }
-export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; alsoVia: number; cells?: string[]; review: boolean }
+export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; alsoVia: number; cells?: string[][]; review: boolean }
+/** The share of a table's width for Name, Kind, Project and Resource group. */
+export const TABLE_SHARES = [0.36, 0.12, 0.22, 0.30] as const
 
 export interface UnitBase { id: string; x: number; y: number; w: number; h: number; sh: number; kids: Unit[]; tail: string }
 export interface CardUnit extends UnitBase {
@@ -129,6 +131,7 @@ export interface PairUnit extends UnitBase {
 export interface StackUnit extends UnitBase {
   /** The header: one line, or two when the caption and the count do not fit side by side (the count drops under the caption). */
   headH: number
+  headLines: string[]
   countLine2: boolean
   type: 'stack'
   items: LaneItem[]
@@ -143,7 +146,7 @@ export interface StackUnit extends UnitBase {
   find: { parent: string; y: number; label: string } | null
 }
 export interface MoreUnit extends UnitBase { type: 'more'; parent: string; remaining: number; label: string; find: boolean }
-export interface NoteUnit extends UnitBase { type: 'note'; item: LaneItem }
+export interface NoteUnit extends UnitBase { type: 'note'; item: LaneItem; lines: string[] }
 export type Unit = CardUnit | PairUnit | StackUnit | MoreUnit | NoteUnit
 
 export interface Wire { d: string; kind: string; to: string[]; stem: boolean }
@@ -190,20 +193,27 @@ function pairable(a: LaneItem, kids: LaneItem[]): LaneItem | null {
 /** What a stack header calls its count: "3 servers" is the caller's words for the first row's kind. */
 const stackKey = (i: LaneItem): string => `${i.linkKind}|${i.caption}|${i.kind}`
 
-export function columnMetrics(n: number, W: number, weights: number[], lastStretch: boolean): { widths: number[]; gutter: number } {
-  const sum = weights.reduce((a, b) => a + b, 0)
+/** An empty lane (nothing drawn in it yet) keeps just enough room for its heading, so the lanes that hold cards get the width. */
+export const EMPTY_LANE_W = 104
+export function columnMetrics(n: number, W: number, weights: number[], lastStretch: boolean, empty: boolean[] = []): { widths: number[]; gutter: number } {
+  const w = weights.map((x, i) => (empty[i] ? 0.4 : x))
+  const sum = w.reduce((a, b) => a + b, 0)
+  const minOf = (i: number) => (empty[i] ? EMPTY_LANE_W : MIN_COL_W)
   let gut = MIN_GUTTER
   let unit = (W - 2 * PAD - (n - 1) * gut) / sum
   let widths: number[]
   if (unit > MAX_COL_W) {
     unit = MAX_COL_W
-    widths = weights.map(w => Math.floor(unit * Math.min(w, 1.15)))
+    widths = w.map((x, i) => Math.max(minOf(i), Math.floor(unit * Math.min(x, 1.15))))
     gut = Math.floor(Math.max(40, Math.min(MAX_GUTTER, ((W - 2 * PAD - widths.reduce((a, b) => a + b, 0)) / Math.max(1, n - 1)) * 0.5)))
     const used = widths.reduce((a, b) => a + b, 0) + (n - 1) * gut
-    if (lastStretch) widths[n - 1] = Math.min(LAST_COL_MAX, widths[n - 1] + (W - 2 * PAD - used))
+    if (lastStretch && !empty[n - 1]) widths[n - 1] = Math.min(LAST_COL_MAX, widths[n - 1] + (W - 2 * PAD - used))
   } else {
-    unit = Math.max(MIN_COL_W, unit)
-    widths = weights.map(w => Math.floor(unit * w))
+    // the lanes that hold cards share what the empty ones do not need
+    const emptyW = w.reduce((a, _x, i) => a + (empty[i] ? minOf(i) : 0), 0)
+    const fullSum = w.reduce((a, x, i) => a + (empty[i] ? 0 : x), 0) || 1
+    const per = Math.max(MIN_COL_W, (W - 2 * PAD - (n - 1) * gut - emptyW) / fullSum)
+    widths = w.map((x, i) => (empty[i] ? minOf(i) : Math.floor(Math.min(per * x, MAX_COL_W * 1.15))))
   }
   return { widths, gutter: Math.floor(gut) }
 }
@@ -212,7 +222,8 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
   const n = Math.max(o.heads.length, ...items.map(i => i.column + 1), 1)
   const heads = o.heads.concat(Array(Math.max(0, n - o.heads.length)).fill(''))
   const weights = o.weights ?? heads.map(() => 1)
-  const { widths, gutter } = columnMetrics(n, o.width, weights, true)
+  const usedCol = Array.from({ length: n }, (_, i) => items.some(it => it.column === i))
+  const { widths, gutter } = columnMetrics(n, o.width, weights, true, usedCol.map(u => !u))
   const xs: number[] = []
   let x = PAD
   for (let i = 0; i < n; i++) { xs.push(x); x += widths[i] + gutter }
@@ -230,7 +241,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
   const nameChars = (w: number, withDisc: boolean) => charsFor(w - 2 * CARD_PAD_X - (withDisc ? DISC + DISC_GAP : 0), NAME_CHAR_W)
   const subChars = (w: number, withDisc: boolean) => charsFor(w - 2 * CARD_PAD_X - (withDisc ? DISC + DISC_GAP : 0), SUB_CHAR_W)
   const lines = (t: string, c: number, max = o.forExport ? 6 : MAX_NAME_LINES) => wrapName(t, c, max)
-  const capLines = (t: string, w: number, review = false) => (t ? breakName(t, charsFor(w - 2 * CARD_PAD_X - 28 - (review ? 18 : 0), SUB_CHAR_W + 0.4)).slice(0, 2) : [])
+  const capLines = (t: string, w: number, review = false) => (t ? breakName(t, charsFor(w - 2 * CARD_PAD_X - 28 - (review ? 18 : 0), SUB_CHAR_W + 0.4)) : [])
 
   const base = (id: string, col: number, w: number): UnitBase => ({ id, x: xs[col], y: 0, w, h: 0, sh: 0, kids: [], tail: id })
 
@@ -290,7 +301,9 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
       }
       if (it.type === 'note') {
         const w = widths[Math.min(it.column, n - 1)]
-        const u: NoteUnit = { ...base(`u${seq++}`, Math.min(it.column, n - 1), w), h: 62, sh: 62, tail: it.path, type: 'note', item: it }
+        const noteLines = breakName('Not members of the OPA group, so no path through it.', charsFor(w - 2 * CARD_PAD_X, SUB_CHAR_W))
+        const noteH = CARD_PAD_Y * 2 + NAME_LH + noteLines.length * SUB_LH
+        const u: NoteUnit = { ...base(`u${seq++}`, Math.min(it.column, n - 1), w), h: noteH, sh: noteH, tail: it.path, type: 'note', item: it, lines: noteLines }
         out.push(u); unitOf[it.path] = u; units.push(u)
         i += 1
         continue
@@ -333,25 +346,31 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const col = Math.min(run[0].column, n - 1)
     const w = widths[col]
     const table = w >= TABLE_MIN_W && run.some(r => r.kind === 'resource') ? ['Name', 'Kind', 'Project', 'Resource group'] : null
-    const nameW = table ? Math.round(w * 0.46) : w
+    const nameW = table ? Math.round(w * TABLE_SHARES[0]) : w
     const rows: RowBox[] = []
     const first0 = run[0]
     const total = run.length
     const countGuess = `${total + 25} servers, ${run.filter(r => r.review).length} to review`
-    const line2 = (first0.caption.length + countGuess.length) * SUB_CHAR_W + CARD_PAD_X * 2 + 28 + 24 > w
-    const headH = line2 ? STACK_HEAD_H + 16 : STACK_HEAD_H
+    // the caption is never cut: it wraps in the room beside the count, or the count drops under it
+    const room = w - 2 * CARD_PAD_X - 28
+    const side = breakName(first0.caption, charsFor(room - countGuess.length * SUB_CHAR_W - 12, SUB_CHAR_W + 0.4))
+    const line2 = side.length > 1
+    const headLines = line2 ? breakName(first0.caption, charsFor(room, SUB_CHAR_W + 0.4)) : side
+    const headH = Math.max(STACK_HEAD_H, 12 + headLines.length * SUB_LH + (line2 ? SUB_LH : 0) + 2)
     let y = headH + (table ? TABLE_HEAD_H : 0)
     for (const r of run) {
       const nl = lines(r.title, nameChars(nameW, true))
       const sub = table ? '' : r.sub
       const subN = sub ? breakName(sub, subChars(w, true)).length : 0
-      const h = ROW_PAD_Y * 2 + Math.max(DISC - 6, nl.length * NAME_LH + subN * SUB_LH + (r.alsoVia ? SUB_LH : 0) + (r.review ? SUB_LH : 0))
-      rows.push({ path: r.path, y, h, nameLines: nl, sub, alsoVia: r.alsoVia, review: r.review, cells: table ? [r.kindLabel ?? '', r.project ?? '', r.resourceGroup ?? ''] : undefined })
+      const cellLines = table ? [r.kindLabel ?? '', r.project ?? '', r.resourceGroup ?? ''].map((c, ci) => (c ? breakName(c, charsFor(w * TABLE_SHARES[ci + 1] - 8, SUB_CHAR_W)) : [''])) : undefined
+      const cellH = cellLines ? Math.max(...cellLines.map(c => c.length)) * SUB_LH : 0
+      const h = ROW_PAD_Y * 2 + Math.max(DISC - 6, nl.length * NAME_LH + subN * SUB_LH + (r.alsoVia ? SUB_LH : 0) + (r.review ? SUB_LH : 0), cellH + (r.review ? SUB_LH : 0))
+      rows.push({ path: r.path, y, h, nameLines: nl, sub, alsoVia: r.alsoVia, review: r.review, cells: cellLines })
       y += h
     }
     const first = run[0]
     const review = run.some(r => r.review)
-    const u: StackUnit = { ...base(`u${seq++}`, col, w), h: y, sh: y, tail: first.path, type: 'stack', items: run, rows, headCaption: first.caption, headH, countLine2: line2, linkKind: first.linkKind, review, countText: '', table, more: null, find: null }
+    const u: StackUnit = { ...base(`u${seq++}`, col, w), h: y, sh: y, tail: first.path, type: 'stack', items: run, rows, headCaption: first.caption, headLines, headH, countLine2: line2, linkKind: first.linkKind, review, countText: '', table, more: null, find: null }
     return u
   }
 

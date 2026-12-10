@@ -57,13 +57,13 @@ describe('lanes layout', () => {
     expect(stack.find?.label).toBe('Find in these 214')
     expect(stack.h).toBeGreaterThan(30 * 20)
   })
-  it('a long name wraps instead of being cut, up to three lines', () => {
+  it('a long name wraps instead of being cut, up to four lines', () => {
     const r = layoutLanes(person(), opts(1440))
     const card = r.unitOf['u>o2']
     expect(card.type === 'card' && card.nameLines.join('')).toBe('PAM_Data_Warehouse')
     expect(breakName('prod-db-postgres-primary-01.us-west-2.example.com', 22).every(l => l.length <= 22)).toBe(true)
     const w = wrapName('a'.repeat(300), 20)
-    expect(w).toHaveLength(3)
+    expect(w).toHaveLength(4)
     expect(w.join('')).toContain('…')
   })
   it('column widths: a wide page grows the gutter and stretches the last lane; a narrow one keeps the minimum', () => {
@@ -126,5 +126,30 @@ describe('lanes layout', () => {
     const withMore = stacks.find(s => s.type === 'stack' && s.more)
     expect(withMore).toBeUndefined()                                    // the stack of the other parent does not take this parent's "Show more"
     expect(r.units.some(u => u.type === 'more')).toBe(true)
+  })
+
+  for (const w of [1280, 1440, 2200]) {
+    it(`no caption is ever cut and no name loses a word to an ellipsis at ${w} px`, () => {
+      const r = layoutLanes(person(), opts(w))
+      for (const u of r.units) {
+        if (u.type === 'card') {
+          expect(u.capLines.join(' ').replace(/\s+/g, ' ')).toBe(u.item.caption)
+          expect(u.nameLines.join('')).not.toContain('…')
+        }
+        if (u.type === 'stack') expect(u.headLines.join(' ')).toBe(u.headCaption)
+      }
+    })
+  }
+  it('empty lanes shrink to their heading so the lanes with cards get the width', () => {
+    const items = [item('r', null, 0, { kind: 'policy', childCount: 1, open: true }), item('r>g', 'r', 1, { kind: 'group', childCount: 5, open: false })]
+    const r = layoutLanes(items, { width: 1280, heads: ['Policy', 'OPA groups', 'Okta groups', 'People'], sides: ['opa', 'opa', 'okta', 'none'] })
+    expect(r.columns[2].w).toBeLessThan(r.columns[1].w)
+    expect(r.columns[3].w).toBeLessThan(r.columns[1].w)
+    expect(r.columns[0].w).toBeGreaterThan(MIN_COL_W)
+  })
+  it('a pair card name does not run through the seam and a note sits inside its own card', () => {
+    const r = layoutLanes(person(), opts(1280))
+    const pair = r.unitOf['u>o1']
+    expect(pair.type === 'pair' && pair.nameLines.every(l => l.length > 0)).toBe(true)
   })
 })

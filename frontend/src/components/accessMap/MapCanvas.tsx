@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
-import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, stackNoun, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, TABLE_SHARES, stackNoun, breakName, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
 import { findPath, type MapTree, type VisibleItem, type VNode } from '../../utils/accessMapTree'
 import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -85,7 +85,7 @@ export function MapCanvas(p: CanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.rootPath, p.fitSignal])
 
-  const height = p.forExport ? layout.height + HEAD_H : Math.max(240, layout.height * pz.k + 4)
+  const height = p.forExport ? layout.height + HEAD_H : Math.max(240, layout.height * pz.k + 56)       // room under the last row for the zoom control
 
   const visible = useMemo(() => {
     const m = new Map<string, VisibleItem>()
@@ -437,7 +437,9 @@ function PairMark({ u, tree, setTip, onSelect, forExport, state }: MarkProps & {
   return (
     <g className={dim ? 'amap-dim' : undefined}>
       <rect className={`box amap-card amap-pair ${review ? 'is-review' : ''}`} x={u.x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={12} />
-      <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={u.y + 4} y2={u.y + u.h - 4} />
+      {/* the seam runs beside the captions and the counts, never through the name that spans both halves */}
+      <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={u.y + 4} y2={y0 + viaH - 2} />
+      <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={rowY - 2} y2={u.y + u.h - 4} />
       {half(0, u.a, na, sa, u.capA)}
       {half(1, u.b, nb, sb, u.capB)}
       {u.nameLines.map((l, i) => <text key={i} className="lab" pointerEvents="none" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(u.nameLines, na.label) && <title>{na.label}</title>}</text>)}
@@ -451,8 +453,6 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
   if (!first) return null
   const allDim = u.items.every(i => state(i.path).dimmed)
   const x = u.x
-  const capChars = charsFor(u.w - 2 * CARD_PAD_X - 80, 6.4)
-  const cap = breakName(u.headCaption, capChars)[0] ?? ''
   const reviewN = u.items.filter(i => i.review).length
   const count = u.items.length + (u.more?.remaining ?? 0)
   const nameX = x + CARD_PAD_X + 22
@@ -460,9 +460,9 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
     <g className={allDim ? 'amap-dim' : undefined}>
       <rect className={`box amap-card amap-stack ${u.review ? 'is-review' : ''}`} x={x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={u.items[0].round ? 12 : 4} />
       <Sample kind={u.linkKind} x={x + CARD_PAD_X} y={u.y + 15} review={u.review} />
-      <text className={`amap-cap ${u.review ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28} y={u.y + 19}>{cap}</text>
-      <text className="amap-cap amap-cnt" x={u.countLine2 ? x + CARD_PAD_X + 28 : x + u.w - CARD_PAD_X} y={u.y + (u.countLine2 ? 35 : 19)} textAnchor={u.countLine2 ? 'start' : 'end'}>{stackNoun(u.items[0], count)}{reviewN ? `, ${reviewN} to review` : ''}</text>
-      {u.table && <g aria-hidden="true">{u.table.map((h, i) => <text key={h} className="amap-th" x={x + (i === 0 ? nameX - x : Math.round(u.w * 0.46) + CARD_PAD_X + (i - 1) * Math.round(u.w * 0.18))} y={u.y + u.headH + 14}>{h}</text>)}</g>}
+      {u.headLines.map((l, i) => <text key={i} className={`amap-cap ${u.review ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28} y={u.y + 19 + i * SUB_LH}>{l}</text>)}
+      <text className="amap-cap amap-cnt" x={u.countLine2 ? x + CARD_PAD_X + 28 : x + u.w - CARD_PAD_X} y={u.y + 19 + (u.countLine2 ? u.headLines.length * SUB_LH : 0)} textAnchor={u.countLine2 ? 'start' : 'end'}>{stackNoun(u.items[0], count)}{reviewN ? `, ${reviewN} to review` : ''}</text>
+      {u.table && <g aria-hidden="true">{u.table.map((h, i) => <text key={h} className="amap-th" x={x + (i === 0 ? nameX - x : tableX(u.w, i))} y={u.y + u.headH + 14}>{h}</text>)}</g>}
       {u.rows.map((r, ri) => {
         const it = u.items[ri]
         const n = tree.nodes[r.path]?.node
@@ -477,7 +477,7 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
             <line className="rowrule" x1={x + 1} x2={x + u.w - 1} y1={ry} y2={ry} />
             <Icon className="gl" x={x + CARD_PAD_X} y={ry + ROWP} width={15} height={15} strokeWidth={2} aria-hidden="true" />
             {r.nameLines.map((l, i) => <text key={i} className="lab is-row" x={nameX} y={ry + ROWP + 12 + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(r.nameLines, n.label) && <title>{n.label}</title>}</text>)}
-            {r.cells && r.cells.map((c, i) => <text key={i} className="sub" x={x + Math.round(u.w * 0.46) + CARD_PAD_X + i * Math.round(u.w * 0.18)} y={ry + ROWP + 12}>{c}</text>)}
+            {r.cells && r.cells.map((cl, i) => cl.map((t, j) => <text key={`${i}-${j}`} className="sub" x={x + tableX(u.w, i + 1)} y={ry + ROWP + 12 + j * SUB_LH}>{t}</text>))}
             {r.sub && <text className={`sub ${it.review ? 'is-review' : ''}`} x={nameX} y={ry + ROWP + 12 + r.nameLines.length * NAME_LH - 2}>{r.sub}</text>}
             {r.review && <><TriangleAlert className="amap-warn-ic" x={nameX} y={ry + r.h - ROWP - 13} width={12} height={12} aria-hidden="true" /><text className="sub is-review" x={nameX + 16} y={ry + r.h - ROWP - 2}>To review</text></>}
             {r.alsoVia ? <text className="also" x={nameX} y={ry + r.h - ROWP - 1 - (r.review ? SUB_LH : 0)}>Also via {plural(r.alsoVia, 'more path', 'more paths')}</text> : null}
@@ -503,6 +503,8 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
   )
 }
 const ROWP = 7
+/** The left edge of table column `i` (0 is the name) in a stack `w` wide. */
+const tableX = (w: number, i: number): number => CARD_PAD_X + Math.round(w * TABLE_SHARES.slice(0, i).reduce((a, b) => a + b, 0)) - (i === 0 ? 0 : 0)
 
 function MoreMark({ u, onLoadMore, onFindInGroup, focused, findFocused }: { u: MoreUnit; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; focused: boolean; findFocused: boolean }) {
   return (
@@ -522,12 +524,11 @@ function MoreMark({ u, onLoadMore, onFindInGroup, focused, findFocused }: { u: M
 }
 
 function NoteMark({ u }: { u: NoteUnit }) {
-  const lines = breakName('Not members of the OPA group, so no path through it.', charsFor(u.w - 20, 6.4)).slice(0, 3)
   return (
     <g className="amap-more is-note" data-testid="in-okta-only-note">
-      <rect x={u.x} y={u.y + 2} width={u.w} height={26} rx={13} />
-      <text className="is-review" x={u.x + u.w / 2} y={u.y + 19} textAnchor="middle">{(u.item.count ?? 0).toLocaleString()} in Okta only, not in OPA</text>
-      {lines.map((l, i) => <text key={i} className="sub" x={u.x + 4} y={u.y + 44 + i * SUB_LH}>{l}</text>)}
+      <rect x={u.x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={6} />
+      <text className="is-review" x={u.x + CARD_PAD_X} y={u.y + CARD_PAD_Y + 12}>{(u.item.count ?? 0).toLocaleString()} in Okta only, not in OPA</text>
+      {u.lines.map((l, i) => <text key={i} className="sub" x={u.x + CARD_PAD_X} y={u.y + CARD_PAD_Y + 12 + NAME_LH + i * SUB_LH}>{l}</text>)}
     </g>
   )
 }
