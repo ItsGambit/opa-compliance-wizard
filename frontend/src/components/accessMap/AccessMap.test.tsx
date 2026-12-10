@@ -222,7 +222,8 @@ describe('Access map: views and export', () => {
 
   it('without a start item it asks for one and makes no map call', async () => {
     renderWithClient(<AccessMap environment="prod-example" route={{ start: null, dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
-    expect(await screen.findByText(/Pick a person, a group, a policy or a server/)).toBeTruthy()
+    expect(await screen.findByText('Pick where to start')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /^(Person|OPA group|Okta group|Policy|Resource group|Project|Server or other resource)$/ }).length).toBeGreaterThanOrEqual(7)
     expect(vi.mocked(fetchMapExpand)).not.toHaveBeenCalled()
   })
 })

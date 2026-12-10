@@ -24,6 +24,8 @@ import { MapList } from './MapList'
 import { legendFor } from './mapLegend'
 import { bakeSvg, composeExportSvg, downloadPng, lightHost, printPage } from './mapExport'
 import { createRoot } from 'react-dom/client'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { addRecent, clearRecent, readPane, readRecent, writePane, type RecentStart } from '../../utils/accessMapPrefs'
 
 // The Access map tab of the Access Explorer (5.62.0, tracker #158): pick a person, an Okta group, an OPA group, a policy or a server, and see
 // every CONFIGURED path to the other end of the chain, drawn left to right and as a list. It reads the sealed snapshots only, one node's
@@ -97,6 +99,10 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const [announce, setAnnounce] = useState('')
   const [reviewOnly, setReviewOnly] = useState(false)
   const [reviewCursor, setReviewCursor] = useState(0)
+  const [reviewLine, setReviewLine] = useState<string | null>(null)
+  const [findCursor, setFindCursor] = useState(0)
+  const [paneWidth, setPaneWidth] = useState(readPane)
+  const [recent, setRecent] = useState<RecentStart[]>(() => readRecent(environment))
   const generation = useRef(0)
   const listOpenedRef = useRef(false)
 
@@ -274,11 +280,19 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       const chains = r.paths ?? []
       setTree(cur => (cur ? mergeChains(cur, chains, target.label) : cur))
       const sentence = findAnswer(target.label, r.total_paths ?? 0, r.policy_count ?? 0, r.grants ?? [], r.not_counted ? { reason: r.not_counted, paths: r.uncounted_paths ?? 0 } : undefined)
-      setFindStatus(sentence); say(sentence); setFindResults(null); setFindText(''); setGroupFind(null); setGroupResults(null); setGroupText('')
+      setFindStatus(sentence); setFindCursor(0); say(sentence); setFindResults(null); setFindText(''); setGroupFind(null); setGroupResults(null); setGroupText('')
       if (view === 'map' && (r.total_paths ?? 0) > (r.shown_paths ?? 0)) say(`${sentence} The map draws ${r.shown_paths} of them; the List has every path.`)
     } catch (e) { say(`Find failed: ${(e as Error).message}`) }
   }
-  const clearFindNow = () => { setTree(cur => (cur ? clearFind(cur) : cur)); setFindStatus(null); say('Find cleared') }
+  const clearFindNow = () => { setTree(cur => (cur ? clearFind(cur) : cur)); setFindStatus(null); setFindCursor(0); say('Find cleared') }
+  // the paths of the answer, in drawing order: Previous and Next walk the places the item appears
+  const findHits = useMemo(() => (tree?.find ? items.filter(i => i.type === 'node' && tree.find!.hits.has(i.path)).map(i => i.path) : []), [items, tree])
+  const stepFind = (by: number) => {
+    if (!findHits.length) return
+    const i = (findCursor + by + findHits.length) % findHits.length
+    setFindCursor(i); select(findHits[i])
+    say(`Path ${i + 1} of ${findHits.length}${i === 0 && by > 0 && findHits.length > 1 && findCursor === findHits.length - 1 ? ', back at the first' : ''}`)
+  }
 
   // -- details --------------------------------------------------------------------------------------------------------------------
   const selChain = tree && selected ? chainOf(tree, selected) : null
@@ -291,13 +305,18 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const select = (path: string) => { setSelected(path); setFocusPath(path) }
   const closeDetails = () => { const p = selected; setSelected(null); if (p) setFocusPath(p); setTimeout(() => wrap.current?.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(p ?? '')}"]`)?.focus(), 0) }
 
+  useEffect(() => {
+    if (state === 'ok' && root && start) { addRecent(environment, { key: start, dir, label: root.label, kind: root.container ?? root.kind }); setRecent(readRecent(environment)) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, start, dir, root?.label])
+
   // -- picking where to start -----------------------------------------------------------------------------------------------------
   const setStart = (key: string | null, nextDir?: MapDir, container?: MapNode['container']) => {
     const kind = key ? (key.split(':')[0] as MapKind) : 'user'
     const allowed = directionsFor(kind, container)
     const d = nextDir && allowed.includes(nextDir) ? nextDir : allowed.includes(dir) ? dir : allowed[0]
     onRoute({ start: key, dir: d, asOf })
-    setFindStatus(null); setReviewOnly(false)
+    setFindStatus(null); setReviewOnly(false); setReviewLine(null); setReviewCursor(0); setFindCursor(0)
   }
   const startFromHere = (n: MapNode) => { setSelected(null); setStart(n.key, directionsFor(n.kind, n.container).includes(dir) ? dir : directionsFor(n.kind, n.container)[0], n.container) }
 
@@ -308,7 +327,10 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     if (!reviewPaths.length) { say('No item to review is drawn. Open more branches, or use the List.'); return }
     const p = reviewPaths[reviewCursor % reviewPaths.length]
     setReviewCursor(c => c + 1); select(p)
-    say(`${tree?.nodes[p].node.label}: to review`)
+    const n = tree!.nodes[p].node
+    const line = `To review, ${(reviewCursor % reviewPaths.length) + 1} of ${reviewPaths.length}: ${n.label}. ${n.link?.reason ?? ''}`.trim()
+    setReviewLine(line)
+    say(line)
   }
 
   // -- export ---------------------------------------------------------------------------------------------------------------------
@@ -424,16 +446,92 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const [pickKind, setPickKind] = useState<MapSearchKind>(kindNow)
   useEffect(() => { if (start) setPickKind(((root?.container ?? start.split(':')[0]) as MapSearchKind)) }, [start, root?.container])
 
+  const bar = (
+    <div className={view === 'map' ? 'amap-bar' : 'card p-3'} data-testid="map-bar">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="m-0 text-[0.9375rem]" data-testid="map-summary" data-for={`${start}|${dir}|${asOf ?? ''}`} data-counted={summary ? 'yes' : 'no'} role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
+        {totals && totals.review_rows > 0 && (
+          <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : undefined} onClick={stepReview}>
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
+          </button>
+        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          <label className="relative">
+            <span className="sr-only">Find in this map</span>
+            <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
+            <input className="text-input pl-8 w-64 max-w-full" role="combobox" aria-expanded={!!findResults} aria-controls="amap-find-list" aria-autocomplete="list" aria-activedescendant={findNav.activeId('amap-find-list')} placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} onKeyDown={findNav.onKeyDown} aria-describedby="amap-find-help" />
+          </label>
+          {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
+        </div>
+      </div>
+      {findStatus && (
+        <div className="amap-answer" data-testid="find-answer-bar">
+          <p className="m-0 text-sm flex-1 min-w-60" role="status" data-testid="find-answer">{findStatus}</p>
+          {findHits.length > 1 && (
+            <div className="flex items-center gap-1.5" role="group" aria-label="Paths to this item">
+              <span className="text-xs text-text-dim" aria-live="off">Path {findCursor + 1} of {findHits.length}</span>
+              <button type="button" className="btn-secondary !px-0 w-9 h-9 min-h-11 sm:min-h-9 justify-center" aria-label="Previous path" onClick={() => stepFind(-1)}><ChevronLeft size={14} aria-hidden="true" /></button>
+              <button type="button" className="btn-secondary !px-0 w-9 h-9 min-h-11 sm:min-h-9 justify-center" aria-label="Next path" onClick={() => stepFind(1)}><ChevronRight size={14} aria-hidden="true" /></button>
+            </div>
+          )}
+        </div>
+      )}
+      {reviewLine && view === 'map' && <p className="amap-reviewline" data-testid="review-line">{reviewLine}</p>}
+    </div>
+  )
+  const barRest = (
+    <>
+          <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
+      {findResults && <ComboList id="amap-find-list" label="Find results" items={findResults} active={findNav.active} onPick={r => void chooseFind(r)} empty={`Nothing on this map matches “${findText.trim()}”.`} problem={findProblem} showKind testId="find-results" className="amap-pop m-0 p-1 list-none max-h-64 overflow-auto" />}
+      {groupFind && (
+        <div className="card p-3 flex flex-col gap-2" data-testid="group-find">
+          <label className="text-sm font-medium" htmlFor="amap-group-find">Find a {dir === 'in' ? 'person' : 'resource'} in {tree?.nodes[groupFind]?.node.label}</label>
+          <div className="flex gap-2"><input id="amap-group-find" className="text-input flex-1" value={groupText} onChange={e => setGroupText(e.target.value)} autoFocus /><button type="button" className="btn-secondary" onClick={() => { setGroupFind(null); setGroupText('') }}>Close</button></div>
+          {groupResults && <ul className="m-0 p-0 list-none">{groupResults.length === 0 && <li className="text-sm text-text-dim">No match.</li>}{groupResults.map(r => <li key={r.key}><button type="button" className="w-full text-left px-2 py-1 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}>{r.label}<span className="ml-2 text-xs text-text-faint">{r.sub}</span></button></li>)}</ul>}
+        </div>
+      )}
+      {tree?.limitReached && <p className="m-0 px-3 py-2 rounded border border-warn/40 bg-warn/10 text-sm" role="status">This map is at its limit of {NODE_CEILING} items. Close a branch, or use the List view, which has every path.</p>}
+
+    </>
+  )
+  const detailsMode: 'pane' | 'dock' | 'sheet' = compact ? 'sheet' : width >= 1700 ? 'pane' : 'dock'
+  const detailsEl = selChain && selNode ? <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} mode={detailsMode} paneWidth={paneWidth} onPaneWidth={w => { setPaneWidth(w); writePane(w) }} onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} /> : null
+
   return (
     <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map" data-map-state={state}>
       <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null} rootContainer={root?.container}
         onStart={(key, d, container) => setStart(key, d, container)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
         view={view} onView={v => { setView(v); if (v === 'map' && compact) setTimeout(() => wrap.current?.querySelector('[data-testid="map-canvas"]')?.scrollIntoView?.({ block: 'start' }), 80) }} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
 
-      {state === 'idle' && <div className="card p-6 text-sm text-text-dim" role="status">Pick a person, a group, a policy or a server above to see every configured path to the other end of the chain. {CONFIG_SHORT}.</div>}
+      {state === 'idle' && (
+        <div className="card p-5 flex flex-col gap-4" data-testid="map-empty">
+          <div>
+            <h2 className="m-0 text-base font-semibold">Pick where to start</h2>
+            <p className="m-0 mt-1 text-sm text-text-dim">Start from a person, a group, a policy or a server to see every configured path to the other end of the chain. {CONFIG_SHORT}.</p>
+          </div>
+          <ul className="amap-tiles" aria-label="Choose what to start from">
+            {START_KINDS.map(k => (
+              <li key={k.value}><button type="button" className="amap-tile" onClick={() => { setPickKind(k.value); document.getElementById('amap-q')?.focus() }}>{k.label}</button></li>
+            ))}
+          </ul>
+          {recent.length > 0 && (
+            <section aria-labelledby="amap-recent-h">
+              <div className="flex items-center justify-between gap-3">
+                <h3 id="amap-recent-h" className="m-0 text-[0.8125rem] font-semibold text-text-dim">Opened recently</h3>
+                <button type="button" className="text-xs text-accent-text underline underline-offset-2 min-h-11 sm:min-h-6" onClick={() => { clearRecent(environment); setRecent([]) }}>Clear</button>
+              </div>
+              <ul className="m-0 mt-1 p-0 list-none flex flex-wrap gap-2">
+                {recent.map(r => <li key={`${r.key}|${r.dir}`}><button type="button" className="amap-tile is-recent" onClick={() => onRoute({ start: r.key, dir: r.dir, asOf })}>{r.label}<span className="text-text-faint"> · {DIR_LABEL[r.dir].toLowerCase()}</span></button></li>)}
+              </ul>
+              <p className="m-0 mt-1.5 text-xs text-text-faint">Kept for the person signed in on this browser only. Log out removes them.</p>
+            </section>
+          )}
+        </div>
+      )}
       {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the map…</div>}
       {state === 'building' && (
         <div className="card p-6 text-sm text-text-dim text-center" role="status" data-testid="map-building">
+          {!buildFailed && <div className="amap-building-bar" aria-hidden="true"><span /></div>}
           {buildFailed
             ? <><strong className="text-text">The access map could not be built from the latest snapshots.</strong> It will try again in a moment. If this stays, open System health.</>
             : <><strong className="text-text">Building the access map from the latest snapshots…</strong>{buildingSince ? ` (started ${formatDateTimeZone(buildingSince)})` : ''} This page opens by itself when it is ready; a large organisation can take a minute or two.</>}
@@ -453,44 +551,18 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             <span>{CONFIG_SHORT}</span>
           </div>
           <MapNotices compact={compact} notices={notices} />
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="m-0 text-[0.9375rem]" data-testid="map-summary" data-for={`${start}|${dir}|${asOf ?? ''}`} data-counted={summary ? 'yes' : 'no'} role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
-            {totals && totals.review_rows > 0 && (
-              <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : undefined} onClick={stepReview}>
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
-              </button>
-            )}
-            <div className="ml-auto flex items-center gap-1.5">
-              <label className="relative">
-                <span className="sr-only">Find in this map</span>
-                <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
-                <input className="text-input pl-8 w-64 max-w-full" role="combobox" aria-expanded={!!findResults} aria-controls="amap-find-list" aria-autocomplete="list" aria-activedescendant={findNav.activeId('amap-find-list')} placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} onKeyDown={findNav.onKeyDown} aria-describedby="amap-find-help" />
-              </label>
-              {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
-            </div>
-          </div>
-          <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
-          {findResults && <ComboList id="amap-find-list" label="Find results" items={findResults} active={findNav.active} onPick={r => void chooseFind(r)} empty="No match under this start. Try fewer letters." problem={findProblem} showKind testId="find-results" className="card m-0 p-1 list-none max-h-64 overflow-auto" />}
-          {findStatus && <p className="m-0 px-3 py-2 rounded border border-accent-border bg-accent-dim text-sm" role="status" data-testid="find-answer">{findStatus}</p>}
-          {groupFind && (
-            <div className="card p-3 flex flex-col gap-2" data-testid="group-find">
-              <label className="text-sm font-medium" htmlFor="amap-group-find">Find a {dir === 'in' ? 'person' : 'resource'} in {tree.nodes[groupFind]?.node.label}</label>
-              <div className="flex gap-2"><input id="amap-group-find" className="text-input flex-1" value={groupText} onChange={e => setGroupText(e.target.value)} autoFocus /><button type="button" className="btn-secondary" onClick={() => { setGroupFind(null); setGroupText('') }}>Close</button></div>
-              {groupResults && <ul className="m-0 p-0 list-none">{groupResults.length === 0 && <li className="text-sm text-text-dim">No match.</li>}{groupResults.map(r => <li key={r.key}><button type="button" className="w-full text-left px-2 py-1 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}>{r.label}<span className="ml-2 text-xs text-text-faint">{r.sub}</span></button></li>)}</ul>}
-            </div>
-          )}
-          {tree.limitReached && <p className="m-0 px-3 py-2 rounded border border-warn/40 bg-warn/10 text-sm" role="status">This map is at its limit of {NODE_CEILING} items. Close a branch, or use the List view, which has every path.</p>}
-
           {view === 'map' ? (
-            <div className="flex flex-col">
-              <div className={`flex ${compact ? 'flex-col' : 'flex-row'} items-stretch`}>
+            <div className="amap-frame" data-testid="map-frame">
+              {bar}
+              {barRest}
+              <div className={`flex ${detailsMode === 'pane' ? 'flex-row' : 'flex-col'} items-stretch`}>
                 <div className="min-w-0 flex-1 flex flex-col">
                   <MapCanvas tree={tree} items={items} dir={dir} hasOkta={hasOkta} rootKind={rootKind} selectedPath={selected} focusPath={focusPath} phone={compact}
                     onFocusPath={setFocusPath} onSelect={select} onToggle={toggle} onLoadMore={loadMore} onFindInGroup={p => { setGroupFind(p); setGroupText('') }} onAnnounce={say} fitSignal={fitSignal} />
                   {!hasOkta && (okta?.push.state === 'never_captured' || okta?.push.state === 'ok' || !okta) && (
-                    <p className="m-0 px-3.5 py-2.5 border border-t-0 border-border-sub bg-warn-soft text-[0.8125rem] text-text" data-testid="stage-a-note"><strong className="text-warn">{STAGE_A_NOTE_TITLE}</strong> {STAGE_A_NOTE}</p>
+                    <p className="m-0 px-3.5 py-2.5 border-t border-border-sub bg-warn-soft text-[0.8125rem] text-text" data-testid="stage-a-note"><strong className="text-warn">{STAGE_A_NOTE_TITLE}</strong> {STAGE_A_NOTE}</p>
                   )}
-                  <div className="amap-canvas !rounded-t-none border-t-0 px-3.5 py-2.5 flex flex-col gap-1.5">
+                  <div className="px-3.5 py-2.5 flex flex-col gap-1.5 border-t border-border-sub">
                     <ul className="amap-legend" aria-label="Legend" data-testid="map-legend">
                       {legend.map(l => <li key={l.id}><svg width="30" height="8" aria-hidden="true"><line x1="0" x2="30" y1="4" y2="4" stroke={`var(${l.token})`} strokeWidth={l.width ?? 2} strokeDasharray={l.dash} strokeLinecap="round" /></svg>{l.label}</li>)}
                       {hasOkta && <><li><svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In Okta</li><li><svg width="12" height="12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="3" fill="none" stroke="var(--color-border-input)" strokeWidth="1.25" /></svg>In OPA</li></>}
@@ -498,14 +570,19 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
                     <p className="m-0 text-xs text-text-faint">Up and Down move through the map in order. Right opens. Left closes or goes back. Enter opens details. Ctrl or Command with scroll zooms; drag to move.</p>
                   </div>
                 </div>
-                {selChain && selNode && !compact && <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} asSheet={false} onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} />}
+                {detailsMode === 'pane' && detailsEl}
               </div>
+              {detailsMode === 'dock' && detailsEl}
             </div>
           ) : (
-            <MapList rows={rows} dir={dir} totals={totals} rootLabel={root.label} hasOkta={hasOkta} reviewOnly={reviewOnly} onReviewOnly={setReviewOnly} hasMore={rowsNext !== null} onMore={() => void moreRows()} loading={rowsLoading || pathsFirst.isFetching} compact={compact}
-              onOpenNode={(n: MapChainNode) => { setView('map'); const hit = tree && Object.values(tree.nodes).find(v => v.node.key === n.key); if (hit) select(hit.path) }} />
+            <>
+              {bar}
+              {barRest}
+              <MapList rows={rows} dir={dir} totals={totals} rootLabel={root.label} hasOkta={hasOkta} reviewOnly={reviewOnly} onReviewOnly={setReviewOnly} hasMore={rowsNext !== null} onMore={() => void moreRows()} loading={rowsLoading || pathsFirst.isFetching} compact={compact}
+                onOpenNode={(n: MapChainNode) => { setView('map'); const hit = tree && Object.values(tree.nodes).find(v => v.node.key === n.key); if (hit) select(hit.path) }} />
+            </>
           )}
-          {selChain && selNode && compact && <MapDetails chain={selChain} dir={dir} resp={facts.data} loading={facts.isLoading} asSheet onClose={closeDetails} onStartFromHere={startFromHere} onOpenIn={onOpenTab} />}
+          {detailsMode === 'sheet' && detailsEl}
         </>
       )}
 

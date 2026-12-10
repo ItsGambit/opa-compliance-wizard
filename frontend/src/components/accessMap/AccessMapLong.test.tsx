@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
@@ -111,13 +111,22 @@ describe('Access map: details panel with long names', () => {
     expect(within(d).getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
 
-  it('is wider on a large screen (a clamp from 372 px up to 520 px) and the values get at least 60% of it', async () => {
+  it('docks under the map at 1440 px (the map keeps its width) and sits beside it, resizable in three steps, at 2200 px', async () => {
     await open('user:u1')
-    const d = await openDetails('user:u1')
-    expect(d.className).toContain('lg:w-[clamp(372px,26vw,520px)]')
-    // jsdom has no layout: the value share is structural. Each value is on its own full-width row inside the panel's padding (16 px each side).
-    const panel = 372
-    expect((panel - 32) / panel).toBeGreaterThan(0.6)
+    const dock = await openDetails('user:u1')
+    expect(dock.getAttribute('data-mode')).toBe('dock')
+    cleanup()
+    localStorage.clear()
+    await open('user:u1', 2200)
+    const pane = await openDetails('user:u1')
+    expect(pane.getAttribute('data-mode')).toBe('pane')
+    const grip = within(pane).getByRole('separator', { name: 'Details width' })
+    expect(grip.getAttribute('aria-valuenow')).toBe('432')
+    expect(grip.getAttribute('aria-valuetext')).toBe('Details width, 432 pixels, default')
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' })                                      // wider: the next snap
+    expect(within(screen.getByTestId('map-details')).getByRole('separator').getAttribute('aria-valuenow')).toBe('560')
+    fireEvent.keyDown(within(screen.getByTestId('map-details')).getByRole('separator'), { key: 'Home' })
+    expect(within(screen.getByTestId('map-details')).getByRole('separator').getAttribute('aria-valuenow')).toBe('360')
   })
 })
 

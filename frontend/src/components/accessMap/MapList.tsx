@@ -8,7 +8,7 @@ import { Badge } from '../ui/Badge'
 // reaches many resources, and says how many in its Paths column). It is the full alternative to the drawing, not a fallback: sortable
 // headers, rows to review first, a "show only to review" filter, the same details, the same export. Below 560 px the rows are cards.
 
-type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'grant' | 'leaf' | 'paths'
+type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'grant' | 'leaf' | 'paths' | 'project'
 const REVIEW_WORDS: Record<string, string> = { opa_only: 'In OPA only', in_okta_only: 'In Okta only', push_error: 'Push error', policy_inactive: 'Policy inactive', okta_inactive: 'Suspended in Okta', opa_disabled: 'Disabled in OPA' }
 /** Why a row is to review, in the words the map uses on its links. */
 const REVIEW_ORDER = ['policy_inactive', 'opa_disabled', 'okta_inactive', 'push_error', 'in_okta_only', 'opa_only']
@@ -31,7 +31,10 @@ function cells(r: MapPathRow, dir: MapDir) {
     ? `${r.leaf.count.toLocaleString()} ${r.leaf.kind === 'resource' ? (Object.keys(r.leaf.by_kind).length === 1 ? Object.keys(r.leaf.by_kind)[0].toLowerCase() + (r.leaf.count === 1 ? '' : 's') : 'resources') : r.leaf.count === 1 ? 'person' : 'people'}`
     : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : 'None'
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
+  // a resource group or project start: every link is "contains", so a row is named by its project (5.63.0: the phone List named every row after the resource group)
+  const holds = r.chain.length > 0 && r.chain.every(n => n.link?.kind === 'contains')
   return {
+    holds, project: holds ? (r.chain.length > 1 ? r.chain[0].label : '') : '', heading: holds ? r.chain[0].label : '',
     okta: og?.label ?? '', rule: og ? (og.link?.rules?.length ? og.link.rules.join('; ') : 'No rule') : '', group: g?.label ?? (r.end === 'in_okta_only' ? '' : ''),
     grant: r.chain.find(n => n.link?.kind === 'grant')?.link?.caption ?? '',
     named: named?.kind === 'assignment' ? 'By assignment' : named?.kind === 'named' ? 'Named in policy' : '', policy: pol?.label ?? '', leafText, sample,
@@ -70,7 +73,10 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
     : 'Loading the paths…'
 
   const hasGrant = rows.some(r => cells(r, dir).grant)       // a grant is on a row only when its path ends at one resource; the column appears when any row has one
-  const cols: { key: SortKey; label: string; show: boolean; className?: string }[] = dir === 'out'
+  const holds = rows.length > 0 && rows.every(r => cells(r, dir).holds)
+  const cols: { key: SortKey; label: string; show: boolean; className?: string }[] = holds
+    ? [{ key: 'project', label: 'Project', show: rows.some(r => cells(r, dir).project) }, { key: 'leaf', label: 'Items', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
+    : dir === 'out'
     ? [{ key: 'okta', label: 'Okta group', show: hasOkta }, { key: 'rule', label: 'Rule that assigns to the Okta group', show: hasOkta }, { key: 'group', label: 'OPA group', show: true }, { key: 'named', label: 'How the group is named', show: true },
       { key: 'policy', label: 'Policy', show: true }, { key: 'grant', label: 'Grant', show: hasGrant }, { key: 'leaf', label: 'Resources', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
     : [{ key: 'policy', label: 'Policy', show: true }, { key: 'group', label: 'OPA group', show: true }, { key: 'named', label: 'How the group is named', show: true }, { key: 'okta', label: 'Okta group', show: hasOkta },
@@ -98,12 +104,13 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
             const c = cells(r, dir)
             return (
               <li key={i} className={`py-3 border-t border-border-sub ${r.review ? '-mx-3 px-3 bg-warn-soft/60' : ''}`}>
-                <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || rootLabel)}{r.review && <span className="ml-2 align-middle inline-flex flex-wrap gap-1">{reviewBadges(r)}</span>}</h3>
+                <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || c.heading || rootLabel)}{r.review && <span className="ml-2 align-middle inline-flex flex-wrap gap-1">{reviewBadges(r)}</span>}</h3>
                 <ol className="m-0 p-0 list-none text-[0.8125rem]">
                   {c.okta && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Okta group</span><span>{c.okta}</span></li>}
                   {c.group && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">OPA group</span><span>{c.group}{c.named && <em className="block not-italic text-text-dim">{c.named}</em>}</span></li>}
                   {c.policy && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Policy</span><span>{c.policy}</span></li>}
-                  <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">{dir === 'out' ? 'Resources' : 'People'}</span><span>{c.leafText}{c.sample && <em className="block not-italic text-text-dim">{c.sample}</em>}</span></li>
+                  {c.project && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Project</span><span>{c.project}</span></li>}
+                  <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">{c.holds ? 'Items' : dir === 'out' ? 'Resources' : 'People'}</span><span>{c.leafText}{c.sample && <em className="block not-italic text-text-dim">{c.sample}</em>}</span></li>
                 </ol>
               </li>
             )

@@ -1,3 +1,4 @@
+import { clearAccessMapPrefs } from '../utils/accessMapPrefs'
 import { User } from 'lucide-react'
 import { useWhoami } from '../api/hooks'
 import { useTheme, type ThemeChoice } from '../hooks/useTheme'
@@ -26,7 +27,7 @@ export function UserMenu() {
   const items: ActionMenuItem[] = CHOICES.map(c => ({
     key: `theme-${c.value}`, label: `Theme: ${c.label}`, kind: 'radio' as const, checked: choice === c.value, onSelect: () => setChoice(c.value),
   }))
-  if (hosted) items.push({ key: 'logout', label: 'Log out', href: '/logout', separated: true, onSelect: () => {} })
+  if (hosted) items.push({ key: 'logout', label: 'Log out', href: '/logout', separated: true, onSelect: () => { clearAccessMapPrefs() } })
 
   return (
     <ActionMenu
