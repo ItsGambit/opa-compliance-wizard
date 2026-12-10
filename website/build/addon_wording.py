@@ -11,15 +11,15 @@ ADDON_FROM = (5, 62, 0)
 # (the new wording as pages.py writes it, the wording of 5.61.0 and earlier)
 PAIRS = [
     (
-        '<p class="note"><b>Reads only.</b> OPA Compliance Wizard reads from OPA and Okta and keeps what it read. The download contains no code that creates, changes or deletes anything in either. Folder Builder, which does write, is a separate add-on that you install only if you want it: see <a href="/security/#tenant">what it can change</a>.</p>',
+        '<p class="note"><b>Reads only.</b> OPA Compliance Wizard reads from OPA and Okta and keeps what it read. Ask for an Okta API token created by a dedicated Read-only Administrator account. OPA has no read-only role today, so its service user holds a role that can write, and the tool never uses it to write. The download contains no code that creates, changes or deletes anything in either. Folder Builder, which does write, is a separate add-on that you install only if you want it: see <a href="/security/#tenant">what it can change</a>.</p>',
         '<p class="note"><b>Reports only read.</b> The sync, the scans and the reports never write to your tenant. One tool in the current release does: see <a href="/security/#tenant">what it does in your tenant</a>.</p>',
     ),
     (
-        '<div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA, and the download contains no code that changes anything there. Folder Builder, the add-on that does, is not installed.</p></div>',
+        '<div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA (create the Okta token from a Read-only Administrator account), and the download contains no code that changes anything there. Folder Builder, the add-on that does, is not installed.</p></div>',
         '<div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA; the one part of the tool that changes anything there, Folder Builder, is not used.</p></div>',
     ),
     (
-        '<h3>What the tool does with them</h3><p>The sync and the reports only read, and the download contains no code that creates, changes or deletes anything in OPA or Okta. Give it the narrowest access your administrators can. Folder Builder is a separate add-on with a credential of its own, and you do not need it for a first report.</p></div></div>',
+        '<h3>What the tool does with them</h3><p>The tool only reads, and the download contains no code that creates, changes or deletes anything in OPA or Okta. For Okta, ask for an API token created by a dedicated account with the Read-only Administrator role. For OPA, which has no read-only role today, ask for the role the tool was tested with (<code>pam_admin</code>); the tool never uses it to write. Folder Builder is a separate add-on with a credential of its own, and you do not need it for a first report.</p></div></div>',
         '<h3>What the tool does with them</h3><p>The sync and the reports only read. Folder Builder is the only part that creates, changes or deletes anything in OPA or Okta, and you will not open it for a first report.</p></div></div>',
     ),
     (
