@@ -232,6 +232,8 @@ upgrade into 5.63.0 is run by the version you have installed, so the fix only he
 2. `sudo ocw-updater stage 5.63.0`, then `sudo ocw-updater apply 5.63.0` as usual.
 3. Afterwards remove the override: `sudo rm -r /etc/systemd/system/ocw-stage@.service.d && sudo systemctl daemon-reload`. Later upgrades need nothing.
 
+The one-line installer cannot do this for you: on a server that already has the upgrade layout, `get-ocw.sh` leaves the installed release alone, and `--refresh-updater` replaces only the updater, the units and the `ocw-updater` command, not the release the service runs.
+
 If an upgrade was already tried and rolled back, run `sudo ocw-updater status --report`, then `sudo ocw-updater clear-failure`, and follow the steps above.
 If the report says the upgrade could not be rolled back automatically, run `sudo ocw-updater status` and send the support bundle before doing anything else.
 

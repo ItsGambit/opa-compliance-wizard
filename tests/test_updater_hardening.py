@@ -5,6 +5,7 @@ tests/integration/updater-vm.sh (these tests do not run as root)."""
 import re
 import json
 import os
+import sys
 import stat
 import subprocess
 from pathlib import Path
@@ -434,6 +435,54 @@ def test_an_interpreter_link_outside_usr_is_accepted_only_into_the_recorded_home
     os.symlink(str(other), root / ".venv" / "bin" / "python3")
     with pytest.raises(act.StepFailed):                          # resolves to something not named like Python: refused
         up.check_venv(str(root))
+
+
+def _venv_with_python_link(m, name, target_for):
+    root = m.opt / "releases" / name
+    (root / ".venv" / "bin").mkdir(parents=True)
+    link = root / ".venv" / "bin" / "python"
+    os.symlink(target_for(root), link)
+    return root
+
+
+def test_a_venv_python_that_points_at_itself_is_refused(m):
+    """5.63.0: the Python 3.10 staging bug left bin/python -> <install>/current/.venv/bin/python, a loop after the switch."""
+    cur = m.opt / "current"
+    root = _venv_with_python_link(m, "5.63.0", lambda r: str(cur / ".venv" / "bin" / "python"))
+    os.unlink(cur) if os.path.lexists(cur) else None
+    os.symlink(os.path.join("releases", "5.63.0"), cur)           # `current` now is this release: the link is its own target
+    with pytest.raises(act.StepFailed) as e:
+        m.updater().check_venv(str(root))
+    assert "loops" in str(e.value) or "install directory" in str(e.value)
+    os.unlink(root / ".venv" / "bin" / "python")                    # a plain loop
+    os.symlink("python2", root / ".venv" / "bin" / "python")
+    os.symlink("python", root / ".venv" / "bin" / "python2")
+    with pytest.raises(act.StepFailed) as e:
+        m.updater().check_venv(str(root))
+    assert "loops" in str(e.value)
+
+
+def test_a_venv_python_through_current_is_refused_even_when_it_resolves_to_a_real_python(m):
+    """Before the switch `current` is the OLD release, whose python resolves to a real interpreter: still refused."""
+    old = m.opt / "releases" / "5.62.0"
+    (old / ".venv" / "bin").mkdir(parents=True)
+    os.symlink(sys.executable, old / ".venv" / "bin" / "python")
+    os.unlink(m.opt / "current") if os.path.lexists(m.opt / "current") else None
+    os.symlink(os.path.join("releases", "5.62.0"), m.opt / "current")
+    root = _venv_with_python_link(m, "5.63.0", lambda r: str(m.opt / "current" / ".venv" / "bin" / "python"))
+    (root / ".venv" / "pyvenv.cfg").write_text("home = %s\n" % os.path.dirname(os.path.realpath(sys.executable)))
+    with pytest.raises(act.StepFailed) as e:
+        m.updater().check_venv(str(root))
+    assert "install directory" in str(e.value)
+
+
+def test_a_venv_python_linked_to_the_system_python_is_accepted(m):
+    base = os.path.realpath(sys.executable)
+    root = _venv_with_python_link(m, "5.63.0", lambda r: base)
+    (root / ".venv" / "pyvenv.cfg").write_text("home = %s\n" % os.path.dirname(base))
+    from ocw_host import SystemHost
+    SystemHost().chown_tree(str(root), os.getuid(), os.getgid())
+    m.updater().check_venv(str(root))
 
 
 # --- a pipe or link in a directory root does not own must not block or redirect root --------------------------------

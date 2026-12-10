@@ -1542,6 +1542,28 @@ class Updater:
                 return os.path.realpath(value.strip())
         return None
 
+    def _venv_link_chain_problem(self, path, real_root):
+        """5.63.0: walk a link hop by hop WITHOUT resolving it, so a venv python built on top of another venv (Python 3.10 reports
+        the running venv's python as the base) is refused instead of being followed to /usr/bin: a chain that loops, or a hop
+        that lies under the install directory outside this release (for example <install>/current/.venv/bin/python, which points
+        at itself once `current` is switched). Returns a reason, or None."""
+        opt = os.path.normpath(self.cfg.opt)
+        seen, p = set(), path
+        for _ in range(40):
+            if not os.path.islink(p):
+                return None
+            if p in seen:
+                return "that loops back on itself"
+            seen.add(p)
+            t = os.readlink(p)
+            hop = os.path.normpath(t if os.path.isabs(t) else os.path.join(os.path.dirname(p), t))
+            if hop == opt or hop.startswith(opt + os.sep):
+                where = os.path.realpath(os.path.dirname(hop))
+                if not (where == real_root or where.startswith(real_root + os.sep)) or hop.startswith(os.path.join(opt, "current") + os.sep):
+                    return "through the install directory (%s) instead of the system Python" % hop
+            p = hop
+        return "with too many hops"
+
     def check_venv(self, root):
         """The virtualenv is not in the manifest (pip built it), but it is walked too: no link may resolve outside the release
         directory (except a link in bin/ to the base interpreter: see _is_base_interpreter_link), no hard links, no setuid/setgid/group- or
@@ -1556,6 +1578,9 @@ class Updater:
                 rel = os.path.relpath(p, root).replace(os.sep, "/")
                 st = os.lstat(p)
                 if stat.S_ISLNK(st.st_mode):
+                    bad = self._venv_link_chain_problem(p, real_root)
+                    if bad:
+                        raise StepFailed("environment_unexpected", f"{rel} is a link {bad}", "staged")
                     target = os.path.realpath(p)
                     inside = target == real_root or target.startswith(real_root + os.sep)
                     interpreter = self._is_base_interpreter_link(root, rel, target)
