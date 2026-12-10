@@ -112,6 +112,9 @@ echo "$h" | grep -qi '^cache-control: no-store' && ok "login answers are not cac
 c -b "$JAR" "$B/features/" -o "$T/features.html" -w '%{http_code}' | grep -q 200 && cmp -s "$T/features.html" "$T/dist/features/index.html" && ok "with the cookie: /features/ is the real page" || bad "cookie did not open /features/"
 c -b "$JAR" "$B/" | cmp -s - "$T/dist/index.html" && ok "with the cookie: / is the real home page" || bad "cookie did not open /"
 [ "$(code -b "$JAR" "$B/no-such-page/")" = 404 ] && ok "with the cookie: an unknown address is a normal 404" || bad "404 with cookie"
+ih=$(c -b "$JAR" -I "$B/$(cd "$T/dist" && ls assets/product/* | head -1)")
+echo "$ih" | grep -qi '^cache-control: private, no-store' && ! echo "$ih" | grep -qi 'public' && echo "$ih" | grep -qi '^vary:.*cookie' && ok "a gated image with the cookie: private, no-store, Vary: Cookie (not public)" || bad "image cache headers: $ih"
+h=$(post "${SF[@]}" --data-urlencode 'password=wrong'); echo "$h" | grep -ci '^cache-control' | grep -q '^1$' && ok "login: one Cache-Control header" || bad "login cache header count"
 c -b "$JAR" -D - -o /dev/null "$B/features/" | grep -qi '^x-robots-tag: noindex' && ok "with the cookie: still noindex" || bad "noindex with cookie"
 
 # ── a new password: new token, the old cookie stops working ──

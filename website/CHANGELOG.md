@@ -27,6 +27,7 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 ### Security and privacy
 
+- While gated, every file is `private, no-store` with `Vary: Cookie`, so no shared cache keeps the real pages or screenshots.
 - Changing the password makes a new random cookie value and signs everyone out. The password check allows 10 tries a day per visitor, with
   the same address-free daily counter as the feedback form, and every failure looks the same.
 - The cookie is Secure, HttpOnly and SameSite=Lax. Visitors never receive one; only the owner does, after the password.
@@ -35,7 +36,8 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 - The site is closed to search engines and the public until `PREVIEW_GATE=off`; link previews show the coming-soon page.
 - Whoever copies the cookie from the owner's browser stays in until the password is changed.
-- Rolling back to a tag from before 0.5.0 opens the site (see the README).
+- Roll back only to 0.5.0 or later: an older tag's deploy opens the site (see the README).
+- Cookie value in the web root's `.htaccess` (readable by anyone with file access to the hosting account); changing the password replaces it.
 
 ## 0.4.1 (2026-12-10)
 

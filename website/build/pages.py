@@ -176,7 +176,7 @@ SOON_LEDE = "An open-source tool for keeping and reporting on Okta Privileged Ac
 # Each message is shown by the browser itself when the login sends the visitor back to /#<id> (no script needed); soon.js also moves focus.
 SOON_ERRORS = (
     ("preview-denied", "That password was not accepted. Check it and try again."),
-    ("preview-wait", "Too many attempts. Try again later."),
+    ("preview-wait", "Too many attempts today. Try again tomorrow."),
     ("preview-error", "Preview access is not available right now. Try again in a little while."),
 )
 
@@ -215,7 +215,7 @@ def soon_page():
       <form method="post" action="/api/preview-login.php" autocomplete="on">
         <label for="preview-pw">Preview password</label>
         <div class="soon-row">
-          <input id="preview-pw" name="password" type="password" autocomplete="current-password" required maxlength="256" aria-describedby="preview-denied preview-wait preview-error">
+          <input id="preview-pw" name="password" type="password" autocomplete="current-password" required maxlength="256">
           <button class="btn btn-primary" type="submit">Open preview</button>
         </div>
         {errs}

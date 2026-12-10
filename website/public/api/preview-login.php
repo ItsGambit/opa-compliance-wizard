@@ -9,7 +9,6 @@ $pointer = __DIR__ . '/app-dir.php';
 $appDir = is_file($pointer) ? require $pointer : null;
 $entry = is_string($appDir) && $appDir !== '' ? $appDir . '/app/src/Preview.php' : '';
 header('Cache-Control: no-store');
-header('X-Content-Type-Options: nosniff');
 if ($entry === '' || !is_file($entry)) {
     http_response_code(303);
     header('Location: /#preview-error');

@@ -22,4 +22,5 @@ chmod 600 "$t1" "$t2"
 mv -f "$t2" "$A/config/preview.php"
 mv -f "$t1" "$A/config/preview-token"
 echo "  password set; everyone who was let in before is signed out"
-if [ "$GATE" = on ]; then ocw_preview_render on || exit 1; else echo "  (the gate is OFF in deploy.conf: the password is stored and takes effect when the gate is turned on)"; fi
+if [ "$GATE" = on ] && [ ! -f "$A/htaccess.template" ]; then echo "  password set; the next deploy applies the gate (no .htaccess template on the server yet)"
+elif [ "$GATE" = on ]; then ocw_preview_render on || exit 1; else echo "  (the gate is OFF in deploy.conf: the password is stored and takes effect when the gate is turned on)"; fi

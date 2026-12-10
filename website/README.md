@@ -97,7 +97,7 @@ While `PREVIEW_GATE=on` in `deploy.conf`, every visitor without the preview cook
 "Preview access" box. Everything else (pages, guides, screenshots, the sitemap, the feedback endpoints, even a 404) answers with a
 redirect to `/`. What stays public: `/.well-known/` (security.txt), the icons, the coming-soon page's own stylesheet, script and font,
 `robots.txt` (which says `Disallow: /` while gated) and the login endpoint. Every response carries `X-Robots-Tag: noindex, nofollow` and
-`Cache-Control: private, no-store`. The owner types the password; the browser then holds a 30-day cookie and sees the site exactly as
+`Cache-Control: private, no-store` and `Vary: Cookie` (pages, images and scripts alike; only the three endpoint files keep their own `no-store`). The owner types the password; the browser then holds a 30-day cookie and sees the site exactly as
 it is. This sets a cookie for the owner only: visitors never get one.
 
 **Set or change the password (the owner runs this, in a terminal, never an assistant):**
@@ -140,12 +140,18 @@ How it works, and why the secret is not in git:
   real cookie (the deploy reads it over ssh and sends it to the site only). While open: no `X-Robots-Tag`.
 - Tests: `tests/preview_test.php` (the login), `tests/setter_test.sh` (the password is in no command line or file), the gate steps in
   `tests/remote_guard_test.sh`, and `tests/gate_test.sh`, which runs the real `.htaccess` in the local Apache.
-- Rolling back to a tag from before the gate (0.4.x) uploads that tag's `.htaccess`, which has no gate: the site opens. Roll back to
-  0.5.0 or later, or run `website/bin/preview-gate on` right after.
+- Rolling back: roll back only to 0.5.0 or later. A 0.4.x tag's own `deploy.sh` uploads an `.htaccess` with no gate (the site opens), and
+  its `--delete-after` removes `soon.html` and `robots-preview.txt`, so a gate switched on afterwards would redirect in a loop. To get
+  older pages, check out the old tag's files but run the 0.5 `deploy.sh` and `build/`.
+- Recovery when the daily allowance of 1000 tries is used up (the password box says "Too many attempts today"): the owner's existing
+  cookie keeps working; to clear the counters at once, `ssh <host> 'rm -f <APP_DIR>/data/preview-rate/rate-*.json'`.
+- Accepted risk: the cookie value sits in the web root's `.htaccess` (mode 644, which the web server needs to read it). It is refused over
+  HTTP, but anyone with file access to the hosting account (file manager, backups, host support) can read it. Changing the password replaces it.
+- Check once on the host that `REMOTE_ADDR` is the visitor's own address (as for the feedback form) and that no host CDN or cache is on for
+  this site; the headers above only help against caches that obey them.
 - Known limits: a visitor's 10 tries a day are counted per network address (the host's `REMOTE_ADDR`); anyone who can exhaust
   the daily allowance for everyone (1000 tries) only locks the password box until the next UTC day, not the site's owner's cookie. The cookie is
-  not bound to a device: whoever copies it from the owner's browser is in until the password is changed. Hashed assets of the real site
-  (images) are redirected too, but their long-lived cache headers could let a shared cache that ignores cookies keep a copy.
+  not bound to a device: whoever copies it from the owner's browser is in until the password is changed. 
 
 ## Update the site for a new release
 

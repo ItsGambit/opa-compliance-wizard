@@ -74,9 +74,12 @@ ErrorDocument 404 /404.html
   </Files>
 
   # >>> PREVIEW GATE (headers)
-  # Kept out of search results and out of shared caches while the page is a preview. Placed after the cache rules above on purpose.
+  # Kept out of search results and out of shared caches while the page is a preview: every file (pages, images, scripts) is private and
+  # not stored, and the answer depends on the cookie. Placed after the cache rules above on purpose. The three endpoint files send
+  # their own Cache-Control: no-store and are left alone.
   Header always set X-Robots-Tag "noindex, nofollow"
-  <FilesMatch "\.(html|txt|xml)$">
+  Header always merge Vary Cookie
+  <FilesMatch "^(?!(feedback|feedback-token|preview-login)\.php$)">
     Header set Cache-Control "private, no-store"
   </FilesMatch>
   # <<< PREVIEW GATE (headers)

@@ -124,6 +124,11 @@ rm -f "${T:?}/home/$WEB/index.php"; mkdir -p "$T/home/$WEB/xwell-known"
 before=$(snapshot); run init "$T/home" "$WEB" "$APP" 0; rc=$?; : > "$T/out.log"
 [ "$rc" -ne 0 ] && [ "$before" = "$(snapshot)" ] && ok "init treats '.well-known' literally (a look-alike name is not excused)" || bad "init look-alike ($rc)"
 
+# ── The setter before the first 0.5 deploy: no template yet, still a success ──
+fresh; HASHT='$2y$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ0123456'
+{ printf "PREVIEW_HASH='%s'\nPREVIEW_ORIGIN='https://www.example.com'\n" "$HASHT"; cat remote/guard.sh remote/preview-set.sh; } | HOME="$T/home" bash -s "$WEB" "$APP" on >"$T/out.log" 2>&1; rc=$?
+[ "$rc" -eq 0 ] && grep -q 'next deploy applies the gate' "$T/out.log" && [ -f "$T/home/ocw-site/config/preview-token" ] && ok "preview-set with no template yet: exit 0, password stored, says the next deploy applies the gate" || bad "preview-set without template ($rc): $(cat "$T/out.log")"
+
 # ── The preview gate steps ──
 HASHV='$2y$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ0123456'
 runp() { local step=$1 home=$2 prefix=$3; shift 3; { printf '%s' "$prefix"; cat remote/guard.sh "remote/$step.sh"; } | HOME="$home" bash -s "$@" >"${T:?}/out.log" 2>&1; }

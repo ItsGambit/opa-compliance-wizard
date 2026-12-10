@@ -173,7 +173,13 @@ if [ "$PREVIEW_GATE" = on ]; then
   c=$(command curl -s -o /dev/null -m 20 -w '%{http_code}' "$SITE_URL/api/preview-login.php"); [ "$c" = 405 ] && say ok "the login endpoint is reachable and refuses GET (405)" || say FAIL "the login endpoint answers $c to GET"
   c=$(command curl -s -o /dev/null -m 20 -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'password=x' "$SITE_URL/api/preview-login.php")
   [ "$c" = 403 ] && say ok "a login post with no Origin or Sec-Fetch-Site is refused (403)" || say FAIL "a login post without Origin answers $c"
+  # What a browser's login looks like (Sec-Fetch-Site: same-origin, Origin: null): proves the host passes those headers on. A wrong password
+  # costs one of the deploying address's 10 tries a day.
+  r=$(command curl -s -D - -o /dev/null -m 20 -X POST -H 'Sec-Fetch-Site: same-origin' -H 'Origin: null' -H 'Content-Type: application/x-www-form-urlencoded' --data 'password=deploy-check-not-the-password' "$SITE_URL/api/preview-login.php" | tr -d '\r')
+  printf '%s\n' "$r" | head -1 | grep -q ' 303' && printf '%s\n' "$r" | grep -qi '^location: /#preview-\(denied\|wait\)' && say ok "a browser-style login post with a wrong password gets 303 /#preview-denied" || say FAIL "a browser-style login post is not answered as a wrong password (does the host pass Sec-Fetch-Site and Origin on?)"
   echo "  -- gate ON: with the cookie, the whole site as it is"
+  ch=$(curl -s -I -m 20 "$SITE_URL/$pimg" | tr -d '\r')
+  printf '%s\n' "$ch" | grep -qi '^cache-control: private, no-store' && printf '%s\n' "$ch" | grep -qi '^vary:.*cookie' && say ok "a gated image fetched with the cookie is private, not stored, Vary: Cookie" || say FAIL "a gated image fetched with the cookie may be cached publicly"
 else
   RB=robots.txt; CC="public, max-age=300"
   command curl -s -D - -o /dev/null -m 20 "$SITE_URL/" | grep -qi '^x-robots-tag:' && say FAIL "X-Robots-Tag is sent although the gate is off" || say ok "gate OFF: no X-Robots-Tag"
