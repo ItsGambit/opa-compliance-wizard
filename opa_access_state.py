@@ -24,6 +24,10 @@ import audit_store
 
 KIND = "opa_access_state"
 GATE_HOURS = 20
+# 5.62.2: bump when a version starts to seal more map data. A snapshot sealed before it (no `map_format` in its meta) is sealed again by the
+# next successful scan whatever the 20 hour gate says, once (the new one carries the number), so the map fills in the same day.
+# 1 = 5.62.0 and 5.62.1 (names, no resource group on projects and resources); 2 = 5.62.2 (resource_group_id on every entry).
+MAP_FORMAT = 2
 SOURCE_ENDPOINT = "opa scan (stored)"
 
 
@@ -89,21 +93,22 @@ def _resource_entries(model):
     scan gives the same chunks."""
     seen = {}
 
-    def put(rid, kind, name, project_id=None, project_name=None):
+    def put(rid, kind, name, project_id=None, project_name=None, resource_group_id=None):
         if isinstance(rid, str) and rid and rid not in seen:
             seen[rid] = {"id": rid, "kind": kind if isinstance(kind, str) else None, "name": name if isinstance(name, str) else None,
                          "project_id": project_id if isinstance(project_id, str) else None,
-                         "project_name": project_name if isinstance(project_name, str) else None}
+                         "project_name": project_name if isinstance(project_name, str) else None,
+                         "resource_group_id": resource_group_id if isinstance(resource_group_id, str) else None}
 
     for rg in _dicts(model.get("resource_groups")):
         put(rg.get("id"), "resource_group", rg.get("name"))
     for pr in _dicts(model.get("projects")):
-        put(pr.get("id"), "project", pr.get("name"))
+        put(pr.get("id"), "project", pr.get("name"), resource_group_id=pr.get("resource_group_id"))
     resolved = [r for pol in _dicts(model.get("policies")) for rule in _dicts(pol.get("rules")) for r in _dicts(rule.get("resolutions")) if r.get("kind") == "resolved"]
     resolved += [r for a in _dicts(model.get("assignments")) for r in _dicts(a.get("resolved_resources")) if r.get("kind") == "resolved"]
     for r in resolved:
         label = r.get("name") or r.get("account_name") or r.get("server_name")
-        put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"))
+        put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"), r.get("resource_group_id"))
     return [seen[k] for k in sorted(seen)]
 
 
@@ -229,23 +234,55 @@ def build_items(model):
     return items, meta
 
 
-def due(environment_id, now=None):
-    """True when no access state was sealed in the last GATE_HOURS (one evidence point a day is the design)."""
+def map_format_of(snapshot):
+    """The map format a sealed snapshot carries (0 when it predates the number)."""
+    meta = snapshot.get("meta") if isinstance(snapshot, dict) else None
+    value = meta.get("map_format") if isinstance(meta, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def due_reason(environment_id, now=None):
+    """Why a snapshot should be sealed now: "first" (none yet), "gate" (the last is 20 hours old or more), "map_format" (the last is within the
+    gate but was sealed before this version's map data; sealed again once) or None (not due)."""
     now = now or datetime.now(timezone.utc)
     last = audit_store.list_config_snapshots(environment_id, kind=KIND, limit=1)
     if not last:
-        return True
+        return "first"
     parsed = audit_store._canonical_published(last[0]["captured_at"])
     if not parsed:
-        return True
-    return now - datetime.fromisoformat(parsed.replace("Z", "+00:00")) >= timedelta(hours=GATE_HOURS)
+        return "gate"
+    if now - datetime.fromisoformat(parsed.replace("Z", "+00:00")) >= timedelta(hours=GATE_HOURS):
+        return "gate"
+    if last[0].get("status") == "ok" and map_format_of(last[0]) < MAP_FORMAT:
+        return "map_format"
+    return None
+
+
+def due(environment_id, now=None):
+    """True when an access state should be sealed now (one evidence point a day is the design, plus one more after an upgrade that adds map data)."""
+    return due_reason(environment_id, now) is not None
+
+
+def next_due_at(environment_id):
+    """(iso time the gate opens or None, reseal_pending): when the next scan seals a snapshot by the gate, and whether the next scan seals one at
+    once because the latest was sealed before this version's map data."""
+    last = audit_store.list_config_snapshots(environment_id, kind=KIND, limit=1)
+    if not last:
+        return None, True
+    parsed = audit_store._canonical_published(last[0]["captured_at"])
+    when = (datetime.fromisoformat(parsed.replace("Z", "+00:00")) + timedelta(hours=GATE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
+    return when, last[0].get("status") == "ok" and map_format_of(last[0]) < MAP_FORMAT
 
 
 def capture_if_due(environment_id, model, built_at=None, now=None):
     """Seals today's access state from `model` unless one was sealed in the last 20 hours. Returns the snapshot dict, or None when not due.
     Raises on a model with nothing to record or a snapshot the store refuses (the caller reports it; the scan itself stays good)."""
-    if not due(environment_id, now):
+    reason = due_reason(environment_id, now)
+    if reason is None:
         return None
     items, meta = build_items(model)
     meta["scan_built_at"] = built_at
+    meta["map_format"] = MAP_FORMAT
+    if reason == "map_format":
+        meta["sealed_because"] = "map_format"      # outside the 20 hour gate: the latest snapshot lacked this version's map data
     return audit_store.record_config_snapshot(environment_id, KIND, items, status="ok", source_endpoint=SOURCE_ENDPOINT, meta=meta)

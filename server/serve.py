@@ -756,7 +756,8 @@ def _seal_access_state(environment_id, model, built_at, audit_ctx):
     if snap is None:
         return {"state": "not_due"}
     _audit_for(audit_ctx, "okta_snapshot.captured", {"kind": opa_access_state.KIND, "snapshot_id": snap["snapshot_id"], "status": snap["status"],
-                                                      "item_count": snap["item_count"], "trigger": (audit_ctx or {}).get("snapshot_trigger") or (audit_ctx or {}).get("trigger")})
+                                                      "item_count": snap["item_count"], "trigger": (audit_ctx or {}).get("snapshot_trigger") or (audit_ctx or {}).get("trigger"),
+                                                      **({"reason": "map_data_added"} if (snap.get("meta") or {}).get("sealed_because") == "map_format" else {})})
     try:
         import access_map
         access_map.prebuild(environment_id)       # 5.62.0: a new snapshot set is built into the Access map in the background, not on the first request
