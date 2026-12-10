@@ -3,6 +3,13 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.2.2 (2026-12-09)
+
+### Changed
+
+- The site points at release 5.62.0: the Download button, the version shown and the guides (read at the `v5.62.0` tag).
+- The add-on wording is switched on: Folder Builder is described as a separate, signed add-on that the main download does not contain.
+
 ## 0.2.1 (2026-12-09)
 
 ### Changed
