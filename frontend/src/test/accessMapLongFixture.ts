@@ -12,7 +12,7 @@ export const LONG = {
   oktaId: '00g1a2b3c4d5e6f7g8h9',
 } as const
 
-const link = (kind: NonNullable<MapNode['link']>['kind'], caption: string) => ({ kind, caption, reason: `${caption}: because the configuration says so.`, review: false })
+const link = (kind: NonNullable<MapNode['link']>['kind'], caption: string) => ({ kind, caption, reason: kind === 'grant' ? `Policy grants ${caption}.` : `${caption}.`, review: false })
 const mk = (kind: MapKind, id: string, label: string, child_count: number, extra: Partial<MapNode> = {}): MapNode => ({
   key: `${kind}:${id}`, kind, id, side: kind === 'user' ? 'person' : kind === 'okta_group' ? 'okta' : 'opa', label,
   sub: kind === 'user' ? 'Person' : kind === 'okta_group' ? 'Okta group, 12 members' : kind === 'group' ? 'OPA group, 12 members' : kind === 'policy' ? 'Policy, active' : 'Server, data-platform-east',

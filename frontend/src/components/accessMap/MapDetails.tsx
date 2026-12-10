@@ -48,8 +48,8 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
   const why = chain.slice(1).reverse().map(v => v.node).filter(n => n.link)
   const body = (
     <>
-      <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">{dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>
-      {why.length === 0 ? <p className="text-sm text-text-dim">This is where the map starts.</p> : (
+      {why.length > 0 && <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">{dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>}
+      {why.length === 0 ? <p className="text-sm text-text-dim mt-4 mb-0">This is where the map starts.</p> : (
         <ol className="list-decimal pl-5 text-sm text-text m-0 flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-testid="why-chain">
           {why.map(n => <li key={n.key}><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {n.link!.reason}</li>)}
         </ol>
@@ -134,7 +134,7 @@ function CopyId({ id }: { id: string }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <code className="font-mono text-xs [overflow-wrap:anywhere]" data-testid="map-id">{id}</code>
-      <button type="button" className="text-accent-text underline underline-offset-2 text-xs min-h-6 shrink-0" onClick={() => { void navigator.clipboard?.writeText(id).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }) }}>{done ? 'Copied' : 'Copy'}</button>
+      <button type="button" className="text-accent-text underline underline-offset-2 text-xs shrink-0 min-h-11 min-w-11 px-3 -my-3.5 -mx-1.5" onClick={() => { void navigator.clipboard?.writeText(id).then(() => { setDone(true); setTimeout(() => setDone(false), 1500) }) }}>{done ? 'Copied' : 'Copy'}</button>
     </span>
   )
 }

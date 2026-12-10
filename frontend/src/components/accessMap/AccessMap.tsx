@@ -6,7 +6,7 @@ import { useWhoami } from '../../api/hooks'
 import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -16,6 +16,8 @@ import { ActionMenu } from '../ActionMenu'
 import { StatusBadge } from '../StatusBadge'
 import { MapCanvas } from './MapCanvas'
 import { MapDetails } from './MapDetails'
+import { ComboList } from './MapCombo'
+import { useComboNav } from './useComboNav'
 import { MapList } from './MapList'
 import { legendFor } from './mapLegend'
 import { bakeSvg, composeExportSvg, downloadPng, lightHost, printPage } from './mapExport'
@@ -68,7 +70,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const compact = width > 0 && width < COMPACT_MAX_WIDTH
   const { data: who } = useWhoami()
   const start = route.start
-  const dir = route.dir
+  // a direction the start cannot be followed in (a person "Who can reach it") is never used: the one it can be is (5.62.2, QA M1)
+  const startKind = (route.start?.split(':')[0] ?? null) as MapKind | null
+  const dir: MapDir = startKind && !directionsFor(startKind).includes(route.dir) ? directionsFor(startKind)[0] : route.dir
   const asOf = route.asOf
   const [view, setView] = useState<'map' | 'list'>('map')
   const [tree, setTree] = useState<MapTree | null>(null)
@@ -207,27 +211,35 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   })
   useEffect(() => { if (pathsFirst.data) { setRows(pathsFirst.data.rows); setRowsNext(pathsFirst.data.next) } }, [pathsFirst.data])
   const totals = pathsFirst.data?.totals
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (!pathsFirst.isPending || !start || state !== 'ok') return
+    const id = setTimeout(() => setSlow(true), 20000)
+    return () => clearTimeout(id)
+  }, [pathsFirst.isPending, start, dir, asOf, state])
   const moreRows = async () => {
     if (rowsNext === null || !start) return
     setRowsLoading(true)
     try {
       const r = ready(await fetchMapPaths(environment, { root: start, dir, asOf, limit: 50, after: rowsNext, reviewFirst: true, review: reviewOnly }))
       setRows(cur => [...cur, ...r.rows]); setRowsNext(r.next)
-    } finally { setRowsLoading(false) }
+    } catch (e) { say(`Could not load more rows: ${errorWords(e)}`); toast({ title: 'More rows could not be loaded', description: errorWords(e), variant: 'error' }) } finally { setRowsLoading(false) }
   }
 
   // -- find in this map -------------------------------------------------------------------------------------------------------
   const [findText, setFindText] = useState('')
   const [findResults, setFindResults] = useState<MapNode[] | null>(null)
   const [findStatus, setFindStatus] = useState<string | null>(null)
+  const [findProblem, setFindProblem] = useState<string | null>(null)      // a failed or rebuilding search is said as such, never as "No match"
   const [groupFind, setGroupFind] = useState<string | null>(null)
   const [groupText, setGroupText] = useState('')
   const [groupResults, setGroupResults] = useState<MapNode[] | null>(null)
   useEffect(() => {
     const q = findText.trim()
-    if (q.length < 2 || !start || state !== 'ok') { setFindResults(null); return }
+    if (q.length < 2 || !start || state !== 'ok') { setFindResults(null); setFindProblem(null); return }
     const id = setTimeout(() => {
-      fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { const x = ready(r); setFindResults(x.results ?? []); say(`${(x.results ?? []).length} results`) }).catch(() => setFindResults([]))
+      fetchMapFind(environment, { root: start, dir, asOf, q }).then(r => { const x = ready(r); setFindProblem(null); setFindResults(x.results ?? []); say(`${(x.results ?? []).length} results`) }).catch(e => { const m = e instanceof Rebuilding ? 'The map is being rebuilt; try again in a moment.' : `Search failed: ${errorWords(e)}`; setFindProblem(m); setFindResults([]); say(m) })
     }, 300)
     return () => clearTimeout(id)
   }, [findText, environment, start, dir, asOf, state, say])
@@ -241,6 +253,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     return () => clearTimeout(id)
   }, [groupText, groupFind, environment, asOf, dir, tree, say])
 
+  const findNav = useComboNav(findResults, r => void chooseFind(r), () => { setFindResults(null); setFindProblem(null) })
   const chooseFind = async (target: MapNode) => {
     if (!start) return
     try {
@@ -404,7 +417,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {snapshots.stale && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-stale-note">
               {snapshots.stale.reason === 'failed'
-                ? <><strong>A newer map could not be built ({snapshots.stale.error ?? 'an error'}{snapshots.stale.since ? `, ${formatDateTimeZone(snapshots.stale.since)}` : ''}); showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works.</>
+                ? <><strong>A newer map could not be built{snapshots.stale.since ? ` (tried ${formatDateTimeZone(snapshots.stale.since)})` : ''}; showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works. System health has the details.</>
                 : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
             </div>
           )}
@@ -420,9 +433,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             </div>
           )}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="m-0 text-[0.9375rem]" data-testid="map-summary">{summary ?? 'Counting…'}</p>
+            <p className="m-0 text-[0.9375rem]" data-testid="map-summary" role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
             {totals && totals.review_rows > 0 && (
-              <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : false} onClick={stepReview}>
+              <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={view === 'list' ? reviewOnly : undefined} onClick={stepReview}>
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />{totals.review_rows.toLocaleString()} to review
               </button>
             )}
@@ -430,18 +443,13 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
               <label className="relative">
                 <span className="sr-only">Find in this map</span>
                 <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
-                <input className="text-input pl-8 w-64 max-w-full" placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} aria-describedby="amap-find-help" />
+                <input className="text-input pl-8 w-64 max-w-full" role="combobox" aria-expanded={!!findResults} aria-controls="amap-find-list" aria-autocomplete="list" aria-activedescendant={findNav.activeId('amap-find-list')} placeholder="Find in this map" value={findText} onChange={e => setFindText(e.target.value)} onKeyDown={findNav.onKeyDown} aria-describedby="amap-find-help" />
               </label>
               {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
             </div>
           </div>
           <p id="amap-find-help" className="sr-only">Searches every branch under the start, open or not. Choosing a result opens each branch that reaches it and draws all of its paths.</p>
-          {findResults && (
-            <ul className="card m-0 p-1 list-none max-h-64 overflow-auto" role="listbox" aria-label="Find results" data-testid="find-results">
-              {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start. Try fewer letters.</li>}
-              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>)}
-            </ul>
-          )}
+          {findResults && <ComboList id="amap-find-list" label="Find results" items={findResults} active={findNav.active} onPick={r => void chooseFind(r)} empty="No match under this start. Try fewer letters." problem={findProblem} showKind testId="find-results" className="card m-0 p-1 list-none max-h-64 overflow-auto" />}
           {findStatus && <p className="m-0 px-3 py-2 rounded border border-accent-border bg-accent-dim text-sm" role="status" data-testid="find-answer">{findStatus}</p>}
           {groupFind && (
             <div className="card p-3 flex flex-col gap-2" data-testid="group-find">
@@ -487,6 +495,15 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   )
 }
 
+/** An error in words a person can act on: a refused request, a rebuild in progress, or what the server said. */
+function errorWords(e: unknown): string {
+  if (e instanceof Rebuilding) return 'the map is being rebuilt; try again in a moment.'
+  const status = (e as { status?: number } | null)?.status
+  if (status === 403) return 'this role cannot read the Access map (it needs View archive and Live read).'
+  if (status === 400) return 'the server did not accept this request.'
+  return `${(e as Error)?.message || 'the request failed'}. Try again in a moment.`
+}
+
 function summaryText(distinct: Record<MapKind, number>, rootKind: MapKind, dir: MapDir): string {
   const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
   const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
@@ -503,16 +520,18 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
   const [q, setQ] = useState('')
   const [results, setResults] = useState<MapNode[] | null>(null)
   const [announceN, setAnnounceN] = useState('')
+  const [problem, setProblem] = useState<string | null>(null)       // a failed or rebuilding search is never worded as "No match" (QA M6)
   useEffect(() => { setQ(rootLabel ?? '') }, [rootLabel])
   useEffect(() => {
     const text = q.trim()
-    if (text.length < 2 || text === rootLabel) { setResults(null); return }
+    if (text.length < 2 || text === rootLabel) { setResults(null); setProblem(null); return }
     const id = setTimeout(() => {
-      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { setResults([]); setAnnounceN('The access map is being built. Try again in a moment.'); return } setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
+      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { const m = 'The map is being built. Try again in a moment.'; setProblem(m); setResults([]); setAnnounceN(m); return } setProblem(null); setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(e => { const m = `Search failed: ${errorWords(e)}`; setProblem(m); setResults([]); setAnnounceN(m) })
     }, 300)
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])
-  const dirs = directionsFor(kind)
+  const nav = useComboNav(results, r => { setResults(null); onStart(r.key) }, () => { setResults(null); setProblem(null) })
+  const dirs = directionsFor(start ? (start.split(':')[0] as MapKind) : kind)      // the toggle follows the item the map starts from, not the picker's choice
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
@@ -524,15 +543,8 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
           <div className="relative">
             <label className="sr-only" htmlFor="amap-q">Name to look for</label>
             <Search size={14} aria-hidden="true" className="absolute left-2.5 top-2.5 text-text-faint" />
-            <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" placeholder="Type 2 or more letters" value={q} onChange={e => setQ(e.target.value)} />
-            {results && (
-              <ul id="amap-q-list" role="listbox" aria-label="Start items" className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none">
-                {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match. Try fewer letters.</li>}
-                {results.map(r => (
-                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key) }}>{r.label}<span className="block text-xs text-text-faint">{r.sub}</span></button></li>
-                ))}
-              </ul>
-            )}
+            <input id="amap-q" className="text-input pl-8 w-60 max-w-full" role="combobox" aria-expanded={!!results} aria-controls="amap-q-list" aria-autocomplete="list" aria-activedescendant={nav.activeId('amap-q-list')} placeholder="Type 2 or more letters" title={q || undefined} value={q} onChange={e => setQ(e.target.value)} onKeyDown={nav.onKeyDown} />
+            {results && <ComboList id="amap-q-list" label="Start items" items={results} active={nav.active} onPick={r => { setResults(null); onStart(r.key) }} empty="No match. Try fewer letters, or other words from the name." problem={problem} className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none" />}
           </div>
           <span className="sr-only" role="status" aria-live="polite">{announceN}</span>
           {start && dirs.length > 1 && (

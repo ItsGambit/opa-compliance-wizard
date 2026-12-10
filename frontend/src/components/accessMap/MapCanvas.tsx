@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, Maximize2 } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
-import { COLUMN_HEADS, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
+import { EXPORT_ROW_H, COLUMN_HEADS, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
 import { FIND_IN_GROUP_MIN, findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
 import { childCountText, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -61,7 +61,7 @@ export function MapCanvas(p: CanvasProps) {
     const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? cols.index[it.v.node.kind] : it.type === 'note' ? cols.index.user : childColumn(items, it, cols.index) }))
     const extra = items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0
     const ncols = Math.max(cols.kinds.length, ...li.map(i => i.column + 1))
-    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra)) })(), nodeItems: items }
+    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra), p.forExport ? EXPORT_ROW_H : undefined) })(), nodeItems: items }
   }, [items, dir, rootKind, hasOkta, tree.nodes, width, p.forExport])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
 
@@ -83,7 +83,7 @@ export function MapCanvas(p: CanvasProps) {
     if (p.forExport) return
     const root = layout.pos[tree.rootPath]
     const ty = Math.min(0, Math.max(height - layout.height, height / 2 - (root?.y ?? height / 2)))
-    pz.set(1, p.phone ? 28 - ((root?.x ?? 0) - R) : 0, ty)
+    pz.set(1, p.phone ? 112 - (root?.x ?? 0) : 0, ty)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tree.rootPath, p.fitSignal, p.phone])
 
@@ -172,7 +172,17 @@ export function MapCanvas(p: CanvasProps) {
     return () => clearInterval(id)
   }, [])
 
-  const shownTip = tipPath ?? (treeFocused ? focusPath : null)       // the link's reason shows for the focused item too, not only under the pointer
+  // Escape hides the tip without moving focus or the pointer (WCAG 1.4.13); it comes back for the next item
+  const [tipDismissed, setTipDismissed] = useState<string | null>(null)
+  const wanted = tipPath ?? (treeFocused ? focusPath : null)
+  const shownTip = wanted && wanted !== tipDismissed ? wanted : null
+  useEffect(() => {
+    if (!shownTip) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setTipDismissed(shownTip) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [shownTip])
+  useEffect(() => { if (tipDismissed && wanted !== tipDismissed) setTipDismissed(null) }, [wanted, tipDismissed])       // the link's reason shows for the focused item too, not only under the pointer
   const tipFor = shownTip ? layout.pos[shownTip] : null
   const tipNode = shownTip ? (visible.get(shownTip) as Extract<VisibleItem, { type: 'node' }> | undefined) : undefined
 
@@ -196,16 +206,16 @@ export function MapCanvas(p: CanvasProps) {
               <text className="amap-seamt" x={seamX + 8} y={PAD_TOP + 6}>{seamLabel(columns.kinds, false)}</text>
             </g>
           )}
-          {layout.links.map(l => <Link key={`${l.from}->${l.to}`} layout={layout} from={l.from} to={l.to} visible={visible} tree={tree} tipPath={tipPath} setTip={setTipPath} />)}
+          {layout.links.map(l => <Link key={`${l.from}->${l.to}`} full={!!p.forExport} layout={layout} from={l.from} to={l.to} visible={visible} tree={tree} tipPath={tipPath} setTip={setTipPath} />)}
           {nodeItems.map(it => it.type === 'note' ? <NoteMark key={it.path} it={it} layout={layout} /> : it.type === 'node'
-            ? <NodeMark key={it.path} it={it} layout={layout} tree={tree} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} focused={treeFocused && focusPath === it.path && !p.forExport}
+            ? <NodeMark key={it.path} full={!!p.forExport} it={it} layout={layout} tree={tree} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} focused={treeFocused && focusPath === it.path && !p.forExport}
                 onSelect={p.onSelect} onToggle={p.onToggle} setTip={setTipPath} dimmed={!!tree.find && !tree.find.paths.has(it.path)} hit={!!tree.find?.hits.has(it.path)} />
             : it.type === 'find' ? null
             : <MoreMark key={it.path} it={it} layout={layout} focused={treeFocused && focusPath === it.path && !p.forExport} findFocused={treeFocused && focusPath === findPath(it.parent)}
                 onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} tree={tree} />)}
-          {tipFor && tipNode?.type === 'node' && !p.forExport && (tipNode.v.node.link || tipNode.v.node.label.length > LABEL_CHARS) && (
-            <Tip x={tipFor.x} y={tipFor.y} below={tipFor.y * pz.k + pz.ty < 150} view={{ k: pz.k, tx: pz.tx, width }} name={tipNode.v.node.label.length > LABEL_CHARS ? tipNode.v.node.label : undefined}
-              title={tipNode.v.node.link ? tipNode.v.node.link.caption || tipNode.v.node.link.kind.replace('_', ' ') : ''} text={tipNode.v.node.link?.reason ?? ''} />
+          {tipFor && tipNode?.type === 'node' && !p.forExport && (
+            <Tip x={tipFor.x} y={tipFor.y} below={tipFor.y * pz.k + pz.ty < 150} view={{ k: pz.k, tx: pz.tx, width }} name={tipNode.v.node.label}
+              grants={tipNode.v.node.link?.kind === 'grant' ? grantsOf(tipNode.v.node.link.caption) : null} text={tipNode.v.node.link ? linkText(tipNode.v.node.link) : null} />
           )}
         </g>
         {/* pinned column headings: they follow the pan sideways only */}
@@ -258,6 +268,15 @@ export function MapCanvas(p: CanvasProps) {
   )
 }
 
+/** "ssh: admin" is how the map words a grant on its edge; the tip says "Grants:" once, so a leading "<kind>:" is dropped. */
+const grantsOf = (caption: string): string => caption.replace(/^[A-Za-z ]{2,24}:\s*/, '')
+/** What the tip says about the link: for a grant nothing beyond "Grants:" unless the reason adds something; otherwise the caption and the reason, each once. */
+function linkText(l: NonNullable<MapNode['link']>): string | null {
+  const low = l.reason.toLowerCase()
+  if (l.kind === 'grant') return low.includes(grantsOf(l.caption).toLowerCase()) ? null : l.reason
+  return low.includes(l.caption.toLowerCase()) ? l.reason : `${l.caption}. ${l.reason}`
+}
+
 function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' | 'find' }>, index: Record<MapKind, number>): number {
   const sib = items.filter(i => i.type === 'node' && i.v.parent === more.parent)
   const last = sib[sib.length - 1]
@@ -271,7 +290,7 @@ function seamLabel(kinds: MapKind[], left: boolean): string {
   return (left ? leftIsOkta : !leftIsOkta) ? 'Okta' : 'OPA'
 }
 
-function Link({ layout, from, to, visible, tree, tipPath, setTip }: { layout: LayoutResult; from: string; to: string; visible: Map<string, VisibleItem>; tree: MapTree; tipPath: string | null; setTip: (p: string | null) => void }) {
+function Link({ full, layout, from, to, visible, tree, tipPath, setTip }: { full: boolean; layout: LayoutResult; from: string; to: string; visible: Map<string, VisibleItem>; tree: MapTree; tipPath: string | null; setTip: (p: string | null) => void }) {
   const a = layout.pos[from]
   const b = layout.pos[to]
   const child = visible.get(to)
@@ -287,12 +306,15 @@ function Link({ layout, from, to, visible, tree, tipPath, setTip }: { layout: La
     <g className={dim ? 'amap-dim' : undefined} onMouseEnter={() => child?.type === 'node' && setTip(to)} onMouseLeave={() => tipPath === to && setTip(null)}>
       <path d={`M${a.x + R},${a.y} L${jx},${a.y}`} className="amap-lk k-stem" />
       <path d={linkPath(jx, a.y, x2, b.y)} className={`amap-lk k-${kind} ${link?.matched_by_name ? 'is-match' : ''} ${on ? 'is-on' : ''}`} />
-      {link?.caption && <text className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9} textAnchor="end">{trunc(link.caption, captionChars(layout.gap))}<title>{link.caption}</title></text>}
+      {link?.caption && (full
+        ? wrapLines(link.caption, captionChars(layout.gap), 3).map((l, i, all) => <text key={i} className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9 - 14 * (all.length - 1 - i)} textAnchor="end">{l}</text>)
+        : <text className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9} textAnchor="end">{trunc(link.caption, captionChars(layout.gap))}<title>{link.caption}</title></text>)}
     </g>
   )
 }
 
-function NodeMark({ it, layout, tree, dir, hasOkta, selected, focused, onSelect, onToggle, setTip, dimmed, hit }: {
+function NodeMark({ full, it, layout, tree, dir, hasOkta, selected, focused, onSelect, onToggle, setTip, dimmed, hit }: {
+  full: boolean
   it: Extract<VisibleItem, { type: 'node' }>; layout: LayoutResult; tree: MapTree; dir: MapDir; hasOkta: boolean; selected: boolean; focused: boolean
   onSelect: (p: string) => void; onToggle: (p: string) => void; setTip: (p: string | null) => void; dimmed: boolean; hit: boolean
 }) {
@@ -306,6 +328,9 @@ function NodeMark({ it, layout, tree, dir, hasOkta, selected, focused, onSelect,
   const round = n.side !== 'opa'
   const hasKids = n.child_count > 0
   const jx = at.x + JUNCTION_DX
+  // an exported image cannot be hovered: the whole name is written, over up to three lines, and the rows are taller to hold them
+  const labelLines = full ? wrapLines(n.label, LABEL_CHARS, 3) : [n.label]
+  const subY = at.y + 44 + (full ? 14 * (labelLines.length - 1) : 0)
   const cls = ['amap-nd', isRoot ? 'is-root' : '', review ? 'is-review' : '', selected ? 'is-sel' : '', focused ? 'is-focus' : '', hit ? 'is-hit' : ''].filter(Boolean).join(' ')
   return (
     <g className={dimmed ? 'amap-dim' : undefined}>
@@ -316,9 +341,11 @@ function NodeMark({ it, layout, tree, dir, hasOkta, selected, focused, onSelect,
           : <rect className="disc" x={at.x - R} y={at.y - R} width={R * 2} height={R * 2} rx={7} />}
         <Icon className="gl" x={at.x - 8} y={at.y - 8} width={16} height={16} strokeWidth={2} aria-hidden="true" />
         {focused && (round ? <circle className="ring" cx={at.x} cy={at.y} r={R + 4} /> : <rect className="ring" x={at.x - R - 4} y={at.y - R - 4} width={R * 2 + 8} height={R * 2 + 8} rx={10} />)}
-        <text className="lab" x={at.x} y={at.y + 28} textAnchor="middle">{trunc(n.label, LABEL_CHARS)}<title>{n.label}</title></text>
-        <text className={`sub ${review ? 'is-review' : ''}`} x={at.x} y={at.y + 44} textAnchor="middle">{trunc(subText(n), 34)}</text>
-        {n.also_via ? <text className="also" x={at.x} y={at.y + 59} textAnchor="middle">Also via {plural(n.also_via, 'more path', 'more paths')}</text> : null}
+        {full
+          ? labelLines.map((l, i) => <text key={i} className="lab" x={at.x} y={at.y + 28 + 14 * i} textAnchor="middle">{l}</text>)
+          : <text className="lab" x={at.x} y={at.y + 28} textAnchor="middle">{trunc(n.label, LABEL_CHARS)}<title>{n.label}</title></text>}
+        <text className={`sub ${review ? 'is-review' : ''}`} x={at.x} y={subY} textAnchor="middle">{full ? subText(n) : trunc(subText(n), 34)}</text>
+        {n.also_via ? <text className="also" x={at.x} y={subY + 15} textAnchor="middle">Also via {plural(n.also_via, 'more path', 'more paths')}</text> : null}
       </g>
       {hasKids && (
         <g className={`amap-jn ${v.open ? '' : 'is-closed'}`} data-testid={`junction-${n.key}`} onClick={e => { e.stopPropagation(); onToggle(it.path) }}>
@@ -373,33 +400,35 @@ function MoreMark({ it, layout, focused, findFocused, onLoadMore, onFindInGroup,
   )
 }
 
-function Tip({ x, y, title, text, name, below, view }: { view?: { k: number; tx: number; width: number }; x: number; y: number; title: string; text: string; name?: string; below?: boolean }) {
-  // the full name (when the label is cut), then the link's caption and reason; every line is wrapped so a long name never runs off the tip
-  const nameLines = name ? breakLong(name, TIP_LINE) : []
-  const lines = text ? wrap(text, TIP_LINE) : []
-  const head = title ? 1 : 0
-  const count = nameLines.length + head + lines.length
-  const longest = Math.max(1, ...nameLines.map(l => l.length), ...lines.map(l => l.length), title.length)
-  const w = Math.min(longest * 6.6 + 24, 340)
-  const h = 12 + count * 16
-  let tx = x - w / 2
-  if (view) { const lo = (8 - view.tx) / view.k; const hi = (view.width - 8 - view.tx) / view.k - w; tx = Math.max(lo, Math.min(hi, tx)) }       // keep the tip on screen (a phone is narrower than the tip)
+function Tip({ x, y, name, grants, text, below, view }: { x: number; y: number; name: string; grants: string | null; text: string | null; below?: boolean; view?: { k: number; tx: number; width: number } }) {
+  // the full name, then one line for what the link grants (or why it exists); every line wraps so a long name never runs off the tip
+  const lines = [...breakLong(name, TIP_LINE), ...(grants ? wrap(`Grants: ${grants}`, TIP_LINE) : []), ...(text ? wrap(text, TIP_LINE) : [])]
+  const nameCount = breakLong(name, TIP_LINE).length
+  const w = Math.min(Math.max(1, ...lines.map(l => l.length)) * 6.6 + 24, 340)
+  const h = 12 + lines.length * 16
+  // starts just left of the node's centre and runs right, so it does not sit on the node's own edge label (which ends left of the disc)
+  let tx = x - 20
+  if (view) { const lo = (8 - view.tx) / view.k; const hi = (view.width - 8 - view.tx) / view.k - w; tx = Math.max(lo, Math.min(hi, tx)) }       // on screen even on a phone
+  const ax = Math.max(tx + 10, Math.min(tx + w - 10, x))
   // above the node; below its labels when there is no room above (the first row sits under the pinned column headings)
   const ty = below ? y + 66 : y - R - 18 - h
-  let row = 0
-  const at = () => ty + 17 + 16 * row++
   return (
     <g className="amap-tip" pointerEvents="none" aria-hidden="true" data-testid="map-tip">
       <rect x={tx} y={ty} width={w} height={h} rx={6} />
-      <path d={below ? `M${x - 6},${ty} L${x},${ty - 7} L${x + 6},${ty}` : `M${x - 6},${ty + h} L${x},${ty + h + 7} L${x + 6},${ty + h}`} />
-      {nameLines.map((l, i) => <text key={`n${i}`} className="t1" x={tx + 12} y={at()}>{l}</text>)}
-      {title && <text className={name ? '' : 't1'} x={tx + 12} y={at()}>{title}</text>}
-      {lines.map((l, i) => <text key={i} x={tx + 12} y={at()}>{l}</text>)}
+      <path d={below ? `M${ax - 6},${ty} L${ax},${ty - 7} L${ax + 6},${ty}` : `M${ax - 6},${ty + h} L${ax},${ty + h + 7} L${ax + 6},${ty + h}`} />
+      {lines.map((l, i) => <text key={i} className={i < nameCount ? 't1' : ''} x={tx + 12} y={ty + 17 + 16 * i}>{l}</text>)}
     </g>
   )
 }
 
 /** Breaks a name with no spaces after _ - . and / so it wraps at word edges. */
+/** Wraps at separators over at most `maxLines` lines; what does not fit on the last line is cut with an ellipsis. */
+function wrapLines(text: string, width: number, maxLines: number): string[] {
+  const lines = breakLong(text, width)
+  if (lines.length <= maxLines) return lines.map(l => l.trimEnd())
+  return [...lines.slice(0, maxLines - 1).map(l => l.trimEnd()), trunc(lines.slice(maxLines - 1).join(''), width)]
+}
+
 function breakLong(text: string, width: number): string[] {
   const parts = text.split(/(?<=[_\-./ ])/)
   const lines: string[] = []

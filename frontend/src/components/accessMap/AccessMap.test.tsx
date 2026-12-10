@@ -203,7 +203,7 @@ describe('Access map: views and export', () => {
     await open()
     fireEvent.change(screen.getByPlaceholderText('Find in this map'), { target: { value: 'host-03' } })
     const result = await screen.findByRole('option', { name: /host-03/ }, { timeout: 2000 })
-    fireEvent.click(within(result).getByRole('button'))
+    fireEvent.click(result)
     const answer = await screen.findByTestId('find-answer')
     expect(answer.textContent).toBe('host-03 is reached by 1 path through 1 policy: ssh: admin.')
     await waitFor(() => expect(screen.getByTestId('node-resource:s3')).toBeTruthy())
@@ -295,7 +295,8 @@ describe('Access map: review fixes', () => {
     vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ ...expand(p), building: null, stale: { reason: 'failed', error: 'RuntimeError', since: '2026-12-09T11:05:00.000Z', newer_snapshot_at: '2026-12-09T11:00:00.000Z' } }))
     await open()
     const note = await screen.findByTestId('map-stale-note')
-    expect(note.textContent).toMatch(/A newer map could not be built \(RuntimeError, .*\); showing the map from /)
+    expect(note.textContent).toMatch(/A newer map could not be built \(tried .*\); showing the map from /)
+    expect(note.textContent).not.toContain('RuntimeError')       // the exception class stays in System health
     expect(screen.queryByText('Current')).toBeNull()
     expect(screen.getByText('Older map')).toBeTruthy()
   })

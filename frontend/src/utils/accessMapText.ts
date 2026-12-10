@@ -36,9 +36,9 @@ export function nodeSentence(node: MapNode, o: { dir: MapDir; hasOkta: boolean; 
   if (node.partial) parts.push(node.partial)
   if (node.okta_status) parts.push(`Okta status ${node.okta_status.toLowerCase()}`)
   if (node.also_via) parts.push(`Also via ${plural(node.also_via, 'more path', 'more paths')}`)
-  if (node.child_count > 0) parts.push(`${node.child_count.toLocaleString()} ${childNoun(o.dir, node, o.hasOkta)}${o.open ? ', open' : ', closed'}`)
+  if (node.child_count > 0) parts.push(`${childCountText(o.dir, node, o.hasOkta)}${o.open ? ', open' : ', closed'}`)
   if (o.dimmedFor) parts.push(`Not on a path to ${o.dimmedFor}`)
-  return `${parts.join('. ')}. Level ${o.level}, ${o.pos} of ${o.size}.`
+  return `${parts.map(p => p.replace(/\.+$/, '')).join('. ')}. Level ${o.level}, ${o.pos} of ${o.size}.`
 }
 
 /** The sentence that answers "Find in this map" (spec 8): "prod-db-01 is reached by 4 paths through 3 policies: SSH, admin; SSH, sudo." */

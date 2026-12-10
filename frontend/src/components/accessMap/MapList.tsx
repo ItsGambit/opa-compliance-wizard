@@ -8,7 +8,7 @@ import { Badge } from '../ui/Badge'
 // reaches many resources, and says how many in its Paths column). It is the full alternative to the drawing, not a fallback: sortable
 // headers, rows to review first, a "show only to review" filter, the same details, the same export. Below 560 px the rows are cards.
 
-type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'leaf' | 'paths'
+type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'grant' | 'leaf' | 'paths'
 const REVIEW_WORDS: Record<string, string> = { opa_only: 'In OPA only', in_okta_only: 'In Okta only', push_error: 'Push error' }
 /** Why a row is to review, in the words the map uses on its links. */
 function reviewWhy(r: MapPathRow): string {
@@ -28,6 +28,7 @@ function cells(r: MapPathRow, dir: MapDir) {
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
   return {
     okta: og?.label ?? '', rule: og ? (og.link?.rules?.length ? og.link.rules.join('; ') : 'No rule') : '', group: g?.label ?? (r.end === 'in_okta_only' ? '' : ''),
+    grant: r.chain.find(n => n.link?.kind === 'grant')?.link?.caption ?? '',
     named: named?.kind === 'assignment' ? 'By assignment' : named?.kind === 'named' ? 'Named in policy' : '', policy: pol?.label ?? '', leafText, sample,
     note: r.end === 'in_okta_only' ? 'No path through this group' : '',
   }
@@ -63,16 +64,18 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
       : `${plural(totals.paths, 'path', 'paths')} from ${plural(totals.distinct.user || 0, 'person', 'people')}, in ${plural(totals.rows, 'row', 'rows')}`)
     : 'Loading the paths…'
 
+  const hasGrant = rows.some(r => cells(r, dir).grant)       // a grant is on a row only when its path ends at one resource; the column appears when any row has one
   const cols: { key: SortKey; label: string; show: boolean; className?: string }[] = dir === 'out'
     ? [{ key: 'okta', label: 'Okta group', show: hasOkta }, { key: 'rule', label: 'Rule that assigns to the Okta group', show: hasOkta }, { key: 'group', label: 'OPA group', show: true }, { key: 'named', label: 'How the group is named', show: true },
-      { key: 'policy', label: 'Policy', show: true }, { key: 'leaf', label: 'Resources', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
+      { key: 'policy', label: 'Policy', show: true }, { key: 'grant', label: 'Grant', show: hasGrant }, { key: 'leaf', label: 'Resources', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
     : [{ key: 'policy', label: 'Policy', show: true }, { key: 'group', label: 'OPA group', show: true }, { key: 'named', label: 'How the group is named', show: true }, { key: 'okta', label: 'Okta group', show: hasOkta },
-      { key: 'leaf', label: 'People', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
+      { key: 'grant', label: 'Grant', show: hasGrant }, { key: 'leaf', label: 'People', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
   const visible = cols.filter(c => c.show)
 
   const head = (
     <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3">
       <h2 className="m-0 text-[0.9375rem] font-normal" aria-live="polite">{rootLabel ? <strong className="font-semibold">{heading}</strong> : heading}</h2>
+      {sort && hasMore && totals && <p className="m-0 basis-full text-xs text-text-dim" role="status" data-testid="sort-scope">Sorted within the {rows.length.toLocaleString()} rows loaded so far, not all {totals.rows.toLocaleString()}. Show more adds the next rows at the end.</p>}
       {totals && totals.review_rows > 0 && (
         <button type="button" className="amap-chip is-warn min-h-11 sm:min-h-7" aria-pressed={reviewOnly} onClick={() => onReviewOnly(!reviewOnly)}>
           {reviewOnly ? 'Show all rows' : `Show only ${totals.review_rows.toLocaleString()} to review`}

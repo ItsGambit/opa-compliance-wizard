@@ -3,8 +3,8 @@ import { useCallback, useState } from 'react'
 /** Search text plus the set of ticked Filter entries, shared by every
  * Explorer view. `autoOpenKey` is what useSectionState watches: non-empty
  * while anything is searched or filtered, so matching sections open. */
-export function useFilterState() {
-  const [query, setQuery] = useState('')
+export function useFilterState(initialQuery = '') {
+  const [query, setQuery] = useState(initialQuery)
   const [active, setActive] = useState<Set<string>>(() => new Set())
   const toggle = useCallback((id: string) => {
     setActive(prev => {

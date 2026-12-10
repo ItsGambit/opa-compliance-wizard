@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { peekMapHandoff } from '../utils/mapHandoff'
 import { useUserResourceAccess } from '../api/hooks'
 import type { AccessModel, ResourceAccessInfo } from '../types'
 import { coverageNote } from '../utils/accessEvidence'
@@ -45,7 +46,7 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   const [localStatuses, setLocalStatuses] = useState<string[]>([])
   const statuses = statusesProp ?? localStatuses
   const setStatuses = (s: string[]) => { if (onStatusesChange) onStatusesChange(s); else setLocalStatuses(s) }
-  const [userId, setUserId] = useState<string | undefined>(undefined)
+  const [userId, setUserId] = useState<string | undefined>(() => { const h = peekMapHandoff('user'); return h && model.users.some(u => u.id === h.id) ? h.id : undefined })
   // One stable "now" per screen so relative times do not shift while reading.
   const [now] = useState(() => Date.now())
   const user = model.users.find(u => u.id === userId)

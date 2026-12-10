@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
-import { LONG, longExpand } from '../../test/accessMapLongFixture'
+import { LONG, longExpand, longPolicy } from '../../test/accessMapLongFixture'
 import { AccessMap } from './AccessMap'
 
 vi.mock('../../api/client', async orig => ({
@@ -11,6 +11,7 @@ vi.mock('../../api/client', async orig => ({
 }))
 
 // Access map with 40+ character names in every column (tracker #165): the canvas and the details panel with the fictional long-name fixture.
+const longPolicyNode = (id = 'p1') => ({ ...longPolicy(), id, key: `policy:${id}` })
 const width = (w: number) => Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => w })
 beforeEach(() => {
   vi.mocked(fetchWhoami).mockResolvedValue({ email: 'admin@example.com', is_local: true, is_admin: true })
@@ -112,5 +113,93 @@ describe('Access map: details panel with long names', () => {
     // jsdom has no layout: the value share is structural. Each value is on its own full-width row inside the panel's padding (16 px each side).
     const panel = 372
     expect((panel - 32) / panel).toBeGreaterThan(0.6)
+  })
+})
+
+// QA round for 5.62.2 (M1, M4, M6, M7, M8 and the tooltip)
+describe('Access map: invalid directions, search states and keyboard', () => {
+  it('M1: a person start asked for "Who can reach it" is drawn "What it can reach", and the counts say so when they fail', async () => {
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'user:u1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-canvas')
+    expect(vi.mocked(fetchMapExpand).mock.calls[0][1]).toMatchObject({ node: 'user:u1', dir: 'out' })
+    expect(screen.queryByRole('button', { name: 'Who can reach it' })).toBeNull()
+  })
+
+  it('M1: the direction toggle follows the start item, not the picker choice (a policy start keeps it after Person is picked)', async () => {
+    await open('policy:p1')
+    expect(screen.getByRole('button', { name: 'Who can reach it' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'user' } })
+    expect(screen.getByRole('button', { name: 'Who can reach it' })).toBeTruthy()
+  })
+
+  it('M1: when the counts fail the page says so instead of "Counting…" for ever', async () => {
+    vi.mocked(fetchMapPaths).mockRejectedValue(Object.assign(new Error('bad'), { status: 400 }))
+    await open('policy:p1')
+    await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toContain('could not be loaded'))
+  })
+
+  it('M6: a failed start search says it failed, not "No match"', async () => {
+    vi.mocked(fetchMapSearch).mockRejectedValue(Object.assign(new Error('boom'), { status: 403 }))
+    await open('policy:p1')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Name to look for' }), { target: { value: 'abc' } })
+    const list = await screen.findByRole('listbox', { name: 'Start items' }, { timeout: 2000 })
+    expect(list.textContent).toContain('Search failed')
+    expect(list.textContent).not.toContain('No match')
+  })
+
+  it('M7: Down and Enter choose a start result from the keyboard, Escape closes the list, and options are not buttons', async () => {
+    vi.mocked(fetchMapSearch).mockResolvedValue({ state: 'ok', results: [longPolicyNode(), longPolicyNode('p2')] } as never)
+    const onRoute = vi.fn()
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'policy:p1', dir: 'out', asOf: null }} onRoute={onRoute} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-canvas')
+    const input = screen.getByRole('combobox', { name: 'Name to look for' })
+    fireEvent.change(input, { target: { value: 'Pull' } })
+    const list = await screen.findByRole('listbox', { name: 'Start items' }, { timeout: 2000 })
+    expect(within(list).queryAllByRole('button')).toHaveLength(0)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input.getAttribute('aria-activedescendant')).toBe('amap-q-list-opt-1')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onRoute).toHaveBeenCalledWith(expect.objectContaining({ start: 'policy:p2' }))
+    fireEvent.change(input, { target: { value: 'Pul' } })
+    await screen.findByRole('listbox', { name: 'Start items' }, { timeout: 2000 })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: 'Start items' })).toBeNull()
+  })
+
+  it('M7: Find results work the same way', async () => {
+    vi.mocked(fetchMapFind).mockResolvedValue({ state: 'ok', results: [longPolicyNode()] } as never)
+    await open('policy:p1')
+    const input = screen.getByRole('combobox', { name: 'Find in this map' })
+    fireEvent.change(input, { target: { value: 'pull' } })
+    await screen.findByTestId('find-results', undefined, { timeout: 2000 })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input.getAttribute('aria-activedescendant')).toBe('amap-find-list-opt-0')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByTestId('find-results')).toBeNull()
+  })
+
+  it('M6: a failed Find says "Search failed", not "No match"', async () => {
+    vi.mocked(fetchMapFind).mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
+    await open('policy:p1')
+    fireEvent.change(screen.getByRole('combobox', { name: 'Find in this map' }), { target: { value: 'pull' } })
+    const list = await screen.findByTestId('find-results', undefined, { timeout: 2000 })
+    expect(list.textContent).toContain('Search failed')
+    expect(list.textContent).not.toContain('No match')
+  })
+})
+
+describe('Access map: tooltip', () => {
+  it('says the name, then one "Grants:" line, never the privileges twice and no filler sentence; Escape hides it', async () => {
+    await open('policy:p1')
+    await waitFor(() => expect(screen.getByTestId('node-resource:r1')).toBeTruthy())
+    fireEvent.mouseEnter(screen.getByTestId('node-resource:r1'))
+    const tip = await screen.findByTestId('map-tip')
+    const text = Array.from(tip.querySelectorAll('text')).map(t => t.textContent).join(' ')
+    expect(text).toContain('Grants: ' + LONG.caption)
+    expect(text.split(LONG.caption).length - 1).toBe(1)
+    expect(text).not.toContain('because the configuration')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByTestId('map-tip')).toBeNull()
   })
 })

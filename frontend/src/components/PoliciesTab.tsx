@@ -12,6 +12,7 @@ import { PolicyDetail } from './explorer/PolicyDetail'
 import { CountList, FilterMenu, type FilterItem } from './explorer/RailParts'
 import { withCountEntries } from './explorer/countEntries'
 import { RowSections } from './explorer/RowSections'
+import { peekMapHandoff } from '../utils/mapHandoff'
 import { useFilterState } from './explorer/useFilterState'
 import { useSectionState } from './explorer/useSectionState'
 import { ExportButtons } from './ExportButtons'
@@ -53,7 +54,7 @@ function policyExport(policy: AccessPolicy): ExportSection[] {
 }
 
 export function PoliciesTab({ model }: Props) {
-  const { query, setQuery, active, toggle, clear, filtering, autoOpenKey } = useFilterState()
+  const { query, setQuery, active, toggle, clear, filtering, autoOpenKey } = useFilterState(peekMapHandoff('policy')?.name ?? '')
 
   const entries: Entry[] = useMemo(
     () => [...model.policies].sort((a, b) => a.name.localeCompare(b.name)).map(policy => ({

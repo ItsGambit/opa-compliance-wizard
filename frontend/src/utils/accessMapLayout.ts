@@ -15,6 +15,8 @@ export const CAP_CHAR_W = 6.6
 /** Half the width reserved for a node label (the label is centred on its disc). */
 export const LABEL_HALF = (LABEL_CHARS * LABEL_CHAR_W) / 2
 export const ROW_H = 88
+/** An exported image wraps names over up to three lines instead of cutting them, so its rows are taller. */
+export const EXPORT_ROW_H = 118
 export const PAD_LEFT = 120
 /** Clear space right of the last column: half a node label (the last column's labels are centred on their discs) and a margin. */
 export const PAD_RIGHT = 112
@@ -90,7 +92,7 @@ export const JUNCTION_DX = 62
  * Leaves take successive rows; a parent sits at the middle of its first and last child; x comes from the column. `items` must be in
  * depth-first order (a parent before its children, children in the order they are drawn).
  */
-export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap: number = COL_W, left = 0): LayoutResult {
+export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap: number = COL_W, left = 0, rowH: number = ROW_H): LayoutResult {
   const children = new Map<string, string[]>()
   const byPath = new Map<string, LayoutItem>()
   for (const it of items) {
@@ -103,7 +105,7 @@ export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap
     const kids = children.get(path) ?? []
     let y: number
     if (kids.length === 0) {
-      y = PAD_TOP + HEADER_H + row * ROW_H
+      y = PAD_TOP + HEADER_H + row * rowH
       row += 1
     } else {
       const ys = kids.map(place)
@@ -121,7 +123,7 @@ export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap
     pos,
     links,
     width: colX(maxCol, gap, left) + PAD_RIGHT + extraRight,
-    height: PAD_TOP + HEADER_H + Math.max(row, 1) * ROW_H + 24,
+    height: PAD_TOP + HEADER_H + Math.max(row, 1) * rowH + 24,
     columnX: Array.from({ length: maxCol + 1 }, (_, i) => colX(i, gap, left)),
     gap,
     left,
