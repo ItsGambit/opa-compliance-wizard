@@ -315,6 +315,7 @@ def active(name):
 def enable(name, actor=None):
     """Turns the add-on on: checks it first, imports it, then records the setting. Raises AddonError."""
     with _lock:
+        _inspect_memo.pop(name, None)
         try:
             loaded = load(name)
         except AddonError as exc:
@@ -332,6 +333,29 @@ def disable(name, actor=None):
         drop_unlocks(name)
 
 
+_inspect_memo = {}      # name -> (monotonic time, result or AddonError): the status page asks often, and checking reads every file
+INSPECT_MEMO_SECONDS = 10
+
+
+def _inspect_for_status(name):
+    now = time.monotonic()
+    with _lock:
+        hit = _inspect_memo.get(name)
+        if hit and now - hit[0] < INSPECT_MEMO_SECONDS:
+            if isinstance(hit[1], AddonError):
+                raise hit[1]
+            return hit[1]
+    try:
+        result = inspect(name)
+    except AddonError as exc:
+        with _lock:
+            _inspect_memo[name] = (now, exc)
+        raise
+    with _lock:
+        _inspect_memo[name] = (now, result)
+    return result
+
+
 def status(name, detail=True):
     """The page's picture of one add-on. `detail=False` is what any signed-in person may see (nothing about keys or files)."""
     enabled = is_enabled(name)
@@ -343,7 +367,7 @@ def status(name, detail=True):
     try:
         with _lock:
             loaded = _loaded.get(name)
-        info = {"installed": True, "version": loaded.info["version"], "key_id": loaded.info["key_id"]} if loaded else inspect(name)
+        info = {"installed": True, "version": loaded.info["version"], "key_id": loaded.info["key_id"]} if loaded else _inspect_for_status(name)
     except AddonError as exc:
         out.update(installed=True, state="refused", reason=exc.code, reason_text=str(exc))
         return out
@@ -463,3 +487,4 @@ def reset_for_tests():
         _refused.clear()
         _state_cache.clear()
         _unlocks.clear()
+        _inspect_memo.clear()
