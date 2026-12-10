@@ -69,3 +69,24 @@ describe('Start from Resource group and Project', () => {
     expect(onRoute).toHaveBeenCalledWith({ start: 'resource:pr1', dir: 'out', asOf: null })
   })
 })
+
+describe('pushed Okta groups with no OPA group of that name, and long search lists', () => {
+  it('says which pushed groups have no OPA group with the same name', async () => {
+    const r = reply(undefined)
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...r, okta: { ...r.okta, unmatched_targets: 1, unmatched_groups: [{ id: 'og9', name: 'OPA_Vault_ServiceAccount_Full', target: 'opa_vault_serviceaccount_full' }] } })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    const note = await screen.findByTestId('map-unmatched-push')
+    expect(note.textContent).toContain('1 pushed Okta group has no OPA group with the same name')
+    expect(note.textContent).toContain('OPA_Vault_ServiceAccount_Full')
+  })
+
+  it('says when more than 25 match and when a server has no configured path', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply(undefined))
+    vi.mocked(fetchMapSearch).mockResolvedValue({ state: 'ok', more: true, results: [node({ key: 'resource:o1', id: 'o1', label: 'orphan-db-01', sub: 'Server', no_path: true })], ...base })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: null, dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    fireEvent.change(await screen.findByLabelText('Name to look for'), { target: { value: 'orph' } })
+    const option = await screen.findByRole('option', { name: /orphan-db-01/ })
+    expect(option.textContent).toContain('no configured path')
+    expect(screen.getByText(/Type more letters to narrow it/)).toBeTruthy()
+  })
+})

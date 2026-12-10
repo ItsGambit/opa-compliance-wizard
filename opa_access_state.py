@@ -109,6 +109,8 @@ def _resource_entries(model):
     for r in resolved:
         label = r.get("name") or r.get("account_name") or r.get("server_name")
         put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"), r.get("resource_group_id"))
+    for sv in _dicts(model.get("servers")):      # 5.62.2: a server no policy reaches is sealed too, so the map can find it and say "no configured path"
+        put(sv.get("id"), "individual_server", sv.get("hostname"), sv.get("project_id"), sv.get("project_name"), sv.get("resource_group_id"))
     return [seen[k] for k in sorted(seen)]
 
 

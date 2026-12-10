@@ -16,6 +16,7 @@ and from a resource ("Who can reach it") the other way round.
 
 The index is built once per set of snapshot ids, under a lock, and kept least-recently-used under one memory cap for all environments."""
 import itertools
+import re
 import os
 import shutil
 import threading
@@ -80,6 +81,14 @@ def _cache_limit_bytes():
 
 def _norm(text):
     return text.casefold() if isinstance(text, str) else ""
+
+
+_WORD_BREAKS = re.compile(r"[\s_\-./:]+")
+
+
+def _words(folded):
+    """A folded name with its separators (space, underscore, dash, dot, slash) made one space, so words match across them."""
+    return _WORD_BREAKS.sub(" ", folded).strip()
 
 
 def _sort_key(name, ident):
@@ -279,6 +288,7 @@ class MapIndex:
         self.policy_order = sorted(self.policies, key=lambda p: _sort_key(self.policies[p].get("name"), p))
         self.p_grp, self.g_pol, self.p_res, self.r_pol, self.p_rule_ids = {}, {}, {}, {}, {}
         self.p_ordinary, self.p_rel = {}, {}
+        self.p_inactive_would = {}
         self.assign_res_sorted, self.assign_res_set = {}, {}
         for aid, a in self.assignments.items():
             ids = [r for r in a.get("resource_ids") or [] if isinstance(r, str)]
@@ -310,6 +320,12 @@ class MapIndex:
                 (relational if any(isinstance(k, str) and k.startswith("relationship_assignment:") for k in rule.get("resource_kinds") or []) else ordinary).update(rs)
             self.p_rule_ids[pid] = rule_sets
             ordered = sorted(ids, key=lambda r: _sort_key(self.name("resource", r), r))
+            if not p.get("active"):
+                # An inactive policy grants nothing in OPA (5.62.2): it stays drawn under its groups, marked, and reaches no resource, so it adds nothing
+                # to any "can reach" count, list, export or "who can reach it". What it would reach if switched on is kept for its details only.
+                self.p_inactive_would[pid] = len(ordered)
+                ordered, rule_sets, ordinary, relational = [], [frozenset() for _ in rule_sets], set(), set()
+                self.p_rule_ids[pid] = rule_sets
             self.p_res[pid] = ordered
             self.p_ordinary[pid] = frozenset(ordinary - relational) if relational else frozenset(ordinary)
             self.p_rel[pid] = frozenset(relational)
@@ -323,6 +339,7 @@ class MapIndex:
                 for gid in rule.get("assigns_to_group_ids") or []:
                     self.rules_by_group.setdefault(gid, []).append(rid)
         self.unmatched_targets = 0
+        self.unmatched_sources = {}       # a pushed Okta group whose push target matches no OPA group by name: its Okta group id -> the target's name
         for m in sorted(self.mappings, key=lambda m: m.get("id") or ""):
             src, tgt = m.get("source_group_id"), m.get("target_group_id")
             if not src:
@@ -331,6 +348,7 @@ class MapIndex:
             opa_ids = list(self.group_by_name.get(target_name, [])) if target_name else []
             if not opa_ids:
                 self.unmatched_targets += 1
+                self.unmatched_sources[src] = target_name or tgt
             for gid in opa_ids:
                 self.og_targets.setdefault(src, []).append((gid, m))
                 self.g_sources.setdefault(gid, []).append(src)
@@ -361,9 +379,11 @@ class MapIndex:
         for uid, ogs in self.user_okta.items():
             self.user_okta[uid] = sorted(set(ogs), key=lambda s: _sort_key(self.name("okta_group", s), s))
         self._link_containers()
-        self.res_search = sorted((set(self.res) | set(self.scan_res)) & set(self.r_pol) if (self.res or self.scan_res) else set(self.r_pol), key=lambda r: _sort_key(self.name("resource", r), r))
+        known = set(self.res) | set(self.scan_res)
+        # Every sealed or scanned item that is not a container, reached by a policy or not (one that no policy reaches is found and says so).
+        self.res_search = sorted({i for i in known if i not in self.c_kind} | set(self.r_pol), key=lambda r: _sort_key(self.name("resource", r), r))
         self.container_search = {k: sorted((i for i, ck in self.c_kind.items() if ck == k), key=lambda r: _sort_key(self.name("resource", r), r)) for k in ("resource_group", "project")}
-        self.og_search = sorted(self.og_targets, key=lambda s: _sort_key(self.name("okta_group", s), s))
+        self.og_search = sorted(set(self.og_targets) | {s for s in self.unmatched_sources if s in self.okta_groups}, key=lambda s: _sort_key(self.name("okta_group", s), s))
         self.okta_status = {}   # Okta user id -> status, for the members who are suspended or deprovisioned
         self.login_status = {}
         for og, g in self.okta_groups.items():
@@ -536,6 +556,13 @@ class MapIndex:
         """The index and what it has cached since: this is what the memory cap counts."""
         return self.bytes_estimate + max(self._lazy_bytes, 0)
 
+    def policy_active(self, pid):
+        return bool((self.policies.get(pid) or {}).get("active"))
+
+    def person_opa_inactive(self, uid):
+        status = (self.users.get(uid) or (None, None, None))[2]
+        return isinstance(status, str) and bool(status) and status.upper() != "ACTIVE"
+
     def person_okta_state(self, uid):
         name, email = self.users.get(uid, (None, None))[:2]
         for text in (name, email):
@@ -611,8 +638,12 @@ class Building(Exception):
         self.info = info
 
 
+EARLIER_SLOTS = 2        # per environment: the dates most recently asked for (each is a map of its own)
+
+
 def _slot(environment_id, as_of):
-    return (environment_id, "earlier" if as_of else "latest")
+    """One slot for the newest snapshots and one per date asked for. A single shared "earlier" slot served one date's map for another (5.62.1)."""
+    return (environment_id, f"asof:{as_of}" if as_of else "latest")
 
 
 def purge_cache(environment_id):
@@ -629,6 +660,10 @@ def _install(slot, key, index):
         STATS["builds"] += 1
         _CACHE[slot] = (key, index)
         _CACHE.move_to_end(slot)
+        earlier = [s for s in _CACHE if s[0] == slot[0] and s[1] != "latest"]
+        for old_slot in earlier[:-EARLIER_SLOTS]:          # oldest used first: a person paging through dates keeps the last two
+            drop_cursors(_CACHE.pop(old_slot)[1])
+            STATS["evictions"] += 1
         limit = _cache_limit_bytes()
         while len(_CACHE) > 1 and sum(v[1].current_bytes() for v in _CACHE.values()) > limit:
             _k, old = _CACHE.popitem(last=False)       # least recently used, across every environment
@@ -757,17 +792,27 @@ def _link(kind, caption, reason, review=False, **extra):
     return {"kind": kind, "caption": caption, "reason": reason, "review": review, **extra}
 
 
+def _span(seconds):
+    """3600 -> "1 hour", 7200 -> "2 hours", 90 -> "90 seconds" (words, not the API's seconds)."""
+    n = int(seconds)
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if n >= size and n % size == 0:
+            k = n // size
+            return f"{k} {unit}{'' if k == 1 else 's'}"
+    return f"{n} second{'' if n == 1 else 's'}"
+
+
 def describe_condition(c):
     v = c.get("value") or {}
     t = c.get("type")
     if t == "mfa":
         freq = v.get("re_auth_frequency_in_seconds")
-        return "MFA required (" + (f"every {freq}s" if isinstance(freq, (int, float)) and freq > 0 else "once per session") + (f", {v['acr_values']}" if v.get("acr_values") else "") + ")"
+        return "MFA required (" + (f"every {_span(freq)}" if isinstance(freq, (int, float)) and freq > 0 else "once per session") + (f", {v['acr_values']}" if v.get("acr_values") else "") + ")"
     if t == "gateway":
         parts = [x for x, k in (("traffic forwarding", "traffic_forwarding"), ("session recording", "session_recording")) if v.get(k)]
         return "Gateway: " + (", ".join(parts) if parts else "required")
     if t == "access_request":
-        return f'Access request "{v.get("request_type_name") or "request"}"' + (f", expires after {v['expires_after_seconds']}s" if isinstance(v.get("expires_after_seconds"), (int, float)) else "")
+        return f'Access request "{v.get("request_type_name") or "request"}"' + (f", expires after {_span(v['expires_after_seconds'])}" if isinstance(v.get("expires_after_seconds"), (int, float)) else "")
     return str(t) if t else "Condition"
 
 
@@ -828,6 +873,9 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
         node["sub"] = f"Okta group, {n:,} member{'' if n == 1 else 's'}" + (" (partly read)" if g.get("truncated") else "")
         if g.get("truncated"):
             node["partial"] = f"members partly read: {n:,}"
+        if ident in index.unmatched_sources and not index.og_targets.get(ident):
+            node["unmatched_push"] = index.unmatched_sources[ident]      # pushed to OPA, but no OPA group has this name (the match is by exact name)
+            node["flags"] = list(node.get("flags") or []) + ["unmatched_push"]
     elif kind == "policy":
         node["sub"] = _policy_sub(index, ident)
     elif kind == "resource":
@@ -842,6 +890,8 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
                 node["name_from"] = "latest_scan"      # the sealed snapshot has no name for it; this one is the latest scan's
             if ident in index.c_kind:
                 node["container"] = index.c_kind[ident]
+            elif not index.r_pol.get(ident):
+                node["no_path"] = True      # sealed, but no active policy reaches it: found by search, drawn with "No configured path"
     node["child_count"] = child_count(index, kind, ident, direction, ctx)
     node.update(extra)
     if node.get("end"):
@@ -868,6 +918,24 @@ def _push_link(index, m, person_in_group=True):
 
 def _unknown_link():
     return _link("opa_unknown", "not known (members not read)", "The OPA scan lists this person in the OPA group. The Okta group pushed to it was not read in full, so whether they are in it is not known; the map does not flag it.")
+
+
+def flag_person(index, uid, link):
+    """A person who is disabled in OPA or suspended or deprovisioned in Okta is a review item wherever they are listed (5.62.2): the link keeps what it
+    said and adds why. Used by every place a person's link is read (the drawing, the List, the counts, Find, the CSV)."""
+    if link is not None and link.get("kind") in ("okta_inactive", "opa_disabled"):
+        return link
+    opa = index.person_opa_inactive(uid)
+    okta = index.person_okta_state(uid)
+    if not opa and not okta:
+        return link
+    base = link or _link("member", "", "")
+    if opa:
+        status = str((index.users.get(uid) or (0, 0, ""))[2]).lower()
+        return {**base, "kind": "opa_disabled", "caption": f"{status} in OPA", "review": True,
+                "reason": f"The OPA scan lists this person as {status}, so they are not an active user. " + (base.get("reason") or "")}
+    return {**base, "kind": "okta_inactive", "caption": f"Okta: {str(okta).lower()}", "review": True,
+            "reason": f"Okta lists this person as {str(okta).lower()}. " + (base.get("reason") or "")}
 
 
 def _children(index, kind, ident, direction, ctx=None):
@@ -916,6 +984,8 @@ def _children(index, kind, ident, direction, ctx=None):
                     link = _link("assignment", "by assignment", f"The policy uses a relationship; assignment {names} names this group.", assignments=list(aids))
                 else:
                     link = _link("named", "named in policy", "The policy names this OPA group as a principal.")
+                if not index.policy_active(pid):
+                    link = _link("policy_inactive", "inactive: grants nothing", "The policy is inactive in OPA, so it grants nothing. " + link["reason"], review=True)
                 out.append(("policy", pid, link, {}))
         elif kind == "policy":
             gid = ctx[1] if ctx and ctx[0] == "group" else None
@@ -956,6 +1026,9 @@ def _children(index, kind, ident, direction, ctx=None):
             if gid:
                 for uid in index.group_members_in_okta(ident, gid):
                     out.append(("user", uid, _link("opa_member", "OPA member", "In this Okta group, and the OPA scan lists them in the OPA group (matched by login).", matched_by="login"), {}))
+            else:       # the Okta group is the start: the people it holds who match an OPA user (by login, then e-mail)
+                for uid in sorted(index.og_users.get(ident, ()), key=lambda u: _sort_key(index.users[u][0], u)):
+                    out.append(("user", uid, _link("member", "member", "This person is a member of the Okta group (matched to an OPA user by login).", matched_by="login"), {}))
     return out
 
 
@@ -997,7 +1070,7 @@ def child_count(index, kind, ident, direction, ctx=None):
         return len(index.g_members.get(ident, []))
     if kind == "okta_group":
         gid = ctx[1] if ctx and ctx[0] == "group" else None
-        return len(index.group_members_in_okta(ident, gid)) if gid else 0
+        return len(index.group_members_in_okta(ident, gid)) if gid else len(index.og_users.get(ident, ()))
     return 0
 
 
@@ -1023,6 +1096,8 @@ def _finish_child(index, c, direction, parent):
     if grant_of:     # resource < policy (reading the other way)
         text = grant_caption(index, ident, grant_of)
         link = _link("grant", text, "The policy grants this on the resource: " + text + ".")
+    if kind == "user":
+        link = flag_person(index, ident, link)
     cx = child_ctx(direction, parent[0], parent[1], kind)
     node = make_node(index, kind, ident, link=link, ctx=cx, direction=direction, **extra)
     node["ctx"] = f"{cx[0]}:{cx[1]}" if cx else None
@@ -1080,7 +1155,9 @@ def okta_state(index):
                     "has_earlier": snap is not None}
         return {"state": "ok" if snap else "never_captured"}
     return {"push": part(cap.KIND_GROUP_PUSH), "rules": part(cap.KIND_GROUP_RULES), "has_push": index.has_push, "mappings": len(index.mappings),
-            "unmatched_targets": index.unmatched_targets, "partial_groups": sorted(g["id"] for g in index.okta_groups.values() if g.get("truncated"))}
+            "unmatched_targets": index.unmatched_targets,
+            "unmatched_groups": [{"id": og, "name": index.name("okta_group", og), "target": t} for og, t in sorted(index.unmatched_sources.items(), key=lambda kv: _sort_key(index.name("okta_group", kv[0]), kv[0]))[:20]],
+            "partial_groups": sorted(g["id"] for g in index.okta_groups.values() if g.get("truncated"))}
 
 
 def node_facts(index, kind, ident):
@@ -1194,6 +1271,7 @@ def search(environment_id, kind, query, as_of=None, within=None, ctx=None):
     q = _norm((query or "").strip())
     if len(q) < 2:
         raise BadRequest("type at least 2 characters")
+    qw = _words(q)
     index = get_index(environment_id, as_of)
     if not index.has_opa:
         return {"results": [], "state": "no_snapshot", **_snapshots_block(index)}
@@ -1206,15 +1284,17 @@ def search(environment_id, kind, query, as_of=None, within=None, ctx=None):
     for k, i in pool:
         name = index.name(k, i) or i
         n = _norm(name)
+        nw = _words(n)
         extra = _norm(index.users[i][1]) if k == "user" and i in index.users else ""
-        if n.startswith(q) or extra.startswith(q):
+        if n.startswith(q) or extra.startswith(q) or nw.startswith(qw):
             starts.append((k, i))
-        elif q in n or q in extra or q in _norm(i):
-            contains.append((k, i))
-        if len(starts) >= SEARCH_LIMIT:
+        elif q in n or q in extra or q in _norm(i) or all(t in nw for t in qw.split()):
+            contains.append((k, i))     # every typed word is in the name: "aws service" finds OPA_AWS_ServiceAccount_Full
+        if len(starts) > SEARCH_LIMIT:
             break
-    hits = (starts + contains)[:SEARCH_LIMIT]
-    return {"results": [make_node(index, k, i, direction="out") for k, i in hits], "state": "ok", **_snapshots_block(index)}
+    found = starts + contains
+    hits = found[:SEARCH_LIMIT]
+    return {"results": [make_node(index, k, i, direction="out") for k, i in hits], "state": "ok", "more": len(found) > SEARCH_LIMIT, **_snapshots_block(index)}
 
 
 def _okta_multiplicity_out(index, uid, gid):
@@ -1251,6 +1331,8 @@ def _leaf_path_count(index, root, direction, leaf_id):
                         total += _okta_multiplicity_out(index, ri, g)
             return total
         return 0
+    if rk == "okta_group" and leaf_id in index.og_users.get(ri, ()):
+        return 1
     member_of = set(index.users.get(leaf_id, (0, 0, 0, ()))[3])
     if not member_of:
         return 0
@@ -1300,7 +1382,7 @@ def _leaf_link(index, c, parent):
     if extra.get("_grant_of"):
         text = grant_caption(index, c[1], extra["_grant_of"])
         return _link("grant", text, "The policy grants this on the resource: " + text + ".")
-    return link
+    return flag_person(index, c[1], link) if c[0] == "user" else link
 
 
 def _review_chain(chain):
@@ -1312,9 +1394,11 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
     through an "in Okta only" link is a row of its own and nothing below it is walked (see _walk_children)."""
     kind, ident = root
     chain = chain or [_chain_node(index, kind, ident, None)]
-    kids = _walk_children(index, kind, ident, direction, ctx, end)
+    all_kids = _walk_children(index, kind, ident, direction, ctx, end)
     leaf = _leaf_kind(direction)
-    if kids and kids[0][0] == leaf:
+    kids = [c for c in all_kids if c[0] == leaf]          # a node can have leaves AND other children (an OPA group: pushed Okta groups and direct members)
+    others = [c for c in all_kids if c[0] != leaf]
+    if kids:
         base_review = _review_chain(chain)
         if detail:
             for c in kids:
@@ -1326,15 +1410,18 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
             for c in kids:
                 label = resource_kind_label((index.rinfo(c[1]) or (0, None))[1]) if leaf == "resource" else "Person"
                 by_kind[label] = by_kind.get(label, 0) + 1
-                if c[2] and c[2].get("review"):
+                link = _leaf_link(index, c, (kind, ident))
+                if link and link.get("review"):
                     review += 1
             sample = [index.name(leaf, c[1]) or c[1] for c in kids[:3]]
             yield {"chain": chain, "leaf": {"kind": leaf, "count": len(kids), "by_kind": by_kind, "sample": sample, "review": review}, "paths": len(kids),
                    "review": review > 0 or base_review}
-        return
-    if not kids:
+        if not others:
+            return
+    if not all_kids:
         yield {"chain": chain, "leaf": None, "paths": 0 if kind != leaf else 1, "review": _review_chain(chain), "end": chain[-1]["link"]["kind"] if chain[-1]["link"] else None}
         return
+    kids = others
     for c in kids:
         yield from _iter_rows(index, (c[0], c[1]), direction, detail, chain + [_chain_node(index, c[0], c[1], _leaf_link(index, c, (kind, ident)))],
                               child_ctx(direction, kind, ident, c[0]), bool(c[3].get("end")))
@@ -1545,7 +1632,9 @@ def _contains(index, kind, ident, direction, ctx, target):
             return ident in member_of
         if kind == "okta_group":
             gid = ctx[1] if ctx and ctx[0] == "group" else None
-            return gid is not None and ti in index.og_users.get(ident, frozenset()) and gid in member_of
+            if gid is None:
+                return ti in index.og_users.get(ident, frozenset())
+            return ti in index.og_users.get(ident, frozenset()) and gid in member_of
     return False
 
 

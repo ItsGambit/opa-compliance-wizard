@@ -159,3 +159,145 @@ def test_who_can_reach_a_project_is_everyone_who_reaches_anything_inside_it_each
     assert "sam@example.com" not in {row["chain"][-1]["label"] for row in kim["rows"]}
     f = am.find(ENV, "resource:pr1", "in", target="user:ou-sam")
     assert f["total_paths"] >= 1
+
+
+# ---- QA findings on 5.62.1 ---------------------------------------------------------------------------------------------------------------
+import time
+
+from access_map_fixture import PEOPLE, seal, seal_okta
+
+
+def _wait(call):
+    end = time.time() + 10
+    while True:
+        try:
+            return call()
+        except am.Building:
+            if time.time() > end:
+                raise
+            time.sleep(0.05)
+
+
+def test_each_date_asked_for_draws_its_own_snapshots_never_the_one_asked_for_before(db):
+    """H1: one shared "earlier" slot served date A's map for date B while B was building (and 'no snapshot' for a date that has one)."""
+    first = seal(captured_at="2026-12-01T09:00:00Z")
+    m2 = model()
+    m2["groups"][1]["name"] = "Operations renamed"
+    items, meta = oas.build_items(m2)
+    second = audit_store.record_config_snapshot(ENV, oas.KIND, items, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=meta, captured_at="2026-12-05T09:00:00Z")
+    am.set_background(True)
+    try:
+        a = _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-12-02"))
+        assert a["snapshots"][oas.KIND]["snapshot_id"] == first["snapshot_id"]
+        b = _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-12-06"))
+        assert b["snapshots"][oas.KIND]["snapshot_id"] == second["snapshot_id"] and not b.get("stale")
+        none = _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-11-01"))
+        assert none["state"] == "no_snapshot"
+        again = _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-12-06"))
+        assert again["state"] == "ok" and again["snapshots"][oas.KIND]["snapshot_id"] == second["snapshot_id"]
+        assert _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-12-02"))["snapshots"][oas.KIND]["snapshot_id"] == first["snapshot_id"]
+    finally:
+        am.set_background(False)
+
+
+def _with(**over):
+    m = model()
+    for pid, active in over.get("policies", {}).items():
+        next(p for p in m["policies"] if p["id"] == pid)["active"] = active
+    for uid, status in over.get("users", {}).items():
+        next(u for u in m["users"] if u["id"] == uid)["status"] = status
+    return m
+
+
+def test_an_inactive_policy_grants_nothing_adds_nothing_to_any_count_and_is_a_review_item(db):
+    """H2: the inactive SSH policy was drawn and counted as access."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    kids = {c["key"]: c for c in am.expand(ENV, "group:g-eng", "out")["children"]}
+    assert kids["policy:p-ssh"]["link"]["kind"] == "policy_inactive" and kids["policy:p-ssh"]["link"]["review"] is True and kids["policy:p-ssh"]["child_count"] == 0
+    totals = am.paths(ENV, "user:ou-alex", "out")["totals"]
+    assert totals["distinct"]["resource"] == 2           # prod-db-01 through Ops approval and the Ops vault; nothing from the inactive SSH access
+    assert [c["key"] for c in am.expand(ENV, "resource:s2", "in")["children"]] == []          # prod-app-01 was only reached through the inactive policy
+    assert [c["key"] for c in am.expand(ENV, "resource:s1", "in")["children"]] == ["policy:p-ops"]
+    f = am.find(ENV, "user:ou-alex", "out", target="resource:s1")
+    assert f["total_paths"] == 1 and f["policy_count"] == 1
+    rows = am.paths(ENV, "user:ou-alex", "out")["rows"]
+    assert any(x["review"] and x["leaf"] is None and x["paths"] == 0 for x in rows)      # the inactive policy's row reaches nothing and is to review
+    assert am.expand(ENV, "policy:p-ssh", "out")["total"] == 0
+
+
+def test_a_person_disabled_in_opa_is_a_review_item(db):
+    seal(scan=_with(users={"ou-sam": "DISABLED"}))
+    kids = {c["key"]: c for c in am.expand(ENV, "group:g-eng", "in")["children"]}
+    assert kids["user:ou-sam"]["link"]["kind"] == "opa_disabled" and kids["user:ou-sam"]["link"]["review"] is True
+    assert kids["user:ou-alex"]["link"]["review"] is False
+
+
+def test_people_suspended_in_okta_are_counted_as_to_review_in_the_list_totals_and_rows(db):
+    """H3: Sam is suspended in Okta; the chip, the List filter and the CSV said nothing."""
+    seal(); seal_okta()
+    p = am.paths(ENV, "group:g-eng", "in", detail=True, limit=500)
+    by_name = {r["chain"][-1]["label"]: r for r in p["rows"] if r["chain"][-1]["kind"] == "user"}
+    assert by_name["sam@example.com"]["review"] is True and by_name["sam@example.com"]["chain"][-1]["link"]["kind"] == "okta_inactive"
+    assert by_name["alex@example.com"]["review"] is False
+    summary = am.paths(ENV, "group:g-eng", "in")
+    assert summary["totals"]["review_rows"] >= 2           # Lee (in OPA only) and the Okta group row holding the suspended Sam
+    only = am.paths(ENV, "group:g-eng", "in", review_only=True, detail=True, limit=500)
+    assert "sam@example.com" in {r["chain"][-1]["label"] for r in only["rows"]}
+
+
+def test_a_group_with_pushed_okta_groups_and_direct_members_lists_the_direct_people_in_the_list(db):
+    """H4: the List named 'None' people for a path that ends at one person, because only the first child was looked at."""
+    seal(); seal_okta()
+    rows = am.paths(ENV, "group:g-eng", "in")["rows"]
+    direct = [r for r in rows if r["leaf"] and r["chain"][-1]["kind"] == "group" and r["leaf"]["kind"] == "user"]
+    assert direct and direct[0]["leaf"]["count"] == 1 and direct[0]["leaf"]["sample"] == ["lee@example.com"] and direct[0]["review"] is True
+    assert not any(r["leaf"] is None and r["paths"] == 1 and r["chain"][-1]["kind"] == "user" and r["chain"][-1]["label"] == "lee@example.com" for r in rows)
+    assert am.paths(ENV, "group:g-eng", "in")["totals"]["paths"] == sum(r["paths"] for r in rows) == len(am.paths(ENV, "group:g-eng", "in", detail=True, limit=500)["rows"])
+
+
+def test_who_can_reach_it_from_an_okta_group_lists_the_people_it_holds_that_match_an_opa_user(db):
+    """M2: it was offered but always empty."""
+    seal(); seal_okta()
+    r = am.expand(ENV, "okta_group:og-eng", "in")
+    assert sorted(c["key"] for c in r["children"]) == ["user:ou-alex", "user:ou-sam"] and r["total"] == 2
+    assert am.paths(ENV, "okta_group:og-eng", "in")["totals"]["distinct"]["user"] == 2
+    assert am.find(ENV, "okta_group:og-eng", "in", target="user:ou-alex")["total_paths"] == 1
+
+
+def test_a_pushed_okta_group_whose_target_matches_no_opa_group_can_be_found_and_is_named(db):
+    """M3."""
+    seal()
+    seal_okta()
+    items = [
+        ("mapping:m9", {"kind": "mapping", "id": "m9", "source_group_id": "og-vault", "target_group_id": "ag-vault", "status": "ACTIVE", "last_push": None, "error_summary": None}),
+        ("group:og-vault", {"kind": "group", "id": "og-vault", "role": "source", "name": "OPA_Vault_ServiceAccount_Full", "type": "OKTA_GROUP", "members_state": "read", "members_read": 0, "truncated": False}),
+        ("group:ag-vault", {"kind": "group", "id": "ag-vault", "role": "target", "name": "opa_vault_serviceaccount_full", "type": "APP_GROUP", "members_state": "not_read", "members_read": 0, "truncated": False}),
+    ]
+    import okta_apps_policies as cap
+    audit_store.record_config_snapshot(ENV, cap.KIND_GROUP_PUSH, items, status="ok", source_endpoint=cap.GROUP_ENDPOINTS[cap.KIND_GROUP_PUSH], meta={})
+    am.clear_cache()
+    hit = am.search(ENV, "okta_group", "vault service")["results"]
+    assert [n["label"] for n in hit] == ["OPA_Vault_ServiceAccount_Full"] and hit[0]["unmatched_push"] == "opa_vault_serviceaccount_full"
+    okta = am.expand(ENV, "user:ou-alex", "out")["okta"]
+    assert okta["unmatched_targets"] == 1 and okta["unmatched_groups"][0]["name"] == "OPA_Vault_ServiceAccount_Full"
+
+
+def test_search_matches_words_across_separators_says_when_there_are_more_and_finds_a_server_no_policy_reaches(db):
+    """M11."""
+    m = model()
+    m["groups"].append({"id": "g-aws", "name": "OPA_AWS_ServiceAccount_Full", "roles": []})
+    m["servers"] = [{"id": "orphan", "hostname": "orphan-db-01", "project_id": "pr1", "project_name": "data-platform"}]
+    seal(scan=m)
+    assert [n["label"] for n in am.search(ENV, "group", "AWS Service")["results"]] == ["OPA_AWS_ServiceAccount_Full"]
+    assert am.search(ENV, "group", "opa aws service account full")["results"][0]["label"] == "OPA_AWS_ServiceAccount_Full"
+    orphan = am.search(ENV, "resource", "orphan")["results"]
+    assert orphan[0]["label"] == "orphan-db-01" and orphan[0]["no_path"] is True
+    assert am.expand(ENV, "resource:orphan", "in")["children"] == []
+    assert am.search(ENV, "resource", "prod-db")["results"][0].get("no_path") is None
+
+
+def test_search_says_when_more_than_25_match(db):
+    seal(scan=model(extra_people=40))
+    r = am.search(ENV, "user", "x0")
+    assert r["more"] is True and len(r["results"]) == am.SEARCH_LIMIT
+    assert am.search(ENV, "user", "x000@")["more"] is False

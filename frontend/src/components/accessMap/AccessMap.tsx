@@ -6,7 +6,7 @@ import { useWhoami } from '../../api/hooks'
 import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, whereText } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, KIND_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural, whereText } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -416,6 +416,11 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
               <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
             </div>
           )}
+          {okta && (okta.unmatched_groups?.length ?? 0) > 0 && (
+            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-unmatched-push">
+              <strong>{plural(okta.unmatched_targets, 'pushed Okta group has', 'pushed Okta groups have')} no OPA group with the same name.</strong> The match is by exact name, so nothing is drawn below {okta.unmatched_targets === 1 ? 'it' : 'them'}: {okta.unmatched_groups!.slice(0, 5).map(g => g.name ?? g.id).join(', ')}{okta.unmatched_groups!.length > 5 ? ` and ${okta.unmatched_groups!.length - 5} more` : ''}. Search for the Okta group by name to see it.
+            </div>
+          )}
           {okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured' && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status">
               {okta.push.state === 'refused' ? <><strong>Group push could not be read with this token&apos;s role.</strong> Okta refused it{okta.push.error_code ? ` (${okta.push.error_code})` : ''}. {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'} Group rules, if read, are still shown. This is not an error of the capture.</>
@@ -442,7 +447,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {findResults && (
             <ul className="card m-0 p-1 list-none max-h-64 overflow-auto" role="listbox" aria-label="Find results" data-testid="find-results">
               {findResults.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match under this start. Try fewer letters.</li>}
-              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : ''].filter(Boolean).join(' · ')}</span></button></li>)}
+              {findResults.map(r => <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => void chooseFind(r)}><span className="text-xs text-text-faint mr-2">{KIND_LABEL[r.kind]}</span>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : '', r.no_path ? 'no configured path' : '', r.unmatched_push ? `pushed, but no OPA group is named ${r.unmatched_push}` : ''].filter(Boolean).join(' · ')}</span></button></li>)}
             </ul>
           )}
           {findStatus && <p className="m-0 px-3 py-2 rounded border border-accent-border bg-accent-dim text-sm" role="status" data-testid="find-answer">{findStatus}</p>}
@@ -505,13 +510,14 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
 }) {
   const [q, setQ] = useState('')
   const [results, setResults] = useState<MapNode[] | null>(null)
+  const [more, setMore] = useState(false)
   const [announceN, setAnnounceN] = useState('')
   useEffect(() => { setQ(rootLabel ?? '') }, [rootLabel])
   useEffect(() => {
     const text = q.trim()
     if (text.length < 2 || text === rootLabel) { setResults(null); return }
     const id = setTimeout(() => {
-      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { setResults([]); setAnnounceN('The access map is being built. Try again in a moment.'); return } setResults(r.results); setAnnounceN(`${r.results.length} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
+      fetchMapSearch(environment, { kind, q: text, asOf }).then(r => { if (isBuilding(r)) { setResults([]); setAnnounceN('The access map is being built. Try again in a moment.'); return } setResults(r.results); setMore(!!r.more); setAnnounceN(`${r.results.length}${r.more ? ' or more' : ''} results`) }).catch(() => { setResults([]); setAnnounceN('No results') })
     }, 300)
     return () => clearTimeout(id)
   }, [q, kind, environment, asOf, rootLabel])
@@ -532,8 +538,9 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, o
             {results && (
               <ul id="amap-q-list" role="listbox" aria-label="Start items" className="card absolute z-30 mt-1 w-80 max-w-[90vw] max-h-72 overflow-auto m-0 p-1 list-none">
                 {results.length === 0 && <li className="px-2 py-1.5 text-sm text-text-dim">No match. Try fewer letters.</li>}
+                {more && <li className="px-2 py-1.5 text-xs text-text-dim">Showing the first {results.length}. Type more letters to narrow it.</li>}
                 {results.map(r => (
-                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key, undefined, r.container) }}>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : ''].filter(Boolean).join(' · ')}</span></button></li>
+                  <li key={r.key} role="option" aria-selected="false"><button type="button" className="w-full text-left px-2 py-1.5 rounded hover:bg-bg-hover" onClick={() => { setResults(null); onStart(r.key, undefined, r.container) }}>{r.label}<span className="block text-xs text-text-faint">{[r.sub, whereText(r), r.name_from ? 'name from the latest scan' : '', r.no_path ? 'no configured path' : '', r.unmatched_push ? `pushed, but no OPA group is named ${r.unmatched_push}` : ''].filter(Boolean).join(' · ')}</span></button></li>
                 ))}
               </ul>
             )}

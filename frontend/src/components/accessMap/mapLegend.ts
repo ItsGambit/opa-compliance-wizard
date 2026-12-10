@@ -16,7 +16,7 @@ const ALL: Record<string, LegendItem> = {
 }
 
 const GROUP: Partial<Record<MapLinkKind, string>> = {
-  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review',
+  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review', policy_inactive: 'review', okta_inactive: 'review', opa_disabled: 'review', contains: 'named',
   named: 'named', assignment: 'assignment', grant: 'grant',
 }
 

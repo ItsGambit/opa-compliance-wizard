@@ -202,7 +202,8 @@ def test_an_opa_member_in_no_pushed_okta_group_is_in_opa_only_and_the_okta_only_
     assert r["in_okta_only"] == 1                                              # Pat is in the Okta group but not an OPA member: never listed as a person
     _, people = _kids("okta_group:og-eng", "in", ctx="group:g-eng")
     assert sorted(people) == ["user:ou-alex", "user:ou-sam"] and "user:ou-lee" not in people
-    assert all(c["link"]["kind"] == "opa_member" for c in people.values())
+    assert people["user:ou-alex"]["link"]["kind"] == "opa_member"
+    assert people["user:ou-sam"]["link"]["kind"] == "okta_inactive" and people["user:ou-sam"]["link"]["review"] is True      # suspended in Okta: a review item (5.62.2)
 
 
 def test_a_suspended_okta_member_is_marked_and_a_partial_group_says_so(db):

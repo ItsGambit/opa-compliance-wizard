@@ -9,7 +9,7 @@ import { Badge } from '../ui/Badge'
 // headers, rows to review first, a "show only to review" filter, the same details, the same export. Below 560 px the rows are cards.
 
 type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'leaf' | 'paths'
-const REVIEW_WORDS: Record<string, string> = { opa_only: 'In OPA only', in_okta_only: 'In Okta only', push_error: 'Push error' }
+const REVIEW_WORDS: Record<string, string> = { opa_only: 'In OPA only', in_okta_only: 'In Okta only', push_error: 'Push error', policy_inactive: 'Policy inactive', okta_inactive: 'Suspended in Okta', opa_disabled: 'Disabled in OPA' }
 /** Why a row is to review, in the words the map uses on its links. */
 function reviewWhy(r: MapPathRow): string {
   const link = r.chain.map(n => n.link).find(l => l && REVIEW_WORDS[l.kind])

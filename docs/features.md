@@ -301,6 +301,8 @@ new snapshot once, whatever the 20 hour gate says, and the audit entry `okta_sna
 read names and resource groups from the latest stored scan, and say so ("name from the latest scan"); a one-line note above the map says what appears after the next
 sealed snapshot, when one is due, and offers **Scan now** to anyone allowed to refresh. If no scan is stored either, resources show ids and the note says so.
 
+**Inactive policies and people (5.62.2).** A policy that is inactive in OPA grants nothing: it is drawn under its groups with the link "inactive: grants nothing" (a review item) and reaches no resource, so it is left out of every count, the List, the CSV, Find and Who can reach it. A person who is disabled in OPA, or suspended or deprovisioned in Okta, is drawn with a review link that says so, counts in the "N to review" chip and filter, and has "To review = Yes" in the CSV. Okta people are matched to OPA users by login, then e-mail; a person whose Okta login differs from their OPA name and e-mail shows as "in OPA only" and "in Okta only".
+
 **It reads the archive, one node at a time.** No OPA or Okta call is made when a map is drawn, and the browser never receives the whole access
 model: each request returns one node's children, sorted by name, 10 on the first call and 25 per "Show 25 more", with the true total and each
 child's own count. Closed junctions show counts from a server-side index.

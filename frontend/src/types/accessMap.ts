@@ -7,7 +7,7 @@ export type MapDir = 'out' | 'in'
 
 export type MapLinkKind =
   | 'member' | 'member_rule' | 'pushed' | 'push_error' | 'opa_only' | 'in_okta_only'
-  | 'opa_member' | 'opa_unknown' | 'named' | 'assignment' | 'grant'
+  | 'opa_member' | 'opa_unknown' | 'named' | 'assignment' | 'grant' | 'policy_inactive' | 'okta_inactive' | 'opa_disabled' | 'contains'
 
 export interface MapLink {
   kind: MapLinkKind
@@ -50,6 +50,10 @@ export interface MapNode {
   container?: 'resource_group' | 'project'
   /** 5.62.2: the name is the latest scan's, not the sealed snapshot's (an older snapshot had none). */
   name_from?: 'latest_scan'
+  /** 5.62.2: sealed, but no active policy reaches it: found by search, drawn with "No configured path". */
+  no_path?: boolean
+  /** 5.62.2: an Okta group that is pushed to OPA but whose target name matches no OPA group; the name pushed to. */
+  unmatched_push?: string
   /** "Also via N more paths": the root reaches this leaf another way too. */
   also_via?: number
   facts?: Record<string, unknown>
@@ -60,7 +64,7 @@ export interface OktaPartState { state: 'ok' | 'never_captured' | 'refused' | 'f
 export interface MapSnapshots {
   snapshots: Record<string, SnapshotRef | null>
   as_of: string | null
-  okta: { push: OktaPartState; rules: OktaPartState; has_push: boolean; mappings: number; unmatched_targets: number; partial_groups: string[] }
+  okta: { push: OktaPartState; rules: OktaPartState; has_push: boolean; mappings: number; unmatched_targets: number; unmatched_groups?: { id: string; name: string | null; target: string }[]; partial_groups: string[] }
   index: { built_seconds: number; bytes_estimate: number }
   /** Set while a newer map is being built and this answer comes from the older one. */
   building?: { started_at: string } | null
@@ -95,7 +99,7 @@ export interface MapExpandResponse extends MapSnapshots {
   in_okta_only?: number
 }
 
-export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[] }
+export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[]; /** More than 25 matched: type more letters. */ more?: boolean }
 
 export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null }
 export interface MapPathRow {
