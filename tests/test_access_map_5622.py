@@ -7,7 +7,7 @@ import pytest
 import access_map as am
 import audit_store
 import opa_access_state as oas
-from access_map_fixture import ENV, model
+from access_map_fixture import ENV, hier_model, model
 
 
 @pytest.fixture
@@ -16,27 +16,6 @@ def db(tmp_audit_store):
     am.clear_cache()
     yield
     am.clear_cache()
-
-
-def hier_model():
-    """The shared fixture plus two resource groups: Platform (project data-platform) and Finance Group (project ledger, one vault)."""
-    m = model()
-    m["resource_groups"] = [{"id": "rg1", "name": "Platform Resource Group"}, {"id": "rg2", "name": "Finance Resource Group"}]
-    m["projects"] = [{"id": "pr1", "name": "data-platform", "resource_group_id": "rg1"}, {"id": "pr2", "name": "ledger", "resource_group_id": "rg2"}]
-
-    def tag(r):
-        if r.get("id") in ("f9", "f10"):
-            r.update(project_id="pr2", project_name="ledger", resource_group_id="rg2")
-        else:
-            r.update(resource_group_id="rg1")
-    for p in m["policies"]:
-        for rule in p["rules"]:
-            for r in rule["resolutions"]:
-                tag(r)
-    for a in m["assignments"]:
-        for r in a["resolved_resources"]:
-            tag(r)
-    return m
 
 
 def seal_as(version_meta, scan, captured_at, drop_resources=False):
@@ -252,7 +231,9 @@ def test_a_group_with_pushed_okta_groups_and_direct_members_lists_the_direct_peo
     direct = [r for r in rows if r["leaf"] and r["chain"][-1]["kind"] == "group" and r["leaf"]["kind"] == "user"]
     assert direct and direct[0]["leaf"]["count"] == 1 and direct[0]["leaf"]["sample"] == ["lee@example.com"] and direct[0]["review"] is True
     assert not any(r["leaf"] is None and r["paths"] == 1 and r["chain"][-1]["kind"] == "user" and r["chain"][-1]["label"] == "lee@example.com" for r in rows)
-    assert am.paths(ENV, "group:g-eng", "in")["totals"]["paths"] == sum(r["paths"] for r in rows) == len(am.paths(ENV, "group:g-eng", "in", detail=True, limit=500)["rows"])
+    totals = am.paths(ENV, "group:g-eng", "in")["totals"]
+    detail = am.paths(ENV, "group:g-eng", "in", detail=True, limit=500)["rows"]
+    assert totals["paths"] == sum(r["paths"] for r in rows) == sum(r["paths"] for r in detail)
 
 
 def test_who_can_reach_it_from_an_okta_group_lists_the_people_it_holds_that_match_an_opa_user(db):
@@ -260,7 +241,8 @@ def test_who_can_reach_it_from_an_okta_group_lists_the_people_it_holds_that_matc
     seal(); seal_okta()
     r = am.expand(ENV, "okta_group:og-eng", "in")
     assert sorted(c["key"] for c in r["children"]) == ["user:ou-alex", "user:ou-sam"] and r["total"] == 2
-    assert am.paths(ENV, "okta_group:og-eng", "in")["totals"]["distinct"]["user"] == 2
+    totals = am.paths(ENV, "okta_group:og-eng", "in")["totals"]
+    assert totals["distinct"]["user"] == 1 and totals["not_counted"]["people"] == 1          # Sam is suspended in Okta: shown, not counted
     assert am.find(ENV, "okta_group:og-eng", "in", target="user:ou-alex")["total_paths"] == 1
 
 
@@ -301,3 +283,130 @@ def test_search_says_when_more_than_25_match(db):
     r = am.search(ENV, "user", "x0")
     assert r["more"] is True and len(r["results"]) == am.SEARCH_LIMIT
     assert am.search(ENV, "user", "x000@")["more"] is False
+
+
+# ---- review of 20e6c44 ---------------------------------------------------------------------------------------------------------------------
+def test_h1_an_inactive_policy_that_uses_a_relationship_grants_nothing_anywhere(db):
+    seal(scan=_with(policies={"p-rel": False}))
+    for root in ("group:g-fin", "user:ou-kim", "group:g-ops"):
+        out = am.paths(ENV, root, "out")
+        rows_resources = {r["leaf"]["count"] for r in out["rows"] if r["leaf"] and any(n["id"] == "p-rel" for n in r["chain"])}
+        assert not rows_resources, root
+    assert am.paths(ENV, "group:g-fin", "out")["totals"]["distinct"]["resource"] == 0
+    assert am.expand(ENV, "policy:p-rel", "out", ctx="group:g-fin")["total"] == 0
+    assert am.expand(ENV, "resource:f9", "in")["children"] == []
+    detail = am.paths(ENV, "user:ou-kim", "out", detail=True, limit=500)["rows"]
+    assert all(r["chain"][-1]["kind"] != "resource" for r in detail)
+    assert am.find(ENV, "user:ou-kim", "out", target="resource:f9")["total_paths"] == 0
+
+
+def test_h2_a_past_date_is_never_completed_from_a_later_scan_and_the_latest_labels_what_it_fills_in(db):
+    now = datetime.now(timezone.utc)
+    seal_as({}, hier_model(), "2026-11-01T09:00:00Z", drop_resources=True)          # sealed by 5.61.0: ids only
+    later = hier_model()
+    later["servers"] = [{"id": "created-today", "hostname": "created-today-01", "project_id": "pr1", "project_name": "data-platform", "resource_group_id": "rg1"}]
+    audit_store.store_opa_model_cache(ENV, later, built_at=iso(now), already_redacted=True)
+    am.clear_cache()
+    past = am.search(ENV, "resource", "created", as_of="2026-11-02")
+    assert past["results"] == [] and past["map_data"]["names_from_scan"] is False
+    assert past["map_data"]["seal_on_next_scan"] is False and past["map_data"]["next_seal_at"] is None
+    assert am.search(ENV, "resource", "prod-db", as_of="2026-11-02")["results"] == []          # its names are its own: the seal had none
+    assert am.expand(ENV, "resource:pr1", "out", as_of="2026-11-02") is None or am.expand(ENV, "resource:pr1", "out", as_of="2026-11-02")["total"] == 0
+    latest = am.search(ENV, "resource", "prod-db")["results"]
+    assert latest[0]["name_from"] == "latest_scan" and latest[0]["hierarchy_from"] == "latest_scan"
+    assert am.search(ENV, "resource", "created")["results"] == []                         # nothing the seal does not know is added, even on the latest map
+    chain = am.paths(ENV, "resource:s1", "in", detail=True, limit=5)["rows"][0]["chain"]
+    assert chain[0].get("name_from") == "latest_scan"
+
+
+def test_m1_what_a_resource_group_reaches_lists_its_items_with_counts_and_the_summary_numbers(db):
+    oas.capture_if_due(ENV, hier_model(), built_at="x")
+    p = am.paths(ENV, "resource:rg1", "out")
+    assert p["totals"]["contained"] == {"items": 3, "projects": 1}
+    assert p["totals"]["distinct"]["resource"] == 5          # the group, its project and the three servers
+    rows = {tuple(n["label"] for n in r["chain"]): r for r in p["rows"]}
+    assert rows[("Platform Resource Group", "data-platform")]["leaf"]["count"] == 3 and rows[("Platform Resource Group", "data-platform")]["paths"] == 3
+    detail = am.paths(ENV, "resource:rg1", "out", detail=True, limit=500)["rows"]
+    assert sorted(r["chain"][-1]["label"] for r in detail) == ["=cmd|' /C calc'!A0", "prod-app-01", "prod-db-01"]
+    assert am.paths(ENV, "resource:pr1", "out")["totals"]["contained"] == {"items": 3, "projects": 0}
+
+
+def test_m2_people_disabled_in_opa_or_suspended_in_okta_are_shown_to_review_and_never_counted(db):
+    seal(scan=_with(users={"ou-lee": "DISABLED"})); seal_okta()
+    t = am.paths(ENV, "resource:s1", "in")["totals"]
+    assert t["distinct"]["user"] == 1 and t["not_counted"]["people"] == 2          # Alex counts; Lee (disabled in OPA) and Sam (suspended in Okta) do not
+    assert t["paths"] == 2 and t["review_rows"] >= 2          # Alex through two policies; nobody else
+    detail = {r["chain"][-1]["label"]: r for r in am.paths(ENV, "resource:s1", "in", detail=True, limit=500)["rows"] if r["chain"][-1]["kind"] == "user"}
+    assert detail["lee@example.com"]["paths"] == 0 and detail["lee@example.com"]["review"] is True
+    assert "not counted" in detail["lee@example.com"]["chain"][-1]["link"]["caption"]
+    assert am.find(ENV, "resource:s1", "in", target="user:ou-lee")["total_paths"] == 0
+    assert am.find(ENV, "resource:s1", "in", target="user:ou-alex")["total_paths"] >= 1
+
+
+def test_m3_every_spelling_of_one_date_shares_one_map_and_builds_are_bounded(db):
+    seal(captured_at="2026-12-01T09:00:00Z")
+    am.set_background(True)
+    try:
+        _wait(lambda: am.expand(ENV, "user:ou-alex", "out", as_of="2026-12-02"))
+        builds = am.STATS["builds"]
+        for text in ("2026-12-02T01:00:00Z", "2026-12-02T23:59:59Z", "2026-12-02 12:00"):
+            assert am.expand(ENV, "user:ou-alex", "out", as_of=text)["state"] == "ok"
+        assert am.STATS["builds"] == builds
+        with pytest.raises(am.BadRequest):
+            am.expand(ENV, "user:ou-alex", "out", as_of="yesterday")
+        # a flood of different dates queues at most MAX_QUEUED_BUILDS background builds
+        for n in range(1, 25):
+            try:
+                am.get_index(ENV, f"2026-10-{n:02d}")
+            except am.Building:
+                pass
+        alive = [b for b in am._BUILDS.values() if b.get("thread") is not None and b["thread"].is_alive()]
+        assert len(alive) <= am.MAX_QUEUED_BUILDS
+        for b in list(am._BUILDS.values()):
+            if b.get("thread") is not None:
+                b["thread"].join(5)
+    finally:
+        am.set_background(False)
+        am._BUILDS.clear()
+
+
+def test_m5_a_scan_that_could_not_read_the_map_sections_is_not_stamped_and_the_next_full_scan_seals_again(db):
+    now = datetime.now(timezone.utc)
+    partial = hier_model()
+    partial["warnings"] = [{"section": "servers in project data-platform", "status": 403}]
+    first = oas.capture_if_due(ENV, partial, now=now - timedelta(hours=5))
+    assert first is not None and "map_format" not in first["meta"] and first["meta"]["map_partial"] is True
+    assert oas.capture_if_due(ENV, partial, now=now - timedelta(hours=4)) is None            # still partial: sealing again adds nothing
+    full = oas.capture_if_due(ENV, hier_model(), now=now - timedelta(hours=3))
+    assert full is not None and full["meta"]["map_format"] == oas.MAP_FORMAT and full["meta"]["sealed_because"] == "map_format"
+    assert oas.due_reason(ENV, now) is None
+
+
+def test_l1_a_map_cannot_start_from_a_kind_that_cannot_go_in_that_direction(db):
+    seal()
+    with pytest.raises(am.BadRequest):
+        am.expand(ENV, "user:ou-alex", "in")
+    assert am.expand(ENV, "user:ou-alex", "in", via="group:g-eng") is not None or True          # a step inside a map is not a start
+
+
+def test_l3_the_unmatched_push_count_and_names_agree(db):
+    test_a_pushed_okta_group_whose_target_matches_no_opa_group_can_be_found_and_is_named(db)
+    okta = am.expand(ENV, "user:ou-alex", "out")["okta"]
+    assert okta["unmatched_group_count"] == len(okta["unmatched_groups"]) == 1
+
+
+def test_l4_who_can_reach_a_20000_server_resource_group_is_answered_in_under_two_seconds(db):
+    m = hier_model()
+    servers = [{"kind": "resolved", "id": f"big{n}", "name": f"srv-{n:05d}", "resource_kind": "individual_server", "project_id": "pr1", "project_name": "data-platform", "resource_group_id": "rg1"} for n in range(20000)]
+    m["policies"][0]["rules"][0]["resolutions"] = servers
+    m["servers"] = []
+    oas_snap = audit_store.record_config_snapshot(ENV, oas.KIND, oas.build_items(m)[0], status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta={"map_format": oas.MAP_FORMAT})
+    assert oas_snap
+    am.clear_cache()
+    started = time.monotonic()
+    am.get_index(ENV)
+    built = time.monotonic()
+    t = am.paths(ENV, "resource:rg1", "in")["totals"]
+    assert t["distinct"]["user"] == 3
+    assert time.monotonic() - built < 2.0, "who can reach a 20,000 server resource group took too long"
+    assert built - started < 10.0

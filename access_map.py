@@ -164,8 +164,8 @@ class MapIndex:
                         self.assignments[e["id"]] = e
             elif key == "summary:counts":
                 self.map_partial = list(o.get("map_partial") or [])
-        if snap and self.sealed_format < oas.MAP_FORMAT:
-            self._load_scan_names()
+        if snap and self.sealed_format < oas.MAP_FORMAT and self.as_of is None:
+            self._load_scan_names()      # only the latest map: a past date is never completed from a later scan (its items, names and hierarchy are its own)
 
     def _load_scan_names(self):
         """5.62.2: a snapshot sealed by 5.61.0 to 5.62.1 lacks the names (5.61.0) or the resource group of each project and resource (5.62.0, 5.62.1). Until
@@ -176,20 +176,39 @@ class MapIndex:
             cached = None
         if not cached:
             return
-        for e in oas._resource_entries(cached["model"]):
-            self.scan_res[e["id"]] = (e.get("name"), e.get("kind"), e.get("project_id"), e.get("project_name"), e.get("resource_group_id"))
+        # Only items the sealed snapshot already knows (a policy's resolved resources, an assignment's, a sealed entry) and the projects and resource groups
+        # they sit in: an item created after the seal is not added to it.
+        known = set(self.res)
+        for p in self.policies.values():
+            for rule in p.get("rules") or []:
+                known.update(r for r in rule.get("resolved_resource_ids") or [] if isinstance(r, str))
+        for a in self.assignments.values():
+            known.update(r for r in a.get("resource_ids") or [] if isinstance(r, str))
+        entries = {e["id"]: e for e in oas._resource_entries(cached["model"])}
+        keep = {i for i in known if i in entries}
+        for i in list(keep):
+            for ref in (entries[i].get("project_id"), entries[i].get("resource_group_id")):
+                if ref in entries:
+                    keep.add(ref)
+        for i in list(keep):
+            ref = entries[i].get("resource_group_id") or ""
+            if entries[i].get("kind") == "project" and ref in entries:
+                keep.add(ref)
+        for i in keep:
+            e = entries[i]
+            self.scan_res[i] = (e.get("name"), e.get("kind"), e.get("project_id"), e.get("project_name"), e.get("resource_group_id"))
         self.scan_at = cached.get("built_at")
 
     def rinfo(self, ident):
-        """(name, kind, project_id, project_name, resource_group_id, source) of a resource: the sealed entry (completed from the scan where it lacks a
-        name or a resource group), else the latest scan's, else None. `source` is "sealed" or "scan"."""
+        """(name, kind, project_id, project_name, resource_group_id, name_source, hierarchy_source) of a resource: the sealed entry (completed from the
+        latest scan where it lacks a name or a resource group, only on the latest map), else the scan's, else None. Each source is "sealed" or "scan"."""
         sealed, scan = self.res.get(ident), self.scan_res.get(ident)
         if sealed is not None:
-            if scan is not None and (sealed[0] is None or sealed[4] is None):
+            if scan is not None and (sealed[0] is None or sealed[4] is None or sealed[2] is None):
                 merged = tuple(a if a is not None else b for a, b in zip(sealed, scan))
-                return merged + ("scan" if (sealed[0] is None and scan[0] is not None) else "sealed",)
-            return sealed + ("sealed",)
-        return scan + ("scan",) if scan is not None else None
+                return merged + ("scan" if (sealed[0] is None and scan[0] is not None) else "sealed", "scan" if (sealed[4] is None and scan[4] is not None) or (sealed[2] is None and scan[2] is not None) else "sealed")
+            return sealed + ("sealed", "sealed")
+        return scan + ("scan", "scan") if scan is not None else None
 
     def _link_containers(self):
         """Resource groups and projects as containers: c_children (what is drawn under one), c_all (everything inside, for "who can reach it")."""
@@ -308,6 +327,8 @@ class MapIndex:
             for gid in sorted(set(principal) | set(by_group), key=lambda g: _sort_key(self.name("group", g), g)):
                 aids = tuple(sorted(set(by_group.get(gid, []))))
                 edges.append((gid, "assignment" if aids else "named", aids))
+            if not p.get("active"):
+                edges = [(gid, "named", ()) for gid, _mode, _aids in edges]      # an inactive policy grants nothing, through a relationship or by name
             self.p_grp[pid] = edges
             for gid, mode, aids in edges:
                 self.g_pol.setdefault(gid, []).append((pid, mode, aids))
@@ -465,10 +486,18 @@ class MapIndex:
         """True when group `gid` reaches resource `resource_id` through policy `pid`. For a resource group or a project: when it reaches it or anything inside."""
         inside = self.c_all.get(resource_id)
         if inside:
-            return self.covers_one(pid, gid, resource_id) or any(self.covers_one(pid, gid, m) for m in self.p_res.get(pid, ()) if m in inside)
+            key = ("ccov", pid, gid, resource_id)       # a container is asked once per policy and group, not once per person (a 20,000 server resource group)
+            with self._lazy_lock:
+                hit = self._lazy.get(key)
+            if hit is None:
+                hit = self.covers_one(pid, gid, resource_id) or any(self.covers_one(pid, gid, m) for m in self.p_res.get(pid, ()) if m in inside)
+                self._remember(key, hit)
+            return hit
         return self.covers_one(pid, gid, resource_id)
 
     def covers_one(self, pid, gid, resource_id):
+        if not self.policy_active(pid):
+            return False
         for g, mode, aids in self.p_grp.get(pid, ()):
             if g == gid:
                 if mode == "assignment" and self.assignment_scoped(mode, aids):
@@ -563,6 +592,10 @@ class MapIndex:
         status = (self.users.get(uid) or (None, None, None))[2]
         return isinstance(status, str) and bool(status) and status.upper() != "ACTIVE"
 
+    def person_not_counted(self, uid):
+        """A person disabled in OPA, or suspended or deprovisioned in Okta, is shown and flagged to review but never counted as able to reach anything."""
+        return self.person_opa_inactive(uid) or bool(self.person_okta_state(uid))
+
     def person_okta_state(self, uid):
         name, email = self.users.get(uid, (None, None))[:2]
         for text in (name, email):
@@ -589,7 +622,7 @@ def _snapshot_ids(environment_id, as_of):
         attempt = audit_store.list_config_snapshots(environment_id, kind=kind, limit=1)
         ids[kind] = snap["snapshot_id"] if snap else None
         attempts[kind] = attempt[0] if attempt else None
-        if kind == oas.KIND and snap and oas.map_format_of(snap) < oas.MAP_FORMAT:
+        if kind == oas.KIND and snap and as_of is None and oas.map_format_of(snap) < oas.MAP_FORMAT:
             # 5.62.2: a snapshot sealed before this version's map data is completed from the latest stored scan, so the index depends on that scan too
             info = audit_store.opa_model_cache_info(environment_id)
             parts.append(("scan", (info["built_at"], info.get("modified_at")) if info else None))
@@ -638,6 +671,20 @@ class Building(Exception):
         self.info = info
 
 
+_AS_OF_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
+MAX_QUEUED_BUILDS = 4     # background builds started and not finished, for the whole server: a person paging through dates cannot queue more
+
+
+def _norm_as_of(as_of):
+    """The date of an "as of" (any date or date-time text names the end of that day), so every spelling of one day shares one map. None for the newest."""
+    if not as_of:
+        return None
+    m = _AS_OF_DATE.match(str(as_of).strip())
+    if not m:
+        raise BadRequest("as_of must be a date (YYYY-MM-DD)")
+    return m.group(0)
+
+
 EARLIER_SLOTS = 2        # per environment: the dates most recently asked for (each is a map of its own)
 
 
@@ -663,11 +710,15 @@ def _install(slot, key, index):
         earlier = [s for s in _CACHE if s[0] == slot[0] and s[1] != "latest"]
         for old_slot in earlier[:-EARLIER_SLOTS]:          # oldest used first: a person paging through dates keeps the last two
             drop_cursors(_CACHE.pop(old_slot)[1])
+            _STALE.pop(old_slot, None)
+            if (_BUILDS.get(old_slot) or {}).get("error"):
+                _BUILDS.pop(old_slot, None)
             STATS["evictions"] += 1
         limit = _cache_limit_bytes()
         while len(_CACHE) > 1 and sum(v[1].current_bytes() for v in _CACHE.values()) > limit:
             _k, old = _CACHE.popitem(last=False)       # least recently used, across every environment
             drop_cursors(old[1])
+            _STALE.pop(_k, None)
             STATS["evictions"] += 1
 
 
@@ -686,6 +737,7 @@ def _build(environment_id, as_of, key, ids, attempts):
 
 def build_info(environment_id, as_of=None):
     """What the page says while a map is being built (or failed to build): since when, and why not."""
+    as_of = _norm_as_of(as_of)
     with _builds_lock:
         b = _BUILDS.get(_slot(environment_id, as_of))
         return dict(b) if b else None
@@ -698,6 +750,11 @@ def _start_background_build(slot, environment_id, as_of, key, ids, attempts):
             return
         if cur is not None and cur.get("error") and cur.get("key") == key and time.monotonic() - cur["failed_at"] < BUILD_RETRY_AFTER:
             return          # it failed a moment ago for these snapshots: do not retry on every request
+        for other_slot, b in list(_BUILDS.items()):          # a finished or failed build that nobody asked for again is forgotten
+            if other_slot != slot and (b.get("thread") is None or not b["thread"].is_alive()) and b.get("error") and time.monotonic() - (b.get("failed_at") or 0) > BUILD_RETRY_AFTER:
+                _BUILDS.pop(other_slot, None)
+        if sum(1 for b in _BUILDS.values() if b.get("thread") is not None and b["thread"].is_alive()) >= MAX_QUEUED_BUILDS:
+            return          # enough builds are already waiting for the one build slot; the request answers "building" and asks again
         info = {"started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "key": key, "error": None, "failed_at": None}
         _BUILDS[slot] = info
 
@@ -729,6 +786,7 @@ def prebuild(environment_id, as_of=None):
     """Starts the background build for the newest snapshots when nothing is built or saved for them yet (called when a snapshot set lands).
     Never blocks and never raises."""
     try:
+        as_of = _norm_as_of(as_of)
         key, ids, attempts = _snapshot_ids(environment_id, as_of)
         slot = _slot(environment_id, as_of)
         with _cache_lock:
@@ -743,6 +801,7 @@ def prebuild(environment_id, as_of=None):
 
 
 def get_index(environment_id, as_of=None):
+    as_of = _norm_as_of(as_of)
     key, ids, attempts = _snapshot_ids(environment_id, as_of)
     slot = _slot(environment_id, as_of)
 
@@ -888,6 +947,8 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
             node["resource_group"] = (index.name("resource", rg) or None) if rg else None
             if r[5] == "scan" and r[0]:
                 node["name_from"] = "latest_scan"      # the sealed snapshot has no name for it; this one is the latest scan's
+            if r[6] == "scan" and index.rg_of.get(ident):
+                node["hierarchy_from"] = "latest_scan"      # the resource group it sits in comes from the latest scan, not the sealed snapshot
             if ident in index.c_kind:
                 node["container"] = index.c_kind[ident]
             elif not index.r_pol.get(ident):
@@ -932,10 +993,10 @@ def flag_person(index, uid, link):
     base = link or _link("member", "", "")
     if opa:
         status = str((index.users.get(uid) or (0, 0, ""))[2]).lower()
-        return {**base, "kind": "opa_disabled", "caption": f"{status} in OPA", "review": True,
-                "reason": f"The OPA scan lists this person as {status}, so they are not an active user. " + (base.get("reason") or "")}
-    return {**base, "kind": "okta_inactive", "caption": f"Okta: {str(okta).lower()}", "review": True,
-            "reason": f"Okta lists this person as {str(okta).lower()}. " + (base.get("reason") or "")}
+        return {**base, "kind": "opa_disabled", "caption": f"OPA: {status}, not counted", "review": True,
+                "reason": f"The OPA scan lists this person as {status}, so they are shown to review and not counted as able to reach anything. " + (base.get("reason") or "")}
+    return {**base, "kind": "okta_inactive", "caption": f"Okta: {str(okta).lower()}, not counted", "review": True,
+            "reason": f"Okta lists this person as {str(okta).lower()}, so they are shown to review and not counted as able to reach anything. " + (base.get("reason") or "")}
 
 
 def _children(index, kind, ident, direction, ctx=None):
@@ -1133,6 +1194,10 @@ def _map_data(index):
     sealed = index.snap_info.get(oas.KIND)
     old = bool(sealed) and index.sealed_format < oas.MAP_FORMAT
     next_at = None
+    if index.as_of:
+        # A past date: nothing is completed from the scan and nothing is due for it.
+        return {"format": index.sealed_format, "current_format": oas.MAP_FORMAT, "older_snapshot": old, "names_sealed": index.sealed_names, "names_from_scan": False,
+                "scan_at": None, "hierarchy_known": index.has_hierarchy, "seal_on_next_scan": False, "next_seal_at": None}
     if sealed and isinstance(sealed.get("captured_at"), str):
         try:
             when = audit_store._canonical_published(sealed["captured_at"])
@@ -1155,7 +1220,7 @@ def okta_state(index):
                     "has_earlier": snap is not None}
         return {"state": "ok" if snap else "never_captured"}
     return {"push": part(cap.KIND_GROUP_PUSH), "rules": part(cap.KIND_GROUP_RULES), "has_push": index.has_push, "mappings": len(index.mappings),
-            "unmatched_targets": index.unmatched_targets,
+            "unmatched_targets": index.unmatched_targets, "unmatched_group_count": len(index.unmatched_sources),
             "unmatched_groups": [{"id": og, "name": index.name("okta_group", og), "target": t} for og, t in sorted(index.unmatched_sources.items(), key=lambda kv: _sort_key(index.name("okta_group", kv[0]), kv[0]))[:20]],
             "partial_groups": sorted(g["id"] for g in index.okta_groups.values() if g.get("truncated"))}
 
@@ -1193,7 +1258,7 @@ def node_facts(index, kind, ident):
         f.update({"resource_kind": r[1] if r else None, "kind_label": resource_kind_label(r[1] if r else None), "project": r[3] if r else None, "policies": len(index.policies_for(ident)),
                   "resource_group": index.name("resource", rg) if rg else None,
                   "name_sealed": index.res.get(ident) is not None and index.res[ident][0] is not None,
-                  "name_from": "latest_scan" if r and r[5] == "scan" and r[0] else None, "contains": len(index.c_children.get(ident, ())) if ident in index.c_kind else None,
+                  "name_from": "latest_scan" if r and r[5] == "scan" and r[0] else None, "hierarchy_from": "latest_scan" if r and r[6] == "scan" and rg else None, "contains": len(index.c_children.get(ident, ())) if ident in index.c_kind else None,
                   "from": [oas.KIND]})
     return f
 
@@ -1209,6 +1274,8 @@ def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx
         raise BadRequest("dir must be out or in")
     kind, ident = parse_node(node)
     cx = parse_node(ctx) if ctx else None
+    if (not via or parse_node(via) == (kind, ident)) and kind not in ROOT_KINDS[direction]:
+        raise BadRequest(f"a {kind} cannot be the start of a {'What it can reach' if direction == 'out' else 'Who can reach it'} map")
     index = get_index(environment_id, as_of)
     if not index.has_opa:
         return {"state": "no_snapshot", "node": None, "children": [], "total": 0, "next": None, **_snapshots_block(index)}
@@ -1331,6 +1398,8 @@ def _leaf_path_count(index, root, direction, leaf_id):
                         total += _okta_multiplicity_out(index, ri, g)
             return total
         return 0
+    if index.person_not_counted(leaf_id):
+        return 0
     if rk == "okta_group" and leaf_id in index.og_users.get(ri, ()):
         return 1
     member_of = set(index.users.get(leaf_id, (0, 0, 0, ()))[3])
@@ -1369,7 +1438,12 @@ def _node_sub(index, kind, ident):
 
 
 def _chain_node(index, kind, ident, link):
-    return {"key": f"{kind}:{ident}", "kind": kind, "id": ident, "label": index.name(kind, ident) or ident, "sub": _node_sub(index, kind, ident), "link": link}
+    node = {"key": f"{kind}:{ident}", "kind": kind, "id": ident, "label": index.name(kind, ident) or ident, "sub": _node_sub(index, kind, ident), "link": link}
+    if kind == "resource":
+        r = index.rinfo(ident)
+        if r and r[5] == "scan" and r[0]:
+            node["name_from"] = "latest_scan"
+    return node
 
 
 def _leaf_link(index, c, parent):
@@ -1389,6 +1463,17 @@ def _review_chain(chain):
     return any(x["link"] and x["link"].get("review") for x in chain[1:])
 
 
+def _is_leaf(index, c, direction):
+    """A leaf of the walk: a resource (what it can reach) that is not a resource group or project, or a person (who can reach it)."""
+    leaf = _leaf_kind(direction)
+    return c[0] == leaf and not (direction == "out" and c[0] == "resource" and c[1] in index.c_kind)
+
+
+def _counted(index, c):
+    """False for a person who is disabled in OPA or suspended in Okta: listed to review, but not one of the people who can reach it."""
+    return not (c[0] == "user" and index.person_not_counted(c[1]))
+
+
 def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
     """Rows of the list: each is a chain from the root plus a summary of the leaves below it (or, with `detail`, one row per leaf). A node reached
     through an "in Okta only" link is a row of its own and nothing below it is walked (see _walk_children)."""
@@ -1396,14 +1481,14 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
     chain = chain or [_chain_node(index, kind, ident, None)]
     all_kids = _walk_children(index, kind, ident, direction, ctx, end)
     leaf = _leaf_kind(direction)
-    kids = [c for c in all_kids if c[0] == leaf]          # a node can have leaves AND other children (an OPA group: pushed Okta groups and direct members)
-    others = [c for c in all_kids if c[0] != leaf]
+    kids = [c for c in all_kids if _is_leaf(index, c, direction)]          # a node can have leaves AND other children (an OPA group: pushed Okta groups and direct members; a resource group: items and projects)
+    others = [c for c in all_kids if not _is_leaf(index, c, direction)]
     if kids:
         base_review = _review_chain(chain)
         if detail:
             for c in kids:
                 link = _leaf_link(index, c, (kind, ident))
-                yield {"chain": chain + [_chain_node(index, c[0], c[1], link)], "leaf": None, "paths": 1, "review": base_review or bool(link and link.get("review"))}
+                yield {"chain": chain + [_chain_node(index, c[0], c[1], link)], "leaf": None, "paths": 1 if _counted(index, c) else 0, "review": base_review or bool(link and link.get("review"))}
         else:
             by_kind = {}
             review = 0
@@ -1414,7 +1499,8 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
                 if link and link.get("review"):
                     review += 1
             sample = [index.name(leaf, c[1]) or c[1] for c in kids[:3]]
-            yield {"chain": chain, "leaf": {"kind": leaf, "count": len(kids), "by_kind": by_kind, "sample": sample, "review": review}, "paths": len(kids),
+            not_counted = sum(1 for c in kids if not _counted(index, c))
+            yield {"chain": chain, "leaf": {"kind": leaf, "count": len(kids), "by_kind": by_kind, "sample": sample, "review": review, "not_counted": not_counted}, "paths": len(kids) - not_counted,
                    "review": review > 0 or base_review}
         if not others:
             return
@@ -1515,7 +1601,7 @@ def path_totals(index, kind, ident, direction):
     rows = paths_count = review_rows = 0
     kinds = {"user": set(), "okta_group": set(), "group": set(), "policy": set(), "resource": set()}
     leaf = _leaf_kind(direction)
-    leaf_ids = set()
+    leaf_ids, skipped = set(), set()
     for r in _iter_rows(index, (kind, ident), direction, False):
         rows += 1
         paths_count += r["paths"]
@@ -1532,14 +1618,17 @@ def path_totals(index, kind, ident, direction):
             continue
         seen.add((k, i, cx))
         for c in _walk_children(index, k, i, direction, cx, end):
-            if c[0] == leaf:
-                leaf_ids.add(c[1])
+            if _is_leaf(index, c, direction):
+                (leaf_ids if _counted(index, c) else skipped).add(c[1])
             else:
                 kinds[c[0]].add(c[1])
                 stack.append(((c[0], c[1]), child_ctx(direction, k, i, c[0]), bool(c[3].get("end"))))
     kinds[leaf] |= leaf_ids
     kinds[kind] |= {ident}
-    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}}
+    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped)} if direction == "in" else {"people": 0}}
+    if direction == "out" and kind == "resource" and ident in index.c_kind:
+        inside = index.c_all.get(ident, frozenset())
+        result["contained"] = {"items": sum(1 for x in inside if x not in index.c_kind), "projects": sum(1 for x in inside if index.c_kind.get(x) == "project")}
     index._remember(key, result)
     return result
 
@@ -1550,6 +1639,8 @@ def _find_chains(index, root, direction, target, limit):
     target, so the cost follows the answer, not the size of the tree. Children come only from _walk_children, so nothing below an "in Okta only"
     group is a path; leaves (people, resources) are tested by membership in O(1), never by building a member list."""
     tk, ti = target
+    if tk == "user" and index.person_not_counted(ti):
+        return [], 0          # shown to review, never counted as able to reach anything
     want = _ancestor_sets(index, target, direction)
     leaf = _leaf_kind(direction)
     chains, total = [], 0
@@ -1739,7 +1830,7 @@ def _kinds_below(index, kind, ident, direction):
         seen.add((k, i, cx))
         for c in _walk_children(index, k, i, direction, cx, end):
             cols[c[0]].add(c[1])
-            if c[0] != leaf:
+            if not _is_leaf(index, c, direction):
                 stack.append(((c[0], c[1]), child_ctx(direction, k, i, c[0]), bool(c[3].get("end"))))
     order = ["okta_group", "group", "policy", "resource", "user"] if direction == "out" else ["policy", "group", "okta_group", "user", "resource"]
     return [(k, sorted(cols[k], key=lambda x: _sort_key(index.name(k, x), x))) for k in order if cols[k]]

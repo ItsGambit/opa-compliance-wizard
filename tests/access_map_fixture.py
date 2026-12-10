@@ -77,3 +77,24 @@ def seal_okta(env=ENV, captured_at=None, push_status="ACTIVE", ops_status="ERROR
                                                                                            "assigns_to_group_ids": ["og-eng"], "expression": "user.department==\"Engineering\""})],
                                                status="ok", source_endpoint=cap.GROUP_ENDPOINTS[cap.KIND_GROUP_RULES], meta={}, captured_at=captured_at)
     return push, rules
+
+
+def hier_model():
+    """`model()` with two resource groups (5.62.2): Platform holds the project data-platform (the servers), Finance holds ledger (the two vaults)."""
+    m = model()
+    m["resource_groups"] = [{"id": "rg1", "name": "Platform Resource Group"}, {"id": "rg2", "name": "Finance Resource Group"}]
+    m["projects"] = [{"id": "pr1", "name": "data-platform", "resource_group_id": "rg1"}, {"id": "pr2", "name": "ledger", "resource_group_id": "rg2"}]
+
+    def tag(r):
+        if r.get("id") in ("f9", "f10"):
+            r.update(project_id="pr2", project_name="ledger", resource_group_id="rg2")
+        else:
+            r.update(resource_group_id="rg1")
+    for p in m["policies"]:
+        for rule in p["rules"]:
+            for r in rule["resolutions"]:
+                tag(r)
+    for a in m["assignments"]:
+        for r in a["resolved_resources"]:
+            tag(r)
+    return m

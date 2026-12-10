@@ -55,14 +55,23 @@ engine.keyring_get = lambda *a, **k: None
 audit_store.run_migrations()
 _, env_id = engine.upsert_environment("dev", {"base_domain": "a.example.com", "team_name": "t", "key_id": "k", "key_secret": "s", "okta_url": "https://a.example.com", "okta_api_token": "tok"}, owner=os.environ["SOAK_OWNER"])
 import access_map_fixture as fx
-fx.seal(env=env_id); fx.seal_okta(env=env_id)
+fx.seal(env=env_id, scan=fx.hier_model()); fx.seal_okta(env=env_id)
 print(env_id)
 """
 MAP_PATHS = ["/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex",
              "/api/environments/dev/access_map/expand?node=group:g-eng&dir=in&via=resource:s1&limit=100",
              "/api/environments/dev/access_map/paths?root=user:ou-alex&dir=out&detail=1&limit=500",
              "/api/environments/dev/access_map/find?root=user:ou-alex&dir=out&target=resource:s1",
-             "/api/environments/dev/access_map/search?kind=user&q=al"]
+             "/api/environments/dev/access_map/search?kind=user&q=al",
+             # 5.62.2: resource group and project starts, and past dates (each date is a map of its own; the cache keeps the last two)
+             "/api/environments/dev/access_map/search?kind=project&q=data",
+             "/api/environments/dev/access_map/expand?node=resource:rg1&dir=out&via=resource:rg1",
+             "/api/environments/dev/access_map/expand?node=resource:pr1&dir=in&via=resource:pr1",
+             "/api/environments/dev/access_map/paths?root=resource:rg1&dir=in&detail=1&limit=500",
+             "/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex&as_of=2026-11-01",
+             "/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex&as_of=2026-11-02",
+             "/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex&as_of=2026-11-03",
+             "/api/environments/dev/access_map/expand?node=user:ou-alex&dir=out&via=user:ou-alex&as_of=2099-01-01"]
 
 
 def _read_proc(pid):

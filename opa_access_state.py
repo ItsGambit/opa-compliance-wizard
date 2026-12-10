@@ -243,7 +243,20 @@ def map_format_of(snapshot):
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def due_reason(environment_id, now=None):
+MAP_SECTIONS = ("servers in project", "resource group", "project", "user groups")
+
+
+def map_complete(model):
+    """False when a section the map's extra data comes from could not be read (the servers of a project, the resource groups): such a scan is sealed
+    without the map format, so the next complete scan seals again."""
+    for w in _dicts((model or {}).get("warnings")):
+        section = w.get("section")
+        if isinstance(section, str) and w.get("status") != "redacted" and section.lower().startswith(MAP_SECTIONS):
+            return False
+    return True
+
+
+def due_reason(environment_id, now=None, complete=True):
     """Why a snapshot should be sealed now: "first" (none yet), "gate" (the last is 20 hours old or more), "map_format" (the last is within the
     gate but was sealed before this version's map data; sealed again once) or None (not due)."""
     now = now or datetime.now(timezone.utc)
@@ -256,6 +269,8 @@ def due_reason(environment_id, now=None):
     if now - datetime.fromisoformat(parsed.replace("Z", "+00:00")) >= timedelta(hours=GATE_HOURS):
         return "gate"
     if last[0].get("status") == "ok" and map_format_of(last[0]) < MAP_FORMAT:
+        if (last[0].get("meta") or {}).get("map_partial") and not complete:
+            return None        # sealed from a partial scan and this one is partial too: sealing again would add nothing
         return "map_format"
     return None
 
@@ -265,26 +280,19 @@ def due(environment_id, now=None):
     return due_reason(environment_id, now) is not None
 
 
-def next_due_at(environment_id):
-    """(iso time the gate opens or None, reseal_pending): when the next scan seals a snapshot by the gate, and whether the next scan seals one at
-    once because the latest was sealed before this version's map data."""
-    last = audit_store.list_config_snapshots(environment_id, kind=KIND, limit=1)
-    if not last:
-        return None, True
-    parsed = audit_store._canonical_published(last[0]["captured_at"])
-    when = (datetime.fromisoformat(parsed.replace("Z", "+00:00")) + timedelta(hours=GATE_HOURS)).strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
-    return when, last[0].get("status") == "ok" and map_format_of(last[0]) < MAP_FORMAT
-
-
 def capture_if_due(environment_id, model, built_at=None, now=None):
     """Seals today's access state from `model` unless one was sealed in the last 20 hours. Returns the snapshot dict, or None when not due.
     Raises on a model with nothing to record or a snapshot the store refuses (the caller reports it; the scan itself stays good)."""
-    reason = due_reason(environment_id, now)
+    complete = map_complete(model)
+    reason = due_reason(environment_id, now, complete)
     if reason is None:
         return None
     items, meta = build_items(model)
     meta["scan_built_at"] = built_at
-    meta["map_format"] = MAP_FORMAT
+    if complete:
+        meta["map_format"] = MAP_FORMAT
+    else:
+        meta["map_partial"] = True      # a scan that could not read the map's sections: not stamped, so the next complete scan seals again
     if reason == "map_format":
         meta["sealed_because"] = "map_format"      # outside the 20 hour gate: the latest snapshot lacked this version's map data
     return audit_store.record_config_snapshot(environment_id, KIND, items, status="ok", source_endpoint=SOURCE_ENDPOINT, meta=meta)

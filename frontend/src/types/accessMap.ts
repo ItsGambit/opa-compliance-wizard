@@ -50,6 +50,8 @@ export interface MapNode {
   container?: 'resource_group' | 'project'
   /** 5.62.2: the name is the latest scan's, not the sealed snapshot's (an older snapshot had none). */
   name_from?: 'latest_scan'
+  /** 5.62.2: the resource group it sits in comes from the latest scan, not the sealed snapshot. */
+  hierarchy_from?: 'latest_scan'
   /** 5.62.2: sealed, but no active policy reaches it: found by search, drawn with "No configured path". */
   no_path?: boolean
   /** 5.62.2: an Okta group that is pushed to OPA but whose target name matches no OPA group; the name pushed to. */
@@ -64,7 +66,7 @@ export interface OktaPartState { state: 'ok' | 'never_captured' | 'refused' | 'f
 export interface MapSnapshots {
   snapshots: Record<string, SnapshotRef | null>
   as_of: string | null
-  okta: { push: OktaPartState; rules: OktaPartState; has_push: boolean; mappings: number; unmatched_targets: number; unmatched_groups?: { id: string; name: string | null; target: string }[]; partial_groups: string[] }
+  okta: { push: OktaPartState; rules: OktaPartState; has_push: boolean; mappings: number; unmatched_targets: number; unmatched_group_count?: number; unmatched_groups?: { id: string; name: string | null; target: string }[]; partial_groups: string[] }
   index: { built_seconds: number; bytes_estimate: number }
   /** Set while a newer map is being built and this answer comes from the older one. */
   building?: { started_at: string } | null
@@ -101,15 +103,21 @@ export interface MapExpandResponse extends MapSnapshots {
 
 export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[]; /** More than 25 matched: type more letters. */ more?: boolean }
 
-export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null }
+export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan' }
 export interface MapPathRow {
   chain: MapChainNode[]
-  leaf: { kind: MapKind; count: number; by_kind: Record<string, number>; sample: string[]; review: number } | null
+  leaf: { kind: MapKind; count: number; by_kind: Record<string, number>; sample: string[]; review: number; not_counted?: number } | null
   paths: number
   review: boolean
   end?: string | null
 }
-export interface MapTotals { rows: number; paths: number; review_rows: number; distinct: Record<MapKind, number> }
+export interface MapTotals {
+  rows: number; paths: number; review_rows: number; distinct: Record<MapKind, number>
+  /** People shown to review (disabled in OPA, suspended or deprovisioned in Okta) and not counted as able to reach anything. */
+  not_counted?: { people: number }
+  /** For a resource group or a project start: what sits inside it. */
+  contained?: { items: number; projects: number }
+}
 export interface MapPathsResponse extends MapSnapshots {
   state: 'ok' | 'no_snapshot'
   root?: MapNode

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, List as ListIcon, Network, Search, X } from 'lucide-react'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, logMapExport } from '../../api/client'
 import { useWhoami } from '../../api/hooks'
-import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
+import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots, type MapTotals } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
 import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural } from '../../utils/accessMapText'
@@ -313,7 +313,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const header = (): EvidenceHeader | null => {
     if (!tree || !root || !snapshots || !totals) return null
     return { title: `Access map: ${root.label}`, environment, rootLabel: root.label, dir, snapshots: snapshots.snapshots, asOf, exportedBy: who?.email ?? null, exportedAt: new Date().toISOString(),
-      counts: reconcileCounts(totals, drawnByKind) }
+      counts: reconcileCounts(totals, drawnByKind), namesFromScan: !asOf && snapshots.map_data?.names_from_scan ? snapshots.map_data.scan_at ?? 'the latest scan' : null }
   }
   const audit = (format: 'png' | 'pdf' | 'csv', counts: ReturnType<typeof reconcileCounts>) => {
     if (!start) return
@@ -383,7 +383,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const oktaAt = snapshots?.snapshots.okta_group_push?.captured_at
   const apart = opaAt && oktaAt ? Math.abs(new Date(opaAt).getTime() - new Date(oktaAt).getTime()) > 86_400_000 : false
   const okta = snapshots?.okta
-  const summary = totals && root ? summaryText(totals.distinct, root.kind, dir) : null
+  const summary = totals && root ? summaryText(totals, root, dir) : null
   const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
   const kindNow = ((root?.container ?? start?.split(':')[0]) as MapSearchKind | undefined) ?? 'user'
   const [pickKind, setPickKind] = useState<MapSearchKind>(kindNow)
@@ -433,7 +433,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           )}
           {okta && (okta.unmatched_groups?.length ?? 0) > 0 && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-unmatched-push">
-              <strong>{plural(okta.unmatched_targets, 'pushed Okta group has', 'pushed Okta groups have')} no OPA group with the same name.</strong> The match is by exact name, so nothing is drawn below {okta.unmatched_targets === 1 ? 'it' : 'them'}: {okta.unmatched_groups!.slice(0, 5).map(g => g.name ?? g.id).join(', ')}{okta.unmatched_groups!.length > 5 ? ` and ${okta.unmatched_groups!.length - 5} more` : ''}. Search for the Okta group by name to see it.
+              <strong>{plural(okta.unmatched_group_count ?? okta.unmatched_groups!.length, 'pushed Okta group has', 'pushed Okta groups have')} no OPA group with the same name.</strong> The match is by exact name, so nothing is drawn below {(okta.unmatched_group_count ?? okta.unmatched_groups!.length) === 1 ? 'it' : 'them'}: {okta.unmatched_groups!.slice(0, 5).map(g => g.name ?? g.id).join(', ')}{okta.unmatched_groups!.length > 5 ? ` and ${okta.unmatched_groups!.length - 5} more` : ''}. Search for the Okta group by name to see it.
             </div>
           )}
           {okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured' && (
@@ -514,11 +514,19 @@ function errorWords(e: unknown): string {
   return `${(e as Error)?.message || 'the request failed'}. Try again in a moment.`
 }
 
-function summaryText(distinct: Record<MapKind, number>, rootKind: MapKind, dir: MapDir): string {
+function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
+  const distinct = totals.distinct
+  const rootKind = rootNode.kind
+  if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
+    const c = totals.contained
+    return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')}.`
+  }
   const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
   const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
   const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
-  return parts.length ? `${parts.join(', ')}. Each counted once.` : 'No configured path from here in the stored snapshots.'
+  const skipped = totals.not_counted?.people ?? 0
+  const extra = skipped > 0 ? ` Not counted, to review: ${plural(skipped, 'person', 'people')} disabled in OPA or suspended in Okta.` : ''
+  return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
 }
 
 // -- the start picker --------------------------------------------------------------------------------------------------------------

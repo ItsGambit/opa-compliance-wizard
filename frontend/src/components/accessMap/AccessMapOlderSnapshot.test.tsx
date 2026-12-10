@@ -1,7 +1,7 @@
 /** 5.62.2: the note above the map for a snapshot sealed by an older version (#164), and the Resource group and Project starts (#166). */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchMapExpand, fetchMapSearch, fetchWhoami } from '../../api/client'
+import { fetchMapExpand, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
 import type { MapData, MapExpandResponse, MapNode } from '../../types/accessMap'
 import { mapDataNote } from '../../utils/accessMapText'
@@ -97,5 +97,24 @@ describe('a server start cannot be followed outwards', () => {
     const onRoute = vi.fn()
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:s1', dir: 'out', asOf: null }} onRoute={onRoute} onOpenTab={vi.fn()} />)
     await waitFor(() => expect(onRoute).toHaveBeenCalledWith({ start: 'resource:s1', dir: 'in', asOf: null }))
+  })
+})
+
+describe('summaries and exports after the review', () => {
+  it('a resource group start says how many items sit in how many projects, and people not counted are said', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...reply(undefined), node: node({ key: 'resource:rg1', id: 'rg1', label: 'Platform Resource Group', sub: 'Resource group', container: 'resource_group' }) })
+    vi.mocked(fetchMapPaths).mockResolvedValue({ state: 'ok', rows: [], next: null, ...base, totals: { rows: 2, paths: 3, review_rows: 0, distinct: { user: 0, okta_group: 0, group: 0, policy: 0, resource: 5 }, contained: { items: 3, projects: 1 } } })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toBe('3 items in 1 project.'))
+  })
+
+  it('the export says which names came from the latest scan, and the CSV has a Name source column', async () => {
+    const { evidenceLines, pathRowsToCsv, CSV_COLUMNS } = await import('../../utils/accessMapExport')
+    const h = { title: 't', environment: 'prod-example', rootLabel: 'r', dir: 'in' as const, snapshots: base.snapshots, asOf: null, exportedBy: null, exportedAt: '2026-12-10T00:00:00Z', counts: [], namesFromScan: '2026-12-09T20:00:00.000Z' }
+    expect(evidenceLines(h).find(l => l.label === 'Names from')?.value).toContain('latest OPA scan')
+    expect(evidenceLines({ ...h, namesFromScan: null }).some(l => l.label === 'Names from')).toBe(false)
+    expect(CSV_COLUMNS).toContain('Name source')
+    const row = { chain: [{ key: 'resource:s1', kind: 'resource' as const, id: 's1', label: 'prod-db-01', sub: 'Server', link: null, name_from: 'latest_scan' as const }], leaf: null, paths: 1, review: false }
+    expect(pathRowsToCsv([row], 'r', 'in')[0]['Name source']).toBe('Latest scan')
   })
 })

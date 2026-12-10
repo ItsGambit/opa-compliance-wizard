@@ -58,6 +58,8 @@ export interface EvidenceHeader {
   exportedBy: string | null
   exportedAt: string
   counts: KindCount[]
+  /** Set (the scan's time) when some names or resource groups come from the latest OPA scan, not from the sealed snapshot. */
+  namesFromScan?: string | null
 }
 
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC') : 'not collected')
@@ -71,6 +73,7 @@ export function evidenceLines(h: EvidenceHeader): { label: string; value: string
     { label: 'OPA scan', value: snap('opa_access_state') },
     { label: 'Okta groups and push', value: snap('okta_group_push') },
     { label: 'Okta group rules', value: snap('okta_group_rules') },
+    ...(h.namesFromScan ? [{ label: 'Names from', value: `Some names and resource groups come from the latest OPA scan${/^\d{4}-/.test(h.namesFromScan) ? ` (${fmt(h.namesFromScan)})` : ''}, not from the sealed snapshot above. See the Name source column.` }] : []),
     ...(h.asOf ? [{ label: 'As of', value: h.asOf }] : []),
     { label: 'Exported', value: `${fmt(h.exportedAt)}${h.exportedBy ? ` by ${h.exportedBy}` : ''}` },
     { label: 'Contents', value: drawnSentence(h.counts) },
@@ -81,7 +84,7 @@ export const EXPORT_PRIVACY = 'This export contains names and e-mail addresses f
 export { CONFIG_SENTENCE }
 
 // -- CSV -----------------------------------------------------------------------------------------------
-export const CSV_COLUMNS = ['Start', 'Okta group', 'Rule that assigns to the Okta group', 'Push to the OPA group', 'OPA group', 'How the group is named', 'Policy', 'Grant', 'Resource', 'Resource kind', 'Person', 'To review'] as const
+export const CSV_COLUMNS = ['Start', 'Okta group', 'Rule that assigns to the Okta group', 'Push to the OPA group', 'OPA group', 'How the group is named', 'Policy', 'Grant', 'Resource', 'Resource kind', 'Person', 'Name source', 'To review'] as const
 
 function pick(chain: MapPathRow['chain'], kind: MapKind) { return chain.find(n => n.kind === kind) }
 
@@ -111,6 +114,7 @@ export function pathRowsToCsv(rows: MapPathRow[], rootLabel: string, dir: MapDir
       Resource: res ? res.label : r.leaf?.kind === 'resource' ? leaf : '',
       'Resource kind': res ? res.sub.split(',')[0] : '',
       Person: person ? person.label : r.leaf?.kind === 'user' ? leaf : '',
+      'Name source': res?.name_from === 'latest_scan' ? 'Latest scan' : res ? 'Sealed snapshot' : '',
       'To review': r.review ? 'Yes' : '',
     }
   })
