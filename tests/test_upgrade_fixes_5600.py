@@ -435,7 +435,7 @@ def _wrapper_commands():
     lists it) plus the update-check commands ocw_cli hands to the application account."""
     parser = ocw_cli.build_parser()
     subs = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices)
-    return (subs - {"log", "service-settings"}) | set(ocw_cli.APP_COMMANDS) | {"help"}
+    return (subs - {"log", "service-settings", "refresh-apply"}) | set(ocw_cli.APP_COMMANDS) | {"help"}
 
 
 def test_every_ocw_updater_command_named_to_a_user_is_in_the_parser_and_the_wrapper():

@@ -288,7 +288,7 @@ updater_cache_is_ours() { # the staging unit's pip cache: a real directory named
 
 uninstall_keep_data() {
   [ -n "$KEEP_DATA" ] || die "--uninstall needs --keep-data: this release removes the software only; removing the data is a manual step (docs/hosting.md, Uninstalling)"
-  local _plain_units="ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.timer ocw-upgrade-due.service ocw-stage@.service"
+  local _plain_units="ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.timer ocw-upgrade-due.service ocw-stage@.service ocw-refresh.service"
   local _ours="" _u _f _wd _gates _site _enabled _kept_site="" _upd_home _app_acct _removed_link="" _cache_ours=""
   for _u in opa-compliance-wizard opa-secrets-wizard opa-auth-gate; do
     _f="$UNIT_DIR/$_u.service"
@@ -347,7 +347,7 @@ uninstall_keep_data() {
   fi
   DIE_CODE=4
   note "==> Stopping and removing the services"
-  for _u in $_ours ocw-upgrade-due.timer ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service; do
+  for _u in $_ours ocw-upgrade-due.timer ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-refresh.service; do
     systemctl stop "$_u" >/dev/null 2>&1 || true
     systemctl disable "$_u" >/dev/null 2>&1 || true
   done
@@ -664,7 +664,7 @@ if [ "$MODE" != "reinstall" ]; then
   plan "copy this checkout to $OPT_DIR/releases/$VERSION and build its virtualenv with 'pip install --require-hashes' as $UPDATER_USER${WHEELHOUSE:+ from $WHEELHOUSE only}; then make the tree root-owned"
   plan "point $OPT_DIR/current at releases/$VERSION"
 fi
-plan "install the units ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer in $UNIT_DIR"
+plan "install the units ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer ocw-refresh.service in $UNIT_DIR"
 plan "install $BIN_DIR/ocw-updater"
 if [ "$MODE" = "migrate" ]; then
   plan "stop: $ALL_UNITS"
@@ -764,7 +764,7 @@ own() { # own <owner:group> <mode> <path>
 # shellcheck disable=SC2174
 mkd() { mkdir -p -m "$2" "$3"; own "$1" "$2" "$3"; }
 render() { # render <template> <output>: fill in the __NAME__ words
-  sed -e "s|__OPT_DIR__|$OPT_DIR|g" -e "s|__DATA_DIR__|$DATA_DIR|g" -e "s|__APP_USER__|$APP_USER|g" -e "s|__PYTHON3__|$PY3|g" -e "s|__ARTIFACTS_DIR__|$ARTIFACTS_DIR|g" -e "s|__ENV_FILE__|$ENV_FILE|g" \
+  sed -e "s|__OPT_DIR__|$OPT_DIR|g" -e "s|__DATA_DIR__|$DATA_DIR|g" -e "s|__APP_USER__|$APP_USER|g" -e "s|__UNIT_DIR__|$UNIT_DIR|g" -e "s|__BIN_DIR__|$BIN_DIR|g" -e "s|__BACKEND_SERVICE__|${SERVICE_NAME:-opa-compliance-wizard}|g" -e "s|__PYTHON3__|$PY3|g" -e "s|__ARTIFACTS_DIR__|$ARTIFACTS_DIR|g" -e "s|__ENV_FILE__|$ENV_FILE|g" \
       -e "s|__APP_DIR__|$OPT_DIR/current|g" -e "s|__APP_UID__|${APP_UID:-0}|g" -e "s|__APP_USER_HOME__|${APP_HOME:-}|g" \
       -e "s|^EnvironmentFile=/etc/opa-compliance-wizard.env\$|EnvironmentFile=$ENV_FILE|" "$1" > "$2"
 }
@@ -1141,7 +1141,7 @@ cat > "$_cfg_tmp" <<EOF
 {"app_user": "$APP_USER", "app_group": "$APP_GROUP", "stage_user": "$UPDATER_USER",
  "backend_service": "${SERVICE_NAME:-opa-compliance-wizard}", "gate_service": "opa-auth-gate",
  "nginx_site": "$CONF_NGINX_SITE", "backend_port": $CONF_PORT, "second_gate_sites_dir": "$NGINX_SITES_DIR",
- "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE"$_isv_json}
+ "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "bin_dir": "$BIN_DIR"$_isv_json}
 EOF
 own root:root 0644 "$_cfg_tmp"
 mv "$_cfg_tmp" "$OPT_DIR/updater/config.json"
@@ -1187,7 +1187,7 @@ if [ "$MODE" != "reinstall" ]; then
     note "    $REL is already installed"
   fi
 fi
-for _f in ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer; do
+for _f in ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer ocw-refresh.service; do
   render "$SOURCE_DIR/server/$_f" "$UNIT_DIR/$_f"
   own root:root 0644 "$UNIT_DIR/$_f"
 done

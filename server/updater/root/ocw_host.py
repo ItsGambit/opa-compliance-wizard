@@ -88,6 +88,11 @@ class SystemHost:
         rc, out = self.systemctl("start", unit, timeout=timeout)
         return rc == 0, out
 
+    def try_restart(self, unit):
+        """Restart a unit only if it is running (a changed .path or .timer picks its new definition up; a service is never restarted this way)."""
+        rc, out = self.systemctl("try-restart", unit, timeout=60)
+        return rc == 0
+
     def stop(self, unit):
         rc, out = self.systemctl("stop", unit, timeout=180)
         return rc == 0, out

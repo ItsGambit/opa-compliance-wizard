@@ -1,0 +1,32 @@
+# Applies a prepared refresh of the updater's own files: the six unit files and the `ocw-updater` command (updater self-refresh).
+#
+# Started ONLY by root (ocw-upgrade.service at the end of an upgrade, or `ocw-updater refresh-updater`), never by a path or a timer, and it takes
+# no arguments. The upgrade run does the thinking (it verifies the release, renders and checks every file and writes a root-only plan holding the
+# final bytes); this unit only applies exactly that plan to a fixed table of seven targets, with its own journal so a failure or a crash puts every
+# file back. It is separate from ocw-upgrade.service on purpose: that unit runs for hours, parses requests and packages, and runs at every boot, so it
+# must not be able to write the host's unit directory and bin directory; this one runs for seconds and can write nothing else.
+# Installed by server/install.sh (a unit is never added by the updater itself).
+[Unit]
+Description=Apply a prepared refresh of the OPA Compliance Wizard updater's own files
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B __OPT_DIR__/updater/ocw_activate.py cli refresh-apply
+TimeoutStartSec=300
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=OCW_OPT_DIR=__OPT_DIR__
+Environment=OCW_DATA_DIR=__DATA_DIR__
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# the updater's own folder (plan, journal, lock, result), the unit directory and the bin directory, and nothing else
+ReadWritePaths=__OPT_DIR__/updater __UNIT_DIR__ __BIN_DIR__
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+# only loopback: the check of the new command (`ocw-updater status --json`) asks the application's health address
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH

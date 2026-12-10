@@ -100,7 +100,7 @@ NEW_UNIT = "[Unit]\nDescription=new\n\n[Service]\nExecStart=/bin/true\n"
 
 def test_a_unit_added_stops_the_build_until_the_marker_is_raised_and_the_minimum_remembers_it(tmp_path):
     tool, repo, state = tool_for(tmp_path, {"1.0.0": {"server/install.sh": install_sh(), "server/ocw-upgrade.service": UNIT},
-                                            "1.1.0": {"server/install.sh": install_sh(operator="1.1.0"), "server/ocw-refresh.service": NEW_UNIT},
+                                            "1.1.0": {"server/install.sh": install_sh(operator="1.1.0"), "server/ocw-extra.service": NEW_UNIT},
                                             "1.2.0": {}})
     # building 1.1.0 again from the 1.1.0 tree: the unit is new against 1.0.0
     state_110 = dict(state)
@@ -273,10 +273,6 @@ B = {"install_sh_min_version": "5.65.0", "install_sh_operator_version": "5.62.0"
 ])
 def test_decision_table(manifest, isv, ufv, sr, capable, expected):
     assert act.install_sh_decision(manifest, "5.65.0", isv, ufv, sr, capable) == expected
-
-
-def test_no_updater_can_refresh_yet():
-    assert act.refresh_capable() is False
 
 
 # ---- the machine: both records are read, the switch defaults on, and the refusal is unchanged --------------------------------

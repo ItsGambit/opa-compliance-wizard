@@ -124,7 +124,7 @@ def test_help_prints_the_usage_and_every_command_is_in_it(m, capsys):
         assert cli(m, flag) == 0
     assert capsys.readouterr().out.count("ocw-updater status") == 3
     parser = ocw_cli.build_parser()
-    commands = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices) - {"log", "service-settings"}
+    commands = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices) - {"log", "service-settings", "refresh-apply"}
     for c in commands | set(ocw_cli.APP_COMMANDS):
         assert c in ocw_cli.USAGE, c
 

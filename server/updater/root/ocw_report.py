@@ -115,7 +115,7 @@ RUN_ID = re.compile(r"^(upg|sched)-[0-9a-f]{8}$")
 
 EVENTS = ("run.started", "step.started", "step.finished", "check", "evidence", "app_error", "decision", "final_state", "truncated")
 STEPS = ("validate", "preflight", "pause_writes", "backup", "switch", "stop", "archive_check", "restore", "start", "health",
-         "rollback_switch", "rollback_stop", "rollback_archive_check", "rollback_start", "rollback_health", "bundle", "self_update")
+         "rollback_switch", "rollback_stop", "rollback_archive_check", "rollback_start", "rollback_health", "bundle", "self_update", "updater_refresh")
 EVIDENCE = ("backup_this_run", "backup_integrity", "writes_paused", "no_sync_at_backup", "no_write_logged", "chain_heads_equal")
 ARCHIVE_STATES = ("intact", "restored", "damaged_not_restored", "not_checked", "not_touched", "unknown_interrupted")
 CODE_CHECKS = ("health.version", "run state", "the run stopped before the switch")

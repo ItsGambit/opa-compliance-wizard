@@ -167,7 +167,7 @@ def world(tmp_path):
     src = w / "src"
     shutil.copytree(REPO / "server" / "updater", src / "server" / "updater", ignore=shutil.ignore_patterns("__pycache__"))
     for f in ("nginx_bake.py", "release_keys.json", "ocw-stage@.service", "ocw-upgrade.path", "ocw-upgrade.service", "ocw-upgrade-due.service",
-              "ocw-upgrade-due.timer", "ocw-updater.sh", "install.sh", "nginx_second_site.py", "opa-compliance-wizard.service",
+              "ocw-upgrade-due.timer", "ocw-refresh.service", "ocw-updater.sh", "install.sh", "nginx_second_site.py", "opa-compliance-wizard.service",
               "opa-auth-gate.service", "start-headless.sh", "nginx-opa-secrets-wizard.conf", "install_helpers.py"):
         shutil.copy(REPO / "server" / f, src / "server" / f)
     (src / "server" / "serve.py").write_text("# the application\n")

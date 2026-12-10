@@ -253,7 +253,7 @@ def test_the_real_revocation_fixture_applies(tmp_path):
 def test_root_files_are_stdlib_only():
     import ast
     stdlib = set(__import__("sys").stdlib_module_names) if hasattr(__import__("sys"), "stdlib_module_names") else None
-    local = {"ocw_crypto", "ocw_trust", "ocw_host", "ocw_bundle", "ocw_scrub", "ocw_cli", "ocw_activate", "nginx_bake", "ocw_guard", "ocw_report", "ocw_surface", "ocw_addon", "ocw_bootstrap_verify", "ocw_wrapper"}
+    local = {"ocw_crypto", "ocw_trust", "ocw_host", "ocw_bundle", "ocw_scrub", "ocw_cli", "ocw_activate", "nginx_bake", "ocw_guard", "ocw_report", "ocw_surface", "ocw_addon", "ocw_bootstrap_verify", "ocw_wrapper", "ocw_refresh"}
     for p in Path(uf.ROOT_DIR).glob("*.py"):
         tree = ast.parse(p.read_text())
         for node in ast.walk(tree):

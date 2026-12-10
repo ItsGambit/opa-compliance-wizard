@@ -65,6 +65,8 @@ import ocw_addon  # noqa: E402
 import ocw_bundle  # noqa: E402
 import ocw_guard  # noqa: E402
 import ocw_host  # noqa: E402
+import ocw_refresh  # noqa: E402
+import ocw_wrapper  # noqa: E402
 import ocw_report  # noqa: E402
 import ocw_surface  # noqa: E402
 import ocw_trust  # noqa: E402
@@ -108,7 +110,9 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
            "confirm_required", "rollback_unavailable", "no_backup", "action_unsupported", "prune_refused", "target_changed",
            "needs_operator", "archive_damaged", "archive_restored", "app_start_failed",
            # 5.62.0: add-ons (a package that is missing for the new version, or one that is not what it should be)
-           "addon_unavailable", "file_not_allowed", "unknown_addon"}
+           "addon_unavailable", "file_not_allowed", "unknown_addon",
+           # updater self-refresh: an interrupted or unreadable refresh pauses apply and stage until it is dealt with
+           "refresh_blocked"}
 # --- what every reason says (5.51.0) ------------------------------------------------------------------------------------
 # One source for the CLI and the web page: the activator writes reason_text (what happened), changed (whether anything on the
 # server changed) and next_step (what to do) into the run's state, so the two cannot drift. Every message says all three, in plain
@@ -127,7 +131,8 @@ LOG_STEP = "`sudo ocw-updater status --report`"
 # The commands next_step may name (the test checks each against the real command line parser).
 NEXT_STEP_COMMANDS = ("sudo ocw-updater bundle", "sudo ocw-updater status", "sudo ocw-updater status --report", "sudo ocw-updater restore --confirm RESTORE", "sudo ocw-updater clear-failure", "sudo ocw-updater trust list",
                       "sudo server/install.sh --refresh-updater", "sudo server/install.sh",
-                      "sudo ocw-updater stage", "sudo ocw-updater addon uninstall", "sudo ocw-updater addon status")
+                      "sudo ocw-updater stage", "sudo ocw-updater addon uninstall", "sudo ocw-updater addon status",
+                      "sudo ocw-updater refresh-updater")
 _HEALTH_WHAT = {"health_unit": "the application service was not running", "health_version": "the service reported a different version than expected",
                 "health_healthz": "the web page did not load", "health_gate": "the sign-in gate did not answer as expected",
                 "health_quick_check": "the database did not open or failed its integrity check",
@@ -165,6 +170,8 @@ REASON_TEXT = {
                           "<release file>` picks it up). To upgrade without the add-on, remove it first: `sudo ocw-updater addon uninstall <name>`."),
     "file_not_allowed": ("The add-on package contains something add-ons may not contain. The updater stopped before switching anything.",
                          "Do not install it. Download it again; if it repeats, " + ISSUE_STEP + "."),
+    "refresh_blocked": ("A refresh of the updater's own files was interrupted, so upgrades are paused until it is dealt with.",
+                        "Run `sudo ocw-updater refresh-updater --recover`, then try again. `sudo ocw-updater status` still works."),
     "unknown_addon": ("That is not an add-on this version knows.", "Check the name (`sudo ocw-updater addon status`)."),
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),
     "disk_space": ("There was not enough free disk space.", "Free some space (" + STATUS_STEP + " lists the backups directory), then request again."),
@@ -346,6 +353,9 @@ class Cfg:
         # Where systemd unit drop-ins live. Only a test run may move it.
         sd = env.get("OCW_SYSTEMD_DIR") if env.get("OCW_TEST_MODE") == "1" else None
         self.systemd_dir = sd if isinstance(sd, str) and sd.startswith("/") else "/etc/systemd/system"
+        # where the `ocw-updater` command lives (written by install.sh); only a test run may move it with the environment
+        bd = env.get("OCW_BIN_DIR") if env.get("OCW_TEST_MODE") == "1" else c.get("bin_dir")
+        self.bin_dir = bd if isinstance(bd, str) and bd.startswith("/") else "/usr/local/bin"
         self.nginx_site = c.get("nginx_site", "/etc/nginx/sites-available/opa-secrets-wizard")
         self.backend_port = int(c.get("backend_port", 8766))
         v = c.get("install_sh_version")
@@ -684,11 +694,6 @@ def install_sh_decision(manifest, ver, install_sh_version, updater_files_version
     if isv is None or isv < operator_t:
         return "refuse", "operator_needed"
     return "refresh", None
-
-
-def refresh_capable():
-    """True only on an installation that has the helper unit that applies a refresh (ADR revision 2, step 3). Not built yet: always False."""
-    return False
 
 
 def installed_version(cfg):
@@ -1650,6 +1655,8 @@ class Updater:
         except ocw_host.HostError as exc:
             raise StepFailed("environment_unexpected", str(exc), "staged")
         self.check_tree(root, manifest)
+        if self.st.get("refresh_pending"):
+            self.plan_refresh(root, manifest, ver, info["key_id"])
         carried = self.carry_addons(manifest, ver, trust)   # 5.62.0: an installed add-on is verified and installed for the new version first
         self.finish("staged", signed_by=info["key_id"], files_verified=len(manifest["files"]), adoption=info["adoption"],
                     **({"addons_carried": carried} if carried else {}))
@@ -1741,35 +1748,119 @@ class Updater:
             except OSError:
                 pass
 
+    def refresh_capable(self):
+        """This installation can refresh its own files: the helper unit is installed (a plain root-owned file in the unit directory) and systemd has
+        it loaded. Nothing is probed or written in system directories."""
+        try:
+            if ocw_refresh.installed_text(self.cfg, "ocw-refresh.service") is None:
+                return False
+            return self.host.unit_prop("ocw-refresh.service", "LoadState") == "loaded"
+        except (ocw_refresh.RefreshError, OSError):
+            return False
+
     def check_install_sh(self, manifest, ver):
-        """The units, the ocw-updater command and server/install.sh are replaced by install.sh (and, once an updater can refresh itself, by that
-        refresh). Two records say what is installed (`install_sh_version`, `updater_files_version`); a release that says its newest change to those
-        files is in `install_sh_min_version` is refused only while neither record has reached it. A manifest without the field falls back to
-        the boolean `requires_install_sh` (true: the release's own version is the minimum)."""
+        """The units, the ocw-updater command and server/install.sh are replaced by install.sh, or, when this installation can (see
+        `refresh_capable`) by the updater's own refresh. Two records say what is installed (`install_sh_version`, `updater_files_version`); a release
+        that says its newest change to those files is in `install_sh_min_version` is refused only while neither record has reached it. A manifest
+        without the field falls back to the boolean `requires_install_sh` (true: the release's own version is the minimum). Reads versions only:
+        nothing from the release's files (the dry run, after they are hash-checked, is `plan_refresh`)."""
         decision, why = install_sh_decision(manifest, ver, self.cfg.install_sh_version, self.cfg.updater_files_version,
-                                            self.cfg.self_refresh, refresh_capable())
+                                            self.cfg.self_refresh, self.refresh_capable())
         if decision == "proceed":
             return
         if decision == "refresh":
-            self.st["refresh_pending"] = True    # (applied at completion: not built yet; refresh_capable() is False until it is)
+            self.st["refresh_pending"] = True    # planned after the tree is checked (plan_refresh), applied at completion
             return
+        raise self.needs_installer(manifest, ver, why)
+
+    def needs_installer(self, manifest, ver, why=None, detail=""):
+        """The refusal that names the manual command (the updater could not, or may not, refresh its own files)."""
         need = manifest.get("install_sh_min_version")
         if need is None:
             need = ver
         if why == "bad_min":
-            raise StepFailed("bad_release", f"the manifest's install_sh_min_version {str(need)[:40]!r} is not a version", "staged")
+            return StepFailed("bad_release", f"the manifest's install_sh_min_version {str(need)[:40]!r} is not a version", "staged")
         have = self.cfg.install_sh_version
         try:
             have_t = ocw_trust.version_tuple(have) if have else None
         except ocw_trust.TrustError:
             have_t = None
         recorded = f"was last run from {have}" if have_t is not None else "has not recorded a version"
-        raise StepFailed("needs_install_sh", f"{ver} needs the systemd units, the ocw-updater command or server/install.sh from release {need} or newer, "
-                                             f"and install.sh {recorded} on this server. Unpack the release file for {ver} that you downloaded "
-                                             "(not the copy in the staging directory) and run `sudo server/install.sh --refresh-updater` from "
-                                             "that unpacked directory (on a server installed with get-ocw.sh, run "
-                                             f"`sudo bash get-ocw.sh --refresh-updater --version {ver}` instead); it refreshes the units, the command and "
-                                             "the updater, records the version and touches no data. Then apply this release again.", "staged")
+        extra = {"switch_off": " The updater's own refresh is switched off here (`self_refresh` in config.json).",
+                 "operator_needed": " This release also changes something only the installer does.",
+                 "operator_unknown": " This release does not say whether the installer is needed.",
+                 "not_capable": ""}.get(why, "")
+        if detail:
+            extra += f" The updater could not refresh its own files itself ({detail})."
+        return StepFailed("needs_install_sh", f"{ver} needs the systemd units, the ocw-updater command or server/install.sh from release {need} or newer, "
+                                              f"and install.sh {recorded} on this server.{extra} Unpack the release file for {ver} that you downloaded "
+                                              "(not the copy in the staging directory) and run `sudo server/install.sh --refresh-updater` from "
+                                              "that unpacked directory (on a server installed with get-ocw.sh, run "
+                                              f"`sudo bash get-ocw.sh --refresh-updater --version {ver}` instead); it refreshes the units, the command and "
+                                              "the updater, records the version and touches no data. Then apply this release again.", "staged")
+
+    def plan_refresh(self, root, manifest, ver, key_id):
+        """The dry run, AFTER the tree was owned and hash-checked and BEFORE the backup: read the seven source files from the root-owned tree, check
+        each against the signed manifest taken from the verified tarball (never the tree's own manifest.json), render and validate them against what is
+        installed, and write the root-only plan. Anything that does not pass is the operator's: the refusal names the manual command."""
+        files = (manifest or {}).get("files") or {}
+        sources = {}
+        try:
+            for src in [ocw_refresh.WRAPPER_SOURCE] + ["server/" + n for n in ocw_refresh.UNIT_NAMES]:
+                want = files.get(src)
+                if not isinstance(want, str):
+                    raise ocw_refresh.RefreshError("missing_source", f"the signed file list has no {src}")
+                fd = open_regular(os.path.join(root, src))
+                with os.fdopen(fd, "rb") as fh:
+                    data = fh.read(ocw_refresh.MAX_UNIT_BYTES + 1)
+                if len(data) > ocw_refresh.MAX_UNIT_BYTES or hashlib.sha256(data).hexdigest() != want:
+                    raise ocw_refresh.RefreshError("hash_mismatch", f"{src} does not match the signed file list")
+                sources[src] = data
+            plan = ocw_refresh.build_plan(self.cfg, sources, ver, key_id=key_id, now=self.host.now())
+            ocw_refresh.remove_quietly(ocw_refresh.plan_path(self.cfg))
+            ocw_refresh.write_plan(self.cfg, plan)
+        except (ocw_refresh.RefreshError, OSError) as exc:
+            msg = exc.message if isinstance(exc, ocw_refresh.RefreshError) else (exc.strerror or type(exc).__name__)
+            raise self.needs_installer(manifest, ver, "not_capable", msg)
+        self.st["refresh_planned"] = [t["name"] for t in plan["targets"] if t["sha256"] != t.get("old_sha256")]
+        self.audit("upgrade.step", {"step": "updater_refresh_planned", "files": ocw_refresh.changed_summary(plan), "version_to": ver})
+
+    def apply_refresh(self, ver, updater_note):
+        """At completion, after the new updater code is in place and self-tested: start the helper unit, which applies the plan. Never fails the
+        upgrade; a failure or a skip is recorded as a visible, persistent state (cleared only by a successful refresh)."""
+        c = self.cfg
+        if not os.path.lexists(ocw_refresh.plan_path(c)):
+            note = "skipped: no plan"
+        elif not str(updater_note).startswith("updated"):
+            ocw_refresh.remove_quietly(ocw_refresh.plan_path(c))
+            note = "skipped: this run kept the updater's code, so the files were not refreshed"
+        else:
+            ocw_refresh.remove_quietly(ocw_refresh.result_path(c))
+            ok, out = self.host.start("ocw-refresh.service", timeout=330)
+            result = None
+            try:
+                result = ocw_refresh.read_json_file(ocw_refresh.result_path(c))
+            except ocw_refresh.RefreshError:
+                result = None
+            if ok and result and result.get("ok"):
+                ocw_refresh.write_state(c, "ok", "refreshed", result.get("message") or "", ver)
+                self.audit("upgrade.step", {"step": "updater_refresh", "detail": result.get("message"), "version_to": ver,
+                                            "files": self.st.get("refresh_planned") or []})
+                self.rec("step.finished", "updater_refresh", True, None, {"files": self.st.get("refresh_planned") or [], "detail": result.get("message")},
+                         "Refreshed the updater's own files (units and the ocw-updater command)")
+                return "refreshed: " + str(result.get("message") or "")
+            code = (result or {}).get("code") or ("helper_failed" if not ok else "no_result")
+            msg = (result or {}).get("message") or ("the helper unit did not finish: " + str(out)[-120:])
+            note = f"not applied: {msg}"
+            ocw_refresh.write_state(c, "failed", code, msg, ver, command=self.refresh_command(ver))
+            self.audit("upgrade.step", {"step": "updater_refresh_skipped", "detail": f"{code}: {msg}", "version_to": ver})
+            return note
+        ocw_refresh.write_state(c, "skipped", "skipped", note, ver, command=self.refresh_command(ver))
+        self.audit("upgrade.step", {"step": "updater_refresh_skipped", "detail": note, "version_to": ver})
+        return note
+
+    def refresh_command(self, ver):
+        return "sudo ocw-updater refresh-updater" if getattr(self.cfg, "install_method", "") != "get-ocw" else f"sudo bash get-ocw.sh --refresh-updater --version {ver}"
 
     def _second_gate_sites_where(self, lacks):
         """The names of the additional login gates' generated nginx sites (read-only, like check_second_gate_sites) whose
@@ -2720,6 +2811,10 @@ class Updater:
         except StepFailed as f:
             reject(self, str(req.get("correlation_id", "upg-00000000")), f.code, str(f))
             return "rejected"
+        blocked = ocw_refresh.blocks_apply(c)
+        if blocked:
+            reject(self, str(req.get("correlation_id", "upg-00000000")), "refresh_blocked", blocked)
+            return "rejected"
         self.st = {"schema": 1, "correlation_id": req["correlation_id"], "action": "apply", "version_from": installed_version(c),
                    "version_to": req["version"], "step": None, "steps_done": [], "started_at": iso(self.host.now()), "result": None,
                    "reason_code": None, "bundle": None, "action_id": req.get("action_id"), "requested_by": req.get("actor"),
@@ -2812,6 +2907,12 @@ class Updater:
         except Exception as exc:  # noqa: BLE001 - a finished upgrade is not undone by housekeeping
             log("WARN", f"self-update skipped: {type(exc).__name__}: {exc}")
             notes["updater"] = "kept (self-update failed)"
+        if self.st.get("refresh_pending"):
+            try:
+                notes["updater_refresh"] = self.apply_refresh(ver, notes.get("updater", ""))
+            except Exception as exc:  # noqa: BLE001 - a finished upgrade is not undone by housekeeping
+                log("WARN", f"the refresh of the updater's own files was skipped: {type(exc).__name__}: {exc}")
+                notes["updater_refresh"] = "not applied (error)"
         if str(self.st.get("service_settings") or "").startswith("not applied"):
             notes["service_settings"] = self.st["service_settings"]
         try:
@@ -3782,6 +3883,12 @@ def run(cfg, host):
         for d in (cfg.requests, cfg.schedule):
             os.makedirs(d, exist_ok=True)
         ingest_revocations(up)
+        if ocw_refresh.journal_state(cfg) in ("applying", "committed"):
+            try:   # an interrupted refresh is undone first, by the helper unit (this process cannot write the unit directory)
+                ok, out = host.start("ocw-refresh.service", timeout=330)
+                log("INFO" if ok else "WARN", "an interrupted refresh of the updater's own files was handed to the helper unit" + ("" if ok else ": it did not finish"))
+            except Exception as exc:  # noqa: BLE001
+                log("WARN", f"the helper unit could not be started: {type(exc).__name__}")
         up.resume()
         up.st = None
         process_directory(up, cfg.requests)
@@ -3803,6 +3910,8 @@ def run(cfg, host):
 def selftest():
     import ocw_crypto  # noqa: F401
     import ocw_cli  # noqa: F401
+    import ocw_refresh as _r
+    assert _r.ALL_TARGETS[-1] == "ocw-updater" and len(_r.ALL_TARGETS) == 7
     assert ocw_trust.version_tuple("1.2.3") == (1, 2, 3)
     assert ocw_addon.selftest()
     print("selftest ok")

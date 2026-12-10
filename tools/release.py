@@ -208,7 +208,7 @@ def _nginx_template_changed(repo, files, version):
 
 
 UNIT_FILES = ("server/ocw-stage@.service", "server/ocw-upgrade.service", "server/ocw-upgrade.path", "server/ocw-upgrade-due.service",
-              "server/ocw-upgrade-due.timer")
+              "server/ocw-upgrade-due.timer", "server/ocw-refresh.service")
 UPDATER_FILES = UNIT_FILES + ("server/ocw-updater.sh",)   # what makes a stale install break an upgrade; install.sh uses a marker instead
 INSTALL_SH_FILES = UPDATER_FILES + ("server/install.sh",)
 

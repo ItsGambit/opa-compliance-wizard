@@ -95,7 +95,7 @@ def world(tmp_path):
     (src / "server" / "updater").mkdir(parents=True)
     shutil.copytree(REPO / "server" / "updater" / "root", src / "server" / "updater" / "root")
     for f in ("nginx_bake.py", "release_keys.json", "ocw-stage@.service", "ocw-upgrade.path", "ocw-upgrade.service", "ocw-upgrade-due.service",
-              "ocw-upgrade-due.timer", "ocw-updater.sh", "install.sh", "nginx_second_site.py", "opa-compliance-wizard.service", "start-headless.sh"):
+              "ocw-upgrade-due.timer", "ocw-refresh.service", "ocw-updater.sh", "install.sh", "nginx_second_site.py", "opa-compliance-wizard.service", "start-headless.sh"):
         shutil.copy(REPO / "server" / f, src / "server" / f)
     (src / "create_secret_folders.py").write_text('SCRIPT_VERSION = "5.47.0"\n')
     (src / "requirements.lock").write_text("# empty on purpose\n")

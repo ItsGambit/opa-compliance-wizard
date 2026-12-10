@@ -114,6 +114,33 @@ the same server process: this is separation by design and by review, not a sandb
 The least OPA role and Okta role that are enough have **not been documented yet**; give each credential the narrowest access you can.
 See [The Folder Builder add-on](docs/folder-builder-addon.md).
 
+## The updater refreshes its own units and command
+
+After an upgrade, the root-owned updater can replace seven files outside the install folder by itself: its six systemd units (`ocw-stage@.service`,
+`ocw-upgrade.service`, `ocw-upgrade.path`, `ocw-upgrade-due.service`, `ocw-upgrade-due.timer`, `ocw-refresh.service`) and the `ocw-updater` command. It is
+on by default and can be switched off (`install.sh --no-self-refresh`, `self_refresh` in the updater's `config.json`, root-owned; a request file can never
+carry it). What this does and does not mean:
+
+* **It adds no power for someone who steals the release signing key.** A signed release already gets root on the server: at the end of an upgrade the
+  updater runs the new release's own updater code, and that code is the root updater from then on. This feature moves some of that earlier and removes the
+  last step a person had to perform (running `install.sh --refresh-updater` as root). A server that installed a release from a revoked key must be treated as
+  compromised and rebuilt: rolling back or revoking the key does not remove the updater files such a release left.
+* **The rules are not a security control.** The updater runs no script from the release. It reads the seven files from the root-owned, hash-checked release
+  tree (hashes from the signed manifest, never from the tree), renders them with values from its own configuration, and refuses anything that is not
+  "keep or tighten": each unit's command must be exactly the expected one, every sandbox setting of the installed unit must stay as strict or stricter,
+  nothing may be added to what a unit may write or do, and the command must be the fixed trampoline. These checks catch mistakes in a release. They are not
+  a barrier against a signed hostile release; the signing key is the root of trust. Anything the rules refuse is the operator's: `install.sh --refresh-updater`.
+* **Where it writes.** The long-running `ocw-upgrade.service` (which parses requests and packages as root and runs at every boot) cannot write the unit
+  directory or the bin directory. A separate unit, `ocw-refresh.service`, started only by root, with no arguments, writes exactly the plan the upgrade run
+  left (final bytes, root-only), to a fixed table of seven files, and nowhere else (its sandbox allows the updater's own folder, the unit directory and the
+  bin directory). The sandbox of the upgrade unit itself is a guard against mistakes and path bugs, not against its own code: `/run` and the install
+  folder remain writable to it.
+* **Undo.** Every refresh keeps a journal of the old bytes; a failure or a crash puts every file back (at the next root command, or through
+  `sudo ocw-updater refresh-updater --recover`). A refresh that fails or is skipped never fails the upgrade and is shown, with the one command that fixes it,
+  until a refresh succeeds. An unreadable journal pauses `apply` and `stage` only.
+* **For sites with change control.** The seven files are named above; file-integrity monitors will see them change during an upgrade. Turn the feature off
+  with `install.sh --no-self-refresh` and every change to them is yours to make with the installer.
+
 ## Deployment modes
 
 What a report is about depends on how the tool runs. Four situations exist,

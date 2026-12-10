@@ -64,7 +64,7 @@ def full_tree_files():
     files = {}
     for f in (REPO / "server" / "updater" / "root").glob("*.py"):
         files[f"server/updater/root/{f.name}"] = f.read_bytes()
-    for name in ("nginx_bake.py", "ocw-stage@.service", "ocw-upgrade.path", "ocw-upgrade.service", "ocw-upgrade-due.service", "ocw-upgrade-due.timer",
+    for name in ("nginx_bake.py", "ocw-stage@.service", "ocw-upgrade.path", "ocw-upgrade.service", "ocw-upgrade-due.service", "ocw-upgrade-due.timer", "ocw-refresh.service",
                  "ocw-updater.sh", "install.sh", "nginx_second_site.py", "opa-compliance-wizard.service", "opa-auth-gate.service", "start-headless.sh",
                  "nginx-opa-secrets-wizard.conf", "install_helpers.py"):
         files[f"server/{name}"] = (REPO / "server" / name).read_bytes()
