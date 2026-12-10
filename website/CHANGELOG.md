@@ -11,11 +11,13 @@ Versions are 0.MINOR.PATCH until the site's official launch.
   policy, resource, or the other way round from a server), that access comes only from OPA group membership in the stored scan, that it
   is built in the background from stored snapshots, and the limits: configured paths and not a test of access, and the Okta groups need
   the Okta group push, which a Read-only Administrator token cannot read. A themed screenshot (light, dark, bold; wide and phone) comes with it.
-- The home page's "Also included" list names the Access map and links to that section.
+- The home page's "Also included" list names the Access map.
+- The Security page's "what it can see" note says the Access map also reads Okta group rules and group push mappings, and that a
+  Read-only Administrator token cannot read group push.
 
 ### Changed
 
-- The first "Also included" item, "Who has access to what", became "Who can reach what, and how", so the list stays at six items.
+- The first "Also included" item, "Who has access to what", became "Who can reach what, and how", so the list stays at six items; the Features page has the full description.
 - The "Access and admins" section's pictures alternate sides again after the new block.
 - `prep_images.py` knows the new picture.
 
