@@ -22,7 +22,9 @@ from server.updater import addon_verify as av
 REPO = Path(__file__).resolve().parent.parent
 
 # these build a real add-on package, so they need its sources (which are not in the main download)
-pytestmark = pytest.mark.skipif(not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir(), reason="the add-on's sources are not in this tree")
+pytestmark = pytest.mark.skipif(
+    not (Path(__file__).resolve().parent.parent / "addon-folder-builder").is_dir() and not (Path(__file__).resolve().parent.parent / ".git").exists(),
+    reason="the add-on's sources are not in this download (in a git checkout they must be there, and a missing folder fails the tests instead of skipping them)")
 
 NAME = "folder-builder"
 
