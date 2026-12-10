@@ -7,6 +7,7 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 ### Changed
 
+- The install guides (read from the repository) now come from the docs commit that leads with read-only access (`docs_ref` is that commit), so the guide and the install page say the same thing.
 - The home page, the install pages and the Security page now say first that the tool only reads. For Okta, ask for an API token created by a
   dedicated account with the Read-only Administrator role (a token cannot be limited by itself). For OPA, which has no read-only role today,
   ask for the role the tool was tested with; the tool never uses it to write, and its key should be treated as a write credential.
