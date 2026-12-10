@@ -124,7 +124,7 @@ function Leads({ node, facts, dir }: { node: MapNode; facts: Facts; dir: MapDir 
 }
 
 /** A name that may be long with no spaces (OPA_Group_Service_Account): break after _ - . and / first, so a break never lands mid-word. */
-export function BreakableName({ text }: { text: string }) {
+function BreakableName({ text }: { text: string }) {
   const parts = text.split(/(?<=[_\-./])/)
   return <>{parts.map((part, i) => <span key={i}>{part}{i < parts.length - 1 && <wbr />}</span>)}</>
 }
