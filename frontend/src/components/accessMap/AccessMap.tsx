@@ -25,7 +25,7 @@ import { legendFor } from './mapLegend'
 import { bakeSvg, composeExportSvg, downloadPng, lightHost, printPage } from './mapExport'
 import { createRoot } from 'react-dom/client'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { addRecent, clearRecent, readPane, readRecent, writePane, type RecentStart } from '../../utils/accessMapPrefs'
+import { bindPrefsToPerson, readPane, writePane } from '../../utils/accessMapPrefs'
 
 // The Access map tab of the Access Explorer (5.62.0, tracker #158): pick a person, an Okta group, an OPA group, a policy or a server, and see
 // every CONFIGURED path to the other end of the chain, drawn left to right and as a list. It reads the sealed snapshots only, one node's
@@ -102,7 +102,6 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const [reviewLine, setReviewLine] = useState<string | null>(null)
   const [findCursor, setFindCursor] = useState(0)
   const [paneWidth, setPaneWidth] = useState(readPane)
-  const [recent, setRecent] = useState<RecentStart[]>(() => readRecent(environment))
   const generation = useRef(0)
   const listOpenedRef = useRef(false)
 
@@ -305,10 +304,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const select = (path: string) => { setSelected(path); setFocusPath(path) }
   const closeDetails = () => { const p = selected; setSelected(null); if (p) setFocusPath(p); setTimeout(() => wrap.current?.querySelector<HTMLElement>(`[role="treeitem"][data-path="${CSS.escape(p ?? '')}"]`)?.focus(), 0) }
 
-  useEffect(() => {
-    if (state === 'ok' && root && start) { addRecent(environment, { key: start, dir, label: root.label, kind: root.container ?? root.kind }); setRecent(readRecent(environment)) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, start, dir, root?.label])
+  // what this browser kept belongs to one person: when another signs in, it goes
+  useEffect(() => { void bindPrefsToPerson(who?.email).then(cleared => { if (cleared) setPaneWidth(readPane()) }) }, [who?.email])
 
   // -- picking where to start -----------------------------------------------------------------------------------------------------
   const setStart = (key: string | null, nextDir?: MapDir, container?: MapNode['container']) => {
@@ -514,18 +511,6 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
               <li key={k.value}><button type="button" className="amap-tile" onClick={() => { setPickKind(k.value); document.getElementById('amap-q')?.focus() }}>{k.label}</button></li>
             ))}
           </ul>
-          {recent.length > 0 && (
-            <section aria-labelledby="amap-recent-h">
-              <div className="flex items-center justify-between gap-3">
-                <h3 id="amap-recent-h" className="m-0 text-[0.8125rem] font-semibold text-text-dim">Opened recently</h3>
-                <button type="button" className="text-xs text-accent-text underline underline-offset-2 min-h-11 sm:min-h-6" onClick={() => { clearRecent(environment); setRecent([]) }}>Clear</button>
-              </div>
-              <ul className="m-0 mt-1 p-0 list-none flex flex-wrap gap-2">
-                {recent.map(r => <li key={`${r.key}|${r.dir}`}><button type="button" className="amap-tile is-recent" onClick={() => onRoute({ start: r.key, dir: r.dir, asOf })}>{r.label}<span className="text-text-faint"> · {DIR_LABEL[r.dir].toLowerCase()}</span></button></li>)}
-              </ul>
-              <p className="m-0 mt-1.5 text-xs text-text-faint">Kept for the person signed in on this browser only. Log out removes them.</p>
-            </section>
-          )}
         </div>
       )}
       {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the map…</div>}

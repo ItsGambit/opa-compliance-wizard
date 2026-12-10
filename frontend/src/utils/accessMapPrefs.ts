@@ -1,10 +1,8 @@
-// What the Access map keeps in this browser (5.63.0): the width of the details pane and the starts opened recently. Nothing here is sent to the
-// server. The keys carry no name or e-mail: one random id per browser stands for "the person signed in here", and Log out removes all of it, so
-// the next person to sign in on a shared browser starts clean. Everything read back is checked, as localStorage is outside the app's control.
+// What the Access map keeps in this browser (5.63.0): the width of the details pane, and nothing that names anyone (no label, no e-mail, no start). Nothing
+// here is sent to the server. The keys carry no name or e-mail: one random id per browser, a salted hash of who is signed in, and Log out removes all of it. Everything read back is checked, as localStorage is outside the app's control.
 
 const PREFIX = 'ocw.amap.'
 export const PANE_WIDTHS = [360, 432, 560] as const
-export const RECENT_MAX = 6
 
 const store = (): Storage | null => { try { return window.localStorage } catch { return null } }
 
@@ -32,30 +30,25 @@ export function writePane(w: number): void {
   if (id) try { store()?.setItem(`${PREFIX}${id}.pane`, String(snapPane(w))) } catch { /* a full or blocked store only loses the preference */ }
 }
 
-export interface RecentStart { key: string; dir: 'out' | 'in'; label: string; kind: string }
-const isRecent = (x: unknown): x is RecentStart => {
-  if (!x || typeof x !== 'object') return false
-  const r = x as Record<string, unknown>
-  return typeof r.key === 'string' && /^(user|okta_group|group|policy|resource):.{1,200}$/.test(r.key) && (r.dir === 'out' || r.dir === 'in') && typeof r.label === 'string' && r.label.length > 0 && r.label.length <= 200 && typeof r.kind === 'string'
-}
-/** Starts opened recently on this browser, newest first. Each is checked when read; the server still decides what the person may see when one is opened. */
-export function readRecent(environment: string): RecentStart[] {
-  const id = ownerKey(false)
-  if (!id) return []
+/** Ties what is kept here to the person signed in. `subject` is hashed with a salt kept only here, and neither the subject nor the hash leaves the
+ * browser; when the hash differs from the one stored (another person signed in on this browser, or a session that ended without Log out), everything is
+ * removed first. Without WebCrypto nothing is bound. Resolves to true when it cleared. */
+export async function bindPrefsToPerson(subject: string | null | undefined): Promise<boolean> {
+  const s = store()
+  const subtle = typeof crypto !== 'undefined' ? crypto.subtle : undefined
+  if (!s || !subtle || !subject) return false
   try {
-    const raw = JSON.parse(store()?.getItem(`${PREFIX}${id}.recent.${environment}`) ?? '[]') as unknown
-    return Array.isArray(raw) ? raw.filter(isRecent).slice(0, RECENT_MAX) : []
-  } catch { return [] }
-}
-export function addRecent(environment: string, r: RecentStart): void {
-  const id = ownerKey(true)
-  if (!id || !isRecent(r)) return
-  const next = [r, ...readRecent(environment).filter(x => !(x.key === r.key && x.dir === r.dir))].slice(0, RECENT_MAX)
-  try { store()?.setItem(`${PREFIX}${id}.recent.${environment}`, JSON.stringify(next)) } catch { /* see above */ }
-}
-export function clearRecent(environment: string): void {
-  const id = ownerKey(false)
-  if (id) try { store()?.removeItem(`${PREFIX}${id}.recent.${environment}`) } catch { /* nothing to clear */ }
+    let salt = s.getItem(`${PREFIX}salt`)
+    if (!salt || !/^[0-9a-f]{32}$/.test(salt)) { salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') }
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(`${salt}|${subject}`))
+    const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+    const seen = s.getItem(`${PREFIX}person`)
+    const changed = seen !== null && seen !== hash
+    if (changed) clearAccessMapPrefs()
+    s.setItem(`${PREFIX}salt`, salt)
+    s.setItem(`${PREFIX}person`, hash)
+    return changed
+  } catch { return false }
 }
 /** Log out: everything the map keeps here goes, the id included. */
 export function clearAccessMapPrefs(): void {

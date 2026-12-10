@@ -296,8 +296,8 @@ path are at the top left. An Okta group and the OPA group of the same name, join
 its own. Leaves that share a link are one stack ("SSH, admin, 214 servers") with "Show 25 more" and "Find in these N" inside it; on a wide page a long list of
 resources is a small table (Name, Kind, Project, Resource group). The summary, the "to review" chip (it steps through the items and says what each is) and Find in
 this map (with Previous and Next path buttons) share one bar. Details dock under the map, sticky to the bottom of the window, or sit beside it on a wide screen in
-three widths (left and right arrow keys move between them); the width is kept in this browser under an anonymous key and removed at Log out, as are the recently
-opened starts shown on the start screen. Below about 900 px of map width the tree is an indented outline (44 px targets, indent capped at four levels). Exports draw
+three widths (left and right arrow keys move between them); the width is the only thing kept in this browser (no names, no e-mail addresses, no starts), under an anonymous key; it is removed at Log out and when a different
+person signs in on the same browser (a salted hash of who was signed in is kept, never the name). Below about 900 px of map width the tree is an indented outline (44 px targets, indent capped at four levels). Exports draw
 the same lanes with every name wrapped in full. Same data, routes, paging, 40-node opening budget and tree keyboard model as 5.62.2.
 
 **Resource groups and projects as starts (5.62.2).** Start from can also be a **Resource group** or a **Project**. *What it can reach* draws the resource group's
