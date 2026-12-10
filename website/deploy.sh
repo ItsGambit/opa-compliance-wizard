@@ -170,6 +170,7 @@ if [ "$PREVIEW_GATE" = on ]; then
   [ "$(command curl -s -m 20 "$SITE_URL/robots.txt")" = "$(cat dist/robots-preview.txt)" ] && say ok "robots.txt disallows everything while gated" || say FAIL "robots.txt is not the disallow-all file"
   css=$(grep -oE '/assets/(soon|site)\.[0-9a-f]{10}\.(css|js)' dist/soon.html | sort -u)
   for a in $css; do c=$(command curl -s -o /dev/null -m 20 -w '%{http_code}' "$SITE_URL$a"); [ "$c" = 200 ] && say ok "$a is public (200)" || say FAIL "$a without the cookie: $c"; done
+  for a in $css; do ocw_asset_cache_ok on "$(command curl -s -I -m 20 "$SITE_URL$a" | tr -d '\r')" && say ok "$a without the cookie: private, not stored" || say FAIL "$a without the cookie has the wrong cache header"; done
   c=$(command curl -s -o /dev/null -m 20 -w '%{http_code}' "$SITE_URL/api/preview-login.php"); [ "$c" = 405 ] && say ok "the login endpoint is reachable and refuses GET (405)" || say FAIL "the login endpoint answers $c to GET"
   c=$(command curl -s -o /dev/null -m 20 -w '%{http_code}' -X POST -H 'Content-Type: application/x-www-form-urlencoded' --data 'password=x' "$SITE_URL/api/preview-login.php")
   [ "$c" = 403 ] && say ok "a login post with no Origin or Sec-Fetch-Site is refused (403)" || say FAIL "a login post without Origin answers $c"
@@ -205,9 +206,9 @@ n=0; badassets=0
 for a in $(cat dist/index.html dist/*/index.html dist/404.html | grep -oE '/assets/[A-Za-z0-9._/-]+\.(css|js|woff2|webp|png)' | LC_ALL=C sort -u); do
   case "$a" in *.css) want='text/css' ;; *.js) want='(text|application)/javascript' ;; *.woff2) want='font/woff2' ;; *.webp) want='image/webp' ;; *.png) want='image/png' ;; esac
   h=$(curl -s -I -m 20 "$SITE_URL$a" | tr -d '\r'); n=$((n+1))
-  if printf '%s' "$h" | head -1 | grep -q ' 200' && printf '%s\n' "$h" | grep -qiE "^content-type: $want" && printf '%s\n' "$h" | grep -qi '^cache-control:.*max-age=31536000.*immutable'; then :; else echo "  FAIL $a: status, type or cache header"; badassets=$((badassets+1)); fi
+  if printf '%s' "$h" | head -1 | grep -q ' 200' && printf '%s\n' "$h" | grep -qiE "^content-type: $want" && printf '%s\n' "$h" | ocw_asset_cache_ok "$PREVIEW_GATE" "$h"; then :; else echo "  FAIL $a: status, type or cache header"; badassets=$((badassets+1)); fi
 done
-[ "$badassets" = 0 ] && [ "$n" -gt 50 ] && say ok "all $n assets named by the pages: 200, right type, kept one year" || say FAIL "$badassets of $n assets failed"
+[ "$badassets" = 0 ] && [ "$n" -gt 50 ] && say ok "all $n assets named by the pages: 200, right type, $([ "$PREVIEW_GATE" = on ] && echo "private and not stored (gate on)" || echo "kept one year")" || say FAIL "$badassets of $n assets failed"
 css=$(grep -oE '/assets/site\.[0-9a-f]{10}\.css' dist/index.html | head -1)
 [ "$(curl -s -m 20 "$SITE_URL$css" | sha)" = "$(sha < "dist$css")" ] && say ok "the stylesheet is this build's" || say FAIL "the stylesheet differs from dist"
 dl=$(grep -oE 'href="https://github.com/[^"]*/releases/download/[^"]*"' dist/index.html | head -1 | sed 's/^href="//; s/"$//')
