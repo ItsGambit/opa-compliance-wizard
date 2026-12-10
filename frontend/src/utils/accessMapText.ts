@@ -1,5 +1,5 @@
 // The words of the Access map (5.62.0): one place, so the drawing, the tree names, the List and the export say the same thing.
-// Forbidden anywhere: "audit-ready", "compliant", "certified", "meets SOC 2" (claims.test.ts and tests/test_claims_wording.py watch the repo).
+// No claim words anywhere (tests/test_claims_wording.py watches the repo, and AccessMap.test.tsx the drawn text): the map shows configuration, never a verdict.
 import type { MapDir, MapKind, MapNode } from '../types/accessMap'
 
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'

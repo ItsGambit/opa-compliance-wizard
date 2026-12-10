@@ -112,13 +112,15 @@ class MapIndex:
         self.users, self.groups, self.policies = {}, {}, {}
         self.res, self.rel_names, self.assignments = {}, {}, {}
         self.sealed_names = False
+        same = {}        # one str object per id and per repeated name: a person's group ids are repeated in every group's members, an e-mail is often the name
         for item in (snap["items"] if snap else []):
             key, o = item["key"], item.get("object")
             if not isinstance(o, dict):
                 continue
             if key.startswith("user:") and isinstance(o.get("id"), str):
-                self.users[o["id"]] = (o.get("name"), o.get("email"), o.get("status"), tuple(g for g in (o.get("group_ids") or []) if isinstance(g, str)),
-                                       bool(o.get("groups_error")), o.get("user_type"))
+                name, email = o.get("name"), o.get("email")
+                self.users[o["id"]] = (name, name if email == name else email, same.setdefault(o.get("status"), o.get("status")),
+                                       tuple(same.setdefault(g, g) for g in (o.get("group_ids") or []) if isinstance(g, str)), bool(o.get("groups_error")), o.get("user_type"))
             elif key.startswith("group:") and isinstance(o.get("id"), str):
                 self.groups[o["id"]] = (o.get("name"), tuple(o.get("roles") or ()), o.get("member_count"))
             elif key.startswith("policy:") and isinstance(o.get("id"), str):
@@ -178,7 +180,7 @@ class MapIndex:
         self.login_user = {}
         for uid in order:
             name, email = self.users[uid][0], self.users[uid][1]
-            for text in (name, email):
+            for text in ((name,) if email == name else (name, email)):
                 if isinstance(text, str) and text and _norm(text) not in self.login_user:
                     self.login_user[_norm(text)] = uid
         self.group_by_name = {}
@@ -268,9 +270,11 @@ class MapIndex:
                         self.login_status[_norm(login)] = inactive[okta_id]
 
     def _estimate(self):
-        n = (len(self.users) * 220 + len(self.groups) * 200 + len(self.policies) * 400 + len(self.res) * 260
-             + sum(len(v) for v in self.g_members.values()) * 8 + sum(len(v) for v in self.p_res.values()) * 16
-             + sum(len(p) for p in self.og_people.values()) * 140 + len(self.login_user) * 110)
+        # Calibrated on the lab archive (100,000 users, 60,000 resources, a 25,000-member Okta group): the resident size of the index is about
+        # this, measured in a fresh process (docs/features.md has the numbers). A cap that is too small evicts early; one too large is not enforced.
+        n = (len(self.users) * 1500 + len(self.groups) * 600 + len(self.policies) * 1200 + len(self.res) * 700
+             + sum(len(v) for v in self.g_members.values()) * 16 + sum(len(v) for v in self.p_res.values()) * 40
+             + sum(len(p) for p in self.og_people.values()) * 420 + len(self.login_user) * 160)
         return int(n)
 
     # -- shared lookups -----------------------------------------------------------------------------

@@ -253,6 +253,90 @@ from OPA. Each has a **"+ Create new..."** option:
 **Dev mode** (hot reload): `npm run dev` in `frontend/` (proxies `/api`
 to `http://localhost:8766`) with `python serve.py` running separately.
 
+### Access map
+
+Added in 5.62.0 (tracker #158). The first tab of the **Access Explorer**, and the one it opens on. Pick a person, an OPA group, an Okta group, a
+policy or a server, and the map draws every **configured** path to the other end of the chain, left to right, in columns:
+
+- **What it can reach** (a person, a group or a policy): person > Okta group > OPA group > policy > resource.
+- **Who can reach it** (a server or other resource, a policy or a group): resource > policy > OPA group > Okta group > the people in the OPA group.
+  A person can only be followed outwards and a resource only inwards; a group or a policy offers both.
+
+**What it is, and is not.** It shows how access is *configured* in the stored OPA scan and the Okta snapshots. It does not test whether a
+sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated. That sentence is under every map, list
+and export. Access comes **only** from OPA group membership in the OPA scan: a person appears under an OPA group, and so under its policies and
+resources, only if the scan lists them in it. An Okta group and a push explain how they got there; they never grant anything on the map. A person
+who is in the pushed Okta group but not in the OPA group gets a link marked "Not in the OPA group" that ends there, and in "Who can reach it" the
+group shows "N in Okta only, not in OPA" instead of listing them. A group named through an OPA relationship's **assignment** is drawn ("by
+assignment") with only that assignment's own resources, never everything the policy reaches.
+
+**It reads the archive, one node at a time.** No OPA or Okta call is made when a map is drawn, and the browser never receives the whole access
+model: each request returns one node's children, sorted by name, 10 on the first call and 25 per "Show 25 more", with the true total and each
+child's own count. Closed junctions show counts from a server-side index (built once per set of snapshots, shared by everyone, kept under one
+memory cap of 512 MB for all environments; the setting `OCW_ACCESS_MAP_CACHE_MB` changes it; an index that was evicted is rebuilt on the next
+request, and the page says "Building the map index" while that runs). The map draws at most 400 items and then says so: "Close a branch, or use
+the List view, which has every path". The map opens with the small branches open (at most 40 nodes) and the larger ones closed with their count
+("214 resources"). Measured on the lab archive (100,000 users, 3,000 groups, 500 policies, 60,000 resources, a 25,000-member group and an Okta push
+with 60 mappings): see the CHANGELOG for the numbers.
+
+**What is on the screen.** Above the map: when each snapshot was read, a summary (each person and each resource counted once) and an "N to review"
+chip. **Find in this map** searches every branch under the start; choosing a result opens each branch that reaches it, draws all its paths (at most
+50), dims the rest and answers in a sentence ("prod-db-01 is reached by 4 paths through 3 policies: SSH, admin; SSH, sudo; SSH, user"). A leaf that
+the start also reaches another way says "Also via 1 more path". Click a node or press Enter for the **details**: why the link exists as numbered
+sentences, what it leads to, its facts and which snapshot each fact was read from, with "Start the map from here" and "Open in ...". Links to review
+are dotted and in the warning colour with words ("in OPA only", "in Okta only", "push error") and a dashed outline, so colour is never the only signal;
+Okta nodes are round and OPA nodes square-cornered. **As of** draws the snapshots as they were at the end of a day. The link is
+`#/access/map?start=<kind>:<id>&dir=out&as_of=` (open branches are not in it).
+
+**The List** is the full alternative, not a fallback: a real table with the same paths, sortable headers, rows to review first and a "Show only N to
+review" chip, 50 rows at a time, with the true path count ("237 paths to 229 resources, in 12 rows"). Below 560 px of width the Access map opens on the
+List (cards), with Map one tap away; details open in a sheet at the bottom of the screen.
+
+**Keyboard and screen reader.** The map is a tree: one tab stop; Up and Down move through the map in order, Right opens (or goes to the first child),
+Left closes (or goes to the parent), Home and End, a letter jumps by name, Enter opens details, Escape closes them and returns focus to the node, `+`,
+`-` and `0` zoom. Each item's accessible name is a sentence (kind, name, why the link exists, child count, level and position). Loading a branch,
+"Showing 35 of 4,812", the 400-item limit and search results are announced politely. Ctrl or Command with the scroll wheel (a trackpad pinch) zooms from 40%
+to 200%; drag to move; the buttons zoom and fit. The map opens at 100%, so its text is never below 12 px.
+
+**Export.** One **Export** menu: a **PNG image** and a **PDF** (the browser's print dialog), both always in the light theme, carrying the title, the
+environment, each snapshot's time and id, who exported and when, the legend, how many of each kind are drawn and not drawn (drawn plus not drawn equals
+the total for every kind) and the configuration sentence; and a **CSV of every path** (never capped; names that start with `=`, `+`, `-` or `@` are
+neutralised by the same code every other export uses). An image is twice the drawn size, capped at 16 million pixels and 8,000 px on the long side; a
+larger map says so and points to the PDF and the CSV. The exports contain names and e-mail addresses from the map and the e-mail address of the person
+exporting; the menu says so. Each export is recorded in the Audit Log (format, start item, counts), and so is opening a map and each search (the kind and the
+number of results, never what was typed).
+
+**Who can use it.** The four read routes (`GET /api/environments/<name>/access_map/{expand,search,paths,find}`) need both **View archive** and **Live
+read**, like the Okta routes, because they name people and groups. Nothing can be changed from the map.
+
+**Data and limits.** The OPA half reads the sealed daily OPA access state (5.62.0 seals more into it: rule names, privilege types, condition summaries, the
+names of resources, projects and resource groups, relationships and assignments; older snapshots draw with ids and say so). The Okta half needs the
+**Okta apps, policies and groups capture** (see below). A person is matched to the OPA user by login, then e-mail; the link says "matched by login". An
+OPA group is matched to the Okta group that is pushed to it **by exact name**, because the push's target is an Okta app group, not an OPA group (checked
+in a live org); the link says "(by name)". Okta group rules are shown only as "Rule X assigns people to this Okta group. This person is a member": Okta
+offers no way to read which rule added a given person, so the map never says so. Okta groups are drawn only when they are pushed to OPA; the map cannot say
+how many other Okta groups a person is in. A group read past the capture limit (25,000 members for a pushed Okta group) says "members partly read".
+
+### Okta groups, group rules and group push
+
+Added in 5.62.0 (tracker #159), for the Access map. The capture setting is now called **Okta apps, policies and groups capture** (the same on/off
+setting as before; it is on by default; off means none of the six parts is read and what is stored stays). After the four 5.61.0 parts, each read also
+reads, read-only (`GET` only):
+
+- **Group rules**: `GET /api/v1/groups/rules` (scope `okta.groups.read`). Kept per rule: id, name, status, the groups it assigns people to, and its
+  expression text. Stored as the sealed snapshot `okta_group_rules`.
+- **Group push**: `GET /api/v1/apps/{appId}/group-push/mappings` for the Okta Privileged Access app (found among the stored apps), the name of the Okta group on
+  each end, and the members (id and login) of each **source** group, up to 25,000 per group (marked "members partly read" above that), in chunks. Stored as
+  the sealed snapshot `okta_group_push`. Kept per mapping: id, source and target group id, status (`ACTIVE`, `INACTIVE`, `ERROR`), last push time and the error
+  summary when Okta gives one.
+
+The group part has **its own time** (10 minutes, and never more than the Okta part has left), runs last, and never takes time from the other parts; a part
+that is unchanged since its last stored copy is not stored again; a part that failed or ran out of time is recorded as such with a reason, per part, and the
+last time each part was read is kept per part. **Reading group push needs an Okta role that can view it.** A Read-only Administrator token is refused
+(E0000006); a Super Administrator token works; the smallest role in between was not tested. A refusal is not an error of the capture: it is recorded, the
+refresh says "The group push could not be read with this token's role (Okta refused it)", and the Access map says so and draws no Okta groups. Group rules read
+with a Read-only Administrator token. This was checked on an Identity Engine org; **Okta Classic Engine was not tested**.
+
 ### Access Explorer
 
 A top-level sidebar item (since 5.56.0 the menu is in groups: Monitor, with
@@ -503,7 +587,7 @@ stored again only when its content has changed since the last stored copy, so a 
 what the Okta part has left minus 3 minutes): if it runs out, it stops, keeps what it already stored, and the other Okta captures of that refresh are not affected. (A manual **Read Okta now** holds the environment's capture slot for up to the same 20 minutes; a scheduled refresh that starts meanwhile waits for it, and its earlier captures then get the time that is left. The step also keeps a margin of 3 minutes before the Okta part's own deadline.)
 Each part of the page shows when it was captured and when Okta was last read, says so when the parts are far apart, and says plainly when the latest read of a part failed or ran out of time and the part shown is an older good read. Every read that found nothing new is recorded in the Audit Log (`okta_snapshot.verified_unchanged`: the part, the stored copy and its hash). These copies are evidence and are never pruned by retention; on a
 very large org a changed capture is tens of megabytes (measured: about 31 MB, about 6,700 Okta calls and about 85 seconds without network delay, for 100,000 users, 800 apps, 600 referenced groups and 20,000 devices; the page's model then takes about 170 MB of server memory). **To turn it off:** Settings, the environment's sync settings, untick **Okta apps &
-policies capture** (it is on by default). Off means nothing is read and nothing new is stored; what is stored stays and can still be viewed. The setting
+policies capture** (since 5.62.0 **Okta apps, policies and groups capture**; it is on by default). Off means nothing is read and nothing new is stored; what is stored stays and can still be viewed. The setting
 is kept in a small file beside the archive (`okta-apps-policies-capture.json`, which also holds when Okta was last read); it needs no database change, and an upgrade, a deploy and a migration to the server layout all carry it over. A missing file means on; a file that exists but cannot be read keeps the capture off until it is fixed.
 
 - **Policies**, by kind: **global session**, **app sign-in**, **Okta account management**, **MFA (authenticator enrollment)**, password,
@@ -698,7 +782,9 @@ the System Log in one job; the daily schedule runs the same job.
 | What is stored | Why | How it is removed |
 |---|---|---|
 | The OPA scan: resource groups, projects, groups and their roles, users (name, e-mail, type, group memberships), security policies with the resources they resolve to, servers, accounts (SaaS, Okta Universal Directory, Active Directory, database), connections, gateways, enrolled clients, Okta-managed devices (display name, platform, manufacturer, model, OS version, serial number, registration date, management state, secure-hardware and disk-encryption flags, authenticator enrolment names and status, and the Okta user ids bound to the device) | the Access Explorer, the Overview and the cross-checks open from the stored scan instead of reading OPA every time, also after a restart | replaced by every successful scan; deleted with the environment |
-| Daily OPA access state: one sealed record per user, group and policy (names, e-mails, roles, which resources a policy resolves to, by id), plus counts | evidence of who could reach what on a date | kept until the environment's archive is purged; never pruned |
+| Daily OPA access state: one sealed record per user, group and policy (names, e-mails, roles, rule names, privilege types and condition summaries, which resources a policy resolves to), since 5.62.0 also the names of resources, projects and resource groups (in chunks), relationships and assignments, plus counts | evidence of who could reach what on a date, and the Access map | kept until the environment's archive is purged; never pruned |
+| Okta group rules (5.62.0): id, name, status, the groups it assigns to, the expression text | the Access map's "a rule assigns to this group" | with the environment's archive |
+| Okta group push (5.62.0): the OPA app's push mappings (ids, status, last push, error summary), the names of the Okta groups on both ends, and the id and login of each pushed source group's members (up to 25,000 per group) | the Access map's Okta groups, push status and "in Okta only" | with the environment's archive |
 | Okta admins: user id, status, login, e-mail, first and last name, role assignments (role, status, dates, group or app targets, time-bound grants), custom roles and their permission names, resource sets | the Okta Admins report, as of any snapshot date | with the environment's archive (delete the environment with "also delete its archive", or purge an orphaned archive) |
 | The Okta status of each OPA user and Okta service account | the lifecycle cross-check | same |
 | Okta apps, policies, devices, and the groups and users they name: each app's configuration and assignments (the groups assigned, and for users assigned directly: user id, status and sync state, with login, e-mail and name for the first 100 of an app), each policy with its rules, group names and each member's login, e-mail and name, device display name, platform, model, OS version, registered and managed state and its users (no serial number, UDID, IMEI or MEID) | the Okta apps and policies report, as of any snapshot date | same; sealed in the same chain and never pruned by retention |
