@@ -15,3 +15,6 @@ FEEDBACK_EXPECT=disabled
 # REMOTE_PHP=php
 # Optional. The most files one deploy may delete from the web root (not counting old assets). A higher count stops the upload. Default: 25
 # MAX_DELETE=25
+# Required. on = the site shows only the "coming soon" page to visitors without the preview cookie (set the password first with
+# website/bin/set-preview-password); off = the site is open to everyone. website/bin/preview-gate on|off changes it without a deploy.
+PREVIEW_GATE=on

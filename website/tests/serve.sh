@@ -3,6 +3,7 @@
 #   tests/serve.sh start <web-root> [app-dir]   Apache 2.4 with the site's real .htaccess on https://127.0.0.1:8443 (self-signed)
 #                                               and http://127.0.0.1:8080 (to see the https redirect); PHP's own server runs the two endpoint files.
 #   tests/serve.sh stop
+# OCW_SERVE_GATE=keep leaves the preview gate in the .htaccess (default: removed, so the whole site is served).
 # <web-root> is a COPY of dist/ (the script writes api/app-dir.php into it when an app-dir is given). macOS ships httpd; on Linux set HTTPD and MODS.
 set -euo pipefail
 RUN="${OCW_SERVE_DIR:-${TMPDIR:-/tmp}/ocw-site-serve}"
@@ -23,6 +24,11 @@ esac
 ROOT="$(cd "$2" && pwd)"; APP="${3:-}"
 [ -f "$ROOT/.htaccess" ] || { echo "STOP: $ROOT has no .htaccess (give a copy of dist/)"; exit 1; }
 stop; mkdir -p "$RUN"; chmod 700 "$RUN"
+# dist/.htaccess is the TEMPLATE with the preview gate in it (closed to everyone). For the browser checks the gate is removed from the copy,
+# as the deploy does with PREVIEW_GATE=off, unless OCW_SERVE_GATE=keep (tests/gate_test.sh renders its own .htaccess and keeps it).
+if [ "${OCW_SERVE_GATE:-off}" = off ] && grep -q 'PREVIEW_TOKEN_NONE' "$ROOT/.htaccess"; then
+  sed '/>>> PREVIEW GATE/,/<<< PREVIEW GATE/d' "$ROOT/.htaccess" > "$ROOT/.htaccess.tmp" && mv "$ROOT/.htaccess.tmp" "$ROOT/.htaccess"
+fi
 if [ -n "$APP" ]; then
   APP="$(cd "$APP" && pwd)"
   printf '<?php\nreturn %s;\n' "'$APP'" > "$ROOT/api/app-dir.php"
@@ -59,7 +65,7 @@ DocumentRoot "$ROOT"
   Require all granted
   # The two endpoint files are handed to PHP from INSIDE the directory, the way the host runs PHP, so the site's .htaccess
   # (headers, refusals) applies to their answers too. Every other address, including api/app-dir.php, never reaches PHP.
-  <FilesMatch "^(feedback|feedback-token)\.php$">
+  <FilesMatch "^(feedback|feedback-token|preview-login)\.php$">
     SetHandler "proxy:http://127.0.0.1:8081"
   </FilesMatch>
 </Directory>
@@ -78,7 +84,7 @@ CONF
 cat > "$RUN/router.php" <<ROUTER
 <?php
 \$path = (string) parse_url(\$_SERVER['REQUEST_URI'], PHP_URL_PATH);
-foreach (['feedback.php', 'feedback-token.php'] as \$f) {
+foreach (['feedback.php', 'feedback-token.php', 'preview-login.php'] as \$f) {
     if (\$path === '$ROOT/api/' . \$f) {
         require '$ROOT/api/' . \$f;
         return true;

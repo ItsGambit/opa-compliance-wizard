@@ -9,3 +9,4 @@ for f in "$A"/app/src/*.php "$A"/app/bin/*.php "$W"/api/*.php; do "$PHP" -l "$f"
 [ "$fails" -eq 0 ] || exit 1
 echo "  all PHP files OK ($("$PHP" -r 'echo PHP_VERSION;'))"
 if [ -f "$A/config/feedback.php" ]; then echo "  settings file present: the feedback endpoint follows it"; else echo "  no settings file: the feedback form is OFF (503). See website/README.md to switch it on."; fi
+if [ -f "$A/config/preview.php" ] && [ -f "$A/config/preview-token" ]; then echo "  preview password is set"; else echo "  no preview password set (website/bin/set-preview-password); only matters while PREVIEW_GATE=on"; fi
