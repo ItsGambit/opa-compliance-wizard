@@ -65,6 +65,7 @@ import type {
   EvidenceJob,
   EvidenceJobStarted,
   EvidencePeriod,
+  OktaAuthMethod, OktaKeyState, OktaPublicJwk, OktaTestReport,
 } from '../types'
 import { browserZone } from '../utils/upgradeFlow'
 
@@ -848,4 +849,23 @@ export function fetchEvidencePackage(jobId: string): Promise<EvidenceJob> {
 /** A plain GET with the session cookie; the server answers an attachment, repeatable for 15 minutes. */
 export function evidencePackageDownloadUrl(jobId: string): string {
   return `/api/evidence_packages/${encodeURIComponent(jobId)}/download`
+}
+
+// ── Okta OIDC app: keys and the connection test (5.64.0) ─────────────────
+// Key state needs the Settings unlock; creating and promoting a key need a fresh MFA in hosted mode (StepUpRequired first).
+export function fetchOktaKeyState(name: string): Promise<{ state: OktaKeyState; okta_auth: OktaAuthMethod; client_id: string }> {
+  return apiFetch(`/api/environments/${encodeURIComponent(name)}/okta/key`)
+}
+
+export function createOktaKey(name: string): Promise<{ jwk: OktaPublicJwk; state: OktaKeyState } | StepUpRequired> {
+  return apiFetch(`/api/environments/${encodeURIComponent(name)}/okta/key`, { method: 'POST', body: JSON.stringify({}) })
+}
+
+export function promoteOktaKey(name: string): Promise<{ promoted: boolean; kid: string; test: OktaTestReport; state: OktaKeyState } | StepUpRequired> {
+  return apiFetch(`/api/environments/${encodeURIComponent(name)}/okta/key/promote`, { method: 'POST', body: JSON.stringify({}) })
+}
+
+/** One read per feature, statuses only. `key: 'pending'` tests the new key before it is promoted. */
+export function testOktaConnection(name: string, options: { key?: 'active' | 'pending'; method?: OktaAuthMethod } = {}): Promise<OktaTestReport> {
+  return apiFetch(`/api/environments/${encodeURIComponent(name)}/okta/test`, { method: 'POST', body: JSON.stringify(options) })
 }

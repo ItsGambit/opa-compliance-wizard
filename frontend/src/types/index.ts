@@ -62,6 +62,10 @@ export interface SettingsEnvironment extends Environment {
   key_id: string
   okta_url: string
   has_okta_token: boolean
+  /** 5.64.0: how the tool signs in to Okta ('token' unless the OIDC app was chosen), the app's client id, and whether a key is stored. */
+  okta_auth?: OktaAuthMethod
+  okta_client_id?: string
+  has_okta_oidc_key?: boolean
   sync_schedule: SyncSchedule
   /** 5.53.0: the stored "Who can build evidence packages" choice (owners and admins only). */
   evidence_builders?: EvidenceBuilders
@@ -772,6 +776,9 @@ export interface EnvironmentFormValues {
   key_secret: string
   okta_url: string
   okta_api_token: string
+  /** 5.64.0: 'token' (default) or 'oidc' (an OIDC API Services app, read-only by scope); the app's client id (not secret). */
+  okta_auth?: OktaAuthMethod
+  okta_client_id?: string
   /** 5.53.0: who may build evidence packages from this environment's archive: its owner only, or its owner and the people it is
    * shared with. A required choice in the form (preselected "owner"); a server older than 5.53.0 ignores it. */
   evidence_builders?: EvidenceBuilders
@@ -2090,3 +2097,24 @@ export interface OktaAppsPoliciesReport {
 export interface OktaLinkItem { entity: OktaEntity; id: string; label: string; sub?: string; via?: string; status?: string | null }
 export interface OktaLinkSection { key: string; title: string; total: number; items: OktaLinkItem[]; note?: string }
 export interface OktaLinks { entity: OktaEntity; id: string; item: OktaLinkItem; sections: OktaLinkSection[] }
+
+// ── Okta OIDC app (5.64.0) ───────────────────────────────────────────────
+export type OktaAuthMethod = 'token' | 'oidc'
+
+/** The public half of a key (what the admin pastes into Okta). The private key never leaves the server. */
+export interface OktaPublicJwk { kty: string; alg: string; use: string; kid: string; e: string; n: string }
+export interface OktaKeySlot { jwk: OktaPublicJwk | null; created: string; unreadable?: boolean }
+export interface OktaKeyState { active: OktaKeySlot | null; pending: OktaKeySlot | null }
+
+export type OktaTestResult = 'ok' | 'missing_scope' | 'forbidden' | 'not_available' | 'error'
+export interface OktaTestFeature { id: string; label: string; needs: string | null; result: OktaTestResult; message: string }
+export interface OktaTestReport {
+  method: OktaAuthMethod
+  key: 'active' | 'pending' | null
+  ok: boolean
+  sign_in: { result: 'ok' | 'error'; message: string; code?: string } | null
+  scopes: { granted: string[]; missing: string[] } | null
+  grants: { result: 'ok' | 'unchecked' | 'blocked'; message: string } | null
+  features: OktaTestFeature[]
+  warnings: string[]
+}

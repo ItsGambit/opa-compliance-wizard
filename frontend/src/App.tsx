@@ -220,7 +220,7 @@ export default function App() {
         description: 'Approved via step-up MFA.',
         variant: 'success',
       })
-      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status', 'addons']) {
+      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status', 'addons', 'okta_key']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
     },

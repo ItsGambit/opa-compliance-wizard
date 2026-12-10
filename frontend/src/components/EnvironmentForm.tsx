@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import type { EnvironmentFormValues, SettingsEnvironment } from '../types'
 import { Field } from './Field'
+import { OktaSignInChoice } from './OktaSignIn'
 
 interface Props {
   initial?: SettingsEnvironment
@@ -16,7 +17,7 @@ interface Props {
 }
 
 const EMPTY: EnvironmentFormValues = {
-  name: '', base_domain: '', team_name: '', key_id: '', key_secret: '', okta_url: '', okta_api_token: '', evidence_builders: 'owner',
+  name: '', base_domain: '', team_name: '', key_id: '', key_secret: '', okta_url: '', okta_api_token: '', evidence_builders: 'owner', okta_auth: 'token', okta_client_id: '',
 }
 
 /** Callers key this form by the environment being edited, so switching rows
@@ -81,6 +82,8 @@ export function EnvironmentForm({ initial, draft, submitLabel, onSubmit, isSubmi
       <Field label="Okta URL">
         {id => <input id={id} value={values.okta_url} onChange={set('okta_url')} placeholder="https://yourorg.okta.com" className="text-input" />}
       </Field>
+      <OktaSignInChoice method={values.okta_auth ?? 'token'} clientId={values.okta_client_id ?? ''} environmentName={isEditing ? values.name : undefined}
+        oktaUrl={values.okta_url} onMethod={m => setValues(v => ({ ...v, okta_auth: m }))} onClientId={c => setValues(v => ({ ...v, okta_client_id: c }))} />
       <Field label="Okta API Token">
         {id => (
           <input

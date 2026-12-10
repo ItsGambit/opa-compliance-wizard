@@ -65,6 +65,7 @@ export default function FolderBuilderSettings() {
             <>
               <label htmlFor="fb-okta-token" className="text-xs font-medium text-text">Okta write API token (only to create Okta groups)</label>
               <input id="fb-okta-token" className="text-input w-full" type="password" autoComplete="new-password" disabled={locked} value={oktaToken} onChange={e => setOktaToken(e.target.value)} />
+              <p className="text-xs text-text-faint m-0">Changes in Okta need an API token. The OIDC app the tool may use for reading is read-only and cannot be used here.</p>
             </>
           )}
           <div className="flex gap-2">
