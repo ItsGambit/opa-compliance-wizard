@@ -711,3 +711,12 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-ind-3 { padding-left: 48px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%, 2px 100%, 2px 100%; background-repeat: no-repeat; background-position: 14px 0, 26px 0, 38px 0; }
 .amap-ind-4 { padding-left: 60px; background-image: linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)), linear-gradient(var(--color-accent-border), var(--color-accent-border)); background-size: 2px 100%, 2px 100%, 2px 100%, 2px 100%; background-repeat: no-repeat; background-position: 14px 0, 26px 0, 38px 0, 50px 0; }
 .amap-ol.amap-ind-1, .amap-ol.amap-ind-2, .amap-ol.amap-ind-3, .amap-ol.amap-ind-4, .amap-ol-btn.amap-ind-1, .amap-ol-btn.amap-ind-2, .amap-ol-btn.amap-ind-3, .amap-ol-btn.amap-ind-4 { background-color: var(--color-bg-card); }
+
+/* Dimming (5.63.0, accessibility review): only lines, borders and fills step back; text stays at the faint text colour or better. */
+g.amap-dim { opacity: 1; }
+g.amap-dim .box, g.amap-dim .disc, g.amap-dim .rowbg, g.amap-dim .amap-smp, g.amap-dim .gl, g.amap-dim .hl { opacity: 0.45; }
+g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.amap-cap { fill: var(--color-text-faint); }
+.amap-dim .amap-ol-disc { opacity: 0.45; }
+.amap-ol.amap-dim { opacity: 1; }
+.amap-ol.amap-dim .amap-ol-name, .amap-ol.amap-dim .amap-ol-sub, .amap-ol.amap-dim .amap-ol-cap { color: var(--color-text-faint); font-weight: 500; }
+@media (pointer: coarse) { .amap-tile.is-recent { min-height: 44px; } }
