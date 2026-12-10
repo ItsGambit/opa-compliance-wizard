@@ -95,3 +95,14 @@ describe('evidence text and size caps', () => {
     }
   })
 })
+
+describe('the export header counts the same policies as the screen', () => {
+  it('leaves out the inactive policies the server reports, and a policy that is only inactive is not listed', () => {
+    const t = { rows: 3, paths: 9, review_rows: 1, distinct: { user: 1, okta_group: 0, group: 2, policy: 3, resource: 5 }, not_counted: { people: 0, inactive_policies: 1 } }
+    const policy = reconcileCounts(t, { user: 1, okta_group: 0, group: 2, policy: 2, resource: 5 }).find(c => c.kind === 'policy')!
+    expect(policy.total).toBe(2)
+    expect(policy.notDrawn).toBe(0)
+    const only = { ...t, distinct: { ...t.distinct, policy: 1 } }
+    expect(reconcileCounts(only, { user: 1, okta_group: 0, group: 2, policy: 0, resource: 5 }).some(c => c.kind === 'policy')).toBe(false)
+  })
+})

@@ -15,9 +15,10 @@ describe('the answer sentence', () => {
       .toBe('35 people have a configured path to prod-db-01, through 2 policies and 3 OPA groups. Each counted once.')
     expect(summaryText(totals({ user: 1, policy: 1 }), node('resource', 'prod-db-01'), 'in')).toBe('1 person has a configured path to prod-db-01, through 1 policy. Each counted once.')
   })
-  it('an inactive policy grants nothing, so it is not in the count', () => {
-    expect(summaryText(totals({ group: 4, policy: 3, resource: 42 }), node('user', 'alex.rivera'), 'out', 1)).toContain('through 2 policies and 4 OPA groups')
-    expect(summaryText(totals({ group: 4, policy: 1, resource: 42 }), node('user', 'alex.rivera'), 'out', 1)).not.toContain('polic')
+  it('an inactive policy grants nothing, so the server\'s count of them is taken off', () => {
+    const inactive = (n: number) => ({ not_counted: { people: 0, inactive_policies: n } })
+    expect(summaryText(totals({ group: 4, policy: 3, resource: 42 }, inactive(1)), node('user', 'alex.rivera'), 'out')).toContain('through 2 policies and 4 OPA groups')
+    expect(summaryText(totals({ group: 4, policy: 1, resource: 42 }, inactive(1)), node('user', 'alex.rivera'), 'out')).not.toContain('polic')
   })
   it('a resource group or project says what it holds; no path says so', () => {
     expect(summaryText(totals({}, { contained: { items: 8, projects: 0 } }), { ...node('resource', 'gateways'), container: 'project' }, 'out')).toBe('8 items in gateways.')

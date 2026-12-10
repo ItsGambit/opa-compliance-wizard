@@ -87,6 +87,9 @@ export function mapDataNote(d: MapData | undefined, when: (iso: string) => strin
 }
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
 
+/** The policies that grant: the server's distinct count less the inactive ones it reports (the same number for the sentence, the "Not counted" line and the export header). */
+export const activePolicies = (t: MapTotals): number => Math.max(0, (t.distinct.policy ?? 0) - (t.not_counted?.inactive_policies ?? 0))
+
 /** "3 policies and 4 OPA groups", "2 policies, 3 OPA groups and 1 Okta group". */
 function joinWords(parts: string[]): string {
   return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
@@ -95,11 +98,10 @@ function joinWords(parts: string[]): string {
 /**
  * The answer, in a sentence, once totals exist, for every start kind and direction: "alex.rivera has configured paths to 42 resources, through 3 policies
  * and 4 OPA groups." or "35 people have a configured path to prod-db-01, through 2 policies and 3 OPA groups." Each kind counted once. An inactive policy
- * grants nothing, so `inactivePolicies` (counted by the caller from the rows it has) is taken off the policy count; the caller says them in its own
- * "Not counted" line, never here.
+ * grants nothing, so the inactive policies the server reports are taken off the policy count; the caller says them in its own "Not counted" line.
  */
-export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir, inactivePolicies = 0): string {
-  const distinct = { ...totals.distinct, policy: Math.max(0, (totals.distinct.policy ?? 0) - inactivePolicies) }
+export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
+  const distinct = { ...totals.distinct, policy: activePolicies(totals) }
   const rootKind = rootNode.kind
   if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
   if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path

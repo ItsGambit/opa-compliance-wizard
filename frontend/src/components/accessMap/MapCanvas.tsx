@@ -124,6 +124,8 @@ export function MapCanvas(p: CanvasProps) {
   const navItems = useMemo(() => items.filter((it): it is Exclude<VisibleItem, { type: 'note' }> => it.type !== 'note' && !folded.has(it.path)), [items, folded])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
   const dimmedFor = tree.find?.text ?? null
+  // a folded Okta group is not a level of its own: the people under it sit one level under the OPA card
+  const foldedAbove = (path: string): number => { let n = 0; let cur = tree.nodes[path]?.parent ?? null; while (cur) { if (folded.has(cur)) n += 1; cur = tree.nodes[cur]?.parent ?? null } return n }
   // phone outline: the path above the row you are on stays pinned at the top, so a deep row never loses where it sits
   const pinChain = useMemo(() => { const out: VNode[] = []; let cur: string | null = focusPath ?? selectedPath; while (cur) { const v: VNode | undefined = tree.nodes[cur]; if (!v) break; out.unshift(v); cur = v.parent } return out }, [tree.nodes, focusPath, selectedPath])
 
@@ -268,10 +270,10 @@ export function MapCanvas(p: CanvasProps) {
           const pair = layout.unitOf[it.path]?.type === 'pair'
           const pairNote = pair ? ` One card with ${v.node.kind === 'okta_group' ? 'the OPA group' : 'the Okta group'} of the same name, joined by the push.` : ''
           return (
-            <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize}
+            <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth - foldedAbove(it.path)} aria-posinset={it.posInSet} aria-setsize={it.setSize}
               aria-expanded={v.node.child_count > 0 ? v.open : undefined} aria-selected={selectedPath === it.path} tabIndex={focused ? 0 : -1}
               onFocus={() => p.onFocusPath(it.path)}
-              aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth, pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + pairNote + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
+              aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth - foldedAbove(it.path), pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + pairNote + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
               {outline ? <OutlineRow it={it} v={v} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} dimmed={!!tree.find && !tree.find.paths.has(it.path)} focused={treeFocused && focusPath === it.path}
                 onSelect={p.onSelect} onToggle={p.onToggle} /> : v.node.label}
             </li>

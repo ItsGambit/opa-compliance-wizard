@@ -1,0 +1,51 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
+import { renderWithClient } from '../../test/renderWithClient'
+import type { MapExpandResponse, MapLink, MapNode } from '../../types/accessMap'
+import { AccessMap } from './AccessMap'
+
+vi.mock('../../api/client', async orig => ({
+  ...(await orig<typeof import('../../api/client')>()),
+  fetchMapExpand: vi.fn(), fetchMapSearch: vi.fn(), fetchMapPaths: vi.fn(), fetchMapFind: vi.fn(), logMapExport: vi.fn(), fetchWhoami: vi.fn(),
+}))
+
+// N1 (fix-check 5.63.0): for a resource group read "Who can reach it" the Okta lane is folded into the OPA card, so opening an OPA card by hand has to open
+// the Okta group under it too, or its people could not be reached on the map.
+const base = { snapshots: { opa_access_state: { snapshot_id: 7, captured_at: '2026-12-08T09:12:00.000Z', status: 'ok' }, okta_group_push: null }, as_of: null, index: { built_seconds: 0, bytes_estimate: 0 } }
+const okta = { push: { state: 'ok' as const }, rules: { state: 'never_captured' as const }, has_push: true, mappings: 1, unmatched_targets: 0, partial_groups: [] }
+const link = (kind: MapLink['kind'], caption: string): MapLink => ({ kind, caption, reason: `${caption}.`, review: false })
+const n = (kind: MapNode['kind'], id: string, label: string, child_count: number, l: MapLink | null, extra: Partial<MapNode> = {}): MapNode => ({ key: `${kind}:${id}`, kind, id, side: kind === 'okta_group' ? 'okta' : kind === 'user' ? 'person' : 'opa', label, sub: kind, link: l, child_count, ...extra })
+const rg = n('resource', 'rg1', 'Production Infrastructure', 1, null, { container: 'resource_group' })
+const kids: Record<string, MapNode[]> = {
+  'resource:rg1': [n('policy', 'p1', 'Linux fleet: sudo', 1, link('named', 'named in policy'))],
+  'policy:p1': [n('group', 'g1', 'PAM_Linux_Fleet_Sudo', 30, link('named', 'named in policy'))],      // 30 members: more than the opening walk opens by itself
+  'group:g1': [n('okta_group', 'o1', 'PAM_Linux_Fleet_Sudo', 1, link('pushed', 'pushed, active (by name)'))],
+  'okta_group:o1': [n('user', 'u1', 'avery.nair', 0, link('member', 'member'))],
+}
+const node = (key: string): MapNode => (key === 'resource:rg1' ? rg : Object.values(kids).flat().find(x => x.key === key)!)
+
+beforeEach(() => {
+  vi.mocked(fetchWhoami).mockResolvedValue({ email: 'admin@example.com', is_local: true, is_admin: true })
+  vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ state: 'ok', node: node(p.node), children: kids[p.node] ?? [], total: (kids[p.node] ?? []).length, next: null, ...base, okta } as unknown as MapExpandResponse))
+  vi.mocked(fetchMapSearch).mockResolvedValue({ state: 'ok', results: [], ...base, okta })
+  vi.mocked(fetchMapFind).mockResolvedValue({ state: 'ok', results: [], ...base, okta })
+  vi.mocked(fetchMapPaths).mockResolvedValue({ state: 'ok', rows: [], next: null, totals: { rows: 1, paths: 1, review_rows: 0, distinct: { user: 1, okta_group: 1, group: 1, policy: 1, resource: 1 } }, ...base, okta })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1400 })
+})
+
+describe('Okta groups folded into the OPA card (resource group, Who can reach it)', () => {
+  it('opening a closed OPA card opens the Okta group under it, so its people appear, with the right level and no Okta item to land on', async () => {
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:rg1', dir: 'in', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await screen.findByTestId('map-canvas')
+    await waitFor(() => expect(screen.getByTestId('node-group:g1')).toBeTruthy())
+    expect(screen.queryByTestId('node-user:u1')).toBeNull()                       // the OPA group has 30 members: it opens closed
+    fireEvent.click(screen.getByTestId('junction-group:g1'))
+    await waitFor(() => expect(screen.getByTestId('node-user:u1')).toBeTruthy())
+    const tree = screen.getByRole('tree')
+    const levels = Object.fromEntries(within(tree).getAllByRole('treeitem').map(i => [i.getAttribute('data-path')!.split('>').pop(), i.getAttribute('aria-level')]))
+    expect(levels['group:g1']).toBe('3')
+    expect(levels['user:u1']).toBe('4')                                           // one level under the OPA card: the folded Okta group is not counted
+    expect(within(tree).queryByRole('treeitem', { name: /^PAM_Linux_Fleet_Sudo, okta_group/ })).toBeNull()
+  })
+})

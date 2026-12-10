@@ -1654,13 +1654,16 @@ def path_totals(index, kind, ident, direction):
                 stack.append(((c[0], c[1]), child_ctx(direction, k, i, c[0]), bool(c[3].get("end"))))
     kinds[leaf] |= leaf_ids
     kinds[kind] |= {ident}
+    # An inactive policy grants nothing. It stays in `distinct` (what the List and the CSV count, unchanged) and is also reported here, so the answer
+    # sentence, the "Not counted" line and the export header all use one number from the server, for every row, not only the ones a page has loaded.
+    inactive_policies = sum(1 for p in kinds["policy"] if not (index.policies.get(p) or {}).get("active"))
     if kind == "user" and direction == "out" and index.person_not_counted(ident):
         # A map started from a person who is disabled in OPA or suspended in Okta: drawn to review, never counted as access.
         result = {"rows": rows, "paths": 0, "review_rows": max(review_rows, 1), "distinct": {k: (1 if k == "user" else 0) for k in kinds},
-                  "not_counted": {"people": 0, "self": True, "paths": paths_count}}
+                  "not_counted": {"people": 0, "self": True, "paths": paths_count, "inactive_policies": inactive_policies}}
         index._remember(key, result)
         return result
-    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped)} if direction == "in" else {"people": 0}}
+    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped) if direction == "in" else 0, "inactive_policies": inactive_policies}}
     if direction == "out" and kind == "resource" and ident in index.c_kind:
         inside = index.c_all.get(ident, frozenset())
         result["contained"] = {"items": sum(1 for x in inside if x not in index.c_kind), "projects": sum(1 for x in inside if index.c_kind.get(x) == "project")}

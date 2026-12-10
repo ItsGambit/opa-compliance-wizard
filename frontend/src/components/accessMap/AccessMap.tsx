@@ -191,6 +191,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   }, [state, buildFailed, reloadTick])
 
   // Opening a map is audited by the server (a request that names no `via`, or names itself); a step down always names the start as `via`.
+  const fetchChildrenRef = useRef<(p: string, append: boolean) => Promise<void>>(async () => undefined)
+  const openFoldedRef = useRef<(p: string) => void>(() => undefined)
   const fetchChildren = useCallback(async (path: string, append: boolean) => {
     const t = treeRef.current
     const v = t?.nodes[path]
@@ -207,20 +209,31 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         say(left.next !== null ? `Showing ${left.childPaths.length.toLocaleString()} of ${resp.total.toLocaleString()}` : next.limitReached ? `This map is at its limit of ${NODE_CEILING} items. Close a branch, or use the List view, which has every path.` : `Showing ${resp.total.toLocaleString()} of ${resp.total.toLocaleString()}`)
         return next
       })
+      setTimeout(() => openFoldedRef.current(path), 0)         // after the children are in the tree
     } catch (e) {
       if (gen !== generation.current) return
       setTree(cur => (cur ? setLoading(cur, path, false, (e as Error).message) : cur))
       say(e instanceof Rebuilding ? 'The access map is being rebuilt. Try again in a moment.' : `Could not load this branch: ${(e as Error).message}`)
     }
   }, [environment, dir, asOf, start, say])
+  fetchChildrenRef.current = fetchChildren
+
+  // For a resource group or project read "Who can reach it" the Okta groups are folded into their OPA card (no card, no control of their own), so
+  // opening an OPA card opens the Okta groups under it too, or their people could not be reached on the map.
+  const openFolded = useCallback((path: string) => {
+    const t = treeRef.current
+    if (!t || dir !== 'in' || !t.nodes[t.rootPath]?.node.container || t.nodes[path]?.node.kind !== 'group') return
+    for (const c of t.nodes[path].childPaths) { const cv = t.nodes[c]; if (cv?.node.kind === 'okta_group' && cv.node.child_count > 0 && !cv.loaded) void fetchChildrenRef.current(c, false) }
+  }, [dir])
+  openFoldedRef.current = openFolded
 
   const toggle = useCallback((path: string) => {
     const v = treeRef.current?.nodes[path]
     if (!v) return
     if (v.open) { setTree(cur => (cur ? setOpen(cur, path, false) : cur)); say(`${v.node.label} closed`); return }
-    if (v.loaded) { setTree(cur => (cur ? setOpen(cur, path, true) : cur)); say(`${v.node.label} open`); return }
+    if (v.loaded) { setTree(cur => (cur ? setOpen(cur, path, true) : cur)); say(`${v.node.label} open`); openFolded(path); return }
     void fetchChildren(path, false)
-  }, [fetchChildren, say])
+  }, [fetchChildren, say, openFolded])
 
   const loadMore = useCallback((parent: string) => { void fetchChildren(parent, true) }, [fetchChildren])
 
@@ -343,7 +356,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const exportRef = useRef<HTMLDivElement>(null)
   const drawnByKind = useMemo(() => {
     const seen: Record<MapKind, Set<string>> = { user: new Set(), okta_group: new Set(), group: new Set(), policy: new Set(), resource: new Set() }
-    if (tree) for (const v of Object.values(tree.nodes)) seen[v.node.kind].add(v.node.id)
+    if (tree) for (const v of Object.values(tree.nodes)) if (!(v.node.kind === 'policy' && v.node.link?.kind === 'policy_inactive')) seen[v.node.kind].add(v.node.id)
     return { user: seen.user.size, okta_group: seen.okta_group.size, group: seen.group.size, policy: seen.policy.size, resource: seen.resource.size } as Record<MapKind, number>
   }, [tree])
 
@@ -446,9 +459,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       : <p className="m-0 flex-1 min-w-60"><strong>The latest read of group push did not finish.</strong> {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'}</p> })
   }
   if (apart) notices.push({ id: 'apart', testId: 'map-apart-note', node: <p className="m-0 flex-1 min-w-60"><strong>The two snapshots are more than a day apart.</strong> The OPA scan and the Okta read were taken on different days, so a path can reflect either.</p> })
-  // an inactive policy grants nothing: counted from the rows loaded, taken off the policy count, and said once under the sentence
-  const inactivePolicies = useMemo(() => { const ids = new Set<string>(); for (const r of rows) for (const n of r.chain) if (n.kind === 'policy' && n.link?.kind === 'policy_inactive') ids.add(n.key); return ids.size }, [rows])
-  const summary = totals && root ? summaryText(totals, root, dir, inactivePolicies) : null
+  // an inactive policy grants nothing: the server counts them for every row, and the sentence, this line and the export header all use that number
+  const inactivePolicies = totals?.not_counted?.inactive_policies ?? 0
+  const summary = totals && root ? summaryText(totals, root, dir) : null
   const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
   const kindNow = ((root?.container ?? start?.split(':')[0]) as MapSearchKind | undefined) ?? 'user'
   const [pickKind, setPickKind] = useState<MapSearchKind>(kindNow)
