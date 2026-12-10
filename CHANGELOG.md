@@ -2,6 +2,11 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
+Unreleased (updater self-refresh, steps 1 and 2; not in a release yet) — **Preparation for an updater that refreshes its own units and command.** No behaviour change for a server today.
+- **Changed (the `ocw-updater` command).** It is now a fixed trampoline: it starts the updater in a clean environment and passes every argument on. The commands, `ocw-updater help` and the update-check commands (which run as the application's account) moved into the updater's own code, so a new command no longer needs the command file replaced. Proxy settings still reach the update check; no other part of the caller's environment reaches the updater. Existing servers keep their old command until the installer is run; this file is one the installer must replace, so the release that ships it needs `install.sh --refresh-updater` once.
+- **Added (release tool).** `install.sh` changes must be classified: the build stops when `install.sh` differs from the previous release and says neither that an operator is needed nor that none is. The manifest names `install_sh_operator_version` and `updater_refresh`. The updater keeps two version records (`install_sh_version`, `updater_files_version`) and a root-owned `self_refresh` switch that `install.sh` keeps across re-runs (`--no-self-refresh`, `--self-refresh`).
+- **Known limitation.** Nothing refreshes the units yet: the helper that applies a refresh is not built.
+
 Unreleased (docs) — **The guides lead with read-only access.** Documentation only; no code, version or install change.
 - **Changed.** "What to get before you start" now opens with one clear statement: the tool only reads, so ask for an Okta API token created by a dedicated Read-only Administrator account; OPA has no read-only role today, so for OPA ask for the role the tool was tested with. The message to the Okta administrator asks for that account, and the administrator notes say plainly that an Okta API token cannot be limited by itself (use a dedicated account with the Read-only Administrator role, and what that role does not cover) and that OPA has no read-only role. The README and the computer install guide say the same.
 

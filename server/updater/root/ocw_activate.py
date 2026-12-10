@@ -350,6 +350,9 @@ class Cfg:
         self.backend_port = int(c.get("backend_port", 8766))
         v = c.get("install_sh_version")
         self.install_sh_version = v if isinstance(v, str) else ""   # written by server/install.sh: the release it was last run from
+        v = c.get("updater_files_version")   # 5.65.0: the release whose units and command are installed (install.sh, or the updater's own refresh)
+        self.updater_files_version = v if isinstance(v, str) else ""
+        self.self_refresh = c.get("self_refresh") if c.get("self_refresh") in ("on", "off") else "on"   # root-owned switch; a request file never carries it
         sites = c.get("second_gate_sites_dir")
         self.second_gate_sites_dir = sites if isinstance(sites, str) and sites.startswith("/") else "/etc/nginx/sites-available"
         self.faults = set()
@@ -632,6 +635,55 @@ def dir_size(path):
             except OSError:
                 pass
     return total
+
+
+def _version_or_none(text):
+    try:
+        return ocw_trust.version_tuple(text) if isinstance(text, str) and text else None
+    except ocw_trust.TrustError:
+        return None
+
+
+def install_sh_decision(manifest, ver, install_sh_version, updater_files_version, self_refresh="on", capable=False):
+    """What to do about the units, the ocw-updater command and install.sh for release `ver`: ("proceed", None), ("refresh", reason) or
+    ("refuse", reason). Pure: reads nothing from the machine (the caller says whether this updater can refresh its own files).
+
+    Two records (5.65.0): `install_sh_version` is written only when install.sh itself ran; `updater_files_version` also when the updater refreshed
+    the files. Rule, in this order:
+      1. max(both) >= the manifest's install_sh_min_version (or `ver` when only the old boolean says so): nothing to do;
+      2. a manifest that carries `updater_refresh`, a well-formed `install_sh_operator_version` the install.sh record has reached, a capable updater
+         and the switch on: refresh;
+      3. anything else, including a missing or malformed operator field in a manifest that carries `updater_refresh` (operator required), refuses.
+    Without a capable updater (every updater before the helper unit exists) this is exactly the earlier behaviour."""
+    need = manifest.get("install_sh_min_version")
+    if need is None:
+        if not manifest.get("requires_install_sh"):
+            return "proceed", None
+        need = ver
+    need_t = _version_or_none(need)
+    if need_t is None:
+        return "refuse", "bad_min"
+    have = [t for t in (_version_or_none(install_sh_version), _version_or_none(updater_files_version)) if t is not None]
+    if have and max(have) >= need_t:
+        return "proceed", None
+    if "updater_refresh" not in manifest or not isinstance(manifest.get("updater_refresh"), dict):
+        return "refuse", "no_refresh_block"
+    if not capable:
+        return "refuse", "not_capable"
+    if self_refresh == "off":
+        return "refuse", "switch_off"
+    operator_t = _version_or_none(manifest.get("install_sh_operator_version"))
+    if operator_t is None:
+        return "refuse", "operator_unknown"
+    isv = _version_or_none(install_sh_version)
+    if isv is None or isv < operator_t:
+        return "refuse", "operator_needed"
+    return "refresh", None
+
+
+def refresh_capable():
+    """True only on an installation that has the helper unit that applies a refresh (ADR revision 2, step 3). Not built yet: always False."""
+    return False
 
 
 def installed_version(cfg):
@@ -1685,27 +1737,27 @@ class Updater:
                 pass
 
     def check_install_sh(self, manifest, ver):
-        """The units, the ocw-updater command and server/install.sh are replaced only by install.sh, never by the updater.
-        install.sh records in config.json the version of the release it was run from; a release that says its newest change
-        to those files is in `install_sh_min_version` is refused only while that record is missing or older. A manifest
-        without the field falls back to the boolean `requires_install_sh` (true: the release's own version is the minimum),
-        so a release that only a 5.47.0 updater would have refused unconditionally can now be satisfied."""
+        """The units, the ocw-updater command and server/install.sh are replaced by install.sh (and, once an updater can refresh itself, by that
+        refresh). Two records say what is installed (`install_sh_version`, `updater_files_version`); a release that says its newest change to those
+        files is in `install_sh_min_version` is refused only while neither record has reached it. A manifest without the field falls back to
+        the boolean `requires_install_sh` (true: the release's own version is the minimum)."""
+        decision, why = install_sh_decision(manifest, ver, self.cfg.install_sh_version, self.cfg.updater_files_version,
+                                            self.cfg.self_refresh, refresh_capable())
+        if decision == "proceed":
+            return
+        if decision == "refresh":
+            self.st["refresh_pending"] = True    # (applied at completion: not built yet; refresh_capable() is False until it is)
+            return
         need = manifest.get("install_sh_min_version")
         if need is None:
-            if not manifest.get("requires_install_sh"):
-                return
             need = ver
-        try:
-            need_t = ocw_trust.version_tuple(need)
-        except ocw_trust.TrustError:
+        if why == "bad_min":
             raise StepFailed("bad_release", f"the manifest's install_sh_min_version {str(need)[:40]!r} is not a version", "staged")
         have = self.cfg.install_sh_version
         try:
             have_t = ocw_trust.version_tuple(have) if have else None
         except ocw_trust.TrustError:
             have_t = None
-        if have_t is not None and have_t >= need_t:
-            return
         recorded = f"was last run from {have}" if have_t is not None else "has not recorded a version"
         raise StepFailed("needs_install_sh", f"{ver} needs the systemd units, the ocw-updater command or server/install.sh from release {need} or newer, "
                                              f"and install.sh {recorded} on this server. Unpack the release file for {ver} that you downloaded "

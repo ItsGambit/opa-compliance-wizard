@@ -431,11 +431,11 @@ APP_COMMANDS = {"check", "enable-check", "disable-check", "verify", "audit", "ke
 
 
 def _wrapper_commands():
-    text = (Path(__file__).resolve().parent.parent / "server" / "ocw-updater.sh").read_text()
-    names = set()
-    for m_ in re.finditer(r'^\s+([a-z][a-z |-]*)\)\s*$', text, re.M):
-        names.update(n for n in re.split(r"\s*\|\s*", m_.group(1).strip()) if re.match(r"^[a-z][a-z-]*$", n))
-    return names
+    """5.65.0: the installed command is a fixed trampoline that forwards every argument; what it accepts is what ocw_cli accepts (its usage text
+    lists it) plus the update-check commands ocw_cli hands to the application account."""
+    parser = ocw_cli.build_parser()
+    subs = set(next(a for a in parser._actions if getattr(a, "choices", None)).choices)
+    return (subs - {"log", "service-settings"}) | set(ocw_cli.APP_COMMANDS) | {"help"}
 
 
 def test_every_ocw_updater_command_named_to_a_user_is_in_the_parser_and_the_wrapper():

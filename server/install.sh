@@ -46,6 +46,8 @@
 #                              checkout's, and record this checkout's version in the updater's config.json (install_sh_version):
 #                              the updater refuses a release whose newest change to those files is newer than that version.
 #                              Touches no data. This is the command a refused upgrade asks for ("needs_install_sh").
+#   --self-refresh | --no-self-refresh   let (the default) or stop the updater from refreshing its own units and command during an upgrade;
+#                              recorded as `self_refresh` in the updater's config.json and kept across re-runs (5.65.0)
 #   --regenerate-second-sites  regenerate the nginx site of every additional login gate (opa-auth-gate-*) from the live main site
 #                              with this release's deny rules (every denied route), with `nginx -t` first and a restore on failure
 #   --yes                      do not ask for confirmation (a fresh install must then name its certificate choice)
@@ -97,6 +99,13 @@ umask 022
 # (The release tool would raise the minimum by itself, because the wrapper changed; the marker says so out loud.)
 OCW_INSTALL_SH_REQUIRED_SINCE="5.62.0"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
+# Self-refresh classification (tools/release.py reads these two lines; docs/releasing.md). OPERATOR_SINCE: the newest release whose install.sh
+# change ONLY a real `install.sh --refresh-updater` run can apply (a new directory, owner, account, sudoers line, a unit added or removed, anything
+# beyond replacing the units and the command). An updater that can refresh its own files refuses a release only while the version this script
+# last recorded is older than that. A release whose install.sh differs from the previous tag must either raise this marker to its own version or
+# state, with the hash of exactly these bytes, that no operator is needed (NO_OPERATOR_ACTION); the build stops otherwise.
+OCW_INSTALL_SH_OPERATOR_SINCE="5.62.0"
+: "$OCW_INSTALL_SH_OPERATOR_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -123,6 +132,7 @@ WHEELHOUSE=""
 REMOVE_SUDOERS=""
 APPLY_NGINX=""
 REFRESH_UPDATER=""
+SELF_REFRESH_ARG=""
 REGEN_SECOND=""
 CREATE_APP_USER=""
 SERVER_NAME=""
@@ -161,6 +171,8 @@ while [ $# -gt 0 ]; do
     --remove-legacy-sudoers) REMOVE_SUDOERS=1; shift ;;
     --apply-nginx) APPLY_NGINX=1; shift ;;
     --refresh-updater) REFRESH_UPDATER=1; shift ;;
+    --self-refresh) SELF_REFRESH_ARG="on"; shift ;;
+    --no-self-refresh) SELF_REFRESH_ARG="off"; shift ;;
     --regenerate-second-sites) REGEN_SECOND=1; shift ;;
     --create-app-user) CREATE_APP_USER=1; shift ;;
     --server-name) [ $# -ge 2 ] || die "--server-name needs a name or address"; SERVER_NAME="$2"; shift 2 ;;
@@ -1090,16 +1102,30 @@ fi
 _cfg_tmp="$OPT_DIR/updater/config.json.tmp"
 # keep the version install.sh recorded earlier until this run has finished replacing the units and the command
 _prev_isv=""
+_prev_ufv=""
+_prev_sr=""
 if [ -f "$OPT_DIR/updater/config.json" ]; then
-  _prev_isv="$("$PY3" -I -c 'import json, re, sys
+  # the version records and the self-refresh switch are kept across a re-run: only a recorded value of the right shape is carried over
+  _prev="$("$PY3" -I -c 'import json, re, sys
 try:
-    v = json.load(open(sys.argv[1])).get("install_sh_version", "")
+    c = json.load(open(sys.argv[1]))
 except Exception:
-    v = ""
-print(v if isinstance(v, str) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v) else "")' "$OPT_DIR/updater/config.json")"
+    c = {}
+def ver(k):
+    v = c.get(k, "")
+    return v if isinstance(v, str) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v) else "-"
+sr = c.get("self_refresh", "")
+print(ver("install_sh_version"), ver("updater_files_version"), sr if sr in ("on", "off") else "-")' "$OPT_DIR/updater/config.json")"
+  read -r _prev_isv _prev_ufv _prev_sr <<<"$_prev"
+  [ "$_prev_isv" != "-" ] || _prev_isv=""
+  [ "$_prev_ufv" != "-" ] || _prev_ufv=""
+  [ "$_prev_sr" != "-" ] || _prev_sr=""
 fi
+[ -z "$SELF_REFRESH_ARG" ] || _prev_sr="$SELF_REFRESH_ARG"
 _isv_json=""
 [ -z "$_prev_isv" ] || _isv_json=", \"install_sh_version\": \"$_prev_isv\""
+[ -z "$_prev_ufv" ] || _isv_json="$_isv_json, \"updater_files_version\": \"$_prev_ufv\""
+[ -z "$_prev_sr" ] || _isv_json="$_isv_json, \"self_refresh\": \"$_prev_sr\""
 cat > "$_cfg_tmp" <<EOF
 {"app_user": "$APP_USER", "app_group": "$APP_GROUP", "stage_user": "$UPDATER_USER",
  "backend_service": "${SERVICE_NAME:-opa-compliance-wizard}", "gate_service": "opa-auth-gate",
@@ -1350,6 +1376,7 @@ path, version = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as fh:
     cfg = json.load(fh)
 cfg["install_sh_version"] = version
+cfg["updater_files_version"] = version   # install.sh replaced the units and the command: both records say so
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump(cfg, fh)

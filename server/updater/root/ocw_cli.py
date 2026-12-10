@@ -30,6 +30,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import time
 import uuid
@@ -39,6 +40,7 @@ import ocw_addon
 import ocw_report
 import ocw_surface
 import ocw_trust
+import ocw_wrapper
 
 EXIT_OK, EXIT_REFUSED, EXIT_ROLLED_BACK, EXIT_OPERATOR = 0, 2, 3, 4
 
@@ -1183,10 +1185,61 @@ def build_parser():
     return p
 
 
+USAGE = """\
+ocw-updater status [--json]                         what is installed, staged, scheduled; last run; keys; backups
+ocw-updater stage <ocw-X.Y.Z.tar.gz | X.Y.Z>        verify + stage a signed release (air-gapped: from a file)   [root]
+ocw-updater apply <X.Y.Z> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]   install a staged release (typed confirmation) [root]
+ocw-updater cancel                                  cancel a scheduled upgrade                               [root]
+ocw-updater rollback                                put the previous CODE back (typed ROLLBACK)              [root]
+ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE copy back (loses newer data) [root]
+ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted support bundle                    [root]
+ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
+ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
+ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
+ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
+ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
+ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | audit | keys list | keys apply-revocation FILE
+                                                    the update check and key tools (run as the application account)
+"""
+
+# The update check, `verify`, `audit` and `keys` are the application's own `python -m server.updater`, run as the APPLICATION account (as root
+# this drops to it with runuser, so files are never created root-owned). Before 5.65.0 the shell wrapper did this; the wrapper is now a fixed
+# trampoline and this is where the choice lives.
+APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "keys")
+
+
+def run_app_command(argv, cfg, run=None):
+    """Run `python -m server.updater <argv>` from the current release as the application account. Only the proxy settings the update check
+    may need are passed on; nothing else of the caller's environment."""
+    py = os.path.join(cfg.opt, "current", ".venv", "bin", "python")
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1"}
+    env.update({k: os.environ[k] for k in ocw_wrapper.PROXY_VARS if os.environ.get(k)})
+    cmd = [py, "-m", "server.updater"] + list(argv)
+    run = run or subprocess.run
+    if os.geteuid() == 0:
+        if not cfg.app_user:
+            print("The updater's config.json has no application account: re-run server/install.sh --refresh-updater.", file=sys.stderr)
+            return EXIT_REFUSED
+        cmd = ["runuser", "-u", cfg.app_user, "--"] + cmd
+    try:
+        return run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+    except OSError as exc:
+        print(f"ocw-updater: could not run {argv[0]}: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
 JSON_SELF = ("status", "log", "addon")
 
 
 def main(argv, cfg, host):
+    argv = list(argv) or ["status"]
+    if argv[0] in ("help", "-h", "--help"):
+        print(USAGE, end="")
+        return EXIT_OK
+    if argv[0] in APP_COMMANDS:
+        return run_app_command(argv, cfg)
+    for name in ocw_wrapper.PROXY_VARS:      # proxy settings are for the update check only: no command that changes the installation sees them
+        os.environ.pop(name, None)
     try:
         a = build_parser().parse_args(argv)
     except SystemExit as e:
