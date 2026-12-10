@@ -96,3 +96,16 @@ describe('Access map lanes', () => {
     expect(within(tree).getAllByRole('button', { name: /^Close|^Open/ }).length).toBeGreaterThan(0)
   })
 })
+
+describe('Access map phone outline: pinned ancestors', () => {
+  it('names the rows above the focused row, pinned at the top', () => {
+    width(390)
+    const t = personTree()
+    const focus = `${t.rootPath}>okta_group:o1>group:g1>policy:p1`
+    draw(t, { focusPath: focus })
+    const pin = screen.getByTestId('map-pin')
+    expect(pin.textContent).toContain('alex.rivera@example.com')
+    expect(pin.textContent).toContain('PAM_Linux_Fleet_Sudo')
+    expect(pin.textContent).not.toContain('Linux fleet: sudo')       // the row itself is not in its own ancestor line
+  })
+})

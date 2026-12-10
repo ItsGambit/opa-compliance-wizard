@@ -3,7 +3,7 @@ import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
 import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, stackNoun, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
-import { findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
+import { findPath, type MapTree, type VisibleItem, type VNode } from '../../utils/accessMapTree'
 import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
 import { iconFor } from './mapIcons'
@@ -119,6 +119,8 @@ export function MapCanvas(p: CanvasProps) {
   const navItems = useMemo(() => items.filter(it => it.type !== 'note'), [items])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
   const dimmedFor = tree.find?.text ?? null
+  // phone outline: the path above the row you are on stays pinned at the top, so a deep row never loses where it sits
+  const pinChain = useMemo(() => { const out: VNode[] = []; let cur: string | null = focusPath ?? selectedPath; while (cur) { const v: VNode | undefined = tree.nodes[cur]; if (!v) break; out.unshift(v); cur = v.parent } return out }, [tree.nodes, focusPath, selectedPath])
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!focusPath) return
@@ -232,6 +234,11 @@ export function MapCanvas(p: CanvasProps) {
         </div>
       )}
       </>)}
+      {outline && pinChain.length > 1 && (
+        <div className="amap-pin" aria-hidden="true" data-testid="map-pin">
+          <span className="amap-pin-k">Inside</span> {pinChain.slice(0, -1).map(n => n.node.label).join(' › ')}
+        </div>
+      )}
       {/* the tree: real elements with roles, one tab stop, the focus lives here; the drawing above mirrors it */}
       <ul ref={treeRef} role="tree" aria-label="Access map tree. The List view has the same paths." className={outline ? 'amap-outline' : 'sr-only'} onKeyDown={onKeyDown} onFocus={() => setTreeFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTreeFocused(false) }} data-testid="map-tree">
         {navItems.map(it => {

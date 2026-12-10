@@ -723,3 +723,5 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .amap-svg text.lab { font-size: 13px; font-weight: 600; fill: var(--color-text); }
 .amap-svg .amap-nd.is-root text.lab { fill: #fff; }
 .amap-mark { background: var(--color-accent-dim); color: inherit; border-radius: 2px; box-shadow: 0 0 0 1px var(--color-accent-border); font-weight: 600; }
+.amap-pin { position: sticky; top: 0; z-index: 3; padding: 6px 12px; font-size: 0.75rem; color: var(--color-text-dim); background: var(--color-bg-elevated); border-bottom: 1px solid var(--color-border-input); overflow-wrap: anywhere; }
+.amap-pin-k { font-weight: 600; color: var(--color-text); }
