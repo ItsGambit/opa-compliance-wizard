@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { useAddons } from '../api/hooks'
 import type { PermissionSetting, PermissionValue, SharedCapability, SharedCapabilityKey } from '../types'
 import { resolvePreview, valueLabel } from '../utils/sharedPermissions'
 
@@ -21,9 +22,14 @@ interface Props {
  * utility. Used for the global defaults and for per-environment overrides. */
 export function PermissionSettingsList({ capabilities, settings, onChange, inherited, current, disabled }: Props) {
   const base = useId()
+  // 5.62.0: "Write to the OPA tenant / Okta org" is checked only by the Folder Builder add-on, so it is listed only where that add-on is installed
+  // (shown while that is not yet known, so a slow answer never hides a setting somebody needs).
+  const { data: addons } = useAddons()
+  const folderBuilderInstalled = addons?.addons['folder-builder']?.installed
+  const listed = folderBuilderInstalled === false ? capabilities.filter(c => c.key !== 'tenant_write') : capabilities
   return (
     <ul className="flex flex-col gap-2">
-      {capabilities.map(cap => {
+      {listed.map(cap => {
         const id = `${base}-${cap.key}`
         const setting = settings[cap.key] ?? 'inherit'
         const inh = inherited(cap.key)
