@@ -136,6 +136,12 @@ that decides which release is accepted, so they are reviewed as such
 
 ## Code style
 
+- **Charts draw at their real size; text never scales with the card.** Do not
+  draw a chart as a fixed-viewBox `<svg>` stretched with `w-full h-auto` (or
+  `width="100%"`): every label grows with the card. Measure the container and
+  draw at that width, as `TimeChart` does. A guard test
+  (`frontend/src/test/chartScale.test.tsx`) fails on the stretched pattern.
+
 - **Comments explain *why*, not *what*.** This codebase leans heavily on
   comments that capture a non-obvious reason, a bug that was found and
   fixed, or a constraint confirmed by live testing — not comments that

@@ -511,7 +511,7 @@ function Inventory({ o }: { o: OverviewData }) {
       </SectionHead>
       <p className="text-xs text-muted">Counts per daily snapshot, since the first snapshot on {dayLabel(series.reduce((a, s) => (s.first_seen < a ? s.first_seen : a), series[0].first_seen))} ({o.inventory.snapshots} so far). 30-day change appears once a snapshot at least 30 days older than the latest exists.</p>
       <ChartCard title={`${current.label} (${current.side === 'opa' ? 'OPA' : 'Okta'}), per daily snapshot`} subtitle="Click a row to chart it. One series at a time: the counts differ by orders of magnitude, so a shared axis would flatten the small ones." how="Counts only, from the daily snapshot sealed into the evidence chain; a series whose read was refused is absent from that day's snapshot and shows a gap, never zero.">
-        <TimeChart title={`${current.label} per daily snapshot`} kind="line" width={880} height={190} labels={current.points.map(p => p.t)} axisLabel={dayLabel} readoutLabel={l => formatDateTime(l)} series={[{ name: current.label, color: 'var(--color-s1)', values: current.points.map(p => p.count) }]} />
+        <TimeChart title={`${current.label} per daily snapshot`} kind="line" height={190} labels={current.points.map(p => p.t)} axisLabel={dayLabel} readoutLabel={l => formatDateTime(l)} series={[{ name: current.label, color: 'var(--color-s1)', values: current.points.map(p => p.count) }]} />
       </ChartCard>
       <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
         {sideTable('opa', 'OPA', 'From the same access-model run the snapshot seals; counts only')}
