@@ -3,6 +3,40 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.5.0 (2026-12-10)
+
+### Added
+
+- A "Coming soon" page with a password. While the gate is on, every visitor sees one calm page (the product name, "Coming soon.", a
+  neutral sentence, the Okta disclaimer and a small "Preview access" password box) in the site's own look, in light or dark to match the
+  visitor's system. Nothing else on the site can be reached: the pages, guides, screenshots, sitemap and feedback endpoints send visitors
+  back to that page. The owner types the password once and sees the full site as it is, for 30 days on that browser.
+- `website/bin/set-preview-password` (the owner sets or changes the password; it is asked for twice, hashed on the owner's computer, and
+  never sent or stored in clear) and `website/bin/preview-gate on|off|status` (opens or closes the site with one command).
+- A required `PREVIEW_GATE=on|off` setting in `deploy.conf`; the deploy refuses to run without it, and refuses to close the site when no
+  password is set. The live checks now verify the gate in both directions (what a visitor gets, what the owner's cookie gets) and still run
+  every earlier check.
+- New tests: the login (right and wrong password, rate limit, method, origin, bad settings), the setter (the password is in no command line
+  or file), the server steps, and the real `.htaccess` running in a local Apache.
+
+### Changed
+
+- `.htaccess` is no longer copied straight into the web root. The deploy keeps the template on the server and writes the real file from
+  it, so the cookie secret is never in git, in the build or in an upload.
+- While the gate is on, `robots.txt` disallows everything and every response says `noindex`.
+
+### Security and privacy
+
+- Changing the password makes a new random cookie value and signs everyone out. The password check allows 10 tries a day per visitor, with
+  the same address-free daily counter as the feedback form, and every failure looks the same.
+- The cookie is Secure, HttpOnly and SameSite=Lax. Visitors never receive one; only the owner does, after the password.
+
+### Known limitations
+
+- The site is closed to search engines and the public until `PREVIEW_GATE=off`; link previews show the coming-soon page.
+- Whoever copies the cookie from the owner's browser stays in until the password is changed.
+- Rolling back to a tag from before 0.5.0 opens the site (see the README).
+
 ## 0.4.1 (2026-12-10)
 
 ### Changed

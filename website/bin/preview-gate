@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Closes or opens the site without a full deploy. RUN BY THE SITE'S OWNER.
+#   website/bin/preview-gate off      open the site to everyone (the coming-soon page and the password are no longer used)
+#   website/bin/preview-gate on       show only the coming-soon page to visitors without the preview cookie (needs a password set)
+#   website/bin/preview-gate status   what deploy.conf says, and whether a password is set on the server
+# It changes PREVIEW_GATE in deploy.conf (so the next deploy keeps it) and rewrites the server's .htaccess from the template the last
+# deploy left there. A deploy has the same effect: set PREVIEW_GATE in deploy.conf and run website/deploy.sh.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+# shellcheck disable=SC1091
+. bin/_common.sh
+want=${1-}
+case "$want" in
+  status)
+    echo "deploy.conf: PREVIEW_GATE=$PREVIEW_GATE"
+    echo "server: $(remote preview-status "$WEB_DIR" "$APP_DIR")"
+    exit 0 ;;
+  on|off) ;;
+  *) echo "usage: website/bin/preview-gate on|off|status"; exit 1 ;;
+esac
+if [ "$want" = on ]; then
+  [ "$(remote preview-status "$WEB_DIR" "$APP_DIR")" = "token=yes" ] || { echo "STOP: no preview password is set on the server. Run website/bin/set-preview-password first."; exit 1; }
+fi
+tmp=$(mktemp "${TMPDIR:-/tmp}/ocw-conf.XXXXXX")
+{ grep -v '^PREVIEW_GATE=' "$CONF" || true; printf 'PREVIEW_GATE=%s\n' "$want"; } > "$tmp"
+cat "$tmp" > "$CONF"; rm -f "$tmp"
+remote preview-apply "$WEB_DIR" "$APP_DIR" "$want"
+echo "deploy.conf now says PREVIEW_GATE=$want. Check it in a private browser window: $SITE_URL/"

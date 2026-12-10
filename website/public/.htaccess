@@ -23,6 +23,18 @@ ErrorDocument 404 /404.html
   RewriteRule ^ https://ocw.ruchir.pw%{REQUEST_URI} [L,R=301]
   # Nothing whose name starts with a dot is served, in any folder. The one exception is /.well-known/ (security.txt, certificate checks).
   RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+  # >>> PREVIEW GATE (rewrite rules)
+  # While the site shows its "coming soon" page, only a visitor holding the preview cookie sees the real pages. This block is a
+  # TEMPLATE: the server's copy is made by the deploy (remote/guard.sh, ocw_preview_render), which puts the cookie's value in place of
+  # the placeholder in the two conditions below (a pattern that never matches, so a block left as it is lets nobody in), or removes the block when
+  # PREVIEW_GATE=off in deploy.conf. The cookie value is a secret kept on the server (config/preview-token); it is never in git or dist/.
+  RewriteRule ^robots\.txt$ /robots-preview.txt [L]
+  RewriteCond %{HTTP_COOKIE} !(^|;\s*)ocw_preview=PREVIEW_TOKEN_NONE(?!)(;|$)
+  RewriteRule ^(?!\.well-known/|favicon\.(ico|svg)$|apple-touch-icon\.png$|robots-preview\.txt$|soon\.html$|api/preview-login\.php$|assets/(soon\.[0-9a-f]{10}\.js|site\.[0-9a-f]{10}\.css)$|assets/fonts/).+$ https://ocw.ruchir.pw/ [R=302,L]
+  RewriteCond %{HTTP_COOKIE} !(^|;\s*)ocw_preview=PREVIEW_TOKEN_NONE(?!)(;|$)
+  RewriteRule ^$ /soon.html [L]
+  # <<< PREVIEW GATE (rewrite rules)
 </IfModule>
 
 # Files that are not pages: the deploy pointer, dotfiles, and anything source-like or left behind by an editor.
@@ -60,4 +72,12 @@ ErrorDocument 404 /404.html
   <Files "favicon.svg">
     Header always set Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
   </Files>
+
+  # >>> PREVIEW GATE (headers)
+  # Kept out of search results and out of shared caches while the page is a preview. Placed after the cache rules above on purpose.
+  Header always set X-Robots-Tag "noindex, nofollow"
+  <FilesMatch "\.(html|txt|xml)$">
+    Header set Cache-Control "private, no-store"
+  </FilesMatch>
+  # <<< PREVIEW GATE (headers)
 </IfModule>

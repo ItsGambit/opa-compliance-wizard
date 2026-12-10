@@ -168,6 +168,71 @@ def page(path, title, desc, body, scripts=(), noindex=False):
 """
 
 
+# ───────────────────────────────────────────────────────────────── the coming-soon page (the preview gate, see public/.htaccess)
+
+SOON_TITLE = "OPA Compliance Wizard: coming soon"
+SOON_DESC = "OPA Compliance Wizard is not open to the public yet."
+SOON_LEDE = "An open-source tool for keeping and reporting on Okta Privileged Access activity. This site is being prepared and is not open yet."
+# Each message is shown by the browser itself when the login sends the visitor back to /#<id> (no script needed); soon.js also moves focus.
+SOON_ERRORS = (
+    ("preview-denied", "That password was not accepted. Check it and try again."),
+    ("preview-wait", "Too many attempts. Try again later."),
+    ("preview-error", "Preview access is not available right now. Try again in a little while."),
+)
+
+
+def soon_page():
+    """The one page every visitor sees while the gate is on. Own head (no navigation, no links into the site, noindex), the site's tokens."""
+    errs = "".join(f'<p class="soon-err" id="{i}" role="alert">{I_ERR}<span>{html.escape(t)}</span></p>' for i, t in SOON_ERRORS)
+    return f"""<!DOCTYPE html>
+<html lang="en" class="no-js" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(SOON_TITLE)}</title>
+<meta name="description" content="{html.escape(SOON_DESC)}">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="{assets.url("fonts/inter-latin-wght-normal.woff2")}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{assets.url("site.css")}">
+<script src="{assets.url("soon.js")}"></script>
+</head>
+<body class="soon">
+<a class="skip" href="#main">Skip to the content</a>
+<header class="site-head">
+  <div class="wrap">
+    <span class="brand">{MARK}<span>OPA Compliance Wizard</span></span>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <div class="wrap soon-main">
+    <h1>Coming soon.</h1>
+    <p class="lede">{html.escape(SOON_LEDE)}</p>
+    <section class="soon-access" aria-labelledby="preview-h">
+      <h2 id="preview-h">Preview access</h2>
+      <form method="post" action="/api/preview-login.php" autocomplete="on">
+        <label for="preview-pw">Preview password</label>
+        <div class="soon-row">
+          <input id="preview-pw" name="password" type="password" autocomplete="current-password" required maxlength="256" aria-describedby="preview-denied preview-wait preview-error">
+          <button class="btn btn-primary" type="submit">Open preview</button>
+        </div>
+        {errs}
+      </form>
+    </section>
+  </div>
+</main>
+<footer class="site-foot">
+  <div class="wrap">
+    <p class="disclaimer">{DISCLAIMER}</p>
+  </div>
+</footer>
+</body>
+</html>
+"""
+
+
 # ───────────────────────────────────────────────────────────────── shared blocks
 
 WINDOW = f"""<figure class="window" aria-labelledby="win-t">

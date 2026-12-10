@@ -594,3 +594,21 @@ main:focus { outline: none; }
 .guide-pager a:hover { border-color: var(--line-strong); }
 .guide-pager a span { font-size: 0.875rem; color: var(--ink-2); }
 .guide-pager a strong { color: var(--accent-text); font-weight: 650; }
+
+/* ── The coming-soon page (the preview gate): one calm column, header and footer as on every page ── */
+body.soon { min-height: 100vh; display: flex; flex-direction: column; }
+body.soon main { flex: 1; display: flex; align-items: center; padding-block: clamp(40px, 10vh, 112px); }
+.soon-main h1 { font-size: clamp(2.4rem, 1.4rem + 5vw, 4.25rem); }
+.soon-main .lede { margin-top: 20px; }
+.soon-access { margin-top: clamp(48px, 9vh, 88px); max-width: 28rem; padding-top: 24px; border-top: 1px solid var(--line); }
+.soon-access h2 { font-size: 1rem; letter-spacing: 0; font-weight: 650; color: var(--ink-2); }
+.soon-access label { display: block; margin-top: 10px; font-size: 0.9375rem; color: var(--ink-2); }
+.soon-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+.soon-row input { flex: 1 1 14rem; min-width: 0; min-height: 48px; font: inherit; font-size: 1.0625rem; color: var(--ink); background: var(--card); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 14px; }
+.soon-row input:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
+.soon-row .btn { flex: 0 0 auto; }
+.soon-err { display: none; gap: 8px; align-items: flex-start; margin-top: 12px; color: var(--loss); font-weight: 600; font-size: 0.9688rem; line-height: 1.45; }
+.soon-err svg { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.soon-err:target { display: flex; }
+body.soon .site-foot { padding-block: 0 28px; }
+body.soon .disclaimer { margin-top: 0; border-top: 0; padding-top: 28px; }

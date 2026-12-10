@@ -29,3 +29,40 @@ ocw_remote_guard() {
   fi
   W="$hr/$web"; A="$hr/$app"
 }
+
+# ── The preview gate ("coming soon" page with a password) ──
+# ocw_preview_render <on|off>: writes <web root>/.htaccess from the pristine copy the deploy keeps at <site folder>/htaccess.template.
+#   off  the two PREVIEW GATE blocks are removed: the site is open.
+#   on   the placeholder in the cookie conditions is replaced by the token in <site folder>/config/preview-token (64 hex characters).
+#        With no valid token the placeholder stays, and it matches nothing: the whole site shows the coming-soon page to everyone.
+# The result is written to a private temp file in the site folder and renamed into place, so there is never a half-written .htaccess.
+# Needs W and A (from ocw_remote_guard). Prints one line saying what it did; returns 1 only when it could not write.
+ocw_preview_render() {
+  local mode=${1-} tpl="$A/htaccess.template" tokf="$A/config/preview-token" tok tmp
+  case "$mode" in on|off) ;; *) echo "  PREVIEW_GATE must be on or off"; return 1 ;; esac
+  [ -f "$tpl" ] && [ ! -L "$tpl" ] || { echo "  no htaccess.template in the site folder (the deploy uploads it)"; return 1; }
+  grep -q '^  # >>> PREVIEW GATE (rewrite rules)$' "$tpl" || { echo "  the template has no preview gate block"; return 1; }
+  tmp=$(mktemp "$A/.htaccess.XXXXXX") || return 1
+  if [ "$mode" = off ]; then
+    sed '/>>> PREVIEW GATE/,/<<< PREVIEW GATE/d' "$tpl" > "$tmp"
+    if grep -q 'PREVIEW GATE\|PREVIEW_TOKEN_NONE' "$tmp"; then rm -f "$tmp"; echo "  the gate could not be removed cleanly"; return 1; fi
+    echo "  preview gate OFF: the site is open"
+  else
+    tok=""
+    if [ -f "$tokf" ] && [ ! -L "$tokf" ]; then tok=$(tr -d '\n\r ' < "$tokf"); fi
+    case "$tok" in
+      *[!0-9a-f]*|"") tok="" ;;
+    esac
+    [ "${#tok}" = 64 ] || tok=""
+    if [ -n "$tok" ]; then
+      sed "s/PREVIEW_TOKEN_NONE(?!)/$tok/" "$tpl" > "$tmp"
+      if grep -q 'PREVIEW_TOKEN_NONE' "$tmp"; then rm -f "$tmp"; echo "  the token could not be put in place"; return 1; fi
+      echo "  preview gate ON: only a visitor with the preview cookie sees the site"
+    else
+      cp "$tpl" "$tmp"
+      echo "  preview gate ON but NO password is set: nobody can open the preview. Run website/bin/set-preview-password."
+    fi
+  fi
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$W/.htaccess" || { rm -f "$tmp"; return 1; }
+}

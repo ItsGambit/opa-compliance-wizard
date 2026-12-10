@@ -44,7 +44,7 @@ prep_link_site() { mkdir -p "$T/outside/www/public_html"; rm -rf "${T:?}/home/do
 prep_link_app() { mv "$T/home/ocw-site" "$T/outside/ocw-site"; ln -s "$T/outside/ocw-site" "$T/home/ocw-site"; }
 prep_no_marker() { rm -f "${T:?}/home/ocw-site/.ocw-site"; }
 prep_no_app() { rm -rf "${T:?}/home/ocw-site"; }
-for step in take-down finish init check lint; do
+for step in take-down finish init check lint preview-apply preview-status preview-token preview-set; do
   PREP=true
   refuse "empty web root (it would be the home folder)" "$step" "$T/home" "" "$APP"
   refuse "empty site folder" "$step" "$T/home" "$WEB" ""
@@ -123,5 +123,56 @@ before=$(snapshot); run init "$T/home" "$WEB" "$APP" 0; rc=$?; : > "$T/out.log"
 rm -f "${T:?}/home/$WEB/index.php"; mkdir -p "$T/home/$WEB/xwell-known"
 before=$(snapshot); run init "$T/home" "$WEB" "$APP" 0; rc=$?; : > "$T/out.log"
 [ "$rc" -ne 0 ] && [ "$before" = "$(snapshot)" ] && ok "init treats '.well-known' literally (a look-alike name is not excused)" || bad "init look-alike ($rc)"
+
+# ── The preview gate steps ──
+HASHV='$2y$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ0123456'
+runp() { local step=$1 home=$2 prefix=$3; shift 3; { printf '%s' "$prefix"; cat remote/guard.sh "remote/$step.sh"; } | HOME="$home" bash -s "$@" >"${T:?}/out.log" 2>&1; }
+fresh; cp public/.htaccess "$T/home/ocw-site/htaccess.template"; rm -f "$T/home/ocw-site/config/feedback.php"
+runp preview-status "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "token=no" ] && ok "preview-status: no password yet" || bad "preview-status before: $(cat "$T/out.log")"
+for badhash in "plain" "\$2y\$10\$short" ""; do
+  runp preview-set "$T/home" "PREVIEW_HASH='$badhash'
+PREVIEW_ORIGIN='https://www.example.com'
+" "$WEB" "$APP" on; rc=$?
+  [ "$rc" -ne 0 ] && [ ! -e "$T/home/ocw-site/config/preview.php" ] && [ ! -e "$T/home/INJECTED" ] && ok "preview-set refuses a hash that is not a password hash" || bad "preview-set accepted a bad hash ($rc)"
+done
+runp preview-set "$T/home" "PREVIEW_HASH='$HASHV'
+PREVIEW_ORIGIN='http://www.example.com'
+" "$WEB" "$APP" on; [ $? -ne 0 ] && [ ! -e "$T/home/ocw-site/config/preview.php" ] && ok "preview-set refuses a site address that is not https" || bad "preview-set accepted an http address"
+runp preview-set "$T/home" "PREVIEW_HASH='$HASHV'
+PREVIEW_ORIGIN='https://www.example.com'
+" "$WEB" "$APP" maybe; [ $? -ne 0 ] && [ ! -e "$T/home/ocw-site/config/preview.php" ] && ok "preview-set refuses a gate value other than on or off" || bad "preview-set accepted a bad gate value"
+before_out=$(outside_sum)
+runp preview-set "$T/home" "PREVIEW_HASH='$HASHV'
+PREVIEW_ORIGIN='https://www.example.com'
+" "$WEB" "$APP" on; rc=$?
+[ "$rc" -eq 0 ] && ok "preview-set runs for the right paths" || bad "preview-set failed ($rc): $(cat "$T/out.log")"
+tok1=$(cat "$T/home/ocw-site/config/preview-token")
+[[ "$tok1" =~ ^[0-9a-f]{64}$ ]] && ok "preview-set made a 64-hex-character token" || bad "token: $tok1"
+modes=$(for f in preview.php preview-token; do stat -f '%Lp' "$T/home/ocw-site/config/$f" 2>/dev/null || stat -c '%a' "$T/home/ocw-site/config/$f"; done | tr '\n' ' ')
+[ "$modes" = "600 600 " ] && ok "both settings files are mode 600" || bad "modes: $modes"
+php -r '$c = require $argv[1]; exit(is_array($c) && $c["hash"] === $argv[2] && $c["origin"] === "https://www.example.com" && strlen($c["salt"]) === 64 && $c["salt"] !== file_get_contents($argv[3]) ? 0 : 1);' "$T/home/ocw-site/config/preview.php" "$HASHV" "$T/home/ocw-site/config/preview-token" && ok "preview.php is valid PHP with the hash, the address and its own salt" || bad "preview.php content"
+grep -q "$tok1" "$T/home/$WEB/.htaccess" && ! grep -q 'PREVIEW_TOKEN_NONE' "$T/home/$WEB/.htaccess" && ok "preview-set (gate on) rendered the .htaccess with the token" || bad "rendered .htaccess"
+[ "$(stat -f '%Lp' "$T/home/$WEB/.htaccess" 2>/dev/null || stat -c '%a' "$T/home/$WEB/.htaccess")" = 644 ] && ok "the rendered .htaccess is readable by the web server (644)" || bad ".htaccess mode"
+ls -A "$T/home/ocw-site" "$T/home/ocw-site/config" | grep -q '\.htaccess\.\|\.preview\.' && bad "a temp file was left behind" || ok "no temp file is left behind"
+[ "$before_out" = "$(outside_sum)" ] && ok "preview-set changed nothing outside the site folder and the web root" || bad "preview-set changed something outside"
+runp preview-status "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "token=yes" ] && ok "preview-status: password set" || bad "preview-status after"
+runp preview-token "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "$tok1" ] && ok "preview-token prints the token and nothing else" || bad "preview-token"
+runp preview-set "$T/home" "PREVIEW_HASH='$HASHV'
+PREVIEW_ORIGIN='https://www.example.com'
+" "$WEB" "$APP" on
+tok2=$(cat "$T/home/ocw-site/config/preview-token")
+[ "$tok1" != "$tok2" ] && ! grep -q "$tok1" "$T/home/$WEB/.htaccess" && grep -q "$tok2" "$T/home/$WEB/.htaccess" && ok "a new password makes a new token, and the old one leaves the .htaccess" || bad "token rotation"
+runp preview-apply "$T/home" "" "$WEB" "$APP" off
+! grep -q 'PREVIEW' "$T/home/$WEB/.htaccess" && grep -q 'RewriteEngine On' "$T/home/$WEB/.htaccess" && grep -q 'Content-Security-Policy' "$T/home/$WEB/.htaccess" && ok "preview-apply off removes only the gate lines" || bad "apply off"
+cmp -s <(sed '/>>> PREVIEW GATE/,/<<< PREVIEW GATE/d' public/.htaccess) "$T/home/$WEB/.htaccess" && ok "the gate-off .htaccess is the file minus the two gate blocks" || bad "apply off content"
+runp preview-apply "$T/home" "" "$WEB" "$APP" on; grep -q "$tok2" "$T/home/$WEB/.htaccess" && ok "preview-apply on puts the gate back" || bad "apply on"
+rm -f "$T/home/ocw-site/config/preview-token"
+runp preview-apply "$T/home" "" "$WEB" "$APP" on; grep -q 'PREVIEW_TOKEN_NONE' "$T/home/$WEB/.htaccess" && grep -q 'NO password' "$T/out.log" && ok "gate on with no token: the never-matching placeholder stays and the step says so" || bad "apply on without token"
+printf 'not-a-token\n' > "$T/home/ocw-site/config/preview-token"
+runp preview-apply "$T/home" "" "$WEB" "$APP" on; grep -q 'PREVIEW_TOKEN_NONE' "$T/home/$WEB/.htaccess" && ok "a malformed token file is treated as no token" || bad "apply with a malformed token"
+runp preview-apply "$T/home" "" "$WEB" "$APP" maybe; [ $? -ne 0 ] && ok "preview-apply refuses a value other than on or off" || bad "apply maybe"
+rm -f "$T/home/ocw-site/htaccess.template"; cp "$T/home/$WEB/.htaccess" "$T/before.htaccess"
+runp preview-apply "$T/home" "" "$WEB" "$APP" off; rc=$?
+[ "$rc" -ne 0 ] && cmp -s "$T/before.htaccess" "$T/home/$WEB/.htaccess" && ok "no template: apply refuses and leaves the .htaccess alone" || bad "apply without template"
 echo "$n checks, $fail failed"
 exit $fail

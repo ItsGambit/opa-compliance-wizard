@@ -8,5 +8,6 @@ require_once __DIR__ . '/Validator.php';
 require_once __DIR__ . '/RateLimit.php';
 require_once __DIR__ . '/Store.php';
 require_once __DIR__ . '/Deliverer.php';
+require_once __DIR__ . '/Preview.php';
 require_once __DIR__ . '/Handler.php';
 require_once __DIR__ . '/Front.php';

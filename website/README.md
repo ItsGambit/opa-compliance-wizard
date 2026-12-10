@@ -1,7 +1,7 @@
 # The project website
 
 Source of the public site for OPA Compliance Wizard, served at <https://ocw.ruchir.pw>. Static HTML, one stylesheet, three small
-scripts, one bundled font, and two small PHP files for a feedback form that is switched off for now.
+scripts, one bundled font, and two small PHP files for a feedback form that is switched off for now, and a preview gate (a coming-soon page with a password) that is on until the owner opens the site.
 
 ```
 website/
@@ -19,7 +19,9 @@ website/
     set_release.py        writes release.json from a GitHub release
     prep_images.py        one-time image preparation (needs Pillow; not part of the build)
   assets/                 stylesheet, scripts, font (with its license), product screenshots (WebP, with PNG fallbacks)
-  public/                 copied to the web root as is: .htaccess, icons, link-preview image, api/ (the two endpoint files, .user.ini)
+  public/                 copied to the web root as is: icons, link-preview image, api/ (the endpoint files, .user.ini). .htaccess is the
+                          exception: see "The preview gate"
+  bin/                    set-preview-password and preview-gate: the owner's two commands for the coming-soon page
   app/                    the feedback endpoint's PHP code; on the server it lives OUTSIDE the web root
     bin/prune.php         deletes stored feedback past its retention period, by hand
     config.example.php    the settings file, with placeholders
@@ -75,7 +77,7 @@ The pages under `/install/<name>/` are not written in `pages.py`. The build rend
 website/tests/run.sh                      # PHP tests, deploy guards, the guide renderer, lint, contrast (needs php 8.2 or newer)
 ```
 
-In a real browser, against a local Apache that uses the site's real `.htaccess` (macOS ships Apache; Playwright is needed):
+In a real browser, against a local Apache that uses the site's real `.htaccess` (`tests/serve.sh` removes the preview gate from its copy, so the whole site is served; `OCW_SERVE_GATE=keep` keeps it) (macOS ships Apache; Playwright is needed):
 
 ```bash
 cp -R website/dist /tmp/ocw-web
@@ -88,6 +90,62 @@ The browser checks load every page at 320, 390, 768 and 1440 px in every theme a
 another host, sideways scrolling or image of another theme being fetched. They also check links, the 404 page, the theme default
 and its persistence, the page without JavaScript, every copy button, keyboard focus, and the guides: the contents list, that
 commands have a Copy button and terminal output has none, and that wide code and tables scroll inside themselves at 320 px.
+
+## The preview gate (coming-soon page with a password)
+
+While `PREVIEW_GATE=on` in `deploy.conf`, every visitor without the preview cookie sees one page, "Coming soon.", with a small
+"Preview access" box. Everything else (pages, guides, screenshots, the sitemap, the feedback endpoints, even a 404) answers with a
+redirect to `/`. What stays public: `/.well-known/` (security.txt), the icons, the coming-soon page's own stylesheet, script and font,
+`robots.txt` (which says `Disallow: /` while gated) and the login endpoint. Every response carries `X-Robots-Tag: noindex, nofollow` and
+`Cache-Control: private, no-store`. The owner types the password; the browser then holds a 30-day cookie and sees the site exactly as
+it is. This sets a cookie for the owner only: visitors never get one.
+
+**Set or change the password (the owner runs this, in a terminal, never an assistant):**
+
+```bash
+website/bin/set-preview-password
+```
+
+It asks twice, with nothing shown (at least 14 and at most 72 characters; a password manager's generated one is best), hashes the
+password on this machine, and sends only the hash (inside the text sent over ssh, not in a command line) to the server's
+`<APP_DIR>/config/`. The server makes a new random cookie value, so **a new password signs everyone out**. Run it once before the
+first gated deploy; `deploy.sh` stops if the gate is on and no password is set.
+
+**Open the site later (one command):**
+
+```bash
+website/bin/preview-gate off      # opens the site now, and writes PREVIEW_GATE=off to deploy.conf so deploys keep it open
+website/bin/preview-gate on       # closes it again (needs a password to be set)
+website/bin/preview-gate status
+```
+
+The same effect from a deploy: set `PREVIEW_GATE=off` in `deploy.conf` and run `website/deploy.sh`. After opening, check
+`https://ocw.ruchir.pw/` in a private window. The coming-soon page and the password stay on the server, unused, and are cheap to turn on again.
+
+How it works, and why the secret is not in git:
+
+- `.htaccess` cannot check a signature, so the cookie is a long random value (256 bits) and `.htaccess` compares the cookie with it.
+  That value lives only on the server, in `<APP_DIR>/config/preview-token` (mode 600) next to `preview.php` (the password hash).
+- `public/.htaccess` in git holds the gate as a template: the cookie conditions contain `PREVIEW_TOKEN_NONE(?!)`, a pattern that never
+  matches, so the template as it stands lets nobody in. `deploy.sh` does **not** upload `.htaccess` to the web root. It uploads it to
+  `<APP_DIR>/htaccess.template`, then a server step (`remote/preview-apply.sh`, the function `ocw_preview_render` in
+  `remote/guard.sh`) writes the web root's `.htaccess` from it: the token in place of the placeholder, or the two gate blocks removed.
+  The rendered file is written to a private temp file and renamed into place, and the gate is in place before the new pages go live.
+- The login (`api/preview-login.php`, `app/src/Preview.php`) accepts a POST from the page itself only (`Sec-Fetch-Site: same-origin`,
+  or the site's own `Origin`), checks the password with `password_verify`, and allows 10 tries a day per visitor (the same daily
+  keyed-hash counter as the feedback form, no address stored). It answers every failure with the same redirect (`/#preview-denied`).
+  The messages on the page are shown by the browser from that `#` address, so they work without JavaScript.
+- Live checks while gated: `/` is the coming-soon page, the real pages, the sitemap and the endpoints answer 302 without the cookie, a
+  wrong or placeholder cookie opens nothing, security.txt and robots.txt behave, and then every normal check runs again with the
+  real cookie (the deploy reads it over ssh and sends it to the site only). While open: no `X-Robots-Tag`.
+- Tests: `tests/preview_test.php` (the login), `tests/setter_test.sh` (the password is in no command line or file), the gate steps in
+  `tests/remote_guard_test.sh`, and `tests/gate_test.sh`, which runs the real `.htaccess` in the local Apache.
+- Rolling back to a tag from before the gate (0.4.x) uploads that tag's `.htaccess`, which has no gate: the site opens. Roll back to
+  0.5.0 or later, or run `website/bin/preview-gate on` right after.
+- Known limits: a visitor's 10 tries a day are counted per network address (the host's `REMOTE_ADDR`); anyone who can exhaust
+  the daily allowance for everyone (1000 tries) only locks the password box until the next UTC day, not the site's owner's cookie. The cookie is
+  not bound to a device: whoever copies it from the owner's browser is in until the password is changed. Hashed assets of the real site
+  (images) are redirected too, but their long-lived cache headers could let a shared cache that ignores cookies keep a copy.
 
 ## Update the site for a new release
 

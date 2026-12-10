@@ -29,7 +29,7 @@ def write(dist, rel, text):
         f.write(text)
 
 
-def check(rel, doc):
+def check(rel, doc, soon=False):
     """The rules every built page must meet. Returns a list of problems."""
     bad = []
     if re.search(r"\sstyle\s*=", doc) or "<style" in doc: bad.append("inline style (the Content-Security-Policy forbids it)")
@@ -47,7 +47,7 @@ def check(rel, doc):
     for target in re.findall(r'\s(?:href|src|srcset)="(/[^"#]*)', doc):
         if target.startswith("/assets/") and not os.path.exists(os.path.join(DIST, target.lstrip("/"))): bad.append(f"missing asset: {target}")
     if len(re.findall(r"<h1[\s>]", doc)) != 1: bad.append("a page needs exactly one h1")
-    if doc.count(pages.DISCLAIMER) != 1 or doc.count(pages.PRIVACY) != 1: bad.append("the trademark disclaimer and the privacy line must be in the footer")
+    if doc.count(pages.DISCLAIMER) != 1 or (not soon and doc.count(pages.PRIVACY) != 1): bad.append("the trademark disclaimer and the privacy line must be in the footer")
     ids = re.findall(r'\sid="([^"]+)"', doc)
     dup = sorted({i for i in ids if ids.count(i) > 1})
     if dup: bad.append(f"duplicate ids: {dup}")
@@ -102,6 +102,11 @@ def main():
         problems += check(rel, doc)
         if path: docs[path] = doc
         if not (20 <= len(title) <= 100 and 50 <= len(desc) <= 200) and not noindex: problems.append(f"{rel}: title or description length")
+    soon_doc = pages.soon_page()      # the preview gate's page: not in the sitemap, not part of the navigation, no link into the site
+    write(DIST, "soon.html", soon_doc)
+    problems += check("soon.html", soon_doc, soon=True)
+    if [h for h in re.findall(r'<a\s[^>]*href="([^"]*)"', soon_doc) if h != "#main"] or "github.com" in soon_doc: problems.append("soon.html must link nowhere (no site pages, no GitHub)")
+    write(DIST, "robots-preview.txt", "User-agent: *\nDisallow: /\n")
     problems += addon_wording.unmatched(VERSION, swapped)
     problems += check_anchors(docs)
     for g in pages.GUIDES:
