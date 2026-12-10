@@ -205,7 +205,6 @@ export function MapCanvas(p: CanvasProps) {
         aria-label="Access map drawing. The tree below it and the List view carry the same paths."
         {...pz.handlers}
       >
-        {p.forExport && <g aria-hidden="true">{headSvg}</g>}
         <g data-testid="map-pan" transform={`translate(${tx} ${oy}) scale(${p.forExport ? 1 : pz.k})`}>
           <Bands layout={layout} />
           {layout.wires.map((w, i) => <Wire key={i} w={w} tree={tree} visible={visible} tipPath={tipPath} setTip={setTipPath} layout={layout} />)}
@@ -222,6 +221,7 @@ export function MapCanvas(p: CanvasProps) {
               grants={tipNode.v.node.link?.kind === 'grant' ? grantsOf(tipNode.v.node.link.caption) : null} text={tipNode.v.node.link ? linkText(tipNode.v.node.link) : null} />
           )}
         </g>
+        {p.forExport && <g aria-hidden="true">{headSvg}</g>}
       </svg>
       {!p.forExport && (
         <div className="amap-zoom" role="group" aria-label="Zoom">
