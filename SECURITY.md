@@ -114,6 +114,29 @@ the same server process: this is separation by design and by review, not a sandb
 The least OPA role and Okta role that are enough have **not been documented yet**; give each credential the narrowest access you can.
 See [The Folder Builder add-on](docs/folder-builder-addon.md).
 
+## The Okta OIDC app (5.64.0)
+
+An environment may sign in to Okta with an OIDC API Services app instead of an API token (the token stays the default). The tool signs a short assertion
+with an RSA key it generated itself (`private_key_jwt`), asks the organisation's token endpoint for a token with a fixed list of **read scopes only**, and
+sends only reads. What this does and does not guarantee:
+
+* **The tool never requests a write scope, and its connection refuses every request but a read.** The one POST it can send is the token request, to
+  exactly `<your Okta URL>/oauth2/v1/token` (form-encoded, a new assertion for every attempt); a check in every release pins this. A token whose
+  scopes include anything outside the read list (read from the token's own `scp` claim, then the response; a response with neither is refused) is
+  never used.
+* **Read-only is a property of the tool, not of the key.** A key that leaks (credential store, backup, memory) can ask Okta for any scope the app has been
+  granted, and an app that holds the Super Administrator role and a `.manage` grant could then change your Okta. The control is in Okta: grant the app
+  read scopes only. The tool reads the app's own grants in the connection test and once a day and refuses to run while it sees a write scope, but Okta lets only
+  a Super Administrator app read them: with a smaller role it can only say it could not check. Only a Super Administrator can change the granted scopes,
+  and that is also the only case where a write grant could be used.
+* **The private key** is kept only in the server's credential store (an active key and a pending one), is never returned by any route, export, evidence
+  package or support bundle, and is never logged (the log scrub and the support-bundle redactor remove private key blocks, tokens and assertions). The
+  access token is held in memory only, for at most an hour. People an environment is shared with act through the server with its credential and never
+  see the key; only its owner or an administrator can create or promote one (a fresh second factor, audited) or switch the sign-in method (audited).
+* **A refused sign-in never falls back to a stored API token.** The Okta URL must not resolve to a loopback, private or link-local address.
+* **Known limitations.** The key does not expire (the panel shows its age); revoking an Okta app or removing its public key is done in Okta, not by
+  deleting the environment; rolling back to a version older than 5.64.0 and then deleting the environment there leaves the key in the credential store.
+
 ## Deployment modes
 
 What a report is about depends on how the tool runs. Four situations exist,

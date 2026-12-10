@@ -32,11 +32,12 @@ KIND_PRINCIPAL_STATUS = "opa_principal_status"
 
 MISSING_ROLES_MESSAGE = (
     "Your Okta token cannot read admin role assignments; this report needs a token whose admin can view roles and "
-    "admin assignments (for example a custom admin role with that permission, or Super Administrator)."
+    "admin assignments (for example a custom admin role with that permission, or Super Administrator). If this environment signs in with an "
+    "OIDC app instead, the app needs the Super Administrator role in Okta for this report; its read-only scopes still prevent any change."
 )
 MISSING_USERS_MESSAGE = (
     "Your Okta token cannot read users; the lifecycle cross-check needs a token whose admin can view users "
-    "(for example Read-only Administrator, or a custom admin role with that permission)."
+    "(for example Read-only Administrator, or a custom admin role with that permission). An OIDC app needs the scope okta.users.read."
 )
 
 # A role label is a plain-English name; the Okta type is what the report keys on.

@@ -846,6 +846,7 @@ The Okta Admins report calls Okta's role-assignment APIs, which Okta
 only answers for a token whose admin can view roles and admin assignments: **Super Administrator** (a smaller custom role that can read admin roles has not been confirmed). Organization Administrator and Read-only Administrator tokens are refused (Okta
 error E0000006). When Okta refuses, the report says: "Your Okta token cannot read admin role assignments;
 this report needs a token whose admin can view roles and admin assignments (for example a custom admin role
-with that permission, or Super Administrator)." and every other screen keeps working. The cross-check needs a
+with that permission, or Super Administrator). If this environment signs in with an OIDC app instead, the app needs the Super Administrator role in
+Okta for this report; its read-only scopes still prevent any change." and every other screen keeps working. The cross-check needs a
 token whose admin can read users; the System Log archive needs log read access, as before. The app does not
 test the token's permissions up front: each screen says what it could not read.

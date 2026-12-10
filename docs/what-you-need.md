@@ -18,7 +18,7 @@ Both install guides use the same five values.
 | **OPA team name** | OPA administrator | `yourteam-pam` (the name of your OPA team) |
 | **OPA service-user key ID and key secret** | OPA administrator | two long strings of letters and numbers, belonging to a *service user* (an OPA account made for programs); the secret is shown only once |
 | **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal Okta address: not the one with `-admin` in it) |
-| **Okta API token** | Okta administrator | one long string of letters and numbers; shown only once |
+| **Okta API token** (the simpler way) or an **Okta OIDC app** (read-only by scope) | Okta administrator | a token is one long string shown only once; the app is a Client ID (see [the OIDC app](#the-okta-oidc-app-read-only-by-scope)) |
 
 ## What access the tool needs
 
@@ -72,6 +72,45 @@ Check that you have all five, then go to the install guide:
 - To try the tool yourself: [Install on your computer](install-computer.md). You type the values into a form in step 3.
 - For a team: [Install on a server](install-server.md), which an IT person or server administrator usually does. They need the
   values in its step 6.
+
+## The Okta OIDC app (read-only by scope)
+
+The API token stays the simpler way and needs nothing below. If you would rather the tool sign in to Okta with an **OIDC app** (an "API Services" app),
+each environment can choose it in Settings, Environments, "How the tool signs in to Okta". An app is limited by the **scopes** it is granted, not by
+the role of the person who made it, so it can read what you want and still be unable to change anything.
+
+What you do in Okta (a Super Administrator does the scope step, because only a Super Administrator can grant scopes to an app):
+
+1. **Applications, Create App Integration, API Services.** Name it (for example "OPA Compliance Wizard, read only"). Under General, Client Credentials,
+   check that **Demonstrating Proof of Possession (DPoP) is off** for the app: the tool does not use DPoP and says so if Okta requires it.
+2. In the tool: choose **OIDC app**, paste the app's **Client ID**, save the environment, then **Create a key**. The tool makes the key itself and
+   keeps the private half; you only ever see the public half. In Okta, open the app, **Client Credentials, Public keys, Add key**, and paste it.
+3. In the tool: **Test the new key**, then **Use the new key**. (To change the key later, do the same: create, add, test, use, then delete the old public
+   key in Okta.)
+4. **Okta API Scopes:** grant exactly these read scopes: `okta.logs.read`, `okta.users.read`, `okta.groups.read`, `okta.apps.read`, `okta.policies.read`,
+   `okta.devices.read`, `okta.deviceAssurance.read`, `okta.roles.read`, `okta.authenticators.read`, and, optionally, `okta.appGrants.read`.
+   **Never grant a scope ending in `.manage`.** The tool never asks for one, and refuses to run while the app has been granted one.
+5. **Admin roles** on the app: **Read-only Administrator** is the minimum. It reads everything except the group push mappings and the admin role
+   assignments; those two features then say "Okta refused this read" and the rest keeps working. **Super Administrator** reads everything. Even then the
+   app can only read: the scopes, not the role, stop any change (tested: a write was refused while the app held Super Administrator).
+
+**Say this plainly to whoever approves it.** The tool never requests a write scope. Whether the *key* could be used to write depends on what the app
+has been granted in Okta: a key that leaks can ask for any scope the app holds. So keep the app to the read scopes above. The tool reads the app's own
+grants (needs `okta.appGrants.read`, which Okta lets only a Super Administrator app read) in the connection test and once a day, and refuses to run if it
+sees a write scope. With Read-only Administrator it cannot read them and says "Could not check this app's granted scopes (its role cannot read them).
+Make sure it has only read scopes." That is a warning, not an error. Okta's organisation setting **"Public client app admins"** can assign the Super
+Administrator role to an app automatically once scopes are granted: check the app's roles after you grant the scopes.
+
+Good to know:
+- **Shared environments.** People an environment is shared with act through the server with the environment's credential, exactly as with a token. They
+  never see the key, and only the environment's owner or an administrator can change the sign-in or make a key.
+- **Each token is an Okta System Log event.** The tool gets a new token about once an hour while it is in use, so the System Log shows a matching event.
+- **The key does not expire.** An API token stops working after 30 days of no use; a key does not. The panel shows the key's age and reminds you after a
+  year. A restore on a new server, or a lost credential store, needs a new key. On a server the keyring file and its unlock password are the key: back
+  them up separately. Deleting the environment in the tool does not remove the app or its public key in Okta: remove them there too.
+- **If Okta refuses the sign-in** the tool does not fall back to a stored API token. It says what failed, and "Test the Okta connection" shows each
+  feature's result.
+- **Changes in Okta** (the Folder Builder add-on) still need an API token: the OIDC app is read-only.
 
 ## Notes for the administrators
 
