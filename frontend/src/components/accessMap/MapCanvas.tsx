@@ -65,7 +65,7 @@ export function MapCanvas(p: CanvasProps) {
     const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? colOf(it.v.node) : it.type === 'note' ? cols.index.user : childColumn(items, it, colOf) }))
     const extra = items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0
     const ncols = Math.max(cols.kinds.length, ...li.map(i => i.column + 1))
-    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra), p.forExport ? EXPORT_ROW_H : undefined, !!cc) })(), nodeItems: items }
+    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra), p.forExport ? EXPORT_ROW_H : undefined, !p.forExport) })(), nodeItems: items }
   }, [items, dir, rootKind, hasOkta, tree.nodes, tree.rootPath, width, p.forExport])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
 

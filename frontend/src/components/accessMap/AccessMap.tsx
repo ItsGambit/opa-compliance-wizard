@@ -428,7 +428,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
     <div ref={wrap} className="flex flex-col gap-3" data-testid="access-map">
       <StartPicker environment={environment} asOf={asOf} kind={pickKind} onKind={setPickKind} dir={dir} start={start} rootLabel={root?.label ?? null} rootContainer={root?.container}
         onStart={(key, d, container) => setStart(key, d, container)} onDir={d => onRoute({ start, dir: d, asOf })} onAsOf={v => onRoute({ start, dir, asOf: v || null })}
-        view={view} onView={setView} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
+        view={view} onView={v => { setView(v); if (v === 'map' && compact) setTimeout(() => wrap.current?.querySelector('[data-testid="map-canvas"]')?.scrollIntoView?.({ block: 'start' }), 80) }} canExport={state === 'ok' && !!totals} onExport={k => (k === 'csv' ? void exportCsv() : void exportImage(k))} busy={busy} />
 
       {state === 'idle' && <div className="card p-6 text-sm text-text-dim" role="status">Pick a person, a group, a policy or a server above to see every configured path to the other end of the chain. {CONFIG_SHORT}.</div>}
       {state === 'loading' && <div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the map…</div>}

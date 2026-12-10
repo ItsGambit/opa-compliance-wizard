@@ -127,7 +127,7 @@ export function layoutTree(items: LayoutItem[], columns = 5, extraRight = 0, gap
   }
   const roots = items.filter(i => !i.parent)
   roots.forEach(r => place(r.path))
-  // a start with a big subtree sits at the top of its column (row 0), not half way down it, so the first screen shows it and its children
+  // the start sits at the top of its column (row 0), not half way down a tall subtree, so the first screen shows it and its children
   if (rootAtTop) for (const r of roots) pos[r.path].y = PAD_TOP + HEADER_H
   const links: { from: string; to: string }[] = []
   for (const it of items) if (it.parent) links.push({ from: it.parent, to: it.path })
