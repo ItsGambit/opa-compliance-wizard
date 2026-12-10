@@ -15,7 +15,11 @@ never by root's own code path directly). It:
      files, every file matched to the signed manifest);
   4. builds the virtual environment there with
      `pip install --require-hashes -r requirements.lock`;
-  5. writes staging/<version>/.staged LAST: a release directory without it is
+  5. (5.62.0) for every add-on installed on this server, fetches (or adopts from the handoff) the add-on package for this version into
+     upgrade/artifacts/ and verifies it with the same trust list; the signed manifest of the release must list it. Root repeats
+     every check and installs it before anything is switched (ocw_addon.carry_over). A package that cannot be had stops the
+     staging with nothing changed;
+  6. writes staging/<version>/.staged LAST: a release directory without it is
      incomplete and is deleted and redone on the next attempt.
 
 This account is NOT trusted and cannot write releases/ (root-owned): root moves
@@ -38,20 +42,23 @@ import sys
 import time
 from pathlib import Path
 
+from . import addon_verify as addonlib
 from . import check
 from . import keys as keylib
 from . import verify as verifylib
 
 CODES = {"signature_invalid", "key_unknown", "version_not_newer", "hash_mismatch", "name_mismatch", "version_mismatch", "too_old",
          "disk_space", "pip_failed", "stage_failed", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
-         "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "download_failed"}
+         "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "download_failed", "addon_unavailable", "file_not_allowed",
+         "unknown_addon"}
 _VERIFY_CODE = {"bad_signature": "signature_invalid", "bad_trusted_comment": "signature_invalid", "malformed": "signature_invalid",
                 "legacy_signature": "signature_invalid", "key_mismatch": "signature_invalid", "unknown_key": "key_unknown",
                 "not_newer": "version_not_newer", "file_mismatch": "hash_mismatch", "unsafe_path": "bad_release",
                 "unsafe_member": "bad_release", "bad_archive": "bad_release", "bad_manifest": "bad_release",
                 "missing_member": "bad_release", "bad_member": "bad_release", "unreadable": "bad_artifact",
                 "no_key_pinned": "no_key_pinned", "retired_key": "retired_key", "revoked_key": "revoked_key",
-                "wrong_role": "wrong_role", "keys_changed": "keys_changed", "unknown_alg": "unknown_alg"}
+                "wrong_role": "wrong_role", "keys_changed": "keys_changed", "unknown_alg": "unknown_alg",
+                "file_not_allowed": "file_not_allowed", "unknown_addon": "unknown_addon"}
 
 
 class StageError(Exception):
@@ -78,6 +85,63 @@ def _adopt_handoff(opt, art_dir, version):
         shutil.copyfile(hand / n, tmp)
         os.replace(tmp, art_dir / n)
     return True
+
+
+def _installed_addons(opt):
+    """Names of the add-ons that have a folder under <opt>/addons (root-owned; readable here)."""
+    root = Path(os.environ.get("OCW_ADDONS_DIR") or (opt / "addons"))
+    try:
+        return sorted(n for n in os.listdir(root) if n in addonlib.ADDONS and (root / n).is_dir() and not (root / n).is_symlink())
+    except OSError:
+        return []
+
+
+def _adopt_addon_handoff(opt, art_dir, name, version):
+    hand = Path(os.environ.get("OCW_HANDOFF_DIR", str(opt / "handoff")))
+    names = (addonlib.package_file_name(name, version), addonlib.package_file_name(name, version) + ".minisig")
+    if not all((hand / n).is_file() and not (hand / n).is_symlink() for n in names):
+        return False
+    art_dir.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        tmp = art_dir / (n + ".part")
+        shutil.copyfile(hand / n, tmp)
+        os.replace(tmp, art_dir / n)
+    return True
+
+
+def _stage_addons(opt, art_dir, info, kl, version):
+    """5.62.0: the add-on packages that go with this release, for every add-on installed here. Raises StageError."""
+    for name in _installed_addons(opt):
+        listed = (info.manifest.get("addons") or {}).get(name)
+        fname = addonlib.package_file_name(name, version)
+        if not isinstance(listed, dict) or listed.get("file") != fname:
+            raise StageError("addon_unavailable", f"release {version} has no package for the {name} add-on that is installed here, so it cannot "
+                             f"be carried over. To upgrade without it: sudo ocw-updater addon uninstall {name}")
+        tar_path, sig_path = art_dir / fname, art_dir / (fname + ".minisig")
+        _adopt_addon_handoff(opt, art_dir, name, version)
+        if not (tar_path.exists() and sig_path.exists()):
+            base = (os.environ.get("OPA_RELEASE_BASE_URL") or check.DEFAULT_RELEASE_DOWNLOAD_BASE).rstrip("/")
+            hosts = check.GITHUB_HOSTS if not os.environ.get("OPA_RELEASE_BASE_URL") else check.hosts_for(base)
+            for fn in (fname, fname + ".minisig"):
+                got = check.fetch(f"{base}/v{version}/{fn}", hosts, None, check.USER_AGENT, max_bytes=addonlib.MAX_ADDON_BYTES,
+                                  timeout=120, accept="application/octet-stream")
+                if got.status != "ok":
+                    raise StageError("addon_unavailable", f"could not download {fn}: {got.detail or got.code}. Bring the add-on package next to "
+                                     "the release file and use `ocw-updater stage <release file>`, or remove the add-on first.")
+                tmp = art_dir / (fn + ".part")
+                tmp.write_bytes(got.body)
+                os.replace(tmp, art_dir / fn)
+        try:
+            checked = addonlib.verify_addon(str(tar_path), str(sig_path), kl, name, version)
+        except (addonlib.AddonVerifyError, keylib.KeyListError) as exc:
+            for p in (tar_path, sig_path):
+                try:
+                    os.replace(p, str(p) + ".rejected")
+                except OSError:
+                    pass
+            raise StageError(_VERIFY_CODE.get(getattr(exc, "code", ""), "signature_invalid"), str(exc))
+        if checked.sha256 != listed.get("sha256"):
+            raise StageError("hash_mismatch", f"the {name} add-on package is not the one the signed release lists")
 
 
 def _relocate_venv(venv, old_root, new_root):
@@ -185,6 +249,7 @@ def stage(version):
         raise StageError(_VERIFY_CODE.get(getattr(exc, "code", ""), "signature_invalid"), str(exc))
     if info.version != version:
         raise StageError("version_mismatch", f"asked for {version} but the file is {info.version}")
+    _stage_addons(opt, art_dir, info, kl, version)   # 5.62.0
     marker = target / ".staged"
     if marker.exists():
         return info

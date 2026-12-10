@@ -18,6 +18,7 @@ Fixes:
 import pytest
 
 import create_secret_folders as engine
+import ocw_addon_folder_builder.policy as fb_policy
 
 FOLDER_A = "folder-a-id"
 FOLDER_B = "folder-b-id"
@@ -44,7 +45,7 @@ def _folder_selector(folder_id, name="Folder"):
 
 def test_replacing_a_single_target_rule_works_normally():
     policy = _policy_with_rule([_folder_selector(FOLDER_A)])
-    engine.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True})
+    fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True})
     assert len(policy["rules"]) == 1
     assert policy["rules"][0]["name"] == "new-name"
 
@@ -54,8 +55,8 @@ def test_multi_target_rule_raises_instead_of_silently_dropping_other_folders():
     and B. Assigning access to A alone must refuse, not silently narrow
     the rule to A and drop B's access."""
     policy = _policy_with_rule([_folder_selector(FOLDER_A), _folder_selector(FOLDER_B)])
-    with pytest.raises(engine.MultiTargetRuleError):
-        engine.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True})
+    with pytest.raises(fb_policy.MultiTargetRuleError):
+        fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True})
     # Nothing was mutated -- the raise happens before any rule is touched.
     assert len(policy["rules"]) == 1
     assert len(policy["rules"][0]["resource_selector"]["selectors"]) == 2
@@ -68,14 +69,14 @@ def test_non_mfa_condition_on_the_matched_rule_is_always_preserved():
     gateway_condition = {"condition_type": "gateway", "condition_value": {"_type": "gateway", "gateway_id": "gw-1"}}
     policy = _policy_with_rule([_folder_selector(FOLDER_A)], conditions=[gateway_condition])
 
-    engine.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True}, mfa=None)
+    fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True}, mfa=None)
 
     assert gateway_condition in policy["rules"][0]["conditions"]
 
 
 def test_mfa_true_adds_an_mfa_condition():
     policy = _policy_with_rule([_folder_selector(FOLDER_A)])
-    engine.upsert_folder_rule_in_policy(
+    fb_policy.upsert_folder_rule_in_policy(
         policy, FOLDER_A, "Folder A", "new-name", {"list": True},
         mfa={"reauth_seconds": 1800, "acr_values": "urn:okta:loa:2fa:any"},
     )
@@ -93,7 +94,7 @@ def test_mfa_false_clears_an_existing_mfa_condition_but_keeps_others():
     gateway_condition = {"condition_type": "gateway", "condition_value": {"_type": "gateway", "gateway_id": "gw-1"}}
     policy = _policy_with_rule([_folder_selector(FOLDER_A)], conditions=[mfa_condition, gateway_condition])
 
-    engine.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True}, mfa=None)
+    fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-name", {"list": True}, mfa=None)
 
     conditions = policy["rules"][0]["conditions"]
     assert gateway_condition in conditions
@@ -102,7 +103,7 @@ def test_mfa_false_clears_an_existing_mfa_condition_but_keeps_others():
 
 def test_creating_a_new_rule_in_an_empty_policy_is_unaffected():
     policy = {"name": "P", "rules": []}
-    engine.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-rule", {"list": True})
+    fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_A, "Folder A", "new-rule", {"list": True})
     assert len(policy["rules"]) == 1
     assert policy["rules"][0]["conditions"] == []
 
@@ -111,7 +112,7 @@ def test_appending_a_rule_for_an_unrelated_folder_does_not_touch_the_existing_on
     gateway_condition = {"condition_type": "gateway", "condition_value": {"_type": "gateway", "gateway_id": "gw-1"}}
     policy = _policy_with_rule([_folder_selector(FOLDER_A)], conditions=[gateway_condition])
 
-    engine.upsert_folder_rule_in_policy(policy, FOLDER_B, "Folder B", "second-rule", {"list": True})
+    fb_policy.upsert_folder_rule_in_policy(policy, FOLDER_B, "Folder B", "second-rule", {"list": True})
 
     assert len(policy["rules"]) == 2
     assert policy["rules"][0]["conditions"] == [gateway_condition]  # original untouched

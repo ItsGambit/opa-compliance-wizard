@@ -96,6 +96,24 @@ What they hold, who can read them and what leaves the server:
   warnings and above under the host's settings; a destination's own retention of the alerts it receives. The logs and diagnostics are
   not signed or hash-chained, so they are not evidence.
 
+## What the tool can change in your tenant (5.62.0)
+
+**Nothing, as installed.** The main download contains no code that creates, changes or deletes anything in OPA or Okta. Its connections to
+both refuse every request that is not a read. The only two requests that are not reads create nothing in OPA or Okta: the OPA step that trades
+the service key for a token (allowed for its own address only, inside the guard), and, on a server, the sign-in gate's OpenID code exchange
+with Okta (outside the guard, a POST that signs a person in). A refusal is logged and counted, and a check in every release (a scan of the
+files that ship, and a run against a transport that fails on any other method) checks it.
+
+**The Folder Builder add-on** is the part that creates, changes and deletes. It is a separate download, signed with the same release key
+(the signed note names the add-on and the version of the tool it is for), checked before it is unpacked and at every start, installed only
+by someone with root on the server (or the owner of the computer) and turned on by an administrator with a fresh second factor. For a
+new setup it uses a credential of its own. Environments of an install that used Folder Builder before 5.62.0 keep using their reporting
+credential for writing, labelled as such, until a write credential is entered. On a server every change needs a second factor at most
+10 minutes old. It runs inside
+the same server process: this is separation by design and by review, not a sandbox, and the add-on's code is as trusted as the tool's.
+The least OPA role and Okta role that are enough have **not been documented yet**; give each credential the narrowest access you can.
+See [The Folder Builder add-on](docs/folder-builder-addon.md).
+
 ## Deployment modes
 
 What a report is about depends on how the tool runs. Four situations exist,

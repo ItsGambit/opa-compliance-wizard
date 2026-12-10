@@ -81,6 +81,8 @@ interface Props {
   canAdmin?: boolean
   /** 5.51.0: the Overview's counts are also for archive viewers (view_archive + live_read on the active environment), not only administrators. */
   canViewOverview?: boolean
+  /** 5.62.0: the Folder Builder add-on is on. When it is not, the Build group is not drawn at all (no greyed entry, no badge). */
+  folderBuilder?: boolean
   /** Admin-only (5.46.0): how many updates the (opt-in) check found, shown as a count badge on the Updates item. */
   updateCount?: number
   /** Below md the menu is a drawer, opened by the top bar's menu button. */
@@ -169,6 +171,7 @@ export function SideNav({
   onReportsSubTabChange,
   canAdmin,
   canViewOverview,
+  folderBuilder,
   updateCount,
   drawerOpen,
   onDrawerClose,
@@ -265,9 +268,11 @@ export function SideNav({
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'evidence_package'} label="Evidence package" icon={PackageCheck} onClick={reports('evidence_package')} collapsed={collapsed} />
         </Group>
 
-        <Group label="Build" collapsed={collapsed}>
-          <NavItem active={activeTab === 'builder'} label="Folder Builder" icon={FolderTree} onClick={go(() => onTabChange('builder'))} collapsed={collapsed} />
-        </Group>
+        {folderBuilder && (
+          <Group label="Build" collapsed={collapsed}>
+            <NavItem active={activeTab === 'builder'} label="Folder Builder" icon={FolderTree} onClick={go(() => onTabChange('builder'))} collapsed={collapsed} />
+          </Group>
+        )}
 
         <Group label="Admin" collapsed={collapsed}>
           {canAdmin && (

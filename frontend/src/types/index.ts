@@ -166,6 +166,31 @@ export interface SettingsStatus {
   local_notice: string | null
 }
 
+/** 5.62.0: one add-on's state (GET /api/addons). Anyone signed in gets `active`; administrators get the rest. */
+export interface AddonStatus {
+  name: string
+  title: string
+  active: boolean
+  enabled: boolean
+  installed?: boolean
+  version?: string | null
+  state?: 'not_installed' | 'off' | 'on' | 'refused'
+  reason?: string | null
+  reason_text?: string | null
+  signed_by?: string | null
+  core_version?: string
+  other_versions?: string[]
+  /** Folder Builder only, while it is on: whether a change needs a fresh MFA, and how long the caller's unlock has left. */
+  unlock?: { required: boolean; seconds_left: number }
+}
+
+export interface AddonsResponse {
+  addons: Record<string, AddonStatus>
+  mode: 'hosted' | 'local'
+  /** Administrators only: requests that were not reads and that the tool's transport refused (always 0 unless something is wrong). */
+  refused_writes?: number
+}
+
 /** One archive left behind by a deleted environment (DATA-12). */
 export interface OrphanedArchive {
   environment_id: string

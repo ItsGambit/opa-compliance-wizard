@@ -6,6 +6,7 @@ import { STATUS_POLL_SECONDS } from '../types/observability'
 import type { AuditLogEntry, OktaEntity } from '../types'
 import {
   fetchAccessControl,
+  fetchAddons,
   fetchAdConnectionDiscoveryConfig,
   fetchBanner,
   fetchCsvFiles,
@@ -141,6 +142,16 @@ export function useUpgradeNotice(pollMs?: number) {
     // 5.53.0: the Updates page asks every 2 s while an upgrade runs, so its step list keeps moving when the status is locked.
     refetchInterval: pollMs ?? 60_000,
     ...(pollMs ? { retry: false, refetchIntervalInBackground: true } : {}),
+  })
+}
+
+/** 5.62.0: which add-ons are on. Read by the menu and the Folder Builder page; refetched on focus so a turned-off add-on goes away. */
+export function useAddons() {
+  return useQuery({
+    queryKey: ['addons'],
+    queryFn: fetchAddons,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
   })
 }
 

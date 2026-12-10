@@ -16,9 +16,9 @@ export type PermissionsDraft = {
 }
 /** The screens a Settings unlock can return to (the one the user was opening, or had open when the window ran out). */
 export type SettingsUnlockReopen =
-  | 'settings' | 'updates' | 'environments' | 'shared_permissions' | 'orphaned_archives' | 'access_control' | 'banner' | 'sync_schedule' | 'logging' | 'alerting'
+  | 'settings' | 'updates' | 'environments' | 'shared_permissions' | 'orphaned_archives' | 'access_control' | 'banner' | 'sync_schedule' | 'logging' | 'alerting' | 'addons'
 const UNLOCK_REOPEN: readonly string[] = [
-  'settings', 'updates', 'environments', 'shared_permissions', 'orphaned_archives', 'access_control', 'banner', 'sync_schedule', 'logging', 'alerting',
+  'settings', 'updates', 'environments', 'shared_permissions', 'orphaned_archives', 'access_control', 'banner', 'sync_schedule', 'logging', 'alerting', 'addons',
 ]
 
 export type PendingStepUp =
@@ -63,7 +63,7 @@ export type PendingStepUp =
       /** Access control input (5.53.0: restored after a Settings unlock). */
       accessControlDraft?: AccessControlConfig
       /** Which screen to reopen if the change wasn't applied. */
-      reopen?: 'environments' | 'orphaned_archives' | 'shared_permissions' | 'updates' | 'banner' | 'access_control' | 'logging' | 'alerting'
+      reopen?: 'environments' | 'orphaned_archives' | 'shared_permissions' | 'updates' | 'banner' | 'access_control' | 'logging' | 'alerting' | 'addons' | 'builder'
     }
 
 /** The approvals the server knows (serve.py ENV_CHANGE_ACTION_TYPES, plus the Access Control save). Documentation for readers
@@ -72,6 +72,7 @@ export type StepUpActionType =
   | 'environment.upsert' | 'environment.share' | 'environment.delete' | 'sync_schedule.update' | 'sync.reset_watermark'
   | 'sync.import_csv' | 'archive.purge' | 'shared_permissions.update' | 'upgrade.settings' | 'upgrade.request'
   | 'banner.update' | 'settings.unlock' | 'evidence_package.build' | 'access_control.update' | 'logs.settings_update' | 'alerts.settings_update'
+  | 'addon.enable' | 'addon.disable' | 'folder_builder.unlock'
 
 const KEY = 'opa.pendingStepUp'
 /** Forget a draft older than the server's own pending-action lifetime. */
@@ -167,7 +168,7 @@ export function restoreFromUnlock(pending: Extract<PendingStepUp, { kind: 'setti
  * draft reopens that environment's sync settings; everything else reopens its own section, the environments table by default. */
 export function settingsRouteForRestore(restore: Extract<PendingStepUp, { kind: 'environment_change' }>): { section: string; env: string | null } {
   const reopen = restore.reopen
-  if (reopen === 'access_control' || reopen === 'shared_permissions' || reopen === 'banner' || reopen === 'orphaned_archives' || reopen === 'logging' || reopen === 'alerting') return { section: reopen, env: null }
+  if (reopen === 'access_control' || reopen === 'shared_permissions' || reopen === 'banner' || reopen === 'orphaned_archives' || reopen === 'logging' || reopen === 'alerting' || reopen === 'addons') return { section: reopen, env: null }
   const id = restore.syncDraft?.environmentId
   return { section: 'environments', env: id && /^[A-Za-z0-9_.-]{1,64}$/.test(id) ? id : null }
 }

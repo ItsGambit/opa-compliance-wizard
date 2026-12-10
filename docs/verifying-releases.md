@@ -158,6 +158,17 @@ is checked with minisign.
 An evidence package's checking program has its own checksum, published with each release. See
 [Evidence packages](evidence-package.md#what-to-send).
 
+## The add-on package
+
+From 5.62.0 a release has a second signed file, `ocw-addon-folder-builder-X.Y.Z.tar.gz` with its `.minisig` (the Folder Builder
+add-on; see [The Folder Builder add-on](folder-builder-addon.md)). It is signed with the **same key** and checked by the same rules,
+with these differences: its signed comment names the add-on and the version of the tool it is for
+(`file=... version=X.Y.Z sha256=... addon=folder-builder core=X.Y.Z`), so a release signature is not accepted as an add-on and an add-on
+signature is not accepted as a release; it must be the same version as the tool it is installed next to; and it may contain only an
+add-on's own files. The installers do all of this themselves (`sudo ocw-updater addon install`, `python launch.py addon install`).
+By hand, with minisign, as for the release: `minisign -Vm ocw-addon-folder-builder-X.Y.Z.tar.gz -P <the release key's line>`, and read the
+trusted comment it prints.
+
 ## If the signing key is compromised
 
 The project holds two keys in different places: a **primary** that signs releases and a **standby** that can only sign a *revocation*.

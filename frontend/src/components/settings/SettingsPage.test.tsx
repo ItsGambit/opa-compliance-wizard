@@ -47,10 +47,10 @@ function page(over: Partial<React.ComponentProps<typeof SettingsPage>> = {}) {
 }
 
 describe('who sees which section', () => {
-  it('an ordinary user sees Environments and About only; canAdmin adds five; isAdmin adds Access control', () => {
+  it('an ordinary user sees Environments and About only; canAdmin adds six; isAdmin adds Access control', () => {
     expect(visibleSections({})).toEqual(['environments', 'about'])
-    expect(visibleSections({ canAdmin: true })).toEqual(['environments', 'shared_permissions', 'banner', 'logging', 'alerting', 'orphaned_archives', 'about'])
-    expect(visibleSections({ isAdmin: true, canAdmin: true })).toEqual(['environments', 'access_control', 'shared_permissions', 'banner', 'logging', 'alerting', 'orphaned_archives', 'about'])
+    expect(visibleSections({ canAdmin: true })).toEqual(['environments', 'shared_permissions', 'banner', 'logging', 'alerting', 'addons', 'orphaned_archives', 'about'])
+    expect(visibleSections({ isAdmin: true, canAdmin: true })).toEqual(['environments', 'access_control', 'shared_permissions', 'banner', 'logging', 'alerting', 'addons', 'orphaned_archives', 'about'])
   })
 
   it('the sub-navigation lists exactly the visible sections as links with one aria-current', async () => {
@@ -93,7 +93,7 @@ describe('the page', () => {
     expect(screen.queryByText(/orphaned archives/i)).toBeNull()
     cleanup()
     page({ isAdmin: true, canAdmin: true })
-    expect(screen.getByText(/^Sections: Environments, Access control, Shared permissions, Announcement banner, Logging, Alerting, Orphaned archives and About\./)).toBeTruthy()   // proper names keep their capitals
+    expect(screen.getByText(/^Sections: Environments, Access control, Shared permissions, Announcement banner, Logging, Alerting, Add-ons, Orphaned archives and About\./)).toBeTruthy()   // proper names keep their capitals
   })
 })
 

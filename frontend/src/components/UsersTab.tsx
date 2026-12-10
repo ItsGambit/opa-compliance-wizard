@@ -1,13 +1,12 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useUserResourceAccess } from '../api/hooks'
-import { useRemoveUserFromGroup } from '../hooks/useRemoveUserFromGroup'
 import type { AccessModel, ResourceAccessInfo } from '../types'
 import { coverageNote } from '../utils/accessEvidence'
 import { aggregateResources, countLabel, sectionsByType, trackedRequests, type AccessLookup } from '../utils/accessResources'
 import { policiesUsingGroup, rulesGrantedToGroupIds } from '../utils/policy'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
 import { GrantsMain } from './explorer/GrantsMain'
-import { GroupRemoveControl } from './explorer/GroupRemoveControl'
+import { GroupRemoveSlot } from './GroupRemoveSlot'
 import { RailGroupsExpander } from './explorer/RailGroupsExpander'
 import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { UserDetail } from './explorer/UserDetail'
@@ -107,25 +106,17 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
 
   const ex = useGrantsExplorer({ resources, lookup: accessLookup, resetKey: user?.id ?? '' })
 
-  // Group removal: one mutation for the screen; the confirm step lives in
-  // each GroupRemoveControl. The user is remembered at click time.
-  const removingUserRef = useRef<string | null>(null)
-  const removeMutation = useRemoveUserFromGroup(groupId => {
-    if (removingUserRef.current) onUserGroupRemoved(removingUserRef.current, groupId)
-  })
+  // Group removal is a Folder Builder add-on feature: the control (and the change behind it) is only there while the add-on is on.
   const removeControl = (group: { id: string; name: string }, label: string) => {
     if (!user) return null
     return (
-      <GroupRemoveControl
+      <GroupRemoveSlot
+        groupId={group.id}
         groupName={group.name}
         userName={user.name}
         label={label}
         otherPolicyCount={policiesUsingGroup(model.policies, group.id).length - 1}
-        pending={removeMutation.isPending && removeMutation.variables?.groupId === group.id}
-        onConfirm={() => {
-          removingUserRef.current = user.id
-          removeMutation.mutate({ groupId: group.id, userName: user.name })
-        }}
+        onRemoved={groupId => onUserGroupRemoved(user.id, groupId)}
       />
     )
   }

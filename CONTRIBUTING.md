@@ -29,6 +29,17 @@ Python 3.9 is the oldest supported version and CI runs the suite on 3.9,
 Run it with `python launch.py` from the repo root (from a checkout it builds the frontend, so it needs Node.js; the
 [install guide](docs/install-computer.md) uses a release download instead, which needs none).
 
+## Core only reads (5.62.0)
+
+The main download must contain no code that creates, changes or deletes anything in OPA or Okta: that is a product claim, kept by
+`tests/test_core_read_only_5620.py` (a scan of every file that ships, and a run against a transport that fails on any method but a read). A
+feature that writes belongs in an add-on, not in core. Folder Builder is the first: its Python sits in `addon-folder-builder/`, its pages in
+`frontend/src/addons/folder-builder/`, and its tests in `tests/addon_folder_builder/`; core meets it only through `addons.py` (a fixed folder,
+a fixed name, the exact version, a signature check, routes under one prefix). None of those three folders is in the core download
+(`.gitattributes` `export-ignore`; `tools/release.py` builds the add-on package from the tag and fails the build if anything of it is left in core).
+Do not import the add-on from core. Read-only features (new reports, the Access Explorer, anything that fills the archive) stay in core and
+use `engine.OpaClient` and `engine.OktaClient`, which cannot write.
+
 ## Before opening a PR
 
 **There's a backend `pytest` suite** (`tests/`, run with

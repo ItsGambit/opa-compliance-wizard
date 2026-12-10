@@ -10,9 +10,10 @@ and an evidence package for your auditor.**
 Okta keeps its System Log for only 90 days, and most audits ask for 12 months or more. This tool reads the log (and what OPA holds)
 on a schedule, keeps it for as long as you choose, and gives you ready-made reports grouped under SOC 2 criteria. The grouping is
 labelled *proposed*; ISO 27001 and SOX are planned, not mapped. It supplies the underlying evidence; it does not produce a finished
-SOC 2, SOX or ISO 27001 report. Reports and the archive only **read** from your tenant; the separate **Folder Builder** feature is the
-part that creates OPA vault folders, resource groups, projects and access policies (from a CSV file or a visual tree), and a
-[command-line tool](docs/hosting.md#running-it-as-a-cli-instead) does the same folder creation.
+SOC 2, SOX or ISO 27001 report. Reports and the archive only **read** from your tenant, and the download contains no code that creates,
+changes or deletes anything in OPA or Okta. **Folder Builder** is a separate, signed
+[add-on](docs/folder-builder-addon.md) that you install only if you want it: it creates OPA vault folders, resource groups, projects and
+access policies (from a CSV file or a visual tree), with a credential of its own (environments that used it before 5.62.0 keep their reporting credential until one is entered) and, on a server, a fresh second factor at most 10 minutes old before any change.
 
 *An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of
 Okta, Inc.*
@@ -53,7 +54,8 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Operate a server: settings, backups, sign-in rules, second Okta org | [Hosting reference](docs/hosting.md) |
 | Watch the server's health, set up alerts, read the logs | [Monitoring OCW](docs/monitoring.md) |
 | Find out what went wrong from an error's reference, and what to send | [Troubleshooting with the diagnostics bundle](docs/troubleshooting.md) |
-| Use the command line instead of the dashboard | [CLI guide](docs/hosting.md#running-it-as-a-cli-instead) |
+| Install or remove the Folder Builder add-on, and what it can change | [The Folder Builder add-on](docs/folder-builder-addon.md) |
+| Use the command line instead of the dashboard | [CLI guide (Folder Builder add-on)](docs/hosting.md#running-it-as-a-cli-instead) |
 | Look up an Okta/OPA API quirk | [API notes](docs/api-notes.md) |
 | See what changed between versions | [CHANGELOG.md](CHANGELOG.md) |
 | Publish a release (maintainers) | [Releasing](docs/releasing.md) |
@@ -81,7 +83,7 @@ or preview org, read the code yourself, and report anything worrying privately (
 ## No warranty
 
 This tool is provided **as-is, with no warranty of any kind** (see [LICENSE](LICENSE), MIT). It creates and deletes real objects in
-your OPA/Okta tenant through real API calls when you use Folder Builder. **You are responsible for reviewing what it does before you
+your OPA/Okta tenant through real API calls when you use the Folder Builder add-on. **You are responsible for reviewing what it does before you
 run it against a production environment**, and you assume all risk of using it. The same notice is shown in the dashboard under
 **About** (**Settings** › **About** in the sidebar).
 

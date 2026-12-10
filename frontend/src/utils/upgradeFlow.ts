@@ -59,6 +59,7 @@ export const UPDATER_REASON_CODES = [
   'too_many_failures', 'version_failed_before', 'in_flight', 'bad_release', 'bad_artifact', 'revoked_key', 'retired_key', 'wrong_role', 'no_key_pinned',
   'keys_changed', 'unknown_alg', 'no_trust', 'bad_trust', 'internal_error', 'needs_install_sh', 'confirm_required', 'rollback_unavailable', 'no_backup',
   'action_unsupported', 'prune_refused', 'target_changed', 'needs_operator', 'archive_damaged', 'archive_restored', 'app_start_failed',
+  'addon_unavailable', 'file_not_allowed', 'unknown_addon',
 ] as const
 
 /** Plain-language reason for a stable reason code, as a clause ("the release signature did not verify"). Since 5.51.0 the updater writes its own
@@ -99,6 +100,8 @@ export function describeReason(code: string | null | undefined): string {
     case 'archive_damaged': return 'the archive was found damaged after the previous version stopped and could not be restored automatically'
     case 'archive_restored': return 'the archive was damaged after the previous version stopped; the backup from this upgrade was put back and the previous version is still running'
     case 'app_start_failed': return 'the new version could not start'
+    case 'addon_unavailable': return 'the Folder Builder add-on for the new version could not be fetched, so nothing was changed; retry, or remove the add-on first'
+    case 'file_not_allowed': case 'unknown_addon': return 'the add-on package was refused because of what it contains or what it is called'
     case 'interrupted': return 'the updater was interrupted (power loss or kill) before finishing'
     case 'failed_before': case 'version_failed_before': return 'this version failed before; an operator must clear the failure on the server first'
     case 'too_many_failures': return 'upgrades are paused after two failed attempts'

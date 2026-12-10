@@ -3,13 +3,16 @@
 open files, threads or memory grow past a budget. A leak (the 5.58.0/5.58.1 incident: ~500 leaked database connections in
 9 hours) shows up here in minutes instead of in production.
 
-    python tools/soak.py [--root DIR] [--seconds 600] [--threads 8]
+    python tools/soak.py [--root DIR] [--seconds 600] [--threads 8] [--addon-package ocw-addon-NAME-X.Y.Z.tar.gz]
 
 --root is the folder holding the release's server/serve.py (default: this checkout; for a release, the extracted tarball).
+--addon-package (5.62.0) also installs that add-on package (signed for this run by a throwaway key, pinned only in the scratch release) next to the server, turns it on, and sends every method to every route
+it registers (a release soaks twice: core alone, then core with the add-on on; the real signature is made after the soak passes).
 The routes come from tests/test_http_authz_matrix.py (which another test pins to the router table, so a new route cannot be
 missed). Exit code 0 = within budget, 1 = over budget (or the server died), 2 = could not run. Linux or macOS."""
 import argparse
 import importlib.util
+import json
 import os
 import random
 import socket
@@ -76,8 +79,90 @@ def _read_proc(pid):
     return fds, threads, rss
 
 
-def run(root, seconds=600, threads=8, out=print):
+def addon_requests(package):
+    """[(method, path, body)] the add-on says it should be soaked with, read from its own package (never imported by the server)."""
+    import tarfile
+    with tempfile.TemporaryDirectory(prefix="opa-soak-addon-") as d:
+        with tarfile.open(package, "r:gz") as tar:
+            member = next(m for m in tar if m.name.endswith("/soak_requests.py"))
+            if not member.isreg() or member.size > 100_000 or ".." in member.name or member.name.startswith("/"):
+                raise SystemExit("soak: the add-on package's soak_requests.py is not a plain small file")
+            (Path(d) / "soak_requests.py").write_bytes(tar.extractfile(member).read())
+        spec = importlib.util.spec_from_file_location("_soak_requests", Path(d) / "soak_requests.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return list(mod.REQUESTS)
+
+
+def _throwaway_signed_copy(package, root, scratch):
+    """The soak runs BEFORE the release is signed, so the package it is given has no signature yet. This makes a copy signed by a key
+    that exists only for this run, and pins that key in the scratch copy of the release it soaks (never in a checkout). The package's
+    bytes, and the verifier and loader that check it, are the real ones; only whose key signs it differs."""
+    sys.path.insert(0, str(REPO))
+    sys.path.insert(0, str(REPO / "tools"))
+    import json as _json
+    import tarfile
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import signing_backends as sb
+    from server.updater import minisign
+    key = Ed25519PrivateKey.generate()
+    spki = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    entry = sb.ed25519_entry_from_spki(spki, "5.0.0")
+
+    class _Local(sb.RawSignerBackend):
+        key_id = entry["key_id"]
+
+        def sign_raw(self, message):
+            return key.sign(message)
+
+    keys_file = Path(root) / "server" / "release_keys.json"
+    kl = _json.loads(keys_file.read_text(encoding="utf-8"))
+    kl["keys"].append(entry)
+    keys_file.write_text(_json.dumps(kl), encoding="utf-8")
+    src = Path(package)
+    copy = Path(scratch) / src.name
+    copy.write_bytes(src.read_bytes())
+    with tarfile.open(copy, "r:gz") as tar:
+        manifest = _json.loads(tar.extractfile("manifest.json").read())
+    _prehash, sha256, _ = minisign.hash_file(copy)
+    comment = (f"file={copy.name} version={manifest['version']} sha256={sha256} addon={manifest['addon']} core={manifest['core_version']}"
+               + (f" timestamp={manifest['built_at']}" if manifest.get("built_at") else ""))
+    _Local().sign_file(copy, comment, str(copy) + ".minisig")
+    return copy
+
+
+def install_addon(root, package, addons_dir, data_dir):
+    """Install and turn on the package the way an administrator would, with the release's own code (so its verifier and its key list
+    are what is tested): returns None, or a message when it did not work."""
+    if Path(root).resolve() == REPO.resolve():
+        return "refusing to pin a throwaway key in a checkout: soak a built release (release.py soak) instead"
+    with tempfile.TemporaryDirectory(prefix="opa-soak-sign-") as scratch:
+        try:
+            pkg = _throwaway_signed_copy(package, root, scratch)
+        except Exception as exc:  # noqa: BLE001
+            return f"could not sign the package for this run: {exc}"
+        code = (
+            "import sys, os\n"
+            "sys.path.insert(0, os.getcwd())\n"
+            "import create_secret_folders as engine\n"
+            "from server.updater import addon_install, keys\n"
+            "tar, sig, name, root = sys.argv[1:5]\n"
+            "info = addon_install.install(tar, sig, name, engine.SCRIPT_VERSION, root, keys.effective_key_list())\n"
+            "import addons\n"
+            "addons.enable(name, actor='soak')\n"
+            "print('installed', info.version)\n"
+        )
+        proc = subprocess.run([sys.executable, "-c", code, str(pkg), str(pkg) + ".minisig", "folder-builder", str(addons_dir)], cwd=str(root),
+                              env=dict(os.environ, OPA_WIZARD_SKIP_DOTENV="1", OPA_DATA_DIR=str(data_dir), OCW_ADDONS_DIR=str(addons_dir), OCW_SOAK="1",
+                                       PYTHONDONTWRITEBYTECODE="1"),
+                              capture_output=True, text=True)
+    return None if proc.returncode == 0 else (proc.stderr or proc.stdout)[-400:]
+
+
+def run(root, seconds=600, threads=8, out=print, addon_package=None):
     paths = route_samples()
+    extra = []
     tmp = tempfile.mkdtemp(prefix="opa-soak-")
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -91,6 +176,14 @@ def run(root, seconds=600, threads=8, out=print):
         out("soak: could not seed the Access map data: " + seeded.stderr.strip()[-300:])
         return 2
     paths = paths + MAP_PATHS
+    if addon_package:
+        extra = addon_requests(addon_package)
+        problem = install_addon(root, addon_package, Path(tmp) / "addons", tmp)
+        if problem:
+            out("soak: could not install the add-on package: " + problem)
+            return 2
+        env["OCW_ADDONS_DIR"] = str(Path(tmp) / "addons")
+        env["OCW_SOAK"] = "1"
     proc = subprocess.Popen([sys.executable, str(Path(root) / "server" / "serve.py"), "--port", str(port), "--no-browser"],
                             env=env, cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
@@ -126,7 +219,13 @@ def run(root, seconds=600, threads=8, out=print):
             rnd = random.Random()
             while not stop.is_set():
                 try:
-                    urllib.request.urlopen(urllib.request.Request(base + rnd.choice(paths), headers=HEADERS), timeout=15).read()
+                    if extra and rnd.random() < 0.4:      # the add-on's routes, every method (a 4xx answer is a pass: it is the guards working)
+                        method, path, body = rnd.choice(extra)
+                        data = json.dumps(body).encode() if body is not None else None
+                        urllib.request.urlopen(urllib.request.Request(base + path, data=data, method=method,
+                                                                      headers={**HEADERS, "Content-Type": "application/json"}), timeout=15).read()
+                    else:
+                        urllib.request.urlopen(urllib.request.Request(base + rnd.choice(paths), headers=HEADERS), timeout=15).read()
                 except urllib.error.HTTPError:
                     pass
                 except Exception:
@@ -179,8 +278,9 @@ def main():
     parser.add_argument("--root", default=str(REPO))
     parser.add_argument("--seconds", type=int, default=600)
     parser.add_argument("--threads", type=int, default=8)
+    parser.add_argument("--addon-package", help="a signed add-on package to install and turn on for this run (5.62.0)")
     args = parser.parse_args()
-    sys.exit(run(args.root, args.seconds, args.threads))
+    sys.exit(run(args.root, args.seconds, args.threads, addon_package=args.addon_package))
 
 
 if __name__ == "__main__":

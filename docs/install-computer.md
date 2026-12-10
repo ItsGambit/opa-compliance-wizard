@@ -11,8 +11,8 @@ Apart from Python, if you need it, everything the tool installs goes into one fo
 - **You need help from:** your OPA administrator and your Okta administrator, for five values (see "What to have ready").
 - **You do not need:** a server, a web address, or permission to install software for the whole company.
 
-A first report only **reads** from OPA and Okta. The one part of the tool that creates or deletes things (Folder Builder) is not
-used in this guide.
+A first report only **reads** from OPA and Okta. The download contains no code that creates, changes or deletes anything there. The one
+part of the tool that does (Folder Builder) is a separate add-on that you do not install for this guide.
 
 > [!NOTE]
 > **One limit to know first.** On your own computer the daily sync only runs while the tool is open and the computer is awake. If

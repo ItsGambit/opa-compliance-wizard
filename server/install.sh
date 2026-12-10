@@ -92,7 +92,10 @@ umask 022
 # install needs the new install.sh (docs/releasing.md).
 # 5.59.0 changed no updater unit, so the marker stays: install.sh now writes the managed service drop-in (open-file limit,
 # unbuffered logs) on a fresh install and --refresh-updater, which an existing install runs once when System health asks.
-OCW_INSTALL_SH_REQUIRED_SINCE="5.53.1"
+# 5.62.0: the `ocw-updater` command gains `addon` (install and remove the Folder Builder add-on, root only). The command line wrapper
+# is rendered by this script and is not self-updated, so an existing install runs --refresh-updater once before it upgrades to 5.62.0.
+# (The release tool would raise the minimum by itself, because the wrapper changed; the marker says so out loud.)
+OCW_INSTALL_SH_REQUIRED_SINCE="5.62.0"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"

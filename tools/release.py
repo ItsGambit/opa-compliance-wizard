@@ -6,9 +6,10 @@ and Node 20.19+/22.12+). It is never run on a server and nothing in the app
 calls it.
 
     release.py build <version> [--out DIR] [--repo DIR]
-    release.py sign <ocw-version.tar.gz> --signer kms --kms-key K [--aws-profile P]   (also signs get-ocw.sh next to it)
+    release.py sign <ocw-version.tar.gz> --signer kms --kms-key K [--aws-profile P]   (also signs get-ocw.sh and the add-on package next to it)
     release.py build-offline <ocw-version.tar.gz> [--out DIR] [--python 3.12 ...] [--platform linux-x86_64 ...]
     release.py verify <ocw-version.tar.gz> <ocw-version.tar.gz.minisig> [--bootstrap get-ocw.sh [--bootstrap-sig get-ocw.sh.minisig]]
+                      [--addon ocw-addon-folder-builder-version.tar.gz --addon-sig ....minisig]
     release.py pubkey --aws-kms <key id|arn|alias> | --azure <key id URL> [--out entry.json]
     release.py rotate [--add-key entry.json] [--retire <key id>]
 
@@ -16,8 +17,8 @@ Where the keys live (decision, 5.46.0). No key is ever a file on this computer.
 The release (primary) key is an AWS KMS Ed25519 key; `sign --signer kms` calls
 KMS Sign with ED25519_SHA_512 and MessageType RAW (pure Ed25519) twice per
 signed file: once over the file's BLAKE2b-512 digest, once over signature + trusted
-comment. A release signs two files (the tarball and its get-ocw.sh), so it is
-exactly FOUR Sign calls. With `--aws-profile` the tool first makes sure there is a valid MFA-
+comment. A release signs three files (the tarball, its get-ocw.sh and, since 5.62.0, the
+Folder Builder add-on package), so it is exactly SIX Sign calls. With `--aws-profile` the tool first makes sure there is a valid MFA-
 backed IAM Identity Center session (it runs `aws sso login` if not), so nothing
 secret is stored here. The standby key (Azure Key Vault, ES256) signs
 revocations only and is used by tools/revoke.py, never from here.
@@ -54,6 +55,7 @@ from signing_backends import AwsKmsBackend, AzureKeyVaultSigner, RawSignerBacken
 from server.updater import keys as keylib  # noqa: E402
 from server.updater import minisign  # noqa: E402
 from server.updater import verify as verifylib  # noqa: E402
+from server.updater import addon_verify as addonlib  # noqa: E402
 from server.updater import offline as offlinelib  # noqa: E402
 import render_bootstrap  # noqa: E402
 
@@ -298,6 +300,129 @@ def _activator_version(files):
     return found.group(1).decode() if found else None
 
 
+# --- add-ons (5.62.0) ---------------------------------------------------------------------------------------------
+# An add-on is built in the same run as the release it belongs to (same tag, same frontend build, so the chunk hashes agree), is its
+# own tarball and is signed separately with the same key. The core tarball must hold none of it: its source folders are
+# `export-ignore` in .gitattributes and are read from the tag directly, only to build the add-on.
+ADDON_SPECS = {
+    "folder-builder": {
+        "source_dir": "addon-folder-builder",                       # <source_dir>/<package>/*.py
+        "package": "ocw_addon_folder_builder",
+        "frontend_src": "frontend/src/addons/folder-builder/",       # built with the frontend, then taken out of the core download
+        "marker": "__ocw_addon_folder_builder__",
+        "api_marker": "api/addons/folder-builder",
+    },
+}
+CHUNK_PREFIX = {"folder-builder": "addon-folder-builder-"}
+# Where the add-on's package name may appear in the core download (the loader and the verifiers name it; nothing else does).
+ADDON_NAME_ALLOWED_IN_CORE = frozenset({"addons.py", "server/updater/addon_verify.py", "server/updater/root/ocw_addon.py", "launch.py",
+                                        "tools/release.py", "tools/soak.py", "conftest.py", "pyproject.toml"})
+
+
+def _git_tree(repo, tag, path):
+    """{path: (mode, bytes)} of every regular file under `path` at the tag, read with ls-tree and cat-file (export-ignore, which
+    keeps these folders out of `git archive`, does not apply)."""
+    listing = _git(repo, "ls-tree", "-r", "-z", tag, "--", path, binary=True)
+    out = {}
+    for entry in listing.split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, sha = meta.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            raise ReleaseError(f"{name.decode()} is a link or special file; add-ons carry regular files only")
+        out[name.decode()] = (0o755 if mode == b"100755" else 0o644, _git(repo, "cat-file", "blob", sha.decode(), binary=True))
+    return out
+
+
+def addon_package_name(name, version):
+    return addonlib.package_file_name(name, version)
+
+
+def _partition_dist(dist_files, name):
+    """(core_files, addon_files): the built frontend split into what ships with the tool and what only the add-on package carries.
+    A file named for the add-on's chunk prefix is the add-on's; its names in the package are `ui/assets/<file>`."""
+    core, addon = {}, {}
+    prefix = "frontend/dist/assets/" + CHUNK_PREFIX[name]
+    for path, value in dist_files.items():
+        if path.startswith(prefix):
+            addon["ui/assets/" + path[len("frontend/dist/assets/"):]] = value
+        else:
+            core[path] = value
+    return core, addon
+
+
+def check_core_has_no_addon(files, name):
+    """The build fails if anything of the add-on is in the core download: a file from its folders, its marker or API path in a
+    built core file, or its Python package name anywhere but the loader and the verifiers."""
+    spec = ADDON_SPECS[name]
+    bad = []
+    for path, (_mode, data) in files.items():
+        if path.startswith(spec["source_dir"] + "/") or path.startswith(spec["frontend_src"]) or path.startswith("tests/addon_folder_builder/"):
+            bad.append(f"{path} (a file of the add-on)")
+        elif path.startswith("frontend/dist/") and path.endswith((".js", ".css", ".html", ".map")):
+            if spec["marker"].encode() in data or spec["api_marker"].encode() in data:
+                bad.append(f"{path} (mentions the add-on's marker or API path)")
+        elif path.endswith(".py") and not path.startswith(("tests/", "docs/")) and path not in ADDON_NAME_ALLOWED_IN_CORE:
+            if spec["package"].encode() in data:
+                bad.append(f"{path} (names the add-on's package)")
+    if bad:
+        raise ReleaseError("the core download would contain parts of the " + name + " add-on: " + "; ".join(sorted(bad)[:8]))
+
+
+def build_addon(version, name, source_files, dist_addon_files, manifest_core, commit, built_at, commit_time, out_dir):
+    """Writes ocw-addon-<name>-<version>.tar.gz and returns (path, manifest). The package holds the Python package, the built
+    interface chunks and a signed manifest; nothing else (addon_verify's allow-list is applied to the result)."""
+    spec = ADDON_SPECS[name]
+    files = {}
+    for path, (mode, data) in source_files.items():
+        rel = path[len(spec["source_dir"]) + 1:]
+        if not rel.startswith(spec["package"] + "/") or "/__pycache__/" in rel or not rel.endswith(".py"):
+            continue
+        files[rel] = (0o644, data)
+    files.update({path: (0o644, data) for path, (_m, data) in dist_addon_files.items()})
+    manifest = {"schema": 1, "addon": name, "version": version, "core_version": version, "commit": commit, "built_at": built_at,
+                "files": {p: hashlib.sha256(d).hexdigest() for p, (_m, d) in sorted(files.items())}}
+    addonlib.check_manifest(manifest, name, version, version)
+    manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    tar_path = Path(out_dir) / addonlib.package_file_name(name, version)
+    with open(tar_path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as gz, \
+            tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for rel, (mode, data) in sorted({**files, "manifest.json": (0o644, manifest_bytes)}.items()):
+            info = tarfile.TarInfo(rel)
+            info.size, info.mode, info.mtime = len(data), mode, commit_time
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(data))
+    return tar_path, manifest
+
+
+def sign_addon_file(tar_path, signer, keys_path, mini=None, require_minisign=False):
+    """Signs the add-on package (two KMS Sign calls). Trusted comment:
+    file=<name> version=<v> sha256=<hex> addon=<name> core=<v> timestamp=<built_at>."""
+    tar_path = Path(tar_path)
+    _prehash, sha256, _ = minisign.hash_file(tar_path)
+    with tarfile.open(tar_path, "r:gz") as tar:
+        manifest = json.loads(tar.extractfile("manifest.json").read())
+    name, version, built_at = manifest["addon"], manifest["version"], manifest.get("built_at")
+    if tar_path.name != addonlib.package_file_name(name, version):
+        raise ReleaseError(f"file name must be {addonlib.package_file_name(name, version)} (it is {tar_path.name})")
+    comment = f"file={tar_path.name} version={version} sha256={sha256} addon={name} core={manifest['core_version']}" + (f" timestamp={built_at}" if built_at else "")
+    sig_path = Path(str(tar_path) + ".minisig")
+    signer.sign_file(tar_path, comment, sig_path)
+    eff = keylib.effective_from(keylib.load_key_list(keys_path))
+    try:
+        info = addonlib.verify_addon(tar_path, sig_path, eff, name, version)
+    except (addonlib.AddonVerifyError, keylib.KeyListError) as exc:
+        sig_path.unlink(missing_ok=True)
+        raise ReleaseError(f"the add-on signature was made but does NOT verify against {keys_path}: {exc}\n"
+                           "The bad signature file was removed; do not upload anything.")
+    entry = next(k for k in eff["keys"] if k["key_id"] == info.key_id)
+    interop_check(tar_path, sig_path, entry, mini, require_minisign)
+    return sig_path, info
+
+
+
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
                   downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None):
     if not VERSION_RE.match(version):
@@ -324,17 +449,40 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         excerpt = excerpt.rstrip() + "\n\n" + verifier_notes_line(verifier_sha256)
     if any(n.startswith("frontend/dist/") for n in files):
         raise ReleaseError("frontend/dist is tracked in git; it must not be (it is built into the release)")
-    dist = _read_dist(frontend_dist) if frontend_dist else _build_frontend(files)
+    # 5.62.0: add-ons. Their sources are not in `files` (export-ignore); they are read from the tag here, the frontend is built WITH
+    # them (one build, so the chunk hashes agree), and the built chunks are then taken out of the core download.
+    addon_sources, addon_frontend = {}, {}
+    for aname, aspec in ADDON_SPECS.items():
+        src = _git_tree(repo, tag, aspec["source_dir"])
+        if src:
+            addon_sources[aname] = src
+            addon_frontend.update(_git_tree(repo, tag, aspec["frontend_src"]))
+    dist = _read_dist(frontend_dist) if frontend_dist else _build_frontend({**files, **addon_frontend})
+    addon_dist = {}
+    for aname in addon_sources:
+        dist, addon_dist[aname] = _partition_dist(dist, aname)
+        if not addon_dist[aname]:
+            raise ReleaseError(f"the frontend build has no chunk for the {aname} add-on (files named {CHUNK_PREFIX[aname]}*)")
     files.update(dist)
+    for aname in addon_sources:
+        check_core_has_no_addon(files, aname)
     lock = files.get("frontend/package-lock.json")
     migrations, expected_schema = _migrations_from(files)
     activator_version = _activator_version(files)
     bootstrap = _bootstrap_for(version, files)
+    built_at = built_at or now_utc()
+    commit_time = int(_git(repo, "show", "-s", "--format=%ct", commit))
+    out_dir = Path(out_dir or "release-out")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    addon_info = {}
+    for aname, src in addon_sources.items():
+        atar, amanifest = build_addon(version, aname, src, addon_dist[aname], None, commit, built_at, commit_time, out_dir)
+        addon_info[aname] = {"file": atar.name, "sha256": hashlib.sha256(atar.read_bytes()).hexdigest(), "files": len(amanifest["files"])}
     manifest = {
         "schema": 1,
         "version": version,
         "commit": commit,
-        "built_at": built_at or now_utc(),
+        "built_at": built_at,
         "min_upgrade_from": min_upgrade_from,
         "downtime_estimate_seconds": downtime_seconds,
         # Every schema migration this release's code knows (audit_store.MIGRATIONS), with the rollback_safe flag the
@@ -365,13 +513,12 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         # list; `verify --bootstrap` re-renders it from the tarball and compares). None for a tree without the template.
         "bootstrap_sha256": hashlib.sha256(bootstrap).hexdigest() if bootstrap is not None else None,
         "verifier_sha256": verifier_sha256,
+        # 5.62.0: the add-on packages built in this run (each is signed on its own; `sign` makes two KMS calls for each).
+        "addons": addon_info,
         "changelog_excerpt": excerpt,
         "files": {name: hashlib.sha256(data).hexdigest() for name, (_m, data) in sorted(files.items())},
     }
     manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
-    commit_time = int(_git(repo, "show", "-s", "--format=%ct", commit))
-    out_dir = Path(out_dir or "release-out")
-    out_dir.mkdir(parents=True, exist_ok=True)
     tar_path = out_dir / f"ocw-{version}.tar.gz"
     with open(tar_path, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as gz, \
             tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
@@ -419,6 +566,8 @@ def cmd_build(a):
     tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds,
                                        start_allowance_seconds=getattr(a, "start_allowance_seconds", None))
     print(f"Built {tar_path} ({len(manifest['files'])} files, commit {manifest['commit'][:12]})")
+    for aname, info in (manifest.get("addons") or {}).items():
+        print(f"Built {tar_path.parent / info['file']} ({info['files']} files; the {aname} add-on, signed separately)")
     if manifest.get("bootstrap_sha256"):
         print(f"Rendered {tar_path.parent / BOOTSTRAP_NAME} (sha256 {manifest['bootstrap_sha256'][:12]}...)")
     if manifest.get("verifier_sha256"):
@@ -559,11 +708,20 @@ def cmd_sign(a):
     script_path = tar_path.parent / BOOTSTRAP_NAME
     with tarfile.open(tar_path, "r:gz") as tar:
         has_template = render_bootstrap.TEMPLATE_PATH in tar.getnames()
+        core_manifest = json.loads(tar.extractfile("manifest.json").read())
     if has_template and not script_path.is_file():
         raise ReleaseError(f"{script_path} is missing: `release.py build` writes it next to the tarball, and a release publishes it. "
                            "Nothing was signed.")
     if has_template:
         check_bootstrap_against_release(tar_path, script_path)  # before any KMS call: a stale script must not cost a signature
+    # 5.62.0: every add-on package this release was built with is checked before any KMS call too, for the same reason.
+    addon_paths = {}
+    for aname in sorted(core_manifest.get("addons") or {}):
+        apath = tar_path.parent / core_manifest["addons"][aname]["file"]
+        if not apath.is_file() or hashlib.sha256(apath.read_bytes()).hexdigest() != core_manifest["addons"][aname]["sha256"]:
+            raise ReleaseError(f"{apath} is missing or is not the add-on package this release was built with (its sha256 is in the "
+                               "manifest). Nothing was signed.")
+        addon_paths[aname] = apath
     sig_path, info = sign_release_file(tar_path, signer, keys_path, a.minisign, a.require_minisign)
     print(f"Signed and self-verified with key {info.key_id}.")
     uploads = [tar_path, sig_path, tar_path.parent / "manifest.json"]
@@ -573,8 +731,12 @@ def cmd_sign(a):
         uploads += [script_path, boot_sig]
     else:
         print(f"NOTE: this tarball has no {render_bootstrap.TEMPLATE_PATH}, so there is no {BOOTSTRAP_NAME} to sign (an old release).")
+    for aname, apath in addon_paths.items():
+        asig, _ainfo = sign_addon_file(apath, signer, keys_path, a.minisign, a.require_minisign)
+        print(f"Signed and self-verified the {aname} add-on package with the same key.")
+        uploads += [apath, asig]
+    expected = (4 if has_template else 2) + 2 * len(addon_paths)
     ids = [i for i in getattr(signer, "request_ids", []) if i]
-    expected = 4 if has_template else 2
     if ids:
         print(f"KMS Sign request ids (expect exactly {expected}; keep them in the release log): " + ", ".join(ids))
     print(f"Upload these {len(uploads)} files to the GitHub release for tag v" + info.version + ":")
@@ -589,6 +751,19 @@ def cmd_verify(a):
     if a.installed_version:
         argv += ["--installed-version", a.installed_version]
     rc = verifylib.main(argv)
+    if rc == 0 and a.addon:
+        if not a.addon_sig:
+            raise ReleaseError("--addon needs --addon-sig")
+        keys = keylib.effective_from(keylib.load_key_list(a.keys or REPO / "server" / "release_keys.json"))
+        with tarfile.open(a.addon, "r:gz") as tar:
+            amanifest = json.loads(tar.extractfile("manifest.json").read())
+        info = addonlib.verify_addon(a.addon, a.addon_sig, keys, amanifest["addon"], amanifest["core_version"])
+        with tarfile.open(a.tarball, "r:gz") as tar:
+            core_manifest = json.loads(tar.extractfile("manifest.json").read())
+        listed = (core_manifest.get("addons") or {}).get(info.name)
+        if not listed or listed["sha256"] != info.sha256 or info.version != core_manifest["version"]:
+            raise ReleaseError("the add-on package is not the one this release's manifest lists (version or sha256 differ)")
+        print(f"OK  the {info.name} add-on package {Path(a.addon).name}: signature valid (key {info.key_id}), same version, listed by the release")
     if rc != 0 or not a.bootstrap:
         return rc
     version = check_bootstrap_against_release(a.tarball, a.bootstrap)
@@ -863,20 +1038,27 @@ def cmd_rotate(a):
 def cmd_soak(a):
     """5.58.2: runs the built release's own server under load on every GET route and fails when open files, threads or memory
     grow past the budget in tools/soak.py (a leak shows in minutes here, not hours in production). Run it on every release
-    build before signing."""
+    build before signing. 5.62.0: a release with add-on packages soaks twice, core alone and then with each add-on on."""
     import soak
     tar_path = Path(a.tarball)
     if not tar_path.is_file():
         raise ReleaseError(f"{tar_path} is not a file")
+    with tarfile.open(tar_path, "r:gz") as tar:
+        listed = json.loads(tar.extractfile("manifest.json").read()).get("addons") or {}
+    runs = [("core alone", None)] + [(f"core with the {n} add-on on", tar_path.parent / info["file"]) for n, info in sorted(listed.items())]
     with tempfile.TemporaryDirectory(prefix="opa-soak-release-") as tmp:
         with tarfile.open(tar_path) as tar:
             tar.extractall(tmp, filter="data") if sys.version_info >= (3, 12) else tar.extractall(tmp)
         roots = [p.parent.parent for p in Path(tmp).glob("**/server/serve.py")]
         if not roots:
             raise ReleaseError("the tarball has no server/serve.py")
-        code = soak.run(roots[0], seconds=a.seconds, threads=a.threads)
-    if code != 0:
-        raise ReleaseError("the soak check failed: do not sign or publish this build")
+        for label, package in runs:
+            if package is not None and not package.is_file():
+                raise ReleaseError(f"{package} must be next to the tarball to soak the add-on (`release.py build` writes it there)")
+            print(f"==> soak: {label}")
+            code = soak.run(roots[0], seconds=a.seconds, threads=a.threads, addon_package=str(package) if package else None)
+            if code != 0:
+                raise ReleaseError(f"the soak check failed ({label}): do not sign or publish this build")
     return 0
 
 
@@ -921,6 +1103,8 @@ def build_parser():
     s.add_argument("--installed-version")
     s.add_argument("--bootstrap", help="also check this get-ocw.sh against the release (re-rendered from the tarball)")
     s.add_argument("--bootstrap-sig", help="and its signature (default: no signature check)")
+    s.add_argument("--addon", help="also check this add-on package against the release (signature, version, and that the manifest lists it)")
+    s.add_argument("--addon-sig", help="the add-on package's signature")
     s.set_defaults(fn=cmd_verify)
     s = sub.add_parser("pubkey")
     s.add_argument("--aws-kms", metavar="KEY", help="AWS KMS key id, ARN or alias (the release key)")

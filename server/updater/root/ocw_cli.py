@@ -9,6 +9,7 @@
     ocw-updater bundle [--correlation ID] [--include-hosts]
     ocw-updater trust list | seed | add <entry.json> | apply <revocation.json>
     ocw-updater clear-failure
+    ocw-updater addon status | install <name> [--from-file F] | uninstall <name>     (5.62.0: add-ons, root only)
     ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest)
 
 The read-only commands of the update check (check, verify, enable-check,
@@ -34,6 +35,7 @@ import time
 import uuid
 
 import ocw_activate as act
+import ocw_addon
 import ocw_report
 import ocw_surface
 import ocw_trust
@@ -330,6 +332,32 @@ def _clear_handoff(cfg, version):
             pass
 
 
+def _hand_off_addons(cfg, tar_path, version):
+    """Air-gapped carry-over: add-on packages named for this version that sit next to the release file are handed to staging too, for
+    the add-ons that are installed here (the same copy rules as the release file; the staging step re-verifies them and root verifies
+    them again before installing)."""
+    handed = []
+    for name in ocw_addon.installed_names(cfg.opt):
+        base = os.path.join(os.path.dirname(os.path.abspath(tar_path)), ocw_addon.package_file_name(name, version))
+        if not (os.path.isfile(base) and os.path.isfile(base + ".minisig")):
+            continue
+        gid = _stage_gid(cfg)
+        os.makedirs(cfg.handoff, mode=0o750, exist_ok=True)
+        for src in (base, base + ".minisig"):
+            act.safe_copy(src, os.path.join(cfg.handoff, os.path.basename(src)), 0o640, 0 if gid is not None and os.geteuid() == 0 else None, gid)
+        handed.append(name)
+    return handed
+
+
+def _clear_addon_handoff(cfg, version):
+    for name in ocw_addon.ADDONS:
+        for n in (ocw_addon.package_file_name(name, version), ocw_addon.package_file_name(name, version) + ".minisig"):
+            try:
+                os.unlink(os.path.join(cfg.handoff, n))
+            except OSError:
+                pass
+
+
 def cmd_stage(a, cfg, host):
     if not _need_root(cfg):
         return EXIT_REFUSED
@@ -352,10 +380,12 @@ def cmd_stage(a, cfg, host):
             checked = ocw_trust.verify_release(tar, tar + ".minisig", trust, installed)  # root's own check first
             version = checked["version"]
             _drop_in_handoff(cfg, tar)
+            _hand_off_addons(cfg, tar, version)
             try:
                 ok, out = host.start(f"ocw-stage@{version}.service")
             finally:
                 _clear_handoff(cfg, version)
+                _clear_addon_handoff(cfg, version)
             err = act.read_json(os.path.join(cfg.artifacts, f"{version}.stage-error.json"))
             if not ok:
                 raise act.StepFailed((err or {}).get("code", "stage_failed"), (err or {}).get("message") or out[-300:])
@@ -369,6 +399,115 @@ def cmd_stage(a, cfg, host):
                                         "signed_by": marker.get("key_id"), "via": "cli"})
     print(f"staged {version}: signature verified, venv built, sha256 {str(marker.get('sha256'))[:8]}…")
     print(f"next: ocw-updater apply {version}")
+    return EXIT_OK
+
+
+# --- add-ons (5.62.0) -------------------------------------------------------------------------------------
+
+
+def _addon_status_rows(cfg):
+    core = act.installed_version(cfg)
+    rows = []
+    for name in sorted(ocw_addon.ADDONS):
+        versions = ocw_addon.installed_versions(cfg.opt, name)
+        signed_by = None
+        if core in versions:
+            try:
+                sig = os.path.join(ocw_addon.addons_dir(cfg.opt), name, core, ocw_addon.SIGNED_DIR, ocw_addon.package_file_name(name, core) + ".minisig")
+                with open(sig, encoding="utf-8") as fh:
+                    signed_by = ocw_trust.parse_signature(fh.read(20000))["key_id"]
+            except (OSError, ocw_trust.TrustError):
+                signed_by = None
+        rows.append({"name": name, "installed_versions": versions, "for_installed_release": core in versions, "installed_release": core,
+                     "signed_by": signed_by})
+    return rows
+
+
+def cmd_addon(a, cfg, host):
+    if a.addon_cmd == "status":
+        rows = _addon_status_rows(cfg)
+        if getattr(a, "json", False):
+            print(json.dumps({"addons": rows}))
+            return EXIT_OK
+        for r in rows:
+            if not r["installed_versions"]:
+                print(f"{r['name']}: not installed (this server can only read from OPA and Okta)")
+            elif r["for_installed_release"]:
+                print(f"{r['name']}: installed for {r['installed_release']}, signed with key {r['signed_by'] or 'unknown'}. "
+                      "Turn it on or off in Settings > Add-ons.")
+            else:
+                print(f"{r['name']}: installed for {', '.join(r['installed_versions'])}, but this server runs {r['installed_release']}: "
+                      f"it will not load. Run `sudo ocw-updater addon install {r['name']}`.")
+        return EXIT_OK
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    name = a.name
+    cid = "add-" + uuid.uuid4().hex[:8]
+    act._cid[0] = cid
+    if name not in ocw_addon.ADDONS:
+        print(f"refused: '{name}' is not an add-on this version knows (known: {', '.join(sorted(ocw_addon.ADDONS))}).", file=sys.stderr)
+        return EXIT_REFUSED
+    if a.addon_cmd == "uninstall":
+        versions = ocw_addon.installed_versions(cfg.opt, name)
+        if not versions:
+            print(f"{name} is not installed.")
+            return EXIT_OK
+        if not _confirm(a, f"This removes the {name} add-on's code from this server. Everything it created in OPA and Okta, and its audit log\n"
+                           f"entries, stay. Type the name to continue ({name}): ", name):
+            print("not confirmed; nothing removed.", file=sys.stderr)
+            return EXIT_REFUSED
+        try:
+            removed = ocw_addon.remove_all(cfg.opt, name)
+        except (ocw_addon.AddonError, OSError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        uid, gid = cfg.ids()
+        try:
+            off = ocw_addon.mark_disabled(cfg.data, name, uid, gid)
+        except OSError:
+            off = False
+        _audit(cfg, host, "addon.uninstalled", {"correlation_id": cid, "name": name, "versions": removed, "via": "cli", "turned_off": off})
+        print(f"removed {name} ({', '.join(removed)}).")
+        print("The running service notices the folder is gone on its next request: the add-on's routes answer 'not found' and Settings says it is "
+              "not installed, with no restart." + ("" if off else " (Its setting could not be changed from here; Settings shows it as removed.)"))
+        print("Its write credential is kept in the application's credential store: remove it under Settings > Add-ons first, or it stays there "
+              "until the add-on is installed again and removed.")
+        return EXIT_OK
+    # install
+    installed = act.installed_version(cfg)
+    if not installed:
+        print("refused: cannot read the installed version.", file=sys.stderr)
+        return EXIT_REFUSED
+    import shutil
+    import tempfile
+    base = ocw_addon.addons_dir(cfg.opt)
+    try:
+        ocw_addon._require_dir(base)
+        work = tempfile.mkdtemp(prefix=".dl-", dir=base)
+        os.chmod(work, 0o700)
+    except (ocw_addon.AddonError, OSError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        trust = ocw_trust.load_trust(cfg.trust_path)
+        if a.from_file:
+            tar, sig, source = a.from_file, a.from_file + ".minisig", "file"
+        else:
+            tar, sig = ocw_addon.download(name, installed, work, os.environ.get("OPA_RELEASE_BASE_URL") if act.env_overrides_allowed() else None)
+            source = "download"
+        info = ocw_addon.install_from_files(cfg.opt, trust, name, tar, sig, installed)
+    except (ocw_addon.AddonError, ocw_trust.TrustError) as exc:
+        code = getattr(exc, "code", "bad_release")
+        _audit(cfg, host, "addon.refused", {"correlation_id": cid, "name": name, "reason_code": code, "message": str(exc)[:300], "via": "cli",
+                                            "when": "install"})
+        print(f"refused: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    _audit(cfg, host, "addon.installed", {"correlation_id": cid, "name": name, "version": info["version"], "sha256": info["sha256"],
+                                          "signed_by": info["key_id"], "source": source, "via": "cli"})
+    print(f"installed {name} {info['version']}: signature verified (key {info['key_id']}), {len(info['manifest']['files'])} files, sha256 {info['sha256'][:8]}...")
+    print("next: turn it on in Settings > Add-ons (an administrator, with MFA).")
     return EXIT_OK
 
 
@@ -1002,6 +1141,17 @@ def build_parser():
     s.add_argument("--correlation")
     s.add_argument("--include-hosts", action="store_true")
     s.set_defaults(fn=cmd_bundle)
+    ad = sub.add_parser("addon")
+    ads = ad.add_subparsers(dest="addon_cmd", required=True)
+    ast_ = ads.add_parser("status")
+    ast_.add_argument("--json", action="store_true")
+    ai = ads.add_parser("install")
+    ai.add_argument("name")
+    ai.add_argument("--from-file", dest="from_file", help="the add-on package (its .minisig must sit next to it); default: download it for the installed version")
+    au = ads.add_parser("uninstall")
+    au.add_argument("name")
+    au.add_argument("--confirm-text", dest="confirm_text")
+    ad.set_defaults(fn=cmd_addon)
     s = sub.add_parser("clear-failure")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_clear_failure)
@@ -1032,7 +1182,7 @@ def build_parser():
     return p
 
 
-JSON_SELF = ("status", "log")
+JSON_SELF = ("status", "log", "addon")
 
 
 def main(argv, cfg, host):

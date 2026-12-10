@@ -10,6 +10,14 @@ const LABELS: Record<string, string> = {
   'evidence_package.build_finished': 'Evidence package built (compare its sha256 and chain head)',
   'evidence_package.build_failed': 'Evidence package build failed or refused',
   'evidence_package.downloaded': 'Evidence package downloaded',
+  'addon.installed': 'Add-on installed on the server',
+  'addon.uninstalled': 'Add-on removed from the server',
+  'addon.enabled': 'Add-on turned on (MFA approved)',
+  'addon.disabled': 'Add-on turned off (MFA approved)',
+  'addon.refused': 'Add-on refused: it was not loaded',
+  'addon.credentials_saved': 'Folder Builder write credential saved (names only, never values)',
+  'addon.credentials_removed': 'Folder Builder write credential removed',
+  'folder_builder.unlocked': 'Folder Builder unlocked for 10 minutes (MFA approved)',
 }
 
 export function auditActionLabel(action: string, details?: Record<string, unknown> | null): string | null {

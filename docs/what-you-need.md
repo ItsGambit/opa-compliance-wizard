@@ -14,8 +14,10 @@ Both install guides use the same five values.
 | **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal Okta address: not the one with `-admin` in it) |
 | **Okta API token** | Okta administrator | one long string of letters and numbers; shown only once |
 
-**What the tool does with them.** The sync and the reports only **read**. The one part of the tool that creates or deletes
-anything in OPA is **Folder Builder**, and you will not open it for a first report.
+**What the tool does with them.** The sync and the reports only **read**: the download contains no code that creates, changes or
+deletes anything in OPA or Okta. Give it the narrowest access your administrators can. Folder Builder, which does create and delete
+things, is a separate add-on that you install only if you want it; it uses a credential of its own (once you set it up), so you do not ask for write access
+now. See [The Folder Builder add-on](folder-builder-addon.md).
 
 ## If you do not know who your administrators are
 

@@ -1,70 +1,49 @@
 #!/usr/bin/env python3
 # =============================================================================
-# OPA Secret Folder Bulk Creator
+# OPA Compliance Wizard: the engine (read-only since 5.62.0)
 # =============================================================================
-# Description : Reads a CSV of vault folder paths (root/sub/sub-sub, any
-#               depth) and creates the missing folders in Okta Privileged
-#               Access under a given Resource Group + Project, using the
-#               Secret Folders REST API.
+# Description : The shared engine of the OPA Compliance Wizard: the HTTP
+#               transport and the two vendor clients (Okta Privileged Access
+#               and Okta), the saved-environment and credential store, the
+#               audit log, shared permissions, the access model and the
+#               reports. Everything in this file READS from OPA and Okta.
+#
+#               Since 5.62.0 this file holds no code that creates, changes or
+#               deletes anything in OPA or Okta. The transport refuses any
+#               request that is not a read (GET or HEAD), apart from the one
+#               OPA token exchange (see http_json_request and
+#               OpaClient._raw_request). Folder Builder, the part of the tool
+#               that creates vault folders, resource groups, projects and
+#               access policies, is a separate signed add-on that is not part
+#               of this download (see docs/folder-builder-addon.md).
+#
+#               This file keeps its historical name on purpose: the updater
+#               reads SCRIPT_VERSION from it as text, on every installed
+#               copy, to know which release is installed.
 #
 # Model       : Resource Group -> Project -> Folder (Folder -> Folder for
-#               nesting, via "parent_folder_id" on create). All endpoints and
-#               field names below were LIVE-VERIFIED against a real OPA tenant
-#               (not just inferred from docs) -- see the two confirmed facts
-#               that matter most before you use this script:
+#               nesting). All endpoints and field names below were
+#               LIVE-VERIFIED against a real OPA tenant (not just inferred from
+#               docs). Two facts that matter for reading it:
 #
-#               1. Folder names must be unique PER PROJECT, not just per
-#                  parent folder. Creating a folder whose name matches any
-#                  other folder already in the same project -- even one
-#                  nested elsewhere in the tree -- fails with:
-#                    409 "secrets or folders that are in the same folder
-#                         may not have the same name"
-#                  Design your CSV so no two folders (at any depth) in the
-#                  same project share a name. The script warns about this
-#                  up front (see detect_name_collisions) but does not block.
+#               1. Folder names are unique PER PROJECT, not just per parent
+#                  folder.
 #
 #               2. The plain "list folders" endpoint only returns TOP-LEVEL
-#                  folders, despite reading like it should return everything
-#                  (its real name is ListTopLevelSecretFoldersForProject).
-#                  Confirmed live 2026-08-14: a folder with 5 real
-#                  sub-folders showed only itself in that list. Neither list
-#                  nor get-single ever includes a parent_id field either way
-#                  -- but there IS a per-folder children endpoint
-#                  (.../secret_folders/{id}/items) that this script wasn't
-#                  using before. fetch_all_folders() walks it recursively to
-#                  see the whole tree; existing-folder detection
-#                  (resolve_existing_folders) matches by FULL PATH since
-#                  5.40.6 (ENG2-02): a folder with the same name somewhere
-#                  else in the project is shown as "name in use" and is
-#                  never adopted as a parent -- the create is attempted at
-#                  the planned location and OPA's answer is reported.
+#                  folders. fetch_all_folders() walks the per-folder children
+#                  endpoint (.../secret_folders/{id}/items) recursively to see
+#                  the whole tree.
 #
-#               3. Folder names may only contain letters, digits, hyphens,
-#                  underscores, and periods -- NO SPACES or other characters.
-#                  This is validated locally before any API call is made
-#                  (see NAME_PATTERN / validate_names).
+# Auth        : Two-step service-user token exchange. Credentials come from
+#               the dashboard's encrypted environment store (environments
+#               metadata + OS keychain secrets via `keyring`). No secrets are
+#               ever written to disk in plaintext by this script.
 #
-# Usage       : python create_secret_folders.py --csv folders.csv \
-#                   --resource-group-id <rg_id> --project-id <proj_id>
-#               (dry-run by default; add --execute to actually create)
-#
-# Auth        : Two-step service-user token exchange. Credentials are
-#               resolved in this order: (1) OS environment variables
-#               (OPA_BASE_DOMAIN / OPA_TEAM_NAME / OPA_KEY_ID /
-#               OPA_KEY_SECRET), (2) a local .env file (legacy, plaintext,
-#               opt-in -- only used if you create one yourself), (3) the
-#               dashboard's encrypted environment store (environments.json
-#               metadata + OS keychain secrets via `keyring`) -- whichever
-#               environment is active in the dashboard. No secrets are ever
-#               written to disk in plaintext by this script.
-#
-# Version     : 5.61.0
+# Version     : 5.62.0
 # =============================================================================
 
-import argparse
 import contextlib
 import contextvars
-import csv
 import email.utils
 import http.client
 import json
@@ -87,26 +66,9 @@ from datetime import datetime, timedelta, timezone
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
-SCRIPT_VERSION = "5.61.0"
-NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
-# ENG2-12: OPA's spec documents no pattern or length for a secret-folder
-# name (SecretFolderCreateRequest.name is a bare string); 255 is the limit
-# the same spec gives its other names, used here so an over-long name
-# fails before the run instead of mid-way. "." and ".." pass the character
-# rule but are path syntax, not names.
-FOLDER_NAME_MAX_LEN = 255
+SCRIPT_VERSION = "5.62.0"
 
 
-def is_valid_folder_name(name):
-    """The one folder-name rule, shared by the CLI (validate_names), the
-    dashboard (serve.py's _run_pipeline) and mirrored in
-    frontend/src/utils/validate.ts."""
-    return (
-        isinstance(name, str)
-        and 0 < len(name) <= FOLDER_NAME_MAX_LEN
-        and name not in (".", "..")
-        and NAME_PATTERN.fullmatch(name) is not None
-    )
 
 # ---------------------------------------------------------------------------
 # Live-verified API constants
@@ -2794,7 +2756,35 @@ class _NoCrossHostRedirectHandler(urllib.request.HTTPRedirectHandler):
 _SAFE_OPENER = urllib.request.build_opener(_NoCrossHostRedirectHandler)
 
 
-_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+# 5.62.0: only reads are retried as safe by default. A caller that knows a different method is safe to repeat (the Folder Builder
+# add-on does for PUT and DELETE) says so with idempotent=True.
+_IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# 5.62.0: this file only reads. http_json_request refuses every other method before anything leaves the machine; the one request
+# that is not a read, the OPA token exchange, is allowed by OpaClient itself for its own token path and nothing else (see
+# OpaClient._raw_request). A refusal raises WriteRefused, is logged, and is counted (write_refusal_count, shown on the add-ons
+# status). A client built for the add-on carries a wider set of methods; core never builds one.
+READ_METHODS = frozenset({"GET", "HEAD"})
+_WRITE_REFUSALS = [0]
+_WRITE_REFUSALS_LOCK = threading.Lock()
+
+
+class WriteRefused(RuntimeError):
+    """A request that is not a read was handed to this file's transport; it was not sent."""
+
+
+def write_refusal_count():
+    with _WRITE_REFUSALS_LOCK:
+        return _WRITE_REFUSALS[0]
+
+
+def _refuse_write(method, url):
+    with _WRITE_REFUSALS_LOCK:
+        _WRITE_REFUSALS[0] += 1
+    host = urllib.parse.urlparse(url).netloc
+    log_event("ERROR", None, "op.error", "A request that is not a read was refused: this part of the tool only reads.",
+              method=str(method)[:10], endpoint=host)
+    raise WriteRefused("This part of the tool only reads from OPA and Okta; the request was not sent.")
 
 
 def _is_connect_phase_error(reason):
@@ -2854,7 +2844,7 @@ def _vendor_retry_fields(error_cls, url, attempt, **extra):
 
 
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
-                      idempotent=None, rate_limit_wait=True):
+                      idempotent=None, rate_limit_wait=True, allow_methods=READ_METHODS):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
     OktaClient, so the retry/backoff logic lives in exactly one place.
     Tracks x-ratelimit-* response headers per host and proactively waits
@@ -2893,6 +2883,8 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
       waiting (no proactive wait, no 429 retry): for a write that must go
       out right after the read it was checked against (ENG2-05); the
       caller waits, re-reads and retries itself."""
+    if str(method).upper() not in allow_methods:
+        _refuse_write(method, url)
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = dict(headers or {})
     headers.setdefault("Accept", "application/json")
@@ -3006,7 +2998,9 @@ def _path_id(value):
 
 
 class OpaClient:
-    def __init__(self, base_domain, team_name, key_id, key_secret):
+    def __init__(self, base_domain, team_name, key_id, key_secret, allow_methods=READ_METHODS):
+        # 5.62.0: the methods this client may send; reads only unless a caller (the add-on) widens it at construction.
+        self.allow_methods = frozenset(allow_methods)
         self.base_url = f"https://{base_domain}"
         self.team_name = team_name
         self.key_id = key_id
@@ -3029,13 +3023,13 @@ class OpaClient:
             raise OpaApiError(API_STATUS_INVALID_RESPONSE, path, "no 'bearer_token' in the token response")
         self.bearer_token = token
 
-    def request(self, method, path, body=None, return_headers=False, _retried_auth=False, rate_limit_wait=True):
+    def request(self, method, path, body=None, return_headers=False, _retried_auth=False, rate_limit_wait=True, idempotent=None):
         token_used = self.bearer_token
         try:
             defer = _DEFER_401.set(not _retried_auth)   # a 401 is not yet "credentials rejected" while one token refresh can still fix it
             try:
                 return self._raw_request(method, path, body=body, authed=True, return_headers=return_headers,
-                                         rate_limit_wait=rate_limit_wait)
+                                         rate_limit_wait=rate_limit_wait, idempotent=idempotent)
             finally:
                 _DEFER_401.reset(defer)                 # (the token exchange below is judged on its own)
         except OpaApiError as e:
@@ -3049,7 +3043,7 @@ class OpaClient:
                     if self.bearer_token == token_used:
                         self._fetch_token()
                 return self.request(method, path, body=body, return_headers=return_headers, _retried_auth=True,
-                                    rate_limit_wait=rate_limit_wait)
+                                    rate_limit_wait=rate_limit_wait, idempotent=idempotent)
             if e.status == 401 and not _retried_auth:
                 _vendor_failed(OpaApiError, e.url, 401, e.body, 1)   # the deferred 401 turned out to be final: say so now
             raise
@@ -3060,8 +3054,12 @@ class OpaClient:
         # reduced to a same-origin path first -- see _next_page_path.
         url = self.base_url + path
         headers = {"Authorization": f"Bearer {self.bearer_token}"} if authed else {}
+        allowed = getattr(self, "allow_methods", READ_METHODS)
+        if not authed and str(method).upper() == "POST" and path == TOKEN_PATH.format(team=self.team_name):
+            allowed = allowed | {"POST"}   # the one request that is not a read: it only exchanges the service key for a token
         return http_json_request(method, url, headers=headers, body=body, error_cls=OpaApiError,
-                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait)
+                                  return_headers=return_headers, idempotent=idempotent, rate_limit_wait=rate_limit_wait,
+                                  allow_methods=allowed)
 
     def _list(self, path):
         """Fetches every page of a "list" envelope response, following the
@@ -3088,26 +3086,11 @@ class OpaClient:
         path = RESOURCE_GROUPS_PATH.format(team=self.team_name)
         return self._list(path)
 
-    def create_resource_group(self, name, description="", delegated_resource_admin_group_ids=None):
-        """Confirmed live: OPA requires at least one group in
-        delegated_resource_admin_groups to create a resource group."""
-        path = RESOURCE_GROUPS_PATH.format(team=self.team_name)
-        body = {FIELD_NAME: name}
-        if description:
-            body[FIELD_DESCRIPTION] = description
-        if delegated_resource_admin_group_ids:
-            body["delegated_resource_admin_groups"] = [
-                {"id": gid} for gid in delegated_resource_admin_group_ids
-            ]
-        return self.request("POST", path, body=body)
 
     def list_projects(self, resource_group_id):
         path = PROJECTS_PATH.format(team=self.team_name, resource_group_id=_path_id(resource_group_id))
         return self._list(path)
 
-    def create_project(self, resource_group_id, name):
-        path = PROJECTS_PATH.format(team=self.team_name, resource_group_id=_path_id(resource_group_id))
-        return self.request("POST", path, body={FIELD_NAME: name})
 
     def list_groups(self, contains=None):
         path = GROUPS_PATH.format(team=self.team_name)
@@ -3144,29 +3127,7 @@ class OpaClient:
             self._current_user = self.request("GET", path)
         return self._current_user
 
-    def add_user_to_group(self, group_name, user_name):
-        """Adds a user (human OR service) to a group directly via OPA's own
-        membership API -- independent of, and in addition to, whatever
-        membership a group already has via Okta Group Push. This is how a
-        service-user API key (which has no Okta identity and so can never
-        be an Okta group member) can still gain a security-policy grant
-        that targets a user_group principal. Requires the caller to hold
-        the `pam_admin` role (per the API spec) -- raises OpaApiError (403)
-        if it doesn't."""
-        path = GROUP_MEMBERS_PATH.format(team=self.team_name, group_name=urllib.parse.quote(group_name, safe=""))
-        return self.request("POST", path, body={"name": user_name})
 
-    def remove_user_from_group(self, group_name, user_name):
-        """Symmetric counterpart to add_user_to_group(). Not currently
-        wired into the dashboard UI (nothing asked for it yet), but kept
-        alongside it since the API supports it and every other create/
-        delete pair in this engine is symmetric too."""
-        path = GROUP_MEMBER_ITEM_PATH.format(
-            team=self.team_name,
-            group_name=urllib.parse.quote(group_name, safe=""),
-            user_name=urllib.parse.quote(user_name, safe=""),
-        )
-        return self.request("DELETE", path)
 
     def list_security_policies(self):
         """Team-wide, not resource-group-scoped -- there's no server-side
@@ -3179,19 +3140,7 @@ class OpaClient:
         path = SECURITY_POLICY_ITEM_PATH.format(team=self.team_name, security_policy_id=_path_id(security_policy_id))
         return self.request("GET", path)
 
-    def create_security_policy(self, policy_body):
-        path = SECURITY_POLICY_PATH.format(team=self.team_name)
-        return self.request("POST", path, body=policy_body)
 
-    def update_security_policy(self, security_policy_id, policy_body, rate_limit_wait=True):
-        """PUT is a full replace, not a patch -- confirmed live 2026-08-14
-        (returns 204, no body). Callers must GET the current policy first
-        and submit the complete modified object; see
-        upsert_folder_rule_in_policy for the one place that matters here.
-        rate_limit_wait=False: sent at once, a 429 is raised rather than
-        waited out (see http_json_request; ENG2-05)."""
-        path = SECURITY_POLICY_ITEM_PATH.format(team=self.team_name, security_policy_id=_path_id(security_policy_id))
-        return self.request("PUT", path, body=policy_body, rate_limit_wait=rate_limit_wait)
 
     def wait_for_rate_limit(self):
         """Waits out this host's rate-limit window now, if it is nearly
@@ -3199,9 +3148,6 @@ class OpaClient:
         out back to back (ENG2-05). Returns the seconds slept."""
         return _wait_if_rate_limited(self.base_url + "/")
 
-    def delete_security_policy(self, security_policy_id):
-        path = SECURITY_POLICY_ITEM_PATH.format(team=self.team_name, security_policy_id=_path_id(security_policy_id))
-        return self.request("DELETE", path)
 
     def list_workload_roles(self, contains=None):
         path = WORKLOAD_ROLES_PATH.format(team=self.team_name)
@@ -3375,16 +3321,6 @@ class OpaClient:
         )
         return self._list(path)
 
-    def create_folder(self, resource_group_id, project_id, name, description, parent_id=None):
-        path = FOLDERS_COLLECTION_PATH.format(
-            team=self.team_name, resource_group_id=_path_id(resource_group_id), project_id=_path_id(project_id)
-        )
-        body = {FIELD_NAME: name}
-        if description:
-            body[FIELD_DESCRIPTION] = description
-        if parent_id:
-            body[FIELD_PARENT_ID] = parent_id
-        return self.request("POST", path, body=body)
 
     def get_folder(self, resource_group_id, project_id, folder_id):
         """GET .../secret_folders/{id} (RetrieveSecretFolder in the OPA spec;
@@ -3397,40 +3333,24 @@ class OpaClient:
         )
         return self.request("GET", path)
 
-    def delete_folder(self, resource_group_id, project_id, folder_id):
-        """The API gives no cascade guarantee for a folder that still has
-        children, and CreateSecretFolder's docs confirm nested creation is
-        gated by a `folder_create` security-policy privilege separate from
-        top-level creation -- there's no reason to assume delete is any
-        less strict, and no safe way to find out by experiment (a wrong
-        guess either orphans real data or mass-deletes it). Callers MUST
-        check list_folder_items() first and refuse to delete a non-empty
-        folder; see the server route."""
-        path = FOLDER_ITEM_PATH.format(
-            team=self.team_name, resource_group_id=_path_id(resource_group_id), project_id=_path_id(project_id), folder_id=_path_id(folder_id)
-        )
-        return self.request("DELETE", path)
 
 
 class OktaClient:
-    """Core Okta Identity Engine API (NOT OPA/PAM) -- used only to create a
-    group in Okta and push it into the OPA app's Group Push mapping, per
-    this tool's explicit design (groups must originate in Okta, not OPA's
-    own local-group endpoint)."""
+    """Core Okta Identity Engine API (NOT OPA/PAM): reads only here (the
+    System Log, users, groups, apps, policies, devices, admin roles). The
+    Folder Builder add-on builds its own write client from this class with
+    its own credential; this file never does."""
 
-    def __init__(self, org_url, api_token):
+    def __init__(self, org_url, api_token, allow_methods=READ_METHODS):
+        self.allow_methods = frozenset(allow_methods)   # 5.62.0: reads only unless a caller (the add-on) widens it at construction
         self.base_url = org_url.rstrip("/")
         self.api_token = api_token
 
-    def request(self, method, path, body=None, return_headers=False):
+    def request(self, method, path, body=None, return_headers=False, idempotent=None):
         url = self.base_url + path
         headers = {"Authorization": f"SSWS {self.api_token}"}
         return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
-                                  return_headers=return_headers)
-
-    def create_group(self, name, description=""):
-        body = {"profile": {"name": name, "description": description or ""}}
-        return self.request("POST", "/api/v1/groups", body=body)
+                                  return_headers=return_headers, idempotent=idempotent, allow_methods=getattr(self, "allow_methods", READ_METHODS))
 
     def find_apps_by_catalog_name(self, catalog_name):
         query = urllib.parse.quote(f'name eq "{catalog_name}"')
@@ -3461,10 +3381,6 @@ class OktaClient:
             )
         return app
 
-    def create_group_push_mapping(self, app_id, source_group_id, target_group_name):
-        path = f"/api/v1/apps/{app_id}/group-push/mappings"
-        body = {"sourceGroupId": source_group_id, "status": "ACTIVE", "targetGroupName": target_group_name}
-        return self.request("POST", path, body=body)
 
     def find_user_by_login_or_email(self, identifier):
         """GET /api/v1/users/{id|login|email} -- Okta's Users API resolves
@@ -3776,119 +3692,16 @@ class OktaClient:
         return events, complete
 
 
-# ---------------------------------------------------------------------------
-# Row parsing -> ordered folder tree
-# ---------------------------------------------------------------------------
-def parse_rows(rows, warn=True):
-    """Shared core used by both the CLI (rows read from a CSV file) and the
-    dashboard server (rows built interactively and submitted as JSON). Each
-    row is a dict with 'path' (required, '/'-delimited) and optional
-    'description'.
-
-    Returns an ordered list of path tuples (parents before children) and a
-    dict mapping path tuple -> description (only set where a row gave one
-    explicitly; implied ancestor folders default to "")."""
-    descriptions = {}
-    seen_paths = set()
-
-    for row_num, row in enumerate(rows, start=1):
-        # ENG2-12: a JSON row whose path isn't a string used to raise
-        # AttributeError (-> 500); it's the caller's input, so a 400.
-        if not isinstance(row, dict):
-            raise ValueError(f"Row {row_num}: each row must be an object with a 'path'.")
-        if row.get("path") is not None and not isinstance(row.get("path"), str):
-            raise ValueError(f"Row {row_num}: 'path' must be a string.")
-        if row.get("description") is not None and not isinstance(row.get("description"), str):
-            raise ValueError(f"Row {row_num}: 'description' must be a string.")
-        raw_path = (row.get("path") or "").strip()
-        if not raw_path:
-            if warn:
-                log_event("WARN", "cli", "cli.command", f"Row {row_num}: empty path, skipping.")
-            continue
-        segments = tuple(seg.strip() for seg in raw_path.split("/") if seg.strip())
-        if not segments:
-            if warn:
-                log_event("WARN", "cli", "cli.command", f"Row {row_num}: path '{raw_path}' has no usable segments, skipping.")
-            continue
-
-        description = (row.get("description") or "").strip()
-        if segments in seen_paths and description and warn:
-            log_event("WARN", "cli", "cli.command", f"Row {row_num}: duplicate path '{'/'.join(segments)}', keeping first description.")
-        seen_paths.add(segments)
-        if description and segments not in descriptions:
-            descriptions[segments] = description
-
-        # Register every ancestor too, so intermediate folders always get created.
-        for depth in range(1, len(segments)):
-            seen_paths.add(segments[:depth])
-
-    ordered = sorted(seen_paths, key=lambda p: (len(p), p))
-    return ordered, descriptions
 
 
-def parse_csv(csv_path):
-    """Reads a CSV file (columns: path, description) and delegates to
-    parse_rows for the actual tree-building logic.
-
-    ENG2-12 / ENG2-13: header names are matched trimmed and
-    case-insensitively (a spreadsheet's "Path " used to pass the header
-    check and then be ignored on every row, ending in a misleading "No
-    usable paths found"), and a file that isn't UTF-8 ends with a clear
-    message instead of a traceback."""
-    try:
-        with open(csv_path, newline="", encoding="utf-8-sig") as f:
-            reader = csv.DictReader(f)
-            if reader.fieldnames:
-                reader.fieldnames = [(c or "").strip().lower() for c in reader.fieldnames]
-            if not reader.fieldnames or "path" not in reader.fieldnames:
-                die(f"CSV must have a 'path' column header. Found: {reader.fieldnames}")
-            rows = list(reader)
-    except UnicodeDecodeError:
-        die(f"{csv_path} is not UTF-8 text. Save it as 'CSV UTF-8' and try again.")
-    return parse_rows(rows)
 
 
-def rows_from_tree(ordered_paths, descriptions):
-    """Inverse of parse_rows: flattens the tree back into CSV-shaped rows,
-    used when the dashboard saves an interactively-built tree to disk."""
-    return [
-        {"path": "/".join(path), "description": descriptions.get(path, "")}
-        for path in ordered_paths
-    ]
 
 
-def validate_names(ordered_paths):
-    """OPA rejects folder names containing anything but letters, digits,
-    '-', '_', '.' (see module docstring fact #3). Check locally so a bad
-    name fails fast with every offender listed, instead of a mid-run 400
-    that aborts whatever hasn't been created yet."""
-    invalid = [path for path in ordered_paths if not is_valid_folder_name(path[-1])]
-    if invalid:
-        log_event("ERROR", "cli", "cli.command", "These folder names will be rejected (only A-Z a-z 0-9 . _ - are allowed, " f"at most {FOLDER_NAME_MAX_LEN} characters, and not '.' or '..'):")
-        for path in invalid:
-            log_event("ERROR", "cli", "cli.command", f" '{path[-1]}' (from path '{'/'.join(path)}')")
-        die("Fix the CSV and re-run.")
 
 
-def detect_name_collisions(ordered_paths):
-    """OPA enforces folder-name uniqueness per PROJECT, not per parent (see
-    module docstring fact #1). Warn if the CSV implies two different tree
-    positions sharing the same folder name -- the second create will 409."""
-    name_to_paths = {}
-    for path in ordered_paths:
-        name_to_paths.setdefault(path[-1], []).append(path)
-    return {name: paths for name, paths in name_to_paths.items() if len(paths) > 1}
 
 
-def detect_case_variant_names(ordered_paths):
-    """ENG2-12: names that differ only by letter case (DB vs db). Whether
-    OPA treats them as the same name is not documented, so this is a
-    warning, not a block: {casefolded name: [paths]} for every name that
-    appears in more than one spelling."""
-    groups = {}
-    for path in ordered_paths:
-        groups.setdefault(path[-1].casefold(), []).append(path)
-    return {key: paths for key, paths in groups.items() if len({p[-1] for p in paths}) > 1}
 
 
 # ---------------------------------------------------------------------------
@@ -4134,202 +3947,26 @@ SECRET_PRIVILEGE_FIELDS = (
 )
 
 
-def build_secret_privilege(flags):
-    """flags is a dict of {field: bool}, possibly partial -- any of the 8
-    required SecurityPolicySecretPrivilege fields not present default to
-    False (the API requires all 8 present on every write)."""
-    value = {f: bool((flags or {}).get(f)) for f in SECRET_PRIVILEGE_FIELDS}
-    value["_type"] = "secret"
-    return value
 
 
-def build_secret_folder_selector(folder_id, folder_name):
-    return {
-        "_type": "secret_based_resource",
-        "selectors": [
-            {
-                "selector_type": "secret_folder",
-                "selector": {"_type": "secret_folder", "secret_folder": {"id": folder_id, "name": folder_name}},
-            }
-        ],
-    }
 
 
-def build_mfa_condition(reauth_seconds, acr_values):
-    return {
-        "condition_type": "mfa",
-        "condition_value": {
-            "_type": "mfa",
-            "re_auth_frequency_in_seconds": reauth_seconds,
-            "acr_values": acr_values,
-        },
-    }
 
 
-def _rule_targets_folder(rule, folder_id):
-    for entry in (rule.get("resource_selector") or {}).get("selectors") or []:
-        if entry.get("selector_type") == "secret_folder":
-            ref = (entry.get("selector") or {}).get("secret_folder") or {}
-            if ref.get("id") == folder_id:
-                return True
-    return False
 
 
-class MultiTargetRuleError(Exception):
-    """Raised by upsert_folder_rule_in_policy when the matched rule's
-    selector names more than just this one folder -- see that function's
-    docstring (UI-01) for why replacing it outright would be destructive."""
 
 
-def upsert_folder_rule_in_policy(policy, folder_id, folder_name, rule_name, privilege_flags, mfa=None):
-    """Mutates and returns policy["rules"]: replaces the rule that already
-    targets this exact folder (by secret_folder id), or appends a new one.
-    `policy` must be the full object from get_security_policy -- PUT is a
-    full replace (see OpaClient.update_security_policy), never a patch.
-
-    SECURITY/CORRECTNESS FIX (external review, 2026-10-05, UI-01): this
-    used to replace the matched rule WHOLESALE with a brand-new one built
-    from only what the current form submitted -- silently dropping any
-    non-MFA condition the form has no UI for at all (e.g. a gateway or
-    access-request condition), and -- worse -- every OTHER folder the old
-    rule's selector also named, since the new rule's selector only ever
-    lists this one folder. Two independent guards now:
-    1. Raises MultiTargetRuleError, refusing the replace outright, if the
-       matched rule's selector names MORE than this one folder -- there
-       is no safe way to "replace" a shared rule from a single-folder
-       form without silently dropping the other folders' access. The
-       caller (serve.py) turns this into a 409 telling the admin to edit
-       the rule in OPA directly.
-    2. Any condition on the matched rule whose condition_type ISN'T "mfa"
-       is always carried over into the new rule, since this form has no
-       field for those at all -- there's nothing the caller could have
-       meant to replace it WITH. The mfa condition itself is exactly what
-       `mfa` says (a dict to set/replace it, falsy to clear it) -- a real
-       user choice via the dialog's "Require MFA" checkbox, which the
-       frontend now prefills from the existing rule (see
-       AssignAccessDialog.tsx) rather than always defaulting to off, so
-       leaving it unchecked when the rule already had MFA is a genuine
-       "turn it off" action, not an accidental drop."""
-    other_conditions = []
-    for rule in policy.get("rules") or []:
-        if _rule_targets_folder(rule, folder_id):
-            selectors = (rule.get("resource_selector") or {}).get("selectors") or []
-            if len(selectors) > 1:
-                raise MultiTargetRuleError(
-                    f"The matched rule '{rule.get('name')}' targets {len(selectors)} resources, not just "
-                    f"'{folder_name}'. Edit this rule directly in OPA to avoid dropping access to the others."
-                )
-            other_conditions = [c for c in (rule.get("conditions") or []) if c.get("condition_type") != "mfa"]
-            break
-
-    conditions = other_conditions + ([build_mfa_condition(**mfa)] if mfa else [])
-
-    new_rule = {
-        "name": rule_name,
-        "resource_type": "secret_based_resource",
-        "resource_selector": build_secret_folder_selector(folder_id, folder_name),
-        "privileges": [{"privilege_type": "secret", "privilege_value": build_secret_privilege(privilege_flags)}],
-        "conditions": conditions,
-    }
-    rules = policy.setdefault("rules", [])
-    for i, rule in enumerate(rules):
-        if _rule_targets_folder(rule, folder_id):
-            rules[i] = new_rule
-            return policy
-    rules.append(new_rule)
-    return policy
 
 
-def merge_principals(principals, group_refs, workload_role_refs):
-    """Dedups by id, adding any of group_refs/workload_role_refs
-    ({"id","name"} dicts, already resolved by the caller) not already
-    present. Principals apply to the WHOLE policy, not per-rule -- adding
-    a group here grants it every other rule already in the policy too.
-
-    ENG2-05 (external review, 2026-10-05): returns a copy of `principals`
-    with only those two lists changed -- any other key the API returns
-    there is kept rather than dropped on the PUT (the spec documents only
-    user_groups and workload_roles today). Existing entries without an id
-    (ENG2-11) no longer raise KeyError."""
-    merged = dict(principals) if isinstance(principals, dict) else {}
-    for key, refs in (("user_groups", group_refs), ("workload_roles", workload_role_refs)):
-        current = list(merged.get(key) or [])
-        seen = {e.get("id") for e in current if isinstance(e, dict)}
-        for ref in refs or []:
-            if ref["id"] not in seen:
-                current.append(ref)
-                seen.add(ref["id"])
-        merged[key] = current
-    return merged
 
 
-def validate_principal_refs(refs, label):
-    """ENG2-05: group/workload-role refs arrive from the browser and go to
-    OPA as sent. Each must be an object with a valid id; only id, name and
-    type are passed on. Raises ValueError (-> 400)."""
-    if refs is None:
-        return []
-    if not isinstance(refs, list):
-        raise ValueError(f"{label} must be a list")
-    out = []
-    for ref in refs:
-        if not isinstance(ref, dict):
-            raise ValueError(f"every entry of {label} must be an object with an id")
-        clean = {"id": validate_resource_id(ref.get("id"), f"{label} id")}
-        for key in ("name", "type"):
-            if ref.get(key) is not None:
-                if not isinstance(ref[key], str):
-                    raise ValueError(f"{label} {key} must be a string")
-                clean[key] = ref[key]
-        out.append(clean)
-    return out
 
 
-def validate_secret_privilege_flags(flags):
-    """ENG2-05: build_secret_privilege used bool(value), so a non-UI client
-    sending "false" (a non-empty string) GRANTED the privilege. Every known
-    field present must now be a real boolean. Unknown keys are ignored, as
-    before (they never reach OPA: only the 8 known fields are emitted)."""
-    if flags is None:
-        return {}
-    if not isinstance(flags, dict):
-        raise ValueError("privileges must be an object of {field: true|false}")
-    for field in SECRET_PRIVILEGE_FIELDS:
-        if field in flags and not isinstance(flags[field], bool):
-            raise ValueError(f"privileges.{field} must be true or false")
-    return flags
 
 
-def validate_mfa_condition(mfa):
-    """ENG2-05: build_mfa_condition(**mfa) raised TypeError (-> 500) on any
-    unexpected key. Returns None (no MFA) or a clean
-    {"reauth_seconds": int >= 0, "acr_values": non-empty str}."""
-    if not mfa:
-        return None
-    if not isinstance(mfa, dict) or set(mfa) != {"reauth_seconds", "acr_values"}:
-        raise ValueError("mfa must be null or {reauth_seconds, acr_values}")
-    seconds, acr = mfa["reauth_seconds"], mfa["acr_values"]
-    if isinstance(seconds, bool) or not isinstance(seconds, int) or seconds < 0:
-        raise ValueError("mfa.reauth_seconds must be a whole number of seconds, 0 or more")
-    if not isinstance(acr, str) or not acr.strip():
-        raise ValueError("mfa.acr_values must be a non-empty string")
-    return {"reauth_seconds": seconds, "acr_values": acr.strip()}
 
 
-def policy_fingerprint(policy):
-    """A stable digest of a policy object as returned by GET, for the
-    ENG2-05 compare-before-PUT check. List order is ignored (every list,
-    at any depth, is compared as a sorted multiset): nothing documents
-    that two GETs of an unchanged policy return principals or rules in the
-    same order, and a false "changed" would block every assignment, while
-    a pure re-ordering changes nothing a PUT of the first copy would lose."""
-    def canonical(value):
-        if isinstance(value, dict):
-            return {k: canonical(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return sorted((canonical(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True, default=str))
-        return value
-    return json.dumps(canonical(policy), sort_keys=True, separators=(",", ":"), default=str)
 
 
 def _summarize_rule_targets(rule):
@@ -7401,299 +7038,38 @@ def get_ad_connection_discovery_config(client, ad_connection_id):
     }
 
 
-# ---------------------------------------------------------------------------
-# Existing-folder resolution
-# ---------------------------------------------------------------------------
-def _folder_path_tuple(folder, by_id):
-    """The folder's full path as a tuple of names, from its parent chain
-    (a name may in principle contain "/", so this never splits a joined
-    string). None if any name on the chain is missing or the chain loops."""
-    names = []
-    current = folder
-    visited = set()
-    while current is not None:
-        name = current.get(FIELD_NAME)
-        if not name:
-            return None
-        names.append(name)
-        parent_id = current.get("parent_id")
-        if not parent_id:
-            break
-        if parent_id in visited:
-            return None
-        visited.add(parent_id)
-        current = by_id.get(parent_id)
-        if current is None:
-            return None
-    return tuple(reversed(names))
 
 
-def resolve_existing_folders(client, resource_group_id, project_id, ordered_paths):
-    """Returns (existing, name_in_use): existing maps a planned path tuple
-    to the id of the folder that already exists AT THAT EXACT PATH;
-    name_in_use maps a planned path that doesn't exist yet to the path of
-    an existing folder elsewhere in the project with the same name
-    (compared case-insensitively), for the plan to show.
-
-    ENG2-02 (external review, 2026-10-05): this used to match by leaf name
-    only, project-wide. With Dev/DB in the project, a plan for
-    Prod/DB/creds marked Prod/DB as "[exists]" with Dev/DB's id, and
-    creds was created under Dev/DB -- inheriting Dev's policy grants --
-    while the results CSV recorded Prod/DB/creds as created. Now only an
-    exact path match is adopted. A same-named folder elsewhere is never
-    used as a parent: the create is attempted at the planned location and
-    OPA decides (fact #1 in the header says it refuses a name already used
-    anywhere in the project; if it doesn't, the folder lands where the CSV
-    says). Either way nothing is created under the wrong parent."""
-    folders = fetch_all_folders(client, resource_group_id, project_id)
-    log("INFO", f"Scanned {len(folders)} existing folder(s) in project (recursive, all depths).")
-    by_id = {f.get(FIELD_ID): f for f in folders if f.get(FIELD_ID)}
-    path_to_id = {}
-    paths_by_name = {}
-    for f in folders:
-        fid = f.get(FIELD_ID)
-        if not fid:
-            continue
-        path = _folder_path_tuple(f, by_id)
-        if path is None:
-            continue
-        if path in path_to_id:
-            log_event("WARN", "cli", "cli.command", f"Tenant already has more than one folder at '{'/'.join(path)}'; using the first one found.")
-            continue
-        path_to_id[path] = fid
-        paths_by_name.setdefault(path[-1].casefold(), []).append(path)
-
-    existing = {path: path_to_id[path] for path in ordered_paths if path in path_to_id}
-    name_in_use = {}
-    for path in ordered_paths:
-        if path in existing:
-            continue
-        elsewhere = sorted(p for p in paths_by_name.get(path[-1].casefold(), []) if p != path)
-        if elsewhere:
-            name_in_use[path] = "/".join(elsewhere[0])
-    return existing, name_in_use
 
 
-# ---------------------------------------------------------------------------
-# Plan / execute
-# ---------------------------------------------------------------------------
-def print_plan(ordered_paths, existing, collisions, name_in_use=None, case_variants=None):
-    name_in_use = name_in_use or {}
-    if collisions:
-        log_event("WARN", "cli", "cli.command", "Name collisions detected -- OPA requires folder names to be unique per project:")
-        for name, paths in collisions.items():
-            where = ", ".join("/".join(p) for p in paths)
-            log_event("WARN", "cli", "cli.command", f" '{name}' is used at multiple positions: {where}")
-        log_event("WARN", "cli", "cli.command", "Only the first folder created with each name will succeed; the rest will error with 409.")
-    if case_variants:
-        log_event("WARN", "cli", "cli.command", "Names that differ only by letter case (OPA may treat them as the same name):")
-        for _key, paths in case_variants.items():
-            log_event("WARN", "cli", "cli.command", f" {', '.join('/'.join(p) for p in paths)}")
-
-    log("INFO", "Planned folder tree:")
-    for path in ordered_paths:
-        indent = "  " * (len(path) - 1)
-        if path in existing:
-            marker = "[exists]     "
-        elif path in name_in_use:
-            marker = "[name in use]"
-        else:
-            marker = "[will create]"
-        suffix = f"  -- a folder with this name already exists at '{name_in_use[path]}'" if path in name_in_use else ""
-        log("INFO", f"  {indent}{marker} {path[-1]}  (full path: {'/'.join(path)}){suffix}")
 
 
 NOT_ATTEMPTED_AFTER_NETWORK_FAILURE = "Not attempted: an earlier network failure stopped the run (re-run to continue)."
 
 
-def execute_plan(client, resource_group_id, project_id, ordered_paths, descriptions, existing):
-    """Creates every planned folder that doesn't exist yet, parents first.
-    Always returns one result row per planned path.
-
-    ENG2-06 (external review, 2026-10-05): a network failure (now an
-    OpaApiError with status "network", see http_json_request) used to
-    escape as URLError/TimeoutError, losing every result already
-    recorded: no results CSV, no folders.execute audit entry, a traceback
-    in the CLI -- although folders had been created. Now that row is an
-    error, and every later row is reported as not attempted (a dead
-    network would only fail them one by one); a re-run picks up where it
-    stopped, since existing folders are detected."""
-    results = []
-    folder_ids = dict(existing)
-    network_failed = False
-
-    for path in ordered_paths:
-        if network_failed and path not in folder_ids:
-            results.append((path, "", "error", NOT_ATTEMPTED_AFTER_NETWORK_FAILURE))
-            continue
-        if path in folder_ids:
-            results.append((path, folder_ids[path], "skipped_exists", ""))
-            continue
-
-        parent_id = folder_ids.get(path[:-1]) if len(path) > 1 else None
-        if len(path) > 1 and not parent_id:
-            msg = f"Parent path '{'/'.join(path[:-1])}' was not created successfully; skipping."
-            log_event("ERROR", "cli", "cli.command", msg)
-            results.append((path, "", "error", msg))
-            continue
-
-        name = path[-1]
-        description = descriptions.get(path, "")
-        try:
-            created = client.create_folder(
-                resource_group_id, project_id, name, description, parent_id=parent_id
-            )
-            new_id = (created or {}).get(FIELD_ID, "")
-            if not new_id:
-                raise OpaApiError(API_STATUS_INVALID_RESPONSE, "create_folder", f"no '{FIELD_ID}' in the create response")
-            folder_ids[path] = new_id
-            results.append((path, new_id, "created", ""))
-            log("SUCCESS", f"Created '{'/'.join(path)}' (id={new_id})")
-        except OpaApiError as e:
-            log_event("ERROR", "cli", "cli.command", f"Failed to create '{'/'.join(path)}': {e}")
-            results.append((path, "", "error", str(e)))
-            if _is_network_error(e):
-                network_failed = True
-
-    return results
 
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
-def _csv_safe_cell(value):
-    """ENG2-15 (external review, 2026-10-05): a cell a spreadsheet would
-    evaluate as a formula (a folder named "-A1" is a valid OPA name) gets
-    a leading single quote. Only for output-only files -- never applied to
-    a CSV this tool reads back."""
-    text = "" if value is None else str(value)
-    return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
 
 
-def _write_results_rows(f, results):
-    writer = csv.writer(f)
-    writer.writerow(["path", "folder_id", "status", "error_message"])
-    for path, folder_id, status, error_message in results:
-        writer.writerow([_csv_safe_cell(v) for v in ("/".join(path), folder_id, status, error_message)])
 
 
-def write_results_csv(output_path, results):
-    with open(output_path, "w", newline="", encoding="utf-8") as f:
-        _write_results_rows(f, results)
-    log("INFO", f"Results written to {output_path}")
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-_CLI_CREDENTIAL_VARS = (ENV_BASE_DOMAIN, ENV_TEAM_NAME, ENV_KEY_ID, ENV_KEY_SECRET)
 
 
-def _resolve_cli_credentials():
-    """ENG2-13 (external review, 2026-10-05): ONE source, all four values --
-    all from the environment (shell or .env), else all from the
-    dashboard's active environment. Mixing field by field let a leftover
-    OPA_TEAM_NAME (or a preview-org OPA_BASE_DOMAIN) combine with
-    production's key while the log said the dashboard environment was in
-    use. A partial set in the environment now stops with the names that
-    are missing."""
-    from_env = {name: os.environ.get(name, "").strip() for name in _CLI_CREDENTIAL_VARS}
-    supplied = [name for name, value in from_env.items() if value]
-    if supplied and len(supplied) < len(_CLI_CREDENTIAL_VARS):
-        missing = [name for name in _CLI_CREDENTIAL_VARS if not from_env[name]]
-        die(
-            f"Only some credentials are set in the environment/.env ({', '.join(supplied)}); missing: "
-            f"{', '.join(missing)}. Set all four, or unset them all to use the dashboard's active environment."
-        )
-    if supplied:
-        return tuple(from_env[name] for name in _CLI_CREDENTIAL_VARS)
-    try:
-        active = get_active_environment_credentials()
-    except CredentialStoreUnavailable as exc:
-        die(str(exc))
-    if not active:
-        die(
-            f"No credentials found. Set {', '.join(_CLI_CREDENTIAL_VARS)} as environment variables or in a "
-            "local .env file, or activate an environment in the dashboard."
-        )
-    values = tuple((active.get(field) or "").strip() for field in ("base_domain", "team_name", "key_id", "key_secret"))
-    missing = [name for name, value in zip(_CLI_CREDENTIAL_VARS, values) if not value]
-    if missing:
-        die(f"The dashboard's active environment ('{active.get('name')}') is missing: {', '.join(missing)}.")
-    log("INFO", f"Using credentials from the dashboard's active environment ('{active.get('name')}').")
-    return values
+
+
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Bulk-create Okta Privileged Access secret folders from a CSV of paths."
-    )
-    parser.add_argument("--csv", required=True, help="Path to input CSV (columns: path, description)")
-    parser.add_argument("--resource-group-id", required=True)
-    parser.add_argument("--project-id", required=True)
-    parser.add_argument(
-        "--execute",
-        action="store_true",
-        help="Actually create folders. Without this flag, only a dry-run preview is shown.",
-    )
-    parser.add_argument(
-        "--output",
-        default=None,
-        help="Output results CSV path (default: folders_result_<timestamp>.csv). Must not exist unless --force.",
-    )
-    parser.add_argument("--force", action="store_true", help="Allow --output to overwrite an existing file.")
-    args = parser.parse_args()
-
-    if not os.path.isfile(args.csv):
-        die(f"CSV file not found: {args.csv}")
-
-    base_domain, team_name, key_id, key_secret = _resolve_cli_credentials()
-
-    log("INFO", f"OPA Secret Folder Bulk Creator v{SCRIPT_VERSION}")
-    log("INFO", f"Mode: {'EXECUTE' if args.execute else 'DRY-RUN (no changes will be made)'}")
-
-    ordered_paths, descriptions = parse_csv(args.csv)
-    if not ordered_paths:
-        die("No usable paths found in CSV.")
-
-    validate_names(ordered_paths)
-    collisions = detect_name_collisions(ordered_paths)
-    case_variants = detect_case_variant_names(ordered_paths)
-
-    try:
-        client = OpaClient(base_domain, team_name, key_id, key_secret)
-        existing, name_in_use = resolve_existing_folders(client, args.resource_group_id, args.project_id, ordered_paths)
-    except OpaApiError as e:  # network failures are OpaApiError too since 5.40.6 (ENG2-06)
-        die(f"Failed during setup/lookup: {e}")
-
-    print_plan(ordered_paths, existing, collisions, name_in_use, case_variants)
-
-    if not args.execute:
-        log("INFO", "Dry-run complete. Re-run with --execute to actually create the folders above.")
-        return
-
-    # ENG2-13: the results file is opened BEFORE anything is created -- a
-    # bad directory used to fail only after every folder existed, losing
-    # the record -- and an existing file is never overwritten silently.
-    output_path = args.output or f"folders_result_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.csv"
-    try:
-        results_file = open(output_path, "w" if args.force else "x", newline="", encoding="utf-8")
-    except FileExistsError:
-        die(f"{output_path} already exists. Choose another --output, or add --force to overwrite it.")
-    except OSError as e:
-        die(f"Cannot write the results file {output_path}: {e.strerror}")
-    with results_file:
-        results = execute_plan(client, args.resource_group_id, args.project_id, ordered_paths, descriptions, existing)
-        _write_results_rows(results_file, results)
-    log("INFO", f"Results written to {output_path}")
-
-    created = sum(1 for r in results if r[2] == "created")
-    skipped = sum(1 for r in results if r[2] == "skipped_exists")
-    errors = sum(1 for r in results if r[2] == "error")
-    log("SUCCESS", f"Done. Created={created} Skipped(existing)={skipped} Errors={errors}")
-    if errors:
-        sys.exit(1)
+    """The command line that used to live here (a CSV of folder paths) is now part of the Folder Builder add-on."""
+    print("Folder Builder is now a separate add-on and is no longer part of this file. See docs/folder-builder-addon.md.",
+          file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -41,6 +41,8 @@ export interface IndexInput {
   /** The active row's rule for the combined Refresh (Sync now and Live read). */
   canRefresh: boolean
   canBuildEvidence: boolean
+  /** 5.62.0: the Folder Builder add-on is installed and turned on (the menu shows nothing for it otherwise). */
+  folderBuilder?: boolean
   /** Settings or Updates is unlocked right now (a hosted login with the MFA unlock still running). */
   unlocked: boolean
   reports?: ComplianceReportDef[]
@@ -51,12 +53,12 @@ export interface IndexInput {
 
 const SETTINGS_TITLE: Record<(typeof SETTINGS_SECTIONS)[number], string> = {
   environments: 'Environments', access_control: 'Access control', shared_permissions: 'Shared permissions',
-  banner: 'Announcement banner', logging: 'Logging', alerting: 'Alerting', orphaned_archives: 'Orphaned archives', about: 'About',
+  banner: 'Announcement banner', logging: 'Logging', alerting: 'Alerting', addons: 'Add-ons', orphaned_archives: 'Orphaned archives', about: 'About',
 }
 
 function settingsVisible(section: (typeof SETTINGS_SECTIONS)[number], flags: { isAdmin: boolean; canAdmin: boolean }): boolean {
   if (section === 'access_control') return flags.isAdmin
-  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives' || section === 'logging' || section === 'alerting') return flags.canAdmin
+  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives' || section === 'logging' || section === 'alerting' || section === 'addons') return flags.canAdmin
   return true
 }
 
@@ -88,7 +90,7 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
   dest('okta_apps', 'Okta apps & policies', 'Evidence', { tab: 'reports', reportsSubTab: 'okta_apps' }, 'policies apps groups devices sign-on mfa account management links')
   dest('cross', 'Cross-checks', 'Evidence', { tab: 'reports', reportsSubTab: 'cross_checks' })
   dest('evidence', 'Evidence package', 'Evidence', { tab: 'reports', reportsSubTab: 'evidence_package' }, 'audit zip')
-  dest('builder', 'Folder Builder', 'Build', { tab: 'builder' }, 'folders')
+  if (input.folderBuilder) dest('builder', 'Folder Builder', 'Build', { tab: 'builder' }, 'folders')
   if (input.canAdmin) dest('updates', 'Updates', 'Admin', { tab: 'updates' }, 'release version upgrade')
   if (input.canAdmin) dest('health', 'System health', 'Admin', { tab: 'health' }, 'status disk memory open files checks warning critical')
   for (const section of SETTINGS_SECTIONS) {

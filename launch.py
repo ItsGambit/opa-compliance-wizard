@@ -687,7 +687,25 @@ def run_upgrade(args):
     return localupgrade.main(args, PROJECT_ROOT, host=_UpgradeHost())
 
 
+def run_addon(args):
+    """`python launch.py addon ...` (5.62.0): install, turn on and off, and remove the Folder Builder add-on on a computer. Needs the project's
+    .venv for the verifier, like the upgrade."""
+    try:
+        import cryptography  # noqa: F401
+    except ImportError:
+        venv_python = _venv_python()
+        if os.environ.get(_REEXEC_MARKER) != "1" and venv_python.exists():
+            _relaunch_with(venv_python)
+        print("Add-ons need the Python packages in this folder's .venv. Start the dashboard once with `python launch.py` "
+              "(it offers to create them), then run this again.")
+        return 4
+    from server.updater import localaddon
+    return localaddon.main(args, PROJECT_ROOT)
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "addon":
+        sys.exit(run_addon(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "upgrade":
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(line_buffering=True)

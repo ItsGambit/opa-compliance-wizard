@@ -247,7 +247,7 @@ def what_you_get():
       <div class="copy">
         <h3>A long-term archive of Okta and OPA activity</h3>
         <p>The tool reads the Okta System Log, and what Okta Privileged Access holds, on a schedule and keeps it for as long as you choose. The first run can backfill the 90 days Okta still has. After that each run asks only for System Log events published since the last successful sync. The OPA and Okta scans are read again each time.</p>
-        <p class="note"><b>Reports only read.</b> The sync, the scans and the reports never write to your tenant. One tool in the current release does: see <a href="/security/#tenant">what it does in your tenant</a>.</p>
+        <p class="note"><b>Reads only.</b> OPA Compliance Wizard reads from OPA and Okta and keeps what it read. The download contains no code that creates, changes or deletes anything in either. Folder Builder, which does write, is a separate add-on that you install only if you want it: see <a href="/security/#tenant">what it can change</a>.</p>
         <a class="more" href="/features/#archive">How the archive works</a>
       </div>
       {shot("overview-sources", "The Overview's source table: OPA access model, evidence chain, Okta configuration, System Log archive and scheduled refresh, each with the time it was last read and a status such as Current or Intact.", "Every figure says when it was read and from which source. " + LAB)}
@@ -579,7 +579,7 @@ install = f"""
 
 <section class="sec" id="choose" aria-labelledby="i-choose">
   <div class="wrap">
-    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA; the one part of the tool that changes anything there, Folder Builder, is not used.</p></div>
+    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA, and the download contains no code that changes anything there. Folder Builder, the add-on that does, is not installed.</p></div>
     <div class="ways">
       <section class="way" aria-labelledby="ch-c">
         <h3 id="ch-c">I want to try it myself</h3>
@@ -630,7 +630,7 @@ install = f"""
       </tbody>
     </table></div>
     <div class="grid2 mt-28">
-      <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The sync and the reports only read. Folder Builder is the only part that creates, changes or deletes anything in OPA or Okta, and you will not open it for a first report.</p></div></div>
+      <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The sync and the reports only read, and the download contains no code that creates, changes or deletes anything in OPA or Okta. Give it the narrowest access your administrators can. Folder Builder is a separate add-on with a credential of its own, and you do not need it for a first report.</p></div></div>
       <div class="callout warn">{I_WARN}<div><h3>Use a dedicated admin account for the Okta token</h3><p>A token has the permissions of the admin who creates it. It stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
     </div>
     <p class="mt-20"><a href="/install/what-you-need/"><strong>Who to ask, and two messages you can copy</strong></a></p>
@@ -779,7 +779,7 @@ security = f"""
     <div class="sec-head"><h2 id="s-tenant">What it does in your tenant</h2></div>
     <div class="grid3">
       <div class="item"><h3>Reports and the archive only read</h3><p>The sync, the scans and every report read from Okta and OPA with the credentials you give an environment. Nothing is written to either.</p></div>
-      <div class="item"><h3>One tool in the current release writes</h3><p>Folder Builder creates OPA vault folders, resource groups, projects and access policies, and can change an existing policy: adding a group to one widens everything that policy grants. It can also create an Okta group and push it to OPA. These are real API calls that create and delete real objects. Preview first.</p></div>
+      <div class="item"><h3>What it can change</h3><p>Nothing, as installed. The tool's connections to OPA and Okta refuse any request that is not a read. The only two requests that are not reads create nothing: the OPA step that trades the service key for a token, and, on a server, the sign-in gate's code exchange with Okta. A check in every release checks that the download holds no write calls. If you install the Folder Builder add-on, that add-on can create and delete real objects: OPA vault folders, resource groups, projects and access policies, an existing policy (adding a group to one widens everything that policy grants), and an Okta group pushed to OPA. It does so with its own credential (an environment that used Folder Builder before 5.62.0 keeps writing with its reporting credential until you enter one), only after a second factor from the last 10 minutes on a server, and it is signed with the same key as the main download. It runs inside the same server process, so this is separation by design and by review, not a sandbox. Preview first.</p></div>
       <div class="item"><h3>What it can see is up to you</h3><p>The OPA service user and the Okta admin behind the token limit what the tool can read. Each screen says what it could not read.</p></div>
     </div>
     <p class="small dim mt-28 measure-wide">The project has not documented a minimum OPA role or a minimum built-in Okta role. Reports were tested with an OPA service user in a group holding <code>pam_admin</code>. The Okta Admins report needs a Super Administrator token, or a custom role with <code>okta.iam.read</code> plus permission to read users.</p>
@@ -807,7 +807,7 @@ security = f"""
     <div class="grid3">
       <div class="item"><h3>Okta sign-in in front of everything</h3><p>nginx is the only part the network can reach. It asks the login gate whether the visitor is signed in through Okta before a request reaches the app.</p></div>
       <div class="item"><h3>A second factor for changes</h3><p>Settings changes, upgrades and evidence package builds ask for a fresh MFA approval through Okta's step-up.</p></div>
-      <div class="item"><h3>Private by default</h3><p>Each environment is private to the person who created it unless they share it. By default, people it is shared with can also write to OPA and Okta with the owner's credentials, for example through Folder Builder. Administrators can turn that off under Shared permissions.</p></div>
+      <div class="item"><h3>Private by default</h3><p>Each environment is private to the person who created it unless they share it. With the Folder Builder add-on installed, people it is shared with can by default not write to OPA and Okta; administrators can allow it under Shared permissions, and the add-on then writes with the credential entered for writing, never the reporting one.</p></div>
       <div class="item"><h3>A log that leaves people out</h3><p>By design the server's own log never holds passwords, tokens, keys, request bodies, cookies, names, email addresses, client IP addresses or archived events. Redaction by pattern can miss a name printed without quotes, and the host's own journal keeps its own copy of warnings.</p></div>
       <div class="item"><h3>Off until you turn it on</h3><p>The update check and alerts are off until an administrator turns them on. A support bundle for a failed upgrade is redacted, and it is never sent automatically.</p></div>
       <div class="item"><h3>The app cannot rewrite itself</h3><p>A small root-run updater stages a signed release, switches versions, health-checks and rolls back. The web application asks it through an inbox.</p></div>
