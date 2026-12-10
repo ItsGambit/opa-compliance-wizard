@@ -114,7 +114,7 @@ export function pathRowsToCsv(rows: MapPathRow[], rootLabel: string, dir: MapDir
       Resource: res ? res.label : r.leaf?.kind === 'resource' ? leaf : '',
       'Resource kind': res ? res.sub.split(',')[0] : '',
       Person: person ? person.label : r.leaf?.kind === 'user' ? leaf : '',
-      'Name source': res?.name_from === 'latest_scan' ? 'Latest scan' : res ? 'Sealed snapshot' : '',
+      'Name source': res ? (res.name_from === 'latest_scan' && res.hierarchy_from === 'latest_scan' ? 'Latest scan (name and resource group)' : res.name_from === 'latest_scan' ? 'Latest scan (name)' : res.hierarchy_from === 'latest_scan' ? 'Latest scan (resource group)' : 'Sealed snapshot') : '',
       'To review': r.review ? 'Yes' : '',
     }
   })

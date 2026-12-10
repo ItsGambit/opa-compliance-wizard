@@ -115,6 +115,18 @@ describe('summaries and exports after the review', () => {
     expect(evidenceLines({ ...h, namesFromScan: null }).some(l => l.label === 'Names from')).toBe(false)
     expect(CSV_COLUMNS).toContain('Name source')
     const row = { chain: [{ key: 'resource:s1', kind: 'resource' as const, id: 's1', label: 'prod-db-01', sub: 'Server', link: null, name_from: 'latest_scan' as const }], leaf: null, paths: 1, review: false }
-    expect(pathRowsToCsv([row], 'r', 'in')[0]['Name source']).toBe('Latest scan')
+    expect(pathRowsToCsv([row], 'r', 'in')[0]['Name source']).toBe('Latest scan (name)')
+    expect(pathRowsToCsv([{ ...row, chain: [{ ...row.chain[0], name_from: undefined, hierarchy_from: 'latest_scan' as const }] }], 'r', 'in')[0]['Name source']).toBe('Latest scan (resource group)')
+  })
+})
+
+describe('people who are not counted', () => {
+  it('a start who is not counted says so in the summary, and Find says the paths are not counted', async () => {
+    const { findAnswer, } = await import('../../utils/accessMapText')
+    expect(findAnswer('sam@example.com', 0, 1, [], { reason: 'disabled in OPA', paths: 2 })).toBe('sam@example.com is shown to review (disabled in OPA): 2 paths, not counted.')
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...reply(undefined), node: node({ key: 'user:u1', kind: 'user', id: 'u1', label: 'Sam Sample', sub: 'Person, disabled', not_counted: 'disabled in OPA' }) })
+    vi.mocked(fetchMapPaths).mockResolvedValue({ state: 'ok', rows: [], next: null, ...base, totals: { rows: 1, paths: 0, review_rows: 1, distinct: { user: 1, okta_group: 0, group: 0, policy: 0, resource: 0 }, not_counted: { people: 0, self: true, paths: 3 } } })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'user:u1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toBe('Sam Sample is disabled in OPA: 3 configured paths shown to review, not counted.'))
   })
 })

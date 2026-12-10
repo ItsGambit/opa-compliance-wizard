@@ -672,16 +672,24 @@ class Building(Exception):
 
 
 _AS_OF_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
-MAX_QUEUED_BUILDS = 4     # background builds started and not finished, for the whole server: a person paging through dates cannot queue more
+MAX_QUEUED_BUILDS = 4     # background builds started and not finished, per environment: a person paging through dates cannot queue more
 
 
 def _norm_as_of(as_of):
     """The date of an "as of" (any date or date-time text names the end of that day), so every spelling of one day shares one map. None for the newest."""
     if not as_of:
         return None
-    m = _AS_OF_DATE.match(str(as_of).strip())
+    text = str(as_of).strip()
+    m = _AS_OF_DATE.match(text)
     if not m:
         raise BadRequest("as_of must be a date (YYYY-MM-DD)")
+    if len(text) > 10:          # a date-time with a zone names a moment: its UTC date (the archive's days are UTC)
+        try:
+            when = datetime.fromisoformat(text.replace("Z", "+00:00").replace(" ", "T", 1))
+        except ValueError:
+            return m.group(0)
+        if when.tzinfo is not None:
+            return when.astimezone(timezone.utc).strftime("%Y-%m-%d")
     return m.group(0)
 
 
@@ -753,7 +761,7 @@ def _start_background_build(slot, environment_id, as_of, key, ids, attempts):
         for other_slot, b in list(_BUILDS.items()):          # a finished or failed build that nobody asked for again is forgotten
             if other_slot != slot and (b.get("thread") is None or not b["thread"].is_alive()) and b.get("error") and time.monotonic() - (b.get("failed_at") or 0) > BUILD_RETRY_AFTER:
                 _BUILDS.pop(other_slot, None)
-        if sum(1 for b in _BUILDS.values() if b.get("thread") is not None and b["thread"].is_alive()) >= MAX_QUEUED_BUILDS:
+        if sum(1 for s2, b in _BUILDS.items() if s2[0] == slot[0] and b.get("thread") is not None and b["thread"].is_alive()) >= MAX_QUEUED_BUILDS:
             return          # enough builds are already waiting for the one build slot; the request answers "building" and asks again
         info = {"started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "key": key, "error": None, "failed_at": None}
         _BUILDS[slot] = info
@@ -923,6 +931,8 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
         if state:
             node["okta_status"] = state
             node["flags"] = ["okta_inactive"]
+        if index.person_not_counted(ident):
+            node["not_counted"] = ("disabled in OPA" if index.person_opa_inactive(ident) else f"{str(state).lower()} in Okta")
     elif kind == "group":
         n_m = _group_member_count(index, ident)
         node["sub"] = f"OPA group, {n_m:,} member{'' if n_m == 1 else 's'}"
@@ -1390,6 +1400,8 @@ def _leaf_path_count(index, root, direction, leaf_id):
         if rk == "okta_group":
             return sum(1 for p in pols for tg, _m in index.og_targets.get(ri, ()) if index.covers(p, tg, leaf_id))
         if rk == "user":
+            if index.person_not_counted(ri):
+                return 0
             member_of = set(index.users.get(ri, (0, 0, 0, ()))[3])
             total = 0
             for p in pols:
@@ -1443,6 +1455,8 @@ def _chain_node(index, kind, ident, link):
         r = index.rinfo(ident)
         if r and r[5] == "scan" and r[0]:
             node["name_from"] = "latest_scan"
+        if r and r[6] == "scan" and index.rg_of.get(ident):
+            node["hierarchy_from"] = "latest_scan"
     return node
 
 
@@ -1541,6 +1555,8 @@ def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail
 
     cursor_key = (id(index), kind, ident, direction, bool(detail), bool(review_only), bool(review_first))
     rows, more = _page_rows(cursor_key, index, after, limit, make)
+    if kind == "user" and direction == "out" and index.person_not_counted(ident):
+        rows = [{**r, "paths": 0, "not_counted_paths": r["paths"], "review": True} for r in rows]
     out = {"state": "ok", "root": make_node(index, kind, ident, direction=direction), "dir": direction, "rows": rows, "next": after + limit if more else None,
            **_snapshots_block(index)}
     if after == 0:
@@ -1625,6 +1641,12 @@ def path_totals(index, kind, ident, direction):
                 stack.append(((c[0], c[1]), child_ctx(direction, k, i, c[0]), bool(c[3].get("end"))))
     kinds[leaf] |= leaf_ids
     kinds[kind] |= {ident}
+    if kind == "user" and direction == "out" and index.person_not_counted(ident):
+        # A map started from a person who is disabled in OPA or suspended in Okta: drawn to review, never counted as access.
+        result = {"rows": rows, "paths": 0, "review_rows": max(review_rows, 1), "distinct": {k: (1 if k == "user" else 0) for k in kinds},
+                  "not_counted": {"people": 0, "self": True, "paths": paths_count}}
+        index._remember(key, result)
+        return result
     result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped)} if direction == "in" else {"people": 0}}
     if direction == "out" and kind == "resource" and ident in index.c_kind:
         inside = index.c_all.get(ident, frozenset())
@@ -1634,12 +1656,12 @@ def path_totals(index, kind, ident, direction):
 
 
 # ---- find (every path from the root to one item) ---------------------------------------------------------
-def _find_chains(index, root, direction, target, limit):
+def _find_chains(index, root, direction, target, limit, counted_only=True):
     """All chains from root to target (a (kind, id)), at most `limit` drawn, with the true total. Depth-first with pruning by the kinds above the
     target, so the cost follows the answer, not the size of the tree. Children come only from _walk_children, so nothing below an "in Okta only"
     group is a path; leaves (people, resources) are tested by membership in O(1), never by building a member list."""
     tk, ti = target
-    if tk == "user" and index.person_not_counted(ti):
+    if counted_only and ((tk == "user" and index.person_not_counted(ti)) or (root[0] == "user" and index.person_not_counted(root[1]))):
         return [], 0          # shown to review, never counted as able to reach anything
     want = _ancestor_sets(index, target, direction)
     leaf = _leaf_kind(direction)
@@ -1782,7 +1804,9 @@ def find(environment_id, root, direction, as_of=None, q=None, target=None):
             chains = [chains] if chains[0] else []
             total = len(chains)
         else:
-            chains, total = _find_chains(index, (rk, ri), direction, (tk, ti), FIND_PATH_LIMIT)
+            chains, total = _find_chains(index, (rk, ri), direction, (tk, ti), FIND_PATH_LIMIT, counted_only=False)
+        who = ti if tk == "user" and index.person_not_counted(ti) else ri if rk == "user" and index.person_not_counted(ri) else None
+        uncounted = who is not None
         policies = []
         for chain in chains:
             for n in chain:
@@ -1794,7 +1818,9 @@ def find(environment_id, root, direction, as_of=None, q=None, target=None):
                 if chain[-1]["link"]["caption"] not in grants:
                     grants.append(chain[-1]["link"]["caption"])
         return {"state": "ok", "root": make_node(index, rk, ri, direction=direction), "target": make_node(index, tk, ti, direction=direction), "paths": chains,
-                "total_paths": total, "shown_paths": len(chains), "policy_count": len(policies), "grants": grants[:10], **_snapshots_block(index)}
+                "total_paths": 0 if uncounted else total, "shown_paths": len(chains), "policy_count": len(policies), "grants": grants[:10],
+                **({"not_counted": ("disabled in OPA" if index.person_opa_inactive(who) else f"{str(index.person_okta_state(who)).lower()} in Okta"), "uncounted_paths": total} if uncounted else {}),
+                **_snapshots_block(index)}
     text = _norm((q or "").strip())
     if len(text) < 2:
         raise BadRequest("type at least 2 characters")

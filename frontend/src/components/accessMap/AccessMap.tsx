@@ -264,7 +264,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       const r = ready(await fetchMapFind(environment, { root: start, dir, asOf, target: target.key }))
       const chains = r.paths ?? []
       setTree(cur => (cur ? mergeChains(cur, chains, target.label) : cur))
-      const sentence = findAnswer(target.label, r.total_paths ?? 0, r.policy_count ?? 0, r.grants ?? [])
+      const sentence = findAnswer(target.label, r.total_paths ?? 0, r.policy_count ?? 0, r.grants ?? [], r.not_counted ? { reason: r.not_counted, paths: r.uncounted_paths ?? 0 } : undefined)
       setFindStatus(sentence); say(sentence); setFindResults(null); setFindText(''); setGroupFind(null); setGroupResults(null); setGroupText('')
       if (view === 'map' && (r.total_paths ?? 0) > (r.shown_paths ?? 0)) say(`${sentence} The map draws ${r.shown_paths} of them; the List has every path.`)
     } catch (e) { say(`Find failed: ${(e as Error).message}`) }
@@ -517,6 +517,7 @@ function errorWords(e: unknown): string {
 function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
   const distinct = totals.distinct
   const rootKind = rootNode.kind
+  if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
   if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
     const c = totals.contained
     return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')}.`

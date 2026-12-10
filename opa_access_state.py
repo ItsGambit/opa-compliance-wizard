@@ -243,7 +243,7 @@ def map_format_of(snapshot):
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-MAP_SECTIONS = ("servers in project", "resource group", "project", "user groups")
+MAP_SECTIONS = ("servers in project", "assignments", "assignment ", "relationships")      # the labels of the scan's warnings for what the map seals beyond the 5.61.0 items
 
 
 def map_complete(model):

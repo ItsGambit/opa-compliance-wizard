@@ -43,7 +43,8 @@ export function nodeSentence(node: MapNode, o: { dir: MapDir; hasOkta: boolean; 
 }
 
 /** The sentence that answers "Find in this map" (spec 8): "prod-db-01 is reached by 4 paths through 3 policies: SSH, admin; SSH, sudo." */
-export function findAnswer(label: string, total: number, policies: number, grants: string[]): string {
+export function findAnswer(label: string, total: number, policies: number, grants: string[], notCounted?: { reason: string; paths: number }): string {
+  if (notCounted) return `${label} is shown to review (${notCounted.reason}): ${plural(notCounted.paths, 'path', 'paths')}, not counted.`
   if (total === 0) return `${label} is not reached from here by any configured path in the stored snapshots.`
   const through = policies > 0 ? ` through ${plural(policies, 'policy', 'policies')}` : ''
   const caps = grants.length ? `: ${grants.join('; ')}` : ''

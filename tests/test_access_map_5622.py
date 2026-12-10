@@ -410,3 +410,63 @@ def test_l4_who_can_reach_a_20000_server_resource_group_is_answered_in_under_two
     assert t["distinct"]["user"] == 3
     assert time.monotonic() - built < 2.0, "who can reach a 20,000 server resource group took too long"
     assert built - started < 10.0
+
+
+# ---- fix-check of 5386993 ----------------------------------------------------------------------------------------------------------------
+def test_n1_a_map_started_from_a_person_who_is_not_counted_counts_nothing_and_flags_the_start(db):
+    seal(scan=_with(users={"ou-sam": "DISABLED"}))
+    p = am.paths(ENV, "user:ou-sam", "out")
+    t = p["totals"]
+    assert t["paths"] == 0 and t["distinct"]["resource"] == 0 and t["not_counted"]["self"] is True and t["not_counted"]["paths"] == 3
+    assert p["root"]["not_counted"] == "disabled in OPA"
+    assert all(r["paths"] == 0 and r["review"] for r in p["rows"])
+    assert am.paths(ENV, "user:ou-alex", "out")["totals"]["paths"] > 0 and "not_counted" not in am.paths(ENV, "user:ou-alex", "out")["root"]
+    seal(scan=model(), captured_at="2030-01-01T00:00:00Z"); seal_okta(captured_at="2030-01-01T00:00:00Z")
+    am.clear_cache()
+    sam = am.paths(ENV, "user:ou-sam", "out")
+    assert sam["root"]["not_counted"] == "suspended in Okta" and sam["totals"]["paths"] == 0
+
+
+def test_n2_find_for_a_person_who_is_not_counted_returns_the_chains_marked_not_counted(db):
+    seal(scan=_with(users={"ou-sam": "DISABLED"}))
+    r = am.find(ENV, "resource:s1", "in", target="user:ou-sam")
+    assert r["total_paths"] == 0 and r["uncounted_paths"] >= 1 and r["not_counted"] == "disabled in OPA" and len(r["paths"]) == r["uncounted_paths"]
+    r2 = am.find(ENV, "user:ou-sam", "out", target="resource:s1")
+    assert r2["total_paths"] == 0 and r2["uncounted_paths"] >= 1 and r2["paths"]
+
+
+def test_n3_an_as_of_with_a_zone_is_the_utc_date():
+    assert am._norm_as_of("2026-12-04T23:00:00-08:00") == "2026-12-05"
+    assert am._norm_as_of("2026-12-04T01:00:00+05:00") == "2026-12-03"
+    assert am._norm_as_of("2026-12-04T12:00:00Z") == "2026-12-04" and am._norm_as_of("2026-12-04") == "2026-12-04"
+
+
+def test_m5_the_sections_that_make_a_scan_partial_are_the_ones_the_scan_really_reports():
+    for label in ("servers in project data-platform", "assignments", "assignment Finance owners", "relationships"):
+        assert not oas.map_complete({"warnings": [{"section": label, "status": 403}]}), label
+    for label in ("devices", "user groups", "database accounts in project x"):
+        assert oas.map_complete({"warnings": [{"section": label, "status": 403}]}), label
+
+
+def test_the_queue_cap_is_per_environment(db):
+    other = "99999999-9999-9999-9999-999999999999"
+    seal()
+    am._BUILDS.clear()
+    live = []
+    import threading
+    stop = threading.Event()
+    for n in range(am.MAX_QUEUED_BUILDS):
+        t = threading.Thread(target=stop.wait, daemon=True)
+        t.start()
+        live.append(t)
+        am._BUILDS[(other, f"asof:2026-09-{n + 1:02d}")] = {"thread": t, "error": None, "started": "x", "key": None}
+    am.set_background(True)
+    try:
+        assert _wait(lambda: am.get_index(ENV, "2026-10-01")) is not None          # this environment's build starts although the other environment's queue is full
+    finally:
+        stop.set()
+        am.set_background(False)
+        for b in list(am._BUILDS.values()):
+            if b.get("thread") is not None:
+                b["thread"].join(5)
+        am._BUILDS.clear()

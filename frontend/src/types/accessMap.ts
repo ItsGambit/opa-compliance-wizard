@@ -52,6 +52,8 @@ export interface MapNode {
   name_from?: 'latest_scan'
   /** 5.62.2: the resource group it sits in comes from the latest scan, not the sealed snapshot. */
   hierarchy_from?: 'latest_scan'
+  /** 5.62.2: a person disabled in OPA or suspended in Okta, shown to review: why they are not counted. */
+  not_counted?: string
   /** 5.62.2: sealed, but no active policy reaches it: found by search, drawn with "No configured path". */
   no_path?: boolean
   /** 5.62.2: an Okta group that is pushed to OPA but whose target name matches no OPA group; the name pushed to. */
@@ -103,7 +105,7 @@ export interface MapExpandResponse extends MapSnapshots {
 
 export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[]; /** More than 25 matched: type more letters. */ more?: boolean }
 
-export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan' }
+export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan'; hierarchy_from?: 'latest_scan' }
 export interface MapPathRow {
   chain: MapChainNode[]
   leaf: { kind: MapKind; count: number; by_kind: Record<string, number>; sample: string[]; review: number; not_counted?: number } | null
@@ -114,7 +116,7 @@ export interface MapPathRow {
 export interface MapTotals {
   rows: number; paths: number; review_rows: number; distinct: Record<MapKind, number>
   /** People shown to review (disabled in OPA, suspended or deprovisioned in Okta) and not counted as able to reach anything. */
-  not_counted?: { people: number }
+  not_counted?: { people: number; self?: boolean; paths?: number }
   /** For a resource group or a project start: what sits inside it. */
   contained?: { items: number; projects: number }
 }
@@ -137,6 +139,9 @@ export interface MapFindResponse extends MapSnapshots {
   shown_paths?: number
   policy_count?: number
   grants?: string[]
+  /** The person is shown to review and not counted (disabled in OPA, suspended in Okta): the paths drawn are `uncounted_paths`, `total_paths` is 0. */
+  not_counted?: string
+  uncounted_paths?: number
 }
 
 /** What every map route answers while the map for the newest snapshots is not built yet (and no older one is kept): the page says so and asks again. */
