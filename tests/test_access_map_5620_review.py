@@ -349,32 +349,6 @@ def test_a_map_that_is_not_built_is_built_in_the_background_and_a_request_answer
     assert index.has_opa and am.build_info(ENV) is None
 
 
-def test_a_built_map_is_saved_beside_the_archive_and_reloaded_without_a_rebuild(background, monkeypatch):
-    seal()
-    _wait_built()
-    path = am._cache_file(ENV, "latest")
-    import os
-    assert os.path.exists(path) and (os.stat(path).st_mode & 0o777) == 0o600 and (os.stat(os.path.dirname(path)).st_mode & 0o777) == 0o700
-    am._CACHE.clear()                                                    # a restart
-    monkeypatch.setattr(am.MapIndex, "__init__", lambda *a, **k: (_ for _ in ()).throw(AssertionError("rebuilt")))
-    index = am.get_index(ENV)                                            # from disk: no Building, no rebuild
-    assert index.has_opa and am.expand(ENV, "user:ou-alex", "out")["children"]
-
-
-def test_changed_snapshots_are_not_served_from_the_saved_copy(background):
-    seal()
-    _wait_built()
-    am._CACHE.clear()
-    seal(scan=_big_scan(5), captured_at="2099-01-01T00:00:00.000Z")
-    with pytest.raises(am.Building):
-        am.get_index(ENV)
-    index = _wait_built()
-    assert len(index.users) == len(PEOPLE_COUNT) + 5
-
-
-PEOPLE_COUNT = range(5)
-
-
 def test_the_older_map_keeps_being_served_with_a_note_while_a_newer_one_is_built(background, monkeypatch):
     seal()
     old = _wait_built()
@@ -386,6 +360,7 @@ def test_the_older_map_keeps_being_served_with_a_note_while_a_newer_one_is_built
     assert served is old                                                  # stale, but served
     block = am._snapshots_block(served)
     assert block["building"] and block["building"]["started_at"]
+    assert block["stale"]["reason"] == "building" and block["stale"]["newer_snapshot_at"]
     r = am.expand(ENV, "user:ou-alex", "out")
     assert r["state"] == "ok" and r["building"]["started_at"]
     gate.set()
@@ -395,55 +370,41 @@ def test_the_older_map_keeps_being_served_with_a_note_while_a_newer_one_is_built
             break
         time.sleep(0.05)
         new = am.get_index(ENV)
-    assert new is not old and len(new.users) == len(old.users) + 7 and am._snapshots_block(new)["building"] is None
+    assert new is not old and len(new.users) == len(old.users) + 7 and am._snapshots_block(new)["building"] is None and am._snapshots_block(new)["stale"] is None
 
 
-def test_a_damaged_or_planted_saved_map_is_ignored_and_runs_nothing(background, tmp_path):
-    import os, pickle, zlib, hashlib
+def test_n1_there_is_no_map_cache_on_disk_and_no_pickle_in_the_map_code(background, tmp_path):
+    """The saved map was removed: a file the evidence chain does not cover can be forged, and a build takes seconds. Nothing is written beside the archive."""
+    import os, re
     seal()
     _wait_built()
-    path = am._cache_file(ENV, "latest")
-    good = open(path, "rb").read()
-    am._CACHE.clear()
-    with open(path, "wb") as fh:
-        fh.write(good[:-5] + b"xxxxx")                                    # damaged
-    assert am.load_from_disk(ENV, "latest", am._snapshot_ids(ENV, None)[0]) is None
-    marker = tmp_path / "ran"
-
-    class Evil:
-        def __reduce__(self):
-            return (os.system, (f"touch {marker}",))
-    payload = zlib.compress(pickle.dumps({"key": am._disk_key(am._snapshot_ids(ENV, None)[0]), "state": {"x": Evil()}}))
-    with open(path, "wb") as fh:
-        fh.write(am._MAGIC + hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)      # a valid checksum over a hostile payload
-    assert am.load_from_disk(ENV, "latest", am._snapshot_ids(ENV, None)[0]) is None and not marker.exists()
-    with open(path, "wb") as fh:
-        fh.write(b"not a map at all")
-    assert am.load_from_disk(ENV, "latest", am._snapshot_ids(ENV, None)[0]) is None
+    assert not os.path.exists(os.path.join(os.path.dirname(audit_store._audit_db_path()), "access-map-cache"))
+    src = open(os.path.join(os.path.dirname(am.__file__), "access_map.py"), encoding="utf-8").read()
+    assert not re.search(r"^\s*(import|from)\s+(pickle|marshal|zlib|hashlib)\b", src, re.M) and "Unpickler" not in src
+    for name in ("save_to_disk", "load_from_disk", "_cache_file", "_cache_dir"):
+        assert not hasattr(am, name)
 
 
-def test_a_saved_map_keeps_answering_the_same_as_the_built_one(db):
-    seal(); seal_okta()
-    built = am.get_index(ENV)
-    am._CACHE.clear()
-    saved = am.load_from_disk(ENV, "latest", am._snapshot_ids(ENV, None)[0])
-    assert saved is not None
-    for node, dirn, ctx in [("user:ou-alex", "out", None), ("group:g-eng", "in", None), ("okta_group:og-eng", "in", "group:g-eng"), ("resource:s1", "in", None)]:
-        am._CACHE[am._slot(ENV, None)] = (am._snapshot_ids(ENV, None)[0], built)
-        a = am.expand(ENV, node, dirn, ctx=ctx)
-        am._CACHE[am._slot(ENV, None)] = (am._snapshot_ids(ENV, None)[0], saved)
-        b = am.expand(ENV, node, dirn, ctx=ctx)
-        a.pop("index"), b.pop("index")
-        assert a == b
-
-
-def test_deleting_an_environment_removes_its_saved_map(db):
+def test_n1_a_restart_builds_again_in_the_background_and_an_old_dev_cache_folder_is_removed(background):
     import os
     seal()
+    _wait_built()
+    legacy = os.path.join(os.path.dirname(audit_store._audit_db_path()), "access-map-cache")
+    os.makedirs(legacy)
+    open(os.path.join(legacy, "x.idx"), "wb").write(b"old")
+    am._CACHE.clear()                                   # a restart
+    am.set_background(True)                             # what the server does at start
+    assert not os.path.exists(legacy)
+    with pytest.raises(am.Building):
+        am.get_index(ENV)
+    assert _wait_built().has_opa
+
+
+def test_deleting_an_environment_drops_its_built_map(db):
+    seal()
     am.get_index(ENV)
-    assert os.path.exists(am._cache_file(ENV, "latest"))
     am.purge_cache(ENV)
-    assert not os.path.exists(am._cache_file(ENV, "latest")) and not am._CACHE
+    assert not am._CACHE
 
 
 def test_a_failed_background_build_is_said_and_not_retried_on_every_request(background, monkeypatch):
@@ -477,3 +438,31 @@ def test_a_background_build_leaves_no_thread_or_file_open_behind(background):
     assert threading.active_count() <= before_threads
     if before_fds is not None:
         assert len(os.listdir("/proc/self/fd")) <= before_fds + 3
+
+
+def test_n2_after_a_failed_rebuild_the_old_map_is_served_as_stale_with_the_reason_never_as_current(background, monkeypatch):
+    seal()
+    old = _wait_built()
+    seal(scan=_big_scan(3), captured_at="2099-01-01T00:00:00.000Z")
+    monkeypatch.setattr(am, "_build", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    first = am.get_index(ENV)
+    assert first is old and am._snapshots_block(first)["stale"]["reason"] in ("building", "failed")
+    for _ in range(100):
+        info = am.build_info(ENV)
+        if info and info["error"]:
+            break
+        time.sleep(0.02)
+    served = am.get_index(ENV)
+    assert served is old
+    block = am._snapshots_block(served)
+    assert block["building"] is None                                          # nothing is being built any more ...
+    st = block["stale"]                                                       # ... but the map is still older than the newest snapshots, and says so
+    assert st["reason"] == "failed" and st["error"] == "RuntimeError" and st["since"] and st["newer_snapshot_at"].startswith("2099-01-01")
+    r = am.expand(ENV, "user:ou-alex", "out")
+    assert r["state"] == "ok" and r["stale"]["reason"] == "failed"
+    assert block["snapshots"]["opa_access_state"]["captured_at"] < st["newer_snapshot_at"]
+
+
+def test_n2_a_map_that_is_current_has_no_stale_note(db):
+    seal()
+    assert am._snapshots_block(am.get_index(ENV))["stale"] is None

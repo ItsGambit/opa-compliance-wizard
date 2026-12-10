@@ -277,17 +277,13 @@ as "in Okta only".
 model: each request returns one node's children, sorted by name, 10 on the first call and 25 per "Show 25 more", with the true total and each
 child's own count. Closed junctions show counts from a server-side index.
 
-**The map is built in the background and kept.** When a new set of snapshots lands (or on first use) the server builds the index in **one background
+**The map is built in the background.** When a new set of snapshots lands (or on first use) the server builds the index in **one background
 job**, one at a time for the whole server, yielding as it goes so other requests stay responsive. Until it is ready the page says "Building the access
-map from the latest snapshots… (started 04:41 PM)" and opens by itself. If an older map is built, it keeps being served with the note "Showing the map from
-&lt;time&gt;; a newer one is being built". The built map is kept in memory under one cap for all environments (512 MB; `OCW_ACCESS_MAP_CACHE_MB` changes it; the
-lists an index keeps for later pages count against it) **and saved on disk** beside the archive (`access-map-cache/`, one file per environment and slot, owner-only),
-keyed by the snapshot ids, so a restart or an unchanged day costs no rebuild. It is a derived cache: never the source of truth, safe to delete, ignored by 5.61.0,
-**not part of the backup set and left out of the support file**, and removed with the environment. A saved file is checksummed and read with a loader that accepts
-only plain data, so a damaged or planted file is ignored and rebuilt. If a build fails the page says so and tries again later. The map draws at most 400 items and then says so: "Close a branch, or use
-the List view, which has every path". The map opens with the small branches open (at most 40 nodes) and the larger ones closed with their count
-("214 resources"). Measured on the lab archive (100,000 users, 3,000 groups, 500 policies, 60,000 resources, a 25,000-member group and an Okta push
-with 60 mappings): see the CHANGELOG for the numbers.
+map from the latest snapshots… (started 04:41 PM)" and opens by itself. If an older map is built it keeps being served, labelled "Older map" (never "Current"):
+"Showing the map from &lt;time&gt;; a newer one is being built", or, if the build failed, "A newer map could not be built (&lt;reason&gt;, &lt;time&gt;); showing the map
+from &lt;time&gt;" (it is tried again automatically). The built map lives in memory only, under one cap for all environments (512 MB; `OCW_ACCESS_MAP_CACHE_MB`
+changes it; the lists an index keeps for later pages count against it). Nothing is saved on disk: a build takes seconds, and a saved copy would be a second
+store of names and e-mail addresses that the evidence chain does not cover. After a restart the map is built again in the background.
 
 **What is on the screen.** Above the map: when each snapshot was read, a summary (each person and each resource counted once) and an "N to review"
 chip. **Find in this map** searches every branch under the start; choosing a result opens each branch that reaches it, draws all its paths (at most

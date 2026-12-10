@@ -100,11 +100,11 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const say = useCallback((t: string) => setAnnounce(t), [])
 
   // While an older map is served and a newer one is built, ask again every 10 seconds; when the note is gone, redraw from the new one.
-  const newerBuilding = !!snapshots?.building && state === 'ok'
+  const newerBuilding = !!snapshots?.stale && state === 'ok'
   useEffect(() => {
     if (!newerBuilding || !start) return
     const id = setInterval(() => {
-      fetchMapExpand(environment, { node: start, dir, asOf, limit: 0 }).then(r => { if (!isBuilding(r) && !r.building) setReloadTick(n => n + 1) }).catch(() => undefined)
+      fetchMapExpand(environment, { node: start, dir, asOf, limit: 0 }).then(r => { if (!isBuilding(r) && !r.stale) setReloadTick(n => n + 1) }).catch(() => undefined)
     }, 10000)
     return () => clearInterval(id)
   }, [newerBuilding, environment, start, dir, asOf])
@@ -396,13 +396,16 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] text-text-dim" data-testid="map-times">
             <span>OPA scan <b className="font-medium text-text">{opaAt ? formatDateTimeZone(opaAt) : 'none'}</b></span>
             {okta?.has_push && oktaAt && <span>Okta groups, rules and push <b className="font-medium text-text">{formatDateTimeZone(oktaAt)}</b></span>}
-            {!asOf && <StatusBadge label="Current" variant="active" />}
+            {!asOf && !snapshots.stale && <StatusBadge label="Current" variant="active" />}
+            {snapshots.stale && <StatusBadge label="Older map" variant="warn" />}
             <span>{CONFIG_SHORT}</span>
             {apart && <span className="text-warn font-medium">The two snapshots are more than a day apart.</span>}
           </div>
-          {snapshots.building && (
+          {snapshots.stale && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-stale-note">
-              <strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong> (started {formatDateTimeZone(snapshots.building.started_at)}). This page updates by itself when it is ready.
+              {snapshots.stale.reason === 'failed'
+                ? <><strong>A newer map could not be built ({snapshots.stale.error ?? 'an error'}{snapshots.stale.since ? `, ${formatDateTimeZone(snapshots.stale.since)}` : ''}); showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works.</>
+                : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
             </div>
           )}
           {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (

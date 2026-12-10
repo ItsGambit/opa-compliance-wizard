@@ -104,7 +104,7 @@ def run(root, seconds=600, threads=8, out=print):
                     out("soak: the server did not start")
                     return 2
                 time.sleep(0.2)
-        # the map must build in the background and then answer: a build that never finishes, or an index that is not saved, fails the soak
+        # the map must build in the background and then answer: a build that never finishes fails the soak
         built = False
         for _ in range(300):
             try:
@@ -115,8 +115,8 @@ def run(root, seconds=600, threads=8, out=print):
             except Exception:
                 pass
             time.sleep(0.2)
-        if not built or not list(Path(tmp, "access-map-cache").glob("*.idx")):
-            out("soak: FAIL, the Access map was not built and saved in the background")
+        if not built:
+            out("soak: FAIL, the Access map was not built in the background")
             return 1
         start_files, start_threads, _ = _read_proc(proc.pid)
         stop = threading.Event()

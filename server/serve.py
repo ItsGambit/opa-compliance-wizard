@@ -3502,11 +3502,13 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError as exc:   # BadRequest is a ValueError
             return self._send_json(400, {"error": str(exc)})
         _o, _e, actor_email, actor_sub = self._caller()
-        # What is audited is decided here, never by the client: any expand that is not a step down from an already open map (it names no `via`, or it names
-        # itself as the start) is the opening of a map, whatever the caller sends. Repeats of the same opening within a minute are one line.
-        if op == "expand" and not q("ctx") and (not q("via") or q("via") == q("node")):
-            if _map_open_is_new((actor_email, actor_sub, env_id, q("node"), direction, as_of)):
-                self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": q("node")[:140], "dir": direction, "found": result is not None})
+        # What is audited is decided here, never by the client. Every expand names a root: the `via` it sends (the map it is a step of) or, with none,
+        # the node itself. Each root is recorded the first time it is seen within a minute, so a script cannot walk a map without a line for it, and
+        # a script that claims a different `via` on every call leaves a line for every one. A real page's steps all name one `via`: one line.
+        if op == "expand":
+            root = (q("via") or q("node"))[:140]
+            if _map_open_is_new((actor_email, actor_sub, env_id, root, direction, as_of)):
+                self._log_audit_event(actor_email, actor_sub, "access_map.opened", {"name": name, "as_of": as_of, "root": root, "dir": direction, "found": result is not None})
         elif op == "search":
             self._log_audit_event(actor_email, actor_sub, "access_map.search", {"name": name, "as_of": as_of, "kind": q("kind")[:20], "results": len((result or {}).get("results") or [])})
         elif op == "find":
@@ -4047,6 +4049,11 @@ class Handler(SimpleHTTPRequestHandler):
             return None, None
         try:
             counts = audit_store.purge_environment_archive(archive_id)
+            try:
+                import access_map
+                access_map.purge_cache(archive_id)      # 5.62.0: an orphaned archive's built Access map goes with it
+            except Exception:
+                pass
         except ValueError as exc:
             return 409, {"error": str(exc)}
         if not any(counts.values()):

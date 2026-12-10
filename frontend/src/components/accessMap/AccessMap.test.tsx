@@ -284,10 +284,20 @@ describe('Access map: review fixes', () => {
   })
 
   it('while a newer map is built the older one is shown with a note that says when it started', async () => {
-    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ ...expand(p), building: { started_at: '2026-12-09T11:00:00.000Z' } }))
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ ...expand(p), building: { started_at: '2026-12-09T11:00:00.000Z' }, stale: { reason: 'building', since: '2026-12-09T11:00:00.000Z', newer_snapshot_at: '2026-12-09T10:59:00.000Z' } }))
     await open()
     const note = await screen.findByTestId('map-stale-note')
     expect(note.textContent).toMatch(/Showing the map from .*; a newer one is being built/)
+    expect(screen.queryByText('Current')).toBeNull()
+  })
+
+  it('N2: after a failed rebuild the older map says why, from when it is, and is never labelled Current', async () => {
+    vi.mocked(fetchMapExpand).mockImplementation(async (_e, p) => ({ ...expand(p), building: null, stale: { reason: 'failed', error: 'RuntimeError', since: '2026-12-09T11:05:00.000Z', newer_snapshot_at: '2026-12-09T11:00:00.000Z' } }))
+    await open()
+    const note = await screen.findByTestId('map-stale-note')
+    expect(note.textContent).toMatch(/A newer map could not be built \(RuntimeError, .*\); showing the map from /)
+    expect(screen.queryByText('Current')).toBeNull()
+    expect(screen.getByText('Older map')).toBeTruthy()
   })
 
   it('M3: a member the Okta groups cannot place is not flagged for review and the legend says why', async () => {

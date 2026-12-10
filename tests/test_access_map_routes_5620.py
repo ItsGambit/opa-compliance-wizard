@@ -66,7 +66,7 @@ def test_opening_a_map_and_a_search_are_audited_without_the_typed_text_and_a_ste
     base_url, _ = served
     h = _who(OWNER_A)
     _call(base_url, "GET", BASE + "expand?node=user:ou-alex&dir=out&via=user:ou-alex", headers=h)          # the start naming itself: an opening
-    _call(base_url, "GET", BASE + "expand?node=group:g-eng&dir=out&via=user:ou-alex", headers=h)          # a step down from an open map: not audited
+    _call(base_url, "GET", BASE + "expand?node=group:g-eng&dir=out&via=user:ou-alex", headers=h)          # a step down names the same root: no second line
     _call(base_url, "GET", BASE + "search?kind=user&q=secret-typed-text", headers=h)
     _call(base_url, "GET", BASE + "find?root=user:ou-alex&dir=out&q=prod", headers=h)
     _call(base_url, "POST", BASE + "export_log", body={"format": "png", "root": "user:ou-alex", "dir": "out", "drawn": {"resource": 3}, "omitted": {"resource": 1}}, headers=h)
@@ -85,13 +85,24 @@ def test_m4_what_counts_as_an_opening_is_decided_by_the_server_not_by_a_flag_the
     # a script that leaves out `root=1` and `via` is still opening a map every time it asks about a start
     for node in ("user:ou-alex", "user:ou-sam", "group:g-eng"):
         _call(base_url, "GET", BASE + f"expand?node={node}&dir=out", headers=h)
-    # a client that sends root=1 on a step down does not make it one
+    # a client that sends root=1 on a step down changes nothing: the root it names (`via`) was already recorded
     _call(base_url, "GET", BASE + "expand?node=group:g-ops&dir=out&root=1&via=user:ou-alex", headers=h)
     opened = [r for r in _audit_rows(tmp_audit_log) if r.get("action") == "access_map.opened"]
     assert [r["details"]["root"] for r in opened] == ["user:ou-alex", "user:ou-sam", "group:g-eng"]
     # the same opening again within a minute is one line (a click on the root's details is not a second opening)
     _call(base_url, "GET", BASE + "expand?node=user:ou-alex&dir=out&via=user:ou-alex&limit=0", headers=h)
     assert len([r for r in _audit_rows(tmp_audit_log) if r.get("action") == "access_map.opened"]) == 3
+
+
+def test_m4_a_script_that_claims_a_different_via_on_every_call_is_still_audited_for_each(served, tmp_audit_log):
+    base_url, _ = served
+    h = _who(OWNER_A)
+    for via in ("user:ou-alex", "user:ou-sam", "user:ou-kim"):
+        _call(base_url, "GET", BASE + f"expand?node=group:g-eng&dir=out&via={via}", headers=h)
+    _call(base_url, "GET", BASE + "expand?node=group:g-ops&dir=out&via=user:ou-sam", headers=h)           # the same claimed root again: one line
+    opened = [r["details"]["root"] for r in _audit_rows(tmp_audit_log) if r.get("action") == "access_map.opened"]
+    assert opened == ["user:ou-alex", "user:ou-sam", "user:ou-kim"]
+    assert _call(base_url, "GET", BASE + "expand?node=group:g-eng&dir=out&via=nonsense", headers=h).status_code == 400
 
 
 def test_m4_reading_the_detailed_path_list_is_audited_on_its_first_page_only(served, tmp_audit_log):

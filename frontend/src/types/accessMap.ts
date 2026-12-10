@@ -55,6 +55,8 @@ export interface MapSnapshots {
   index: { built_seconds: number; bytes_estimate: number }
   /** Set while a newer map is being built and this answer comes from the older one. */
   building?: { started_at: string } | null
+  /** Set while the map shown is older than the newest snapshots: a newer one is being built, or could not be built (it is retried). */
+  stale?: { reason: 'building' | 'failed'; error?: string | null; since?: string | null; newer_snapshot_at?: string | null } | null
   /** Parts of the map's extra sealed items that did not fit in that snapshot (resources, assignments). */
   sealed_partial?: string[]
 }

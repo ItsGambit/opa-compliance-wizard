@@ -15,15 +15,11 @@ and from a resource ("Who can reach it") the other way round.
   * Nothing is loaded whole by the browser: `expand` returns one node's children a page at a time, sorted by name.
 
 The index is built once per set of snapshot ids, under a lock, and kept least-recently-used under one memory cap for all environments."""
-import hashlib
-import io
 import itertools
-import json
 import os
-import pickle
+import shutil
 import threading
 import time
-import zlib
 from datetime import datetime, timezone
 from collections import OrderedDict
 
@@ -500,11 +496,20 @@ _builds_lock = threading.Lock()
 BUILD_RETRY_AFTER = 30.0
 
 
+_STALE = {}           # slot -> {"served_key", "newer_at"}: the index served for this slot is older than the newest snapshots
+
+
 def set_background(on):
     """On (the server turns it on): a map that is not built yet is built by one background job and the request answers "building" at once.
     Off (tests, the CLI): the request builds it and waits."""
     global _background
     _background = bool(on)
+    if _background:
+        # 5.62.0 dev builds saved the map on disk; that was removed (a build takes seconds, and a file the evidence chain does not cover is not worth it)
+        try:
+            shutil.rmtree(os.path.join(os.path.dirname(audit_store._audit_db_path()), "access-map-cache"), ignore_errors=True)
+        except Exception:
+            pass
 
 
 class Building(Exception):
@@ -519,86 +524,13 @@ def _slot(environment_id, as_of):
     return (environment_id, "earlier" if as_of else "latest")
 
 
-def _cache_dir():
-    return os.path.join(os.path.dirname(audit_store._audit_db_path()), "access-map-cache")
-
-
-def _cache_file(environment_id, slot_name):
-    safe = "".join(c for c in str(environment_id) if c.isalnum() or c in "-_")[:80] or "env"
-    return os.path.join(_cache_dir(), f"{safe}.{slot_name}.idx")
-
-
-_MAGIC = b"OCWMAPIDX1\n"
-_NOT_PERSISTED = ("_lazy", "_lazy_lock", "_lazy_bytes")
-
-
-class _SafeUnpickler(pickle.Unpickler):
-    """The saved index holds only plain data (dicts, lists, tuples, sets, strings, numbers). Nothing else may be loaded, so a damaged or planted
-    file can never run code."""
-    ALLOWED = {("builtins", "set"), ("builtins", "frozenset")}
-
-    def find_class(self, module, name):
-        if (module, name) in self.ALLOWED:
-            return super().find_class(module, name)
-        raise pickle.UnpicklingError(f"{module}.{name} is not allowed in a saved access map")
-
-
-def _disk_key(key):
-    return json.dumps([key[1], key[2], key[3]], sort_keys=True, default=str)       # without the archive's path: a moved data folder keeps its cache
-
-
-def save_to_disk(environment_id, slot_name, key, index):
-    """Keeps the built index beside the archive, keyed by the snapshot ids. A derived cache: never the source of truth, safe to delete, ignored by
-    5.61.0, not backed up. Written atomically with owner-only permissions. Never raises."""
-    try:
-        state = {k: v for k, v in index.__dict__.items() if k not in _NOT_PERSISTED}
-        payload = zlib.compress(pickle.dumps({"key": _disk_key(key), "state": state}, protocol=4), 3)
-        digest = hashlib.sha256(payload).hexdigest().encode()
-        folder = _cache_dir()
-        os.makedirs(folder, mode=0o700, exist_ok=True)
-        target = _cache_file(environment_id, slot_name)
-        tmp = f"{target}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(_MAGIC + digest + b"\n" + payload)
-        os.replace(tmp, target)
-        return True
-    except Exception:
-        return False
-
-
-def load_from_disk(environment_id, slot_name, key):
-    """The saved index for exactly these snapshots, or None (no file, other snapshots, another version, a damaged file)."""
-    try:
-        with open(_cache_file(environment_id, slot_name), "rb") as fh:
-            data = fh.read()
-        if not data.startswith(_MAGIC):
-            return None
-        digest, _, payload = data[len(_MAGIC):].partition(b"\n")
-        if hashlib.sha256(payload).hexdigest().encode() != digest:
-            return None
-        loaded = _SafeUnpickler(io.BytesIO(zlib.decompress(payload))).load()
-        if not isinstance(loaded, dict) or loaded.get("key") != _disk_key(key) or not isinstance(loaded.get("state"), dict):
-            return None
-        index = MapIndex.__new__(MapIndex)
-        index.__dict__.update(loaded["state"])
-        index._lazy, index._lazy_lock, index._lazy_bytes = OrderedDict(), threading.Lock(), 0
-        index.key = key
-        return index
-    except Exception:
-        return None
-
-
 def purge_cache(environment_id):
-    """Removes an environment's saved maps (its archive is being purged: the derived names and e-mails go with it)."""
-    for name in ("latest", "earlier"):
-        try:
-            os.remove(_cache_file(environment_id, name))
-        except OSError:
-            pass
+    """Drops an environment's built maps from memory (its archive is being purged or the environment deleted)."""
     with _cache_lock:
         for slot in [s for s in _CACHE if s[0] == environment_id]:
             drop_cursors(_CACHE.pop(slot)[1])
+        for slot in [s for s in _STALE if s[0] == environment_id]:
+            _STALE.pop(slot, None)
 
 
 def _install(slot, key, index):
@@ -646,7 +578,6 @@ def _start_background_build(slot, environment_id, as_of, key, ids, attempts):
     def job():
         try:
             index = _build(environment_id, as_of, key, ids, attempts)
-            save_to_disk(environment_id, slot[1], key, index)
             _install(slot, key, index)
             with _builds_lock:
                 if _BUILDS.get(slot) is info:
@@ -654,6 +585,7 @@ def _start_background_build(slot, environment_id, as_of, key, ids, attempts):
         except Exception as exc:  # noqa: BLE001 - recorded for the page, never raised into the request that started it
             with _builds_lock:
                 info["error"], info["failed_at"] = f"{type(exc).__name__}", time.monotonic()
+                info["failed_iso"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             try:
                 from create_secret_folders import log_error
                 log_error("scan", "op.warning", "The access map could not be built.", exc, level="WARN")
@@ -679,8 +611,6 @@ def prebuild(environment_id, as_of=None):
                 return
         if not ids.get(oas.KIND):
             return
-        if load_from_disk(environment_id, slot[1], key) is not None:
-            return
         _start_background_build(slot, environment_id, as_of, key, ids, attempts)
     except Exception:
         return
@@ -694,6 +624,7 @@ def get_index(environment_id, as_of=None):
         hit = _CACHE.get(slot)
         if hit is not None and hit[0] == key:
             _CACHE.move_to_end(slot)
+            _STALE.pop(slot, None)
             return hit[1]
         return None
 
@@ -707,16 +638,16 @@ def get_index(environment_id, as_of=None):
             hit = lookup()
             if hit is not None:
                 return hit
-        saved = load_from_disk(environment_id, slot[1], key)       # unchanged snapshots: nothing is rebuilt, also after a restart
-        if saved is not None:
-            _install(slot, key, saved)
-            return saved
         with _cache_lock:
             old = _CACHE.get(slot)
         if _background:
             _start_background_build(slot, environment_id, as_of, key, ids, attempts)
             if old is not None:
-                return old[1]           # the map from the older snapshots keeps being served, with a note that a newer one is being built
+                # The map from the older snapshots keeps being served, and says so: a newer set exists and is being built (or could not be built).
+                newest = audit_store.latest_config_snapshot(environment_id, oas.KIND, as_of=as_of, with_items=False)
+                with _cache_lock:
+                    _STALE[slot] = {"served_key": old[0], "newer_at": newest["captured_at"] if newest else None}
+                return old[1]
             raise Building(build_info(environment_id, as_of) or {})
         if old is not None:             # waiting for the build: the stale index is freed first, not held beside the new one
             with _cache_lock:
@@ -724,7 +655,6 @@ def get_index(environment_id, as_of=None):
                     drop_cursors(_CACHE.pop(slot)[1])
                     STATS["evictions"] += 1
         index = _build(environment_id, as_of, key, ids, attempts)
-        save_to_disk(environment_id, slot[1], key, index)
         _install(slot, key, index)
     return index
 
@@ -997,10 +927,23 @@ def _finish_child(index, c, direction, parent):
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+def _stale_note(index):
+    """Set when the map being served is older than the newest snapshots: "building" (a newer one is being built) or "failed" (it could not be
+    built; it is retried). Never absent while the served map is not the newest: the page drops "Current" and says so."""
+    with _cache_lock:
+        st = _STALE.get(_slot(index.environment_id, index.as_of))
+    if not st or st.get("served_key") != getattr(index, "key", None):
+        return None
+    info = build_info(index.environment_id, index.as_of) or {}
+    failed = bool(info.get("error"))
+    return {"reason": "failed" if failed else "building", "error": info.get("error"), "since": info.get("failed_iso") if failed else info.get("started"),
+            "newer_snapshot_at": st.get("newer_at")}
+
+
 def _snapshots_block(index):
     building = build_info(index.environment_id, index.as_of)
     note = {"started_at": building["started"]} if building and not building.get("error") and building.get("key") != getattr(index, "key", None) else None
-    return {"building": note, "snapshots": index.snap_info, "attempts": index.attempt_info, "as_of": index.as_of, "okta": okta_state(index), "index": {
+    return {"building": note, "stale": _stale_note(index), "snapshots": index.snap_info, "attempts": index.attempt_info, "as_of": index.as_of, "okta": okta_state(index), "index": {
         "built_seconds": index.build_seconds, "bytes_estimate": index.bytes_estimate}, "sealed_partial": index.map_partial}
 
 
