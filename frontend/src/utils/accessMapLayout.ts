@@ -44,6 +44,17 @@ export function columnsFor(dir: MapDir, rootKind: MapKind, hasOkta: boolean): { 
   return { kinds, index }
 }
 
+/**
+ * A resource group or a project followed outwards (what sits inside it) is drawn in its own columns, not the policy-path ones:
+ * Resource group | Projects | Resources, or Project | Resources. Containers are `resource` nodes with `container` set, so the column
+ * comes from that, not from the kind. Anything that is not a container is in the last column.
+ */
+export function containerColumns(root: 'resource_group' | 'project'): { heads: string[]; of: (n: { container?: 'resource_group' | 'project' }) => number } {
+  const heads = root === 'resource_group' ? ['Resource group', 'Projects', 'Resources'] : ['Project', 'Resources']
+  const of = (n: { container?: 'resource_group' | 'project' }) => (n.container === 'resource_group' ? 0 : n.container === 'project' ? (root === 'project' ? 0 : 1) : heads.length - 1)
+  return { heads, of }
+}
+
 export interface LayoutItem {
   path: string
   parent: string | null

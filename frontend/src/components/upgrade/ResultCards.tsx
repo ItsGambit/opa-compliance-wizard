@@ -7,7 +7,7 @@ import { formatDateTime } from '../../utils/format'
 import { REPO_SECURITY_URL, UPDATER_REFRESH_COMMAND } from '../../utils/links'
 import { formatBytes } from '../../utils/upgrade'
 import {
-  HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
+  UPGRADE_STEPS, HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
 } from '../../utils/upgradeFlow'
 import { bundleCoolingDown, openAuditLogFor } from '../../utils/upgradeRequested'
 import { RunReportCard, StepSummary } from './FinishedCard'
@@ -130,11 +130,14 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
 export function ClosedFailureLine({ run, status }: { run: UpgradeRun; status: UpgradeStatus }) {
   const [open, setOpen] = useState(false)
   const step = run.failed_step ?? run.failure?.step
+  const at = UPGRADE_STEPS.findIndex(s => s.id === step)
+  const stepWords = step ? (UPGRADE_STEPS[at]?.title ?? step.replace(/_/g, ' ')) : null      // the step's name as the Updates page shows it, not its code
+  const beforeSwitch = at >= 0 && at < UPGRADE_STEPS.findIndex(s => s.id === 'switching')
   return (
     <section className="flex flex-col gap-5" aria-label="Closed failed upgrade">
       <p className="m-0 text-xs text-text-dim flex items-center gap-2 flex-wrap" role="status">
-        <span>Closed: the upgrade to {run.version_to} failed{step ? <> at <strong className="text-text">{step}</strong></> : null}.</span>
-        <button type="button" className="btn-secondary !text-text-dim" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
+        <span>Closed: the upgrade to {run.version_to} failed{stepWords ? <> at the step <strong className="text-text">{stepWords}</strong></> : null}{beforeSwitch ? ', before anything was switched' : ''}. It can be tried again.</span>
+        <button type="button" className="btn-secondary !text-text-dim min-h-11 sm:min-h-8" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
       </p>
       {open && <><FailureCards run={run} status={status} /><RunReportCard run={run.correlation_id} /></>}
     </section>

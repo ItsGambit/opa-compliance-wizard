@@ -10,13 +10,14 @@ const ALL: Record<string, LegendItem> = {
   pushed: { id: 'pushed', label: 'Pushed to OPA (matched by name)', token: '--color-s3', dash: '5 4' },
   named: { id: 'named', label: 'Named in policy', token: '--map-link' },
   assignment: { id: 'assignment', label: 'Named by assignment', token: '--map-link', dash: '12 4' },
+  contains: { id: 'contains', label: 'Contains', token: '--map-link' },
   grant: { id: 'grant', label: 'Policy grants', token: '--map-grant' },
   unknown: { id: 'unknown', label: 'Member, Okta members not fully read', token: '--map-link', dash: '3 3' },
   review: { id: 'review', label: 'To review', token: '--map-warn', dash: '1.5 4', width: 2.25 },
 }
 
 const GROUP: Partial<Record<MapLinkKind, string>> = {
-  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review', policy_inactive: 'review', okta_inactive: 'review', opa_disabled: 'review', contains: 'named',
+  member: 'member', opa_member: 'member', opa_unknown: 'unknown', member_rule: 'member_rule', pushed: 'pushed', push_error: 'review', opa_only: 'review', in_okta_only: 'review', policy_inactive: 'review', okta_inactive: 'review', opa_disabled: 'review', contains: 'contains',
   named: 'named', assignment: 'assignment', grant: 'grant',
 }
 

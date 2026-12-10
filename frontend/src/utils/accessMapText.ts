@@ -69,17 +69,19 @@ export function whereText(n: Pick<MapNode, 'project' | 'resource_group'>): strin
 
 /** The line under a search result: what it is, where it sits, where its name comes from, and anything the reader should know before choosing it. */
 export function resultSub(r: MapNode): string {
-  return [r.sub, whereText(r), r.name_from ? 'name from the latest scan' : '', r.no_path ? 'no configured path' : '', r.unmatched_push ? `pushed, but no OPA group is named ${r.unmatched_push}` : ''].filter(Boolean).join(' · ')
+  return [r.sub, whereText({ project: r.project && r.sub.includes(r.project) ? null : r.project, resource_group: r.resource_group }), r.name_from ? 'name from the latest scan' : '', r.no_path ? 'no configured path' : '', r.unmatched_push ? `pushed, but no OPA group is named ${r.unmatched_push}` : ''].filter(Boolean).join(' · ')
 }
 
 export interface MapDataNoteText { headline: string; body: string }
-/** The one line above the map when the sealed snapshot was taken by a version before this one's map data (#164, #166). `when` formats a time. Null when nothing needs saying. */
+/** The notice above the map when the saved snapshot was taken by a version before this one's map data (#164, #166). `when` formats a time. Null when nothing needs saying. */
 export function mapDataNote(d: MapData | undefined, when: (iso: string) => string): MapDataNoteText | null {
   if (!d || !d.older_snapshot) return null
-  const missing = !d.names_sealed ? 'Resource names' : 'The resource group of each project and resource'
-  const fromScan = d.names_from_scan ? ` Until then they are read from the latest OPA scan${d.scan_at ? ` (${when(d.scan_at)})` : ''}.` : !d.names_sealed ? ' Until then resources show their ids.' : ' Until then it is not known.'
-  const due = d.seal_on_next_scan ? 'The next scan seals a new snapshot.' : d.next_seal_at ? `The next snapshot is due after ${when(d.next_seal_at)}.` : 'The next scan seals a new snapshot.'
-  return { headline: `${missing} appear after the next sealed snapshot.`, body: `This snapshot was taken by an older version.${fromScan} ${due}` }
+  const what = !d.names_sealed ? 'Resource names' : 'Resource groups'
+  const read = !d.names_sealed ? 'names and resource groups' : 'resource groups'
+  const lead = 'The current snapshot was saved by an older version, so'
+  const body = d.names_from_scan ? `${lead} ${read} are read from the latest OPA scan${d.scan_at ? ` (${when(d.scan_at)})` : ''} until then.` : !d.names_sealed ? `${lead} resources show their ids until then.` : `${lead} items show no resource group until then.`
+  const due = d.seal_on_next_scan ? 'The next complete scan saves a new snapshot.' : d.next_seal_at ? `The next daily snapshot is due after ${when(d.next_seal_at)}.` : 'The next complete scan saves a new snapshot.'
+  return { headline: `${what} will show after the next daily snapshot.`, body: `${body} ${due}` }
 }
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
 
@@ -96,7 +98,7 @@ export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): 
   const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
   const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
   const skipped = totals.not_counted?.people ?? 0
-  const extra = skipped > 0 ? ` Not counted, to review: ${plural(skipped, 'person', 'people')} disabled in OPA or suspended in Okta.` : ''
+  const extra = skipped > 0 ? ` ${plural(skipped, 'more person is', 'more people are')} disabled in OPA or suspended in Okta: shown to review, not counted.` : ''
   return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
 }
 

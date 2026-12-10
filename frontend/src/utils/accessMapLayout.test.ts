@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CAP_CHAR_W, COL_W, HEADER_H, LABEL_CHARS, LABEL_CHAR_W, LABEL_HALF, MAX_COL_W, PAD_LEFT, PAD_RIGHT, PAD_TOP, ROW_H, captionChars, columnsFor, gapFor, layoutTree, linkPath, offsetFor, type LayoutItem } from './accessMapLayout'
+import { CAP_CHAR_W, COL_W, HEADER_H, LABEL_CHARS, LABEL_CHAR_W, LABEL_HALF, MAX_COL_W, PAD_LEFT, PAD_RIGHT, PAD_TOP, ROW_H, captionChars, columnsFor, gapFor, layoutTree, linkPath, offsetFor, containerColumns, type LayoutItem } from './accessMapLayout'
 
 describe('layoutTree', () => {
   const items = [
@@ -91,7 +91,7 @@ function boxesFor(items: LayoutItem[], width: number, columns: number) {
     const at = lay.pos[it.path]
     boxes.push({ what: `label ${it.path}`, x1: at.x - nameW / 2, x2: at.x + nameW / 2, y1: at.y + 17, y2: at.y + 31 })
     boxes.push({ what: `sub ${it.path}`, x1: at.x - 34 * CAP_CHAR_W / 2, x2: at.x + 34 * CAP_CHAR_W / 2, y1: at.y + 34, y2: at.y + 47 })
-    if (it.parent) boxes.push({ what: `edge ${it.path}`, x1: at.x - 21 - capW, x2: at.x - 21, y1: at.y - 21, y2: at.y - 9 })
+    if (it.parent) boxes.push({ what: `edge ${it.path}`, x1: at.x - 21 - capW, x2: at.x - 21, y1: at.y - 35, y2: at.y - 9 })
   }
   return { lay, boxes, gap }
 }
@@ -135,5 +135,34 @@ describe('gapFor and captionChars', () => {
     expect(captionChars(COL_W)).toBeLessThan(LABEL_CHARS)
     expect(captionChars(MAX_COL_W)).toBeGreaterThan(captionChars(COL_W))
     expect(captionChars(COL_W) * CAP_CHAR_W + LABEL_HALF + 21).toBeLessThanOrEqual(COL_W)
+  })
+})
+
+// A resource group or project started "What it can reach": its own columns, so the start, its projects and their servers never share one.
+describe('container starts (QA H1)', () => {
+  const rgItems = (projects: number, servers: number): LayoutItem[] => {
+    const it: LayoutItem[] = [{ path: 'rg', parent: null, column: containerColumns('resource_group').of({ container: 'resource_group' }) }]
+    for (let p = 0; p < projects; p++) {
+      it.push({ path: `rg/p${p}`, parent: 'rg', column: containerColumns('resource_group').of({ container: 'project' }) })
+      for (let s = 0; s < servers; s++) it.push({ path: `rg/p${p}/s${s}`, parent: `rg/p${p}`, column: containerColumns('resource_group').of({}) })
+    }
+    return it
+  }
+  it('a resource group is column 0, its projects column 1 and everything else column 2; a project is column 0 and its resources column 1', () => {
+    const rg = containerColumns('resource_group')
+    expect(rg.heads).toEqual(['Resource group', 'Projects', 'Resources'])
+    expect([rg.of({ container: 'resource_group' }), rg.of({ container: 'project' }), rg.of({})]).toEqual([0, 1, 2])
+    const pr = containerColumns('project')
+    expect(pr.heads).toEqual(['Project', 'Resources'])
+    expect([pr.of({ container: 'project' }), pr.of({})]).toEqual([0, 1])
+  })
+  describe.each([1440, 2200])('on a %i px canvas', width => {
+    it.each([['resource group', rgItems(4, 3), 3], ['project', rgItems(1, 8).slice(1).map((x, i) => ({ ...x, parent: i === 0 ? null : 'rg/p0', column: i === 0 ? 0 : 1 })), 2]] as [string, LayoutItem[], number][])('%s: no two node, caption or edge label boxes overlap and no node shares a column with its parent', (_n, items, columns) => {
+      const { lay, boxes } = boxesFor(items, width, columns)
+      const clashes: string[] = []
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i], boxes[j])) clashes.push(`${boxes[i].what} x ${boxes[j].what}`)
+      expect(clashes).toEqual([])
+      for (const it of items) if (it.parent) expect(lay.pos[it.path].x).toBeGreaterThan(lay.pos[it.parent].x)      // links run left to right, never backwards
+    })
   })
 })

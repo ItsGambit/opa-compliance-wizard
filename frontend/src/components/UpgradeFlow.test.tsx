@@ -488,6 +488,8 @@ describe('09 success and 10 failure', () => {
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByRole('button', { name: /Upgrade now/ })).toBeTruthy()
     expect(screen.getByText(/Closed: the upgrade to 5.48.0 failed/)).toBeTruthy()
+    const line = screen.getByText(/Closed: the upgrade to 5.48.0 failed/).textContent ?? ''      // the step's name, not its code
+    expect(line).toBe('Closed: the upgrade to 5.48.0 failed at the step Verified and staged, before anything was switched. It can be tried again.')
     expect(screen.queryByText('The upgrade to 5.48.0 failed before anything was switched')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(await screen.findByText('The upgrade to 5.48.0 failed before anything was switched')).toBeTruthy()

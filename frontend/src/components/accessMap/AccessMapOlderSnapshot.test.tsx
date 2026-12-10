@@ -1,5 +1,5 @@
 /** 5.62.2: the note above the map for a snapshot sealed by an older version (#164), and the Resource group and Project starts (#166). */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
@@ -26,11 +26,12 @@ beforeEach(() => {
 describe('the note about an older snapshot', () => {
   it('says what appears after the next sealed snapshot, where it is read from meanwhile and when one is due', () => {
     const t = (iso: string) => `T(${iso})`
-    expect(mapDataNote(OLD, t)).toEqual({ headline: 'Resource names appear after the next sealed snapshot.', body: expect.stringContaining('The next scan seals a new snapshot.') })
-    expect(mapDataNote(OLD, t)!.body).toContain('read from the latest OPA scan')
-    expect(mapDataNote({ ...OLD, names_from_scan: false }, t)!.body).toContain('resources show their ids')
+    expect(mapDataNote(OLD, t)).toEqual({ headline: 'Resource names will show after the next daily snapshot.', body: expect.stringContaining('The next complete scan saves a new snapshot.') })
+    expect(mapDataNote(OLD, t)!.body).toContain('names and resource groups are read from the latest OPA scan')
+    expect(mapDataNote({ ...OLD, names_from_scan: false }, t)!.body).toContain('resources show their ids until then')
     expect(mapDataNote({ ...OLD, seal_on_next_scan: false }, t)!.body).toContain('due after T(2026-12-10T09:00:00Z)')
-    expect(mapDataNote({ ...OLD, names_sealed: true }, t)!.headline).toContain('resource group of each project')
+    expect(mapDataNote({ ...OLD, names_sealed: true }, t)!.headline).toBe('Resource groups will show after the next daily snapshot.')
+    expect(mapDataNote({ ...OLD, names_sealed: true, names_from_scan: false }, t)!.body).toContain('items show no resource group until then')
     expect(mapDataNote({ ...OLD, older_snapshot: false }, t)).toBeNull()
     expect(mapDataNote(undefined, t)).toBeNull()
   })
@@ -39,7 +40,7 @@ describe('the note about an older snapshot', () => {
     vi.mocked(fetchMapExpand).mockResolvedValue(reply(OLD))
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     const note = await screen.findByTestId('map-data-note')
-    expect(note.textContent).toContain('Resource names appear after the next sealed snapshot.')
+    expect(note.textContent).toContain('Resource names will show after the next daily snapshot.')
     expect(screen.getByRole('button', { name: /Scan now/ })).toBeTruthy()
   })
 
@@ -76,7 +77,8 @@ describe('pushed Okta groups with no OPA group of that name, and long search lis
     vi.mocked(fetchMapExpand).mockResolvedValue({ ...r, okta: { ...r.okta, unmatched_targets: 1, unmatched_groups: [{ id: 'og9', name: 'OPA_Vault_ServiceAccount_Full', target: 'opa_vault_serviceaccount_full' }] } })
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     const note = await screen.findByTestId('map-unmatched-push')
-    expect(note.textContent).toContain('1 pushed Okta group has no OPA group with the same name')
+    expect(note.textContent).toContain('1 pushed Okta group has no OPA group with exactly the same name')
+    expect(note.textContent).toContain('choose Start from: Okta group and search for its name')
     expect(note.textContent).toContain('OPA_Vault_ServiceAccount_Full')
   })
 
@@ -175,6 +177,33 @@ describe('slow and failing counts, and a date in the future', () => {
   it('says a date in the future shows the latest map', async () => {
     vi.mocked(fetchMapExpand).mockResolvedValue({ ...reply(undefined), as_of: null, as_of_future: true })
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: '2099-05-01' }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
-    expect((await screen.findByTestId('map-future-note')).textContent).toBe('That date is in the future; showing the latest map.')
+    expect((await screen.findByTestId('map-future-note')).textContent).toBe('That date is in the future, so the map shows the latest snapshot.Show today')
+  })
+})
+
+describe('one notice area (QA M1)', () => {
+  it('puts every note in one card, each item with its own action, and keeps the old test ids', async () => {
+    const r = reply(OLD)
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...r, as_of_future: true, okta: { ...r.okta, unmatched_targets: 2, unmatched_groups: [{ id: 'a', name: 'G_One', target: 'g_one' }, { id: 'b', name: 'G_Two', target: 'g_two' }] } } as never)
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: '2027-05-01' }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    const area = await screen.findByTestId('map-notices')
+    expect(screen.getAllByTestId('map-notices')).toHaveLength(1)
+    for (const id of ['map-future-note', 'map-data-note', 'map-unmatched-push']) expect(area.contains(screen.getByTestId(id))).toBe(true)
+    expect(within(screen.getByTestId('map-future-note')).getByRole('button', { name: 'Show today' })).toBeTruthy()
+    expect(within(screen.getByTestId('map-data-note')).getByRole('button', { name: /Scan now/ })).toBeTruthy()
+    expect(screen.getByTestId('map-unmatched-push').textContent).toContain('2 pushed Okta groups have no OPA group with exactly the same name')
+    expect(screen.getByTestId('map-unmatched-push').textContent).toContain('To see one,')
+    expect(area.getAttribute('role')).toBeNull()      // static notes are not live regions
+  })
+
+  it('on a phone it is one line with a Show button that opens the list', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 390 })
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply(OLD))
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    const area = await screen.findByTestId('map-notices')
+    expect(area.textContent).toContain('1 note about this map')
+    expect(screen.queryByTestId('map-data-note')).toBeNull()
+    fireEvent.click(within(area).getByRole('button', { name: /Show/ }))
+    expect(await screen.findByTestId('map-data-note')).toBeTruthy()
   })
 })

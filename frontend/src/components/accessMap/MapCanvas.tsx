@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Plus, Maximize2 } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
-import { EXPORT_ROW_H, COLUMN_HEADS, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
+import { EXPORT_ROW_H, COLUMN_HEADS, containerColumns, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
 import { FIND_IN_GROUP_MIN, findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
 import { childCountText, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -57,12 +57,16 @@ export function MapCanvas(p: CanvasProps) {
   const [tipPath, setTipPath] = useState<string | null>(null)
   const [treeFocused, setTreeFocused] = useState(false)
   const { columns, layout, nodeItems } = useMemo(() => {
-    const cols = columnsFor(dir, rootKind, hasOkta)
-    const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? cols.index[it.v.node.kind] : it.type === 'note' ? cols.index.user : childColumn(items, it, cols.index) }))
+    const rootContainer = dir === 'out' ? tree.nodes[tree.rootPath]?.node.container : undefined
+    const cc = rootContainer ? containerColumns(rootContainer) : null
+    const base = columnsFor(dir, rootKind, hasOkta)
+    const cols = cc ? { kinds: cc.heads.map(() => 'resource' as MapKind), index: base.index, heads: cc.heads } : { ...base, heads: base.kinds.map(k => COLUMN_HEADS[dir][k]) }
+    const colOf = (n: MapNode): number => (cc ? cc.of(n) : cols.index[n.kind])
+    const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? colOf(it.v.node) : it.type === 'note' ? cols.index.user : childColumn(items, it, colOf) }))
     const extra = items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0
     const ncols = Math.max(cols.kinds.length, ...li.map(i => i.column + 1))
     return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra), p.forExport ? EXPORT_ROW_H : undefined) })(), nodeItems: items }
-  }, [items, dir, rootKind, hasOkta, tree.nodes, width, p.forExport])
+  }, [items, dir, rootKind, hasOkta, tree.nodes, tree.rootPath, width, p.forExport])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
 
   useLayoutEffect(() => {
@@ -222,7 +226,7 @@ export function MapCanvas(p: CanvasProps) {
         <g aria-hidden="true">
           <rect className="amap-headbg" x={0} y={0} width={width} height={HEADER_H} />
           <line className="amap-headrule" x1={0} x2={width} y1={HEADER_H} y2={HEADER_H} />
-          {columns.kinds.map((k, i) => <text key={k} className="amap-colh" x={(layout.columnX[i] ?? 0) * pz.k + pz.tx} y={HEADER_H / 2 + 4} textAnchor="middle">{COLUMN_HEADS[dir][k]}</text>)}
+          {columns.heads.map((h, i) => <text key={`${h}-${i}`} className="amap-colh" x={(layout.columnX[i] ?? 0) * pz.k + pz.tx} y={HEADER_H / 2 + 4} textAnchor="middle">{h}</text>)}
         </g>
       </svg>
       {!p.forExport && (
@@ -277,12 +281,12 @@ function linkText(l: NonNullable<MapNode['link']>): string | null {
   return low.includes(l.caption.toLowerCase()) ? l.reason : `${l.caption}. ${l.reason}`
 }
 
-function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' | 'find' }>, index: Record<MapKind, number>): number {
+function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' | 'find' }>, colOf: (n: MapNode) => number): number {
   const sib = items.filter(i => i.type === 'node' && i.v.parent === more.parent)
   const last = sib[sib.length - 1]
-  if (last && last.type === 'node') return index[last.v.node.kind]
+  if (last && last.type === 'node') return colOf(last.v.node)
   const par = items.find(i => i.type === 'node' && i.path === more.parent)
-  return (par && par.type === 'node' ? index[par.v.node.kind] : 0) + 1
+  return (par && par.type === 'node' ? colOf(par.v.node) : 0) + 1
 }
 
 function seamLabel(kinds: MapKind[], left: boolean): string {
@@ -302,13 +306,13 @@ function Link({ full, layout, from, to, visible, tree, tipPath, setTip }: { full
   const dim = !!tree.find && !tree.find.paths.has(to)
   const on = !!tree.find?.paths.has(to)
   const x2 = b.x - R - 2
+  // an inactive policy's link says just "inactive" on the drawing (the node under it says "Policy, inactive"); "grants nothing" is in the tip and the details
+  const shownCaption = link?.kind === 'policy_inactive' ? 'inactive' : link?.caption ?? ''
   return (
     <g className={dim ? 'amap-dim' : undefined} onMouseEnter={() => child?.type === 'node' && setTip(to)} onMouseLeave={() => tipPath === to && setTip(null)}>
       <path d={`M${a.x + R},${a.y} L${jx},${a.y}`} className="amap-lk k-stem" />
       <path d={linkPath(jx, a.y, x2, b.y)} className={`amap-lk k-${kind} ${link?.matched_by_name ? 'is-match' : ''} ${on ? 'is-on' : ''}`} />
-      {link?.caption && (full
-        ? wrapLines(link.caption, captionChars(layout.gap), 3).map((l, i, all) => <text key={i} className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9 - 14 * (all.length - 1 - i)} textAnchor="end">{l}</text>)
-        : <text className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9} textAnchor="end">{trunc(link.caption, captionChars(layout.gap))}<title>{link.caption}</title></text>)}
+      {link?.caption && wrapLines(shownCaption, captionChars(layout.gap), full ? 3 : 2).map((l, i, all) => <text key={i} className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9 - 14 * (all.length - 1 - i)} textAnchor="end">{l}{i === 0 && !full && <title>{link.caption}</title>}</text>)}
     </g>
   )
 }

@@ -168,11 +168,12 @@ function FactList({ node, facts }: { node: MapNode; facts: Facts }) {
     if (facts.scope_partial) rows.push(['Assignments', 'Too large to seal: for those groups the whole list of the policy is shown'])
   } else {
     rows.push(['Kind', str(facts.kind_label) ?? 'Resource'])
-    if (facts.project) rows.push(['Project', String(facts.project)])
-    if (facts.resource_group) rows.push(['Resource group', String(facts.resource_group)])
+    const fromScan = (node.hierarchy_from ?? facts.hierarchy_from) === 'latest_scan' ? ' (from the latest scan; the saved snapshot has none)' : ''
+    if (facts.project) rows.push(['Project', `${String(facts.project)}${fromScan}`])
+    if (facts.resource_group) rows.push(['Resource group', `${String(facts.resource_group)}${fromScan}`])
     if (typeof facts.contains === 'number') rows.push(['Holds', plural(facts.contains, 'item', 'items')])
     rows.push(['Policies', (num(facts.policies) ?? 0).toLocaleString()])
-    if (facts.name_from === 'latest_scan') rows.push(['Name', `${node.label} (from the latest scan; the sealed snapshot has none)`])
+    if (facts.name_from === 'latest_scan') rows.push(['Name', `${node.label} (from the latest scan; the saved snapshot has none)`])
     else if (facts.name_sealed === false) rows.push(['Name', 'Not in this older snapshot; the id is shown'])
   }
   rows.push([`${KIND_LABEL[node.kind]} ID`, <CopyId key="id" id={node.id} />])

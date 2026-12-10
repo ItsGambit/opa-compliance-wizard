@@ -11,10 +11,15 @@ import { Badge } from '../ui/Badge'
 type SortKey = 'okta' | 'rule' | 'group' | 'named' | 'policy' | 'grant' | 'leaf' | 'paths'
 const REVIEW_WORDS: Record<string, string> = { opa_only: 'In OPA only', in_okta_only: 'In Okta only', push_error: 'Push error', policy_inactive: 'Policy inactive', okta_inactive: 'Suspended in Okta', opa_disabled: 'Disabled in OPA' }
 /** Why a row is to review, in the words the map uses on its links. */
-function reviewWhy(r: MapPathRow): string {
-  const link = r.chain.map(n => n.link).find(l => l && REVIEW_WORDS[l.kind])
-  return link ? REVIEW_WORDS[link.kind] : 'To review'
+const REVIEW_ORDER = ['policy_inactive', 'opa_disabled', 'okta_inactive', 'push_error', 'in_okta_only', 'opa_only']
+/** Every reason the row is to review, the most important first. A row through an inactive policy never says "In OPA only": that is not why it reaches nothing. */
+function reviewReasons(r: MapPathRow): string[] {
+  const kinds = new Set<string>(r.chain.map(n => n.link?.kind as string | undefined).filter((k): k is string => !!k && !!REVIEW_WORDS[k]))
+  if (kinds.has('policy_inactive')) kinds.delete('opa_only')
+  const words = REVIEW_ORDER.filter(k => kinds.has(k)).map(k => REVIEW_WORDS[k])
+  return words.length ? words : ['To review']
 }
+const reviewBadges = (r: MapPathRow) => reviewReasons(r).map(w => <Badge key={w} tone="warn">{w}</Badge>)
 const find = (chain: MapChainNode[], kind: MapKind) => chain.find(n => n.kind === kind)
 
 function cells(r: MapPathRow, dir: MapDir) {
@@ -24,7 +29,7 @@ function cells(r: MapPathRow, dir: MapDir) {
   const named = dir === 'out' ? pol?.link : g?.link
   const leafText = r.leaf
     ? `${r.leaf.count.toLocaleString()} ${r.leaf.kind === 'resource' ? (Object.keys(r.leaf.by_kind).length === 1 ? Object.keys(r.leaf.by_kind)[0].toLowerCase() + (r.leaf.count === 1 ? '' : 's') : 'resources') : r.leaf.count === 1 ? 'person' : 'people'}`
-    : r.end === 'in_okta_only' ? 'None through this group' : 'None'
+    : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : 'None'
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
   return {
     okta: og?.label ?? '', rule: og ? (og.link?.rules?.length ? og.link.rules.join('; ') : 'No rule') : '', group: g?.label ?? (r.end === 'in_okta_only' ? '' : ''),
@@ -93,7 +98,7 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
             const c = cells(r, dir)
             return (
               <li key={i} className={`py-3 border-t border-border-sub ${r.review ? '-mx-3 px-3 bg-warn-soft/60' : ''}`}>
-                <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || rootLabel)}{r.review && <span className="ml-2 align-middle"><Badge tone="warn">{reviewWhy(r)}</Badge></span>}</h3>
+                <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || rootLabel)}{r.review && <span className="ml-2 align-middle inline-flex flex-wrap gap-1">{reviewBadges(r)}</span>}</h3>
                 <ol className="m-0 p-0 list-none text-[0.8125rem]">
                   {c.okta && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Okta group</span><span>{c.okta}</span></li>}
                   {c.group && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">OPA group</span><span>{c.group}{c.named && <em className="block not-italic text-text-dim">{c.named}</em>}</span></li>}
@@ -146,7 +151,7 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
                           ? <>{single && resNode ? <button type="button" className="text-accent-text underline underline-offset-2 bg-transparent border-0 p-0 text-left cursor-pointer" onClick={() => onOpenNode(resNode)}>{r.leaf!.sample[0]}</button> : v}
                               {c.sample && !single && <small className="block text-xs text-text-dim">{c.sample}</small>}</>
                           : col.key === 'group'
-                            ? <>{c.note ? <><span>{v}</span><small className="block text-xs text-warn font-semibold">{c.note}</small></> : v}{r.review && !c.note && <small className="block"><Badge tone="warn">{reviewWhy(r)}</Badge></small>}</>
+                            ? <>{c.note ? <><span>{v}</span><small className="block text-xs text-warn font-semibold">{c.note}</small></> : v}{r.review && !c.note && <small className="flex flex-wrap gap-1">{reviewBadges(r)}</small>}</>
                             : v}
                       </td>
                     )

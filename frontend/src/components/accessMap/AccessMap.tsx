@@ -6,7 +6,7 @@ import { useWhoami } from '../../api/hooks'
 import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural, summaryText } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, summaryText } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -15,7 +15,8 @@ import type { MapRoute } from '../../utils/route'
 import { ActionMenu } from '../ActionMenu'
 import { StatusBadge } from '../StatusBadge'
 import { MapCanvas } from './MapCanvas'
-import { MapDataNote } from './MapDataNote'
+import { useMapDataNotice } from './MapDataNote'
+import { MapNotices, type Notice } from './MapNotices'
 import { MapDetails } from './MapDetails'
 import { ComboList } from './MapCombo'
 import { useComboNav } from './useComboNav'
@@ -383,6 +384,32 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const oktaAt = snapshots?.snapshots.okta_group_push?.captured_at
   const apart = opaAt && oktaAt ? Math.abs(new Date(opaAt).getTime() - new Date(oktaAt).getTime()) > 86_400_000 : false
   const okta = snapshots?.okta
+  const dataNotice = useMapDataNotice(environment, !asOf || snapshots?.as_of_future ? snapshots?.map_data : undefined)
+  const unmatchedN = okta?.unmatched_group_count ?? okta?.unmatched_groups?.length ?? 0
+  const notices: Notice[] = []
+  if (snapshots?.stale) {
+    notices.push({ id: 'stale', testId: 'map-stale-note', node: snapshots.stale.reason === 'failed'
+      ? <p className="m-0 flex-1 min-w-60"><strong>A newer map could not be built{snapshots.stale.since ? ` (tried ${formatDateTimeZone(snapshots.stale.since)})` : ''}; showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works. System health has the details.</p>
+      : <p className="m-0 flex-1 min-w-60"><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</p> })
+  }
+  if (snapshots?.as_of_future) {
+    notices.push({ id: 'future', testId: 'map-future-note', node: <><p className="m-0 flex-1 min-w-60"><strong>That date is in the future, so the map shows the latest snapshot.</strong></p><button type="button" className="btn-secondary min-h-11 sm:min-h-8" onClick={() => onRoute({ start, dir, asOf: null })}>Show today</button></> })
+  }
+  if (dataNotice) notices.push({ id: 'data', testId: 'map-data-note', node: dataNotice })
+  if (snapshots?.sealed_partial && snapshots.sealed_partial.length > 0) {
+    notices.push({ id: 'partial', testId: 'map-sealed-partial', node: <p className="m-0 flex-1 min-w-60"><strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was saved), so those items show ids or are not scoped. The daily snapshot itself is complete.</p> })
+  }
+  if (okta && unmatchedN > 0) {
+    const names = okta.unmatched_groups!.slice(0, 5).map(g => g.name ?? g.id).join(', ')
+    const more = unmatchedN > 5 ? ` and ${unmatchedN - 5} more` : ''
+    notices.push({ id: 'unmatched', testId: 'map-unmatched-push', node: <p className="m-0 flex-1 min-w-60"><strong>{unmatchedN === 1 ? '1 pushed Okta group has no OPA group with exactly the same name' : `${unmatchedN.toLocaleString()} pushed Okta groups have no OPA group with exactly the same name`}:</strong> {names}{more}. The map matches pushed groups by exact name, including capital letters, so it shows no OPA group for {unmatchedN === 1 ? 'it' : 'them'}. To see {unmatchedN === 1 ? 'it' : 'one'}, choose Start from: Okta group and search for its name.</p> })
+  }
+  if (okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured') {
+    notices.push({ id: 'push', testId: 'map-push-note', node: okta.push.state === 'refused'
+      ? <p className="m-0 flex-1 min-w-60"><strong>Group push could not be read with this token&apos;s role.</strong> Okta refused it{okta.push.error_code ? ` (${okta.push.error_code})` : ''}. {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'} Group rules, if read, are still shown. This is not an error of the capture.</p>
+      : <p className="m-0 flex-1 min-w-60"><strong>The latest read of group push did not finish.</strong> {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'}</p> })
+  }
+  if (apart) notices.push({ id: 'apart', testId: 'map-apart-note', node: <p className="m-0 flex-1 min-w-60"><strong>The two snapshots are more than a day apart.</strong> The OPA scan and the Okta read were taken on different days, so a path can reflect either.</p> })
   const summary = totals && root ? summaryText(totals, root, dir) : null
   const legend = useMemo(() => legendFor(tree ? Object.values(tree.nodes).flatMap(v => (v.node.link ? [v.node.link.kind] : [])) : []), [tree])
   const kindNow = ((root?.container ?? start?.split(':')[0]) as MapSearchKind | undefined) ?? 'user'
@@ -404,7 +431,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             : <><strong className="text-text">Building the access map from the latest snapshots…</strong>{buildingSince ? ` (started ${formatDateTimeZone(buildingSince)})` : ''} This page opens by itself when it is ready; a large organisation can take a minute or two.</>}
         </div>
       )}
-      {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily sealed snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
+      {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
       {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
       {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'} Try again in a moment; if it keeps failing, open System health.</div>}
 
@@ -416,33 +443,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             {!asOf && !snapshots.stale && <StatusBadge label="Current" variant="active" />}
             {snapshots.stale && <StatusBadge label="Older map" variant="warn" />}
             <span>{CONFIG_SHORT}</span>
-            {apart && <span className="text-warn font-medium">The two snapshots are more than a day apart.</span>}
           </div>
-          {snapshots.stale && (
-            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-stale-note">
-              {snapshots.stale.reason === 'failed'
-                ? <><strong>A newer map could not be built{snapshots.stale.since ? ` (tried ${formatDateTimeZone(snapshots.stale.since)})` : ''}; showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}.</strong> It is tried again automatically; this page updates by itself when it works. System health has the details.</>
-                : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
-            </div>
-          )}
-          {snapshots.as_of_future && <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-future-note">That date is in the future; showing the latest map.</div>}
-          {(!asOf || snapshots.as_of_future) && <MapDataNote environment={environment} data={snapshots.map_data} />}
-          {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (
-            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-sealed-partial">
-              <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
-            </div>
-          )}
-          {okta && (okta.unmatched_groups?.length ?? 0) > 0 && (
-            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-unmatched-push">
-              <strong>{plural(okta.unmatched_group_count ?? okta.unmatched_groups!.length, 'pushed Okta group has', 'pushed Okta groups have')} no OPA group with the same name.</strong> The match is by exact name, so nothing is drawn below {(okta.unmatched_group_count ?? okta.unmatched_groups!.length) === 1 ? 'it' : 'them'}: {okta.unmatched_groups!.slice(0, 5).map(g => g.name ?? g.id).join(', ')}{okta.unmatched_groups!.length > 5 ? ` and ${okta.unmatched_groups!.length - 5} more` : ''}. Search for the Okta group by name to see it.
-            </div>
-          )}
-          {okta && okta.push.state !== 'ok' && okta.push.state !== 'never_captured' && (
-            <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status">
-              {okta.push.state === 'refused' ? <><strong>Group push could not be read with this token&apos;s role.</strong> Okta refused it{okta.push.error_code ? ` (${okta.push.error_code})` : ''}. {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'} Group rules, if read, are still shown. This is not an error of the capture.</>
-                : <><strong>The latest read of group push did not finish.</strong> {okta.push.has_earlier ? 'The map shows the earlier read.' : 'The map shows no Okta groups.'}</>}
-            </div>
-          )}
+          <MapNotices compact={compact} notices={notices} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="m-0 text-[0.9375rem]" data-testid="map-summary" role={pathsFirst.isError ? 'alert' : undefined}>{summary ?? (pathsFirst.isError ? `The counts could not be loaded: ${errorWords(pathsFirst.error)}` : slow ? 'Counting is taking longer than usual. The map below is still correct; the List and the counts follow when the server answers.' : 'Counting…')}</p>
             {totals && totals.review_rows > 0 && (
