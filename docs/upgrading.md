@@ -213,24 +213,30 @@ Then `sudo ocw-updater clear-failure` and upgrade again. Do not run `sudo server
 The refresh touches no data. A server installed before 5.63.0 did not record how it was installed, so its report names both commands; the next
 refresh records it. `sudo ocw-updater status` shows "installer X (method)" on its updater line.
 
-### Upgrading a Python 3.10 server (Ubuntu 22.04) to 5.63.0
+### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 
-Servers on Python 3.10 (Ubuntu 22.04) could not finish an in-app upgrade before 5.63.0: the new release's Python environment was linked to the running one,
-the link pointed at itself after the switch, the service failed to start and the upgrade was rolled back. 5.63.0 fixes this, **but the staging step of the
-upgrade into 5.63.0 is run by the version you have installed, so the fix only helps upgrades from 5.63.0 on.** Check with `python3 --version`
-(3.10.x is affected; 3.11 or newer is not, and needs nothing). On an affected server on 5.62.x, do this once before `sudo ocw-updater stage 5.63.0`:
+On Python 3.9 or 3.10 (Ubuntu 22.04, Debian 11) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the
+running one, the link pointed at itself after the switch, the service failed to start and the upgrade was rolled back. 5.63.0 fixes this, **but the
+staging step of the upgrade into 5.63.0 is run by the version you have installed, so the fix only helps upgrades from 5.63.0 on.** Servers on Python
+3.11 or newer (Ubuntu 24.04, Debian 12 and 13) are not affected and need nothing. To check, on the server:
 
-1. Make the staging step use the system Python with the application's packages (the paths are the defaults; use your install folder if you changed it):
-   `sudo systemctl edit ocw-stage@.service`, and put in the editor:
+```bash
+/opt/opa-compliance-wizard/current/.venv/bin/python --version
+```
+
+If it says 3.9 or 3.10 (use the folder you installed to, if it is not the default), do this once before upgrading to 5.63.0:
+
+1. Open a drop-in for the staging service: `sudo systemctl edit ocw-stage@.service`. Paste exactly this into the editor (it works for any 3.x minor
+   version, because it runs the installed release's own Python and puts that release's packages on the staging program's path only), then save and close it:
 
    ```ini
    [Service]
    ExecStart=
-   ExecStart=/usr/bin/python3 -m server.updater.stage %i
-   Environment=PYTHONPATH=/opt/opa-compliance-wizard/current/.venv/lib/python3.10/site-packages
+   ExecStart=/bin/sh -c "V=/opt/opa-compliance-wizard/current/.venv; exec \"$$(readlink -f $$V/bin/python)\" -c \"import sys, runpy; sys.path.insert(1, sys.argv[2]); sys.argv[1:] = sys.argv[1:2]; runpy.run_module('server.updater.stage', run_name='__main__', alter_sys=True)\" %i $$V/lib/python3.*/site-packages"
    ```
-2. `sudo ocw-updater stage 5.63.0`, then `sudo ocw-updater apply 5.63.0` as usual.
-3. Afterwards remove the override: `sudo rm -r /etc/systemd/system/ocw-stage@.service.d && sudo systemctl daemon-reload`. Later upgrades need nothing.
+2. Stage and apply as usual: `sudo ocw-updater stage 5.63.0`, then `sudo ocw-updater apply 5.63.0` (or approve it on the Updates page).
+3. When the upgrade has finished, remove the drop-in: `sudo systemctl revert ocw-stage@.service`. If you leave it in place, later staging would run with
+   the old release's packages. Later upgrades need nothing else.
 
 The one-line installer cannot do this for you: on a server that already has the upgrade layout, `get-ocw.sh` leaves the installed release alone, and `--refresh-updater` replaces only the updater, the units and the `ocw-updater` command, not the release the service runs.
 

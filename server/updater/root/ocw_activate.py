@@ -1547,7 +1547,7 @@ class Updater:
         the running venv's python as the base) is refused instead of being followed to /usr/bin: a chain that loops, or a hop
         that lies under the install directory outside this release (for example <install>/current/.venv/bin/python, which points
         at itself once `current` is switched). Returns a reason, or None."""
-        opt = os.path.normpath(self.cfg.opt)
+        opts = {os.path.normpath(self.cfg.opt), os.path.realpath(self.cfg.opt)}   # OCW_OPT_DIR may itself be a link
         seen, p = set(), path
         for _ in range(40):
             if not os.path.islink(p):
@@ -1557,10 +1557,11 @@ class Updater:
             seen.add(p)
             t = os.readlink(p)
             hop = os.path.normpath(t if os.path.isabs(t) else os.path.join(os.path.dirname(p), t))
-            if hop == opt or hop.startswith(opt + os.sep):
-                where = os.path.realpath(os.path.dirname(hop))
-                if not (where == real_root or where.startswith(real_root + os.sep)) or hop.startswith(os.path.join(opt, "current") + os.sep):
-                    return "through the install directory (%s) instead of the system Python" % hop
+            where = os.path.realpath(os.path.dirname(hop))   # a hop through a linked directory is judged where it really is
+            for opt in opts:
+                if any(x == opt or x.startswith(opt + os.sep) for x in (hop, where)):
+                    if not (where == real_root or where.startswith(real_root + os.sep)) or hop.startswith(os.path.join(opt, "current") + os.sep):
+                        return "through the install directory (%s) instead of the system Python" % hop
             p = hop
         return "with too many hops"
 

@@ -34,8 +34,6 @@ import sys
 import time
 from pathlib import Path
 
-from . import baseinterp
-
 DB_NAME = "audit_store.db"
 # Exactly these names, plus these patterns, are the user's. Anything else untracked in the old folder is
 # listed for the user and left where it is.
@@ -556,13 +554,6 @@ def run_pending_plan(root, say=print):
     return execute_plan(plan, say)
 
 
-def _resolved_base():
-    try:
-        return str(baseinterp.base_interpreter())
-    except baseinterp.BaseInterpreterError:
-        return None
-
-
 def _plan_problem(plan, layout, path_mode):
     """The plan file sits in a folder other programs may write to; it is only followed if it describes exactly the folders of THIS
     install and was not writable by anyone else."""
@@ -579,7 +570,6 @@ def _plan_problem(plan, layout, path_mode):
         return "it names an unexpected folder"
     python = str(plan.get("python", ""))
     allowed = str(layout.current / (".venv/Scripts/python.exe" if is_windows() else ".venv/bin/python"))
-    if python != allowed and python != sys.executable and python != str(getattr(sys, "_base_executable", "")) \
-            and python != _resolved_base():
+    if python != allowed and python != sys.executable and python != str(getattr(sys, "_base_executable", "")):
         return "it names an unexpected program"
     return None

@@ -2,6 +2,7 @@
 the venv's python in sys._base_executable, which made the staged venv point at <install>/current/.venv/bin/python, a link that
 resolves to itself after the switch)."""
 import os
+import shutil
 import subprocess
 import sys
 import venv
@@ -18,7 +19,10 @@ def _real_base():
 @pytest.fixture
 def py310_in_venv(tmp_path, monkeypatch):
     """A fake `current` venv, and sys looking like Python 3.10 inside it."""
-    base = baseinterp.base_interpreter()    # real interpreter of this test run (may itself be in a venv: resolved by home)
+    # the expected value is worked out independently of the code under test: the python of this run's real base installation
+    base = os.path.realpath(os.path.join(sys.base_prefix, "bin", "python%d.%d%s" % (sys.version_info[0], sys.version_info[1], getattr(sys, "abiflags", ""))))
+    if not os.path.isfile(base):
+        pytest.skip("cannot work out this Python's base interpreter independently")
     opt = tmp_path / "opt"
     cur_venv = opt / "releases" / "5.62.2" / ".venv"
     venv.EnvBuilder(with_pip=False, symlinks=True).create(str(cur_venv))
@@ -35,7 +39,7 @@ def py310_in_venv(tmp_path, monkeypatch):
 def test_python310_in_venv_picks_the_real_base(py310_in_venv):
     opt, base = py310_in_venv
     chosen = baseinterp.base_interpreter([str(opt)])
-    assert chosen == base
+    assert os.path.realpath(chosen) == base
     assert not baseinterp.inside_venv(chosen)
     assert "/current/" not in chosen and not chosen.startswith(str(opt))
 
@@ -71,14 +75,14 @@ def test_staged_venv_python_never_points_through_current(py310_in_venv, tmp_path
 def test_refuses_when_the_only_interpreter_is_inside_a_venv_or_the_install(tmp_path, monkeypatch):
     opt = tmp_path / "opt"
     cur = opt / "releases" / "5.62.2" / ".venv"
-    venv.EnvBuilder(with_pip=False, symlinks=False).create(str(cur))     # a copied python: a real file inside the venv
+    (cur / "bin").mkdir(parents=True)                      # a handmade venv whose python is a real file (copied)
+    shutil.copy(sys.executable, cur / "bin" / "python")
+    (cur / "pyvenv.cfg").write_text("home = %s\n" % (tmp_path / "gone"))
     vpy = str(cur / "bin" / "python")
     monkeypatch.setattr(sys, "prefix", str(cur))
     monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "nowhere"))
     monkeypatch.setattr(sys, "_base_executable", vpy, raising=False)
     monkeypatch.setattr(sys, "executable", vpy)
-    # pyvenv.cfg names a home that does not exist
-    (cur / "pyvenv.cfg").write_text("home = " + str(tmp_path / "gone") + "\n")
     with pytest.raises(baseinterp.BaseInterpreterError) as e:
         baseinterp.base_interpreter([str(opt)])
     assert "Nothing was changed" in str(e.value) and "inside a virtual environment" in str(e.value)
@@ -113,3 +117,40 @@ def test_stage_uses_the_resolver(monkeypatch):
     from server.updater import stage
     src = inspect.getsource(stage)
     assert "baseinterp.base_interpreter" in src and 'getattr(sys, "_base_executable"' not in src
+
+
+def test_a_link_inside_a_venv_is_inside_it_wherever_it_leads(tmp_path, monkeypatch):
+    """sys._base_executable = <venv>/bin/python, a link to the real python: the PATH is a venv's, so it is refused."""
+    cur = tmp_path / "v"
+    (cur / "bin").mkdir(parents=True)
+    (cur / "pyvenv.cfg").write_text("home = /nonexistent\n")
+    os.symlink(os.path.realpath(sys.executable), cur / "bin" / "python")
+    monkeypatch.setattr(sys, "prefix", str(cur))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "nowhere"))
+    monkeypatch.setattr(sys, "_base_executable", str(cur / "bin" / "python"), raising=False)
+    monkeypatch.setattr(sys, "executable", str(cur / "bin" / "python"))
+    assert baseinterp.inside_venv(str(cur / "bin" / "python"))
+    with pytest.raises(baseinterp.BaseInterpreterError):
+        baseinterp.base_interpreter()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX layout")
+def test_a_venv_made_from_a_venv_resolves_to_the_real_base(tmp_path, monkeypatch):
+    one, two = tmp_path / "one", tmp_path / "two"
+    venv.EnvBuilder(with_pip=False, symlinks=True).create(str(one))
+    subprocess.run([str(one / "bin" / "python"), "-m", "venv", "--without-pip", str(two)], check=True, capture_output=True)
+    for k, v in (("prefix", str(two)), ("_base_executable", str(two / "bin" / "python")), ("executable", str(two / "bin" / "python"))):
+        monkeypatch.setattr(sys, k, v, raising=False)
+    chosen = baseinterp.base_interpreter([str(tmp_path)])
+    assert not baseinterp.inside_venv(chosen) and not os.path.realpath(chosen).startswith(str(tmp_path))
+
+
+def test_a_free_threaded_name_is_tried_first(monkeypatch):
+    monkeypatch.setattr(sys, "abiflags", "t", raising=False)
+    import importlib
+    mod = importlib.reload(baseinterp)
+    try:
+        assert mod._NAMES_UNIX[0] == "python%d.%dt" % sys.version_info[:2]
+    finally:
+        monkeypatch.undo()
+        importlib.reload(baseinterp)
