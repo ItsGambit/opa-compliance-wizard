@@ -198,7 +198,7 @@ in the sections that follow. The **update check, the signature check and rollbac
 
 ### If an upgrade says it needs a newer installer
 
-The refusal `needs_install_sh` ("5.63.0 needs installer version 5.63.0 or newer; this server's installer is 5.62.0") means the release changed
+The refusal `needs_install_sh` ("X.Y.Z needs installer version X.Y.Z or newer; this server's installer is A.B.C") means the release changed
 something only the installer replaces (the systemd units or the `ocw-updater` command). Nothing was changed on the server. Run the command that
 matches how the server was installed (the report and `ocw-updater status` say which):
 
@@ -206,6 +206,8 @@ matches how the server was installed (the report and `ocw-updater status` say wh
 |---|---|
 | the one-line installer (`get-ocw.sh`) | `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` |
 | an unpacked release folder | `sudo server/install.sh --refresh-updater` from the folder of release X.Y.Z |
+
+If you run `sudo server/install.sh --refresh-updater` by hand from the cached release folder on a server installed with `get-ocw.sh`, the install is recorded as a release-folder install, and a later refusal then names the folder command; run the `get-ocw.sh` command once to record it again.
 
 Then `sudo ocw-updater clear-failure` and upgrade again. Do not run `sudo server/install.sh` without `--refresh-updater`: that is a full reinstall.
 The refresh touches no data. A server installed before 5.63.0 did not record how it was installed, so its report names both commands; the next

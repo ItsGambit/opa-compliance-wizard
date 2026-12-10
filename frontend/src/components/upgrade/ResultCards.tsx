@@ -57,7 +57,7 @@ export function SuccessCards({ run, status }: { run: UpgradeRun; status: Upgrade
     <>
       <section className="card p-4 border-win/50" aria-labelledby="t-done">
         <h2 className="m-0 text-2xl font-semibold text-text flex items-center gap-2.5" id="t-done">
-          <CheckCircle2 size={24} className="text-win" aria-hidden="true" />Upgraded to {run.version_to} in {formatDuration(run.seconds)}
+          <CheckCircle2 size={24} className="text-win" aria-hidden="true" />Upgraded to {run.version_to ?? 'the new version'} in {formatDuration(run.seconds)}
         </h2>
         <p className="text-xs text-text-dim mt-2 mb-0 max-w-[90ch]">
           {finished && <>Finished {dateTimeIn(finished, zone)}. </>}{pageSeconds != null && pageSeconds > outage ? <>People saw the maintenance page for {formatDuration(pageSeconds)}, from the start of the backup; the application itself was restarting for {Math.round(outage)} s. </> : outage > 0 && <>The application was restarting for {Math.round(outage)} s. </>}{migText}Nothing else to do.
