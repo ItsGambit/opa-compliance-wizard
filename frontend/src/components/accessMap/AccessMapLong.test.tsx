@@ -29,8 +29,9 @@ const open = async (start: string, w = 1440) => {
   await waitFor(() => expect(screen.getByTestId(`node-${start}`)).toBeTruthy())
 }
 const discX = (key: string) => {
-  const d = screen.getByTestId(`node-${key}`).querySelector('.disc')!
-  return Number(d.getAttribute('cx') ?? Number(d.getAttribute('x')) + 15)
+  const g = screen.getByTestId(`node-${key}`)
+  const d = g.querySelector('.disc') ?? g.querySelector('.rowbg')!      // a card has a disc, a row of a stack has its own background
+  return Number(d.getAttribute('cx') ?? d.getAttribute('x'))
 }
 const flat = (el: Element) => (el.textContent ?? '').replace(/\s+/g, '')
 
@@ -39,16 +40,20 @@ describe('Access map: long names on the canvas', () => {
     await open('policy:p1', 2200)
     await waitFor(() => expect(screen.getByTestId('node-resource:r1')).toBeTruthy())
     const gap = discX('resource:r1') - discX('policy:p1')
-    expect(gap).toBeGreaterThan(400)
-    expect(discX('policy:p1')).toBeGreaterThan(400)                                    // centred, not packed in the left 232 px
+    expect(gap).toBeGreaterThan(300)                                                   // lanes share the 2200 px: the gap grows past the minimum
+    expect(discX('policy:p1')).toBeLessThan(60)                                        // the start is at the top left, in the first lane
   })
 
   it('the full name is on every label (a <title>) and in the tooltip on hover and on keyboard focus', async () => {
     await open('policy:p1')
     await waitFor(() => expect(screen.getByTestId('node-resource:r1')).toBeTruthy())
-    const lab = screen.getByTestId('node-resource:r1').querySelector('text.lab')!
-    expect(lab.querySelector('title')!.textContent).toContain(LONG.resource.replace('-01', '-01'))
-    expect(lab.textContent).toContain('…')                                              // the drawn label is cut
+    const labs = Array.from(screen.getByTestId('node-resource:r1').querySelectorAll('text.lab'))
+    expect(labs.length).toBeGreaterThan(1)                                              // the name wraps over lines instead of being cut
+    expect(labs.length).toBeLessThanOrEqual(3)
+    const drawn = labs.map(l => l.textContent).join('')
+    expect(drawn.startsWith(LONG.resource.slice(0, 12))).toBe(true)
+    expect(drawn.endsWith(LONG.resource.slice(-8))).toBe(true)                          // past three lines the middle is cut, the end is kept
+    expect(labs[0].querySelector('title')!.textContent).toBe(LONG.resource)             // and the whole name is in the title
     fireEvent.mouseEnter(screen.getByTestId('node-resource:r1'))
     expect(flat(await screen.findByTestId('map-tip'))).toContain(LONG.resource.replace(/\s/g, ''))
     fireEvent.mouseLeave(screen.getByTestId('node-resource:r1'))

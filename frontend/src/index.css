@@ -56,6 +56,7 @@
   --map-warn:             #A86A00;
   --map-grant:            #7A4FD0;
   --map-contain:          #566070;
+  --map-push:             #15875F;
 
   --shadow-sm:  0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow-md:  0 4px 6px -1px rgba(16, 24, 40, 0.07), 0 2px 4px -2px rgba(16, 24, 40, 0.05);
@@ -111,6 +112,7 @@ html[data-theme="dark"] {
   --map-warn:             #F0B64B;
   --map-grant:            #B79CF5;
   --map-contain:          #A3A8B3;
+  --map-push:             #3BBF8B;
 
   --shadow-sm:  0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md:  0 4px 6px -1px rgb(0 0 0 / 0.4), 0 2px 4px -2px rgb(0 0 0 / 0.4);
@@ -166,6 +168,7 @@ html[data-theme="bold"] {
   --map-warn:             #F6C25B;
   --map-grant:            #C2A8FF;
   --map-contain:          #A9B4C9;
+  --map-push:             #4CD6A3;
 
   --shadow-sm:  0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-md:  0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -530,9 +533,9 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
 
 
 /* ── Access map (5.62.0): hand-written SVG, classes and tokens only (no inline style, so a strict style-src still holds) ───────── */
-.amap-canvas { position: relative; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--map-ground); box-shadow: var(--shadow-sm); overflow: hidden; }
+.amap-canvas { position: relative; border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--map-ground); box-shadow: var(--shadow-sm); overflow: clip; }
 html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
-.amap-svg { display: block; width: 100%; touch-action: none; cursor: grab; user-select: none; }
+.amap-svg { display: block; max-width: none; touch-action: pan-y; cursor: grab; user-select: none; }
 .amap-svg.is-panning { cursor: grabbing; }
 .amap-svg text { font-family: var(--font-family-sans); }
 .amap-headrule { stroke: var(--color-border-sub); stroke-width: 1; }
@@ -543,7 +546,7 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-lk.k-stem { stroke-width: 1.5; }
 .amap-lk.k-member, .amap-lk.k-opa_member { stroke: var(--color-s1); }
 .amap-lk.k-member_rule { stroke: var(--color-s1); stroke-dasharray: 9 3 2 3; }
-.amap-lk.k-pushed { stroke: var(--color-s3); stroke-dasharray: 5 4; }
+.amap-lk.k-pushed { stroke: var(--map-push); stroke-dasharray: 5 4; }
 .amap-lk.k-named { stroke: var(--map-link); }
 .amap-lk.k-grant { stroke: var(--map-grant); }
 .amap-lk.k-contains { stroke: var(--map-contain); stroke-dasharray: 10 4; }
@@ -610,3 +613,51 @@ html[data-theme="bold"] .amap-canvas { border-color: rgb(255 255 255 / 0.08); }
 .amap-nd .lab, .amap-nd .sub, .amap-nd .also, .amap-cap, .amap-jn-count { paint-order: stroke; stroke: var(--map-ground); stroke-width: 4px; stroke-linejoin: round; }
 @media (max-width: 560px) { .amap-zoom button { width: 44px; height: 44px; } }
 .amap-lk.k-opa_unknown { stroke: var(--map-link); stroke-dasharray: 3 3; }
+
+/* -- 5.63.0 lanes: cards, stacks, pair card, pinned headings ---------------------------------------------------------------------- */
+.amap-heads { display: block; position: sticky; top: 0; z-index: 3; }
+.amap-heads text, .amap-svg text { font-family: var(--font-family-sans); }
+.amap-band { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; fill: var(--color-text-faint); }
+.amap-bandrule { stroke: var(--color-border-input); stroke-width: 1; opacity: 0.6; }
+.amap-colh { font-size: 12px; font-weight: 600; fill: var(--color-text-dim); }
+.amap-tint { fill: var(--color-s1); fill-opacity: 0.04; pointer-events: none; }
+.amap-card .box, .amap-card.box, rect.box { fill: var(--color-bg-card); stroke: var(--color-border-input); stroke-width: 1; }
+.amap-nd .box { fill: var(--color-bg-card); stroke: var(--color-border-input); stroke-width: 1; }
+.amap-nd.is-root .box { fill: var(--color-accent); stroke: var(--color-accent); }
+.amap-nd.is-root .lab, .amap-nd.is-root .sub, .amap-nd.is-root .amap-cap { fill: #fff; stroke: none; }
+.amap-nd.is-root .disc { fill: rgb(255 255 255 / 0.18); stroke: #fff; }
+.amap-nd.is-root .gl { color: #fff; }
+.amap-nd.is-review .box, rect.box.is-review { stroke: var(--map-warn); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.amap-nd.is-off .box { stroke-dasharray: 4 3; }
+.amap-nd.is-sel .box { fill: var(--color-accent-dim); stroke: var(--color-accent-text); stroke-width: 2; stroke-dasharray: none; }
+.amap-nd.is-hit .box { fill: var(--color-accent-dim); stroke: var(--color-accent-text); stroke-width: 2; }
+.amap-nd.is-focus .box { outline: none; stroke: var(--color-focus); stroke-width: 2.5; }
+.amap-nd .lab.is-row { font-weight: 500; }
+.amap-nd.amap-row .rowbg { fill: transparent; }
+.amap-nd.amap-row.is-sel .rowbg, .amap-nd.amap-row.is-hit .rowbg { fill: var(--color-accent-dim); }
+.amap-nd.amap-row .ring { fill: none; stroke: var(--color-focus); stroke-width: 2; }
+.rowrule { stroke: var(--color-border-sub); stroke-width: 1; }
+.rowrule.is-dash { stroke-dasharray: 3 3; stroke: var(--color-border-input); }
+.amap-smp { stroke-width: 2; }
+.amap-smp.is-review { stroke-width: 2.25; }
+.amap-warn-ic { color: var(--map-warn); }
+.amap-cnt { fill: var(--color-text-dim); }
+.amap-th { font-size: 11px; font-weight: 600; fill: var(--color-text-faint); }
+.amap-seamline { stroke: var(--color-border-input); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0.8; }
+.amap-half .hl { fill: none; stroke: none; }
+.amap-half.is-sel .hl, .amap-half.is-hit .hl { fill: var(--color-accent-dim); stroke: var(--color-accent-text); stroke-width: 2; }
+.amap-half.is-focus .hl { stroke: var(--color-focus); stroke-width: 2.5; fill: none; }
+.amap-half { cursor: pointer; }
+.amap-half .disc { fill: var(--color-bg-card); stroke: var(--color-border-input); stroke-width: 1.25; }
+.amap-half .gl { color: var(--color-text-dim); }
+.amap-half .sub { font-size: 12px; fill: var(--color-text-dim); }
+.amap-card .amap-cap { font-size: 12px; fill: var(--color-text-dim); }
+.amap-more.is-bar text { fill: var(--color-accent-text); font-weight: 600; font-size: 12px; }
+.amap-more.is-bar text.sub { fill: var(--color-text-dim); font-weight: 400; }
+.amap-more.is-bar.is-focus .rowrule { stroke: var(--color-focus); stroke-width: 2; }
+.amap-more rect { rx: 6; }
+.amap-more .amap-find-ic { color: var(--color-text-faint); }
+.amap-more text.is-find { fill: var(--color-text-dim); font-weight: 400; }
+.amap-nd, .amap-row { scroll-margin-top: 70px; scroll-margin-bottom: 24px; }
+.amap-card text, .amap-half text, .amap-nd text { paint-order: normal; stroke: none; }
+@media (prefers-reduced-motion: reduce) { .amap-svg * { transition: none !important; animation: none !important; } }

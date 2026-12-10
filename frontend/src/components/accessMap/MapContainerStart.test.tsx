@@ -22,7 +22,7 @@ describe('Resource group start, What it can reach', () => {
       onFocusPath={() => undefined} onSelect={() => undefined} onToggle={() => undefined} onLoadMore={() => undefined} onFindInGroup={() => undefined} onAnnounce={() => undefined} fitSignal={0} />)
     const heads = Array.from(container.querySelectorAll('text.amap-colh')).map(h => h.textContent)
     expect(heads).toEqual(['Resource group', 'Projects', 'Resources'])
-    const x = (key: string) => { const d = getByTestId(`node-${key}`).querySelector('.disc')!; return Number(d.getAttribute('cx') ?? Number(d.getAttribute('x')) + 15) }
+    const x = (key: string) => { const g = getByTestId(`node-${key}`); const d = g.querySelector('.disc') ?? g.querySelector('.rowbg')!; return Number(d.getAttribute('cx') ?? d.getAttribute('x')) }
     expect(x('resource:rg')).toBeLessThan(x('resource:p1'))
     expect(x('resource:p1')).toBeLessThan(x('resource:s1'))
     expect(x('resource:p1')).toBe(x('resource:p2'))

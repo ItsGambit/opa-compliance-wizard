@@ -232,7 +232,7 @@ describe('the opening budget (spec: at most 40 nodes)', () => {
     const items = await run(1440)
     expect(items.length).toBeLessThanOrEqual(40)
     expect(items.length).toBe(1 + 4)      // the root and its 4 projects: the first screen shows the start and every project
-    expect(screen.getByTestId('junction-resource:b').textContent).toContain('136 items')
+    expect(screen.getByTestId('node-resource:b').textContent).toContain('136 items')      // the closed count is on the card
     expect(items.find(i => i.textContent === 'project-b')!.getAttribute('aria-expanded')).toBe('false')
   })
   it('the same on a phone: the budget holds at every screen size', async () => {

@@ -25,7 +25,7 @@ export const LIGHT_TOKENS: Record<string, string> = {
   '--color-border': '#DCE0E6', '--color-border-sub': '#E8EBF0', '--color-border-input': '#80879A', '--color-text': '#16191F', '--color-text-dim': '#4A5261',
   '--color-text-faint': '#646A7C', '--color-accent': '#1662DD', '--color-accent-text': '#1458C6', '--color-accent-dim': '#E8F0FD', '--color-accent-border': '#B7CEF6',
   '--color-focus': '#1662DD', '--color-warn': '#8A5A00', '--color-warn-soft': '#FBF0D9', '--color-s1': '#2A78D6', '--color-s3': '#199E70',
-  '--map-ground': '#FBFCFD', '--map-link': '#6B7385', '--map-warn': '#A86A00', '--map-grant': '#7A4FD0',
+  '--map-ground': '#FBFCFD', '--map-link': '#6B7385', '--map-warn': '#A86A00', '--map-grant': '#7A4FD0', '--map-push': '#15875F', '--map-contain': '#566070',
 }
 
 export interface KindCount { kind: MapKind; label: string; drawn: number; notDrawn: number; total: number }

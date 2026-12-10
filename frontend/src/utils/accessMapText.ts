@@ -103,3 +103,24 @@ export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): 
   return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
 }
 
+
+/** "ssh: admin" is how the server words a grant; the map says it in the Policies view's words: "SSH, admin". Several grants stay separated by semicolons. */
+export function grantWords(caption: string): string {
+  return caption.split(';').map(part => {
+    const m = /^\s*([A-Za-z][\w ]{0,23}):\s*(.+)$/.exec(part)
+    if (!m) return part.trim()
+    const type = m[1].length <= 4 ? m[1].toUpperCase() : m[1].charAt(0).toUpperCase() + m[1].slice(1)
+    return `${type}, ${m[2].trim()}`
+  }).join('; ')
+}
+
+/** The words in the first line of a card: what the link into it is. "pushed, active (by name)" is "pushed, active" on the map; the by-name rule stays in the legend, the details and the List (owner decision, 5.63.0). */
+export function laneCaption(link: MapNode['link']): string {
+  if (!link) return ''
+  if (link.kind === 'pushed') return link.caption.replace(/\s*\(by name\)\s*$/i, '')
+  if (link.kind === 'grant') return grantWords(link.caption)
+  return link.caption
+}
+
+/** One half of a pair card: "Okta group, 302 members" is "Okta: 302 members". */
+export const halfSub = (sub: string): string => sub.replace(/^(Okta|OPA) group,\s*/, '$1: ')
