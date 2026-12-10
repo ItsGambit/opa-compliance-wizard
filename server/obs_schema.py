@@ -61,7 +61,7 @@ VENDORS = ("okta", "opa")
 # Why a call to a vendor failed, in the words of an administrator's next step (server/obs_vendor.py).
 VENDOR_CATEGORIES = (
     "credentials_rejected", "not_permitted", "rate_limited", "service_error", "cannot_connect", "certificate",
-    "invalid_response", "not_found", "client_error",
+    "invalid_response", "not_found", "client_error", "feature_off",
 )
 # Why the archive would not open or write (server/obs_dbcause.py).
 DB_CAUSES = (
@@ -138,7 +138,7 @@ FIELDS = (
     FieldSpec("state", "enum:state", False, "selfcheck", "The item's new state: ok, warning, critical, unknown or off."),
     FieldSpec("channel", "enum:channel", False, "alerts", "The alert destination kind: webhook or email."),
     FieldSpec("vendor", "enum:vendor", False, "vendor", "okta or opa (never a host name)."),
-    FieldSpec("category", "enum:category", False, "vendor", "Why a vendor call failed: credentials_rejected, not_permitted, rate_limited, service_error, cannot_connect, certificate, invalid_response, not_found, client_error."),
+    FieldSpec("category", "enum:category", False, "vendor", "Why a vendor call failed: credentials_rejected, not_permitted, rate_limited, service_error, cannot_connect, certificate, invalid_response, not_found, client_error, feature_off (5.62.2: the org does not have the feature turned on; not a failure)."),
     FieldSpec("endpoint", "pattern:endpoint", False, "vendor", "The kind of call (users.roles, logs, teams.service_token): path words only, never an id."),
     FieldSpec("attempts", "int", False, "vendor", "Tries made before the call gave up, or the tries it took to answer."),
     FieldSpec("cause", "enum:cause", False, "error", "For an archive failure: why (missing, permission_denied, folder_not_writable, read_only_volume, out_of_files, disk_full, corrupt, locked, unknown)."),
@@ -246,7 +246,7 @@ EVENTS = {e.code: e for e in (
     _ev("vendor.retrying", "*", ("WARN",), (), False, "A call to a vendor API is being retried."),
     _ev("vendor.rate_limited", "*", ("WARN",), (), False, "A vendor API is at or near its rate limit."),
     # 5.59.0 drill follow-up: how a vendor call ended, and when a vendor answers again
-    _ev("vendor.failed", "*", ("WARN", "ERROR"), ("vendor", "category", "attempts"), False, "A call to a vendor API failed."),
+    _ev("vendor.failed", "*", ("INFO", "WARN", "ERROR"), ("vendor", "category", "attempts"), False, "A call to a vendor API failed."),
     _ev("vendor.recovered", "*", ("INFO",), ("vendor", "count"), False, "A vendor API answers again."),
     _ev("job.interrupted", "scheduler", ("WARN",), ("job",), True, "A job was running when the server stopped."),
     _ev("selfcheck.limit_changed", "selfcheck", ("WARN",), (), False, "The open-file limit of the running server changed."),

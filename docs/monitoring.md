@@ -245,6 +245,7 @@ there was one, how many tries it made and why, as one of these categories. The k
 | `certificate` | The vendor's certificate could not be verified | Check the clock and any TLS inspection in between. |
 | `invalid_response` | An answer this version cannot read (a proxy page) | Check what sits between the server and the vendor. |
 | `not_found` / `client_error` | HTTP 404, or another 4xx | Send the diagnostics file. |
+| `feature_off` | HTTP 400 or 403 from Okta saying the org does not have the feature turned on (for example a policy type or governance your plan does not include) | Nothing. It is logged at INFO, it is not an error and it does not make a refresh incomplete. |
 
 Each retry is a `vendor.retrying` line with the same fields and the number of the try (the same condition more than 5 times in a minute is
 collapsed into one line with a repeat count). When a vendor that was failing answers again, one `vendor.recovered` line says how many

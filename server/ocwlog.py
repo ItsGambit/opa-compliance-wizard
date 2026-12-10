@@ -936,8 +936,8 @@ _STORE_KINDS = ("database_unavailable", "disk_full", "open_files", "out_of_memor
 def problem_of(event, level, fields):
     """The reason a log line gives for the job it is written in being incomplete, or None when it does not."""
     if event == "vendor.failed":
-        if fields.get("category") == "not_found":
-            return None                     # a missing optional resource is not an incomplete capture
+        if fields.get("category") in ("not_found", "feature_off"):
+            return None                     # a missing optional resource, or a feature the org does not have, is not an incomplete capture
         return "%s calls failed" % _VENDOR_NAME.get(fields.get("vendor"), "Vendor")
     if event == "audit.write_failed":
         return "audit entries could not be written"

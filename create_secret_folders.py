@@ -2831,7 +2831,7 @@ def _vendor_failed(error_cls, url, status, body, attempts, cause=None):
         fields = {"vendor": vendor, "category": category, "attempts": int(attempts), "endpoint": _obs_vendor.endpoint_class(url)}
         if isinstance(status, int) and 100 <= status <= 599:
             fields["status"] = status
-        log_event("WARN", None, "vendor.failed", _obs_vendor.sentence(vendor, category), **fields)
+        log_event("INFO" if category == "feature_off" else "WARN", None, "vendor.failed", _obs_vendor.sentence(vendor, category), **fields)
     except Exception:
         pass
     return error_cls(status, url, body)

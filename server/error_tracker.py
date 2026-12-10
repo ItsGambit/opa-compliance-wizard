@@ -142,6 +142,8 @@ def record_log(rec, now=None):
             if fields.get("outcome") != "failed":
                 return
             kind, where = "job", "job:" + str(fields.get("job") or "unknown")
+        elif event == "vendor.failed" and fields.get("category") == "feature_off":
+            return                          # 5.62.2: a feature the org does not have is not an error
         elif event == "vendor.failed":
             kind, where = "vendor", "vendor:%s:%s" % (fields.get("vendor") or "?", fields.get("endpoint") or "other")
             label = None

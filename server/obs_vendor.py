@@ -18,6 +18,7 @@ CATEGORY_TEXT = {
     "certificate": "The server could not verify {vendor}'s certificate. Check the clock and any TLS inspection in between.",
     "invalid_response": "{vendor} sent an answer this version cannot read.",
     "not_found": "{vendor} says what was asked for does not exist.",
+    "feature_off": "{vendor} says this org does not have the feature turned on; nothing is missing from the capture.",
     "client_error": "{vendor} refused the request as malformed.",
 }
 VENDOR_NAME = {"okta": "Okta", "opa": "OPA"}
@@ -51,6 +52,17 @@ def endpoint_class(url_or_path):
     return ".".join(words[:5]) or "other"
 
 
+def _feature_off(body):
+    """5.62.2: Okta answers 400 when asked for something the org does not have turned on (confirmed live 2026-12-10:
+    `GET /api/v1/policies?type=DEVICE_SIGNAL_COLLECTION` gives E0000002 "Invalid policy type specified. Missing Required Feature
+    Flag ..."; E0000015 is the same answer for governance). Callers that probe optional features already treat it as
+    "not available here", so it must not mark the job incomplete."""
+    text = str(body or "").lower()
+    return "missing required feature flag" in text or '"e0000015"' in text
+    # The category comes from Okta's answer, not from the caller: every caller that can get this answer today records the part
+    # as not available (capture_policies -> unavailable_types, okta_admins -> not_enabled, inventory_counts -> a problem entry).
+
+
 def category_of(status, body=None):
     """The fixed category for an HTTP status int or the engine's non-HTTP statuses ('network', 'invalid_response')."""
     if isinstance(status, int):
@@ -58,13 +70,16 @@ def category_of(status, body=None):
             # OPA answers 401 "Missing capability: ..." for a valid key that lacks a permission
             return "not_permitted" if "missing capability" in str(body or "").lower() else "credentials_rejected"
         if status == 403:
-            return "not_permitted"
+            # Okta answers 403 E0000015 when the org does not have the feature (governance); callers treat it as "not enabled"
+            return "feature_off" if '"e0000015"' in str(body or "").lower() else "not_permitted"
         if status == 404:
             return "not_found"
         if status == 429:
             return "rate_limited"
         if status >= 500:
             return "service_error"
+        if status == 400 and _feature_off(body):
+            return "feature_off"
         return "client_error"
     if status == "invalid_response":
         return "invalid_response"
