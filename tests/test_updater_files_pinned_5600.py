@@ -24,7 +24,7 @@ PINNED = {
     "server/ocw-upgrade-due.timer": "48403a8e03b106725354a229ec923e0d8e6fe7ed1994c3f911f0ef930760f168",
     "server/ocw-upgrade.path": "efc7c6c83ea8be112a7925bc5de5ce677ae1dcd0a48ce27448b8989213567f42",
     "server/ocw-upgrade.service": "d9d689668900fc18742cd5ce3be571445f22d4a8e6fb601ffbfa233a60b893d9",   # updater self-refresh: the backend drop-in folder in ReadWritePaths (tracker 114)
-    "server/ocw-refresh.service": "747d44ce71859d00268471c7daa0b9698ed4ff5a5e87ed69c2c2d3ee0e7e52ee",   # updater self-refresh: the helper unit (new)
+    "server/ocw-refresh.service": "c5028235f4f52d98fd27181585f08b3582b2cee78c20e89b7060b6acce407e24",   # updater self-refresh: the helper unit (new)
 }
 
 

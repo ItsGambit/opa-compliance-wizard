@@ -1816,8 +1816,8 @@ class Updater:
                 if len(data) > ocw_refresh.MAX_UNIT_BYTES or hashlib.sha256(data).hexdigest() != want:
                     raise ocw_refresh.RefreshError("hash_mismatch", f"{src} does not match the signed file list")
                 sources[src] = data
-            plan = ocw_refresh.build_plan(self.cfg, sources, ver, key_id=key_id, now=self.host.now())
-            ocw_refresh.remove_quietly(ocw_refresh.plan_path(self.cfg))
+            plan = ocw_refresh.build_plan(self.cfg, sources, ver, key_id=key_id, run_id=self.st.get("correlation_id"))
+            ocw_refresh.remove_plan(self.cfg)
             ocw_refresh.write_plan(self.cfg, plan)
         except (ocw_refresh.RefreshError, OSError) as exc:
             msg = exc.message if isinstance(exc, ocw_refresh.RefreshError) else (exc.strerror or type(exc).__name__)
@@ -1832,7 +1832,7 @@ class Updater:
         if not os.path.lexists(ocw_refresh.plan_path(c)):
             note = "skipped: no plan"
         elif not str(updater_note).startswith("updated"):
-            ocw_refresh.remove_quietly(ocw_refresh.plan_path(c))
+            ocw_refresh.remove_plan(c)
             note = "skipped: this run kept the updater's code, so the files were not refreshed"
         else:
             ocw_refresh.remove_quietly(ocw_refresh.result_path(c))
@@ -1842,7 +1842,13 @@ class Updater:
                 result = ocw_refresh.read_json_file(ocw_refresh.result_path(c))
             except ocw_refresh.RefreshError:
                 result = None
+            if result and result.get("run_id") != self.st.get("correlation_id"):
+                result = None      # a result left by another run is not this run's
             if ok and result and result.get("ok"):
+                try:
+                    ocw_refresh.set_files_version(c, ver)    # the helper unit cannot write config.json: this run records it
+                except (ocw_refresh.RefreshError, OSError, ValueError) as exc:
+                    log("WARN", f"the refreshed files' version could not be recorded: {type(exc).__name__}")
                 ocw_refresh.write_state(c, "ok", "refreshed", result.get("message") or "", ver)
                 self.audit("upgrade.step", {"step": "updater_refresh", "detail": result.get("message"), "version_to": ver,
                                             "files": self.st.get("refresh_planned") or []})
@@ -2802,6 +2808,12 @@ class Updater:
 
     # --- the whole apply ------------------------------------------------------------------------------
     def apply(self, req):
+        result = self._apply(req)
+        if result != "completed":
+            ocw_refresh.remove_plan(self.cfg)      # a plan never outlives a run that did not complete (failed, rejected, rolled back)
+        return result
+
+    def _apply(self, req):
         c = self.cfg
         self.begin_run()
         _cid[0] = req.get("correlation_id")
@@ -3887,6 +3899,14 @@ def run(cfg, host):
             try:   # an interrupted refresh is undone first, by the helper unit (this process cannot write the unit directory)
                 ok, out = host.start("ocw-refresh.service", timeout=330)
                 log("INFO" if ok else "WARN", "an interrupted refresh of the updater's own files was handed to the helper unit" + ("" if ok else ": it did not finish"))
+                try:
+                    res = ocw_refresh.read_json_file(ocw_refresh.result_path(cfg)) or {}
+                except ocw_refresh.RefreshError:
+                    res = {}
+                up.st = {"correlation_id": None}
+                up.audit("upgrade.step", {"step": "updater_refresh_recovered", "result": res.get("code") or ("ok" if ok else "unknown"),
+                                          "detail": str(res.get("message") or "")[:300], "via": "boot_or_request"})
+                up.st = None
             except Exception as exc:  # noqa: BLE001
                 log("WARN", f"the helper unit could not be started: {type(exc).__name__}")
         up.resume()

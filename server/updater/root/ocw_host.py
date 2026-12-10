@@ -88,6 +88,10 @@ class SystemHost:
         rc, out = self.systemctl("start", unit, timeout=timeout)
         return rc == 0, out
 
+    def analyze_verify(self, paths):
+        """(rc, output) of `systemd-analyze verify` on unit files; rc 127 when systemd-analyze is not there."""
+        return self.run(["systemd-analyze", "verify", "--man=no", *paths], timeout=60)
+
     def try_restart(self, unit):
         """Restart a unit only if it is running (a changed .path or .timer picks its new definition up; a service is never restarted this way)."""
         rc, out = self.systemctl("try-restart", unit, timeout=60)

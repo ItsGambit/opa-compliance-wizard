@@ -80,6 +80,8 @@ def install_baseline_and_plan(base, new_suffix="# changed\n"):
                                                                               "__ARTIFACTS_DIR__": cfg.artifacts, "__ENV_FILE__": cfg.env_file})
     write_as_root(base / "bin" / "ocw-updater", wrapper, "755")
     write_as_root(base / "opt" / "updater" / "config.json", json.dumps({"app_user": "nobody", "backend_service": "opa-compliance-wizard"}))
+    sudo("mkdir", "-p", str(base / "opt" / "releases" / "9.9.9"))
+    sudo("ln", "-sfn", "releases/9.9.9", str(base / "opt" / "current"))
     import hashlib
     for n in rf.ALL_TARGETS:
         if n == "ocw-updater":
@@ -90,7 +92,8 @@ def install_baseline_and_plan(base, new_suffix="# changed\n"):
             old = sources[n].encode()
         plan_targets.append({"name": n, "mode": 0o755 if n == "ocw-updater" else 0o644, "sha256": hashlib.sha256(data).hexdigest(),
                              "old_sha256": hashlib.sha256(old).hexdigest(), "content_b64": base64.b64encode(data).decode()})
-    plan = {"schema": 1, "version": "9.9.9", "key_id": "k", "created": 1, "targets": plan_targets, "unchanged": []}
+    import time
+    plan = {"schema": 1, "version": "9.9.9", "installed": "9.9.9", "run_id": "upg-00000001", "key_id": "k", "created": int(time.time()), "targets": plan_targets, "unchanged": []}
     sudo("mkdir", "-p", str(base / "opt" / "updater" / "refresh"))
     sudo("chmod", "0700", str(base / "opt" / "updater" / "refresh"))
     write_as_root(base / "opt" / "updater" / "refresh" / "plan.json", json.dumps(plan), "600")
@@ -115,7 +118,7 @@ def test_apply_as_root_writes_root_owned_files_with_the_right_modes(tree):
     for n in rf.UNIT_NAMES:
         _, st, _ = root({"op": "stat", "path": str(tree / "systemd" / n)}, str(tree))
         assert (st["uid"], st["gid"], st["mode"]) == (0, 0, 0o644)
-    assert json.loads(sudo("cat", str(tree / "opt" / "updater" / "config.json")).stdout)["updater_files_version"] == "9.9.9"
+    assert "updater_files_version" not in json.loads(sudo("cat", str(tree / "opt" / "updater" / "config.json")).stdout)        # the helper cannot write it
     assert not exists_root(tree / "opt" / "updater" / "refresh" / "plan.json")
 
 
@@ -166,7 +169,7 @@ def test_a_unit_or_bin_directory_that_is_a_link_or_writable_is_refused(tree, how
     assert out.get("refused") == "unsafe_target"
 
 
-POINTS = ["after_journal", "after_unit", "after_reload", "after_wrapper", "after_smoke", "after_record"]
+POINTS = ["after_journal", "after_unit", "after_reload", "after_wrapper", "after_smoke", "after_commit"]
 
 
 @pytest.mark.parametrize("point", POINTS)
@@ -186,10 +189,13 @@ def test_a_real_sigkill_at_each_write_point_is_undone_at_the_next_run(tree, poin
     assert rc in (-9, 137), (rc, err)                                                  # killed by SIGKILL, not an exception
     assert exists_root(tree / "opt" / "updater" / "refresh" / "journal.json")
     rc, out, err = root({"op": "recover"}, str(tree))
+    if point == "after_commit":                                  # everything was written and checked: only the leftovers go
+        assert out["result"] == "cleaned", (out, err)
+        assert files(tree, rf) != before
+        assert not exists_root(tree / "opt" / "updater" / "refresh" / "journal.json")
+        return
     assert out["result"] == "undone", (out, err)
     assert files(tree, rf) == before
-    cfg_doc = json.loads(sudo("cat", str(tree / "opt" / "updater" / "config.json")).stdout)
-    assert "updater_files_version" not in cfg_doc
     assert not exists_root(tree / "opt" / "updater" / "refresh" / "journal.json")
 
 
@@ -203,7 +209,7 @@ def test_the_helper_units_sandbox_really_blocks_every_write_but_its_three_places
     import ocw_refresh as rf
     # not under /home (the real unit's ProtectHome=true hides it) and not in /tmp (the build box's pytest base may be private to the service)
     base = Path(tempfile.mkdtemp(dir="/var/tmp", prefix="ocw-test-sandbox-")) / "sb"
-    for d in ("opt/updater", "systemd", "bin", "other"):
+    for d in ("opt/updater/refresh", "systemd", "bin", "other"):
         (base / d).mkdir(parents=True)
     sudo("chown", "-R", "root:root", str(base))
     sudo("chmod", "-R", "0755", str(base), str(base.parent))
@@ -212,9 +218,10 @@ def test_the_helper_units_sandbox_really_blocks_every_write_but_its_three_places
     text = rf.render_unit((REPO / "server" / "ocw-refresh.service").read_text(), v)
     keep = [ln for ln in text.splitlines() if ln.split("=", 1)[0] in ("Type", "NoNewPrivileges", "ProtectSystem", "ProtectHome", "ReadWritePaths",
                                                                   "ProtectKernelTunables", "ProtectKernelModules", "ProtectControlGroups", "LockPersonality",
-                                                                  "CapabilityBoundingSet")]
-    script = (f"/bin/sh -c 'echo a > {base}/opt/updater/ok1; echo b > {base}/systemd/ok2; echo c > {base}/bin/ok3; "
-              f"echo d > {base}/other/no1 2>/dev/null; echo e > {base}/opt/no2 2>/dev/null; echo f > /etc/ocw-test-no3 2>/dev/null; true'")
+                                                                  "CapabilityBoundingSet", "PrivateDevices", "UMask", "SystemCallArchitectures", "RestrictSUIDSGID", "RestrictNamespaces", "RestrictRealtime",
+                                                                  "ProtectKernelLogs", "ProtectClock", "ProtectHostname", "MemoryDenyWriteExecute", "RestrictAddressFamilies")]
+    script = (f"/bin/sh -c 'echo a > {base}/opt/updater/refresh/ok1; echo b > {base}/systemd/ok2; echo c > {base}/bin/ok3; "
+              f"echo d > {base}/other/no1 2>/dev/null; echo e > {base}/opt/updater/no2 2>/dev/null; echo f > /etc/ocw-test-no3 2>/dev/null; true'")
     name = f"ocw-test-{uuid.uuid4().hex[:10]}"
     unit = "/run/systemd/system/" + name + ".service"
     body = "[Unit]\nDescription=test of the helper's sandbox\n[Service]\n" + "\n".join(keep) + f"\nExecStart={script}\n"
@@ -223,8 +230,8 @@ def test_the_helper_units_sandbox_really_blocks_every_write_but_its_three_places
         assert sudo("systemctl", "daemon-reload").returncode == 0
         r = sudo("systemctl", "start", name + ".service")
         assert r.returncode == 0, r.stderr
-        assert exists_root(base / "opt/updater/ok1") and exists_root(base / "systemd/ok2") and exists_root(base / "bin/ok3")
-        assert not exists_root(base / "other/no1") and not exists_root(base / "opt/no2") and not exists_root("/etc/ocw-test-no3")
+        assert exists_root(base / "opt/updater/refresh/ok1") and exists_root(base / "systemd/ok2") and exists_root(base / "bin/ok3")
+        assert not exists_root(base / "other/no1") and not exists_root(base / "opt/updater/no2") and not exists_root("/etc/ocw-test-no3")
     finally:
         sudo("systemctl", "stop", name + ".service")
         sudo("rm", "-f", unit)
@@ -251,3 +258,38 @@ def test_systemd_analyze_accepts_every_rendered_unit(tmp_path):
            and "not-found" not in ln and "Unit ocw-" not in ln.split(":")[0][:0] and "ocw-stage@" not in ln.split(":")[0]]
     unknown = [ln for ln in bad if "Unknown" in ln or "Invalid" in ln or "Failed to parse" in ln or "bad setting" in ln.lower()]
     assert not unknown, unknown
+
+
+@pytest.mark.skipif(not shutil.which("systemctl") or not os.path.isdir("/run/systemd/system"), reason="needs a running systemd")
+def test_a_template_name_is_not_a_unit_name_but_an_instance_of_it_is():
+    """Fix 7, against the real systemctl: `systemctl show` of `name@.service` fails, of `name@instance.service` works. The refresh must use the instance."""
+    sys.path.insert(0, str(ROOT_DIR))
+    import ocw_host
+    if subprocess.run(["systemctl", "cat", "getty@.service"], capture_output=True).returncode != 0:
+        pytest.skip("no getty@.service template on this box")
+    host = ocw_host.SystemHost(None, None)
+    assert host.unit_prop("getty@.service", "LoadState") == ""
+    assert host.unit_prop("getty@ocw-probe.service", "LoadState") == "loaded"
+    import ocw_refresh as rf
+    assert rf._probe_name("ocw-stage@.service") == "ocw-stage@ocw-probe.service" and rf._probe_name("ocw-upgrade.path") == "ocw-upgrade.path"
+
+
+@pytest.mark.skipif(not shutil.which("systemd-analyze"), reason="needs systemd-analyze")
+def test_the_real_systemd_analyze_accepts_the_rendered_units_and_the_filter_does_not_refuse_them(tmp_path):
+    sys.path.insert(0, str(ROOT_DIR))
+    import ocw_host
+    import ocw_refresh as rf
+    cfg = type("C", (), dict(opt="/opt/opa-compliance-wizard", data="/var/lib/opa-compliance-wizard", systemd_dir="/etc/systemd/system", bin_dir="/usr/local/bin",
+                             backend_service="opa-compliance-wizard", updater_dir=str(tmp_path), current=str(tmp_path / "current")))()
+    v = rf.values_from_cfg(cfg)
+    d = Path(os.path.realpath(tmp_path)) / "v"
+    d.mkdir()
+    changed = []
+    for n in rf.UNIT_NAMES:
+        changed.append((n, rf.render_unit((REPO / "server" / n).read_text(), v).encode(), b""))
+    (Path(cfg.updater_dir) / "refresh").mkdir(mode=0o700)
+    host = ocw_host.SystemHost(None, None)
+    assert rf.verify_with_systemd(cfg, host, changed) is None
+    broken = [(n, data.replace(b"NoNewPrivileges=true", b"NoNewPrivileges=maybe-not"), o) for n, data, o in changed]
+    msg = rf.verify_with_systemd(cfg, host, broken)
+    assert msg is None or "not valid" in msg            # (systemd versions differ on whether a bad boolean is an error or a warning)

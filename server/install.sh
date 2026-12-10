@@ -1053,6 +1053,8 @@ mkd "$UPD_OWNER" 0755 "$OPT_DIR/staging"
 # where `ocw-updater stage <file>` hands an operator's file to the staging account: root writes, the account only reads
 if id "$UPDATER_USER" >/dev/null 2>&1; then mkd "root:$UPDATER_USER" 0750 "$OPT_DIR/handoff"; else mkd root:root 0750 "$OPT_DIR/handoff"; fi
 mkd root:root 0755 "$OPT_DIR/updater"
+mkd root:root 0700 "$OPT_DIR/updater/refresh"
+mkd root:root 0700 "$OPT_DIR/updater/refresh"
 mkd root:root 0755 "$OPT_DIR/maintenance"
 # root-owned with the sticky bit and group write for the application's account: it can create and replace ITS files
 # here (the archive, the audit log) but cannot rename or remove the root-owned upgrade/ directory, so root never
@@ -1193,6 +1195,8 @@ for _f in ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-du
 done
 render "$SOURCE_DIR/server/ocw-updater.sh" "$BIN_DIR/ocw-updater"
 own root:root 0755 "$BIN_DIR/ocw-updater"
+# the installer is authoritative: a plan or a journal left by an interrupted refresh described the files as they were before this run, so it goes
+rm -f "$OPT_DIR/updater/refresh/plan.json" "$OPT_DIR/updater/refresh/journal.json"
 if [ ! -f "$UPDATER_ENV" ]; then
   {
     echo "# Optional settings for the unprivileged staging step (ocw-stage@.service). No secrets here."

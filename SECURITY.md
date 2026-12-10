@@ -127,17 +127,24 @@ carry it). What this does and does not mean:
   compromised and rebuilt: rolling back or revoking the key does not remove the updater files such a release left.
 * **The rules are not a security control.** The updater runs no script from the release. It reads the seven files from the root-owned, hash-checked release
   tree (hashes from the signed manifest, never from the tree), renders them with values from its own configuration, and refuses anything that is not
-  "keep or tighten": each unit's command must be exactly the expected one, every sandbox setting of the installed unit must stay as strict or stricter,
-  nothing may be added to what a unit may write or do, and the command must be the fixed trampoline. These checks catch mistakes in a release. They are not
-  a barrier against a signed hostile release; the signing key is the root of trust. Anything the rules refuse is the operator's: `install.sh --refresh-updater`.
+  "keep or tighten": each unit's command must be exactly the expected one, every sandbox setting of the installed unit must stay as strict or stricter, no
+  path, capability, address family or environment setting may be added, the account, the folders a unit uses and its file mode mask stay identical (and a
+  deny list must be exactly as installed), and the command must be the fixed trampoline. The rules do not judge other settings: the description, `After=`,
+  timeouts, start limits and trigger intervals can change. These checks catch mistakes in a release. They are not a barrier against a signed hostile
+  release; the signing key is the root of trust. Anything the rules refuse is the operator's: `install.sh --refresh-updater`.
 * **Where it writes.** The long-running `ocw-upgrade.service` (which parses requests and packages as root and runs at every boot) cannot write the unit
   directory or the bin directory. A separate unit, `ocw-refresh.service`, started only by root, with no arguments, writes exactly the plan the upgrade run
-  left (final bytes, root-only), to a fixed table of seven files, and nowhere else (its sandbox allows the updater's own folder, the unit directory and the
-  bin directory). The sandbox of the upgrade unit itself is a guard against mistakes and path bugs, not against its own code: `/run` and the install
+  left (final bytes, root-only), to a fixed table of seven files, and nowhere else (its sandbox allows its own refresh folder, the unit directory and the bin
+  directory, not the updater's code, trust list or configuration). The sandbox of the upgrade unit itself is a guard against mistakes and path bugs, not against its own code: `/run` and the install
   folder remain writable to it.
-* **Undo.** Every refresh keeps a journal of the old bytes; a failure or a crash puts every file back (at the next root command, or through
-  `sudo ocw-updater refresh-updater --recover`). A refresh that fails or is skipped never fails the upgrade and is shown, with the one command that fixes it,
+* **Undo.** Every refresh keeps a journal of the old bytes; a failure puts every file back at once, and a crash is undone at the next upgrade run or boot
+  (or with `sudo ocw-updater refresh-updater --recover`). The undo puts a file back only where it is still what the refresh wrote: a file the installer or
+  an operator replaced since is left alone and reported. If the undo itself cannot finish, the record is kept and upgrades stay paused until it does.
+  The installer clears a waiting plan or journal when it writes the units. A refresh that fails or is skipped never fails the upgrade and is shown, with the one command that fixes it,
   until a refresh succeeds. An unreadable journal pauses `apply` and `stage` only.
+* **The update-check settings.** `ocw-updater check` and the key tools run as the application's account and read their settings (channel, mirror,
+  revocation address, certificate file) from that account's own settings file; the application account controls the settings of its own update check, as it
+  always has. No root-run command reads them.
 * **For sites with change control.** The seven files are named above; file-integrity monitors will see them change during an upgrade. Turn the feature off
   with `install.sh --no-self-refresh` and every change to them is yours to make with the installer.
 

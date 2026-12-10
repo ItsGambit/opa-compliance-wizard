@@ -9,9 +9,11 @@ Two halves, one file (standard library only; nothing here ever executes anything
   APPLY (runs in ocw-refresh.service, a short-lived unit that can write the unit directory and the bin directory and nothing else): apply exactly
   that plan to a fixed table of targets, with a journal of the old bytes so a failure or a crash puts every file back.
 
-The unit rules (validate_unit) are "keep or tighten, never loosen": every sandbox setting of the installed unit must be present with the same or a
-stricter value, nothing may be added to what a unit may write or do, and the command a unit starts is fixed. They catch mistakes in a release; they
-are not a barrier against a stolen signing key (a signed release already gets root through the updater's own code), and SECURITY.md says so.
+The unit rules (validate_unit) are "keep or tighten, never loosen" for what a unit may write, reach, hold or run as: every sandbox setting of the
+installed unit must be present with the same or a stricter value, nothing may be added to the paths, capabilities, address families or environment of a
+unit, the account and folders it uses stay identical, and the command a unit starts is fixed. They do NOT judge other settings (Description, After,
+timeouts, start limits, trigger intervals): those are listed in NOT_JUDGED. They catch mistakes in a release; they are not a barrier against a stolen
+signing key (a signed release already gets root through the updater's own code), and SECURITY.md says so.
 Anything these rules refuse is simply the operator's: `install.sh --refresh-updater`, as always.
 """
 import base64
@@ -44,7 +46,9 @@ ALLOWED_KEYS = {
     "Service": {"CacheDirectory", "CacheDirectoryMode", "CapabilityBoundingSet", "Environment", "EnvironmentFile", "ExecStart", "Group", "IPAddressAllow",
                 "IPAddressDeny", "LockPersonality", "NoNewPrivileges", "PrivateDevices", "PrivateTmp", "ProtectControlGroups", "ProtectHome",
                 "ProtectKernelModules", "ProtectKernelTunables", "ProtectSystem", "ReadWritePaths", "RestrictAddressFamilies", "StateDirectory",
-                "StateDirectoryMode", "SystemCallArchitectures", "SystemCallFilter", "TimeoutStartSec", "Type", "UMask", "User", "WorkingDirectory"},
+                "StateDirectoryMode", "SystemCallArchitectures", "SystemCallFilter", "TimeoutStartSec", "Type", "UMask", "User", "WorkingDirectory",
+                # on-only hardening switches a later release may add (never turn off)
+                "RestrictSUIDSGID", "RestrictNamespaces", "RestrictRealtime", "ProtectKernelLogs", "ProtectClock", "ProtectHostname", "MemoryDenyWriteExecute"},
     "Install": {"WantedBy"},
     "Path": {"DirectoryNotEmpty", "TriggerLimitBurst", "TriggerLimitIntervalSec", "Unit"},
     "Timer": {"AccuracySec", "OnCalendar", "Persistent"},
@@ -53,11 +57,22 @@ ENV_NAMES = {"OCW_OPT_DIR", "OCW_DATA_DIR", "OCW_ARTIFACTS_DIR", "HOME", "XDG_CA
 # copied unchanged from the installed unit, or the unit is refused
 IDENTICAL = {("Service", "User"), ("Service", "Group"), ("Service", "Type"), ("Service", "WorkingDirectory"), ("Service", "EnvironmentFile"),
              ("Path", "DirectoryNotEmpty"), ("Path", "Unit"), ("Unit", "ConditionDirectoryNotEmpty"), ("Timer", "OnCalendar"), ("Timer", "Persistent"),
-             ("Service", "SystemCallArchitectures")}
+             ("Service", "SystemCallArchitectures"),
+             # folders systemd creates and hands to the unit's account, and the mode files are created with
+             ("Service", "StateDirectory"), ("Service", "StateDirectoryMode"), ("Service", "CacheDirectory"), ("Service", "CacheDirectoryMode"), ("Service", "UMask")}
+ON_ONLY = {("Service", k) for k in ("RestrictSUIDSGID", "RestrictNamespaces", "RestrictRealtime", "ProtectKernelLogs", "ProtectClock", "ProtectHostname",
+                                    "MemoryDenyWriteExecute")}
+# settings the rules do not judge (said so in SECURITY.md): wording, ordering, timing
+NOT_JUDGED = {("Unit", "After"), ("Unit", "Description"), ("Unit", "Documentation"), ("Unit", "StartLimitBurst"), ("Unit", "StartLimitIntervalSec"),
+              ("Service", "TimeoutStartSec"), ("Path", "TriggerLimitBurst"), ("Path", "TriggerLimitIntervalSec"), ("Timer", "AccuracySec")}
 BOOLS = {("Service", k) for k in ("NoNewPrivileges", "PrivateTmp", "PrivateDevices", "ProtectKernelTunables", "ProtectKernelModules", "ProtectControlGroups",
                                   "LockPersonality")}
 SUBSETS = {("Service", k) for k in ("ReadWritePaths", "CapabilityBoundingSet", "IPAddressAllow", "RestrictAddressFamilies", "SystemCallFilter")}
+RESTRICTIONS = {("Service", k) for k in ("CapabilityBoundingSet", "RestrictAddressFamilies", "SystemCallFilter")}   # adding one where there was none only tightens
 SUPERSETS = {("Service", "IPAddressDeny")}
+# every key a refresh may carry has a rule: the command and the environment (below), [Install] (below), or one of these tables
+RULED = (IDENTICAL | ON_ONLY | BOOLS | SUBSETS | SUPERSETS | NOT_JUDGED | {("Service", "ExecStart"), ("Service", "Environment"), ("Service", "ProtectSystem"),
+                                                                         ("Service", "ProtectHome"), ("Install", "WantedBy")})
 _PROTECT_SYSTEM = {"no": 0, "false": 0, "yes": 1, "true": 1, "full": 2, "strict": 3}
 _PROTECT_HOME = {"no": 0, "false": 0, "read-only": 1, "tmpfs": 2, "yes": 3, "true": 3}
 _TRUE = {"true", "yes", "1", "on"}
@@ -144,6 +159,17 @@ def _is_true(v):
     return v.strip().lower() in _TRUE
 
 
+def _env_assignments(items):
+    """{"NAME=value", ...} from every Environment= line; a quote or a missing `=` is refused (nothing here uses either)."""
+    out = set()
+    for v in _vals(items, "Service", "Environment"):
+        for word in v.split():
+            if "=" not in word or '"' in word or "'" in word or "\\" in word:
+                raise RefreshError("unit_invalid", "an Environment= line is not plain NAME=value words")
+            out.add(word)
+    return out
+
+
 def validate_unit(name, new_text, installed_text, values, backend_service=None):
     """Raises RefreshError unless `new_text` keeps or tightens everything `installed_text` has (see the module docstring)."""
     new, old = parse_unit(new_text), parse_unit(installed_text)
@@ -155,12 +181,19 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
             raise RefreshError("unit_invalid", f"{name} may not start anything")
     elif execs != [("ExecStart", want)]:
         raise RefreshError("unit_invalid", f"{name}: ExecStart must be exactly '{want}'")
-    # the environment
-    for v in _vals(new, "Service", "Environment"):
-        if v.split("=", 1)[0] not in ENV_NAMES:
-            raise RefreshError("unit_invalid", f"{name}: Environment={v.split('=', 1)[0]} is not one a refresh may set")
-    if sorted(_vals(new, "Service", "Environment")) != sorted(_vals(old, "Service", "Environment")) and False:
-        pass   # the values may follow the rendered paths; the names are what is checked above
+    # the environment: exactly the installed assignments (every word of every line, not only the first), from the allowed names, and the paths the
+    # updater's own configuration gives
+    new_env, old_env = _env_assignments(new), _env_assignments(old)
+    for word in new_env:
+        if word.split("=", 1)[0] not in ENV_NAMES:
+            raise RefreshError("unit_invalid", f"{name}: Environment={word.split('=', 1)[0]} is not one a refresh may set")
+    if new_env != old_env:
+        raise RefreshError("loosened", f"{name}: the Environment= settings differ from the installed unit")
+    pinned = {"OCW_OPT_DIR": values["__OPT_DIR__"], "OCW_DATA_DIR": values["__DATA_DIR__"]}
+    for word in new_env:
+        k, _, v = word.partition("=")
+        if k in pinned and v != pinned[k]:
+            raise RefreshError("loosened", f"{name}: {k}= does not point at this installation's own folder")
     # [Install] exactly as installed
     if sorted((k, v) for s, k, v in new if s == "Install") != sorted((k, v) for s, k, v in old if s == "Install"):
         raise RefreshError("unit_invalid", f"{name}: the [Install] section changed")
@@ -168,8 +201,14 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
         if sorted(_vals(new, section, key)) != sorted(_vals(old, section, key)):
             raise RefreshError("loosened", f"{name}: {key}= differs from the installed unit")
     # tighter or equal, per directive
-    for section, key in BOOLS:
+    for section, key in sorted(BOOLS):
         o, n = _vals(old, section, key), _vals(new, section, key)
+        if o and _is_true(o[-1]) and not (n and _is_true(n[-1])):
+            raise RefreshError("loosened", f"{name}: {key}= was on and is not")
+    for section, key in sorted(ON_ONLY):
+        o, n = _vals(old, section, key), _vals(new, section, key)
+        if n and not _is_true(n[-1]):
+            raise RefreshError("loosened", f"{name}: {key}= may only be switched on")
         if o and _is_true(o[-1]) and not (n and _is_true(n[-1])):
             raise RefreshError("loosened", f"{name}: {key}= was on and is not")
     o, n = _vals(old, "Service", "ProtectSystem"), _vals(new, "Service", "ProtectSystem")
@@ -178,13 +217,20 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
     o, n = _vals(old, "Service", "ProtectHome"), _vals(new, "Service", "ProtectHome")
     if o and (not n or _PROTECT_HOME.get(n[-1].lower(), -1) < _PROTECT_HOME.get(o[-1].lower(), 99)):
         raise RefreshError("loosened", f"{name}: ProtectHome= is weaker than installed")
-    for section, key in SUBSETS:
+    for section, key in sorted(SUBSETS):
         o, n = _vals(old, section, key), _vals(new, section, key)
+        if any(t.startswith("~") for t in _tokens(o) | _tokens(n)):
+            # a deny list ("~A B"): a subset would DROP denials. Not judged as a set: it must be exactly as installed.
+            if sorted(o) != sorted(n):
+                raise RefreshError("loosened", f"{name}: {key}= is a deny list and differs from the installed unit")
+            continue
         if o and not n and key != "IPAddressAllow":
             raise RefreshError("loosened", f"{name}: {key}= was set and is now missing")
+        if (section, key) in RESTRICTIONS and not o:
+            continue                                  # a restriction added where there was none only tightens
         if n and not _tokens(n) <= _tokens(o):
             raise RefreshError("loosened", f"{name}: {key}= allows more than the installed unit ({', '.join(sorted(_tokens(n) - _tokens(o)))[:120]})")
-    for section, key in SUPERSETS:
+    for section, key in sorted(SUPERSETS):
         o, n = _vals(old, section, key), _vals(new, section, key)
         if o and not _tokens(o) <= _tokens(n):
             raise RefreshError("loosened", f"{name}: {key}= denies less than the installed unit")
@@ -194,9 +240,9 @@ def validate_unit(name, new_text, installed_text, values, backend_service=None):
         if need not in _tokens(_vals(new, "Service", "ReadWritePaths")):
             raise RefreshError("unit_invalid", f"{name}: ReadWritePaths= must keep {need}")
     if name == "ocw-refresh.service":
-        need = {values["__OPT_DIR__"] + "/updater", values["__UNIT_DIR__"], values["__BIN_DIR__"]}
+        need = {values["__OPT_DIR__"] + "/updater/refresh", values["__UNIT_DIR__"], values["__BIN_DIR__"]}
         if _tokens(_vals(new, "Service", "ReadWritePaths")) != need:
-            raise RefreshError("unit_invalid", f"{name}: ReadWritePaths= must be exactly the updater folder, the unit directory and the bin directory")
+            raise RefreshError("unit_invalid", f"{name}: ReadWritePaths= must be exactly the refresh folder, the unit directory and the bin directory")
     return True
 
 
@@ -245,6 +291,11 @@ def installed_text(cfg, name):
 
 
 # ---- the plan --------------------------------------------------------------------------------------------------------------------------
+PLAN_MAX_AGE = 6 * 3600          # a plan older than this is never applied
+_VERSION_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
+_TEMP_RE = re.compile(r"^(?P<name>[A-Za-z0-9@._-]+)\.ocw-new-[0-9]+$")
+
+
 def refresh_dir(cfg):
     return os.path.join(cfg.updater_dir, "refresh")
 
@@ -269,9 +320,36 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def build_plan(cfg, sources, version, key_id=None, now=None):
+def check_private_dir(path, create=False):
+    """The refresh folder: a real directory (never a link), mode 0700, owned by root when running as root. Missing: created when `create`, else
+    returns False. Anything else raises RefreshError."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if not create:
+            return False
+        os.mkdir(path, 0o700)
+        os.chmod(path, 0o700)
+        return True
+    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o700 or (_is_root() and st.st_uid != 0):
+        raise RefreshError("unsafe_target", f"{path} is not a real root-owned folder with mode 0700")
+    return True
+
+
+def installed_release(cfg):
+    """The release the `current` link names ("5.99.0"), or None."""
+    try:
+        t = os.readlink(cfg.current)
+    except OSError:
+        return None
+    v = os.path.basename(t.rstrip("/"))
+    return v if _VERSION_RE.fullmatch(v) else None
+
+
+def build_plan(cfg, sources, version, key_id=None, now=None, run_id=None):
     """`sources` is {relative name in the release: bytes} for the seven files, already checked against the signed manifest by the caller.
-    Renders, validates against what is installed now, and returns the plan dict (final bytes, base64). Raises RefreshError."""
+    Renders, validates against what is installed now, and returns the plan dict (final bytes, base64). The plan is bound to the release it was
+    made for, the hashes of the files it replaces, the run that made it and the time. Raises RefreshError."""
     values = values_from_cfg(cfg)
     for d in (cfg.systemd_dir, cfg.bin_dir):
         check_directory(d)
@@ -283,9 +361,9 @@ def build_plan(cfg, sources, version, key_id=None, now=None):
             raise RefreshError("missing_source", f"the release has no {src}")
         template = template.decode("utf-8", "strict") if isinstance(template, bytes) else template
         old = installed_text(cfg, name)
+        if old is None:
+            raise RefreshError("no_installed", f"{name} is not installed (a refresh never adds a file)")
         if name == WRAPPER_NAME:
-            if old is None:
-                raise RefreshError("no_installed", "the ocw-updater command is not installed")
             try:
                 have = ocw_wrapper.validate(old)           # the installed command must itself be the trampoline: its values are reused
                 rendered = ocw_wrapper.render(template, {"__OPT_DIR__": cfg.opt, "__DATA_DIR__": cfg.data, "__PYTHON3__": have["PY3"],
@@ -296,21 +374,18 @@ def build_plan(cfg, sources, version, key_id=None, now=None):
             if want != {"OPT": cfg.opt, "DATA": cfg.data, "PY3": have["PY3"], "ARTIFACTS": cfg.artifacts, "ENV_FILE": cfg.env_file}:
                 raise RefreshError("wrapper_invalid", "the rendered command does not carry the installation's own values")
         else:
-            if old is None:
-                raise RefreshError("no_installed", f"{name} is not installed (a refresh never adds a unit)")
             rendered = render_unit(template, values)
             validate_unit(name, rendered, old, values)
         data = rendered.encode("ascii")
-        targets.append({"name": name, "mode": 0o755 if name == WRAPPER_NAME else 0o644, "sha256": sha(data), "old_sha256": sha(old.encode("utf-8")) if old is not None else None,
-                        "content_b64": base64.b64encode(data).decode("ascii")})
-    return {"schema": SCHEMA, "version": version, "key_id": key_id, "created": int(time.time() if now is None else now), "targets": targets,
-            "unchanged": [t["name"] for t in targets if t["sha256"] == t["old_sha256"]]}
+        targets.append({"name": name, "sha256": sha(data), "old_sha256": sha(old.encode("utf-8")), "content_b64": base64.b64encode(data).decode("ascii")})
+    return {"schema": SCHEMA, "version": version, "installed": installed_release(cfg), "run_id": run_id, "key_id": key_id,
+            "created": int(time.time() if now is None else now), "targets": targets, "unchanged": [t["name"] for t in targets if t["sha256"] == t["old_sha256"]]}
 
 
 def write_json_private(path, obj):
-    """Atomic, 0600, fsynced: a reader sees the old file or the whole new one."""
+    """Atomic, 0600, fsynced: a reader sees the old file or the whole new one. The folder must be the real 0700 root folder (created if missing)."""
     d = os.path.dirname(path)
-    os.makedirs(d, mode=0o700, exist_ok=True)
+    check_private_dir(d, create=True)
     tmp = f"{path}.tmp-{os.getpid()}"
     try:
         os.unlink(tmp)
@@ -342,12 +417,15 @@ def _fsync_dir(d):
 
 
 def write_plan(cfg, plan):
+    check_private_dir(refresh_dir(cfg), create=True)
     if os.path.lexists(plan_path(cfg)) or os.path.lexists(journal_path(cfg)):
         raise RefreshError("busy", "a refresh plan or journal is already waiting; it is dealt with first")
     write_json_private(plan_path(cfg), plan)
 
 
 def read_json_file(path):
+    if not check_private_dir(os.path.dirname(path)):
+        return None
     data = read_plain(path)
     if data is None:
         return None
@@ -367,25 +445,68 @@ def remove_quietly(path):
         pass
 
 
+def remove_plan(cfg):
+    remove_quietly(plan_path(cfg))
+
+
 # ---- the journal and the state of an interrupted refresh --------------------------------------------------------------------------------
+def validate_journal(doc):
+    """The journal as a list of (name, old_bytes, old_sha256, new_sha256), after checking every field. Anything else raises RefreshError('corrupt'):
+    a journal is obeyed only when it is exactly what this updater writes (names from the fixed table, each once, bytes that decode and fit, hashes)."""
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("stage") not in ("applying", "committed"):
+        raise RefreshError("corrupt", "the journal has a layout this updater does not know")
+    items = doc.get("targets")
+    if not isinstance(items, list) or len(items) > len(ALL_TARGETS):
+        raise RefreshError("corrupt", "the journal's list of files is not usable")
+    out, seen = [], set()
+    for it in items:
+        if not isinstance(it, dict):
+            raise RefreshError("corrupt", "the journal names something that is not a file entry")
+        name = it.get("name")
+        if name not in ALL_TARGETS or name in seen:
+            raise RefreshError("corrupt", "the journal names a file that is not on the table, or names one twice")
+        seen.add(name)
+        try:
+            old = base64.b64decode(it.get("old_b64") or "", validate=True)
+        except (ValueError, TypeError):
+            raise RefreshError("corrupt", "the journal holds bytes that do not decode") from None
+        if it.get("existed") is not True or not old or len(old) > MAX_UNIT_BYTES:
+            raise RefreshError("corrupt", "the journal holds no old bytes for a file (a refresh never adds one)")
+        hashes = []
+        for k in ("old_sha256", "new_sha256"):
+            v = it.get(k)
+            if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
+                raise RefreshError("corrupt", "the journal has a hash that is not a hash")
+            hashes.append(v)
+        if sha(old) != hashes[0]:
+            raise RefreshError("corrupt", "the journal's old bytes do not match their hash")
+        out.append((name, old, hashes[0], hashes[1]))
+    return out
+
+
 def journal_state(cfg):
-    """"none", "applying", "committed" or "corrupt" (unreadable, or a layout this updater does not know). Never writes anything: `status` uses it."""
+    """"none", "applying", "committed" or "corrupt" (unreadable, a layout this updater does not know, or anything a valid journal never has).
+    Never writes anything: `status` uses it."""
     try:
         doc = read_json_file(journal_path(cfg))
-    except RefreshError:
+        if doc is None:
+            return "none"
+        validate_journal(doc)
+    except (RefreshError, OSError):
         return "corrupt"
-    if doc is None:
-        return "none"
-    return doc.get("stage") if doc.get("stage") in ("applying", "committed") else "corrupt"
+    return doc["stage"]
+
+
+INSTALLER_MESSAGE = ("run the installer, which also clears this record: `sudo server/install.sh --refresh-updater` from the unpacked release folder "
+                     "(or, on a server installed with get-ocw.sh, `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z`)")
 
 
 def blocks_apply(cfg):
     """The sentence that stops `apply` and `stage` (and nothing else) while a journal is unreadable or an interrupted refresh is not undone yet; None otherwise."""
     state = journal_state(cfg)
     if state == "corrupt":
-        return ("An interrupted refresh of the updater's own files left a record this updater cannot read. Upgrades are paused until it is dealt with: "
-                "run `sudo ocw-updater refresh-updater --recover` (it says what to do when the record cannot be used). status, rollback, restore and "
-                "bundle still work.")
+        return ("An interrupted refresh of the updater's own files left a record this updater cannot use, so upgrades are paused. One step: "
+                + INSTALLER_MESSAGE + ". status, rollback, restore and bundle still work.")
     if state == "applying":
         return ("A refresh of the updater's own files was interrupted. Run `sudo ocw-updater refresh-updater --recover` to put the files back, then try again.")
     return None
@@ -402,21 +523,22 @@ def _fault(cfg, point):
 
 
 def write_target(path, data, mode):
-    """temp file in the SAME directory (O_EXCL, never follows a link), mode and owner set on the descriptor, fsync, rename, fsync the directory."""
+    """temp file in the SAME directory (O_EXCL, never follows a link, 0600 until just before the rename), mode and owner set on the descriptor, fsync,
+    rename, fsync the directory. A kill leaves at most `<name>.ocw-new-<pid>`, which the next apply or recovery removes."""
     d = os.path.dirname(path)
     tmp = f"{path}.ocw-new-{os.getpid()}"
     try:
         os.unlink(tmp)
     except FileNotFoundError:
         pass
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), mode)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
             fh.flush()
-            os.fchmod(fh.fileno(), mode)
             if _is_root():
                 os.fchown(fh.fileno(), 0, 0)
+            os.fchmod(fh.fileno(), mode)           # only now, just before the rename
             os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
@@ -428,32 +550,79 @@ def write_target(path, data, mode):
     _fsync_dir(d)
 
 
-def remove_target(path):
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
-    _fsync_dir(os.path.dirname(path))
-
-
-def restore_from_journal(cfg, journal, host):
-    """Put every target back as the journal recorded it (reverse order), reload systemd, and put the version record back."""
-    for item in reversed(journal.get("targets") or []):
-        name = item.get("name")
-        if name not in ALL_TARGETS:
+def clean_temp_files(cfg):
+    """Remove `<table name>.ocw-new-<digits>` leftovers (a refresh killed inside write_target) from the two folders. Plain files only."""
+    for d in (cfg.systemd_dir, cfg.bin_dir):
+        try:
+            names = os.listdir(d)
+        except OSError:
             continue
+        for n in names:
+            m = _TEMP_RE.match(n)
+            if m and m.group("name") in ALL_TARGETS:
+                p = os.path.join(d, n)
+                try:
+                    if stat.S_ISREG(os.lstat(p).st_mode):
+                        os.unlink(p)
+                except OSError:
+                    pass
+
+
+def _mode_for(name):
+    return 0o755 if name == WRAPPER_NAME else 0o644
+
+
+def restore_from_journal(cfg, entries, host):
+    """Put every target back as the journal recorded it (reverse order), but only where the file is still what THIS refresh wrote: a file that is
+    already the old bytes is fine, and a file that is neither (someone, for instance the installer, replaced it since) is left alone and reported.
+    Returns (restored, left_alone). Raises RefreshError('undo_failed') after trying every file when any write failed; the journal then stays."""
+    restored, left, failed = [], [], []
+    for name, old, old_hash, new_hash in reversed(entries):
         path = target_path(cfg, name)
-        if item.get("existed"):
-            write_target(path, base64.b64decode(item["old_b64"]), item["mode"])
-        else:
-            remove_target(path)
-    old = journal.get("old_files_version")
-    set_files_version(cfg, old if isinstance(old, str) else "", force=True)
-    host.daemon_reload()
+        try:
+            current = read_plain(path)
+            cur = sha(current) if current is not None else None
+            if cur == old_hash:
+                continue
+            if cur == new_hash:
+                write_target(path, old, _mode_for(name))
+                restored.append(name)
+            else:
+                left.append(name)
+        except (RefreshError, OSError):
+            failed.append(name)
+    clean_temp_files(cfg)
+    problems = settle_units(cfg, host, restored)
+    if failed:
+        raise RefreshError("undo_failed", "could not put these back: " + ", ".join(failed))
+    if problems:
+        raise RefreshError("units_down", "; ".join(problems))
+    return restored, left
+
+
+def settle_units(cfg, host, names):
+    """After files were put back (or replaced): reload systemd, restart the changed path and timer units, and make sure the units that must be running
+    are: ocw-upgrade.path (when enabled) and the timer (when enabled). Returns the list of problems, empty when all is well."""
+    problems = []
+    if not host.daemon_reload():
+        problems.append("systemd could not reload its units")
+    for n in names:
+        if n.endswith((".path", ".timer")):
+            host.try_restart(n)
+    for unit in ("ocw-upgrade.path", "ocw-upgrade-due.timer"):
+        try:
+            if host.unit_enabled(unit) and not host.unit_active(unit):
+                host.start(unit)
+                if not host.unit_active(unit):
+                    problems.append(f"{unit} is not running: run `sudo systemctl start {unit}`")
+        except Exception:      # noqa: BLE001
+            problems.append(f"{unit} could not be checked")
+    return problems
 
 
 def set_files_version(cfg, version, force=False):
-    """config.json: read, change `updater_files_version` only (never lower, unless `force`), write atomically."""
+    """config.json: read, change `updater_files_version` only (never lower, unless `force`), write atomically. Called by the upgrade run or the
+    command-line repair AFTER a successful apply: the helper itself cannot write config.json."""
     path = os.path.join(cfg.updater_dir, "config.json")
     data = read_plain(path, 64 * 1024)
     if data is None:
@@ -484,8 +653,8 @@ def _vt(v):
 
 
 def take_refresh_lock(cfg):
-    os.makedirs(refresh_dir(cfg), mode=0o700, exist_ok=True)
-    fd = os.open(lock_path(cfg), os.O_RDWR | os.O_CREAT, 0o600)
+    check_private_dir(refresh_dir(cfg), create=True)
+    fd = os.open(lock_path(cfg), os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -499,89 +668,120 @@ def write_result(cfg, ok, code, message, **extra):
 
 
 def recover(cfg, host):
-    """Deal with a journal left by an interrupted refresh. Returns "none", "undone", "cleaned" or "corrupt". `applying` puts every file back (and the
-    version record); `committed` only removes the leftovers. Called by commands that change things, never by `status`."""
+    """Deal with a journal left by an interrupted refresh. Returns "none", "undone", "cleaned", "corrupt" or "undo_failed" (the journal is KEPT in
+    that case, and apply and stage stay paused). `applying` puts back every file that is still what this refresh wrote; `committed` only removes
+    the leftovers. Called by commands that change things, never by `status`. Details of the last recovery are in result.json."""
     state = journal_state(cfg)
     if state == "none":
         return "none"
     if state == "corrupt":
         return "corrupt"
-    journal = read_json_file(journal_path(cfg))
+    doc = read_json_file(journal_path(cfg))
+    entries = validate_journal(doc)
     if state == "applying":
-        restore_from_journal(cfg, journal, host)
-        remove_quietly(plan_path(cfg))
+        try:
+            restored, left = restore_from_journal(cfg, entries, host)
+        except RefreshError as exc:
+            write_result(cfg, False, exc.code, "The undo did not finish: " + exc.message + ". Nothing was removed; run `sudo ocw-updater refresh-updater --recover` again.")
+            return "undo_failed"
+        remove_plan(cfg)
         remove_quietly(journal_path(cfg))
-        write_result(cfg, False, "undone", "An interrupted refresh was undone: every file is as it was.")
+        note = "An interrupted refresh was undone: " + (f"{len(restored)} file(s) put back" if restored else "every file was already as it was")
+        if left:
+            note += "; left alone because something else has replaced them since: " + ", ".join(left)
+        write_result(cfg, False, "undone", note + ".", restored=restored, left_alone=left)
         return "undone"
-    remove_quietly(plan_path(cfg))
+    clean_temp_files(cfg)
+    remove_plan(cfg)
     remove_quietly(journal_path(cfg))
     return "cleaned"
 
 
-def apply_plan(cfg, host):
-    """Apply the waiting plan. Returns (ok, code, message). Every failure after the journal exists restores everything; a Killed fault is left as
-    it is, for the next run's `recover` to deal with (that is the crash case)."""
+def _probe_name(name):
+    """A template (`ocw-stage@.service`) is not a unit name systemctl can show; an instance of it is."""
+    return name.replace("@.", "@ocw-probe.") if "@." in name else name
+
+
+def apply_plan(cfg, host, expect_run_id=None, now=None):
+    """Apply the waiting plan. Returns (ok, code, message). Every failure after the journal exists puts the files back; if that does not finish the
+    journal is KEPT (stage `applying`) and the result is `undo_failed`. A Killed fault is left as it is, for the next run's `recover`."""
+    now = time.time() if now is None else now
     plan = read_json_file(plan_path(cfg))
     if plan is None:
         return False, "no_plan", "There is no refresh plan waiting."
     for d in (cfg.systemd_dir, cfg.bin_dir):
         check_directory(d)
-    items, unchanged = [], []
+    # the plan must still describe this machine: this release, files that are still what it was made against, and not too old
+    if plan.get("version") != installed_release(cfg):
+        return False, "stale_plan", "The plan is for a release that is not the installed one."
+    created = plan.get("created")
+    if not isinstance(created, int) or isinstance(created, bool) or not 0 <= now - created <= PLAN_MAX_AGE:
+        return False, "stale_plan", "The plan is too old (or dated in the future)."
+    if expect_run_id is not None and plan.get("run_id") != expect_run_id:
+        return False, "stale_plan", "The plan was made by another run."
+    clean_temp_files(cfg)
+    items = []
     for t in plan.get("targets") or []:
         name = t.get("name")
         if name not in ALL_TARGETS or len(items) >= len(ALL_TARGETS):
             return False, "bad_plan", "the plan names a file that is not on the table"
-        data = base64.b64decode(t["content_b64"])
-        mode = 0o755 if name == WRAPPER_NAME else 0o644
-        if sha(data) != t.get("sha256") or len(data) > MAX_UNIT_BYTES:
+        try:
+            data = base64.b64decode(t["content_b64"], validate=True)
+        except (ValueError, KeyError, TypeError):
+            return False, "bad_plan", f"the plan's bytes for {name} do not decode"
+        if sha(data) != t.get("sha256") or not data or len(data) > MAX_UNIT_BYTES:
             return False, "bad_plan", f"the plan's bytes for {name} do not match their hash"
         old = read_plain(target_path(cfg, name))     # refuses a link, another owner, a loose mode or a second hard link
-        items.append((name, data, mode, old))
+        if old is None:
+            return False, "bad_plan", f"{name} is not installed (a refresh never adds a file)"
+        if sha(old) != t.get("old_sha256"):
+            return False, "stale_plan", f"{name} changed after the plan was made"
+        items.append((name, data, old))
     if [i[0] for i in items] != list(ALL_TARGETS):
         return False, "bad_plan", "the plan does not name exactly the seven files, in order"
-    changed = [i for i in items if i[3] != i[1]]
-    old_version = ""
-    try:
-        old_version = (json.loads(read_plain(os.path.join(cfg.updater_dir, "config.json"), 64 * 1024).decode()).get("updater_files_version") or "")
-    except (AttributeError, ValueError):
-        old_version = ""
-    journal = {"schema": SCHEMA, "stage": "applying", "version": plan.get("version"), "old_files_version": old_version,
-               "targets": [{"name": n, "mode": m, "existed": o is not None, "old_b64": base64.b64encode(o).decode("ascii") if o is not None else ""}
-                           for n, _d, m, o in items if (n, _d, m, o) in changed]}
+    changed = [i for i in items if i[2] != i[1]]
+    if changed:
+        bad = verify_with_systemd(cfg, host, changed)
+        if bad:
+            return False, "verify_failed", bad
+    journal = {"schema": SCHEMA, "stage": "applying", "version": plan.get("version"), "run_id": plan.get("run_id"),
+               "targets": [{"name": n, "existed": True, "old_b64": base64.b64encode(o).decode("ascii"), "old_sha256": sha(o), "new_sha256": sha(d)}
+                           for n, d, o in changed]}
     write_json_private(journal_path(cfg), journal)
+    entries = validate_journal(journal)
     _fault(cfg, "after_journal")
     try:
-        for n, data, mode, old in changed:
+        for n, data, old in changed:
             if n == WRAPPER_NAME:
                 continue
-            write_target(target_path(cfg, n), data, mode)
+            write_target(target_path(cfg, n), data, _mode_for(n))
             _fault(cfg, "after_unit")
         if changed:
             if not host.daemon_reload():
                 raise RefreshError("reload_failed", "systemd could not reload its units")
             _fault(cfg, "after_reload")
-            for n, _d, _m, _o in changed:
-                if n.endswith((".path", ".timer")):
-                    host.try_restart(n)
+            for n, _d, _o in changed:
+                if n.endswith((".path", ".timer")) and not host.try_restart(n):
+                    raise RefreshError("restart_failed", f"{n} could not be restarted with its new settings")
         for n in UNIT_NAMES:
-            if host.unit_prop(n, "LoadState") != "loaded" or host.unit_prop(n, "LoadError"):
+            if host.unit_prop(_probe_name(n), "LoadState") != "loaded" or host.unit_prop(_probe_name(n), "LoadError"):
                 raise RefreshError("unit_not_loaded", f"{n} does not load after the refresh")
-        if not host.unit_active("ocw-upgrade.path") or not host.unit_enabled("ocw-upgrade.path"):
-            raise RefreshError("path_not_active", "ocw-upgrade.path is not active and enabled after the refresh")
+        for unit in ("ocw-upgrade.path", "ocw-upgrade-due.timer"):
+            if host.unit_enabled(unit) and not host.unit_active(unit):
+                raise RefreshError("path_not_active", f"{unit} is enabled but not running after the refresh")
         wrapper = [i for i in changed if i[0] == WRAPPER_NAME]
         if wrapper:
-            write_target(target_path(cfg, WRAPPER_NAME), wrapper[0][1], wrapper[0][2])
+            write_target(target_path(cfg, WRAPPER_NAME), wrapper[0][1], _mode_for(WRAPPER_NAME))
             _fault(cfg, "after_wrapper")
         try:
-            doc = ocw_wrapper.smoke(target_path(cfg, WRAPPER_NAME))
+            ocw_wrapper.smoke(target_path(cfg, WRAPPER_NAME))
         except ocw_wrapper.WrapperError as exc:
             raise RefreshError("smoke_failed", f"the new ocw-updater command did not run: {exc}") from None
         _fault(cfg, "after_smoke")
-        set_files_version(cfg, plan.get("version") or "")
-        _fault(cfg, "after_record")
         journal["stage"] = "committed"
         write_json_private(journal_path(cfg), journal)
-        remove_quietly(plan_path(cfg))
+        _fault(cfg, "after_commit")
+        remove_plan(cfg)
         remove_quietly(journal_path(cfg))
     except Killed:
         raise
@@ -589,12 +789,52 @@ def apply_plan(cfg, host):
         code = exc.code if isinstance(exc, RefreshError) else "failed"
         msg = exc.message if isinstance(exc, RefreshError) else f"{type(exc).__name__}"
         try:
-            restore_from_journal(cfg, journal, host)
-        finally:
-            remove_quietly(plan_path(cfg))
-            remove_quietly(journal_path(cfg))
+            restore_from_journal(cfg, entries, host)
+        except Exception as undo:  # noqa: BLE001 - the undo itself failed: keep the journal, say so, never lose the record
+            detail = undo.message if isinstance(undo, RefreshError) else type(undo).__name__
+            return False, "undo_failed", f"{msg}; and the undo did not finish ({detail}). The record is kept: run `sudo ocw-updater refresh-updater --recover`"
+        remove_plan(cfg)
+        remove_quietly(journal_path(cfg))
         return False, code, msg
     return True, "refreshed", f"{len(changed)} of 7 files replaced" if changed else "the files were already current"
+
+
+def verify_with_systemd(cfg, host, changed):
+    """Before the first rename: `systemd-analyze verify` on the new unit files, written to the refresh folder. Returns a sentence when systemd says
+    one is broken (a setting it cannot parse), else None. A missing systemd-analyze, or a warning about an executable or a path, is not a refusal."""
+    d = os.path.join(refresh_dir(cfg), "verify")
+    paths = []
+    try:
+        if os.path.lexists(d):
+            for n in os.listdir(d):
+                remove_quietly(os.path.join(d, n))
+        else:
+            os.mkdir(d, 0o700)
+        for n, data, _o in changed:
+            if n == WRAPPER_NAME:
+                continue
+            p = os.path.join(d, n.replace("@.", "@ocw-probe."))
+            with open(p, "wb") as fh:
+                fh.write(data)
+            os.chmod(p, 0o644)
+            paths.append(p)
+        if not paths:
+            return None
+        rc, out = host.analyze_verify(paths)
+    except OSError:
+        return None
+    finally:
+        try:
+            for n in os.listdir(d):
+                remove_quietly(os.path.join(d, n))
+            os.rmdir(d)
+        except OSError:
+            pass
+    if rc == 127:
+        return None
+    bad = [ln.strip() for ln in out.splitlines() if re.search(r"Failed to parse|Invalid|invalid|bad setting|Failed to load", ln)
+           and "executable" not in ln and "No such file" not in ln and "not found" not in ln]
+    return ("systemd says a new unit file is not valid: " + bad[0][:200]) if bad else None
 
 
 def changed_summary(plan):

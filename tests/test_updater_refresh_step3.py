@@ -144,7 +144,7 @@ def test_the_helper_unit_may_write_exactly_three_places_and_its_command_is_fixed
     text = rf.render_unit(tpl("ocw-refresh.service"), v)
     items = rf.parse_unit(text)
     rw = [val for s, k, val in items if k == "ReadWritePaths"]
-    assert set(rw[0].split()) == {v["__OPT_DIR__"] + "/updater", v["__UNIT_DIR__"], v["__BIN_DIR__"]}
+    assert set(rw[0].split()) == {v["__OPT_DIR__"] + "/updater/refresh", v["__UNIT_DIR__"], v["__BIN_DIR__"]}
     assert [val for s, k, val in items if k == "ExecStart"] == [rf.expected_exec("ocw-refresh.service", v)]
     assert "[Install]" not in text                                   # never started by a path, a timer or at boot
 
@@ -233,7 +233,7 @@ def test_a_plan_refuses_a_missing_unit_a_loosened_unit_and_an_old_style_command(
 def test_a_plan_never_adds_a_unit(m):
     cfg = m.cfg()
     os.unlink(rf.target_path(cfg, "ocw-refresh.service"))
-    with pytest.raises(rf.RefreshError, match="never adds a unit"):
+    with pytest.raises(rf.RefreshError, match="never adds a file"):
         rf.build_plan(cfg, sources(), "5.99.0")
 
 
@@ -254,9 +254,9 @@ def test_only_one_plan_waits_at_a_time(m):
 
 
 # ---- applying and undoing ---------------------------------------------------------------------------------------------------------------
-def prepare(m, version="5.99.0", src=None):
+def prepare(m, version=None, src=None, **kw):
     cfg = m.cfg()
-    plan = rf.build_plan(cfg, src or changed_sources(), version)
+    plan = rf.build_plan(cfg, src or changed_sources(), version or rf.installed_release(cfg), **kw)
     rf.write_plan(cfg, plan)
     return cfg, plan
 
@@ -280,7 +280,7 @@ def test_apply_replaces_the_files_in_order_records_the_version_and_clears_the_wa
     assert all(after[n] != before[n] for n in rf.UNIT_NAMES) and after["ocw-updater"] == before["ocw-updater"]
     for n in rf.UNIT_NAMES:
         assert (os.stat(rf.target_path(cfg, n)).st_mode & 0o777) == 0o644
-    assert files_version(m) == "5.99.0" and m.host.reload_calls == reloads + 1
+    assert files_version(m) == "" and m.host.reload_calls == reloads + 1             # the helper does not write config.json: the caller records the version
     assert not os.path.exists(rf.plan_path(cfg)) and not os.path.exists(rf.journal_path(cfg))
     assert ("try-restart", "ocw-upgrade.path") in m.host.calls and ("try-restart", "ocw-upgrade-due.timer") in m.host.calls
     assert not any(c == ("try-restart", "ocw-upgrade.service") for c in m.host.calls)         # a running service is never restarted
@@ -289,20 +289,20 @@ def test_apply_replaces_the_files_in_order_records_the_version_and_clears_the_wa
 
 def test_an_unchanged_set_changes_no_file_and_still_records_the_version(m):
     cfg = m.cfg()
-    rf.write_plan(cfg, rf.build_plan(cfg, sources(), "5.99.0"))
+    rf.write_plan(cfg, rf.build_plan(cfg, sources(), rf.installed_release(cfg)))
     before = snapshot(m)
     ok, code, msg = rf.apply_plan(cfg, m.host)
-    assert ok and "already current" in msg and snapshot(m) == before and files_version(m) == "5.99.0"
+    assert ok and "already current" in msg and snapshot(m) == before
 
 
-def test_a_version_record_never_goes_down(m):
-    cfg, plan = prepare(m, "5.99.0")
-    assert rf.apply_plan(cfg, m.host)[0]
-    cfg, plan = prepare(m, "5.90.0", changed_sources())
-    plan2 = rf.build_plan(cfg, sources(mutate=lambda k, v: v + b"# again\n" if k.endswith(".path") else v), "5.90.0")
-    rf.remove_quietly(rf.plan_path(cfg))
-    rf.write_plan(cfg, plan2)
-    assert rf.apply_plan(cfg, m.host)[0] and files_version(m) == "5.99.0"
+def test_the_version_record_is_written_by_the_caller_and_never_goes_down(m):
+    cfg = m.cfg()
+    rf.set_files_version(cfg, "5.99.0")
+    assert files_version(m) == "5.99.0"
+    rf.set_files_version(cfg, "5.90.0")
+    assert files_version(m) == "5.99.0"
+    rf.set_files_version(cfg, "", force=True)
+    assert files_version(m) == ""
 
 
 @pytest.mark.parametrize("what", ["reload", "unit_not_loaded", "path_inactive", "smoke"])
@@ -377,7 +377,7 @@ def test_a_target_that_became_a_link_stops_the_apply_before_any_write(m, tmp_pat
 
 
 # ---- crashes: every write point, then recovery -----------------------------------------------------------------------------------------------
-POINTS = ["after_journal", "after_unit", "after_reload", "after_wrapper", "after_smoke", "after_record"]
+POINTS = ["after_journal", "after_unit", "after_reload", "after_wrapper", "after_smoke", "after_commit"]
 
 
 @pytest.mark.parametrize("point", POINTS)
@@ -387,36 +387,42 @@ def test_a_kill_at_every_write_point_is_undone_by_recovery(m, point):
     cfg = m.cfg()
     cfg.faults = {f"refresh_{point}"}
     before = snapshot(m)
-    plan = rf.build_plan(cfg, {**src, "server/ocw-updater.sh": tpl("ocw-updater").encode().replace(b"# ocw-updater: the operator's", b"# the operator's")}, "5.99.0")
+    plan = rf.build_plan(cfg, {**src, "server/ocw-updater.sh": tpl("ocw-updater").encode().replace(b"# ocw-updater: the operator's", b"# the operator's")}, rf.installed_release(cfg))
     rf.write_plan(cfg, plan)
     with pytest.raises(rf.Killed):
         rf.apply_plan(cfg, m.host)
+    if point == "after_commit":          # everything was written and checked: the refresh counts as done, recovery only cleans up
+        assert rf.journal_state(cfg) == "committed" and rf.blocks_apply(cfg) is None
+        done = snapshot(m)
+        assert rf.recover(m.cfg(), m.host) == "cleaned" and snapshot(m) == done != before
+        return
     assert rf.journal_state(cfg) == "applying"
     assert rf.blocks_apply(cfg) and "refresh-updater --recover" in rf.blocks_apply(cfg)
     assert rf.recover(m.cfg(), m.host) == "undone"
     assert snapshot(m) == before and files_version(m) == "" and rf.journal_state(cfg) == "none" and not os.path.exists(rf.plan_path(cfg))
     assert rf.blocks_apply(cfg) is None
+    assert not [n for d in (cfg.systemd_dir, cfg.bin_dir) for n in os.listdir(d) if ".ocw-new-" in n]
 
 
 def test_a_committed_leftover_is_only_cleaned(m):
     cfg, plan = prepare(m)
     assert rf.apply_plan(cfg, m.host)[0]
     after = snapshot(m)
-    rf.write_json_private(rf.journal_path(cfg), {"schema": 1, "stage": "committed", "targets": [], "old_files_version": ""})
-    assert rf.recover(cfg, m.host) == "cleaned" and snapshot(m) == after and files_version(m) == "5.99.0"
+    rf.write_json_private(rf.journal_path(cfg), {"schema": 1, "stage": "committed", "targets": []})
+    assert rf.recover(cfg, m.host) == "cleaned" and snapshot(m) == after
 
 
 @pytest.mark.parametrize("content", ["not json", json.dumps({"schema": 9, "stage": "applying"}), json.dumps({"schema": 1, "stage": "weird"}), json.dumps([1])])
 def test_a_corrupt_journal_blocks_apply_and_stage_only(m, content, capsys):
     cfg = m.cfg()
-    os.makedirs(rf.refresh_dir(cfg), exist_ok=True)
+    rf.check_private_dir(rf.refresh_dir(cfg), create=True)
     Path(rf.journal_path(cfg)).write_text(content)
     os.chmod(rf.journal_path(cfg), 0o600)
-    assert rf.journal_state(cfg) == "corrupt" and "cannot read" in rf.blocks_apply(cfg)
+    assert rf.journal_state(cfg) == "corrupt" and "cannot use" in rf.blocks_apply(cfg)
     assert ocw_cli.main(["apply", "5.99.0"], cfg, m.host) == 2
     assert ocw_cli.main(["stage", "5.99.0"], cfg, m.host) == 2
     err = capsys.readouterr().err
-    assert err.count("refresh-updater --recover") == 2
+    assert err.count("install.sh --refresh-updater") == 2 and "clears this record" in err
     for argv in (["status"], ["status", "--json"], ["trust", "list"], ["clear-failure"], ["help"]):
         assert ocw_cli.main(argv, cfg, m.host) == 0, argv
     assert rf.journal_state(cfg) == "corrupt"                                    # nothing was touched
@@ -595,8 +601,7 @@ def test_a_request_file_can_never_carry_a_refresh_option(m):
 
 def test_a_waiting_journal_pauses_apply_with_its_own_reason(m):
     cfg = m.cfg()
-    os.makedirs(rf.refresh_dir(cfg), exist_ok=True)
-    rf.write_json_private(rf.journal_path(cfg), {"schema": 1, "stage": "applying", "targets": [], "old_files_version": ""})
+    rf.write_json_private(rf.journal_path(cfg), {"schema": 1, "stage": "applying", "targets": []})
     release_with(m, "5.47.0", commented)
     assert m.updater().apply(m.request("5.47.0", correlation_id="upg-00007008")) == "rejected"
     rej = json.loads((m.data / "upgrade" / "rejections" / "upg-00007008.json").read_text())

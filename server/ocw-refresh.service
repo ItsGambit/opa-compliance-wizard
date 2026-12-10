@@ -20,12 +20,26 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-# the updater's own folder (plan, journal, lock, result), the unit directory and the bin directory, and nothing else
-ReadWritePaths=__OPT_DIR__/updater __UNIT_DIR__ __BIN_DIR__
+# the refresh folder (plan, journal, lock, result), the unit directory and the bin directory, and nothing else. NOT the rest of the updater's folder: its code,
+# its trust list and its configuration cannot be written from here (the upgrade run records the new version in config.json itself).
+ReadWritePaths=__OPT_DIR__/updater/refresh __UNIT_DIR__ __BIN_DIR__
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 LockPersonality=true
+PrivateDevices=true
+UMask=0077
+SystemCallArchitectures=native
+# switches that can only be turned on later (a refresh may add them, never remove them)
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+RestrictRealtime=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+MemoryDenyWriteExecute=true
+# loopback and the local control socket are all it needs (the address filter also limits what a bug could reach)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # only loopback: the check of the new command (`ocw-updater status --json`) asks the application's health address
 IPAddressDeny=any
 IPAddressAllow=localhost

@@ -32,11 +32,14 @@ class Host:
     def unit_enabled(self, unit):
         return True
 
+    def analyze_verify(self, paths):
+        return 127, ""
+
 
 def cfg_for(base):
     return types.SimpleNamespace(opt=base + "/opt", data=base + "/data", systemd_dir=base + "/systemd", bin_dir=base + "/bin", artifacts=base + "/art",
                                  env_file=base + "/env", backend_service="opa-compliance-wizard", updater_dir=base + "/opt/updater",
-                                 upgrade=base + "/data/upgrade", faults=set(args.get("faults") or []))
+                                 upgrade=base + "/data/upgrade", current=base + "/opt/current", faults=set(args.get("faults") or []))
 
 
 cfg = cfg_for(args["base"])

@@ -605,29 +605,45 @@ def _confirm(a, prompt, expected):
 
 def cmd_refresh_apply(a, cfg, host):
     """What ocw-refresh.service runs (no arguments): recover an interrupted refresh, or apply the plan the upgrade run left. Writes its outcome to
-    result.json for the caller. Never touches anything outside the updater's own folder, the unit directory and the bin directory."""
+    result.json for the caller, whatever happens. It writes only inside the refresh folder, the unit directory and the bin directory."""
     if not _need_root(cfg):
         return EXIT_REFUSED
-    fd = ocw_refresh.take_refresh_lock(cfg)
+    try:
+        fd = ocw_refresh.take_refresh_lock(cfg)
+    except (ocw_refresh.RefreshError, OSError) as exc:
+        print(f"the refresh folder is not usable: {getattr(exc, 'message', None) or getattr(exc, 'strerror', None) or exc}", file=sys.stderr)
+        return EXIT_REFUSED
     if fd is None:
         print("another refresh is running", file=sys.stderr)
         return 75
+    ok, code, msg, run_id = False, "internal_error", "the refresh did not finish", None
     try:
         try:
             state = ocw_refresh.journal_state(cfg)
             if state == "corrupt":
-                msg = "The record of an interrupted refresh cannot be read; nothing was changed. Run `sudo server/install.sh --refresh-updater`."
+                msg = "The record of an interrupted refresh cannot be used; nothing was changed. " + ocw_refresh.INSTALLER_MESSAGE.capitalize() + "."
                 ocw_refresh.write_result(cfg, False, "corrupt", msg)
                 print(msg, file=sys.stderr)
                 return EXIT_REFUSED
             if state in ("applying", "committed"):
                 what = ocw_refresh.recover(cfg, host)
                 print(f"interrupted refresh: {what}")
-                return EXIT_OK
+                return EXIT_OK if what != "undo_failed" else EXIT_REFUSED
+            plan = None
+            try:
+                plan = ocw_refresh.read_json_file(ocw_refresh.plan_path(cfg))
+            except ocw_refresh.RefreshError:
+                plan = None
+            run_id = (plan or {}).get("run_id")
             ok, code, msg = ocw_refresh.apply_plan(cfg, host)
         except ocw_refresh.RefreshError as exc:
             ok, code, msg = False, exc.code, exc.message
-        ocw_refresh.write_result(cfg, ok, code, msg)
+        except Exception as exc:  # noqa: BLE001 - always leave a result the caller can read
+            ok, code, msg = False, "internal_error", f"{type(exc).__name__}"
+        try:
+            ocw_refresh.write_result(cfg, ok, code, msg, run_id=run_id, version=(plan or {}).get("version"))
+        except Exception:  # noqa: BLE001
+            pass
         print(msg, file=sys.stdout if ok else sys.stderr)
         return EXIT_OK if ok else EXIT_REFUSED
     finally:
@@ -657,12 +673,15 @@ def cmd_refresh_updater(a, cfg, host):
                     return EXIT_OK
                 what = ocw_refresh.recover(cfg, host)
                 if what == "corrupt":
-                    print("The record of the interrupted refresh cannot be read, so this command changed nothing. Some of the updater's own files may be "
-                          "partly replaced. Run `sudo server/install.sh --refresh-updater` from the release folder (or `sudo bash get-ocw.sh "
-                          "--refresh-updater --version X.Y.Z`): it puts every one of them back, then remove the file "
-                          f"{ocw_refresh.journal_path(cfg)} by hand.", file=sys.stderr)
+                    print("The record of the interrupted refresh cannot be used, so this command changed nothing. Some of the updater's own files may be "
+                          "partly replaced. One step: " + ocw_refresh.INSTALLER_MESSAGE + ".", file=sys.stderr)
                     return EXIT_OPERATOR
-                print({"undone": "The interrupted refresh was undone: every file is as it was.", "cleaned": "The refresh had finished; leftovers were removed."}[what])
+                result = ocw_refresh.read_json_file(ocw_refresh.result_path(cfg)) or {}
+                _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_recovered", "result": what, "detail": str(result.get("message") or "")[:300], "via": "cli"})
+                if what == "undo_failed":
+                    print(result.get("message") or "The undo did not finish; the record was kept.", file=sys.stderr)
+                    return EXIT_OPERATOR
+                print(result.get("message") if what == "undone" else "The refresh had finished; leftovers were removed.")
                 return EXIT_OK
             why = ocw_refresh.blocks_apply(cfg)
             if why:
@@ -681,8 +700,9 @@ def cmd_refresh_updater(a, cfg, host):
                 print(f"The signed release file for {ver} is no longer on this server, so its files cannot be checked. Run `sudo server/install.sh "
                       "--refresh-updater` from the unpacked release folder (or `sudo bash get-ocw.sh --refresh-updater --version " + ver + "`).", file=sys.stderr)
                 return EXIT_REFUSED
-            try:
-                info = ocw_trust.verify_release(tar, tar + ".minisig", ocw_trust.load_trust(cfg.trust_path), None, expect_version=ver)
+            try:   # the staging account can write that folder: verify a private copy that is read once, as the upgrade does
+                priv_tar, priv_sig = act.Updater(cfg, host).snapshot_artifact(tar)
+                info = ocw_trust.verify_release(priv_tar, priv_sig, ocw_trust.load_trust(cfg.trust_path), None, expect_version=ver)
             except ocw_trust.TrustError as exc:
                 print(f"The signed release file did not verify: {exc}", file=sys.stderr)
                 return EXIT_REFUSED
@@ -695,14 +715,16 @@ def cmd_refresh_updater(a, cfg, host):
                     if data is None or files.get(src) != ocw_refresh.sha(data):
                         raise ocw_refresh.RefreshError("hash_mismatch", f"{src} does not match the signed file list")
                     sources[src] = data
-                plan = ocw_refresh.build_plan(cfg, sources, ver, key_id=info.get("key_id"), now=host.now())
+                plan = ocw_refresh.build_plan(cfg, sources, ver, key_id=info.get("key_id"), run_id="cli")
                 ocw_refresh.remove_quietly(ocw_refresh.plan_path(cfg))
                 ocw_refresh.write_plan(cfg, plan)
-                ok, code, msg = ocw_refresh.apply_plan(cfg, host)
+                ok, code, msg = ocw_refresh.apply_plan(cfg, host, expect_run_id="cli")
+                if ok:
+                    ocw_refresh.set_files_version(cfg, ver)      # the helper unit cannot write config.json: the caller records it
             except ocw_refresh.RefreshError as exc:
                 ok, code, msg = False, exc.code, exc.message
-                ocw_refresh.remove_quietly(ocw_refresh.plan_path(cfg))
-            ocw_refresh.write_result(cfg, ok, code, msg)
+                ocw_refresh.remove_plan(cfg)
+            ocw_refresh.write_result(cfg, ok, code, msg, version=ver)
             if ok:
                 ocw_refresh.write_state(cfg, "ok", "refreshed", msg, ver)
                 _audit(cfg, host, "upgrade.step", {"step": "updater_refresh", "detail": msg, "version_to": ver, "via": "cli"})
