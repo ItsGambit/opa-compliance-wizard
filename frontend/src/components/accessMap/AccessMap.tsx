@@ -3,10 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, List as ListIcon, Network, Search, X } from 'lucide-react'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, logMapExport } from '../../api/client'
 import { useWhoami } from '../../api/hooks'
-import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots, type MapTotals } from '../../types/accessMap'
+import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type MapKind, type MapNode, type MapPathRow, type MapPathsResponse, type MapChainNode, type MapSearchKind, type MapSnapshots } from '../../types/accessMap'
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
-import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural } from '../../utils/accessMapText'
+import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural, summaryText } from '../../utils/accessMapText'
 import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
@@ -312,7 +312,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
 
   const header = (): EvidenceHeader | null => {
     if (!tree || !root || !snapshots || !totals) return null
-    return { title: `Access map: ${root.label}`, environment, rootLabel: root.label, dir, snapshots: snapshots.snapshots, asOf, exportedBy: who?.email ?? null, exportedAt: new Date().toISOString(),
+    return { title: `Access map: ${root.label}`, environment, rootLabel: root.label, dir, snapshots: snapshots.snapshots, asOf: snapshots.as_of_future ? null : asOf, exportedBy: who?.email ?? null, exportedAt: new Date().toISOString(),
       counts: reconcileCounts(totals, drawnByKind), namesFromScan: !asOf && snapshots.map_data?.names_from_scan ? snapshots.map_data.scan_at ?? 'the latest scan' : null }
   }
   const audit = (format: 'png' | 'pdf' | 'csv', counts: ReturnType<typeof reconcileCounts>) => {
@@ -425,7 +425,8 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
                 : <><strong>Showing the map from {opaAt ? formatDateTimeZone(opaAt) : 'the older snapshots'}; a newer one is being built</strong>{snapshots.stale.since ? ` (started ${formatDateTimeZone(snapshots.stale.since)})` : ''}. This page updates by itself when it is ready.</>}
             </div>
           )}
-          {!asOf && <MapDataNote environment={environment} data={snapshots.map_data} />}
+          {snapshots.as_of_future && <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-future-note">That date is in the future; showing the latest map.</div>}
+          {(!asOf || snapshots.as_of_future) && <MapDataNote environment={environment} data={snapshots.map_data} />}
           {snapshots.sealed_partial && snapshots.sealed_partial.length > 0 && (
             <div className="card p-3 text-xs border-warn/40 bg-warn/10" role="status" data-testid="map-sealed-partial">
               <strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was sealed), so those items show ids or are not scoped. The daily snapshot itself is complete.
@@ -512,22 +513,6 @@ function errorWords(e: unknown): string {
   if (status === 403) return 'this role cannot read the Access map (it needs View archive and Live read).'
   if (status === 400) return 'the server did not accept this request.'
   return `${(e as Error)?.message || 'the request failed'}. Try again in a moment.`
-}
-
-function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
-  const distinct = totals.distinct
-  const rootKind = rootNode.kind
-  if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
-  if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
-    const c = totals.contained
-    return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')}.`
-  }
-  const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
-  const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
-  const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
-  const skipped = totals.not_counted?.people ?? 0
-  const extra = skipped > 0 ? ` Not counted, to review: ${plural(skipped, 'person', 'people')} disabled in OPA or suspended in Okta.` : ''
-  return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
 }
 
 // -- the start picker --------------------------------------------------------------------------------------------------------------

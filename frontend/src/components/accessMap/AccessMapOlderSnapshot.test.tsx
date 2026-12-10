@@ -1,10 +1,10 @@
 /** 5.62.2: the note above the map for a snapshot sealed by an older version (#164), and the Resource group and Project starts (#166). */
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
-import type { MapData, MapExpandResponse, MapNode } from '../../types/accessMap'
-import { mapDataNote } from '../../utils/accessMapText'
+import type { MapData, MapExpandResponse, MapKind, MapNode } from '../../types/accessMap'
+import { mapDataNote, summaryText } from '../../utils/accessMapText'
 import { AccessMap } from './AccessMap'
 
 vi.mock('../../api/client', async orig => ({
@@ -128,5 +128,53 @@ describe('people who are not counted', () => {
     vi.mocked(fetchMapPaths).mockResolvedValue({ state: 'ok', rows: [], next: null, ...base, totals: { rows: 1, paths: 0, review_rows: 1, distinct: { user: 1, okta_group: 0, group: 0, policy: 0, resource: 0 }, not_counted: { people: 0, self: true, paths: 3 } } })
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'user:u1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toBe('Sam Sample is disabled in OPA: 3 configured paths shown to review, not counted.'))
+  })
+})
+
+describe('the summary always says something once totals exist', () => {
+  const D = (over: Partial<Record<MapKind, number>> = {}) => ({ user: 0, okta_group: 0, group: 0, policy: 0, resource: 0, ...over })
+  const roots: MapNode[] = [
+    node({ key: 'user:u', kind: 'user', id: 'u', label: 'Alex' }), node({ key: 'okta_group:o', kind: 'okta_group', id: 'o', label: 'Okta' }), node({ key: 'group:g', kind: 'group', id: 'g', label: 'Group' }),
+    node({ key: 'policy:p', kind: 'policy', id: 'p', label: 'Policy' }), node({ key: 'resource:s', kind: 'resource', id: 's', label: 'Server' }),
+    node({ key: 'resource:rg', id: 'rg', label: 'RG', container: 'resource_group' }), node({ key: 'resource:pr', id: 'pr', label: 'Project', container: 'project' }),
+  ]
+  it('is a non-empty sentence for every kind of start in both directions, with and without anything to count', () => {
+    for (const root of roots) for (const dir of ['out', 'in'] as const) {
+      for (const distinct of [D(), D({ user: 9, okta_group: 1, group: 1, policy: 1, resource: 17 })]) {
+        const text = summaryText({ rows: 1, paths: 1, review_rows: 0, distinct, contained: root.container ? { items: 3, projects: 1 } : undefined }, root, dir)
+        expect(typeof text).toBe('string')
+        expect(text.length).toBeGreaterThan(5)
+        expect(text).not.toMatch(/undefined|NaN|null/)
+      }
+    }
+    expect(summaryText({ rows: 1, paths: 17, review_rows: 0, distinct: D({ policy: 1, resource: 17 }) }, roots[3], 'out')).toBe('17 resources. Each counted once.')
+    expect(summaryText({ rows: 1, paths: 9, review_rows: 0, distinct: D({ user: 9, okta_group: 1, group: 1, policy: 1 }) }, roots[3], 'in')).toBe('1 OPA group, 1 Okta group, 9 people. Each counted once.')
+  })
+})
+
+describe('slow and failing counts, and a date in the future', () => {
+  it('says the counts are taking longer after 20 seconds while the request is pending, and shows an error when it fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(fetchMapExpand).mockResolvedValue(reply(undefined))
+      vi.mocked(fetchMapPaths).mockImplementation(() => new Promise(() => undefined))
+      renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+      await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toBe('Counting…'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(21000) })
+      expect(screen.getByTestId('map-summary').textContent).toContain('taking longer than usual')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('shows the error words when the counts fail', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue(reply(undefined))
+    vi.mocked(fetchMapPaths).mockRejectedValue(Object.assign(new Error('boom'), { status: 500 }))
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('map-summary').textContent).toContain('The counts could not be loaded'))
+  })
+
+  it('says a date in the future shows the latest map', async () => {
+    vi.mocked(fetchMapExpand).mockResolvedValue({ ...reply(undefined), as_of: null, as_of_future: true })
+    renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: '2099-05-01' }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
+    expect((await screen.findByTestId('map-future-note')).textContent).toBe('That date is in the future; showing the latest map.')
   })
 })

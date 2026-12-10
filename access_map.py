@@ -675,10 +675,21 @@ _AS_OF_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 MAX_QUEUED_BUILDS = 4     # background builds started and not finished, per environment: a person paging through dates cannot queue more
 
 
+_REQUEST = threading.local()      # per request thread: the date asked for was in the future (read by _snapshots_block)
+
+
 def _norm_as_of(as_of):
     """The date of an "as of" (any date or date-time text names the end of that day), so every spelling of one day shares one map. None for the newest."""
     if not as_of:
         return None
+    day = _norm_as_of_day(as_of)
+    future = day > datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if future:
+        _REQUEST.future = True
+    return None if future else day      # a date after today is the newest map, and the answer says so (never labelled as that date)
+
+
+def _norm_as_of_day(as_of):
     text = str(as_of).strip()
     m = _AS_OF_DATE.match(text)
     if not m:
@@ -809,6 +820,7 @@ def prebuild(environment_id, as_of=None):
 
 
 def get_index(environment_id, as_of=None):
+    _REQUEST.future = False          # each request starts clean; a date after today sets it again
     as_of = _norm_as_of(as_of)
     key, ids, attempts = _snapshot_ids(environment_id, as_of)
     slot = _slot(environment_id, as_of)
@@ -1195,7 +1207,8 @@ def _snapshots_block(index):
     building = build_info(index.environment_id, index.as_of)
     note = {"started_at": building["started"]} if building and not building.get("error") and building.get("key") != getattr(index, "key", None) else None
     return {"building": note, "stale": _stale_note(index), "snapshots": index.snap_info, "attempts": index.attempt_info, "as_of": index.as_of, "okta": okta_state(index), "index": {
-        "built_seconds": index.build_seconds, "bytes_estimate": index.bytes_estimate}, "sealed_partial": index.map_partial, "map_data": _map_data(index)}
+        "built_seconds": index.build_seconds, "bytes_estimate": index.bytes_estimate}, "sealed_partial": index.map_partial, "map_data": _map_data(index),
+            **({"as_of_future": True} if getattr(_REQUEST, "future", False) else {})}
 
 
 def _map_data(index):

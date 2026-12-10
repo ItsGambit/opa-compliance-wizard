@@ -76,6 +76,8 @@ export interface MapSnapshots {
   stale?: { reason: 'building' | 'failed'; error?: string | null; since?: string | null; newer_snapshot_at?: string | null } | null
   /** Parts of the map's extra sealed items that did not fit in that snapshot (resources, assignments). */
   sealed_partial?: string[]
+  /** The date asked for is after today: this is the newest map and `as_of` is null. */
+  as_of_future?: boolean
   /** 5.62.2: where names and resource groups come from, and when the next sealed snapshot is due. Absent from an older server. */
   map_data?: MapData
 }

@@ -1,6 +1,6 @@
 // The words of the Access map (5.62.0): one place, so the drawing, the tree names, the List and the export say the same thing.
 // No claim words anywhere (tests/test_claims_wording.py watches the repo, and AccessMap.test.tsx the drawn text): the map shows configuration, never a verdict.
-import type { MapData, MapDir, MapKind, MapNode } from '../types/accessMap'
+import type { MapData, MapDir, MapKind, MapNode, MapTotals } from '../types/accessMap'
 
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'
 export const CONFIG_SHORT = 'Configured paths, not a test of access'
@@ -82,3 +82,21 @@ export function mapDataNote(d: MapData | undefined, when: (iso: string) => strin
   return { headline: `${missing} appear after the next sealed snapshot.`, body: `This snapshot was taken by an older version.${fromScan} ${due}` }
 }
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
+
+/** The one line under the map's start: what the start reaches (or who reaches it) with each kind counted once. Always a sentence once totals exist, for every start kind and direction. */
+export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
+  const distinct = totals.distinct
+  const rootKind = rootNode.kind
+  if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
+  if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
+    const c = totals.contained
+    return rootNode.container === 'resource_group' ? `${plural(c.items, 'item', 'items')} in ${plural(c.projects, 'project', 'projects')}.` : `${plural(c.items, 'item', 'items')}.`
+  }
+  const order: MapKind[] = dir === 'out' ? ['okta_group', 'group', 'policy', 'resource'] : ['policy', 'group', 'okta_group', 'user']
+  const label: Record<MapKind, [string, string]> = { user: ['person', 'people'], okta_group: ['Okta group', 'Okta groups'], group: ['OPA group', 'OPA groups'], policy: ['policy', 'policies'], resource: ['resource', 'resources'] }
+  const parts = order.filter(k => k !== rootKind && (distinct[k] ?? 0) > 0).map(k => `${distinct[k].toLocaleString()} ${distinct[k] === 1 ? label[k][0] : label[k][1]}`)
+  const skipped = totals.not_counted?.people ?? 0
+  const extra = skipped > 0 ? ` Not counted, to review: ${plural(skipped, 'person', 'people')} disabled in OPA or suspended in Okta.` : ''
+  return parts.length ? `${parts.join(', ')}. Each counted once.${extra}` : `No configured path from here in the stored snapshots.${extra}`
+}
+

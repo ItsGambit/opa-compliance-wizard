@@ -470,3 +470,15 @@ def test_the_queue_cap_is_per_environment(db):
             if b.get("thread") is not None:
                 b["thread"].join(5)
         am._BUILDS.clear()
+
+
+def test_a_date_in_the_future_is_the_latest_map_and_never_labelled_as_that_date(db):
+    seal()
+    r = am.expand(ENV, "user:ou-alex", "out", as_of="2099-05-01")
+    assert r["state"] == "ok" and r["as_of"] is None and r["as_of_future"] is True and r["map_data"]["seal_on_next_scan"] in (True, False)
+    assert r["snapshots"][oas.KIND] is not None
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    assert "as_of_future" not in am.expand(ENV, "user:ou-alex", "out", as_of=today)
+    assert "as_of_future" not in am.expand(ENV, "user:ou-alex", "out")
+    assert am.paths(ENV, "user:ou-alex", "out", as_of="2099-05-01")["as_of"] is None
+    assert am._norm_as_of("2099-05-01") is None
