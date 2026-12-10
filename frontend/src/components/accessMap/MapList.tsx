@@ -108,11 +108,11 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
               <li key={i} className={`py-3 border-t border-border-sub ${r.review ? '-mx-3 px-3 bg-warn-soft/60' : ''}`}>
                 <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || c.heading || rootLabel)}{r.review && <span className="ml-2 align-middle inline-flex flex-wrap gap-1">{reviewBadges(r)}</span>}</h3>
                 <ol className="m-0 p-0 list-none text-[0.8125rem]">
-                  {c.okta && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Okta group</span><span>{c.okta}</span></li>}
-                  {c.group && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">OPA group</span><span>{c.group}{c.named && <em className="block not-italic text-text-dim">{c.named}</em>}</span></li>}
-                  {c.policy && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Policy</span><span>{c.policy}</span></li>}
-                  {c.project && <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">Project</span><span>{c.project}</span></li>}
-                  <li className="grid grid-cols-[84px_1fr] gap-x-2 py-0.5"><span className="text-text-dim">{c.holds ? 'Items' : dir === 'out' ? 'Resources' : 'People'}</span><span>{c.leafText}{c.sample && <em className="block not-italic text-text-dim">{c.sample}</em>}</span></li>
+                  {c.okta && <li className="grid grid-cols-[84px_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-2 py-0.5"><span className="text-text-dim">Okta group</span><span>{c.okta}</span></li>}
+                  {c.group && <li className="grid grid-cols-[84px_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-2 py-0.5"><span className="text-text-dim">OPA group</span><span>{c.group}{c.named && <em className="block not-italic text-text-dim">{c.named}</em>}</span></li>}
+                  {c.policy && <li className="grid grid-cols-[84px_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-2 py-0.5"><span className="text-text-dim">Policy</span><span>{c.policy}</span></li>}
+                  {c.project && <li className="grid grid-cols-[84px_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-2 py-0.5"><span className="text-text-dim">Project</span><span>{c.project}</span></li>}
+                  <li className="grid grid-cols-[84px_minmax(0,1fr)] [overflow-wrap:anywhere] gap-x-2 py-0.5"><span className="text-text-dim">{c.holds ? 'Items' : dir === 'out' ? 'Resources' : 'People'}</span><span>{c.leafText}{c.sample && <em className="block not-italic text-text-dim">{c.sample}</em>}</span></li>
                 </ol>
               </li>
             )
