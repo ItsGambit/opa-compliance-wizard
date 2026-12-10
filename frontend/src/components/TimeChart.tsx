@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 // A small single-axis chart (5.50.0): lines or bars over a list of x labels, drawn in SVG with the product's chart
 // tokens. Accessible: the figure has a text name, the same numbers are in a visually hidden table, and the hover
@@ -30,11 +30,14 @@ interface Props {
   axisLabel?: (label: string) => string
   readoutLabel?: (label: string) => string
   height?: number
-  /** Drawing width in SVG units (text keeps its size, so a wide chart gets a larger value). */
+  /** Width used before the container has been measured (and where ResizeObserver does not exist). The chart then
+   * draws at the container's real width: charts draw at their real size, text never scales with the card. */
   width?: number
 }
 
 const DEFAULT_W = 440
+/** Narrowest drawing: below this the wrapper scrolls sideways instead of squeezing the plot to nothing. */
+const MIN_W = 240
 const PAD = { l: 40, r: 10, t: 8, b: 22 }
 
 function niceMax(v: number): number {
@@ -47,7 +50,19 @@ function niceMax(v: number): number {
 const defaultFormat = (v: number) => v.toLocaleString()
 
 export function TimeChart({ title, labels, series, kind, stacked, connectGaps, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
-  const W = width
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [measured, setMeasured] = useState<number | null>(null)
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(entries => {
+      const w = Math.round(entries[entries.length - 1].contentRect.width)
+      if (w > 0) setMeasured(prev => (prev != null && Math.abs(prev - w) < 1 ? prev : w))
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const W = Math.max(MIN_W, measured ?? width)
   const id = useId()
   const [active, setActive] = useState<number | null>(null)
   const H = height
@@ -89,9 +104,10 @@ export function TimeChart({ title, labels, series, kind, stacked, connectGaps, f
   const tipX = active != null ? Math.min(Math.max(px(active) - tipW / 2, PAD.l), W - PAD.r - tipW) : 0
 
   return (
-    <figure className="m-0">
+    <figure className="m-0 min-w-0">
+      <div ref={wrapRef} className="w-full min-w-0 overflow-x-auto">
       <svg
-        viewBox={`0 0 ${W} ${H}`} className="block w-full h-auto" role="img" aria-label={summary} aria-describedby={`${id}-t`} tabIndex={0}
+        viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-none" role="img" aria-label={summary} aria-describedby={`${id}-t`} tabIndex={0}
         onKeyDown={onKey} onBlur={() => setActive(null)}
         onMouseMove={e => onMove(e.clientX, e.currentTarget.getBoundingClientRect())} onMouseLeave={() => setActive(null)}
       >
@@ -144,6 +160,7 @@ export function TimeChart({ title, labels, series, kind, stacked, connectGaps, f
           </g>
         )}
       </svg>
+      </div>
       <figcaption id={`${id}-t`} className="sr-only">{summary} Use the left and right arrow keys to read each point.</figcaption>
       <table className="sr-only">
         <caption>{title}</caption>
