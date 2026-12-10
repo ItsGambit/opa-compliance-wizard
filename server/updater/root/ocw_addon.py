@@ -378,6 +378,7 @@ def mark_disabled(data_dir, name, uid=None, gid=None):
     state["enabled"] = enabled
     tmp = f"{path}.tmp-{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
+    os.fchmod(fd, 0o640)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(state, fh)
         fh.flush()

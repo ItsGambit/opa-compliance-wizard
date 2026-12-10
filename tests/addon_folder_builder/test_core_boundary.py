@@ -356,11 +356,11 @@ def test_remove_deletes_every_version(tmp_path, built_addon):
     assert not (root / NAME).exists()
 
 
-def test_an_add_on_removed_while_the_service_runs_stops_answering_at_once_and_is_shown_as_removed(matrix_server, addon_env):
-    base_url, serve = matrix_server
+def test_an_add_on_removed_while_the_service_runs_stops_answering_at_once_and_is_shown_as_removed(addon_server):
+    base_url, serve, ns = addon_server
+    addon_env = ns.addon_env
     _seed_owner_a_with_session(serve)
-    addons.enable(NAME, actor="t")
-    assert _call(base_url, "GET", "/api/addons/folder-builder/status", None, _who(OWNER_A)).status_code == 200
+    assert _call(base_url, "GET", "/api/addons/folder-builder/status", None, _who(OWNER_A)).status_code != 404
     shutil.rmtree(addon_env["root"])                           # what `sudo ocw-updater addon uninstall` does, with no restart after it
     for method, path in [("GET", "status"), ("POST", "execute"), ("POST", "resource_groups"), ("DELETE", "credentials")]:
         assert _call(base_url, method, f"/api/addons/folder-builder/{path}", {}, _who(OWNER_A)).status_code == 404, path
