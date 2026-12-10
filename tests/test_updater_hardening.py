@@ -500,9 +500,11 @@ def test_the_link_walk_refuses_a_hop_into_another_release_and_a_long_chain_but_a
         os.symlink(prev, root / ".venv" / "bin" / ("l%d" % n)) if n == 0 else os.symlink("l%d" % (n - 1), root / ".venv" / "bin" / ("l%d" % n))
         prev = None
     os.symlink("l44", root / ".venv" / "bin" / "python")
-    with pytest.raises(act.StepFailed) as e:
-        m.updater().check_venv(str(root))
-    assert "too many hops" in str(e.value)
+    with pytest.raises(act.StepFailed):
+        m.updater().check_venv(str(root))   # refused; which link os.walk meets first (l22 or python) decides the wording
+    # the hop limit itself, independent of the directory order
+    why = m.updater()._venv_link_chain_problem(str(root / ".venv" / "bin" / "python"), os.path.realpath(str(root)))
+    assert why == "with too many hops"
     # relative links inside the release (python3 -> python, lib64 -> lib) are fine
     r2 = m.opt / "releases" / "5.63.1"
     (r2 / ".venv" / "lib").mkdir(parents=True)
