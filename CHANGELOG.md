@@ -2,6 +2,9 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
+Unreleased (docs) — **The guides lead with read-only access.** Documentation only; no code, version or install change.
+- **Changed.** "What to get before you start" now opens with one clear statement: the tool only reads, ask for read access only, and write access is not needed. Both messages you can send to your administrators ask for read-only access, and the administrator notes say plainly that Okta has no read-only token (use a dedicated account with the Read-only Administrator role, and what that role does not cover) and that OPA has no read-only role. The README and the computer install guide say the same.
+
 5.62.2 — **The Access map fills in names and resource groups the same day, and can start from a resource group or a project.**
 No database change, no `install.sh --refresh-updater` needed, and rolling back to 5.62.1 is safe (the extra snapshot is a row the older version ignores).
 - **Fixed (resource names right after an upgrade).** After upgrading from 5.61.0 the map showed ids instead of names, and "Server or other resource" found nothing by name, because the day's sealed snapshot had been taken before names were stored and a new one is only sealed every 20 hours. When the latest sealed snapshot lacks this version's map data, the next successful scan now seals a new one at once (once), and the Audit Log entry says why (`reason: map_data_added`). A scan that could not read the map's sections (the servers of a project, the resource groups) does not count as done, so the next complete scan seals again. The extra snapshot moves the 20 hour clock to its own time. Present since 5.62.0.
