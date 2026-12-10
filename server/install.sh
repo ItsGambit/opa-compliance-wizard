@@ -46,6 +46,9 @@
 #                              checkout's, and record this checkout's version in the updater's config.json (install_sh_version):
 #                              the updater refuses a release whose newest change to those files is newer than that version.
 #                              Touches no data. This is the command a refused upgrade asks for ("needs_install_sh").
+#   --install-method M         get-ocw or release-folder: how this server is installed, recorded in the updater's config.json so a refused
+#                              upgrade names the right command (5.63.0). Default: get-ocw when --release-info is given (get-ocw.sh always
+#                              gives it), else release-folder.
 #   --regenerate-second-sites  regenerate the nginx site of every additional login gate (opa-auth-gate-*) from the live main site
 #                              with this release's deny rules (every denied route), with `nginx -t` first and a restore on failure
 #   --yes                      do not ask for confirmation (a fresh install must then name its certificate choice)
@@ -123,6 +126,7 @@ WHEELHOUSE=""
 REMOVE_SUDOERS=""
 APPLY_NGINX=""
 REFRESH_UPDATER=""
+INSTALL_METHOD=""
 REGEN_SECOND=""
 CREATE_APP_USER=""
 SERVER_NAME=""
@@ -161,6 +165,7 @@ while [ $# -gt 0 ]; do
     --remove-legacy-sudoers) REMOVE_SUDOERS=1; shift ;;
     --apply-nginx) APPLY_NGINX=1; shift ;;
     --refresh-updater) REFRESH_UPDATER=1; shift ;;
+    --install-method) [ $# -ge 2 ] || die "--install-method needs get-ocw or release-folder"; INSTALL_METHOD="$2"; shift 2 ;;
     --regenerate-second-sites) REGEN_SECOND=1; shift ;;
     --create-app-user) CREATE_APP_USER=1; shift ;;
     --server-name) [ $# -ge 2 ] || die "--server-name needs a name or address"; SERVER_NAME="$2"; shift 2 ;;
@@ -182,6 +187,12 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
+
+case "$INSTALL_METHOD" in
+  get-ocw | release-folder) ;;
+  "") if [ -n "$RELEASE_INFO" ]; then INSTALL_METHOD="get-ocw"; else INSTALL_METHOD="release-folder"; fi ;;
+  *) die "--install-method must be get-ocw or release-folder" ;;
+esac
 
 # --log: run this script again with everything it prints also appended to the log (created 0600), and pass its exit status on
 if [ -n "$LOG_FILE" ] && [ -z "${OCW_INSTALL_LOGGING:-}" ]; then
@@ -1104,7 +1115,7 @@ cat > "$_cfg_tmp" <<EOF
 {"app_user": "$APP_USER", "app_group": "$APP_GROUP", "stage_user": "$UPDATER_USER",
  "backend_service": "${SERVICE_NAME:-opa-compliance-wizard}", "gate_service": "opa-auth-gate",
  "nginx_site": "$CONF_NGINX_SITE", "backend_port": $CONF_PORT, "second_gate_sites_dir": "$NGINX_SITES_DIR",
- "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE"$_isv_json}
+ "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "install_method": "$INSTALL_METHOD"$_isv_json}
 EOF
 own root:root 0644 "$_cfg_tmp"
 mv "$_cfg_tmp" "$OPT_DIR/updater/config.json"

@@ -196,6 +196,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                   {run.reason_text ? run.reason_text : <>{describeReason(run.reason_code)}.</>} {failure?.detail ?? ''} </>}
               {run.changed && <> <strong className="text-text">{run.changed}</strong></>}
               {run.next_step && <> <span className="text-text">Next: {run.next_step}</span></>}
+              {!run.next_step && run.reason_code === 'needs_install_sh' && <> <span className="text-text">Next: run <code className="font-mono">{UPDATER_REFRESH_COMMAND}</code> from the unpacked release folder (or <code className="font-mono">sudo bash get-ocw.sh --refresh-updater --version {run.version_to}</code> if this server was installed with get-ocw.sh), then clear the failure and upgrade again.</span></>}
               {' '}(Reason code <code className="font-mono">{run.reason_code}</code>.)
               {rolled && <> The updater put {run.rolled_back_to ?? run.version_from} back.{rollbackOk && finished ? <> Rollback health checks passed at {clockIn(finished, zone)}.</> : null}</>}
               {operator && run.operator_reason && <> {run.operator_reason}</>}

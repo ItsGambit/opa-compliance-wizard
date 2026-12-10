@@ -158,7 +158,7 @@ notifications before you publish. Then:
    fails the build and names the package. Needs `packaging` (`pip install packaging`) on the releasing computer. Test it: unpack on a machine
    without network and run `python launch.py upgrade --from-file …`. A new platform or Python version goes into `OFFLINE_PYTHONS` / `OFFLINE_PLATFORMS` in
    `tools/release.py`. Regenerating `requirements.lock` means building a new bundle; there is nothing to sign separately.
-7. **When an existing install must re-run `install.sh` (5.52.0).** The manifest's `install_sh_min_version` is the newest of (a) the
+7. **When an existing install must re-run `install.sh` (5.52.0).** (5.63.0: the refusal's next step is built from `install_method` in the updater's config.json, written by `install.sh` from `--install-method`, and names `sudo bash get-ocw.sh --refresh-updater --version X` or `sudo server/install.sh --refresh-updater`; keep `docs/upgrading.md` "If an upgrade says it needs a newer installer" true.) The manifest's `install_sh_min_version` is the newest of (a) the
    `OCW_INSTALL_SH_REQUIRED_SINCE="X.Y.Z"` line near the top of `server/install.sh` and (b) the last release in which a systemd unit
    (`server/ocw-*.service|path|timer`) or `server/ocw-updater.sh` changed. A change to `install.sh` alone (a fresh-install-only
    addition, say) does **not** raise it, so existing installs are not asked to run `--refresh-updater` for nothing. **Bump the marker to

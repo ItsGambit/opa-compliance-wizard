@@ -140,7 +140,8 @@ def collect_status(cfg):
         bsize = None
     return {"installed": cur, "installed_since": since, "installed_signed_by": cur_staged.get("key_id"), "previous": prev,
             "latest": uc.get("latest_version"), "latest_checked": uc.get("last_check_at"), "staged": staged, "schedule": sched,
-            "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "inbox_exists": os.path.isdir(cfg.requests),
+            "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "installer": cfg.install_sh_version or None,
+                        "install_method": cfg.install_method or None, "inbox_exists": os.path.isdir(cfg.requests),
                         "stage_unit": os.path.exists("/etc/systemd/system/ocw-stage@.service")},
             "keys": [{"key_id": k["key_id"], "role": k["role"], "status": k["status"], "since": k["since"]} for k in trust["keys"]],
             "keys_error": trust.get("error"), "backups": {"count": len(backups), "bytes": bsize},
@@ -251,7 +252,10 @@ def cmd_status(a, cfg, host):
     for r in s["schedule"]:
         print(f"schedule       {r['not_before']} (entered as {r['entered'] or 'UTC'}) by {r['by']}, upgrade {r['correlation_id']}")
     u = s["updater"]
-    print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    release {u.get('release') or 'not known'}, install marker {u['activator']}, "
+    installer = (f"installer {u['installer']}" + (f" ({u['install_method']})" if u.get("install_method") else "")) if u.get("installer") \
+        else f"installer version not recorded (install marker {u['activator']})"
+    print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    {installer}, "
+          + (f"code release {u['release']}, " if u.get("release") else "") +
           f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] else 'MISSING'}")
     if s["keys_error"]:
         print(f"keys           PROBLEM: {s['keys_error']}")
