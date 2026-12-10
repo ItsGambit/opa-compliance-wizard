@@ -53,7 +53,8 @@ describe('Access map: long names on the canvas', () => {
     const drawn = labs.map(l => l.textContent).join('')
     expect(drawn.startsWith(LONG.resource.slice(0, 12))).toBe(true)
     expect(drawn.endsWith(LONG.resource.slice(-8))).toBe(true)                          // past three lines the middle is cut, the end is kept
-    expect(labs[0].querySelector('title')!.textContent).toBe(LONG.resource)             // and the whole name is in the title
+    if (drawn.includes('…')) expect(labs[0].querySelector('title')!.textContent).toBe(LONG.resource)      // a cut name carries the whole name in its title
+    else { expect(drawn.replace(/\s/g, '')).toBe(LONG.resource.replace(/\s/g, '')); expect(labs[0].querySelector('title')).toBeNull() }      // a name drawn whole needs no tooltip
     fireEvent.mouseEnter(screen.getByTestId('node-resource:r1'))
     expect(flat(await screen.findByTestId('map-tip'))).toContain(LONG.resource.replace(/\s/g, ''))
     fireEvent.mouseLeave(screen.getByTestId('node-resource:r1'))

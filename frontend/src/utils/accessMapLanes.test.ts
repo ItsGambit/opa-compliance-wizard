@@ -89,4 +89,42 @@ describe('lanes layout', () => {
     expect(r.wires.some(w => w.kind === 'grant')).toBe(true)
     expect(r.junctions.length).toBeGreaterThan(0)
   })
+
+  it('a stack is to review when any row is, and a review row is taller (it carries its own cue)', () => {
+    const items = person()
+    const idx = items.findIndex(i => i.path === 'u>o1>g1>p1>s7')
+    items[idx] = { ...items[idx], review: true }
+    const r = layoutLanes(items, opts(1440))
+    const stack = r.unitOf['u>o1>g1>p1>s0']
+    expect(stack.type === 'stack' && stack.review).toBe(true)
+    if (stack.type === 'stack') expect(stack.rows[7].h).toBeGreaterThan(stack.rows[6].h)
+  })
+  it('the halves of a pair are labelled by what they are: in "Who can reach it" the OPA group is on the left', () => {
+    const items: LaneItem[] = [
+      item('r', null, 0, { kind: 'policy', childCount: 1, open: true }),
+      item('r>g', 'r', 1, { kind: 'group', title: 'Same_Name', childCount: 1, open: true, caption: 'named in policy' }),
+      item('r>g>o', 'r>g', 2, { kind: 'okta_group', title: 'Same_Name', childCount: 0, round: true, caption: 'pushed, active', linkKind: 'pushed' }),
+    ]
+    const r = layoutLanes(items, { width: 1440, heads: ['Policy', 'OPA groups', 'Okta groups'], sides: ['opa', 'opa', 'okta'] })
+    const pair = r.unitOf['r>g']
+    expect(pair.type).toBe('pair')
+    if (pair.type === 'pair') expect(pair.halves.map(h => h.side)).toEqual(['opa', 'okta'])
+  })
+  it('a stack never mixes the children of the two parents of a pair; "Show more" belongs to its own parent', () => {
+    const mk = (path: string, parent: string) => item(path, parent, 4, { title: path, caption: 'SSH, admin', linkKind: 'grant' })
+    const items: LaneItem[] = [
+      item('u', null, 0, { kind: 'user', childCount: 1, open: true }),
+      item('u>g', 'u', 1, { kind: 'group', title: 'Same', childCount: 3, open: true }),
+      item('u>g>o', 'u>g', 2, { kind: 'okta_group', title: 'Same', linkKind: 'pushed', caption: 'pushed, active', childCount: 2, open: true, round: true }),
+      mk('u>g>o>a1', 'u>g>o'), mk('u>g>o>a2', 'u>g>o'),
+      mk('u>g>x1', 'u>g'),
+      { path: 'u>g>__more', parent: 'u>g', type: 'more', column: 4, title: '', sub: '', caption: '', linkKind: '', review: false, childCount: 0, open: false, alsoVia: 0, round: false, remaining: 9 },
+    ]
+    const r = layoutLanes(items, { width: 1440, heads: ['A', 'B', 'C', 'D', 'E'], sides: ['opa', 'opa', 'okta', 'opa', 'opa'] })
+    const stacks = r.units.filter(u => u.type === 'stack')
+    for (const s of stacks) if (s.type === 'stack') expect(new Set(s.items.map(i => i.parent)).size).toBe(1)
+    const withMore = stacks.find(s => s.type === 'stack' && s.more)
+    expect(withMore).toBeUndefined()                                    // the stack of the other parent does not take this parent's "Show more"
+    expect(r.units.some(u => u.type === 'more')).toBe(true)
+  })
 })

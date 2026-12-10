@@ -102,7 +102,7 @@ export interface LaneItem {
 export interface Column { index: number; head: string; side: 'okta' | 'opa' | 'none'; x: number; w: number }
 
 export interface HalfBox { path: string; side: 'okta' | 'opa'; x: number; w: number }
-export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; alsoVia: number; cells?: string[] }
+export interface RowBox { path: string; y: number; h: number; nameLines: string[]; sub: string; alsoVia: number; cells?: string[]; review: boolean }
 
 export interface UnitBase { id: string; x: number; y: number; w: number; h: number; sh: number; kids: Unit[]; tail: string }
 export interface CardUnit extends UnitBase {
@@ -259,7 +259,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const capB = capLines(b.caption, wb, b.review)
     const viaH = Math.max(VIA_H, capA.length * SUB_LH + 6, capB.length * SUB_LH + 6)
     const h = CARD_PAD_Y + viaH + nameLines.length * NAME_LH + 6 + DISC + CARD_PAD_Y
-    const u: PairUnit = { ...base(`u${seq++}`, col, w), h, sh: h, tail: b.path, type: 'pair', a, b, nameLines, capA, capB, split: wa + gutter / 2, halves: [{ path: a.path, side: 'okta', x: 0, w: wa }, { path: b.path, side: 'opa', x: wa + gutter, w: wb }] }
+    const u: PairUnit = { ...base(`u${seq++}`, col, w), h, sh: h, tail: b.path, type: 'pair', a, b, nameLines, capA, capB, split: wa + gutter / 2, halves: [{ path: a.path, side: a.kind === 'okta_group' ? 'okta' : 'opa', x: 0, w: wa }, { path: b.path, side: b.kind === 'okta_group' ? 'okta' : 'opa', x: wa + gutter, w: wb }] }
     return u
   }
 
@@ -272,7 +272,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
       const it = kids[i]
       if (it.type === 'more') {
         const prev = out[out.length - 1]
-        if (prev && prev.type === 'stack' && !prev.more) {
+        if (prev && prev.type === 'stack' && !prev.more && prev.items[0].parent === it.parent) {
           // "Show 25 more" belongs to the list above it
           const lab = it.remaining! <= 25 ? `Show all ${it.remaining!.toLocaleString()}` : 'Show 25 more'
           prev.more = { parent: it.parent!, y: 0, remaining: it.remaining!, label: lab }
@@ -310,7 +310,7 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
       const leaf = (x: LaneItem) => x.type === 'node' && x.childCount === 0 && x.kind !== undefined && x.parent !== null && !(kidsOf.get(x.path)?.length)
       if (leaf(it)) {
         let j = i
-        while (j + 1 < kids.length && kids[j + 1].type === 'node' && leaf(kids[j + 1]) && stackKey(kids[j + 1]) === stackKey(it)) j += 1
+        while (j + 1 < kids.length && kids[j + 1].type === 'node' && kids[j + 1].parent === it.parent && leaf(kids[j + 1]) && stackKey(kids[j + 1]) === stackKey(it)) j += 1
         if (j > i) {
           const run = kids.slice(i, j + 1)
           const u = stackUnit(run)
@@ -345,12 +345,12 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
       const nl = lines(r.title, nameChars(nameW, true))
       const sub = table ? '' : r.sub
       const subN = sub ? breakName(sub, subChars(w, true)).length : 0
-      const h = ROW_PAD_Y * 2 + Math.max(DISC - 6, nl.length * NAME_LH + subN * SUB_LH + (r.alsoVia ? SUB_LH : 0))
-      rows.push({ path: r.path, y, h, nameLines: nl, sub, alsoVia: r.alsoVia, cells: table ? [r.kindLabel ?? '', r.project ?? '', r.resourceGroup ?? ''] : undefined })
+      const h = ROW_PAD_Y * 2 + Math.max(DISC - 6, nl.length * NAME_LH + subN * SUB_LH + (r.alsoVia ? SUB_LH : 0) + (r.review ? SUB_LH : 0))
+      rows.push({ path: r.path, y, h, nameLines: nl, sub, alsoVia: r.alsoVia, review: r.review, cells: table ? [r.kindLabel ?? '', r.project ?? '', r.resourceGroup ?? ''] : undefined })
       y += h
     }
     const first = run[0]
-    const review = first.review
+    const review = run.some(r => r.review)
     const u: StackUnit = { ...base(`u${seq++}`, col, w), h: y, sh: y, tail: first.path, type: 'stack', items: run, rows, headCaption: first.caption, headH, countLine2: line2, linkKind: first.linkKind, review, countText: '', table, more: null, find: null }
     return u
   }
@@ -417,3 +417,6 @@ export function stackNoun(it: LaneItem, n: number): string {
   const word = (it.kindLabel ?? 'item').toLowerCase()
   return plural(n, word, word.endsWith('y') ? `${word.slice(0, -1)}ies` : `${word}s`)
 }
+
+/** True when a name was really shortened (a middle ellipsis the name does not have itself): only then is the tooltip needed. */
+export const wasCut = (lines: string[], label: string): boolean => !label.includes('…') && lines.some(l => l.includes('…'))

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
-import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, stackNoun, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, stackNoun, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
 import { findPath, type MapTree, type VisibleItem, type VNode } from '../../utils/accessMapTree'
 import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
@@ -395,7 +395,7 @@ function CardMark({ u, tree, setTip, onSelect, forExport, state, isRoot }: MarkP
         {u.hasVia && <Via item={it} x={u.x} w={u.w} y={y0} lines={u.capLines} />}
         {it.round ? <circle className="disc" cx={u.x + CARD_PAD_X + DISC / 2} cy={my + DISC / 2} r={DISC / 2} /> : <rect className="disc" x={u.x + CARD_PAD_X} y={my} width={DISC} height={DISC} rx={7} />}
         <Icon className="gl" x={u.x + CARD_PAD_X + 5} y={my + 5} width={14} height={14} strokeWidth={2} aria-hidden="true" />
-        {u.nameLines.map((l, i) => { const e = <text key={i} className="lab" x={tx} y={ty}>{l}{i === 0 && !forExport && u.nameLines.join('') !== n.label.replace(/\s/g, '') && <title>{n.label}</title>}</text>; ty += NAME_LH; return e })}
+        {u.nameLines.map((l, i) => { const e = <text key={i} className="lab" x={tx} y={ty}>{l}{i === 0 && !forExport && wasCut(u.nameLines, n.label) && <title>{n.label}</title>}</text>; ty += NAME_LH; return e })}
         {u.subLines.map((l, i) => { const e = <text key={`s${i}`} className="sub" x={tx} y={ty - 1}>{l}</text>; ty += SUB_LH; return e })}
         {it.alsoVia ? <text className="also" x={tx} y={ty - 1}>Also via {plural(it.alsoVia, 'more path', 'more paths')}</text> : null}
         {it.alsoVia ? (ty += SUB_LH, null) : null}
@@ -440,7 +440,7 @@ function PairMark({ u, tree, setTip, onSelect, forExport, state }: MarkProps & {
       <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={u.y + 4} y2={u.y + u.h - 4} />
       {half(0, u.a, na, sa, u.capA)}
       {half(1, u.b, nb, sb, u.capB)}
-      {u.nameLines.map((l, i) => <text key={i} className="lab" pointerEvents="none" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && <title>{na.label}</title>}</text>)}
+      {u.nameLines.map((l, i) => <text key={i} className="lab" pointerEvents="none" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(u.nameLines, na.label) && <title>{na.label}</title>}</text>)}
       <rect x={bx} y={u.y} width={0} height={0} aria-hidden="true" />
     </g>
   )
@@ -476,10 +476,11 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
             <rect className="rowbg" x={x + 1} y={ry} width={u.w - 2} height={r.h} />
             <line className="rowrule" x1={x + 1} x2={x + u.w - 1} y1={ry} y2={ry} />
             <Icon className="gl" x={x + CARD_PAD_X} y={ry + ROWP} width={15} height={15} strokeWidth={2} aria-hidden="true" />
-            {r.nameLines.map((l, i) => <text key={i} className="lab is-row" x={nameX} y={ry + ROWP + 12 + i * NAME_LH}>{l}{i === 0 && !forExport && <title>{n.label}</title>}</text>)}
+            {r.nameLines.map((l, i) => <text key={i} className="lab is-row" x={nameX} y={ry + ROWP + 12 + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(r.nameLines, n.label) && <title>{n.label}</title>}</text>)}
             {r.cells && r.cells.map((c, i) => <text key={i} className="sub" x={x + Math.round(u.w * 0.46) + CARD_PAD_X + i * Math.round(u.w * 0.18)} y={ry + ROWP + 12}>{c}</text>)}
             {r.sub && <text className={`sub ${it.review ? 'is-review' : ''}`} x={nameX} y={ry + ROWP + 12 + r.nameLines.length * NAME_LH - 2}>{r.sub}</text>}
-            {r.alsoVia ? <text className="also" x={nameX} y={ry + r.h - ROWP - 1}>Also via {plural(r.alsoVia, 'more path', 'more paths')}</text> : null}
+            {r.review && <><TriangleAlert className="amap-warn-ic" x={nameX} y={ry + r.h - ROWP - 13} width={12} height={12} aria-hidden="true" /><text className="sub is-review" x={nameX + 16} y={ry + r.h - ROWP - 2}>To review</text></>}
+            {r.alsoVia ? <text className="also" x={nameX} y={ry + r.h - ROWP - 1 - (r.review ? SUB_LH : 0)}>Also via {plural(r.alsoVia, 'more path', 'more paths')}</text> : null}
             {st.focused && <rect className="ring" x={x + 2} y={ry + 1} width={u.w - 4} height={r.h - 2} rx={4} />}
           </g>
         )
