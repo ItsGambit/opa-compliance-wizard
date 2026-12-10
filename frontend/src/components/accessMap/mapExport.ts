@@ -8,7 +8,7 @@ import type { LegendItem } from './mapLegend'
 // becomes one standalone SVG with no <foreignObject>, no external font and no external asset, and is drawn to a canvas through a blob: URL.
 // A strict policy therefore needs img-src 'self' blob: and nothing else.
 
-const BAKE = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'opacity', 'font-size', 'font-weight', 'font-family'] as const
+const BAKE = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'paint-order', 'opacity', 'font-size', 'font-weight', 'font-family'] as const
 const FONT = 'Inter, -apple-system, "Segoe UI", Roboto, system-ui, sans-serif'
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
