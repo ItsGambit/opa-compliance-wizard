@@ -19,7 +19,7 @@ Both install guides use the same five values.
 | **Okta URL** | Okta administrator | `https://yourorg.okta.com` (your normal Okta address: not the one with `-admin` in it) |
 | **Okta API token** | Okta administrator | one long string of letters and numbers; shown only once |
 
-## Why read access is enough
+## What access the tool needs
 
 The sync and the reports only **read**. The download contains no code that creates, changes or deletes anything in OPA or Okta, and
 its connections refuse every request that is not a read. Two requests are not reads, and neither creates anything: the sign-in
