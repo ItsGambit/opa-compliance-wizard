@@ -7,17 +7,7 @@ import { toast } from '../../../hooks/useToast'
 import { beginStepUp } from '../../../utils/stepUp'
 import { Note } from '../../../components/ui/Note'
 import { flagRestore } from '../utils/draft'
-
-const EXPIRING_SOON_SECONDS = 60
-const LAST_CALL_SECONDS = 30
-
-/** What a screen reader hears while the unlock runs: the minute it is on, then "1 minute left", then the last half minute. Never a count of
- * seconds (a status that changed every second was announced sixty times). */
-export function announcement(left: number): string {
-  if (left > EXPIRING_SOON_SECONDS) return `Unlocked for changes in OPA and Okta, ${Math.ceil(left / 60)} minutes left`
-  if (left > LAST_CALL_SECONDS) return 'Unlocked for changes in OPA and Okta, 1 minute left'
-  return 'Unlocked for changes in OPA and Okta, less than 30 seconds left'
-}
+import { EXPIRING_SOON_SECONDS, announcement } from '../utils/unlockTime'
 
 /** Folder Builder asks for a fresh MFA before anything is created, changed or deleted in OPA or Okta, then stays open for ten minutes.
  * Reading, previewing and loading a folder tree need no unlock. This is a different window from the Settings unlock and never opens

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchAddons, startFolderBuilderUnlock } from '../../../api/client'
 import { renderWithClient } from '../../../test/renderWithClient'
 import { beginStepUp } from '../../../utils/stepUp'
-import { announcement, UnlockBar } from './UnlockBar'
+import { UnlockBar } from './UnlockBar'
+import { announcement } from '../utils/unlockTime'
 import { takeDraft, saveDraft } from '../utils/draft'
 
 vi.mock('../../../api/client', () => ({

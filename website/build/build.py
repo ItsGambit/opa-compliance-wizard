@@ -11,7 +11,7 @@ import argparse, datetime, os, re, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import assets, contrast
 from config import ADVISORY, BASE_URL, PUBLIC_KEY, REPO, REPO_ROOT, VERSION, WEBSITE, DOWNLOAD_URL, WORKTREE
-import guides, pages
+import addon_wording, guides, pages
 
 PUBLIC = os.path.join(WEBSITE, "public")
 # Words the site never uses about the product (owner rule), and characters body copy never contains.
@@ -93,12 +93,16 @@ def main():
 
     problems = [f"contrast under the minimum: {label} {vals}" for label, _, vals in contrast.failures()]
     docs = {}
+    swapped = set()
     for rel, path, title, desc, body, scripts, noindex in pages.PAGES:
         doc = pages.page(path, title, desc, body, scripts, noindex)
+        doc = addon_wording.apply(doc, VERSION, swapped)      # before 5.62.0 the site must not claim the download holds no write code
+        problems += addon_wording.problems(rel, doc, VERSION)
         write(DIST, rel, doc)
         problems += check(rel, doc)
         if path: docs[path] = doc
         if not (20 <= len(title) <= 100 and 50 <= len(desc) <= 200) and not noindex: problems.append(f"{rel}: title or description length")
+    problems += addon_wording.unmatched(VERSION, swapped)
     problems += check_anchors(docs)
     for g in pages.GUIDES:
         problems += [f"docs/{g.file}: {p}" for p in g.problems]

@@ -108,6 +108,10 @@ and installs it next to the new release.
   **Settings > Add-ons** *before* you uninstall; the credential store belongs to the application's account, which the root command cannot
   reach.
 
+## Rolling back to 5.61.0
+
+Rolling back puts 5.61.0's built-in Folder Builder back: it writes with the reporting credential and without the 10-minute unlock, for anyone with Write to the OPA tenant, until you upgrade again. To stay read-only after a rollback, set Write to the OPA tenant to Deny for everyone under Shared permissions first. See [Upgrading](upgrading.md#upgrading-to-5620-folder-builder-is-an-add-on).
+
 ## On a computer
 
 There is no root and no sign-in gate on a computer. The add-on's folder belongs to the same user as the tool, so each change asks you to

@@ -43,7 +43,9 @@ FORBIDDEN_STRINGS = ("/api/addons/folder-builder/resource_groups", "/api/addons/
 READ_PATH_OK = {"/secret_folders"}      # the read of a folder tree (GET) names the same path segment; reads are allowed to
 # The Access map's capture LISTS the OPA app's group push mappings with a GET (list_all only ever reads); the same path is what the add-on
 # POSTs to create one. Only this one file may name it, and the call is a read: the transport guard refuses anything but GET and HEAD.
+# Narrowed to the call site: in that file the path may appear only on a line that is a list_all( call, or on the line that lists the capture's endpoints.
 READ_STRING_FILES = {"/group-push/mappings": {"okta_apps_policies.py"}}
+READ_STRING_LINE_OK = ("list_all(", "GROUP_ENDPOINTS")
 
 
 def core_python_files(root=REPO):
@@ -110,9 +112,13 @@ def violations(files=None, root=REPO):
         for name in sorted(names & FORBIDDEN_NAMES):
             bad.append(f"{rel}: names {name}")
         for s in FORBIDDEN_STRINGS:
-            if s in text and s not in READ_PATH_OK and not (s == "/secret_folders" and rel == "create_secret_folders.py") \
-                    and rel not in READ_STRING_FILES.get(s, ()):
-                bad.append(f"{rel}: mentions {s}")
+            if s in text and s not in READ_PATH_OK and not (s == "/secret_folders" and rel == "create_secret_folders.py"):
+                if rel not in READ_STRING_FILES.get(s, ()):
+                    bad.append(f"{rel}: mentions {s}")
+                else:   # an allowed file: every line that names the path must be the read call (or the endpoint list), nothing else
+                    for number, line in enumerate(text.splitlines(), 1):
+                        if s in line and not any(ok in line for ok in READ_STRING_LINE_OK):
+                            bad.append(f"{rel}:{number} mentions {s} outside a list_all call")
     return bad
 
 
@@ -269,6 +275,26 @@ def test_a_full_read_of_the_access_model_sends_only_gets(monkeypatch):
     methods = {m for m, _ in opener.requests}
     assert methods == {"GET", "POST"} and [r for r in opener.requests if r[0] == "POST"] == [("POST", token_path)]
     assert len(opener.requests) > 5          # it really did read
+
+
+def test_the_access_maps_okta_capture_sends_only_gets_including_the_group_push_read(monkeypatch):
+    import okta_apps_policies as cap
+    opener = _ScriptedOpener("/none")
+    monkeypatch.setattr(engine, "_SAFE_OPENER", opener)
+    monkeypatch.setattr(engine, "_wait_if_rate_limited", lambda *a, **k: 0.0)
+    okta = engine.OktaClient("https://example.okta.com", "tok")
+    cap.capture_group_rules(okta)
+    cap.capture_group_push(okta, ["0oaOPAAPP0000000001"])
+    assert opener.requests and {m for m, _ in opener.requests} == {"GET"}
+    assert any("/group-push/mappings" in path for _m, path in opener.requests)       # the read really went out
+
+
+def test_the_group_push_path_is_named_in_that_one_file_only_on_the_read_call(tmp_path):
+    root = tmp_path
+    (root / "okta_apps_policies.py").write_text('x = okta_client.list_all(f"/api/v1/apps/{a}/group-push/mappings?limit=1")\n', encoding="utf-8")
+    assert violations([root / "okta_apps_policies.py"], root=root) == []
+    (root / "okta_apps_policies.py").write_text('x = okta_client.list_all(f"/api/v1/apps/{a}/group-push/mappings?limit=1")\ny = "/group-push/mappings"\n', encoding="utf-8")
+    assert any("outside a list_all call" in v for v in violations([root / "okta_apps_policies.py"], root=root))
 
 
 def test_the_refusal_is_logged_and_counted_not_silent(monkeypatch):

@@ -213,8 +213,7 @@ if you use it, install the add-on after the upgrade; if you do not, nothing else
 4. From here on, an upgrade carries the add-on along: it downloads, verifies and installs the add-on for the new version before switching
    anything, and stops with nothing changed if it cannot.
 
-**Rolling back to 5.61.0** is code only and safe: the older release has Folder Builder built in and ignores the new files (the add-on
-folder and the add-on setting). The write credential you entered stays in the credential store, unused.
+**Rolling back to 5.61.0** is code only, and it ignores the new files (the add-on folder and the add-on setting; the write credential you entered stays in the credential store, unused). **But it brings back 5.61.0's built-in Folder Builder: it writes with the reporting credential and without the 10-minute unlock, for anyone who has Write to the OPA tenant, until you upgrade again.** To stay read-only after a rollback, set **Write to the OPA tenant** to **Deny** for everyone under Shared permissions first. After a rollback, upgrading to a version newer than 5.62.0 stops with `addon_unavailable` while the add-on is installed; run `sudo ocw-updater addon uninstall folder-builder`, upgrade, then install it again.
 
 ### Which protections apply from which upgrade
 

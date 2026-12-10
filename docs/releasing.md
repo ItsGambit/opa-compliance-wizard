@@ -125,8 +125,8 @@ notifications before you publish. Then:
 2. Enable **immutable releases** in the repository settings (once): a published release's assets and tag can no longer change.
    Create the release tagged `revocation` now (marked *pre-release* so it is never "latest"); **do not** make that one immutable:
    its `revocation.json` asset is replaced when a revocation is published.
-3. Verify like a user would: download the five files from the published release and run
-   `python tools/release.py verify ocw-5.47.0.tar.gz ocw-5.47.0.tar.gz.minisig --bootstrap get-ocw.sh --bootstrap-sig get-ocw.sh.minisig`, and
+3. Verify like a user would: download the seven files from the published release (the release file and its signature, `manifest.json`, the installer script and its signature, and the add-on package and its signature) and run
+   `python tools/release.py verify ocw-5.62.0.tar.gz ocw-5.62.0.tar.gz.minisig --bootstrap get-ocw.sh --bootstrap-sig get-ocw.sh.minisig --addon ocw-addon-folder-builder-5.62.0.tar.gz --addon-sig ocw-addon-folder-builder-5.62.0.tar.gz.minisig`, and
    `minisign -Vm get-ocw.sh -P <the release key's minisign line> -H` (see [Verifying releases](verifying-releases.md)). The first re-renders `get-ocw.sh` from the
    tarball's own template, verifier and key list and compares it byte for byte, so a script that is not what the release produces is caught.
 3a. **Publish the evidence package verifier's sha256** (5.53.0). `release.py build` writes it into `manifest.json` (field

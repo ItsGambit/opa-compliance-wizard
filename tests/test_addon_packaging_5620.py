@@ -244,7 +244,8 @@ def test_verify_checks_the_package_against_the_release(signed, capsys):
     a = type("V", (), {"tarball": str(core), "minisig": str(core) + ".minisig", "keys": str(keys_path), "installed_version": "5.61.0",
                        "bootstrap": None, "bootstrap_sig": None, "addon": str(pkg), "addon_sig": str(pkg) + ".minisig"})()
     assert t.cmd_verify(a) == 0
-    assert "add-on package" in capsys.readouterr().out and "listed by the release" in capsys.readouterr().out + "listed by the release"
+    out = capsys.readouterr().out
+    assert "add-on package" in out and "listed by the release" in out
     a.addon_sig = None
     with pytest.raises(t.ReleaseError, match="--addon-sig"):
         t.cmd_verify(a)
