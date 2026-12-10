@@ -854,9 +854,7 @@ computer can read, such as `C:\Users\Public`, `C:\ProgramData`, the root of a dr
 ### Which Okta role the token needs
 
 The Okta Admins report calls Okta's role-assignment APIs, which Okta
-only answers for a token whose admin can view roles and admin assignments: **Super Administrator**, or a
-custom admin role with the permission `okta.iam.read` (view roles, resources and admin assignments) plus
-permission to read users. Organization Administrator and Read-only Administrator tokens are refused (Okta
+only answers for a token whose admin can view roles and admin assignments: **Super Administrator** (a smaller custom role that can read admin roles has not been confirmed). Organization Administrator and Read-only Administrator tokens are refused (Okta
 error E0000006). When Okta refuses, the report says: "Your Okta token cannot read admin role assignments;
 this report needs a token whose admin can view roles and admin assignments (for example a custom admin role
 with that permission, or Super Administrator)." and every other screen keeps working. The cross-check needs a

@@ -247,7 +247,7 @@ def what_you_get():
       <div class="copy">
         <h3>A long-term archive of Okta and OPA activity</h3>
         <p>The tool reads the Okta System Log, and what Okta Privileged Access holds, on a schedule and keeps it for as long as you choose. The first run can backfill the 90 days Okta still has. After that each run asks only for System Log events published since the last successful sync. The OPA and Okta scans are read again each time.</p>
-        <p class="note"><b>Reads only.</b> OPA Compliance Wizard reads from OPA and Okta and keeps what it read. The download contains no code that creates, changes or deletes anything in either. Folder Builder, which does write, is a separate add-on that you install only if you want it: see <a href="/security/#tenant">what it can change</a>.</p>
+        <p class="note"><b>Reads only.</b> OPA Compliance Wizard reads from OPA and Okta and keeps what it read. Ask for an Okta API token created by a dedicated Read-only Administrator account. OPA has no read-only role today, so its service user holds a role that can write, and the tool never uses it to write. The download contains no code that creates, changes or deletes anything in either. Folder Builder, which does write, is a separate add-on that you install only if you want it: see <a href="/security/#tenant">what it can change</a>.</p>
         <a class="more" href="/features/#archive">How the archive works</a>
       </div>
       {shot("overview-sources", "The Overview's source table: OPA access model, evidence chain, Okta configuration, System Log archive and scheduled refresh, each with the time it was last read and a status such as Current or Intact.", "Every figure says when it was read and from which source. " + LAB)}
@@ -273,7 +273,7 @@ def what_you_get():
 
 
 ALSO = f"""<div class="grid3">
-  <div class="item"><h3>Who can reach what, and how</h3><p>The Access map in Access Explorer shows the configured paths from a person, an Okta group, an OPA group, a policy or a server, built from stored snapshots. It shows how access is set up, not whether a sign-in would work.</p></div>
+  <div class="item"><h3>Who can reach what, and how</h3><p>The Access map in Access Explorer shows the configured paths from a person, an Okta group, an OPA group, a policy, a server, a resource group or a project, built from stored snapshots. It shows how access is set up, not whether a sign-in would work.</p></div>
   <div class="item"><h3>Okta admins and cross-checks</h3><p>Who holds an Okta admin role as of any snapshot, who also holds an OPA admin role, and who left Okta but is still an OPA principal. Candidates for review, not findings.</p></div>
   <div class="item"><h3>Secrets and service accounts</h3><p>Who created, updated, retrieved or deleted each secret, and the rotation history of each service account, including ones since deleted.</p></div>
   <div class="item"><h3>Find anything fast</h3><p>A command menu (Ctrl+K, or Cmd+K on a Mac) finds pages, reports and environments, and what you type stays in your browser. Saved views keep your report filters.</p></div>
@@ -453,13 +453,25 @@ features = f"""
     <div class="feature top" id="access-map">
       <div class="copy">
         <h3>Access map</h3>
-        <p>The first tab of Access Explorer. Pick a person, an OPA group, an Okta group, a policy or a server, and it draws every configured path from there: person, Okta group, OPA group, policy, resource. Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV.</p>
+        <p>The first tab of Access Explorer. Pick a person, an Okta group, an OPA group or a policy, and it draws every configured path from there: person, Okta group, OPA group, policy, resource. Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV.</p>
         <p>Access comes only from OPA group membership in the stored OPA scan. Someone in a pushed Okta group but not in the OPA group is marked "Not in the OPA group", and their path ends there. Opening the map makes no call to OPA or Okta: it is built in the background from stored snapshots, and the page says when it is still building.</p>
+        <p>An inactive policy, and a person who is disabled in OPA or suspended or deprovisioned in Okta, are shown and listed to review, but not counted as access.</p>
+        <p>Select an item for its details, with a Copy button for ids. Full names show on hover and keyboard focus, and search finds names with underscores, dashes or dots. One card above the map holds any notes about it.</p>
         <p class="note"><b>Configured paths, not a test of access.</b> Approvals and conditions are shown, not evaluated. Okta groups appear only when the Okta apps, policies and groups capture is on, and only groups pushed to OPA. A Read-only Administrator token cannot read group push; the map then says so and shows no Okta groups. Exports hold names and email addresses.</p>
       </div>
-      {shot("access-map", "The Access map for one person: their paths through four Okta groups and OPA groups to policies, servers and a secret folder. Two groups are flagged to review: one not in the OPA group, one with a push error. On a phone, the same paths appear as a list of cards.", "One person's configured paths, from Okta groups through OPA groups and policies to resources. " + LAB)}
+      {shot("access-map", "The Access map for one person. Paths run from the person through three Okta groups and four OPA groups to policies. Two policies are marked inactive and one OPA group is marked in OPA only; all three are flagged as to review. Two active policies each lead to a count of resources. A card of two notes sits above the map. On a phone, the same paths appear as a list of cards.", "One person's configured paths, from Okta groups through OPA groups and policies to resources. Inactive policies are flagged and grant nothing. " + LAB)}
     </div>
-    <div class="feature flip top">
+    <div class="feature flip top" id="access-map-container">
+      <div class="copy">
+        <h3>Start from a resource group or a project</h3>
+        <p>Choose Resource group or Project, then What it can reach. The map draws the resource group's projects, and each project's servers and the other items that policies and assignments name, in columns from left to right. Each project opens closed and says how many items it holds; open one to see them.</p>
+        <p>Choose Who can reach it to go the other way: every policy, group and person that reaches the resource group, the project or anything inside it, with each person counted once.</p>
+        <p>The first scan after an upgrade from an older release saves a new snapshot at once, so resource names and resource groups show the same day instead of after the next daily snapshot.</p>
+        <p class="note"><b>Not everything is listed.</b> A resource group or project lists its servers and the items that policies and assignments name. Secret folders and accounts that no policy names are not listed.</p>
+      </div>
+      {shot("access-map-container", "The Access map started from the resource group Production Infrastructure, set to What it can reach. Three columns: the resource group, its four projects, and the resources in them. The project gateways is open and lists eight servers; the other three projects show 136, 32 and 30 items. On a phone, the same kind of map for one project appears as a list of cards.", "A resource group, its projects and their resources, in columns. " + LAB)}
+    </div>
+    <div class="feature top">
       <div class="copy">
         <h3>Access Explorer</h3>
         <p>Who can reach what in OPA: resource groups, projects, resources, policies, users and groups. It opens from a stored scan that resolves each policy rule down to the resources it grants.</p>
@@ -468,7 +480,7 @@ features = f"""
       </div>
       {shot("access", "Access Explorer with one user selected: the policies that grant them access, through which group, and the servers they can reach with the date each was last used.", "One person's access, resolved through groups and policies. " + LAB)}
     </div>
-    <div class="feature top">
+    <div class="feature flip top">
       <div class="copy">
         <h3>Okta admins and cross-checks</h3>
         <p>Who holds an administrator role in Okta, as of any date there is a snapshot for, with the role's scope and whether access is standing or time-bound. A second table lists the Okta admins who also hold an OPA admin role.</p>
@@ -495,8 +507,8 @@ features = f"""
     <div class="feature flip top">
       <div class="copy">
         <h3>Sign-in, roles and the audit log</h3>
-        <p>People sign in with Okta. Each environment is private to the person who created it unless they share it, and an Okta group decides who is an administrator. By default, people an environment is shared with can write to OPA and Okta with the owner's credentials; administrators can turn that off under Shared permissions. Changes in Settings and upgrades ask for a fresh second factor.</p>
-        <p>The Audit Log lists every write action taken in the app, newest first.</p>
+        <p>People sign in with Okta. Each environment is private to the person who created it unless they share it, and an Okta group decides who is an administrator. The owner decides whether to share an environment. Administrators choose what the people it is shared with may do, under Shared permissions: for example, view archived reports or run live read queries, which read from OPA and Okta with the owner's credentials. Without the Folder Builder add-on, the tool never writes to OPA or Okta. Changes in Settings and upgrades ask for a fresh second factor.</p>
+        <p>The Audit Log lists every change made in the app, newest first.</p>
         <h3 class="mt-28">Updates</h3>
         <p>The Updates page shows the installed version and the latest release, upgrades now or on a schedule after an MFA approval, and keeps the history. The update check is off until an administrator turns it on.</p>
       </div>
@@ -588,7 +600,7 @@ install = f"""
 
 <section class="sec" id="choose" aria-labelledby="i-choose">
   <div class="wrap">
-    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA, and the download contains no code that changes anything there. Folder Builder, the add-on that does, is not installed.</p></div>
+    <div class="sec-head"><h2 id="i-choose">Which install is right for me?</h2><p>There are two. If you are not sure, start on your own computer. The steps in that guide only read from Okta and OPA (create the Okta token from a Read-only Administrator account), and the download contains no code that changes anything there. Folder Builder, the add-on that does, is not installed.</p></div>
     <div class="ways">
       <section class="way" aria-labelledby="ch-c">
         <h3 id="ch-c">I want to try it myself</h3>
@@ -639,8 +651,8 @@ install = f"""
       </tbody>
     </table></div>
     <div class="grid2 mt-28">
-      <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The sync and the reports only read, and the download contains no code that creates, changes or deletes anything in OPA or Okta. Give it the narrowest access your administrators can. Folder Builder is a separate add-on with a credential of its own, and you do not need it for a first report.</p></div></div>
-      <div class="callout warn">{I_WARN}<div><h3>Use a dedicated admin account for the Okta token</h3><p>A token has the permissions of the admin who creates it. It stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
+      <div class="callout">{I_OK}<div><h3>What the tool does with them</h3><p>The tool only reads, and the download contains no code that creates, changes or deletes anything in OPA or Okta. For Okta, ask for an API token created by a dedicated account with the Read-only Administrator role. For OPA, which has no read-only role today, ask for the role the tool was tested with (<code>pam_admin</code>); the tool never uses it to write. Folder Builder is a separate add-on with a credential of its own, and you do not need it for a first report.</p></div></div>
+      <div class="callout warn">{I_WARN}<div><h3>Create the Okta token from a read-only admin</h3><p>An Okta API token cannot be limited by itself: it has the permissions of the admin who creates it. Create it from a dedicated admin account that holds the Read-only Administrator role. The token stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
     </div>
     <p class="mt-20"><a href="/install/what-you-need/"><strong>Who to ask, and two messages you can copy</strong></a></p>
   </div>
@@ -789,9 +801,9 @@ security = f"""
     <div class="grid3">
       <div class="item"><h3>Reports and the archive only read</h3><p>The sync, the scans and every report read from Okta and OPA with the credentials you give an environment. Nothing is written to either.</p></div>
       <div class="item"><h3>What it can change</h3><p>Nothing, as installed. The tool's connections to OPA and Okta refuse any request that is not a read. The only two requests that are not reads create nothing: the OPA step that trades the service key for a token, and, on a server, the sign-in gate's code exchange with Okta. A check in every release checks that the download holds no write calls. If you install the Folder Builder add-on, that add-on can create and delete real objects: OPA vault folders, resource groups, projects and access policies, an existing policy (adding a group to one widens everything that policy grants), and an Okta group pushed to OPA. It does so with its own credential (an environment that used Folder Builder before 5.62.0 keeps writing with its reporting credential until you enter one), only after a second factor from the last 10 minutes on a server, and it is signed with the same key as the main download. It runs inside the same server process, so this is separation by design and by review, not a sandbox. Preview first.</p></div>
-      <div class="item"><h3>What it can see is up to you</h3><p>The OPA service user and the Okta admin behind the token limit what the tool can read. Each screen says what it could not read.</p></div>
+      <div class="item"><h3>What it can see is up to you</h3><p>The OPA service user and the Okta admin behind the token limit what the tool can read. Use a dedicated Okta admin account with the Read-only Administrator role for the token. OPA has no read-only role today, so the service user holds a role that can write. The tool never uses it to write. Treat its key as a write credential: limit who can reach the tool's computer or server, and rotate the key if it is exposed. Each screen says what it could not read.</p></div>
     </div>
-    <p class="small dim mt-28 measure-wide">The project has not documented a minimum OPA role or a minimum built-in Okta role. Reports were tested with an OPA service user in a group holding <code>pam_admin</code>. The Okta Admins report needs a Super Administrator token, or a custom role with <code>okta.iam.read</code> plus permission to read users. The Access map also reads Okta group rules and the OPA app's group push mappings when the Okta apps, policies and groups capture is on. A Read-only Administrator token cannot read group push, and the smallest role that can has not been tested.</p>
+    <p class="small dim mt-28 measure-wide">OPA has no read-only role, and the project has not documented a minimum OPA role. Reports were tested with an OPA service user in a group holding <code>pam_admin</code>, which can write; the tool only reads with it, so keep its key in the tool's encrypted store. An Okta API token cannot be limited by itself: it has the permissions of the admin who creates it. The project has not documented a minimum built-in Okta role; Read-only Administrator is the place to start. The Okta Admins report needs a Super Administrator token (a smaller custom role that can read admin roles has not been confirmed). The Access map also reads Okta group rules and the OPA app's group push mappings when the Okta apps, policies and groups capture is on. A Read-only Administrator token cannot read group push, and the smallest role that can has not been tested.</p>
   </div>
 </section>
 

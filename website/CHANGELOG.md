@@ -3,6 +3,46 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.4.1 (2026-12-10)
+
+### Changed
+
+- The install guides (read from the repository) now come from the docs commit that leads with read-only access (`docs_ref` is that commit), so the guide and the install page say the same thing.
+- The home page, the install pages and the Security page now say first that the tool only reads. For Okta, ask for an API token created by a
+  dedicated account with the Read-only Administrator role (a token cannot be limited by itself). For OPA, which has no read-only role today,
+  ask for the role the tool was tested with; the tool never uses it to write, and its key should be treated as a write credential.
+- The Okta Admins report is described as needing a Super Administrator token; a smaller custom role has not been confirmed.
+
+### Fixed
+
+- The Features page said people an environment is shared with can write to OPA and Okta by default. It now says the owner decides whether to
+  share, administrators choose what shared people may do (such as view archived reports or run live read queries, with the owner's
+  credentials), and that without the Folder Builder add-on the tool never writes. The Audit Log line says "every change made in the app".
+
+## 0.4.0 (2026-12-10)
+
+### Added
+
+- The Features page's Access map section now covers release 5.62.2: starting from a resource group or a project (what it can reach, and who can
+  reach it), with a second themed screenshot (light, dark, bold; wide and phone) of a resource group drawn as Resource group, Projects and
+  Resources columns. The section also says that a new snapshot is saved on the first scan after an upgrade, so names and resource groups show
+  the same day, and that secret folders and accounts that no policy names are not listed under a resource group or project.
+
+### Changed
+
+- The Access map screenshot is new (release 5.62.2): inactive policies and a group that exists only in OPA are flagged to review, the notes sit
+  in one card above the map, and the columns use the width of the window.
+- The Access map text says that an inactive policy, and a person who is disabled in OPA or suspended or deprovisioned in Okta, are shown and
+  listed to review but are not counted as access; that details have a Copy button for ids, full names show on hover and keyboard focus, and
+  search finds names written with underscores, dashes or dots.
+- The home page's "Also included" sentence names resource groups and projects as starting points.
+- The order of the pictures in the "Access and admins" section alternates again after the new second picture.
+- The image preparation tool lists the new `access-map-container` picture.
+
+### Security and privacy
+
+- The new screenshots use only the lab's synthetic data. The Security page needed no change: the Access map still reads the same stored data.
+
 ## 0.3.2 (2026-12-10)
 
 ### Changed
