@@ -3,6 +3,7 @@
 // give the same boxes, so the drawing, the tests and the exported image agree. No text is measured in a browser: line counts come from a
 // conservative character width (as the 5.62.0 layout did), so a drawn name is never longer than the room reserved for it.
 import type { MapKind } from '../types/accessMap'
+import { KIND_PLURAL, plural } from './accessMapText'
 
 // -- constants (px) -------------------------------------------------------------------------------------------------------------------
 export const PAD = 16
@@ -126,6 +127,9 @@ export interface PairUnit extends UnitBase {
   halves: [HalfBox, HalfBox]
 }
 export interface StackUnit extends UnitBase {
+  /** The header: one line, or two when the caption and the count do not fit side by side (the count drops under the caption). */
+  headH: number
+  countLine2: boolean
   type: 'stack'
   items: LaneItem[]
   rows: RowBox[]
@@ -331,7 +335,12 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     const table = w >= TABLE_MIN_W && run.some(r => r.kind === 'resource') ? ['Name', 'Kind', 'Project', 'Resource group'] : null
     const nameW = table ? Math.round(w * 0.46) : w
     const rows: RowBox[] = []
-    let y = STACK_HEAD_H + (table ? TABLE_HEAD_H : 0)
+    const first0 = run[0]
+    const total = run.length
+    const countGuess = `${total + 25} servers, ${run.filter(r => r.review).length} to review`
+    const line2 = (first0.caption.length + countGuess.length) * SUB_CHAR_W + CARD_PAD_X * 2 + 28 + 24 > w
+    const headH = line2 ? STACK_HEAD_H + 16 : STACK_HEAD_H
+    let y = headH + (table ? TABLE_HEAD_H : 0)
     for (const r of run) {
       const nl = lines(r.title, nameChars(nameW, true))
       const sub = table ? '' : r.sub
@@ -342,12 +351,12 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
     }
     const first = run[0]
     const review = first.review
-    const u: StackUnit = { ...base(`u${seq++}`, col, w), h: y, sh: y, tail: first.path, type: 'stack', items: run, rows, headCaption: first.caption, linkKind: first.linkKind, review, countText: '', table, more: null, find: null }
+    const u: StackUnit = { ...base(`u${seq++}`, col, w), h: y, sh: y, tail: first.path, type: 'stack', items: run, rows, headCaption: first.caption, headH, countLine2: line2, linkKind: first.linkKind, review, countText: '', table, more: null, find: null }
     return u
   }
 
   function finishStack(u: StackUnit): void {
-    let y = u.rows.length ? u.rows[u.rows.length - 1].y + u.rows[u.rows.length - 1].h : STACK_HEAD_H
+    let y = u.rows.length ? u.rows[u.rows.length - 1].y + u.rows[u.rows.length - 1].h : u.headH
     if (u.find) { u.find.y = y; y += FIND_H }
     if (u.more) { u.more.y = y; y += MORE_H }
     u.h = y; u.sh = y
@@ -400,3 +409,11 @@ export function layoutLanes(items: LaneItem[], o: LaneOptions): LanesResult {
 
 /** The kind of lane each column heads: Okta side (person, Okta group), OPA side, or none (a plain list of people on the OPA group in "Who can reach it"). */
 export const sideOf = (k: MapKind, dir: 'out' | 'in'): 'okta' | 'opa' | 'none' => (k === 'okta_group' ? 'okta' : k === 'user' ? (dir === 'in' ? 'none' : 'okta') : 'opa')
+
+/** "214 servers", "7 people": the stack's own noun, from what its rows are. */
+export function stackNoun(it: LaneItem, n: number): string {
+  const k = it.kind
+  if (k && k !== 'resource') return plural(n, { user: 'person', okta_group: 'Okta group', group: 'OPA group', policy: 'policy', resource: 'item' }[k], KIND_PLURAL[k])
+  const word = (it.kindLabel ?? 'item').toLowerCase()
+  return plural(n, word, word.endsWith('y') ? `${word.slice(0, -1)}ies` : `${word}s`)
+}

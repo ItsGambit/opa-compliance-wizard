@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
 import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
-import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, STACK_HEAD_H, SUB_LH, VIA_H, layoutLanes, sideOf, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, stackNoun, breakName, charsFor, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
 import { findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
-import { KIND_PLURAL, childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
+import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
 import { iconFor } from './mapIcons'
 
@@ -454,8 +454,8 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
       <rect className={`box amap-card amap-stack ${u.review ? 'is-review' : ''}`} x={x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={u.items[0].round ? 12 : 4} />
       <Sample kind={u.linkKind} x={x + CARD_PAD_X} y={u.y + 15} review={u.review} />
       <text className={`amap-cap ${u.review ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28} y={u.y + 19}>{cap}</text>
-      <text className="amap-cap amap-cnt" x={x + u.w - CARD_PAD_X} y={u.y + 19} textAnchor="end">{nounFor(u.items[0], count)}{reviewN ? `, ${reviewN} to review` : ''}</text>
-      {u.table && <g aria-hidden="true">{u.table.map((h, i) => <text key={h} className="amap-th" x={x + (i === 0 ? nameX - x : Math.round(u.w * 0.46) + CARD_PAD_X + (i - 1) * Math.round(u.w * 0.18))} y={u.y + STACK_HEAD_H + 14}>{h}</text>)}</g>}
+      <text className="amap-cap amap-cnt" x={u.countLine2 ? x + CARD_PAD_X + 28 : x + u.w - CARD_PAD_X} y={u.y + (u.countLine2 ? 35 : 19)} textAnchor={u.countLine2 ? 'start' : 'end'}>{stackNoun(u.items[0], count)}{reviewN ? `, ${reviewN} to review` : ''}</text>
+      {u.table && <g aria-hidden="true">{u.table.map((h, i) => <text key={h} className="amap-th" x={x + (i === 0 ? nameX - x : Math.round(u.w * 0.46) + CARD_PAD_X + (i - 1) * Math.round(u.w * 0.18))} y={u.y + u.headH + 14}>{h}</text>)}</g>}
       {u.rows.map((r, ri) => {
         const it = u.items[ri]
         const n = tree.nodes[r.path]?.node
@@ -495,14 +495,6 @@ function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, on
   )
 }
 const ROWP = 7
-
-/** "214 servers", "7 people": the stack's own noun, from what its rows are. */
-function nounFor(it: LaneItem, n: number): string {
-  const k = it.kind
-  if (k && k !== 'resource') return plural(n, { user: 'person', okta_group: 'Okta group', group: 'OPA group', policy: 'policy', resource: 'item' }[k], KIND_PLURAL[k])
-  const word = (it.kindLabel ?? 'item').toLowerCase()
-  return plural(n, word, word.endsWith('y') ? `${word.slice(0, -1)}ies` : `${word}s`)
-}
 
 function MoreMark({ u, onLoadMore, onFindInGroup, focused, findFocused }: { u: MoreUnit; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; focused: boolean; findFocused: boolean }) {
   return (
