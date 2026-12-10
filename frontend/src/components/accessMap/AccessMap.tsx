@@ -137,11 +137,11 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         setTree(t); setState('ok'); setFocusPath(t.rootPath); setFitSignal(n => n + 1)
         // Levels open while the drawing stays at 40 nodes or fewer (a phone: two levels, the rest closed)
         // A node with more than 10 children stays closed with its count on the junction ("214 servers"); the reader opens it.
-        // A resource group or project opens with its projects closed (each says how many items it holds) and only the first branch open, when that
-        // stays inside the budget: a big container is never drawn fully expanded.
+        // A resource group opens with its projects all closed (each says how many items it holds), so the first screen has the start and every project;
+        // a project opens with the first page of its items (paged like any big branch). A big container is never drawn fully expanded.
         const isContainer = dir === 'out' && !!resp.node.container
         const all = resp.children.map(c => ({ path: `${t.rootPath}>${c.key}`, node: c }))
-        let level = isContainer ? (resp.node.container === 'resource_group' ? all.filter(x => x.node.child_count > 0).slice(0, 1) : []) : all.filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
+        let level = isContainer ? [] : all.filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
         let total = 1 + resp.children.length
         // the opening budget of the spec: at most 40 nodes drawn, on every screen size
         for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {

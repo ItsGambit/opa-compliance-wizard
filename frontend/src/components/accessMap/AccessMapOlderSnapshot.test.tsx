@@ -228,10 +228,10 @@ describe('the opening budget (spec: at most 40 nodes)', () => {
     await new Promise(r => setTimeout(r, 200))
     return screen.getAllByRole('treeitem')
   }
-  it('a 206-item resource group opens with at most 40 nodes, its projects closed with their counts, and the first branch open', async () => {
+  it('a 206-item resource group opens with at most 40 nodes, every project closed and its count shown', async () => {
     const items = await run(1440)
     expect(items.length).toBeLessThanOrEqual(40)
-    expect(items.length).toBe(1 + 4 + 8)      // the root, 4 projects and the first project's 8 items
+    expect(items.length).toBe(1 + 4)      // the root and its 4 projects: the first screen shows the start and every project
     expect(screen.getByTestId('junction-resource:b').textContent).toContain('136 items')
     expect(items.find(i => i.textContent === 'project-b')!.getAttribute('aria-expanded')).toBe('false')
   })
