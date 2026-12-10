@@ -146,19 +146,25 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         // a project opens with the first page of its items (paged like any big branch). A big container is never drawn fully expanded.
         const isContainer = dir === 'out' && !!resp.node.container
         const all = resp.children.map(c => ({ path: `${t.rootPath}>${c.key}`, node: c }))
-        let level = isContainer ? [] : all.filter(x => x.node.child_count > 0 && x.node.child_count <= 10)
+        // The chain is drawn down to its end: a branch whose children are the last link (the resources of a policy, the people of a group) opens
+        // whatever its size, because its first page is drawn as one stack, which counts as one node of the budget (design review M-1).
+        const hasPush = resp.okta.has_push
+        const endsChain = (n: MapNode) => (dir === 'out' ? n.kind === 'policy' : n.kind === 'okta_group' || (n.kind === 'group' && !hasPush))
+        const opens = (n: MapNode) => n.child_count > 0 && (n.child_count <= 10 || endsChain(n))
+        const cost = (n: MapNode) => (endsChain(n) ? 1 : Math.min(10, n.child_count))
+        let level = isContainer ? [] : all.filter(x => opens(x.node))
         let total = 1 + resp.children.length
         // the opening budget of the spec: at most 40 nodes drawn, on every screen size
         for (let depth = 0; depth < (compact ? 1 : 4) && level.length; depth += 1) {
-          const projected = level.reduce((sum, x) => sum + Math.min(10, x.node.child_count), 0)
+          const projected = level.reduce((sum, x) => sum + cost(x.node), 0)
           if (total + projected > OPENING_BUDGET) break
           const pages = await Promise.all(level.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
           if (gen !== generation.current) return
           const nextLevel: typeof level = []
           for (const pg of pages) if (pg) {
             t = applyChildren(t, pg.x.path, pg.r, false)
-            total += pg.r.children.length
-            for (const c of pg.r.children) if (c.child_count > 0 && c.child_count <= 10) nextLevel.push({ path: `${pg.x.path}>${c.key}`, node: c })
+            total += endsChain(pg.x.node) ? 1 : pg.r.children.length
+            for (const c of pg.r.children) if (opens(c)) nextLevel.push({ path: `${pg.x.path}>${c.key}`, node: c })
           }
           setTree(t)
           level = nextLevel
