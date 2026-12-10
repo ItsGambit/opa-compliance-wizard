@@ -24,10 +24,12 @@ tests/test_addon_packaging_5620.py runs this module and the application's own ve
 same packages and pins the two allow-lists to each other.
 """
 
+import errno
 import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import tarfile
@@ -356,37 +358,81 @@ def remove_all(opt, name):
 
 def mark_disabled(data_dir, name, uid=None, gid=None):
     """After an uninstall: turn the add-on off in the setting the application reads (<data>/addons_state.json), so a restart does not
-    try to load it and Settings says it is not installed. The data folder is the application's, so nothing here follows a link.
-    Returns True when the setting was written (or already off)."""
-    path = os.path.join(data_dir, "addons_state.json")
-    state = {}
+    try to load it and Settings says it is not installed.
+
+    The data folder belongs to the application's account, which can rename, delete and link things in it at any moment while this runs as
+    root. So root never acts on a NAME there: the folder is opened once (no link, must be a directory), every later step is relative to that
+    open folder (dir_fd), the settings file is read through an open descriptor that must be a plain file, the new copy is created with
+    O_EXCL|O_NOFOLLOW under a fresh random name and given its owner with fchown on the open descriptor, and it replaces the old one with one
+    rename inside that same folder. A link planted anywhere in that sequence is therefore never followed. (Dropping to the application's
+    account for this write was the alternative; it needs a fork and gives no more than this does, because every step is already tied to
+    descriptors root opened itself.)
+
+    Returns one word: "ok" (written, or nothing to change), "refused_link" (the folder or the settings file is a link or not a plain file,
+    nothing was written), "invalid_json" (the settings file is not what it should be, nothing was written) or "error" (anything else)."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    tmp_name = None
+    dfd = None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as fh:
-            if stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
-                state = json.loads(fh.read(1 << 20).decode("utf-8", "replace"))
-    except FileNotFoundError:
-        return True
-    except (OSError, ValueError):
-        state = {}
-    if not isinstance(state, dict):
-        state = {}
-    enabled = dict(state.get("enabled") or {})
-    if name not in enabled:
-        return True
-    enabled.pop(name)
-    state["enabled"] = enabled
-    tmp = f"{path}.tmp-{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
-    os.fchmod(fd, 0o640)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(state, fh)
-        fh.flush()
-        os.fsync(fh.fileno())
-    if uid is not None and os.geteuid() == 0:
-        os.chown(tmp, uid, gid if gid is not None else -1)
-    os.replace(tmp, path)
-    return True
+        try:
+            dfd = os.open(data_dir, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+        except OSError as exc:
+            return "refused_link" if exc.errno in (errno.ELOOP, errno.ENOTDIR) else "error"
+        if not stat.S_ISDIR(os.fstat(dfd).st_mode):
+            return "refused_link"
+        fd = None
+        try:
+            fd = os.open("addons_state.json", os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0), dir_fd=dfd)
+        except FileNotFoundError:
+            return "ok"                                    # no setting file: nothing is on
+        except OSError as exc:
+            return "refused_link" if exc.errno in (errno.ELOOP, errno.ENXIO, errno.EMLINK) else "error"
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return "refused_link"
+            raw = os.read(fd, (1 << 20) + 1)
+        finally:
+            os.close(fd)
+        if len(raw) > 1 << 20:
+            return "invalid_json"
+        try:
+            state = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):               # (includes bad UTF-8 and nesting too deep)
+            return "invalid_json"
+        if not isinstance(state, dict) or not isinstance(state.get("enabled", {}), dict):
+            return "invalid_json"
+        enabled = dict(state.get("enabled") or {})
+        if name not in enabled:
+            return "ok"
+        enabled.pop(name)
+        state["enabled"] = enabled
+        tmp_name = f".addons_state.json.tmp-{os.getpid()}-{secrets.token_hex(8)}"
+        wfd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600, dir_fd=dfd)
+        try:
+            made = os.fstat(wfd)
+            os.write(wfd, json.dumps(state).encode("utf-8"))
+            if uid is not None and os.geteuid() == 0:
+                os.fchown(wfd, uid, gid if gid is not None else -1)
+            os.fchmod(wfd, 0o640)
+            os.fsync(wfd)
+            now = os.stat(tmp_name, dir_fd=dfd, follow_symlinks=False)
+            if (now.st_dev, now.st_ino) != (made.st_dev, made.st_ino):
+                return "error"                                      # the name was swapped while we worked: do not put it in place
+        finally:
+            os.close(wfd)
+        os.replace(tmp_name, "addons_state.json", src_dir_fd=dfd, dst_dir_fd=dfd)
+        tmp_name = None
+        return "ok"
+    except (OSError, ValueError, RecursionError):
+        return "error"
+    finally:
+        if tmp_name is not None and dfd is not None:
+            try:
+                os.unlink(tmp_name, dir_fd=dfd)
+            except OSError:
+                pass
+        if dfd is not None:
+            os.close(dfd)
 
 
 def prune_old_versions(opt, keep_versions):
