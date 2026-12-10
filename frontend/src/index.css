@@ -468,6 +468,8 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
   color: var(--color-text); font: inherit; font-size: 0.9375rem; text-align: left; cursor: pointer;
 }
 .xp-sum:hover { background: color-mix(in srgb, var(--color-accent) 14%, var(--row)); }
+.tchart-wrap svg:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; } /* inset: the wrapper scrolls sideways and would clip an outer ring */
+@media print { .tchart-wrap { overflow: visible; } .tchart-wrap svg { max-width: 100%; height: auto; } }
 .xp-sum:focus-visible { outline-offset: -2px; border-radius: 0.5rem; }
 .xp-sum > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xp-name small { margin-left: 0.375rem; font-size: 0.8125rem; color: var(--xp-muted); }

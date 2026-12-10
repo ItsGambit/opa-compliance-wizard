@@ -40,7 +40,7 @@ describe('TimeChart draws at its real size', () => {
     const { container } = render(<TimeChart title="t" kind="line" labels={labels} series={series} />)
     report(120)
     const svg = container.querySelector('svg')!
-    expect(Number(svg.getAttribute('width'))).toBeGreaterThanOrEqual(200)
+    expect(svg.getAttribute('width')).toBe('240')
     expect(container.innerHTML).not.toContain('NaN')
     expect(container.innerHTML).not.toMatch(/="-\d/)
   })

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 
 // A small single-axis chart (5.50.0): lines or bars over a list of x labels, drawn in SVG with the product's chart
 // tokens. Accessible: the figure has a text name, the same numbers are in a visually hidden table, and the hover
@@ -52,9 +52,11 @@ const defaultFormat = (v: number) => v.toLocaleString()
 export function TimeChart({ title, labels, series, kind, stacked, connectGaps, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [measured, setMeasured] = useState<number | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = wrapRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
+    const w0 = Math.round(el.getBoundingClientRect().width)
+    if (w0 > 0) setMeasured(w0)
     const ro = new ResizeObserver(entries => {
       const w = Math.round(entries[entries.length - 1].contentRect.width)
       if (w > 0) setMeasured(prev => (prev != null && Math.abs(prev - w) < 1 ? prev : w))
@@ -105,7 +107,7 @@ export function TimeChart({ title, labels, series, kind, stacked, connectGaps, f
 
   return (
     <figure className="m-0 min-w-0">
-      <div ref={wrapRef} className="w-full min-w-0 overflow-x-auto">
+      <div ref={wrapRef} className="tchart-wrap w-full min-w-0 overflow-x-auto">
       <svg
         viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block max-w-none" role="img" aria-label={summary} aria-describedby={`${id}-t`} tabIndex={0}
         onKeyDown={onKey} onBlur={() => setActive(null)}
