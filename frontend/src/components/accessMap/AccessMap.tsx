@@ -653,14 +653,13 @@ function StartPicker({ environment, asOf, kind, onKind, dir, start, rootLabel, r
             <button type="button" aria-pressed={view === 'map'} onClick={() => onView('map')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium ${view === 'map' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><Network size={14} aria-hidden="true" />Map</button>
             <button type="button" aria-pressed={view === 'list'} onClick={() => onView('list')} className={`inline-flex items-center gap-1.5 min-h-9 px-3 text-[0.8125rem] font-medium border-l border-border ${view === 'list' ? 'bg-accent-dim text-accent-text font-semibold' : 'text-text-dim hover:bg-bg-hover'}`}><ListIcon size={14} aria-hidden="true" />List</button>
           </div>
-          <ActionMenu label={busy ? 'Exporting…' : 'Export'} menuLabel="Export the map" buttonClassName="btn-secondary" items={[
+          <ActionMenu label={busy ? 'Exporting…' : 'Export'} menuLabel="Export the map" menuHeader="Exports contain names and e-mail addresses from the map, and the e-mail address of the person exporting." buttonClassName="btn-secondary" items={[
             { key: 'png', label: 'PNG image (light theme)', disabled: !canExport || !!busy || view === 'list' && false, onSelect: () => onExport('png') },
             { key: 'pdf', label: 'PDF (print dialog)', disabled: !canExport || !!busy, onSelect: () => onExport('pdf') },
             { key: 'csv', label: 'CSV of every path', disabled: !canExport || !!busy, onSelect: () => onExport('csv') },
           ]} buttonContent={<><Download size={14} aria-hidden="true" /> {busy ? 'Exporting…' : 'Export'}</>} />
         </div>
       </div>
-      {start && <p className="m-0 text-xs text-text-faint">Exports contain names and e-mail addresses from the map, and the e-mail address of the person exporting.</p>}
     </div>
   )
 }

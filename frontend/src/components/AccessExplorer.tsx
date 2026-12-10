@@ -93,7 +93,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
     const { data: env } = { data: environments }
     return (
       <div className="flex flex-col gap-4">
-        <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} />
+        <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} />
         </div>
@@ -104,10 +104,10 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
     )
   }
   if (!displayedModel) {
-    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} /><div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
+    if (loading) return <div className="flex flex-col gap-4"><PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle /><div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div><div className="card p-6 text-sm text-text-dim text-center" role="status">Opening the stored OPA scan…</div></div>
     return (
       <div className="flex flex-col gap-4">
-      <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} />
+      <PageHeader group={meta_.group} title={meta_.title} subtitle={meta_.subtitle} inlineSubtitle />
       <div className="flex flex-wrap items-center justify-between gap-3"><Segmented label="View" value={subTab} onChange={onSubTabChange} options={ACCESS_SUB_TABS.map(t => ({ value: t.value, label: t.label }))} /></div>
       <BootstrapProgressPanel
         phase={loadError ? 'error' : job.phase}

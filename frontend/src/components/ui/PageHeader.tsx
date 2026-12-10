@@ -21,7 +21,7 @@ export function useNarrow(): boolean {
 /** The head of every page: a group label above a 28 px title, an optional count, a subtitle, and the page's actions. Under 760 px the
  * `primary` action stays visible and the rest move into a "More actions" menu (`moreActions`); when a page gives no menu items they
  * simply wrap, so nothing is ever hidden. */
-export function PageHeader({ group, title, count, subtitle, actions, moreActions, primary, status, actionsBelow }: {
+export function PageHeader({ group, title, count, subtitle, actions, moreActions, primary, status, actionsBelow, inlineSubtitle }: {
   group?: string
   title: ReactNode
   count?: ReactNode
@@ -33,6 +33,8 @@ export function PageHeader({ group, title, count, subtitle, actions, moreActions
   status?: ReactNode
   /** Put the actions on their own row under the subtitle, so a long subtitle keeps its full width (the Overview has five). */
   actionsBelow?: boolean
+  /** A one-line subtitle sits beside the title instead of under it (the Access Explorer, so its map starts higher). */
+  inlineSubtitle?: boolean
 }) {
   const narrow = useNarrow()
   const folded = narrow && !!moreActions?.length
@@ -45,6 +47,7 @@ export function PageHeader({ group, title, count, subtitle, actions, moreActions
             <h1 className="text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{title}</h1>
             {count && <span className="text-sm text-text-faint tabular-nums">{count}</span>}
             {status}
+            {inlineSubtitle && subtitle && <p className="m-0 text-sm leading-normal text-text-dim">{subtitle}</p>}
           </div>
         </div>
         {(actions || primary || folded) && !actionsBelow && (
@@ -54,7 +57,7 @@ export function PageHeader({ group, title, count, subtitle, actions, moreActions
           </div>
         )}
       </div>
-      {subtitle && <p className="max-w-[78ch] text-sm leading-normal text-text-dim">{subtitle}</p>}
+      {subtitle && !inlineSubtitle && <p className="max-w-[78ch] text-sm leading-normal text-text-dim">{subtitle}</p>}
       {(actions || primary || folded) && actionsBelow && (
         <div className="mt-1.5 flex flex-wrap items-center gap-2">
           {folded ? <ActionMenu label="More actions" items={moreActions!} /> : actions}
