@@ -37,6 +37,7 @@ file) without a schema change.
 """
 
 import hashlib
+import json
 import os
 import threading
 import uuid
@@ -96,6 +97,21 @@ _RUN_FIELDS = ("correlation_id", "action", "version_from", "version_to", "step",
 def upgrade_dir():
     override = os.environ.get("OPA_UPGRADE_DIR")
     return Path(override) if override else Path(os.environ.get("OPA_DATA_DIR") or keylib.REPO_ROOT) / "upgrade"
+
+
+def refresh_state():
+    """What the root updater recorded about refreshing its own units and command (upgrade/refresh-state.json: root-written, world-readable, no file
+    content): {state: ok|failed|skipped, code, message, version, at, command} with every text capped, or None."""
+    try:
+        with open(upgrade_dir() / "refresh-state.json", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("state") not in ("ok", "failed", "skipped"):
+        return None
+    cap = lambda v, n: v[:n] if isinstance(v, str) else None  # noqa: E731
+    return {"state": doc["state"], "code": cap(doc.get("code"), 40), "message": cap(doc.get("message"), 300), "version": cap(doc.get("version"), 20),
+            "at": doc.get("at") if isinstance(doc.get("at"), int) and not isinstance(doc.get("at"), bool) else None, "command": cap(doc.get("command"), 200)}
 
 
 def upgrade_run():

@@ -265,7 +265,9 @@ def cmd_status(a, cfg, host):
     if rf.get("journal") not in (None, "none"):
         refresh_line += f"; INTERRUPTED REFRESH ({rf['journal']}): run `sudo ocw-updater refresh-updater --recover`"
     elif rs.get("state") in ("failed", "skipped"):
-        refresh_line += f"; last refresh {rs['state']}: {rs.get('message')} Fix: `{rs.get('command') or 'sudo ocw-updater refresh-updater'}`"
+        refresh_line += (f"; THE LAST REFRESH WAS {rs['state'].upper()}: {rs.get('message')}. Nothing is broken, but the next upgrade that changes these files will "
+                         f"ask for the installer. Fix: `sudo ocw-updater refresh-updater`; if that is refused: "
+                         + ocw_refresh.installer_hint(getattr(cfg, "install_method", ""), rs.get("version") or "X.Y.Z"))
     print(f"updater files  {refresh_line}")
     if s["keys_error"]:
         print(f"keys           PROBLEM: {s['keys_error']}")

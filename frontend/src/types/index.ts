@@ -675,6 +675,8 @@ export interface UpgradeView {
   /** The updater's published list of pre-upgrade copies (names, sizes, dates, integrity; no paths). */
   backups?: { backups: UpgradeBackup[]; updated_at: string; total_bytes: number | null } | null
   failures: Record<string, { count: number; last_code: string | null }>
+  /** Updater self-refresh: set only while a refresh of the updater's own units and command failed or was skipped. */
+  updater_files?: UpdaterFiles | null
   history: UpgradeHistoryRow[]
   zone: { iana: string | null }
   sync_hint: { last_sync_completed_at: string | null; daily_run_times_utc: string[]; interval_hours_utc?: number[] }
@@ -2090,3 +2092,15 @@ export interface OktaAppsPoliciesReport {
 export interface OktaLinkItem { entity: OktaEntity; id: string; label: string; sub?: string; via?: string; status?: string | null }
 export interface OktaLinkSection { key: string; title: string; total: number; items: OktaLinkItem[]; note?: string }
 export interface OktaLinks { entity: OktaEntity; id: string; item: OktaLinkItem; sections: OktaLinkSection[] }
+
+/** The state of the updater's own units and the ocw-updater command, shown while a refresh failed or was skipped (null otherwise). */
+export interface UpdaterFiles {
+  state: 'failed' | 'skipped'
+  message: string | null
+  version: string | null
+  at: number | null
+  /** The one command that repairs it. */
+  command: string
+  /** The installer command for how this server was installed (what to run if the repair is refused). */
+  installer_command: string
+}

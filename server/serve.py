@@ -4497,6 +4497,7 @@ class Handler(SimpleHTTPRequestHandler):
             "rejection": rej,
             "rollback": upgrade_service.rollback_view(run, now),
             "failures": upgrade_service.failures_view(),
+            "updater_files": upgrade_service.updater_files_view(),
             "history": hist,
             "backups": upgrade_service.backups_view(),
             "zone": {"iana": upgrade_service.server_zone()},

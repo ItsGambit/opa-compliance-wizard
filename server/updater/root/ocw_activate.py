@@ -1860,7 +1860,7 @@ class Updater:
         return note
 
     def refresh_command(self, ver):
-        return "sudo ocw-updater refresh-updater" if getattr(self.cfg, "install_method", "") != "get-ocw" else f"sudo bash get-ocw.sh --refresh-updater --version {ver}"
+        return "sudo ocw-updater refresh-updater"
 
     def _second_gate_sites_where(self, lacks):
         """The names of the additional login gates' generated nginx sites (read-only, like check_second_gate_sites) whose

@@ -214,6 +214,8 @@ the audit log and the upgrade report, and undoes it if anything fails. A release
 installer does will still ask for the command above. To keep the updater from ever changing these files by itself, run the installer with
 `--no-self-refresh`; `ocw-updater status` shows the switch.
 
+**Where you see it.** The approval screen's preflight list has a line when the release changes the updater's own files: either "the updater does it itself after the upgrade has passed its health checks", or "needs installer version X or newer" with the exact command for how the server was installed (and the Upgrade button stays off until you have run it). If a refresh fails or is skipped, the upgrade still finishes; the Updates page shows "The updater's own files are older than this release needs" with `sudo ocw-updater refresh-updater` (and the installer command if that is refused), System health shows an Updater files warning, and `ocw-updater status` says so, until a refresh succeeds.
+
 **What changes for the command line.** `ocw-updater` starts the updater in a clean environment. The update check and the key tools
 (`check`, `enable-check`, `disable-check`, `verify`, `audit`, `keys`) run as the application's account and read their settings (the update
 channel, the mirror, the revocation address, the certificate file) from the application's own settings file, as the service does, not from the

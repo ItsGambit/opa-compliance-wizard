@@ -628,3 +628,14 @@ def read_state(cfg):
         return doc if isinstance(doc, dict) and doc.get("state") in ("ok", "failed", "skipped") else None
     except (OSError, ValueError):
         return None
+
+
+def installer_hint(method, version):
+    """The installer command for how the server was installed, as one sentence (never the bare `sudo server/install.sh`: a full reinstall)."""
+    folder = "`sudo server/install.sh --refresh-updater` from the unpacked release folder"
+    oneline = f"`sudo bash get-ocw.sh --refresh-updater --version {version}`"
+    if method == "get-ocw":
+        return oneline + "."
+    if method == "release-folder":
+        return folder + "."
+    return f"{oneline} (installed with get-ocw.sh) or {folder} (installed from a release folder)."

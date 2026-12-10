@@ -193,6 +193,7 @@ class HealthMonitor(object):
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
+        self.refresh_state_fn = None                        # tests inject the refresh state (default: the root updater's file)
         self.systemd_dir = "/etc/systemd/system"         # where the updater's managed drop-in for the service lives (tests move it)
         self._upgraded_from = None                       # set at start when the updater's own record says this start is an upgrade
 
@@ -1295,6 +1296,7 @@ class HealthMonitor(object):
         self._eval_archive_alert(now)
         self._eval_maintenance_flag(run, now)
         self._eval_service_settings(run, now)
+        self._eval_updater_files(now)
         try:
             from server.updater import service
             data = service.load()
@@ -1361,6 +1363,24 @@ class HealthMonitor(object):
         else:
             self._set(key, label, "updater", "warning", "Service settings: not applied yet (open-file limit %d)." % limit,
                       TODO["service_settings"], now)
+
+    def _eval_updater_files(self, now):
+        """The updater's own units and command (updater self-refresh): Warning, with the one command, while a refresh failed or was skipped; absent on a
+        server where no refresh was ever recorded."""
+        try:
+            from server.updater import service as _svc
+            st = (self.refresh_state_fn or _svc.refresh_state)()
+        except Exception:
+            return
+        if not st:
+            return
+        key, label = "updater.files", "Updater files"
+        if st["state"] == "ok":
+            self._set(key, label, "updater", "ok", "The updater's own files are current (refreshed for %s)." % (st.get("version") or "the installed release"), now=now)
+            return
+        reason = (st.get("message") or "no reason recorded").rstrip(".")
+        self._set(key, label, "updater", "warning", "The updater's own files are older than this release needs (%s)." % reason, TODO["updater_files"], now,
+                  logs_filter="component=updater")
 
     # -- runtime
     def _eval_runtime(self, now):

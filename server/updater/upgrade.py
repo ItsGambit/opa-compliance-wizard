@@ -337,11 +337,16 @@ def _manifest_view(raw, version):
                                "description": _cap_text(item.get("description") or item.get("summary"), 200)})
     num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10 ** 6 else None  # noqa: E731
     excerpt = _cap_text(m.get("changelog_excerpt"), 2000)
-    return {"min_upgrade_from": _cap_text(m.get("min_upgrade_from"), 20), "downtime_estimate_seconds": num(m.get("downtime_estimate_seconds")),
+    return {"version": version, "min_upgrade_from": _cap_text(m.get("min_upgrade_from"), 20), "downtime_estimate_seconds": num(m.get("downtime_estimate_seconds")),
             "migrations": migrations, "expected_schema_version": num(m.get("expected_schema_version")),
             "changelog_excerpt": excerpt, "nginx_template_changed": m.get("nginx_template_changed") is True,
             "activator_version": _cap_text(m.get("activator_version"), 20), "built_at": _cap_text(m.get("built_at"), 30),
-            "min_python": _cap_text(m.get("min_python"), 12), "min_sqlite": _cap_text(m.get("min_sqlite"), 12)}
+            "min_python": _cap_text(m.get("min_python"), 12), "min_sqlite": _cap_text(m.get("min_sqlite"), 12),
+            # updater self-refresh: what the release says about the units, the ocw-updater command and the installer
+            "install_sh_min_version": _cap_text(m.get("install_sh_min_version"), 20), "requires_install_sh": m.get("requires_install_sh") is True,
+            "install_sh_operator_version": _cap_text(m.get("install_sh_operator_version"), 20),
+            "updater_refresh_version": (m.get("updater_refresh") or {}).get("version") if isinstance(m.get("updater_refresh"), dict)
+            and isinstance((m.get("updater_refresh") or {}).get("version"), int) and not isinstance((m.get("updater_refresh") or {}).get("version"), bool) else None}
 
 
 def _vtuple(text, default):
@@ -366,6 +371,113 @@ def _utc_hm(text):
         return datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").strftime("%H:%M")
     except ValueError:
         return None
+
+
+REFRESH_SCHEMAS = (1,)   # the layouts of `updater_refresh` this application knows about (the root updater knows its own list)
+
+
+def updater_records():
+    """What the root updater's config.json says about the installer and the units (root-owned, world-readable): install_sh_version,
+    updater_files_version, self_refresh, install_method. {} when unreadable."""
+    opt = opt_dir()
+    if opt is None:
+        return {}
+    try:
+        with open(opt / "updater" / "config.json", encoding="utf-8") as fh:
+            c = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return c if isinstance(c, dict) else {}
+
+
+def refresh_helper_installed():
+    """The helper unit is a file in the unit directory (the root updater also asks systemd whether it is loaded; this is the part a web page can see)."""
+    return os.path.isfile(os.path.join(os.environ.get("OPA_SYSTEMD_DIR") or "/etc/systemd/system", "ocw-refresh.service"))
+
+
+def installer_command(method, version):
+    """The command that runs the installer for how this server was installed (never the bare `sudo server/install.sh`: that is a full reinstall)."""
+    folder = "`sudo server/install.sh --refresh-updater` from the unpacked release folder"
+    oneline = f"`sudo bash get-ocw.sh --refresh-updater --version {version}`"
+    if method == "get-ocw":
+        return oneline
+    if method == "release-folder":
+        return folder
+    return f"{oneline} if it was installed with get-ocw.sh, or {folder} if it was installed from a release folder"
+
+
+def _vt(text):
+    try:
+        return tuple(int(p) for p in str(text).split("."))
+    except ValueError:
+        return None
+
+
+def installer_decision(manifest, version, records, capable):
+    """The same rule as the root updater's install_sh_decision (a test pins them to each other on one table), so the approval screen can say what will
+    happen: ("proceed"|"refresh"|"refuse", reason)."""
+    need = (manifest or {}).get("install_sh_min_version")
+    if need is None:
+        if not (manifest or {}).get("requires_install_sh"):
+            return "proceed", None
+        need = version
+    need_t = _vt(need)
+    if need_t is None:
+        return "refuse", "bad_min"
+    have = [t for t in (_vt(records.get("install_sh_version")) if records.get("install_sh_version") else None,
+                        _vt(records.get("updater_files_version")) if records.get("updater_files_version") else None) if t is not None]
+    if have and max(have) >= need_t:
+        return "proceed", None
+    if (manifest or {}).get("updater_refresh_version") not in REFRESH_SCHEMAS:
+        return "refuse", "no_refresh_block"
+    if not capable:
+        return "refuse", "not_capable"
+    if records.get("self_refresh", "on") != "on":
+        return "refuse", "switch_off"
+    operator_t = _vt((manifest or {}).get("install_sh_operator_version"))
+    isv = _vt(records.get("install_sh_version")) if records.get("install_sh_version") else None
+    if operator_t is None:
+        return "refuse", "operator_unknown"
+    if isv is None or isv < operator_t:
+        return "refuse", "operator_needed"
+    return "refresh", None
+
+
+_INSTALLER_WHY = {
+    "not_capable": "This server's updater cannot refresh its own files itself yet.",
+    "no_refresh_block": "This release was not built for the updater to refresh its own files.",
+    "switch_off": "The updater's own refresh is switched off on this server.",
+    "operator_needed": "This release also changes something only the installer does.",
+    "operator_unknown": "This release does not say whether the installer is needed.",
+    "bad_min": "This release's installer requirement is not readable.",
+}
+
+
+def installer_step(manifest, version):
+    """The preflight line about the units and the ocw-updater command, or None when this release changes nothing there (or says nothing)."""
+    records = updater_records()
+    decision, why = installer_decision(manifest, version, records, refresh_helper_installed())
+    if decision == "proceed":
+        return None
+    if decision == "refresh":
+        return {"id": "installer", "ok": True,
+                "text": "This release also updates the updater's own files (the systemd units and the ocw-updater command). The updater does it itself after "
+                        "the upgrade has passed its health checks, and undoes it if anything fails. You do not need to run the installer."}
+    need = (manifest or {}).get("install_sh_min_version") or version
+    have = records.get("install_sh_version") or ""
+    return {"id": "installer", "ok": False,
+            "text": f"{version} needs installer version {need} or newer; this server's installer is {have or 'not recorded'}. {_INSTALLER_WHY.get(why, '')} "
+                    f"Run {installer_command(records.get('install_method'), version)} on the server first (it touches no data), then check again."}
+
+
+def updater_files_view():
+    """The state of the updater's own units and command for the Updates page: only when a refresh failed or was skipped (None otherwise)."""
+    st = service.refresh_state()
+    if not st or st["state"] == "ok":
+        return None
+    records = updater_records()
+    return {"state": st["state"], "message": st["message"], "version": st["version"], "at": st["at"], "command": "sudo ocw-updater refresh-updater",
+            "installer_command": installer_command(records.get("install_method"), st["version"] or "X.Y.Z")}
 
 
 def preflight(manifest, size, ctx, now):
@@ -434,6 +546,9 @@ def preflight(manifest, size, ctx, now):
                               "5.53.0: it would restart the gate, the gate would fail to start, and the upgrade and its automatic rollback would both fail. "
                               f"Run `{GATE_REFRESH_COMMAND}` on the server first (it refreshes the updater and touches no data), or finish the "
                               "gate setup, then upgrade."})
+    step = installer_step(manifest or {}, (manifest or {}).get("version") or ctx.get("version") or "X.Y.Z")
+    if step:
+        items.append(step)
     st = updater_state()
     if st["ready"]:
         act = st["activator"]

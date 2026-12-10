@@ -21,6 +21,7 @@ import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
 import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
 import { ProgressCard, WhileRestarting } from './upgrade/ProgressCard'
 import { ClosedFailureLine, FailureCards, SuccessCards } from './upgrade/ResultCards'
+import { UpdaterFilesNotice } from './upgrade/UpdaterFilesNotice'
 import { EventsCard, ScheduledCard } from './upgrade/ScheduledCard'
 import { ScheduleDialog, type ScheduleChoice } from './upgrade/ScheduleDialog'
 import { ApprovalTravels, StartingCard } from './upgrade/StartingCard'
@@ -582,6 +583,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
               onSecondApproval={() => { setMode('second'); setView('confirm') }} />)
         : sched?.status !== 'scheduled' && <StatusCard status={status} onCheckNow={() => checkNow.mutate()} checking={checkNow.isPending} disabled={busy} />}
       {failureClosed && run && <ClosedFailureLine run={run} status={status} />}
+      {!isLocal && <UpdaterFilesNotice status={status} />}
       {isLocal && state !== 'update_available' && <LocalModeCard status={status} />}
       {pending && !pending.mine && state !== 'update_available' && (
         <section className="card p-4 border-accent/50">
