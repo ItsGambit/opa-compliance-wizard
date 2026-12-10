@@ -7,7 +7,7 @@ import { formatDateTime } from '../../utils/format'
 import { REPO_SECURITY_URL, UPDATER_REFRESH_COMMAND } from '../../utils/links'
 import { formatBytes } from '../../utils/upgrade'
 import {
-  UPGRADE_STEPS, HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
+  UPGRADE_STEPS, STEP_DOING, failureTotal, HEALTH_CHECK_LABELS, HEALTH_CHECK_ORDER, HEALTH_CHECK_SHORT, clockIn, dateTimeIn, describeReason, formatDuration, serverZoneOf, shortSha, stampFromName, browserZone, migrationsText,
 } from '../../utils/upgradeFlow'
 import { bundleCoolingDown, openAuditLogFor } from '../../utils/upgradeRequested'
 import { RunReportCard, StepSummary } from './FinishedCard'
@@ -131,12 +131,13 @@ export function ClosedFailureLine({ run, status }: { run: UpgradeRun; status: Up
   const [open, setOpen] = useState(false)
   const step = run.failed_step ?? run.failure?.step
   const at = UPGRADE_STEPS.findIndex(s => s.id === step)
-  const stepWords = step ? (UPGRADE_STEPS[at]?.title ?? step.replace(/_/g, ' ')) : null      // the step's name as the Updates page shows it, not its code
+  const doing = step ? (STEP_DOING[step] ?? `the step ${step.replace(/_/g, ' ')} was running`) : null      // in words, not the step's code, and not a finished-state title
+  const again = failureTotal(status) < 2
   const beforeSwitch = at >= 0 && at < UPGRADE_STEPS.findIndex(s => s.id === 'switching')
   return (
     <section className="flex flex-col gap-5" aria-label="Closed failed upgrade">
       <p className="m-0 text-xs text-text-dim flex items-center gap-2 flex-wrap" role="status">
-        <span>Closed: the upgrade to {run.version_to} failed{stepWords ? <> at the step <strong className="text-text">{stepWords}</strong></> : null}{beforeSwitch ? ', before anything was switched' : ''}. It can be tried again.</span>
+        <span>Closed: the upgrade to {run.version_to} {doing ? <>stopped while {doing}</> : 'failed'}{beforeSwitch ? ', before anything was switched' : ''}. {again ? 'It can be tried again.' : 'Two upgrades have failed, so the Upgrade button stays off: send the support bundle to the maintainers.'}</span>
         <button type="button" className="btn-secondary !text-text-dim min-h-11 sm:min-h-8" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
       </p>
       {open && <><FailureCards run={run} status={status} /><RunReportCard run={run.correlation_id} /></>}
@@ -219,7 +220,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                   : rolled
                     ? <li><strong className="text-text">The rollback put the previous code back.</strong> What the checks found about the archive is on the Archive line in Run details. Syncs continue.</li>
                     : <li><strong className="text-text">Nothing was switched, so there was nothing to roll back.</strong> The previous code kept running the whole time. Syncs continue.</li>}
-                <li>{run.operator_closed_at ? <>This failure is closed, so {run.version_to} can be tried again. </> : <>{run.version_to} will not be retried until an admin clears this failure. </>}{total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: contact the maintainers with the bundle.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
+                <li>{run.operator_closed_at ? (total >= 2 ? <>This failure is closed. </> : <>This failure is closed, so {run.version_to} can be tried again. </>) : <>{run.version_to} will not be retried until an admin clears this failure. </>}{total >= 2 ? 'Two upgrades have failed, so the Upgrade button stays off: send the support bundle to the maintainers.' : 'After two failures the Upgrade button stays off: contact the maintainers with the bundle.'}</li>
               </ul>
             )}
           </div>
@@ -267,7 +268,7 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                   {operator
                     ? <>An operator must act first; once the server is healthy again, clear the failure there: <code className="font-mono">sudo ocw-updater clear-failure</code>.</>
                     : run.operator_closed_at
-                      ? <>{run.version_to} can be tried again now.</>
+                      ? (total >= 2 ? null : <>{run.version_to} can be tried again now.</>)
                       : <>Clearing (step-up) allows {run.version_to} to be tried again, for example after a fixed release is out. From the server: <code className="font-mono">sudo ocw-updater clear-failure</code></>}
                   {block && <> {block}</>}
                 </p>

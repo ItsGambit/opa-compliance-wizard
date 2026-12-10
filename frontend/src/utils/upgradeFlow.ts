@@ -13,6 +13,18 @@ export const UPGRADE_STEPS: { id: string; title: string; pending: string }[] = [
   { id: 'completed', title: 'Completed', pending: 'Maintenance page removed, updater updates itself, older release pruned.' },
 ]
 
+/** What the updater was doing at each step, in the present tense, for "the upgrade stopped while ...". */
+export const STEP_DOING: Record<string, string> = {
+  validated: 'the request was being checked', downloaded: 'the release was being downloaded', staged: 'the release was being checked and staged',
+  preflight: 'the server was being checked for space and readiness', backup: 'the backup was being made', switching: 'the new release was being switched in',
+  restarting: 'the service was restarting', health_check: 'the new release was being health-checked', completed: 'the upgrade was finishing',
+}
+
+/** How many upgrades have failed in a row (two stop the Upgrade button). */
+export function failureTotal(status: UpgradeStatus): number {
+  return Object.values(status.upgrade?.failures ?? {}).reduce((n, f) => n + f.count, 0)
+}
+
 export const HEALTH_CHECK_LABELS: Record<string, string> = {
   unit_active: 'Service unit active, no restarts',
   version: '/api/version answers the new version from a new process',

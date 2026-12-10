@@ -487,15 +487,26 @@ describe('09 success and 10 failure', () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: closed }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByRole('button', { name: /Upgrade now/ })).toBeTruthy()
-    expect(screen.getByText(/Closed: the upgrade to 5.48.0 failed/)).toBeTruthy()
-    const line = screen.getByText(/Closed: the upgrade to 5.48.0 failed/).textContent ?? ''      // the step's name, not its code
-    expect(line).toBe('Closed: the upgrade to 5.48.0 failed at the step Verified and staged, before anything was switched. It can be tried again.')
+    const line = screen.getByText(/Closed: the upgrade to 5.48.0/).textContent ?? ''      // what it was doing, in words, not the step's code
+    expect(line).toBe('Closed: the upgrade to 5.48.0 stopped while the release was being checked and staged, before anything was switched. It can be tried again.')
     expect(screen.queryByText('The upgrade to 5.48.0 failed before anything was switched')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
     expect(await screen.findByText('The upgrade to 5.48.0 failed before anything was switched')).toBeTruthy()
     expect(screen.queryByText(/The rollback put the previous code back/)).toBeNull()
     expect(screen.queryByText(/Clearing \(step-up\) allows/)).toBeNull()
     expect(screen.getAllByText(/can be tried again/).length).toBeGreaterThan(0)
+  })
+
+  it('closed failure after two failed upgrades: the line and the details do not say it can be tried again, and point at the support bundle', async () => {
+    const closed = makeRun({ updated_at: new Date().toISOString(), result: 'failed', step: 'staged', reason_code: 'needs_install_sh', failed_step: 'staged', backup: null, bundle: null, operator_closed_at: new Date().toISOString() })
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(AVAILABLE({ run: closed, failures: { '5.40.0': { count: 1, last_code: 'x' }, '5.41.0': { count: 1, last_code: 'y' } } }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const line = (await screen.findByText(/Closed: the upgrade to 5.48.0/)).textContent ?? ''
+    expect(line).toContain('Two upgrades have failed, so the Upgrade button stays off: send the support bundle to the maintainers.')
+    expect(line).not.toContain('can be tried again')
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    await screen.findByText('The upgrade to 5.48.0 failed before anything was switched')
+    expect(screen.queryByText(/can be tried again/)).toBeNull()
   })
 
   it('refused before anything was switched', async () => {

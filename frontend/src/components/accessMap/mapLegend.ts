@@ -10,7 +10,7 @@ const ALL: Record<string, LegendItem> = {
   pushed: { id: 'pushed', label: 'Pushed to OPA (matched by name)', token: '--color-s3', dash: '5 4' },
   named: { id: 'named', label: 'Named in policy', token: '--map-link' },
   assignment: { id: 'assignment', label: 'Named by assignment', token: '--map-link', dash: '12 4' },
-  contains: { id: 'contains', label: 'Contains', token: '--map-contain', dash: '7 3' },
+  contains: { id: 'contains', label: 'Contains', token: '--map-contain', dash: '10 4' },
   grant: { id: 'grant', label: 'Policy grants', token: '--map-grant' },
   unknown: { id: 'unknown', label: 'Member, Okta members not fully read', token: '--map-link', dash: '3 3' },
   review: { id: 'review', label: 'To review', token: '--map-warn', dash: '1.5 4', width: 2.25 },
