@@ -7,27 +7,29 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 ### Added
 
-- Every product screenshot is now a link to a larger image. With JavaScript it opens a viewer: the image fits the window, a click or the
-  `+` key zooms to 100% (the screenshot's own pixels) and dragging moves around, `-` fits it again. Left and Right (or the Previous and Next
-  buttons) move through the screenshots on the page, Escape or Close returns to the picture you opened, and "New tab" opens the
-  image on its own (to pinch and zoom on a phone). The viewer follows the active theme and shows the caption and description. On a phone
-  it opens at full size, because the page's small version is no easier to read. Without JavaScript the picture simply opens the image file.
-- The viewer is one small script (`viewer.js`, about 6 KB) loaded only on pages with screenshots. The large image is fetched only when
-  a picture is opened; nothing else on the page gets heavier. The strict Content-Security-Policy is unchanged (no inline script or style).
-- `prep_images.py` can write a full-resolution `-x.webp` for each screenshot from a capture at twice the size
-  (`<name>-<theme>-2x.png`); the viewer uses it when it exists.
+- Every product screenshot is now a link to a larger image. With JavaScript it opens a viewer. On a wide screen the image opens at its own
+  size (100%), or at the window's width if that is narrower, and a tall screenshot scrolls down: it is never shrunk to fit the height. **Actual size**
+  (the `+` key, or a click on the image) and **Fit to window** (the `-` key) are toggle buttons, and dragging moves around. Left and Right
+  (or Previous and Next) move through the screenshots on the page; the screen reader hears "Image 2 of 12" and the first sentence of the caption; a
+  loading note shows while the next image arrives. Escape or Close returns to the picture you opened, and "New tab" opens the image on its
+  own (to pinch and zoom on a phone). The viewer follows the active theme and shows only the caption. A phone opens at actual size.
+  Without JavaScript the picture simply opens the image file.
+- The viewer is one small script (`viewer.js`, about 8 KB) loaded only on pages with screenshots. The large image is fetched only when
+  a picture is opened. The strict Content-Security-Policy is unchanged (no inline script or style).
+- `prep_images.py` writes a full-resolution `-x.webp` for each screenshot captured at twice the size (`<name>-<theme>-2x.png`); the viewer uses it.
 - A test that every screenshot has a working link per theme and that the viewer script is free of inline style, HTML strings, eval and network calls.
-
-### Known limitations
-
-- The screenshots are still the 1x captures (1440 px wide at most), so zooming to 100% shows their real pixels, not more detail. A 2x
-  recapture from the lab is needed for sharper text; the viewer and `prep_images.py` are ready for it.
-
-## 0.5.1 (2026-12-10)
 
 ### Changed
 
-- The site points at release 5.63.0: the Download button, the version shown and the guides (read at the `v5.63.0` tag).
+- The two Access map screenshots are new, from release 5.63.0 (lanes, the answer sentence, "Not counted", one card for a pushed group) in light,
+  dark and bold, with 2x versions for the viewer (about 210 KB each, loaded only when opened; 1.3 MB in all across the six). The Features text
+  describes the lanes, the answer sentence, "Not counted", the pushed-group card, stacks, the phone outline and the PNG and PDF export.
+  All data in the pictures is fictional.
+
+### Known limitations
+
+- The other screenshots are still 1x captures (1440 px wide at most), so 100% shows their real pixels, not more detail. They can be recaptured
+  the same way as the Access map.
 
 ## 0.5.0 (2026-12-10)
 

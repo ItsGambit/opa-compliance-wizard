@@ -276,7 +276,7 @@ html.no-js .theme-pick, html.no-js .copy-btn, html.no-js .menu-btn { display: no
 html[data-theme="light"] .shot picture.t-light, html[data-theme="dark"] .shot picture.t-dark, html[data-theme="bold"] .shot picture.t-bold, .shot picture.t-all { display: block; }
 .shot-open { display: none; position: relative; cursor: zoom-in; color: inherit; }
 html[data-theme="light"] .shot-open.t-light, html[data-theme="dark"] .shot-open.t-dark, html[data-theme="bold"] .shot-open.t-bold, .shot-open.t-all { display: block; }
-.shot-open::after { content: "Enlarge"; position: absolute; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: var(--slate); color: var(--bg); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; opacity: 0.9; }
+.shot-badge { position: absolute; right: 10px; bottom: 10px; padding: 4px 10px; border-radius: 999px; background: var(--slate); color: var(--bg); font-size: 0.8125rem; font-weight: 600; line-height: 1.4; opacity: 0.9; }
 .shot-open:focus-visible { outline-offset: -3px; }
 .shot-phone { max-width: 300px; margin-inline: auto; }
 .hero-shot { margin-top: clamp(36px, 5vw, 64px); }
@@ -618,25 +618,31 @@ body.soon .site-foot { padding-block: 0 28px; }
 body.soon .disclaimer { margin-top: 0; border-top: 0; padding-top: 28px; }
 .soon-row input[aria-invalid="true"] { border-color: var(--loss); border-width: 2px; }
 
-/* ── The image viewer (assets/viewer.js): a native <dialog>, so the page behind is inert, Escape closes it and focus stays inside ── */
+/* ── The image viewer (assets/viewer.js): a native <dialog>, so the page behind is inert and Escape closes it ── */
 .vw { border: 0; padding: 0; margin: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; background: var(--bg); color: var(--ink); }
 .vw::backdrop { background: rgba(8, 10, 14, 0.9); }
 .vw[open] { display: flex; flex-direction: column; }
-.vw-bar { display: flex; align-items: center; gap: 8px; padding: 8px clamp(10px, 3vw, 20px); border-bottom: 1px solid var(--line); background: var(--bg); flex: none; }
+.vw-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px clamp(10px, 3vw, 20px); border-bottom: 1px solid var(--line); background: var(--bg); flex: none; }
 .vw-count { margin-right: auto; font-size: 0.9375rem; color: var(--ink-2); font-variant-numeric: tabular-nums; padding-left: 4px; }
-.vw-btn { appearance: none; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: 0.9375rem; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
-.vw-ico { margin-right: 6px; }
+.vw-btn { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg); color: var(--ink); font: inherit; font-size: 0.9375rem; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; }
 .vw-btn:hover { background: var(--bg-alt); }
 .vw-btn[disabled] { opacity: 0.45; cursor: default; }
+.vw-btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
 .vw-btn.vw-close { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .vw-btn.vw-close:hover { background: var(--accent-hover); }
-.vw-stage { flex: 1; min-height: 0; overflow: auto; background: var(--bg-alt); display: flex; touch-action: pan-x pan-y pinch-zoom; overscroll-behavior: contain; }
+/* The picture at its own size, no wider than the window; a tall one scrolls down. */
+.vw-stage { flex: 1; min-height: 0; overflow: auto; background: var(--bg-alt); display: flex; align-items: flex-start; touch-action: pan-x pan-y pinch-zoom; overscroll-behavior: contain; position: relative; }
 .vw-stage:focus-visible { outline-offset: -4px; }
-.vw-stage img { margin: auto; display: block; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; cursor: zoom-in; user-select: none; -webkit-user-drag: none; }
-.vw.is-full .vw-stage img { max-width: none; max-height: none; cursor: grab; }
-.vw.is-full.is-panning .vw-stage img { cursor: grabbing; }
-.vw-cap { flex: none; padding: 10px clamp(14px, 3vw, 24px) 12px; border-top: 1px solid var(--line); background: var(--bg); font-size: 0.9375rem; line-height: 1.5; color: var(--ink-2); max-height: 22vh; overflow: auto; }
-.vw-cap p + p { margin-top: 4px; }
-.vw-hint { font-size: 0.8125rem; color: var(--ink-3); }
-@media (max-width: 520px) { .vw-btn .vw-lbl { display: none; } .vw-ico { margin-right: 0; } .vw-btn { padding: 0 10px; } .vw-hint { display: none; } }
+.vw-stage img { margin: 0 auto; display: block; max-width: 100%; height: auto; cursor: zoom-in; user-select: none; -webkit-user-drag: none; flex: none; }
+.vw.is-actual .vw-stage img { max-width: none; cursor: grab; }
+.vw.is-actual.is-panning .vw-stage img { cursor: grabbing; }
+.vw.is-fit .vw-stage { align-items: center; }
+.vw.is-fit .vw-stage img { max-height: 100%; object-fit: contain; }
+.vw-load { display: none; position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; padding: 10px 16px; border-radius: var(--radius); background: var(--bg); border: 1px solid var(--line); color: var(--ink-2); font-size: 0.9375rem; }
+.vw.is-loading .vw-load { display: block; }
+.vw.is-loading .vw-stage img { visibility: hidden; }
+.vw-cap { flex: none; padding: 10px clamp(14px, 3vw, 24px) 12px; border-top: 1px solid var(--line); background: var(--bg); font-size: 0.9375rem; line-height: 1.5; color: var(--ink-2); max-height: 16vh; overflow: auto; }
+.vw-hint { margin-top: 2px; font-size: 0.8125rem; color: var(--ink-3); }
+@media (hover: none) { .vw-hint { display: none; } }
+@media (max-width: 560px) { .vw-btn .vw-lbl { display: none; } .vw-bar { gap: 6px; } .vw-btn { padding: 0 8px; } }
 html.vw-lock { overflow: hidden; }

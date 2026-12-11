@@ -39,10 +39,10 @@ try:
             if not pics or [l[0] for l in links] != pics: bad_link += 1; continue
             for _, href, inner in links:
                 if not os.path.isfile(os.path.join(dist, href.lstrip("/"))): bad_link += 1
-                if not re.search(r'<img [^>]*alt="[^"]+"', inner) or "View larger image" not in inner: bad_alt += 1
+                if not re.search(r'<img [^>]*alt="[^"]+"', inner) or "shot-badge" not in inner: bad_alt += 1
     check(f"every product picture ({shots} figures) has one link per theme to an existing image", shots > 15 and bad_link == 0)
     check("every such page loads the viewer script", bad_page == 0)
-    check("every link has the picture's alt text and a 'View larger image' name", bad_alt == 0)
+    check("every link has the picture's alt text and a visible 'Enlarge' badge", bad_alt == 0)
     js = open(os.path.join(SITE, "assets", "viewer.js"), encoding="utf-8").read()
     code = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
     for pat, why in [(r"\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML", "HTML strings"), (r"\beval\s*\(|new Function", "eval"), (r"document\.write", "document.write"),
