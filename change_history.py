@@ -1,0 +1,610 @@
+"""Change history engine (5.65.0): an INDEX over the sealed configuration snapshots. It never stores a value.
+
+What is stored (audit_store migration 16): which objects OCW tracks, the last sealed copy of each tracked item with its hashes, and one
+row per (object, sealed snapshot) in which a tracked change was seen: pointers to the sealed items before and after the change and a
+summary of field names and counts. Every value a page shows is computed at read time from sealed items that are re-hashed first
+(change_history_read.py). The sealed snapshots are the evidence; this index is a finding aid and can be rebuilt (Rebuild).
+
+One engine, one direction. Live derivation, catch-up, the backfill after an upgrade and Rebuild are the same code: walk a kind's sealed
+snapshots in ascending snapshot id from a per-kind watermark (history_state.last_snapshot_id). A run:
+  * is its own step. It is never called from a capture, from record_config_snapshot, from init_db or from a request handler, and it
+    makes no network call (it imports no Okta or OPA client);
+  * is idempotent and resumable: a batch that committed is skipped next time because history_items already holds the item's hash,
+    a version cannot be written twice (unique identity index) and the watermark moves only after a snapshot is fully done;
+  * holds the write lock one batch of whole objects at a time;
+  * never infers "removed" from a failed, refused, timed-out, truncated or capped read.
+Log lines hold counts, kinds and error codes only.
+"""
+import json
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import audit_store
+import change_history_diff as dd
+
+DERIVER_VERSION = 1
+KIND_POLICIES, KIND_APPS = "okta_policies", "okta_apps"
+TRACKED_KINDS = (KIND_POLICIES, KIND_APPS)
+OBJECT_TYPES = {"okta_policy": "Okta policy", "okta_device_assurance": "Okta device assurance policy", "okta_app": "Okta app"}
+_PREFIXES = {
+    KIND_POLICIES: {"policy": ("okta_policy", "main"), "device_assurance": ("okta_device_assurance", "main")},
+    KIND_APPS: {"app": ("okta_app", "main"), "app_assignments": ("okta_app", "assignments")},
+}
+DERIVE_BUDGET_SECS = 120
+BATCH_OBJECTS = 500
+SNAPSHOTS_PER_PASS = 50
+VERSIONS_KEPT_DEFAULT, VERSIONS_KEPT_MIN, VERSIONS_KEPT_MAX = 5, 2, 100
+POLICY_LIST_CAP = 2000              # okta_apps_policies.MAX_POLICIES: a type list this long may be cut
+REBUILD_MIN_INTERVAL_SECS = 600
+_locks_guard = threading.Lock()
+_locks = {}
+
+
+def _lock_for(environment_id):
+    with _locks_guard:
+        return _locks.setdefault(environment_id, threading.Lock())
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def classify(kind, item_key):
+    """(object_type, object_id, part) for a sealed item key of a tracked kind, or None for an item that is not an object."""
+    prefix, _, rest = str(item_key).partition(":")
+    found = _PREFIXES.get(kind, {}).get(prefix)
+    return (found[0], rest, found[1]) if found and rest else None
+
+
+def _conn():
+    return audit_store._get_connection()
+
+
+# ---------------------------------------------------------------------------
+# Settings and state
+# ---------------------------------------------------------------------------
+def get_settings(environment_id):
+    """{"versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending"}; defaults when no row yet."""
+    row = _conn().execute("SELECT * FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
+    if row is None:
+        return {"versions_kept": VERSIONS_KEPT_DEFAULT, "user_history": 1, "user_floor_snapshot_id": 0, "curated_since": None, "prune_pending": 0}
+    return {k: row[k] for k in ("versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending")}
+
+
+def _ensure_settings(conn, environment_id):
+    conn.execute("INSERT OR IGNORE INTO history_settings (environment_id, versions_kept, curated_since, updated_at) VALUES (?, ?, ?, ?)",
+                 (environment_id, VERSIONS_KEPT_DEFAULT, _now_iso(), _now_iso()))
+
+
+def validate_versions_kept(value):
+    if isinstance(value, bool) or not isinstance(value, int) or not VERSIONS_KEPT_MIN <= value <= VERSIONS_KEPT_MAX:
+        raise ValueError(f"Versions kept must be a whole number from {VERSIONS_KEPT_MIN} to {VERSIONS_KEPT_MAX}.")
+    return value
+
+
+def set_versions_kept(environment_id, value):
+    """Saves N. Lowering it marks a background sweep (the next run prunes in batches); raising it takes effect for new changes, and older
+    states return only through Rebuild. Returns {"versions_kept", "previous", "rebuild_suggested"}."""
+    value = validate_versions_kept(value)
+    conn = _conn()
+    with audit_store._db_lock:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _ensure_settings(conn, environment_id)
+            prev = conn.execute("SELECT versions_kept FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()[0]
+            pruned_any = conn.execute("SELECT 1 FROM history_objects WHERE environment_id = ? AND versions_pruned > 0 LIMIT 1", (environment_id,)).fetchone()
+            conn.execute("UPDATE history_settings SET versions_kept = ?, prune_pending = CASE WHEN ? < ? THEN 1 ELSE prune_pending END, updated_at = ? "
+                         "WHERE environment_id = ?", (value, value, prev, _now_iso(), environment_id))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"versions_kept": value, "previous": prev, "rebuild_suggested": bool(value > prev and pruned_any)}
+
+
+def _state_row(conn, environment_id, kind):
+    return conn.execute("SELECT * FROM history_state WHERE environment_id = ? AND kind = ?", (environment_id, kind)).fetchone()
+
+
+def _ensure_state(conn, environment_id, kind):
+    conn.execute("INSERT OR IGNORE INTO history_state (environment_id, kind, status, deriver_version, updated_at) VALUES (?, ?, 'building', ?, ?)",
+                 (environment_id, kind, DERIVER_VERSION, _now_iso()))
+
+
+def status(environment_id):
+    """What Settings and the page show: per kind the watermark and state, whether history is still being built, and the counts."""
+    conn = _conn()
+    kinds, building, failed = {}, False, False
+    for kind in TRACKED_KINDS:
+        row = _state_row(conn, environment_id, kind)
+        newest = conn.execute("SELECT MAX(snapshot_id) FROM config_snapshots WHERE environment_id = ? AND kind = ?", (environment_id, kind)).fetchone()[0] or 0
+        st = row["status"] if row else ("building" if newest else "ready")
+        if row is None and newest:
+            st = "building"
+        if row and row["last_snapshot_id"] < newest and st == "ready":
+            st = "building"
+        kinds[kind] = {"status": st, "last_snapshot_id": row["last_snapshot_id"] if row else 0, "newest_snapshot_id": newest,
+                       "last_error_code": row["last_error_code"] if row else None, "retry_at": row["retry_at"] if row else None}
+        building = building or st == "building"
+        failed = failed or st == "failed"
+    counts = {
+        "objects": conn.execute("SELECT COUNT(*) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
+        "versions": conn.execute("SELECT COUNT(*) FROM history_versions WHERE environment_id = ? AND is_marker = 0", (environment_id,)).fetchone()[0],
+        "pruned": conn.execute("SELECT COALESCE(SUM(versions_pruned), 0) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
+    }
+    updated = conn.execute("SELECT MAX(updated_at) FROM history_state WHERE environment_id = ?", (environment_id,)).fetchone()[0]
+    return {"state": "failed" if failed else "building" if building else "ready", "kinds": kinds, "counts": counts, "updated_at": updated,
+            "settings": get_settings(environment_id)}
+
+
+def environments_to_derive():
+    """Environment ids with a tracked kind that has snapshots above its watermark (and is not waiting for a retry). Two small indexed reads
+    per environment; used by the scheduler tick."""
+    conn = _conn()
+    out = []
+    now = _now_iso()
+    for (env,) in conn.execute("SELECT DISTINCT environment_id FROM config_snapshots WHERE kind IN (?, ?)", TRACKED_KINDS).fetchall():
+        for kind in TRACKED_KINDS:
+            newest = conn.execute("SELECT MAX(snapshot_id) FROM config_snapshots WHERE environment_id = ? AND kind = ?", (env, kind)).fetchone()[0] or 0
+            row = _state_row(conn, env, kind)
+            if row is not None and row["status"] == "off":
+                continue
+            if newest and (row is None or row["last_snapshot_id"] < newest) and (row is None or not row["retry_at"] or row["retry_at"] <= now):
+                out.append(env)
+                break
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Unchanged reads (OCW's own log; not sealed)
+# ---------------------------------------------------------------------------
+def _record_unchanged_read(conn, environment_id, kind):
+    """A read that found the kind unchanged stores no snapshot; its time is kept beside the archive as the latest value per kind. Copy it
+    into history_reads when it is newer than the newest stored snapshot (so every daily read leaves one row)."""
+    try:
+        import create_secret_folders as engine
+        read_at = engine.get_apps_policies_last_read_kinds(environment_id).get(kind)
+    except Exception:
+        return
+    stamp = audit_store._canonical_published(read_at) if isinstance(read_at, str) else None
+    if not stamp:
+        return
+    newest = conn.execute("SELECT snapshot_id, captured_at, status FROM config_snapshots WHERE environment_id = ? AND kind = ? "
+                          "ORDER BY snapshot_id DESC LIMIT 1", (environment_id, kind)).fetchone()
+    if newest is None or newest["status"] != "ok" or stamp <= newest["captured_at"]:
+        return
+    with audit_store._db_lock:
+        conn.execute("INSERT OR IGNORE INTO history_reads (environment_id, kind, read_at, snapshot_id) VALUES (?, ?, ?, ?)",
+                     (environment_id, kind, stamp, newest["snapshot_id"]))
+        conn.commit()
+
+
+def _windows(conn, environment_id, kind, snapshot_id, seen_at, floor):
+    """(window_from, basis, sealed_window_from, previous ok snapshot id). The sealed bound is the previous ok snapshot of the kind; the read
+    bound is the latest unchanged read after it that matched it."""
+    prev = conn.execute("SELECT snapshot_id, captured_at FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' "
+                        "AND snapshot_id < ? AND snapshot_id >= ? ORDER BY snapshot_id DESC LIMIT 1", (environment_id, kind, snapshot_id, floor)).fetchone()
+    if prev is None:
+        return seen_at, "snapshot", None, None
+    read = conn.execute("SELECT MAX(read_at) FROM history_reads WHERE environment_id = ? AND kind = ? AND snapshot_id = ? AND read_at < ?",
+                        (environment_id, kind, prev["snapshot_id"], seen_at)).fetchone()[0]
+    if read and read > prev["captured_at"]:
+        return read, "read", prev["captured_at"], prev["snapshot_id"]
+    return prev["captured_at"], "snapshot", prev["captured_at"], prev["snapshot_id"]
+
+
+# ---------------------------------------------------------------------------
+# One snapshot
+# ---------------------------------------------------------------------------
+def _item(conn, environment_id, snapshot_id, item_key):
+    row = conn.execute("SELECT sha, json FROM config_snapshot_items WHERE snapshot_id = ? AND environment_id = ? AND item_key = ?",
+                       (snapshot_id, environment_id, item_key)).fetchone()
+    if row is None:
+        return None, None
+    try:
+        return json.loads(row["json"]), row["sha"]
+    except ValueError:
+        return None, row["sha"]
+
+
+def _complete(kind, meta, item_count):
+    """True when this read lists everything of its kind, so an item missing from it is really gone. A kind read with any unreadable list,
+    a capped list or an unavailable type is treated as incomplete as a whole (a removal is then found by the next complete read)."""
+    if item_count == 0 or not isinstance(meta, dict):
+        return False
+    if kind == KIND_APPS:
+        return not meta.get("apps_truncated")
+    if kind == KIND_POLICIES:
+        unreadable = [u for u in meta.get("unreadable") or [] if isinstance(u, dict) and u.get("part") in ("policy_list", "device_assurances")]
+        return not unreadable and not meta.get("unavailable_types") and int(meta.get("policies_total") or 0) < POLICY_LIST_CAP
+    return False
+
+
+def _erased(conn, environment_id, object_type, object_id, settings):
+    """THE one check every write path calls before it touches an object: an erased object is never derived again."""
+    if conn.execute("SELECT 1 FROM history_erasures WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                    (environment_id, object_type, object_id)).fetchone():
+        return True
+    return False
+
+
+def _prune_object(conn, environment_id, object_type, object_id, keep_changes):
+    """Keeps the newest `keep_changes` (= N - 1) change rows; deletes older ones and the markers older than the oldest kept one. Index rows only."""
+    rows = conn.execute("SELECT version_id, seen_at FROM history_versions WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 0 "
+                        "ORDER BY seen_at DESC, snapshot_id DESC, version_id DESC", (environment_id, object_type, object_id)).fetchall()
+    if len(rows) <= keep_changes:
+        return 0
+    drop = rows[keep_changes:]
+    oldest_kept = rows[keep_changes - 1]["seen_at"] if keep_changes else None
+    conn.executemany("DELETE FROM history_versions WHERE version_id = ?", [(r["version_id"],) for r in drop])
+    if oldest_kept:
+        conn.execute("DELETE FROM history_versions WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 1 AND seen_at < ?",
+                     (environment_id, object_type, object_id, oldest_kept))
+    conn.execute("UPDATE history_objects SET versions_pruned = versions_pruned + ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                 (len(drop), environment_id, object_type, object_id))
+    return len(drop)
+
+
+def _insert_version(conn, environment_id, object_type, object_id, kind, snap, change, is_marker, win, parts, summary):
+    cur = conn.execute(
+        "INSERT INTO history_versions (environment_id, object_type, object_id, kind, snapshot_id, change, is_marker, seen_at, window_from, window_basis, "
+        "sealed_window_from, parts_json, summary_json, deriver_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (environment_id, object_type, object_id, snapshot_id) DO NOTHING",
+        (environment_id, object_type, object_id, kind, snap["snapshot_id"], change, 1 if is_marker else 0, snap["captured_at"], win[0], win[1], win[2],
+         audit_store._canonical_json(parts), audit_store._canonical_json(summary), DERIVER_VERSION))
+    return cur.rowcount > 0
+
+
+def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, settings, stats):
+    """One object's changed items of this snapshot -> history_items, history_objects and at most one history_versions row. Runs inside the
+    caller's transaction."""
+    if _erased(conn, environment_id, object_type, object_id, settings):
+        stats["erased"] += 1
+        return
+    existing = {r["item_key"]: r for r in conn.execute(
+        "SELECT * FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id))}
+    obj_row = conn.execute("SELECT * FROM history_objects WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                           (environment_id, object_type, object_id)).fetchone()
+    parts, summary_ops, unknown_all, net, newly_unknown_all = [], [], set(), set(), set()
+    name = None
+    item_rows = []
+    for part, item_key, sha in changed:
+        obj, got_sha = _item(conn, environment_id, snap["snapshot_id"], item_key)
+        if obj is None or got_sha != sha:
+            stats["unreadable_items"] += 1       # a stored item that does not parse or changed under us: leave it for the next run
+            continue
+        sections, unknown, item_name = dd.project(object_type, part, obj)
+        if part == "main" and item_name:
+            name = item_name
+        prev = existing.get(item_key)
+        prev_state = json.loads(prev["tracked_sha"]) if prev is not None else None
+        cur_state = dd.tracked_state(sections, unknown, snap["snapshot_id"], prev_state)
+        item_rows.append((part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown))
+    if not item_rows:
+        return
+    version_parts, ops_all = [], []
+    for part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown in item_rows:
+        if prev is None or not prev["present"]:
+            version_parts.append({"part": part, "item_key": item_key, "after_sha": sha, "before_snapshot_id": None, "before_sha": None})
+            unknown_all |= set(unknown)
+            continue
+        changed_sections, newly_unknown = dd.compare_state(prev_state, cur_state)
+        newly_unknown_all |= set(newly_unknown)
+        unknown_all |= set(cur_state["u"])
+        if not changed_sections:
+            continue
+        before_obj, before_sha = _item(conn, environment_id, prev["snapshot_id"], item_key)
+        entry = {"part": part, "item_key": item_key, "after_sha": sha, "before_snapshot_id": prev["snapshot_id"], "before_sha": prev["item_sha"],
+                 "sections": changed_sections}
+        # a section carried across an unreadable stretch: its "before" is the last copy that read it in full, which may be an older item
+        carried = {}
+        for sec in changed_sections:
+            full = (prev_state.get("f") or {}).get(sec)
+            if full and full != prev["snapshot_id"] and sec in (prev_state.get("u") or []):
+                old, old_sha = _item(conn, environment_id, full, item_key)
+                if old is not None:
+                    osec, ounk, _n = dd.project(object_type, part, old)
+                    if sec in osec:
+                        carried[sec] = osec[sec]
+                        entry.setdefault("before_full", {})[sec] = {"snapshot_id": full, "sha": old_sha}
+                        net.add(sec)
+        res = dd.diff_sections(object_type, part, before_obj, obj, sections=changed_sections, before_sections=carried or None)
+        ops_all += res["ops"]
+        version_parts.append(entry)
+    existing_object = obj_row is not None
+    change = None
+    summary = None
+    if not existing_object:
+        conn.execute("INSERT INTO history_objects (environment_id, object_type, object_id, name, name_fold, state, first_seen_at, first_snapshot_id, "
+                     "first_is_baseline, last_change_at, versions_pruned) VALUES (?, ?, ?, ?, ?, 'present', ?, ?, ?, ?, 0)",
+                     (environment_id, object_type, object_id, name, (name or "").lower(), snap["captured_at"], snap["snapshot_id"], 1 if first else 0,
+                      None if first else snap["captured_at"]))
+        stats["objects"] += 1
+        if not first:
+            change, summary = "added", dd.summarise([], unknown_all, extra={"added": True})
+    else:
+        returned = obj_row["state"] == "removed"
+        if returned:
+            change, summary = "added", dd.summarise(ops_all, unknown_all, net, {"added": True, "returned": True})
+            version_parts = [p for p in version_parts] or [{"part": p[0], "item_key": p[1], "after_sha": p[2], "before_snapshot_id": None, "before_sha": None} for p in item_rows]
+        elif version_parts and any(p.get("sections") for p in version_parts):
+            change, summary = "changed", dd.summarise(ops_all, unknown_all, net)
+        elif newly_unknown_all:
+            marker_parts = [{"part": p[0], "item_key": p[1], "after_sha": p[2]} for p in item_rows]
+            if _insert_version(conn, environment_id, object_type, object_id, kind, snap, "became_unreadable", True, win, marker_parts,
+                               dd.summarise([], newly_unknown_all)):
+                stats["markers"] += 1
+    if change:
+        if _insert_version(conn, environment_id, object_type, object_id, kind, snap, change, False, win, version_parts, summary):
+            stats["versions"] += 1
+        conn.execute("UPDATE history_objects SET last_change_at = ?, state = 'present' WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                     (snap["captured_at"], environment_id, object_type, object_id))
+        stats["pruned"] += _prune_object(conn, environment_id, object_type, object_id, settings["versions_kept"] - 1)
+    if name:
+        conn.execute("UPDATE history_objects SET name = ?, name_fold = ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                     (name, name.lower(), environment_id, object_type, object_id))
+    for part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown in item_rows:
+        full = snap["snapshot_id"] if not unknown else (prev["full_read_snapshot_id"] if prev else None)
+        conn.execute(
+            "INSERT INTO history_items (environment_id, kind, item_key, object_type, object_id, part, item_sha, snapshot_id, tracked_sha, capture_format, present, "
+            "full_read_snapshot_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?) "
+            "ON CONFLICT (environment_id, kind, item_key) DO UPDATE SET item_sha = excluded.item_sha, snapshot_id = excluded.snapshot_id, "
+            "tracked_sha = excluded.tracked_sha, capture_format = excluded.capture_format, present = 1, full_read_snapshot_id = excluded.full_read_snapshot_id",
+            (environment_id, kind, item_key, object_type, object_id, part, sha, snap["snapshot_id"], audit_store._canonical_json(cur_state),
+             dd.CAPTURE_FORMAT, full))
+
+
+def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_end, stats, clock):
+    """True when the snapshot is fully derived (the caller then advances the watermark)."""
+    snapshot_id = snap["snapshot_id"]
+    first = conn.execute("SELECT 1 FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' AND snapshot_id < ? AND snapshot_id >= ? LIMIT 1",
+                         (environment_id, kind, snapshot_id, floor)).fetchone() is None
+    win = _windows(conn, environment_id, kind, snapshot_id, snap["captured_at"], floor)
+    # changed or new items: one anti-join on keys and hashes; no JSON is read here
+    rows = conn.execute(
+        "SELECT i.item_key, i.sha FROM config_snapshot_items i LEFT JOIN history_items h ON h.environment_id = i.environment_id AND h.kind = ? "
+        "AND h.item_key = i.item_key WHERE i.snapshot_id = ? AND i.environment_id = ? AND (h.item_sha IS NULL OR h.item_sha != i.sha OR h.present = 0)",
+        (kind, snapshot_id, environment_id)).fetchall()
+    groups = {}
+    for r in rows:
+        c = classify(kind, r["item_key"])
+        if c:
+            groups.setdefault((c[0], c[1]), []).append((c[2], r["item_key"], r["sha"]))
+    objects = sorted(groups.items())
+    for start in range(0, len(objects), BATCH_OBJECTS):
+        if clock() > budget_end:
+            return False
+        with audit_store._db_lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
+                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, settings, stats)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    meta = None
+    try:
+        meta = json.loads(snap["meta_json"]) if snap["meta_json"] else None
+    except ValueError:
+        pass
+    if not first and _complete(kind, meta, snap["item_count"]):
+        gone = conn.execute(
+            "SELECT h.item_key, h.object_type, h.object_id FROM history_items h WHERE h.environment_id = ? AND h.kind = ? AND h.present = 1 AND NOT EXISTS "
+            "(SELECT 1 FROM config_snapshot_items i WHERE i.snapshot_id = ? AND i.environment_id = h.environment_id AND i.item_key = h.item_key)",
+            (environment_id, kind, snapshot_id)).fetchall()
+        by_object = {}
+        for r in gone:
+            by_object.setdefault((r["object_type"], r["object_id"]), []).append(r["item_key"])
+        for start in range(0, len(by_object), BATCH_OBJECTS):
+            if clock() > budget_end:
+                return False
+            with audit_store._db_lock:
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    for (otype, oid), keys in list(by_object.items())[start:start + BATCH_OBJECTS]:
+                        _apply_removal(conn, environment_id, kind, snap, otype, oid, keys, win, settings, stats)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+    return True
+
+
+def _apply_removal(conn, environment_id, kind, snap, object_type, object_id, gone_keys, win, settings, stats):
+    """An object leaves only when EVERY one of its tracked items is missing from a complete read; a part missing alone is a partial read."""
+    if _erased(conn, environment_id, object_type, object_id, settings):
+        return
+    present = [r["item_key"] for r in conn.execute("SELECT item_key FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1",
+                                                   (environment_id, object_type, object_id))]
+    if set(present) - set(gone_keys):
+        return
+    parts = []
+    for r in conn.execute("SELECT item_key, part, item_sha, snapshot_id FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1",
+                          (environment_id, object_type, object_id)).fetchall():
+        parts.append({"part": r["part"], "item_key": r["item_key"], "after_sha": None, "before_snapshot_id": r["snapshot_id"], "before_sha": r["item_sha"]})
+    conn.execute("UPDATE history_items SET present = 0 WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id))
+    conn.execute("UPDATE history_objects SET state = 'removed', last_change_at = ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
+                 (snap["captured_at"], environment_id, object_type, object_id))
+    if _insert_version(conn, environment_id, object_type, object_id, kind, snap, "removed", False, win, parts, {"removed": True}):
+        stats["versions"] += 1
+    stats["pruned"] += _prune_object(conn, environment_id, object_type, object_id, settings["versions_kept"] - 1)
+
+
+# ---------------------------------------------------------------------------
+# A run
+# ---------------------------------------------------------------------------
+def _backoff(fail_count):
+    return _now_iso_plus(min(300 * (2 ** max(fail_count - 1, 0)), 6 * 3600))
+
+
+def _now_iso_plus(seconds):
+    return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _set_state(conn, environment_id, kind, **fields):
+    cols = ", ".join(f"{k} = ?" for k in fields)
+    with audit_store._db_lock:
+        conn.execute(f"UPDATE history_state SET {cols}, updated_at = ? WHERE environment_id = ? AND kind = ?", (*fields.values(), _now_iso(), environment_id, kind))
+        conn.commit()
+
+
+def _derive_kind(conn, environment_id, kind, settings, budget_end, stats, clock, force):
+    with audit_store._db_lock:
+        _ensure_state(conn, environment_id, kind)
+        conn.commit()
+    state = _state_row(conn, environment_id, kind)
+    if state["status"] == "off":
+        return
+    if not force and state["retry_at"] and state["retry_at"] > _now_iso():
+        return
+    _record_unchanged_read(conn, environment_id, kind)
+    floor = state["floor_snapshot_id"]
+    target = conn.execute("SELECT MAX(snapshot_id) FROM config_snapshots WHERE environment_id = ? AND kind = ?", (environment_id, kind)).fetchone()[0] or 0
+    _set_state(conn, environment_id, kind, target_snapshot_id=target)
+    last = state["last_snapshot_id"]
+    done = True
+    while True:
+        snaps = conn.execute("SELECT * FROM config_snapshots WHERE environment_id = ? AND kind = ? AND snapshot_id > ? AND snapshot_id >= ? "
+                             "ORDER BY snapshot_id LIMIT ?", (environment_id, kind, last, floor, SNAPSHOTS_PER_PASS)).fetchall()
+        if not snaps:
+            break
+        for snap in snaps:
+            if clock() > budget_end:
+                done = False
+                break
+            if snap["status"] == "ok":
+                if not _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_end, stats, clock):
+                    done = False
+                    break
+                stats["snapshots"] += 1
+            last = snap["snapshot_id"]      # a refused or failed read advances the watermark and writes nothing
+            _set_state(conn, environment_id, kind, last_snapshot_id=last)
+        if not done:
+            break
+    _set_state(conn, environment_id, kind, status="ready" if done else "building", fail_count=0, last_error_code=None, retry_at=None,
+               deriver_version=DERIVER_VERSION)
+    stats["building"] = stats.get("building", False) or not done
+
+
+def derive(environment_id, budget_secs=DERIVE_BUDGET_SECS, clock=time.monotonic, force=False):
+    """The one step: derive every tracked kind of one environment from its watermark. Returns counts {"snapshots","versions","markers",
+    "objects","pruned","building","busy","failed"}; never raises for a derivation failure (it records an error code and a retry time)."""
+    stats = {"snapshots": 0, "versions": 0, "markers": 0, "objects": 0, "pruned": 0, "erased": 0, "unreadable_items": 0, "building": False, "busy": False, "failed": False}
+    lock = _lock_for(environment_id)
+    if not lock.acquire(blocking=False):
+        stats["busy"] = True
+        return stats
+    conn = _conn()
+    try:
+        with audit_store._db_lock:
+            _ensure_settings(conn, environment_id)
+            conn.commit()
+        settings = get_settings(environment_id)
+        if settings["prune_pending"]:
+            _sweep_prune(conn, environment_id, settings, clock() + 30, clock, stats)
+        budget_end = clock() + budget_secs
+        for kind in TRACKED_KINDS:
+            try:
+                _derive_kind(conn, environment_id, kind, settings, budget_end, stats, clock, force)
+            except Exception as exc:
+                stats["failed"] = True
+                row = _state_row(conn, environment_id, kind)
+                fails = (row["fail_count"] if row else 0) + 1
+                with audit_store._db_lock:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                _ensure_failed(conn, environment_id, kind, fails, type(exc).__name__)
+    finally:
+        lock.release()
+    return stats
+
+
+def _ensure_failed(conn, environment_id, kind, fails, code):
+    with audit_store._db_lock:
+        _ensure_state(conn, environment_id, kind)
+        conn.execute("UPDATE history_state SET status = 'failed', fail_count = ?, last_error_code = ?, retry_at = ?, updated_at = ? WHERE environment_id = ? AND kind = ?",
+                     (fails, code[:64], _backoff(fails), _now_iso(), environment_id, kind))
+        conn.commit()
+
+
+def _sweep_prune(conn, environment_id, settings, budget_end, clock, stats):
+    """After N was lowered: prune every object in batches (primary-key order). Clears the flag when finished."""
+    keep = settings["versions_kept"] - 1
+    over = conn.execute("SELECT object_type, object_id FROM history_versions WHERE environment_id = ? AND is_marker = 0 GROUP BY object_type, object_id "
+                        "HAVING COUNT(*) > ?", (environment_id, keep)).fetchall()
+    for start in range(0, len(over), BATCH_OBJECTS):
+        if clock() > budget_end:
+            return
+        with audit_store._db_lock:
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                for r in over[start:start + BATCH_OBJECTS]:
+                    stats["pruned"] += _prune_object(conn, environment_id, r["object_type"], r["object_id"], keep)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+    with audit_store._db_lock:
+        conn.execute("UPDATE history_settings SET prune_pending = 0 WHERE environment_id = ? AND versions_kept = ?", (environment_id, settings["versions_kept"]))
+        conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Rebuild and orphan sweep
+# ---------------------------------------------------------------------------
+def rebuild(environment_id, now=None):
+    """Deletes the derived rows of one environment (versions, items, objects) in batches and resets the watermarks to the floors; the next
+    derive() run builds them again from the sealed snapshots. history_reads, history_erasures and history_settings are kept. Refused
+    (ValueError) within REBUILD_MIN_INTERVAL_SECS of the previous one."""
+    conn = _conn()
+    lock = _lock_for(environment_id)
+    if not lock.acquire(blocking=False):
+        raise ValueError("History is being built right now.")
+    try:
+        row = conn.execute("SELECT rebuilt_at FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
+        stamp = _now_iso()
+        if row and row[0] and (now or datetime.now(timezone.utc)) - datetime.strptime(row[0][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) \
+                < timedelta(seconds=REBUILD_MIN_INTERVAL_SECS):
+            raise ValueError("History was rebuilt a few minutes ago. Try again later.")
+        for table, key in (("history_versions", ("version_id",)), ("history_items", ("kind", "item_key")), ("history_objects", ("object_type", "object_id"))):
+            cols = ", ".join(key)
+            cond = " AND ".join(f"{k} = ?" for k in key)
+            while True:
+                batch = conn.execute(f"SELECT {cols} FROM {table} WHERE environment_id = ? LIMIT 5000", (environment_id,)).fetchall()
+                if not batch:
+                    break
+                with audit_store._db_lock:
+                    conn.executemany(f"DELETE FROM {table} WHERE environment_id = ? AND {cond}", [(environment_id, *tuple(r)) for r in batch])
+                    conn.commit()
+        with audit_store._db_lock:
+            _ensure_settings(conn, environment_id)
+            conn.execute("UPDATE history_settings SET rebuilt_at = ?, updated_at = ? WHERE environment_id = ?", (stamp, stamp, environment_id))
+            conn.execute("UPDATE history_state SET last_snapshot_id = 0, status = 'building', fail_count = 0, last_error_code = NULL, retry_at = NULL, "
+                         "updated_at = ? WHERE environment_id = ?", (stamp, environment_id))
+            conn.commit()
+    finally:
+        lock.release()
+    return {"rebuilding": True}
+
+
+def orphan_sweep():
+    """Start-up: deletes history rows of an environment that no longer exists. A code rollback followed by an environment delete leaves them
+    (the older release's purge does not know these tables). Reads only the small state and settings tables to find candidates."""
+    conn = _conn()
+    candidates = {r[0] for r in conn.execute("SELECT environment_id FROM history_state UNION SELECT environment_id FROM history_settings "
+                                             "UNION SELECT DISTINCT environment_id FROM history_objects")}
+    removed = 0
+    for env in sorted(candidates):
+        if conn.execute("SELECT 1 FROM app_environments WHERE environment_id = ?", (env,)).fetchone():
+            continue
+        if conn.execute("SELECT 1 FROM config_snapshots WHERE environment_id = ? LIMIT 1", (env,)).fetchone():
+            continue
+        with audit_store._db_lock:
+            for table in ("history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings"):
+                removed += conn.execute(f"DELETE FROM {table} WHERE environment_id = ?", (env,)).rowcount
+            conn.commit()
+    return removed

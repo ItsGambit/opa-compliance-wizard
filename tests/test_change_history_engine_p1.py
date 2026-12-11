@@ -1,0 +1,386 @@
+"""5.65.0 Change history, the engine: the index of pointers over the sealed snapshots (ADR-001). Fictional ids and names only."""
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import audit_store
+import change_history as ch
+import change_history_diff as dd
+
+ENV = "77777777-7777-7777-7777-777777777777"
+OTHER = "88888888-8888-8888-8888-888888888888"
+P1, P2 = "rstPOLICY0000000001", "rstPOLICY0000000002"
+A1 = "0oaAPP00000000000001"
+
+
+@pytest.fixture
+def db(tmp_audit_store, tmp_environments_file):
+    audit_store.run_migrations()
+
+
+def rule(rid, name, priority, status="ACTIVE", actions=None, conditions=None):
+    return {"id": rid, "name": name, "status": status, "priority": priority, "system": False, "type": "ACCESS_POLICY", "created": "c",
+            "lastUpdated": "l", "conditions": conditions, "actions": actions or {"appSignOn": {"access": "ALLOW"}}}
+
+
+def policy(pid=P1, name="VPN sign-in", status="ACTIVE", rules=(), last="2026-12-01T00:00:00.000Z", app_ids=(), state="read", description="d", truncated=False):
+    obj = {"kind": "policy", "id": pid, "type": "ACCESS_POLICY", "category": "app_sign_in", "resource_type": "APP", "name": name, "description": description,
+           "status": status, "priority": 1, "system": False, "created": "c", "lastUpdated": last, "conditions": None, "settings": None,
+           "rules": None if rules is None else list(rules), "app_ids": sorted(app_ids) if state == "read" else None, "mappings_state": state}
+    if truncated:
+        obj["truncated"] = True
+    return obj
+
+
+def meta(n=1, **extra):
+    return {"unreadable": [], "unavailable_types": [], "policies_total": n, **extra}
+
+
+def snap_policies(policies, at, status="ok", m=None):
+    items = [(f"policy:{p['id']}", p) for p in policies]
+    return audit_store.record_config_snapshot(ENV, "okta_policies", items if status == "ok" else [], status=status, captured_at=at,
+                                              meta=(m if m is not None else meta(len(items))))
+
+
+def app(aid=A1, label="CRM", status="ACTIVE", last="l"):
+    return {"kind": "app", "id": aid, "name": "salesforce", "label": label, "status": status, "sign_on_mode": "SAML_2_0", "created": "c", "lastUpdated": last,
+            "features": [], "self_service": False, "universal_logout": None, "access_policy_id": P1}
+
+
+def assignment(aid=A1, groups=(), users=(), state="read", truncated=False):
+    return {"kind": "app_assignments", "app_id": aid, "state": state, "groups": [{"id": g, "priority": 0} for g in groups],
+            "direct_users": [{"id": u, "status": "ACTIVE", "sync_state": "x", "login": "kim@example.com"} for u in users], "direct_users_count": len(users),
+            "group_users_count": 0, "truncated": truncated}
+
+
+def snap_apps(pairs, at, status="ok", m=None):
+    items = []
+    for a, asg in pairs:
+        items += [(f"app:{a['id']}", a), (f"app_assignments:{a['id']}", asg)]
+    return audit_store.record_config_snapshot(ENV, "okta_apps", items if status == "ok" else [], status=status, captured_at=at,
+                                              meta=(m if m is not None else {"unreadable": [], "apps_total": len(pairs), "apps_truncated": False}))
+
+
+def day(n):
+    return f"2026-12-{n:02d}T06:00:00.000Z"
+
+
+def rows(table, **where):
+    conn = audit_store._get_connection()
+    sql = f"SELECT * FROM {table} WHERE environment_id = ?" + "".join(f" AND {k} = ?" for k in where)
+    return [dict(r) for r in conn.execute(sql, (ENV, *where.values()))]
+
+
+def versions(object_id=None, include_markers=False):
+    out = [v for v in rows("history_versions") if (object_id is None or v["object_id"] == object_id) and (include_markers or not v["is_marker"])]
+    return sorted(out, key=lambda v: (v["seen_at"], v["snapshot_id"]))
+
+
+# --------------------------------------------------------------------------------------------------------------------------------------
+def test_migration_16_adds_the_seven_tables_and_they_are_archive_tables(db):
+    names = {r[0] for r in audit_store._get_connection().execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'history_%'")}
+    expected = {"history_objects", "history_items", "history_versions", "history_state", "history_reads", "history_erasures", "history_settings"}
+    assert names == expected and expected <= set(audit_store.ARCHIVE_TABLES)
+    assert audit_store.MIGRATIONS[16] and audit_store._schema_version(audit_store._get_connection()) == 16
+
+
+def test_baseline_makes_objects_and_no_versions(db):
+    snap_policies([policy(P1), policy(P2, name="Other")], day(1))
+    stats = ch.derive(ENV)
+    assert stats["objects"] == 2 and stats["versions"] == 0 and not stats["failed"]
+    objs = {o["object_id"]: o for o in rows("history_objects")}
+    assert objs[P1]["first_is_baseline"] == 1 and objs[P1]["name"] == "VPN sign-in" and objs[P1]["state"] == "present"
+    assert versions() == []
+    assert ch.status(ENV)["state"] == "ready"
+
+
+def test_a_last_updated_only_change_is_no_version(db):
+    snap_policies([policy(last="2026-12-01T00:00:00.000Z")], day(1))
+    snap_policies([policy(last="2026-12-02T09:00:00.000Z")], day(2))
+    ch.derive(ENV)
+    assert versions() == []
+    item = rows("history_items", item_key=f"policy:{P1}")[0]
+    newest = audit_store.list_config_snapshots(ENV, kind="okta_policies", limit=1)[0]
+    assert item["snapshot_id"] == newest["snapshot_id"]     # the pointer moves to the newest sealed copy of the same state
+
+
+def test_a_rule_inserted_is_one_change_and_later_priorities_are_not_listed(db):
+    r1, r2, r3 = rule("ru1", "Staff", 1), rule("ru2", "Contractors", 2), rule("ru3", "Default", 99)
+    snap_policies([policy(rules=[r1, r3])], day(1))
+    snap_policies([policy(rules=[r1, rule("ru2", "Contractors", 2), rule("ru3", "Default", 100)])], day(2))
+    ch.derive(ENV)
+    [v] = versions()
+    summary = json.loads(v["summary_json"])
+    assert summary["rules"] == {"added": 1} and v["change"] == "changed"
+    before, after = (audit_store.get_config_snapshot(ENV, s["snapshot_id"]) for s in reversed(audit_store.list_config_snapshots(ENV, kind="okta_policies")))
+    res = dd.diff_sections("okta_policy", "main", before["items"][0]["object"], after["items"][0]["object"])
+    assert [(o["op"], o.get("position")) for o in res["ops"]] == [("added", 2)]
+
+
+def test_a_gap_in_the_numbers_is_not_a_change_but_a_reorder_is(db):
+    snap_policies([policy(rules=[rule("a", "A", 1), rule("b", "B", 2), rule("c", "C", 3)])], day(1))
+    snap_policies([policy(rules=[rule("a", "A", 1), rule("b", "B", 5), rule("c", "C", 9)])], day(2))   # same order, new numbers
+    snap_policies([policy(rules=[rule("c", "C", 1), rule("a", "A", 2), rule("b", "B", 3)])], day(3))   # c moved to the top
+    ch.derive(ENV)
+    [v] = versions()
+    assert json.loads(v["summary_json"])["rules"] == {"moved": 1}
+    assert v["seen_at"] == day(3)
+
+
+def test_failed_refused_and_empty_reads_never_remove(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([], day(2), status="error", m={"error_code": "capture_failed"})
+    snap_policies([], day(3), status="refused", m={"error_code": "forbidden"})
+    snap_policies([policy(P1)], day(4), m=meta(1, unreadable=[{"part": "policy_list", "state": "error"}]))   # a type list failed: incomplete
+    ch.derive(ENV)
+    assert versions() == [] and {o["state"] for o in rows("history_objects")} == {"present"}
+    assert rows("history_state", kind="okta_policies")[0]["last_snapshot_id"] == audit_store.list_config_snapshots(ENV, kind="okta_policies", limit=1)[0]["snapshot_id"]
+    snap_policies([policy(P1)], day(5))     # a complete read without the second policy
+    ch.derive(ENV)
+    [v] = versions()
+    assert v["change"] == "removed" and v["object_id"] == P2
+    assert {o["object_id"]: o["state"] for o in rows("history_objects")}[P2] == "removed"
+
+
+def test_a_truncated_app_list_and_a_capped_policy_list_do_not_remove(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1)], day(2), m=meta(ch.POLICY_LIST_CAP))
+    snap_apps([(app(), assignment())], day(1))
+    snap_apps([], day(2), m={"unreadable": [], "apps_total": 0, "apps_truncated": True})
+    ch.derive(ENV)
+    assert versions() == []
+
+
+def test_a_removed_object_that_returns_is_added_again(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1)], day(2))
+    snap_policies([policy(P1), policy(P2, name="Two")], day(3))
+    ch.derive(ENV)
+    kinds = [(v["change"], json.loads(v["summary_json"]).get("returned")) for v in versions(P2)]
+    assert kinds == [("removed", None), ("added", True)]
+    assert {o["object_id"]: o["state"] for o in rows("history_objects")}[P2] == "present"
+
+
+def test_a_new_object_after_the_baseline_is_added_not_first_recorded(db):
+    snap_policies([policy(P1)], day(1))
+    snap_policies([policy(P1), policy(P2, name="Two")], day(2))
+    ch.derive(ENV)
+    [v] = versions()
+    assert v["change"] == "added" and v["object_id"] == P2
+    assert {o["object_id"]: o["first_is_baseline"] for o in rows("history_objects")} == {P1: 1, P2: 0}
+
+
+def test_retention_keeps_n_states_prunes_only_the_index_and_deep_verify_passes(db):
+    ch.derive(ENV)  # settings row at the default N = 5
+    for i in range(1, 9):       # a baseline and 7 changes
+        snap_policies([policy(description=f"d{i}")], day(i))
+    before_snapshots = audit_store._get_connection().execute("SELECT COUNT(*) FROM config_snapshot_items").fetchone()[0]
+    ch.derive(ENV)
+    kept = versions(P1)
+    assert len(kept) == 4 and ch.get_settings(ENV)["versions_kept"] == 5          # 4 change rows = 5 states
+    assert rows("history_objects")[0]["versions_pruned"] == 3                      # "older versions pruned: 3"
+    assert audit_store._get_connection().execute("SELECT COUNT(*) FROM config_snapshot_items").fetchone()[0] == before_snapshots
+    assert audit_store.verify_ingestion_chain(ENV, deep=True)["valid"]
+    assert [v["seen_at"] for v in kept] == [day(5), day(6), day(7), day(8)]
+
+
+def test_lowering_n_prunes_in_a_background_sweep_and_raising_asks_for_a_rebuild(db):
+    for i in range(1, 7):
+        snap_policies([policy(description=f"d{i}")], day(i))
+    ch.derive(ENV)
+    assert len(versions()) == 4
+    res = ch.set_versions_kept(ENV, 3)
+    assert res["previous"] == 5 and not res["rebuild_suggested"]
+    assert len(versions()) == 4                                      # nothing is pruned inside the request
+    ch.derive(ENV)
+    assert len(versions()) == 2 and rows("history_objects")[0]["versions_pruned"] == 3
+    assert ch.set_versions_kept(ENV, 8)["rebuild_suggested"] is True
+    for bad in (1, 101, True, "5", None):
+        with pytest.raises(ValueError):
+            ch.set_versions_kept(ENV, bad)
+
+
+def test_a_rerun_and_a_stopped_run_never_duplicate(db):
+    for i in range(1, 6):
+        snap_policies([policy(P1, description=f"d{i}"), policy(P2, name="Two", description=f"x{i}")], day(i))
+    ch.derive(ENV)
+    first = sorted((v["object_id"], v["snapshot_id"], v["summary_json"]) for v in versions())
+    ch.derive(ENV)
+    conn = audit_store._get_connection()
+    conn.execute("UPDATE history_state SET last_snapshot_id = 0 WHERE environment_id = ?", (ENV,))   # a watermark lost: the same work again
+    conn.commit()
+    ch.derive(ENV)
+    assert sorted((v["object_id"], v["snapshot_id"], v["summary_json"]) for v in versions()) == first
+
+
+def test_a_run_that_stops_between_batches_resumes(db, monkeypatch):
+    monkeypatch.setattr(ch, "BATCH_OBJECTS", 1)
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1, description="n1"), policy(P2, name="Two", description="n2")], day(2))
+    ticks = iter([0, 0, 0, 0, 0, 1000, 1000, 1000, 1000])    # the budget ends after the first batch of the second snapshot
+    stats = ch.derive(ENV, budget_secs=10, clock=lambda: next(ticks, 1000))
+    assert stats["building"] and ch.status(ENV)["state"] == "building"
+    assert len(versions()) < 2
+    stats = ch.derive(ENV)
+    assert not stats["building"] and len(versions()) == 2 and ch.status(ENV)["state"] == "ready"
+
+
+def test_a_part_that_could_not_be_read_is_a_marker_and_a_net_change_since_the_last_full_read(db):
+    r_a, r_b = rule("a", "A", 1), rule("b", "B", 2)
+    snap_policies([policy(rules=[r_a])], day(1))
+    snap_policies([policy(rules=None)], day(2))                       # rules unreadable
+    snap_policies([policy(rules=None, description="d2")], day(3))     # still unreadable, a real change elsewhere
+    snap_policies([policy(rules=[r_a, r_b], description="d2")], day(4))
+    ch.derive(ENV)
+    allv = versions(include_markers=True)
+    assert [(v["change"], v["is_marker"]) for v in allv] == [("became_unreadable", 1), ("changed", 0), ("changed", 0)]
+    real = [v for v in allv if not v["is_marker"]]
+    assert json.loads(real[0]["summary_json"])["fields"] == ["description"] and json.loads(real[0]["summary_json"])["unknown"] == ["rules"]
+    last = json.loads(real[1]["summary_json"])
+    assert last["rules"] == {"added": 1} and last["net"] == ["rules"]    # the change since the last FULL read, not "all rules added"
+    part = json.loads(real[1]["parts_json"])[0]
+    assert part["before_full"]["rules"]["snapshot_id"] < part["before_snapshot_id"]
+    assert rows("history_objects")[0]["versions_pruned"] == 0             # the marker is not a version and is not counted
+
+
+def test_apps_are_one_object_of_two_items(db):
+    snap_apps([(app(), assignment(groups=["g1"]))], day(1))
+    snap_apps([(app(), assignment(groups=["g1", "g2"], users=["u1"]))], day(2))
+    snap_apps([(app(label="CRM 2"), assignment(groups=["g1", "g2"], users=["u1"]))], day(3))
+    ch.derive(ENV)
+    v1, v2 = versions(A1)
+    assert json.loads(v1["summary_json"]) == {"groups": {"added": 1}, "direct_users": {"added": 1}}
+    assert [p["part"] for p in json.loads(v1["parts_json"])] == ["assignments"] and json.loads(v2["summary_json"])["fields"] == ["label"]
+    assert {r["part"] for r in rows("history_items")} == {"main", "assignments"}
+
+
+def test_a_direct_users_name_edit_and_a_truncated_assignment_list_are_no_versions(db):
+    snap_apps([(app(), assignment(users=["u1"]))], day(1))
+    a = assignment(users=["u1"])
+    a["direct_users"][0]["login"] = "someone-else@example.com"
+    snap_apps([(app(), a)], day(2))
+    snap_apps([(app(), assignment(users=[], truncated=True))], day(3))      # unknown, not "all users removed"
+    ch.derive(ENV)
+    assert versions() == []
+    assert [v["change"] for v in versions(include_markers=True)] == ["became_unreadable"]
+
+
+def test_the_store_holds_no_value(db):
+    secret_name, secret_login = "Payroll Admins Policy", "kim@example.com"
+    snap_policies([policy(name=secret_name, description="top secret text", rules=[rule("a", "Secret Rule", 1)])], day(1))
+    snap_policies([policy(name=secret_name, description="other secret", rules=[rule("a", "Secret Rule", 1, status="INACTIVE")])], day(2))
+    snap_apps([(app(label="Hidden label"), assignment(users=["u1"]))], day(1))
+    snap_apps([(app(label="Hidden label 2"), assignment(users=["u1", "u2"]))], day(2))
+    ch.derive(ENV)
+    stored = " ".join(v["summary_json"] + v["parts_json"] for v in rows("history_versions"))
+    for text in ("top secret", "other secret", "Secret Rule", "Hidden label", secret_login, "ALLOW"):
+        assert text not in stored
+    assert [o["name"] for o in rows("history_objects") if o["object_id"] == P1] == [secret_name]   # the one personal-ish value: the display name
+    assert "delta" not in {c[1] for c in audit_store._get_connection().execute("PRAGMA table_info(history_versions)")}
+
+
+def test_an_erased_object_is_never_derived_again_not_even_by_a_rebuild(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1, description="n"), policy(P2, name="Two", description="n")], day(2))
+    conn = audit_store._get_connection()
+    conn.execute("INSERT INTO history_erasures (environment_id, object_type, object_id, erased_at) VALUES (?, 'okta_policy', ?, 'x')", (ENV, P2))
+    conn.commit()
+    ch.derive(ENV)
+    assert {v["object_id"] for v in versions()} == {P1} and {o["object_id"] for o in rows("history_objects")} == {P1}
+    conn.execute("UPDATE history_settings SET rebuilt_at = NULL WHERE environment_id = ?", (ENV,))
+    conn.commit()
+    ch.rebuild(ENV)
+    ch.derive(ENV)
+    assert {o["object_id"] for o in rows("history_objects")} == {P1} and len(rows("history_erasures")) == 1
+
+
+def test_rebuild_gives_the_same_index_and_keeps_reads_erasures_and_settings(db):
+    for i in range(1, 6):
+        snap_policies([policy(description=f"d{i}", rules=[rule("a", "A", 1, status="ACTIVE" if i % 2 else "INACTIVE")])], day(i))
+    snap_apps([(app(), assignment(groups=["g"]))], day(1))
+    snap_apps([(app(status="INACTIVE"), assignment(groups=["g"]))], day(2))
+    ch.derive(ENV)
+
+    def shape():
+        return (sorted((v["object_id"], v["snapshot_id"], v["change"], v["summary_json"], v["parts_json"]) for v in rows("history_versions")),
+                sorted((o["object_id"], o["state"], o["first_is_baseline"], o["versions_pruned"]) for o in rows("history_objects")),
+                sorted((i["item_key"], i["item_sha"], i["snapshot_id"], i["tracked_sha"]) for i in rows("history_items")))
+
+    live = shape()
+    assert live[0]
+    conn = audit_store._get_connection()
+    conn.execute("INSERT INTO history_reads (environment_id, kind, read_at, snapshot_id) VALUES (?, 'okta_policies', ?, 1)", (ENV, "2026-12-09T06:00:00.000Z"))
+    conn.execute("INSERT INTO history_erasures (environment_id, object_type, object_id, erased_at) VALUES (?, 'okta_policy', 'rstNOTHERE0000000001', 'x')", (ENV,))
+    conn.commit()
+    ch.set_versions_kept(ENV, 5)
+    ch.rebuild(ENV)
+    assert rows("history_versions") == [] and rows("history_objects") == [] and len(rows("history_reads")) == 1 and len(rows("history_erasures")) == 1
+    ch.derive(ENV)
+    assert shape() == live                     # backfill is the same engine: everything but the window basis is the same
+    with pytest.raises(ValueError):
+        ch.rebuild(ENV)                        # refused within ten minutes of the previous one
+
+
+def test_windows_name_their_basis(db):
+    snap_policies([policy()], day(1))
+    snap_policies([policy(description="n")], day(3))
+    conn = audit_store._get_connection()
+    first = audit_store.list_config_snapshots(ENV, kind="okta_policies")[-1]["snapshot_id"]
+    conn.execute("INSERT INTO history_reads (environment_id, kind, read_at, snapshot_id) VALUES (?, 'okta_policies', ?, ?)", (ENV, day(2), first))
+    conn.commit()
+    ch.derive(ENV)
+    [v] = versions()
+    assert (v["window_from"], v["window_basis"], v["sealed_window_from"]) == (day(2), "read", day(1))
+    assert v["seen_at"] == day(3)
+
+
+def test_two_environments_never_mix(db):
+    snap_policies([policy()], day(1))
+    audit_store.record_config_snapshot(OTHER, "okta_policies", [(f"policy:{P1}", policy(name="Other env"))], captured_at=day(1), meta=meta())
+    ch.derive(ENV)
+    ch.derive(OTHER)
+    audit_store.record_config_snapshot(OTHER, "okta_policies", [(f"policy:{P1}", policy(name="Other env", description="n"))], captured_at=day(2), meta=meta())
+    ch.derive(OTHER)
+    assert versions() == [] and len([v for v in audit_store._get_connection().execute("SELECT * FROM history_versions WHERE environment_id = ?", (OTHER,))]) == 1
+
+
+def test_orphan_sweep_removes_rows_of_a_purged_environment_only(db):
+    snap_policies([policy()], day(1))
+    ch.derive(ENV)
+    assert ch.orphan_sweep() == 0 and rows("history_objects")      # an environment with snapshots stays
+    conn = audit_store._get_connection()
+    for t in ("config_snapshot_items", "config_snapshots"):          # what an older release's purge leaves behind: history rows only
+        conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (ENV,))
+    conn.commit()
+    assert rows("history_objects")
+    assert ch.orphan_sweep() > 0 and not rows("history_objects") and not rows("history_state") and not rows("history_settings")
+
+
+def test_purge_environment_archive_clears_the_history_tables(db):
+    snap_policies([policy()], day(1))
+    ch.derive(ENV)
+    assert audit_store.purge_environment_archive(ENV)["history_objects"] == 1
+
+
+def test_the_anti_join_uses_the_primary_keys(db):
+    snap_policies([policy()], day(1))
+    ch.derive(ENV)
+    conn = audit_store._get_connection()
+    plan = " ".join(r[3] for r in conn.execute(
+        "EXPLAIN QUERY PLAN SELECT i.item_key, i.sha FROM config_snapshot_items i LEFT JOIN history_items h ON h.environment_id = i.environment_id AND h.kind = ? "
+        "AND h.item_key = i.item_key WHERE i.snapshot_id = ? AND i.environment_id = ? AND (h.item_sha IS NULL OR h.item_sha != i.sha OR h.present = 0)",
+        ("okta_policies", 1, ENV)))
+    assert "SCAN h" not in plan and "SCAN i" not in plan and "SEARCH" in plan
+
+
+def test_the_engine_makes_no_network_call_and_imports_no_client():
+    for name in ("change_history.py", "change_history_diff.py"):
+        text = (Path(__file__).resolve().parent.parent / name).read_text()
+        assert not re.search(r"^\s*(import|from)\s+(urllib|http|requests|socket|ssl)", text, re.M)
+        for word in ("okta_client", "OktaClient", "OpaClient", "list_all(", "request("):
+            assert word not in text
+        for forbidden in ("get_config_snapshot(", "latest_config_snapshot(", "diff_config_snapshots(", "verify_config_snapshot(", "config_series(",
+                          "verify_ingestion_chain("):
+            assert forbidden not in text
