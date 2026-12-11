@@ -3,6 +3,30 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.7.0 (2026-12-10)
+
+### Added
+
+- A **Supported platforms** page at `/install/supported-platforms/`: the policy in plain words, a table of Python, Ubuntu and Debian versions with the vendor's own end dates (Debian 11 and Python 3.9 are marked as no longer supported), which support counts (what every user gets without a subscription, not Ubuntu's paid extended security), what happens at a cutoff, how to move a server and how to check your versions. It is linked from "What to get before you start" on the Install page and from the footer, and has its own breadcrumb under Install. The page is written in `pages.py` (not read from `docs/`), so it does not wait for a release's guides.
+- Moving a server is described as a move to a new server with a full backup and restore (linking the hosting guide's backup set and restore drill), keeping the old server until the new one works. Upgrading the operating system in place is not recommended, and the page says why.
+- The table covers desktops: Windows 10 (not supported) and Windows 11, macOS releases Apple still patches (Intel Macs included), and desktop Linux under the same rule as servers. The Install page now says Windows 11.
+- Moving a server includes testing the new server with `curl --resolve`, pointing the DNS name at it, and the note that events since the backup are fetched again by the first sync.
+- The page says plainly that the in-app warning and the declining upgrade arrive in the next release, and that until then this page is the place to check.
+- The browser check covers the new page at every width and theme.
+
+### Fixed
+
+- Install guide screenshots no longer collapse to nothing before they load. A screenshot's size came from a width rule that gave an image that had not loaded yet no size, so its Enlarge link measured 0 by 0: keyboard focus landed on something invisible, and the link failed the 24 px target check. The size now comes from the picture's own width, so the Enlarge link is full size before the image arrives and the page no longer jumps when it does. This appeared in site 0.6.0 and affected the computer, server and upgrade guides.
+
+### Security and privacy
+
+- No change. The page sets no cookies and loads nothing from another host; the vendor sources are shown as text, not links.
+
+### Known limitations
+
+- The vendor dates were checked on 10 December 2026. The Python 3.11 and 3.12 end dates are scheduled and can move; they are not on the page.
+- The in-app warning and the declining upgrade are not built yet; the page says so.
+
 ## 0.6.1 (2026-12-10)
 
 ### Changed

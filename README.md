@@ -47,6 +47,7 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Know what to ask the OPA and Okta administrators for | [What to get before you start](docs/what-you-need.md) |
 | Install on another Linux, or see every step | [Install on a server by hand](docs/install-server-manual.md) |
 | Upgrade, roll back, or install without internet | [Upgrading](docs/upgrading.md) |
+| Check which operating systems and Python versions are supported, and until when | [Supported platforms](docs/supported-platforms.md) |
 | Read the support-bundle rules for a failed upgrade | [The support bundle](docs/upgrading.md#the-support-bundle) |
 | Check a download, or handle a signing-key problem | [Verifying releases](docs/verifying-releases.md) |
 | Learn what each page does | [Features](docs/features.md) |
@@ -61,6 +62,10 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Publish a release (maintainers) | [Releasing](docs/releasing.md) |
 | Contribute a fix or feature | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Report a security issue privately | [SECURITY.md](SECURITY.md) |
+
+## Supported platforms
+
+OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer, and Python 3.9 support is removed in the next release. See [Supported platforms](docs/supported-platforms.md) for the table, the dates and what to do at a cutoff.
 
 ## Watching the server (5.59.0)
 
