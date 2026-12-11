@@ -54,6 +54,9 @@ describe('the Change history route', () => {
     expect(hostile).toMatchObject({ type: null, change: null, range: '30d', object: null })
     expect(pickHistoryRoute(new URLSearchParams('object=okta_app:0oaABC123')).object).toEqual({ type: 'okta_app', id: '0oaABC123' })
     expect(pickHistoryRoute(new URLSearchParams('object=evil_type:0oaABC123')).object).toBeNull()
+    expect(pickHistoryRoute(new URLSearchParams('object=okta_app:0oaABC123&v=7')).version).toBe(7)
+    for (const bad of ['0', '-1', '1.5', 'abc', '99999999999', '7;drop']) expect(pickHistoryRoute(new URLSearchParams(`object=okta_app:0oaABC123&v=${bad}`)).version).toBeNull()
+    expect(pickHistoryRoute(new URLSearchParams('v=7')).version).toBeNull()                      // a version means nothing without an object
     expect(pickHistoryRoute(new URLSearchParams('range=custom&from=2026-02-31&to=2026-03-01')).range).toBe('30d')
     expect(pickHistoryRoute(new URLSearchParams('range=custom&from=2026-03-01&to=2026-03-09'))).toMatchObject({ range: 'custom', from: '2026-03-01', to: '2026-03-09' })
   })
@@ -64,5 +67,6 @@ describe('the Change history route', () => {
     expect(routeToHash(r, vocab)).toBe('#/reports/change_history?type=app&q=wiki&range=24h')
     expect(historyQueryString(EMPTY_HISTORY_ROUTE)).toBe('')
     expect(historyQueryString({ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_app', id: 'abc' } })).toBe('?object=okta_app:abc')
+    expect(historyQueryString({ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_app', id: 'abc' }, version: 5 })).toBe('?object=okta_app:abc&v=5')
   })
 })

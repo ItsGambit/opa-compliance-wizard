@@ -19,7 +19,7 @@ import { VersionRail, type RailState } from './VersionRail'
 import { describeOps, eventWords, exactTime, plural, sectionLabel, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
 
 /** One object's history: versions on the left, what changed between two of them on the right. On a phone the changes come first and the versions after. */
-export function ObjectHistory({ environment, object, onBack }: { environment: string; object: { type: string; id: string }; onBack: () => void }) {
+export function ObjectHistory({ environment, object, version, onBack }: { environment: string; object: { type: string; id: string }; version?: number | null; onBack: () => void }) {
   const q = useChangeHistoryObject(environment, object.type, object.id)
   const data = q.data
   const rows = useMemo(() => (data?.versions ?? []).filter(v => !v.marker), [data])
@@ -36,7 +36,13 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
   const [inline, setInline] = useState(false)
   const [infoOpen, setInfoOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  useEffect(() => { if (states.length) { setAfterKey(states[0].key); setBeforeKey((states[1] ?? states[0]).key) } }, [states])
+  // The version the link named is After and the one before it is Before; a version that has been pruned (or never existed) falls back to the newest.
+  useEffect(() => {
+    if (!states.length) return
+    const at = version ? Math.max(0, states.findIndex(s => s.key === String(version))) : 0
+    setAfterKey(states[at].key)
+    setBeforeKey((states[at + 1] ?? states[at]).key)
+  }, [states, version])
   const after = states.find(s => s.key === afterKey)
   const before = states.find(s => s.key === beforeKey)
   const afterIdx = states.findIndex(s => s.key === afterKey)
@@ -52,6 +58,13 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
   const running = useRefreshStatus(environment).data?.status === 'running'
   const afterVersion = after?.version ?? null
   const onlyBaseline = !!data && rows.length === 0
+
+  useEffect(() => {
+    const vid = Number(afterKey)
+    if (!Number.isInteger(vid) || vid <= 0 || !afterKey) return
+    const next = `#/reports/change_history?object=${object.type}:${encodeURIComponent(object.id)}&v=${vid}`
+    if (window.location.hash !== next) window.history.replaceState(window.history.state, '', next)   // a copied link shows this comparison; no new history entry
+  }, [afterKey, object.type, object.id])
 
   const pickState = (key: string) => {
     const i = states.findIndex(s => s.key === key)

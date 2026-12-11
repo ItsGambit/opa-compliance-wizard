@@ -33,7 +33,7 @@ export function ChangeHistoryPage({ history, navigate }: { history?: HistoryRout
   const { data: environments } = useEnvironments()
   const environment = environments?.active ?? undefined
   if (!environment) return <div className="card p-4 text-sm text-text-dim">Select an environment to see its change history.</div>
-  if (h.object) return <ObjectHistory environment={environment} object={h.object} onBack={() => navigate({ ...h, object: null })} />
+  if (h.object) return <ObjectHistory environment={environment} object={h.object} version={h.version} onBack={() => navigate({ ...h, object: null, version: null })} />
   return <Feed environment={environment} h={h} navigate={navigate} />
 }
 
@@ -57,7 +57,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
   const building = strip?.history.state === 'building'
   const failed = strip?.history.state === 'failed'
 
-  const patch = (p: Partial<HistoryRoute>) => navigate({ ...h, ...p, object: null })
+  const patch = (p: Partial<HistoryRoute>) => navigate({ ...h, ...p, object: null, version: null })
   const exportCsv = async () => {
     setBusy(true)
     try {
@@ -120,7 +120,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
             </section>
           ) : (
             <>
-              <FeedList items={items} onOpen={r => navigate({ ...h, object: { type: r.object_type, id: r.object_id } })} />
+              <FeedList items={items} onOpen={r => navigate({ ...h, object: { type: r.object_type, id: r.object_id }, version: r.version_id })} />
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-text-dim">
                 <span aria-live="polite">Showing {rows.length.toLocaleString()} of {first?.total.toLocaleString()}{first?.total_capped ? '+' : ''} changes</span>
                 {feed.hasNextPage && <button type="button" className="btn-secondary" onClick={() => void feed.fetchNextPage()} disabled={feed.isFetchingNextPage}>{feed.isFetchingNextPage ? 'Loading…' : 'Show 50 more'}</button>}

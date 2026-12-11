@@ -65,6 +65,8 @@ export interface AppRoute {
 /** 5.65.0, Change history: the feed's filters or one object (`object=<type>:<id>`). Every value is read against an enumeration or a pattern. */
 export interface HistoryRoute {
   object: { type: string; id: string } | null
+  /** The version the object page opens with as After (the one before it is Before); a number the server must still find in this object's own history. */
+  version: number | null
   type: 'policy' | 'app' | null
   change: 'added' | 'changed' | 'removed' | null
   q: string
@@ -72,7 +74,7 @@ export interface HistoryRoute {
   from: string | null
   to: string | null
 }
-export const EMPTY_HISTORY_ROUTE: HistoryRoute = { object: null, type: null, change: null, q: '', range: '30d', from: null, to: null }
+export const EMPTY_HISTORY_ROUTE: HistoryRoute = { object: null, version: null, type: null, change: null, q: '', range: '30d', from: null, to: null }
 const HISTORY_OBJECT_TYPES = ['okta_policy', 'okta_device_assurance', 'okta_app']
 const HISTORY_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
 
@@ -82,8 +84,10 @@ export function pickHistoryRoute(q: URLSearchParams): HistoryRoute {
   const type = q.get('type'); const change = q.get('change'); const range = q.get('range')
   const from = q.get('from'); const to = q.get('to')
   const custom = range === 'custom' && !!from && !!to && isRealDay(from) && isRealDay(to) && from <= to
+  const v = q.get('v')
   return {
     object,
+    version: object && v && /^[1-9]\d{0,9}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : null,
     type: type === 'policy' || type === 'app' ? type : null,
     change: change === 'added' || change === 'changed' || change === 'removed' ? change : null,
     q: Array.from(q.get('q') ?? '').filter(c => c.charCodeAt(0) >= 32).join('').slice(0, 100),
@@ -94,7 +98,7 @@ export function pickHistoryRoute(q: URLSearchParams): HistoryRoute {
 }
 
 export function historyQueryString(h: HistoryRoute): string {
-  if (h.object) return `?object=${h.object.type}:${encodeURIComponent(h.object.id)}`
+  if (h.object) return `?object=${h.object.type}:${encodeURIComponent(h.object.id)}${h.version ? `&v=${h.version}` : ''}`
   const p = new URLSearchParams()
   if (h.type) p.set('type', h.type)
   if (h.change) p.set('change', h.change)

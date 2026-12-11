@@ -37,7 +37,7 @@ describe('the feed', () => {
     expect(screen.getByText(/did not finish: Okta rate-limited it/)).toBeTruthy()
     expect(screen.queryByText(/Changed by/i)).toBeNull()                       // no actor filter or "changed by" claim
     fireEvent.click(screen.getByRole('button', { name: /View changes to VPN access/ }))
-    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }))
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ object: { type: 'okta_policy', id: 'rstVPN0000000000001' }, version: 1 }))   // the row's own version, not the newest
   })
 
   it('opens the details disclosure with the figures behind the page', async () => {
@@ -125,6 +125,19 @@ describe('one object', () => {
     expect(screen.getAllByText('Evidence for v3').length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: 'Copy item hash' }).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Verify/)).toBeNull()                                           // Verify is not part of this release
+  })
+
+  it('opens the version the link named as After and the one before it as Before; a pruned version falls back to the newest', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 4, number: 4 }), version({ version_id: 3, number: 3 }), version({ version_id: 2, number: 2 })] }))
+    const h = { ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }
+    const { unmount } = renderWithClient(<ChangeHistoryPage history={{ ...h, version: 3 }} navigate={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: /^v3, seen .*shown as After$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^v2, seen .*shown as Before$/ })).toBeTruthy()
+    await waitFor(() => expect(mocked(fetchChangeHistoryDiff)).toHaveBeenCalledWith('dev', 'okta_policy', 'rstVPN0000000000001', { version: 3 }))
+    expect(window.location.hash).toContain('v=3')                                  // a copied link shows the same comparison
+    unmount()
+    renderWithClient(<ChangeHistoryPage history={{ ...h, version: 99 }} navigate={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: /^v4, current, seen .*shown as After$/ })).toBeTruthy()
   })
 
   it('names each version button with its number, current, time and side, and moves with the arrow keys', async () => {
