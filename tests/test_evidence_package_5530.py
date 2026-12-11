@@ -83,6 +83,8 @@ def test_manifest_carries_the_packer_requirements(store, tmp_path):
     m = json.loads(files["package-manifest.json"])
     assert m["format"] == 1 and m["period"] == {"start": day(-11, 0).date().isoformat(), "end": day(-1, 0).date().isoformat()}
     assert m["curated_event_types"] == sorted(audit_store.COMPLIANCE_EVENT_TYPES)
+    assert m["change_history_event_types"] == sorted(audit_store.CHANGE_HISTORY_EVENT_TYPES - set(audit_store.COMPLIANCE_EVENT_TYPES))   # 5.65.0, additive
+    assert not set(m["change_history_event_types"]) & set(m["curated_event_types"])
     head = audit_store._get_connection().execute("SELECT head_hash, manifest_id FROM chain_heads WHERE environment_id = ?", (ENV,)).fetchone()
     assert m["chain_head"] == head["head_hash"] == result["chain_head"]
     rows = [json.loads(x) for x in files["chain/manifests.ndjson"].splitlines()]

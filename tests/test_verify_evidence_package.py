@@ -620,6 +620,24 @@ def test_curated_event_without_seal_fails_when_no_legacy_manifest_could_hold_it(
     assert "of a sealed type have no seal" in last
 
 
+def test_the_current_verifier_accepts_the_additive_change_history_manifest_field(good_zip, tmp_path):
+    """5.65.0: the manifest may carry change_history_event_types; the shipped verifier ignores keys it does not know and still passes the package."""
+    code, out = run_verifier(good_zip, tmp_path)
+    assert code == 0, out
+    with zipfile.ZipFile(good_zip) as zin:
+        names = zin.namelist()
+        members = {n: zin.read(n) for n in names}
+    pm = json.loads(members["package-manifest.json"])
+    pm.update({"change_history_event_types": ["example.one"], "another_future_field": 1})
+    members["package-manifest.json"] = json.dumps(pm, indent=1).encode("utf-8")
+    extended = tmp_path / "extended.zip"
+    with zipfile.ZipFile(extended, "w", zipfile.ZIP_DEFLATED) as zout:
+        for n in names:
+            zout.writestr(n, members[n])
+    code, out = run_verifier(extended, tmp_path)
+    assert code == 0 and "RESULT: PASS" in out        # unknown manifest keys are ignored; the package still verifies
+
+
 def test_package_manifest_must_carry_the_new_fields(good_zip, tmp_path):
     last = _rewrite_with_manifest(good_zip, tmp_path, {}, lambda pm: pm.pop("curated_event_types"))
     assert "lacks: curated_event_types" in last

@@ -357,6 +357,8 @@ class Snapshot:
         ).fetchone()
         self.chain_head = {"manifest_id": head["manifest_id"], "head_hash": head["head_hash"]} if head else None
         self.curated_event_types = sorted(audit_store.COMPLIANCE_EVENT_TYPES)
+        # 5.65.0: the extra System Log types kept sealed and never pruned for Change history (not report types); stated additively beside the list above
+        self.change_history_event_types = sorted(audit_store.CHANGE_HISTORY_EVENT_TYPES - set(audit_store.COMPLIANCE_EVENT_TYPES))
 
     # -- helpers ----------------------------------------------------------
     def _range(self):
