@@ -5456,6 +5456,8 @@ SYNC_SCHEDULE_DEFAULTS = {
     # 5.61.0: "Okta apps & policies capture: on/off" (default on). Kept in a small file beside the archive, NOT a column of sync_schedules
     # (no database change in 5.61.0, so a rollback to 5.60.0 stays safe); see get_apps_policies_capture.
     "okta_apps_policies_capture": True,
+    # 5.65.0: "Versions kept" for Change history (2 to 100). Stored in history_settings (its own table), read and written beside the schedule.
+    "change_history_versions_kept": 5,
 }
 
 APPS_POLICIES_SETTING_FILE = "okta-apps-policies-capture.json"

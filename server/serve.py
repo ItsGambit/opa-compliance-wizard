@@ -3502,6 +3502,72 @@ class Handler(SimpleHTTPRequestHandler):
             engine.log_error("http", "op.warning", "Report CSV export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
 
+    def _serve_change_history(self, op, name, meta, qs):
+        """5.65.0: the Change history routes. The client names an object (type and id) and version ids only; snapshot ids, item keys and hashes
+        are resolved here from the server's own rows."""
+        import change_history
+        import change_history_read as rd
+
+        def q(key, default=None):
+            return (qs.get(key) or [default])[0]
+
+        env_id = meta["environment_id"]
+        _o, _e, actor_email, actor_sub = self._caller()
+        try:
+            if op == "status":
+                return self._send_json(200, change_history.status(env_id))
+            if op == "feed":
+                result = rd.feed(env_id, q("type"), q("change"), q("q"), q("from"), q("to"), q("cursor"), q("limit", rd.FEED_PAGE_DEFAULT))
+                self._log_audit_event(actor_email, actor_sub, "change_history.report_read", {
+                    "name": name, "type": q("type"), "change": q("change"), "searched": bool(q("q")), "from": result["range"]["from"], "to": result["range"]["to"],
+                    "rows": len(result["rows"])})
+                return self._send_json(200, result)
+            otype, oid = q("type", ""), q("id", "")
+            if op == "object":
+                result = rd.object_history(env_id, otype, oid)
+                self._log_audit_event(actor_email, actor_sub, "change_history.object_read", {"name": name, "type": otype, "id": oid[:64], "versions": len(result["versions"])})
+                return self._send_json(200, result)
+            if op == "diff":
+                result = rd.diff(env_id, otype, oid, version_id=q("version"), from_id=q("from"), to_id=q("to")) if q("version") is not None else \
+                    rd.diff(env_id, otype, oid, from_id=q("from"), to_id=q("to"))
+                self._log_audit_event(actor_email, actor_sub, "change_history.diff_read", {
+                    "name": name, "type": otype, "id": oid[:64], "mode": "version" if q("version") is not None else "compare", "evidence_mismatch": result["evidence_mismatch"]})
+                return self._send_json(200, result)
+            if op == "json":
+                result = rd.export_object(env_id, otype, oid)
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "json", "type": otype, "id": oid[:64], "versions": len(result["versions"])})
+                body = json.dumps(result, indent=2, default=str).encode("utf-8")
+                return self._send_download(body, "application/json; charset=utf-8", f"change-history-{otype}-{oid[:24]}.json")
+            if op == "csv":
+                import csv
+                import io
+                import evidence_core
+                buf = io.StringIO()
+                writer = csv.writer(buf, lineterminator="\r\n")
+                writer.writerow(rd.CSV_COLUMNS)
+                rows = 0
+                for row in rd.iter_feed_csv_rows(env_id, q("type"), q("change"), q("q"), q("from"), q("to")):
+                    writer.writerow([evidence_core.neutralize_formula(str(c)) for c in row])
+                    rows += 1
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "type": q("type"), "change": q("change")})
+                return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
+        except rd.BadRequest as exc:
+            return self._send_json(400, {"error": str(exc)})
+        except rd.NotFound as exc:
+            return self._send_json(404, {"error": str(exc)})
+        return self._send_json(404, {"error": "Not found."})
+
+    def _send_download(self, body, content_type, filename):
+        safe = "".join(c for c in filename if c.isalnum() or c in "-_.")
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _environment_from_tail(self, path, tail, engine_owner):
         """(name, meta) for /api/environments/<name><tail>, or None after sending
         the 404. Visibility only: each route then checks its own capabilities
@@ -5494,6 +5560,66 @@ class Handler(SimpleHTTPRequestHandler):
                     "apps": (summary.get("apps") or {}).get("total")})
                 return self._send_json(200, report)
 
+            if path.startswith("/api/environments/") and path.endswith("/change_history/status"):
+                # 5.65.0: Change history (stored data only). The state of the background build.
+                found = self._environment_from_tail(path, "/change_history/status", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_change_history("status", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/object"):
+                # 5.65.0: Change history (stored data only). One object's versions.
+                found = self._environment_from_tail(path, "/change_history/object", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("object", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/diff"):
+                # 5.65.0: Change history (stored data only). A diff computed from re-hashed sealed items.
+                found = self._environment_from_tail(path, "/change_history/diff", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("diff", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/export.json"):
+                # 5.65.0: Change history (stored data only). One object's history with its seals.
+                found = self._environment_from_tail(path, "/change_history/export.json", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("json", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/feed.csv"):
+                # 5.65.0: Change history (stored data only). The filtered feed as CSV.
+                found = self._environment_from_tail(path, "/change_history/feed.csv", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("csv", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history"):
+                # 5.65.0: Change history (stored data only). The feed. view_archive + live_read: it names policies, apps and the people behind events.
+                found = self._environment_from_tail(path, "/change_history", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("feed", name, meta, qs)
+
             if path.startswith("/api/environments/") and path.endswith("/ad_account_changes"):
                 # 5.55.0: Active Directory accounts OPA dropped, re-created or un-matched, derived from two consecutive stored
                 # snapshots of OPA's list (Okta logs none of it). Stored data only; no live call.
@@ -6808,6 +6934,25 @@ class Handler(SimpleHTTPRequestHandler):
             if path.startswith("/api/environments/") and path.endswith("/sync/import_csv"):
                 name = unquote(path[len("/api/environments/"):-len("/sync/import_csv")])
                 return self._environment_change("sync.import_csv", {"name": name, "body": payload})
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/rebuild"):
+                # 5.65.0: "Rebuild history": deletes the derived index of this environment and builds it again from the sealed snapshots.
+                # Needs sync_settings (the permission that sets Versions kept), audited, one at a time and not twice within ten minutes. No MFA step: it changes only the rebuildable index,
+                # keeps the erasure list and the settings, and does not touch any sealed evidence.
+                found = self._environment_from_tail(path, "/change_history/rebuild", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "sync_settings")):
+                    return
+                import change_history
+                try:
+                    change_history.rebuild(meta["environment_id"])
+                except ValueError as exc:
+                    return self._send_json(409, {"error": str(exc)})
+                self._log_audit_event(actor_email, actor_sub, "change_history.rebuild_start", {"name": name})
+                started = _start_history_derive(meta["environment_id"], name)
+                return self._send_json(200, {"started": True, "derive_started": started})
 
             if path.startswith("/api/environments/") and path.endswith("/okta_snapshots/capture"):
                 # 5.50.0: read Okta now (background) and store a chained snapshot: the Okta admin list, or the Okta
