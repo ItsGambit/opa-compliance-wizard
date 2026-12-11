@@ -340,7 +340,7 @@ class AdModelClient(ModelClient):
         self.deny_rules, self.rule_calls = deny_rules, []
 
     def list_active_directory_connections(self):
-        return [{"id": AD_ID, "name": "Example AD"}, {"id": "adc-00000002", "name": "Second AD"}]
+        return [{"id": AD_ID, "domain": "corp.example.com"}, {"id": "adc-00000002", "domain": "second.example.com"}]
 
     def get_ad_connection_rules(self, connection_id):
         self.rule_calls.append(("rules", connection_id))
@@ -367,7 +367,7 @@ def test_a_connection_the_key_cannot_read_is_recorded_as_unavailable_with_a_warn
     model = engine.build_access_model(AdModelClient(deny_rules=True))
     assert model["ad_connection_configs"]["adc-00000002"] == {"unavailable": True, "status": 403}
     assert "rules" in model["ad_connection_configs"][AD_ID]
-    assert any("Active Directory connection rules (Second AD)" in w["section"] for w in model["warnings"])
+    assert any("Active Directory connection rules (second.example.com)" in w["section"] for w in model["warnings"])
 
 
 def test_a_scan_with_no_ad_connections_still_marks_the_rules_as_captured():

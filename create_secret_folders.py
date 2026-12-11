@@ -6897,7 +6897,7 @@ def build_access_model(client, okta_client=None, on_progress=None):
         connection_id = ad_connection.get("id") if isinstance(ad_connection, dict) else None
         if not connection_id:
             continue
-        label = f"Active Directory connection rules ({ad_connection.get('name') or connection_id})"
+        label = f"Active Directory connection rules ({ad_connection.get('domain') or ad_connection.get('name') or connection_id})"
         try:
             ad_connection_configs[connection_id] = {
                 "rules": client.get_ad_connection_rules(connection_id),
