@@ -54,7 +54,10 @@ def shot(name, alt, caption=None, cls=""):
             sources.append(f'<source media="(max-width: 700px)" type="image/webp" srcset="{assets.url(stem + "-p.webp")}" width="{pw}" height="{ph}">')
         w, h = assets.png_size(stem + "-w.png")
         sources.append(f'<source type="image/webp" srcset="{assets.url(stem + "-w.webp")}" width="{w}" height="{h}">')
-        out.append(f'<picture class="t-{theme}">{"".join(sources)}<img src="{assets.url(stem + "-w.png")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture>')
+        # The picture is a link to the big image: without JavaScript it opens that file; with it, assets/viewer.js opens a viewer.
+        # The big file is the full-resolution -x.webp when prep_images.py made one (a 2x capture), else the wide WebP at its own size.
+        big = assets.url(stem + "-x.webp") if assets.exists(stem + "-x.webp") else assets.url(stem + "-w.webp")
+        out.append(f'<a class="shot-open t-{theme}" href="{big}" data-w="{w}" data-h="{h}"><picture class="t-{theme}">{"".join(sources)}<img src="{assets.url(stem + "-w.png")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture><span class="shot-badge">Enlarge</span></a>')
     cap = f"<figcaption>{caption}</figcaption>" if caption else ""
     return f'<figure class="{("shot " + cls).strip()}">{"".join(out)}{cap}</figure>'
 
@@ -112,6 +115,7 @@ def page(path, title, desc, body, scripts=(), noindex=False):
            f'<meta property="og:url" content="{canonical}">\n<meta property="og:image" content="{BASE_URL}/og.png">\n'
            f'<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{html.escape(OG_ALT)}">\n'
            f'<meta name="twitter:card" content="summary_large_image">')
+    if 'class="shot-open' in body and "viewer.js" not in scripts: scripts = (*scripts, "viewer.js")   # the image viewer, only on pages with pictures
     extra = "".join(f'\n<script src="{assets.url(s)}" defer></script>' for s in scripts)
     return f"""<!DOCTYPE html>
 <html lang="en" class="no-js" data-theme="light">
@@ -518,23 +522,24 @@ features = f"""
     <div class="feature top" id="access-map">
       <div class="copy">
         <h3>Access map</h3>
-        <p>The first tab of Access Explorer. Pick a person, an Okta group, an OPA group or a policy, and it draws every configured path from there: person, Okta group, OPA group, policy, resource. Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV.</p>
+        <p>The first tab of Access Explorer. Pick a person, an Okta group, an OPA group or a policy, and it draws every configured path from there, one lane for each kind: Person, Okta groups, OPA groups, Policies, Resources, with an "In Okta" and an "In OPA" band over the lanes. Each item is a card with its name in full (wrapped to up to four lines). Start from a server to see who can reach it. A List view shows the same paths as a table, and Export gives a PNG, a PDF or a CSV; the PNG and PDF draw the same lanes with every name in full.</p>
+        <p>One bar above the map answers in a sentence, for example "alex.soto has configured paths to 14 resources, through 2 policies, 2 OPA groups and 2 Okta groups. Each counted once." Below it, a line says what is "Not counted": an inactive policy grants nothing, so it is drawn with a grey dashed outline and left out of the sentence. An Okta group and the OPA group of the same name, joined by a push, are one card across the Okta and OPA line, with the member count of each side. Resources that share a link are one list, with "Show more" and a search inside it.</p>
         <p>Access comes only from OPA group membership in the stored OPA scan. Someone in a pushed Okta group but not in the OPA group is marked "Not in the OPA group", and their path ends there. Opening the map makes no call to OPA or Okta: it is built in the background from stored snapshots, and the page says when it is still building.</p>
         <p>An inactive policy, and a person who is disabled in OPA or suspended or deprovisioned in Okta, are shown and listed to review, but not counted as access.</p>
-        <p>Select an item for its details, with a Copy button for ids. Full names show on hover and keyboard focus, and search finds names with underscores, dashes or dots. One card above the map holds any notes about it.</p>
+        <p>Select an item for its details, with a Copy button for ids. Full names show on hover and keyboard focus, and search finds names with underscores, dashes or dots. One card above the map holds any notes about it. On a phone the same paths are an indented outline with full names, and from 320 px up the page never scrolls sideways, at any browser zoom.</p>
         <p class="note"><b>Configured paths, not a test of access.</b> Approvals and conditions are shown, not evaluated. Okta groups appear only when the Okta apps, policies and groups capture is on, and only groups pushed to OPA. A Read-only Administrator token cannot read group push; the map then says so and shows no Okta groups. Exports hold names and email addresses.</p>
       </div>
-      {shot("access-map", "The Access map for one person. Paths run from the person through three Okta groups and four OPA groups to policies. Two policies are marked inactive and one OPA group is marked in OPA only; all three are flagged as to review. Two active policies each lead to a count of resources. A card of two notes sits above the map. On a phone, the same paths appear as a list of cards.", "One person's configured paths, from Okta groups through OPA groups and policies to resources. Inactive policies are flagged and grant nothing. " + LAB)}
+      {shot("access-map", "The Access map for one person, drawn in lanes: Person, Okta groups, OPA groups, Policies and Resources, under an In Okta and an In OPA band. A bar above the map says that the person has configured paths to 14 resources, through 2 policies, 2 OPA groups and 2 Okta groups, with a to-review chip, and a line below says that 2 inactive policies are not counted. One Okta group and the OPA group of the same name are a single card across the Okta and OPA line, 11 members on each side. Another OPA group is marked Not in the OPA group, and an inactive policy has a grey dashed outline. On a phone, the same paths are an indented outline.", "One person's configured paths, in lanes from Okta groups through OPA groups and policies to resources, with the answer as one sentence. Inactive policies are flagged and not counted. " + LAB)}
     </div>
     <div class="feature flip top" id="access-map-container">
       <div class="copy">
         <h3>Start from a resource group or a project</h3>
-        <p>Choose Resource group or Project, then What it can reach. The map draws the resource group's projects, and each project's servers and the other items that policies and assignments name, in columns from left to right. Each project opens closed and says how many items it holds; open one to see them.</p>
+        <p>Choose Resource group or Project, then What it can reach. The map draws the resource group's projects, and each project's servers and the other items that policies and assignments name, in lanes from left to right. A small project opens with its items; a larger one opens closed and says how many items it holds.</p>
         <p>Choose Who can reach it to go the other way: every policy, group and person that reaches the resource group, the project or anything inside it, with each person counted once.</p>
         <p>The first scan after an upgrade from an older release saves a new snapshot at once, so resource names and resource groups show the same day instead of after the next daily snapshot.</p>
         <p class="note"><b>Not everything is listed.</b> A resource group or project lists its servers and the items that policies and assignments name. Secret folders and accounts that no policy names are not listed.</p>
       </div>
-      {shot("access-map-container", "The Access map started from the resource group Production Infrastructure, set to What it can reach. Three columns: the resource group, its four projects, and the resources in them. The project gateways is open and lists eight servers; the other three projects show 136, 32 and 30 items. On a phone, the same kind of map for one project appears as a list of cards.", "A resource group, its projects and their resources, in columns. " + LAB)}
+      {shot("access-map-container", "The Access map started from the resource group Production Infrastructure, set to What it can reach, in three lanes: Resource group, Projects and Resources. The project gateways is open to a single list of eight servers, gw-us-east-01 to gw-us-east-08; the next project, prod-linux-fleet, is closed and shows 136 items. On a phone, the same kind of map for one project is an indented outline.", "A resource group, its projects and their resources, in lanes. " + LAB)}
     </div>
     <div class="feature top">
       <div class="copy">

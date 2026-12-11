@@ -24,6 +24,9 @@ done
 rc=0; out=$(python3 tests/markdown_test.py 2>&1) || rc=$?
 n=$(printf '%s\n' "$out" | grep -c '^ok ' || true); total=$((total + n))
 if [ "$rc" -ne 0 ] || [ "$n" -lt 60 ]; then printf '%s\n' "$out" | grep -v '^ok '; echo "FAIL tests/markdown_test.py"; bad=1; else echo "ok   tests/markdown_test.py ($n checks)"; fi
+rc=0; out=$(python3 tests/viewer_test.py 2>&1) || rc=$?
+n=$(printf '%s\n' "$out" | grep -c '^ok ' || true); total=$((total + n))
+if [ "$rc" -ne 0 ] || [ "$n" -lt 10 ]; then printf '%s\n' "$out" | grep -v '^ok '; echo "FAIL tests/viewer_test.py"; bad=1; else echo "ok   tests/viewer_test.py ($n checks)"; fi
 for f in remote/*.sh bin/*; do bash -n "$f" || { echo "FAIL syntax $f"; bad=1; }; done
 python3 build/contrast.py >/dev/null && echo "ok   contrast (every pair, three themes)" || { echo "FAIL contrast"; bad=1; }
 [ "$bad" -eq 0 ] && echo "ALL PASSED: $total checks" || { echo "FAILED"; exit 1; }
