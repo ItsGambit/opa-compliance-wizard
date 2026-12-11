@@ -28,7 +28,7 @@ keeps the archive up to date every day, even when nobody has the page open.
 Check every line before you start. A missing one is the most common reason an install stops.
 
 1. **A Linux server** running Debian 12 or newer, or Ubuntu 22.04 or newer. A normal virtual machine from any cloud or hosting
-   company is fine. "Check the server" below shows how to tell what you have.
+   company is fine. "Check the server" below shows how to tell what you have. See [Supported platforms](supported-platforms.md) for how long each release is supported.
 2. **A way to sign in to that server** with an account that may use `sudo` (see "Words used on this page").
 3. **A name for the server, decided now,** for example `opa.example.com`, with a DNS record that points at the server. The name may
    work only inside your company's network. You need it in step 1, because Okta must be told the exact address.

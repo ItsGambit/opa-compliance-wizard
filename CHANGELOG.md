@@ -2,6 +2,11 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
+Unreleased — **A published platform support policy.**
+No code change. OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff the app and the Supported platforms page warn you; at a cutoff, existing servers never break and the in-app upgrade declines with guidance on moving the server to a supported release.
+- **Added.** A new guide, [Supported platforms](docs/supported-platforms.md), with the version table, what happens at a cutoff, how to move a server and how to check your versions. It is linked from the server and computer install guides, the upgrade guide, the README and SECURITY.md (which now has a Supported platforms section).
+- **Known limitations.** This only states the policy. The code that enforces it (dropping Python 3.9, the in-app warning and the declining upgrade) is a separate release; until then the install guides still say Python 3.9 or newer.
+
 5.64.0 — **Sign in to Okta with an OIDC app that is read-only by scope (a second way; the API token is unchanged).**
 No database change. Existing environments keep their API token and behave exactly as before. Rolling back to an earlier version is safe: it ignores the new settings and uses a stored API token if there is one.
 - **Added (sign-in choice).** Settings, Environments: each environment can choose how the tool signs in to Okta, the API token (the default, the simpler way) or an OIDC app. The tool makes the app's RSA key itself and keeps the private half in the server's credential store; you paste the public half into the app in Okta. A key is created as pending, tested, then promoted; the old key is deleted when the new one is used. Creating or promoting a key needs a fresh second factor on a server and is audited; so is switching the method.

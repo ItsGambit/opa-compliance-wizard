@@ -335,3 +335,18 @@ This project ships one actively-maintained line — only the latest
 released version receives fixes. There is no long-term-support branch.
 Please update to the latest version before reporting an issue, in case
 it's already fixed.
+
+## Supported platforms
+
+OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff, the app and the Supported platforms page warn you. At a cutoff, existing servers never break: the in-app upgrade declines, with clear guidance on moving the server to a supported release. Security fixes go only to supported platforms, and an upgrade on an unsupported one declines safely, before it changes anything.
+
+| Platform | Supported until |
+|---|---|
+| Python 3.9 | Ended 31 October 2025: the Python project's security fixes ended. Support is removed in the next release. |
+| Python 3.10 and Ubuntu 22.04 | The end of Ubuntu 22.04's standard support, May 2027 (1 June 2027 for OCW). The warning starts in March 2027. |
+| Debian 12 | The end of Debian LTS support, 30 June 2028 |
+| Ubuntu 24.04 | The end of standard support, May 2029 |
+| Debian 13 | The end of Debian LTS support, 30 June 2030 |
+| Ubuntu 26.04 | The end of standard support, May 2031 |
+
+Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. Desktop installs run on Windows, macOS on Apple silicon, and Linux. Full details: [Supported platforms](docs/supported-platforms.md).
