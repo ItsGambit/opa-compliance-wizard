@@ -5605,6 +5605,11 @@ def _merged_sync_schedule(meta):
     merged = {**SYNC_SCHEDULE_DEFAULTS, **stored}
     if meta.get("environment_id"):
         merged["okta_apps_policies_capture"] = get_apps_policies_capture(meta["environment_id"])
+        try:
+            import change_history
+            merged["change_history_versions_kept"] = change_history.get_settings(meta["environment_id"])["versions_kept"]
+        except Exception:
+            merged["change_history_versions_kept"] = 5
     # ENG2-04: a retention value saved before validation existed (0, a
     # negative number, a string) used to reach prune_events, where 0
     # means "cutoff = now" -- every non-curated event deleted on each
@@ -5665,6 +5670,9 @@ def validate_sync_schedule_config(config):
         if not isinstance(config["okta_apps_policies_capture"], bool):
             raise ValueError("okta_apps_policies_capture must be true or false")
         clean["okta_apps_policies_capture"] = config["okta_apps_policies_capture"]
+    if "change_history_versions_kept" in config:
+        import change_history
+        clean["change_history_versions_kept"] = change_history.validate_versions_kept(config["change_history_versions_kept"])   # 2 to 100 (5.65.0)
     for field in ("retention_days", "retention_max_size_mb"):
         if field in config:
             value = config[field]
@@ -5711,6 +5719,9 @@ def _write_sync_schedule(conn, target_id, meta, config):
     if "okta_apps_policies_capture" in config:
         # Written BEFORE the database row: a failed file write fails the whole save (and nothing is audited as saved).
         set_apps_policies_capture(target_id, config["okta_apps_policies_capture"])
+    if "change_history_versions_kept" in config:
+        import change_history
+        change_history.set_versions_kept(target_id, config["change_history_versions_kept"])   # its own table; lowering N prunes in the background
     with audit_store._db_lock:
         conn.execute(
             """INSERT INTO sync_schedules
@@ -5725,6 +5736,8 @@ def _write_sync_schedule(conn, target_id, meta, config):
         )
         conn.commit()
     merged["okta_apps_policies_capture"] = get_apps_policies_capture(target_id)
+    import change_history
+    merged["change_history_versions_kept"] = change_history.get_settings(target_id)["versions_kept"]
     return merged
 
 
