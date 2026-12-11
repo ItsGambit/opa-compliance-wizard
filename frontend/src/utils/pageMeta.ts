@@ -14,6 +14,7 @@ const REPORT_META: Record<string, Omit<PageMeta, 'group'>> = {
   secrets_access: { title: 'Secrets Access Dashboard', subtitle: 'See who created, updated, retrieved, or deleted each secret and folder in a resource group/project.' },
   service_accounts: { title: 'Service Accounts Dashboard', subtitle: 'Every SaaS app and Okta service account across the tenant, including ones since deleted, with who created, assigned, revealed, checked out or rotated it, and when.' },
   okta_admins: { title: 'Okta Admins', subtitle: 'Who holds an administrator role in Okta, as of any date there is a snapshot for, and which of them also hold an OPA admin role.' },
+  change_history: { title: 'Change history', subtitle: "How Okta policies and apps changed, worked out from OCW's sealed daily reads. Each change says between which two reads it was seen; it does not say who changed which field." },
   ad_changes: { title: 'Active Directory account changes', subtitle: "Active Directory accounts that OPA dropped, re-created or un-matched. Okta logs none of this, so it is derived from OPA's own account list, recorded at each refresh." },
   okta_apps: { title: 'Okta apps and policies', subtitle: 'Every Okta app and policy (global session, app sign-in, account management, MFA and more), and how they link to groups, users and devices, as of any date there is a snapshot for.' },
   cross_checks: { title: 'Cross-checks', subtitle: 'Questions only a tool that sees both Okta and OPA can answer. Candidates for review, not findings.' },

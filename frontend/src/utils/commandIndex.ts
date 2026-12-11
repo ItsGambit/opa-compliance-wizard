@@ -86,6 +86,7 @@ export function buildEntries(input: IndexInput): CommandEntry[] {
   dest('secrets', 'Secrets Access', 'Evidence', { tab: 'reports', reportsSubTab: 'secrets_access' })
   dest('service', 'Service Accounts', 'Evidence', { tab: 'reports', reportsSubTab: 'service_accounts' })
   dest('okta_admins', 'Okta Admins', 'Evidence', { tab: 'reports', reportsSubTab: 'okta_admins' }, 'administrator roles')
+  dest('change_history', 'Change history', 'Evidence', { tab: 'reports', reportsSubTab: 'change_history' }, 'versions diff what changed policies apps before after')
   dest('ad', 'AD account changes', 'Evidence', { tab: 'reports', reportsSubTab: 'ad_changes' }, 'active directory')
   dest('okta_apps', 'Okta apps & policies', 'Evidence', { tab: 'reports', reportsSubTab: 'okta_apps' }, 'policies apps groups devices sign-on mfa account management links')
   dest('cross', 'Cross-checks', 'Evidence', { tab: 'reports', reportsSubTab: 'cross_checks' })

@@ -42,6 +42,7 @@ export function useHashRoute(vocab: RouteVocabulary) {
       if (!next.reportKey) next.reportRange = null
       if (next.tab !== 'access' || next.accessSubTab !== 'users') next.statuses = []
       if (next.tab !== 'access' || next.accessSubTab !== 'map') next.map = EMPTY_MAP_ROUTE
+      if (next.tab !== 'reports' || next.reportsSubTab !== 'change_history') next.history = undefined
       if (next.tab !== 'logs' && next.tab !== 'activity') next.obsQuery = {}
       if (next.tab !== 'settings' || next.settingsSection !== 'environments') next.settingsEnv = null
       const hash = routeToHash(next, vocab)

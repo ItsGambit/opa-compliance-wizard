@@ -39,6 +39,13 @@ function OpenButton({ entity, id, label, onOpen }: { entity: OktaEntity; id: str
   )
 }
 
+/** 5.65.0: a link to the object's Change history (a hash route, so it is a real link). */
+function HistoryLink({ type, id, label }: { type: 'okta_policy' | 'okta_app'; id: string; label: string }) {
+  return (
+    <a className="btn-secondary !px-2 text-xs whitespace-nowrap" href={`#/reports/change_history?object=${type}:${encodeURIComponent(id)}`}>History<span className="sr-only"> of {label}</span></a>
+  )
+}
+
 function TableCard({ label, children, shown, total }: { label: string; children: ReactNode; shown: number; total: number }) {
   return (
     <div className="flex flex-col gap-1">
@@ -99,7 +106,7 @@ function PoliciesTab({ report, onOpen, query, category }: { report: Report; onOp
               <td className="px-3 py-1.5 text-xs text-text-dim">
                 {deviceRules ? p.device_rules.map(d => `${d.rule}: ${[d.registered ? 'registered' : null, d.managed ? 'managed' : null, d.assurance.length ? `assurance (${d.assurance.map(a => a.name ?? a.id).join(', ')})` : null].filter(Boolean).join(' + ')}${d.matching_devices != null ? ` - ${d.matching_devices} device${d.matching_devices === 1 ? '' : 's'}` : ''}`).join('; ') : '—'}
               </td>
-              <td className="px-3 py-1.5"><OpenButton entity="policy" id={p.id} label={p.name ?? p.id} onOpen={onOpen} /></td>
+              <td className="px-3 py-1.5"><div className="flex flex-wrap gap-1.5"><OpenButton entity="policy" id={p.id} label={p.name ?? p.id} onOpen={onOpen} /><HistoryLink type="okta_policy" id={p.id} label={p.name ?? p.id} /></div></td>
             </tr>
           )
         })}
@@ -129,7 +136,7 @@ function AppsTab({ report, onOpen, query, status }: { report: Report; onOpen: (s
             <td className="px-3 py-1.5 text-xs text-text-dim">
               {a.assignment_state === 'unreadable' ? 'not read' : assignedText(a)}
             </td>
-            <td className="px-3 py-1.5"><OpenButton entity="app" id={a.id} label={a.label ?? a.id} onOpen={onOpen} /></td>
+            <td className="px-3 py-1.5"><div className="flex flex-wrap gap-1.5"><OpenButton entity="app" id={a.id} label={a.label ?? a.id} onOpen={onOpen} /><HistoryLink type="okta_app" id={a.id} label={a.label ?? a.id} /></div></td>
           </tr>
         ))}
       </tbody>

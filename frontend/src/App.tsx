@@ -25,6 +25,7 @@ import { SecretsAccessDashboard } from './components/SecretsAccessDashboard'
 import { ServiceAccountsDashboard } from './components/ServiceAccountsDashboard'
 import { OktaAdminsReport } from './components/OktaAdminsReport'
 import { AdAccountChangesReport } from './components/AdAccountChangesReport'
+import { ChangeHistoryPage } from './components/changeHistory/ChangeHistoryPage'
 import { OktaAppsPoliciesReport } from './components/OktaAppsPoliciesReport'
 import { OverviewPage } from './components/Overview'
 import { CrossChecks } from './components/CrossChecks'
@@ -369,7 +370,7 @@ export default function App() {
   const generic = pageMeta({ tab: activeTab, reportsSubTab, updatesSubtitle: updatesHeader.subtitle })
   // Pages that draw their own header (they have actions in it): the Overview, the reports list, the Access Explorer, the Audit Log and Settings.
   const ownHeader = activeTab === 'overview' || activeTab === 'access' || activeTab === 'audit_log' || activeTab === 'settings' || activeTab === 'logs' || activeTab === 'activity' || activeTab === 'health'
-    || (activeTab === 'reports' && reportsSubTab === 'browse')
+    || (activeTab === 'reports' && (reportsSubTab === 'browse' || reportsSubTab === 'change_history'))
   const showGenericHeader = !ownHeader && !(activeTab === 'updates' && updatesHeader.fullPage)
   const notNow = () => navigate(canViewOverview ? { tab: 'overview' } : { tab: 'reports', reportsSubTab: 'browse' })
 
@@ -417,6 +418,7 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'secrets_access' && <SecretsAccessDashboard />}
           {activeTab === 'reports' && reportsSubTab === 'service_accounts' && <ServiceAccountsDashboard />}
           {activeTab === 'reports' && reportsSubTab === 'okta_admins' && <OktaAdminsReport />}
+          {activeTab === 'reports' && reportsSubTab === 'change_history' && <ChangeHistoryPage history={route.history} navigate={h => navigate({ tab: 'reports', reportsSubTab: 'change_history', history: h })} />}
           {activeTab === 'reports' && reportsSubTab === 'ad_changes' && <AdAccountChangesReport />}
           {activeTab === 'reports' && reportsSubTab === 'okta_apps' && <OktaAppsPoliciesReport />}
           {activeTab === 'reports' && reportsSubTab === 'cross_checks' && <CrossChecks />}

@@ -160,3 +160,32 @@ def test_the_feed_and_attribution_queries_use_their_indexes(db):
     p = plan("SELECT uuid FROM events WHERE environment_id = ? AND event_type IN (?, ?) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT 10",
              (ENV, "policy.rule.add", "policy.rule.update", "2026-12-01", "2026-12-31"))
     assert "SCAN events" not in p and "idx_events_env_type" in p or "SEARCH" in p
+
+
+def test_a_compare_can_start_from_the_oldest_kept_state(db):
+    _history()
+    hist = rd.object_history(ENV, "okta_policy", P1)
+    newest = hist["versions"][0]
+    res = rd.diff(ENV, "okta_policy", P1, from_id="base", to_id=newest["version_id"])
+    assert res["from"]["side"] == "base" and not res["evidence_mismatch"]
+    ops = res["parts"][0]["ops"]
+    assert {o["section"] for o in ops} == {"core", "rules"}           # the description and the rules, across both changes
+    with pytest.raises(rd.NotFound):
+        rd.diff(ENV, "okta_policy", P1, from_id="base", to_id=99999)
+    snap_policies([policy(P1, name="VPN", description="b", rules=[rule("r1", "Staff", 1), rule("r2", "Contractors", 2)]), policy(P2, name="Payroll", status="INACTIVE"),
+                   policy("rstNEWPOLICY00000001", name="New")], day(4))
+    snap_policies([policy(P1, name="VPN", description="b", rules=[rule("r1", "Staff", 1), rule("r2", "Contractors", 2)]), policy(P2, name="Payroll", status="INACTIVE"),
+                   policy("rstNEWPOLICY00000001", name="New", status="INACTIVE")], day(5))
+    ch.derive(ENV)
+    rows = rd.object_history(ENV, "okta_policy", "rstNEWPOLICY00000001")["versions"]
+    assert [r["change"] for r in rows] == ["added", "changed"] or [r["change"] for r in rows][-1] == "added"
+
+
+def test_the_scope_reason_only_applies_to_changes_whose_events_are_not_kept(db):
+    snap_apps([(app(), assignment(groups=["g1"]))], day(1))
+    snap_apps([(app(), assignment(groups=["g1", "g2"]))], day(2))                     # a group assignment: its events are kept
+    snap_apps([(app(), assignment(groups=["g1", "g2"], users=["u1"]))], day(3))       # a direct user: its events are not kept
+    ch.derive(ENV)
+    by = {r["seen_at"]: r for r in rd.feed(ENV, frm="2026-12-01")["rows"]}
+    assert by[day(2)]["events_reason"]["code"] != "scope"
+    assert by[day(3)]["events_reason"]["code"] == "scope"

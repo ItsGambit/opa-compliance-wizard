@@ -14,6 +14,7 @@ import { beginStepUp } from '../../utils/stepUp'
 import { useRegisterSettingsDraft } from '../settingsDraft'
 import { IntegrityResultView } from '../IntegrityResultView'
 import { Select } from '../Select'
+import { ChangeHistoryPanel, VersionsKeptField } from './ChangeHistorySettings'
 
 interface Props {
   env: SettingsEnvironment
@@ -83,12 +84,14 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
   // 5.61.0 (renamed 5.62.0: Okta apps, policies and groups capture), on unless the saved setting says otherwise (a schedule saved before 5.61.0 has no value: on).
   const [appsPoliciesCapture, setAppsPoliciesCapture] = useState<boolean>(initial.okta_apps_policies_capture !== false)
   const [saving, setSaving] = useState(false)
+  // 5.65.0: states kept per object in Change history; saved with the schedule
+  const [versionsKept, setVersionsKept] = useState<string>(String(initial.change_history_versions_kept ?? 5))
   // Kept across a Settings unlock while this dialog is open (only valid whole numbers; an empty or odd entry means "no limit").
   const wholeOrNull = (raw: string) => (/^[1-9]\d*$/.test(raw.trim()) ? Number(raw) : null)
   useRegisterSettingsDraft('sync_schedule', () => ({
     syncDraft: {
       environmentId: env.id,
-      schedule: { enabled, run_time: runTime, interval_hours: wholeOrNull(intervalHours), ingestion_scope: ingestionScope, okta_apps_policies_capture: appsPoliciesCapture, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
+      schedule: { enabled, run_time: runTime, interval_hours: wholeOrNull(intervalHours), ingestion_scope: ingestionScope, okta_apps_policies_capture: appsPoliciesCapture, change_history_versions_kept: Number.isInteger(Number(versionsKept)) ? Number(versionsKept) : undefined, retention_days: wholeOrNull(retentionDays), retention_max_size_mb: wholeOrNull(retentionMaxSizeMb) },
     },
   }))
 
@@ -105,6 +108,8 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
       const h = Number(intervalHours)
       if (!Number.isInteger(h) || h < 1 || h > 168) return 'Hours between refreshes must be a whole number from 1 to 168, or empty for once a day.'
     }
+    const kept = Number(versionsKept)
+    if (!Number.isInteger(kept) || kept < 2 || kept > 100) return 'Versions kept per object must be a whole number from 2 to 100.'
     for (const [label, raw] of [['Retention (days)', retentionDays], ['Max size (MB)', retentionMaxSizeMb]] as const) {
       if (!raw.trim()) continue
       const n = Number(raw)
@@ -122,6 +127,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
     interval_hours: intervalHours.trim() ? Number(intervalHours) : null,
     ingestion_scope: ingestionScope,
     okta_apps_policies_capture: appsPoliciesCapture,
+    change_history_versions_kept: Number(versionsKept),
     retention_days: retentionDays.trim() ? Number(retentionDays) : null,
     retention_max_size_mb: retentionMaxSizeMb.trim() ? Number(retentionMaxSizeMb) : null,
   } as SyncSchedule)
@@ -216,6 +222,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
   const syncProgressPercent = getSyncProgressPercent(job.status?.steps ?? [])
 
   return (
+    <div className="flex flex-col gap-4">
     <div className="card max-w-3xl p-5">
           <h2 className="mb-3 text-[1.0625rem] font-semibold text-text">Compliance sync: {env.name}</h2>
 
@@ -243,6 +250,8 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                     Off: nothing is read and nothing new is stored; what is already stored is kept and can still be viewed.
                   </p>
                 </div>
+
+                <VersionsKeptField id={`${env.id}-versions-kept`} value={versionsKept} saved={initial.change_history_versions_kept ?? 5} onChange={setVersionsKept} environment={env.name} disabled={!canEditSettings} />
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>
@@ -444,7 +453,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 mt-5">
+              <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-border bg-bg-card px-5 py-3">
                 <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
                 {/* Save waits for the sync status to have loaded: the first-run
                     prompt keys off is_first_sync, and saving before that answer
@@ -516,6 +525,8 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
               </div>
             </>
           )}
+    </div>
+    {!firstRunPrompt && <ChangeHistoryPanel environment={env.name} canEdit={canEditSettings} />}
     </div>
   )
 }

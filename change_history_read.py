@@ -166,7 +166,10 @@ def _no_event_reason(ctx, object_type, row):
                        "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], row["seen_at"], row["window_from"])).fetchone()
     if gap:
         return {"code": "sync_gap", "text": "No event found in OCW's archive. A System Log sync did not finish in this window, so events may be missing."}
-    if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in EVENT_TYPES.get(object_type, ())):
+    types = EVENT_TYPES.get(object_type, ())
+    if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
+        types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
+    if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
         return {"code": "scope", "text": "No event found in OCW's archive. Events of some of these types are not kept when the archive keeps only the compliance event types."}
     if ctx["curated_since"] and ctx["scope"] != "all" and row["window_from"] < ctx["curated_since"]:
         return {"code": "before_curation", "text": "No event found in OCW's archive. These events were not archived before this version of OCW started keeping them."}
@@ -442,13 +445,22 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
         label = {"from": {"version_id": v["version_id"], "side": "before"}, "to": {"version_id": v["version_id"], "side": "after"}}
         title = {"change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"]}
     else:
-        j, k = need(from_id), need(to_id)
-        if j >= k:
-            raise BadRequest("from must be an older version than to")
-        before, after = _part_pointers_after(rows, j, parts_all), _part_pointers_after(rows, k, parts_all)
+        k = need(to_id)
+        if str(from_id) == "base":
+            # the state before the oldest kept change: the oldest state that can be shown
+            if not rows or not any(q.get("before_snapshot_id") for q in _json(rows[0]["parts_json"], [])):
+                raise BadRequest("There is no earlier state to compare with.")
+            before, after = _part_pointers_before_first(rows, parts_all), _part_pointers_after(rows, k, parts_all)
+            label = {"from": {"version_id": None, "side": "base"}, "to": {"version_id": rows[k]["version_id"], "side": "after"}}
+            title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[0]["window_from"], "window_basis": rows[0]["window_basis"]}
+        else:
+            j = need(from_id)
+            if j >= k:
+                raise BadRequest("from must be an older version than to")
+            before, after = _part_pointers_after(rows, j, parts_all), _part_pointers_after(rows, k, parts_all)
+            label = {"from": {"version_id": rows[j]["version_id"], "side": "after"}, "to": {"version_id": rows[k]["version_id"], "side": "after"}}
+            title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[j]["seen_at"], "window_basis": "snapshot"}
         sections_by_part, before_full = {}, {}
-        label = {"from": {"version_id": rows[j]["version_id"], "side": "after"}, "to": {"version_id": rows[k]["version_id"], "side": "after"}}
-        title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[j]["seen_at"], "window_basis": "snapshot"}
     results, mismatch = [], False
     for name in sorted(set(before) | set(after)):
         b, a = before.get(name), after.get(name)
@@ -488,7 +500,12 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
                 entry.update({"ops": res["ops"], "unknown": res["unknown"], "truncated": res["truncated"]})
                 entry["net_change"] = sorted(bf) if bf else []
         results.append(entry)
-    return {"object": {"object_type": object_type, "object_id": object_id, "name": obj["name"]}, "title": title, **label, "parts": results,
+    ids = sorted({o["id"] for part in results for o in part["ops"] if o.get("section") == "app_ids" and isinstance(o.get("id"), str)})[:200]
+    names = {}
+    if ids:
+        names = {r["object_id"]: r["name"] for r in _conn().execute(
+            f"SELECT object_id, name FROM history_objects WHERE environment_id = ? AND object_type = 'okta_app' AND object_id IN ({','.join('?' for _ in ids)})", (environment_id, *ids))}
+    return {"object": {"object_type": object_type, "object_id": object_id, "name": obj["name"]}, "title": title, **label, "parts": results, "names": names,
             "evidence_mismatch": mismatch, "message": EVIDENCE_MISMATCH if mismatch else None}
 
 

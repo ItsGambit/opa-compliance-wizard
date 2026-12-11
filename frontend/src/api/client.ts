@@ -1,5 +1,6 @@
 import { parseMaintenanceProgress, type MaintenanceProgress } from '../utils/upgradeOutage'
 import type { ReportFormat, UpgradeReportView } from '../types/upgradeReport'
+import type { HistoryDiff, HistoryFeed, HistoryObjectResponse, HistoryQuery, HistoryStatus } from '../types/changeHistory'
 import type { MapBuilding, MapDir, MapExpandResponse, MapFindResponse, MapPathsResponse, MapSearchKind, MapSearchResponse } from '../types/accessMap'
 import type {
   AccessControlConfig,
@@ -882,4 +883,49 @@ export function promoteOktaKey(name: string): Promise<{ promoted: boolean; kid: 
 /** One read per feature, statuses only. `key: 'pending'` tests the new key before it is promoted. */
 export function testOktaConnection(name: string, options: { key?: 'active' | 'pending'; method?: OktaAuthMethod } = {}): Promise<OktaTestReport> {
   return apiFetch(`/api/environments/${encodeURIComponent(name)}/okta/test`, { method: 'POST', body: JSON.stringify(options) })
+}
+
+// ── Change history (5.65.0) ───────────────────────────────────────────────
+function historyQuery(q: Record<string, string | number | undefined | null>): string {
+  const p = new URLSearchParams()
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v))
+  const s = p.toString()
+  return s ? `?${s}` : ''
+}
+
+export function fetchChangeHistory(environment: string, query: HistoryQuery): Promise<HistoryFeed> {
+  return apiFetch(envPath(environment, `change_history${historyQuery({ ...query })}`))
+}
+
+export function fetchChangeHistoryObject(environment: string, type: string, id: string): Promise<HistoryObjectResponse> {
+  return apiFetch(envPath(environment, `change_history/object${historyQuery({ type, id })}`))
+}
+
+/** One version's own before and after (`version`), or the states after two versions of the same object (`from` and `to`). Version ids only: the server resolves the sealed items. */
+export function fetchChangeHistoryDiff(environment: string, type: string, id: string, pick: { version: number } | { from: number | 'base'; to: number }): Promise<HistoryDiff> {
+  return apiFetch(envPath(environment, `change_history/diff${historyQuery({ type, id, ...pick })}`))
+}
+
+export function fetchChangeHistoryStatus(environment: string): Promise<HistoryStatus> {
+  return apiFetch(envPath(environment, 'change_history/status'))
+}
+
+export function rebuildChangeHistory(environment: string): Promise<{ started: boolean; derive_started: boolean }> {
+  return apiFetch(envPath(environment, 'change_history/rebuild'), { method: 'POST', body: JSON.stringify({}) })
+}
+
+/** Saves a file the server built (CSV of the filtered feed, JSON of one object); the server audit-logs the export. */
+export async function downloadChangeHistory(environment: string, kind: 'csv' | 'json', query: Record<string, string | number | undefined | null>): Promise<void> {
+  const tail = kind === 'csv' ? 'change_history/feed.csv' : 'change_history/export.json'
+  const res = await apiRequest(envPath(environment, `${tail}${historyQuery(query)}`))
+  const blob = await res.blob()
+  const match = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+  const href = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = href
+  a.download = match?.[1] ?? (kind === 'csv' ? 'change-history.csv' : 'change-history.json')
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(href), 10_000)
 }

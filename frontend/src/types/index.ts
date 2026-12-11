@@ -9,6 +9,8 @@ export interface SyncSchedule {
   retention_max_size_mb: number | null
   /** 5.61.0: read Okta's apps, policies, groups and devices on each refresh (default on; the stored snapshots are kept when off). */
   okta_apps_policies_capture?: boolean
+  /** 5.65.0: states of each Okta policy and app kept in Change history (2 to 100, default 5). */
+  change_history_versions_kept?: number
 }
 
 export interface Environment {

@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { fetchChangeHistory, fetchChangeHistoryDiff, fetchChangeHistoryObject, fetchChangeHistoryStatus } from './client'
+import type { HistoryFeed, HistoryQuery } from '../types/changeHistory'
 import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth, fetchWhatsNew } from './observability'
 import { ApiError } from './client'
 import { pollStreak, retryDelayMs } from '../utils/upgradeOutage'
@@ -595,4 +597,52 @@ export function useLogSettings(enabled = true) {
 
 export function useAlertSettings(enabled = true) {
   return useQuery({ queryKey: ['alert_settings'], queryFn: fetchAlertSettings, enabled, staleTime: 0 })
+}
+
+// ── Change history (5.65.0) ───────────────────────────────────────────────
+/** While the history is being built (after an upgrade or a rebuild) the page asks again every few seconds so "read up to ..." moves. */
+const HISTORY_POLL_MS = 5_000
+
+export function useChangeHistoryFeed(environment: string | undefined, query: Omit<HistoryQuery, 'cursor'>) {
+  return useInfiniteQuery({
+    queryKey: ['change_history', environment, query],
+    queryFn: ({ pageParam }) => fetchChangeHistory(environment!, { ...query, cursor: pageParam || undefined }),
+    initialPageParam: '' as string,
+    getNextPageParam: (last: HistoryFeed) => last.next_cursor ?? undefined,
+    enabled: !!environment,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: q => (q.state.data?.pages[0]?.strip.history.state === 'building' ? HISTORY_POLL_MS : false),
+  })
+}
+
+export function useChangeHistoryObject(environment: string | undefined, type: string | undefined, id: string | undefined) {
+  return useQuery({
+    queryKey: ['change_history_object', environment, type, id],
+    queryFn: () => fetchChangeHistoryObject(environment!, type!, id!),
+    enabled: !!environment && !!type && !!id,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useChangeHistoryDiff(environment: string | undefined, type: string | undefined, id: string | undefined, pick: { version: number } | { from: number | 'base'; to: number } | null) {
+  return useQuery({
+    queryKey: ['change_history_diff', environment, type, id, pick],
+    queryFn: () => fetchChangeHistoryDiff(environment!, type!, id!, pick!),
+    enabled: !!environment && !!type && !!id && !!pick,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useChangeHistoryStatus(environment: string | undefined) {
+  return useQuery({
+    queryKey: ['change_history_status', environment],
+    queryFn: () => fetchChangeHistoryStatus(environment!),
+    enabled: !!environment,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: q => (q.state.data?.state === 'building' ? HISTORY_POLL_MS : false),
+  })
 }

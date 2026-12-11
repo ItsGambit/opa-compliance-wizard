@@ -1,0 +1,215 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Download, Loader2, RefreshCw } from 'lucide-react'
+import { downloadChangeHistory } from '../../api/client'
+import { useChangeHistoryDiff, useChangeHistoryObject } from '../../api/hooks'
+import { useRefreshActions, useRefreshStatus } from '../../hooks/useRefresh'
+import { toast } from '../../hooks/useToast'
+import type { ApiErrorBody } from '../../types'
+import type { HistoryEvent, HistoryVersion } from '../../types/changeHistory'
+import { Badge } from '../ui/Badge'
+import { Note } from '../ui/Note'
+import { Segmented } from '../ui/Segmented'
+import { ActionMenu } from '../ActionMenu'
+import { Select } from '../Select'
+import { CopyButton } from './CopyButton'
+import { DiffGrid, DiffLegend } from './DiffGrid'
+import { EvidenceBlock } from './EvidenceBlock'
+import { ExportInfoDialog } from './ExportInfoDialog'
+import { VersionRail, type RailState } from './VersionRail'
+import { describeOps, eventWords, exactTime, plural, sectionLabel, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
+
+/** One object's history: versions on the left, what changed between two of them on the right. On a phone the changes come first and the versions after. */
+export function ObjectHistory({ environment, object, onBack }: { environment: string; object: { type: string; id: string }; onBack: () => void }) {
+  const q = useChangeHistoryObject(environment, object.type, object.id)
+  const data = q.data
+  const rows = useMemo(() => (data?.versions ?? []).filter(v => !v.marker), [data])
+  const markers = useMemo(() => (data?.versions ?? []).filter(v => v.marker), [data])
+  const states: RailState[] = useMemo(() => {
+    const list: RailState[] = rows.map(v => ({ key: String(v.version_id), number: v.number ?? 0, version: v }))
+    const oldest = rows[rows.length - 1]
+    if (oldest && oldest.change !== 'added' && oldest.number) list.push({ key: 'base', number: oldest.number - 1, version: null })
+    if (!oldest && data) list.push({ key: 'base', number: 1, version: null })
+    return list
+  }, [rows, data])
+  const [afterKey, setAfterKey] = useState('')
+  const [beforeKey, setBeforeKey] = useState('')
+  const [inline, setInline] = useState(false)
+  const [infoOpen, setInfoOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { if (states.length) { setAfterKey(states[0].key); setBeforeKey((states[1] ?? states[0]).key) } }, [states])
+  const after = states.find(s => s.key === afterKey)
+  const before = states.find(s => s.key === beforeKey)
+  const afterIdx = states.findIndex(s => s.key === afterKey)
+  const beforeIdx = states.findIndex(s => s.key === beforeKey)
+  const comparable = afterIdx >= 0 && beforeIdx > afterIdx
+  const pick = useMemo(() => {
+    if (!comparable || !after?.version) return null
+    if (beforeIdx === afterIdx + 1) return { version: after.version.version_id } // the version's own before and after
+    return { from: before?.version ? before.version.version_id : ('base' as const), to: after.version.version_id }
+  }, [comparable, after, before, beforeIdx, afterIdx])
+  const diff = useChangeHistoryDiff(environment, object.type, object.id, pick)
+  const { start } = useRefreshActions(environment)
+  const running = useRefreshStatus(environment).data?.status === 'running'
+  const afterVersion = after?.version ?? null
+  const onlyBaseline = !!data && rows.length === 0
+
+  const pickState = (key: string) => {
+    const i = states.findIndex(s => s.key === key)
+    setAfterKey(key)
+    if (beforeIdx <= i) setBeforeKey((states[i + 1] ?? states[i]).key)
+  }
+  const download = async () => {
+    setBusy(true)
+    try { await downloadChangeHistory(environment, 'json', { type: object.type, id: object.id }) }
+    catch (e) { toast({ title: 'Could not download the JSON', description: (e as Error & { body?: ApiErrorBody }).message, variant: 'error' }) }
+    finally { setBusy(false) }
+  }
+
+  if (q.isLoading) return <div className="card p-4 text-sm text-text-faint" role="status">Loading this object’s history…</div>
+  if (q.isError || !data) {
+    return (
+      <div className="flex flex-col gap-3">
+        <nav aria-label="Breadcrumb" className="text-sm"><button type="button" className="font-medium text-accent-text underline underline-offset-2" onClick={onBack}>Change history</button></nav>
+        <div className="card p-4 text-sm text-loss" role="alert">{(q.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load this object’s history.'} It may be older than the history OCW keeps, or in another environment.</div>
+      </div>
+    )
+  }
+  const o = data.object
+  const noun = o.object_label.replace(/^Okta /, '')
+  const unknownNow = Array.from(new Set(rows.flatMap(v => v.summary.unknown ?? []).concat(markers.flatMap(m => m.summary.unknown ?? []))))
+  const fromWord = (s: RailState | undefined) => (s ? `v${s.number}${s.version ? ` · seen ${shortTime(s.version.seen_at)}` : ` · seen ${shortTime(o.first_seen_at)}`}` : '')
+  const options = states.map(s => ({ value: s.key, label: `v${s.number} · seen ${shortTime(s.version ? s.version.seen_at : o.first_seen_at)}` }))
+  const parts = diff.data?.parts ?? []
+  const diffError = parts.find(p => p.error)?.error
+  const unknownInDiff = Array.from(new Set(parts.flatMap(p => p.unknown)))
+
+  return (
+    <div className="flex flex-col gap-4">
+      <nav aria-label="Breadcrumb" className="text-sm">
+        <ol className="m-0 flex list-none items-center gap-2 p-0">
+          <li><button type="button" className="font-medium text-accent-text underline underline-offset-2" onClick={onBack}>Change history</button></li>
+          <li aria-hidden="true" className="text-text-faint">›</li>
+          <li aria-current="page" className="text-text-dim">{o.name ?? o.object_id}</li>
+        </ol>
+      </nav>
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0">
+          <h1 className="break-words text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{o.name ?? o.object_id}</h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Badge tone="info">Okta</Badge><Badge tone="outline">{noun}</Badge>
+            {o.state === 'removed' && <Badge tone="bad">Removed</Badge>}
+            <span className="text-xs text-text-dim">Id <code className="font-mono">{o.object_id}</code></span>
+            <CopyButton text={o.object_id} label="Copy object id" />
+          </div>
+        </div>
+        <ActionMenu label="Export this object" menuLabel="Export this object" buttonClassName="btn-secondary" buttonContent={<><Download size={14} aria-hidden="true" /> Export this object</>}
+          items={[{ key: 'json', label: busy ? 'Preparing the JSON…' : 'Download JSON, with seals', disabled: busy || onlyBaseline, onSelect: () => void download() },
+                  { key: 'info', label: 'What is in an export', separated: true, onSelect: () => setInfoOpen(true) }]} />
+        <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
+      </header>
+
+      {unknownNow.length > 0 && (
+        <Note tone="warn" role="status">
+          <strong>{unknownNow.map(sectionLabel).join(', ')} {unknownNow.length === 1 ? 'was' : 'were'} not fully read in at least one read.</strong> A change to a part that was not read is shown as one net change since the last full read, and OCW says it cannot tell when in that time it happened. A partial read is never shown as a removal.
+        </Note>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-4 min-[900px]:grid-cols-[minmax(18rem,0.9fr)_minmax(0,2.4fr)]">
+        <div className="order-2 min-[900px]:order-1">
+          <VersionRail object={o} states={states} markers={markers} beforeKey={comparable ? beforeKey : ''} afterKey={afterKey} onPick={pickState}
+            onCompare={(a, b) => { setAfterKey(a); setBeforeKey(b) }} />
+        </div>
+        <div className="order-1 flex min-w-0 flex-col gap-4 min-[900px]:order-2">
+          {onlyBaseline ? (
+            <section className="card flex flex-col gap-3 p-6" aria-labelledby="ch-first">
+              <h2 id="ch-first" className="text-base font-semibold text-text">History starts here</h2>
+              <p className="max-w-[62ch] text-sm text-text-dim">OCW first read this {noun} on {shortTime(o.first_seen_at)} ({zoneLabel()}). There is no earlier version to compare with. The next change will show here with its before and after.</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-primary" onClick={() => void start(['okta'])} disabled={running}>
+                  {running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} Read Okta now</button>
+                <a className="btn-secondary" href="#/reports/okta_apps">View the current settings</a>
+              </div>
+            </section>
+          ) : (
+            <section className="card" aria-labelledby="ch-what">
+              <div className="border-b border-border px-4 py-3"><h2 id="ch-what" className="text-sm font-semibold text-text">What changed</h2></div>
+              <div className="flex flex-wrap items-end gap-3 px-4 py-3">
+                <div className="flex flex-col gap-1"><span id="ch-before-l" className="text-xs font-semibold text-text-dim">Before</span><Select ariaLabel="Before version" value={beforeKey} onValueChange={setBeforeKey} placeholder="Before" options={options.filter((_, i) => i > Math.max(afterIdx, -1))} /></div>
+                <span aria-hidden="true" className="pb-2 text-text-faint">›</span>
+                <div className="flex flex-col gap-1"><span id="ch-after-l" className="text-xs font-semibold text-text-dim">After</span><Select ariaLabel="After version" value={afterKey} onValueChange={pickState} placeholder="After" options={options.filter((_, i) => i < states.length - 1)} /></div>
+                <div className="ml-auto"><Segmented label="Layout" value={inline ? 'inline' : 'side'} onChange={v => setInline(v === 'inline')} options={[{ value: 'side', label: 'Side by side' }, { value: 'inline', label: 'Inline' }]} /></div>
+              </div>
+              {diff.isLoading && <p className="px-4 py-5 text-sm text-text-faint" role="status">Checking the sealed items and working out the changes…</p>}
+              {diff.isError && <p className="px-4 py-5 text-sm text-loss" role="alert">{(diff.error as Error)?.message ?? 'Could not work out the changes.'}</p>}
+              {diff.data && (
+                <>
+                  <div className="border-t border-border-sub px-4 py-3">
+                    <p className="text-[0.9375rem] font-semibold text-text">{describeOps(parts.flatMap(p => p.ops), unknownInDiff)}</p>
+                    {afterVersion && comparable && beforeIdx === afterIdx + 1 && (
+                      <p className="mt-1 text-[0.8125rem] text-text-dim">
+                        Changed between <time dateTime={afterVersion.window_from} title={exactTime(afterVersion.window_from)}>{shortTime(afterVersion.window_from)}</time> and <time dateTime={afterVersion.seen_at} title={exactTime(afterVersion.seen_at)}>{shortTime(afterVersion.seen_at)}</time>
+                        {afterVersion.window_basis === 'read' ? '. The first time comes from OCW’s own log of reads.' : '.'} Times are in {zoneLabel()}.
+                      </p>
+                    )}
+                    {comparable && beforeIdx > afterIdx + 1 && <p className="mt-1 text-[0.8125rem] text-text-dim">This compares two versions with changes between them. It shows the net difference, not each step.</p>}
+                  </div>
+                  <div className="border-t border-border-sub px-4 py-3"><DiffLegend /></div>
+                  {diffError ? (
+                    <div className="px-4 pb-4"><Note tone="bad" role="alert"><strong>{diffError.message}</strong> No values are shown for an item that does not match what was sealed. This is an integrity problem: run the evidence chain check on the Overview.</Note></div>
+                  ) : (
+                    <DiffGrid parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} />
+                  )}
+                </>
+              )}
+              {!comparable && <p className="px-4 py-5 text-sm text-text-dim">Choose an older version for Before and a newer one for After.</p>}
+            </section>
+          )}
+
+          {afterVersion && !onlyBaseline && <EventsCard version={afterVersion} noun={noun} />}
+          {afterVersion && !onlyBaseline && <EvidenceBlock version={afterVersion} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }) {
+  const people = Array.from(new Set(version.events.map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
+  const heading = `System Log events for this ${noun}, ${windowText(version.window_from, version.seen_at)} (${zoneLabel()})`
+  return (
+    <section className="card p-4" aria-labelledby="ch-events">
+      <h2 id="ch-events" className="text-sm font-semibold text-text">{heading}</h2>
+      {version.events_total ? (
+        <>
+          <p className="mt-1 text-[0.8125rem] text-text"><strong>{plural(version.events_total, 'event')} name{version.events_total === 1 ? 's' : ''} this {noun}{people.length === 1 ? ', by one person' : people.length > 1 ? `, by ${people.length} people` : ''}.</strong> Okta does not say which field each event changed.{version.events_capped ? ' There are more events than OCW lists here.' : ''}</p>
+          <div className="mt-3 overflow-x-auto" role="region" aria-label="System Log events, scrolls sideways" tabIndex={0}>
+            <table className="w-full min-w-[34rem] text-left text-sm">
+              <thead><tr className="border-b border-border bg-bg-subtle text-[0.8125rem] text-text-dim"><th scope="col" className="px-3 py-2 font-semibold">Time</th><th scope="col" className="px-3 py-2 font-semibold">Event</th><th scope="col" className="px-3 py-2 font-semibold">Actor</th><th scope="col" className="px-3 py-2 font-semibold">Result</th></tr></thead>
+              <tbody>{version.events.map(e => <EventRow key={e.uuid} e={e} />)}</tbody>
+            </table>
+          </div>
+          {version.events_total > version.events.length && <p className="mt-2 text-xs text-text-faint">Showing the {version.events.length} newest of {version.events_total}.</p>}
+        </>
+      ) : (
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{version.events_reason?.text ?? "No event found in OCW's archive for this window."}</p>
+      )}
+    </section>
+  )
+}
+
+function EventRow({ e }: { e: HistoryEvent }) {
+  return (
+    <tr className="border-b border-border-sub align-top">
+      <td className="px-3 py-2 whitespace-nowrap" title={exactTime(e.published)}>{shortTime(e.published)}</td>
+      <td className="px-3 py-2"><div>{eventWords(e)}</div><code className="font-mono text-xs text-text-dim">{e.event_type}</code>
+        {e.change_details && e.change_details.length > 0 && (
+          <details className="mt-1 text-xs text-text-dim"><summary className="cursor-pointer font-medium text-accent-text">Okta’s change details</summary>
+            {e.change_details.map((c, i) => <div key={i} className="mt-1"><div>From: <code className="break-all font-mono">{c.from}</code></div><div>To: <code className="break-all font-mono">{c.to}</code></div></div>)}
+            <p className="mt-1">Raw text from the archived event, cut at 2,000 characters. OCW does not interpret it.</p>
+          </details>)}
+      </td>
+      <td className="px-3 py-2 break-words">{e.actor_login || e.actor || '—'}</td>
+      <td className="px-3 py-2"><Badge tone={e.outcome === 'SUCCESS' ? 'ok' : e.outcome ? 'bad' : 'neutral'}>{e.outcome ? e.outcome.charAt(0) + e.outcome.slice(1).toLowerCase() : 'Unknown'}</Badge></td>
+    </tr>
+  )
+}
