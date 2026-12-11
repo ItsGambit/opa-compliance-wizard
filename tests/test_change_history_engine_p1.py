@@ -384,3 +384,11 @@ def test_the_engine_makes_no_network_call_and_imports_no_client():
         for forbidden in ("get_config_snapshot(", "latest_config_snapshot(", "diff_config_snapshots(", "verify_config_snapshot(", "config_series(",
                           "verify_ingestion_chain("):
             assert forbidden not in text
+
+
+def test_the_estimate_is_computed_from_row_counts_and_grows_with_n(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    ch.derive(ENV)
+    st = ch.status(ENV)
+    assert st["counts"]["objects"] == 2 and st["counts"]["items"] == 2
+    assert st["counts"]["estimate_bytes"] == ch.estimate_bytes(2, 2, 5) and ch.estimate_bytes(2, 2, 50) > ch.estimate_bytes(2, 2, 5)

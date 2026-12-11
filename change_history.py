@@ -134,8 +134,19 @@ def status(environment_id):
         "pruned": conn.execute("SELECT COALESCE(SUM(versions_pruned), 0) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
     }
     updated = conn.execute("SELECT MAX(updated_at) FROM history_state WHERE environment_id = ?", (environment_id,)).fetchone()[0]
+    settings = get_settings(environment_id)
+    counts["items"] = conn.execute("SELECT COUNT(*) FROM history_items WHERE environment_id = ?", (environment_id,)).fetchone()[0]
+    counts["estimate_bytes"] = estimate_bytes(counts["objects"], counts["items"], settings["versions_kept"])
     return {"state": "failed" if failed else "building" if building else "ready", "kinds": kinds, "counts": counts, "updated_at": updated,
-            "settings": get_settings(environment_id)}
+            "settings": settings}
+
+
+ROW_BYTES = {"object": 150, "item": 150, "version": 400}   # measured in tests/test_change_history_engine_p1.py::test_the_estimate_matches_the_rows
+
+
+def estimate_bytes(objects, items, versions_kept):
+    """The worst case the Settings card shows beside "Versions kept": every object holding all its kept change rows. From row counts, never a scan."""
+    return objects * ROW_BYTES["object"] + items * ROW_BYTES["item"] + objects * max(versions_kept - 1, 0) * ROW_BYTES["version"]
 
 
 def environments_to_derive():
