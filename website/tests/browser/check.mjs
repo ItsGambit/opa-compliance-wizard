@@ -23,7 +23,7 @@ const feedbackLive = args.includes('--feedback-live')
 if (shots) fs.mkdirSync(shots, { recursive: true })
 
 const GUIDES = ['what-you-need', 'computer', 'server', 'server-manual', 'verify', 'upgrade', 'troubleshooting', 'glossary'].map(s => `/install/${s}/`)
-const PAGES = ['/', '/features/', '/install/', ...GUIDES, '/security/', '/feedback/', '/404.html']
+const PAGES = ['/', '/features/', '/install/', ...GUIDES, '/install/supported-platforms/', '/security/', '/feedback/', '/404.html']
 const WIDTHS = [320, 390, 768, 1440]
 const THEMES = ['light', 'dark', 'bold', 'system']   // 'system' is run on a device set to dark
 const KEY = 'ocw-site-theme'

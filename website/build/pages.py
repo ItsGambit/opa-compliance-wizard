@@ -156,7 +156,7 @@ def page(path, title, desc, body, scripts=(), noindex=False):
       </div>
       <nav aria-label="Site">
         <h2>This site</h2>
-        <ul><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Send feedback</a></li></ul>
+        <ul><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/install/supported-platforms/">Supported platforms</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Send feedback</a></li></ul>
       </nav>
       <nav aria-label="Project">
         <h2>The project</h2>
@@ -632,6 +632,84 @@ def guide_body(g, prev, nxt):
 """
 
 
+# ───────────────────────────────────────────────────────────────── Supported platforms (not a guide: written here, so it does not wait for a release's docs)
+
+def _plat_rows():
+    rows = [
+        ("Python 3.9", "Ended 31 October 2025", "The Python project's security fixes ended.", "Support is removed in the next release. It only affects desktop installs that use a Mac's built-in Python. Those users install a current Python from python.org or a package manager."),
+        ("Python 3.10 and Ubuntu 22.04", "May 2027", "The end of Ubuntu 22.04's standard support (1 June 2027 for OCW).", "The warning starts in March 2027. Support is removed in the first release after 1 June 2027. After that the minimums are Python 3.11, Ubuntu 24.04 and Debian 12."),
+        ("Debian 12", "June 2028", "The end of Debian LTS support, 30 June 2028.", ""),
+        ("Ubuntu 24.04", "May 2029", "The end of standard support, May 2029.", ""),
+        ("Debian 13", "June 2030", "The end of Debian LTS support, 30 June 2030.", ""),
+        ("Ubuntu 26.04", "May 2031", "The end of standard support, May 2031.", ""),
+    ]
+    return "".join(f'<tr><th scope="row">{a}</th><td data-l="Supported until"><strong>{b}</strong><br>{c}</td><td data-l="What to know">{d or "No action needed."}</td></tr>' for a, b, c, d in rows)
+
+
+C_CHECK_OS = "cat /etc/os-release\npython3 --version"
+SUPPORT_POLICY = ("OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff, "
+                  "the app and the Supported platforms page warn you. At a cutoff, existing servers never break: the in-app upgrade declines, with clear guidance on moving the server to a supported release.")
+
+
+def supported_platforms():
+    return f"""
+<section class="page-head guide-head">
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/install/">Install</a><span aria-hidden="true">/</span><span aria-current="page">Supported platforms</span></nav>
+    <h1>Supported platforms</h1>
+    <p class="lede">{SUPPORT_POLICY}</p>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="sp-what">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-what">What is supported</h2><p>Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions. Desktop installs run on Windows, macOS on Apple silicon, and Linux.</p></div>
+    <div class="table-wrap"><table class="table-stack">
+      <caption class="vh">Operating systems and Python versions, and until when each is supported</caption>
+      <thead><tr><th scope="col">Platform</th><th scope="col">Supported until</th><th scope="col">What to know</th></tr></thead>
+      <tbody>{_plat_rows()}</tbody>
+    </table></div>
+    <p class="dim narrow mt-20">The dates are the vendors' own. Python 3.10 stays supported only on Ubuntu 22.04, which keeps fixing its own copy until then. Last checked against the vendors on 10 December 2026:</p>
+    <ul class="dim narrow list-tight">
+      <li>Python: <code class="addr">devguide.python.org/versions</code></li>
+      <li>Ubuntu: <code class="addr">ubuntu.com/about/release-cycle</code></li>
+      <li>Debian: <code class="addr">wiki.debian.org/LTS</code></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="sp-cutoff">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-cutoff">What happens at a cutoff</h2></div>
+    <ul class="narrow list-tight">
+      <li><strong>Existing servers keep running.</strong> Nothing is switched off and no data is touched.</li>
+      <li><strong>The in-app upgrade declines.</strong> It checks the system first and stops before it changes anything. Its message says which release the server needs to move to.</li>
+      <li><strong>Security fixes go only to supported platforms.</strong> A server on an unsupported release stays on the version it has until it is moved.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="sp-move">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-move">Move a server to a supported release</h2></div>
+    <ol class="narrow">
+      <li>Back up the server's data folder first.</li>
+      <li>Prepare a server on a supported release (for example Ubuntu 24.04 or Debian 12 or 13), or upgrade the operating system in place using your distribution's own instructions.</li>
+      <li>Install OCW on it with <a href="/install/server/">the server guide</a>, or, if you upgraded in place, run the upgrade as usual.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="sp-check">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-check">Check your versions</h2><p>On a server, run these two commands. The first shows <code>PRETTY_NAME</code>, for example <code>Ubuntu 24.04 LTS</code>.</p></div>
+    {code("On the server", C_CHECK_OS)}
+    <p class="narrow mt-20">On a computer, run <code>python3 --version</code> in a terminal (on Windows, <code>py -3 --version</code>). <a href="/install/computer/#check-that-you-have-python">Install on your computer</a> shows what to do if the command is not found.</p>
+  </div>
+</section>
+"""
+
+
 # ───────────────────────────────────────────────────────────────── Install
 
 # The docs write ocw-X.Y.Z.tar.gz and tell the reader to use the real file name; the site fills in the version it links to.
@@ -725,6 +803,7 @@ install = f"""
       <div class="callout warn">{I_WARN}<div><h3>Create the Okta token from a read-only admin</h3><p>An Okta API token cannot be limited by itself: it has the permissions of the admin who creates it. Create it from a dedicated admin account that holds the Read-only Administrator role. The token stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
     </div>
     <p class="mt-20"><a href="/install/what-you-need/"><strong>Who to ask, and two messages you can copy</strong></a></p>
+    <p class="mt-12">Also check your system: <a href="/install/supported-platforms/">which operating systems and Python versions are supported, and until when</a>.</p>
   </div>
 </section>
 
@@ -1128,6 +1207,7 @@ PAGES = [
     ("install/index.html", "/install/", "Install: OPA Compliance Wizard", "Install OPA Compliance Wizard on your computer or on a server, check a download against the release signing key, and upgrade.", install, (), False),
     *[(f"install/{g.slug}/index.html", g.path, f"{g.name}: OPA Compliance Wizard", g.desc,
        guide_body(g, GUIDES[i - 1] if i else None, GUIDES[i + 1] if i + 1 < len(GUIDES) else None), (), False) for i, g in enumerate(GUIDES)],
+    ("install/supported-platforms/index.html", "/install/supported-platforms/", "Supported platforms: OPA Compliance Wizard", "Which operating systems and Python versions OPA Compliance Wizard supports, until when, and what happens at a cutoff.", supported_platforms(), (), False),
     ("security/index.html", "/security/", "Security: OPA Compliance Wizard", "What OPA Compliance Wizard reads and writes, where credentials and data are stored, how releases are signed and how to report a vulnerability.", security, (), False),
     ("feedback/index.html", "/feedback/", "Send feedback: OPA Compliance Wizard", "Send a bug, an idea, a question or praise to the maintainer of OPA Compliance Wizard.",
      feedback_live if FEEDBACK_LIVE else feedback_closed, ("feedback.js",) if FEEDBACK_LIVE else (), False),

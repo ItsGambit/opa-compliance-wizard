@@ -3,6 +3,17 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.7.0 (2026-12-10)
+
+### Added
+
+- A **Supported platforms** page at `/install/supported-platforms/`: the policy in plain words, a table of Python, Ubuntu and Debian versions with the vendor's own end dates, what happens at a cutoff, how to move a server and how to check your versions. It is linked from "What to get before you start" on the Install page, from the footer, and has its own breadcrumb under Install. The page is written in `pages.py` (not read from `docs/`), so it does not wait for a release's guides.
+- The browser check covers the new page at every width and theme.
+
+### Known limitations
+
+- The vendor dates were checked on 10 December 2026. The Python 3.11 and 3.12 end dates are scheduled and can move; they are not on the page.
+
 ## 0.6.1 (2026-12-10)
 
 ### Changed
