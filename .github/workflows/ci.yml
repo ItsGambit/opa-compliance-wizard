@@ -149,7 +149,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, python-version: "3.9"}
+          - {os: ubuntu-24.04, python-version: "3.9"}   # 3.9 is not offered on ubuntu-latest (see the backend job)
           - {os: ubuntu-latest, python-version: "3.10"}
           - {os: ubuntu-latest, python-version: "3.11"}
           - {os: ubuntu-latest, python-version: "3.12"}
