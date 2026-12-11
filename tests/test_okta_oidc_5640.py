@@ -747,7 +747,7 @@ def _promote_env(monkeypatch, pem_text, ran, run_kid=None):
                                  _log_audit_event=lambda *a, **k: None)
     monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: pem_text)
     monkeypatch.setattr(engine, "get_environment_credentials_by_id", lambda e, owner=None: dict(CREDS))
-    monkeypatch.setattr(engine, "promote_pending_oidc_key", lambda e: {"kid": "k1"})
+    monkeypatch.setattr(engine, "promote_pending_oidc_key", lambda e, expected_kid=None: {"kid": "k1"})
     monkeypatch.setattr(serve, "_drop_sessions_for_environment", lambda *a, **k: None)
     monkeypatch.setattr(serve, "_okta_key_state_public", lambda e: {})
     monkeypatch.setattr(okta_check, "run", lambda *a, **k: ran.append(1) or _pass(pem_text, **({"kid": run_kid} if run_kid else {})))
@@ -888,3 +888,29 @@ def test_a_sign_in_failure_in_a_job_says_what_happened_not_http_401():
     import server.refresh_jobs as rj
     state, text = rj.log_failure("sign_in", None, "The Okta app has been granted scopes the tool does not use (okta.groups.manage).")
     assert state == "refused" and "could not sign in to Okta" in text and "okta.groups.manage" in text and "401" not in text
+
+
+def test_R1_promote_refuses_when_the_pending_key_is_not_the_tested_one(monkeypatch):
+    store = {}
+    monkeypatch.setattr(engine, "keyring_get", lambda e, f: store.get(f))
+    monkeypatch.setattr(engine, "keyring_set", lambda e, f, v: store.__setitem__(f, v))
+    monkeypatch.setattr(engine, "keyring_delete", lambda e, f: store.pop(f, None))
+    monkeypatch.setattr(oo, "drop_cached_tokens", lambda *a, **k: None)
+    tested, replaced = oo.generate_private_key_pem(), oo.generate_private_key_pem()
+    store["okta_oidc_private_key_pending"] = replaced            # the key was replaced after the test read its PEM
+    with pytest.raises(engine.PendingKeyChanged):
+        engine.promote_pending_oidc_key("e", expected_kid=oo.public_jwk(tested)["kid"])
+    assert "okta_oidc_private_key" not in store and store["okta_oidc_private_key_pending"] == replaced      # nothing was promoted
+    assert engine.promote_pending_oidc_key("e", expected_kid=oo.public_jwk(replaced)["kid"])["kid"] == oo.public_jwk(replaced)["kid"]
+    assert store["okta_oidc_private_key"] == replaced
+
+
+def test_R1_the_promote_route_answers_409_when_the_key_changed_at_the_last_moment(monkeypatch, pem):
+    ran = []
+    promote = _promote_env(monkeypatch, pem, ran)
+
+    def changed(e, expected_kid=None):
+        raise engine.PendingKeyChanged("x")
+    monkeypatch.setattr(engine, "promote_pending_oidc_key", changed)
+    status, body = promote()
+    assert status == 409 and "replaced after it was tested" in body["error"]

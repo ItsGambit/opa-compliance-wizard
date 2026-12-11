@@ -1646,12 +1646,19 @@ def create_pending_oidc_key(environment_id):
     return okta_oidc.public_jwk(pem)
 
 
-def promote_pending_oidc_key(environment_id):
+class PendingKeyChanged(Exception):
+    """The pending key is not the one that was tested (it was replaced meanwhile): nothing was promoted."""
+
+
+def promote_pending_oidc_key(environment_id, expected_kid=None):
     """The pending key becomes the active one and the old active key is deleted from the credential store. Called only after the pending
-    key has just obtained a token. Signing always uses the active key; there is no fallback between keys."""
+    key has just obtained a token. `expected_kid` is the key id that was tested: when the pending key has another id now, nothing is promoted
+    (PendingKeyChanged). Signing always uses the active key; there is no fallback between keys."""
     pem = keyring_get(environment_id, "okta_oidc_private_key_pending")
     if not pem:
         raise KeyError("There is no pending key to promote.")
+    if expected_kid is not None and okta_oidc.public_jwk(pem)["kid"] != expected_kid:
+        raise PendingKeyChanged("The new key was replaced after it was tested.")
     keyring_set(environment_id, "okta_oidc_private_key", pem)
     keyring_set(environment_id, "okta_oidc_key_created", keyring_get(environment_id, "okta_oidc_pending_created") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     keyring_delete(environment_id, "okta_oidc_private_key_pending")

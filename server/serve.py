@@ -3791,7 +3791,11 @@ class Handler(SimpleHTTPRequestHandler):
         sign_in = result.get("sign_in") or {}
         if sign_in.get("result") != "ok" or (result.get("grants") or {}).get("result") == "blocked":
             return 409, {"error": "The pending key did not get a token, so it was not promoted.", "test": result}
-        jwk = engine.promote_pending_oidc_key(env_id)
+        try:
+            jwk = engine.promote_pending_oidc_key(env_id, expected_kid=result.get("kid") or pending_kid)     # only the key that was tested
+        except engine.PendingKeyChanged:
+            okta_check.forget_pending_pass(env_id)
+            return 409, {"error": "The new key was replaced after it was tested, so it was not promoted. Test it again."}
         okta_check.forget_pending_pass(env_id)
         self._log_audit_event(actor_email, actor_sub, "okta_oidc.key_promote", {"name": meta["name"], "kid": jwk["kid"], "step_up_verified": bool(via_step_up)})
         _drop_sessions_for_environment(env_id, except_owner=None, reactivate=True)

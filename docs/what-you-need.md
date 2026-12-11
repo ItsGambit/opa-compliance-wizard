@@ -93,7 +93,7 @@ Do it in this order, because the test needs the app to exist, hold the key and h
 4. *Check:* General Settings, Edit: **Require Demonstrating Proof of Possession (DPoP) header in token requests** must **not** be ticked (the tool does not use DPoP; an app created through the API had it off, the Console's default was not checked). Save if you changed it.
 5. *Check:* **Okta API Scopes** tab: **Grant** each of these read scopes (a scope the app lacks is not an error: Okta leaves it out and the feature that needs it says "Missing scope"): `okta.logs.read`, `okta.users.read`, `okta.groups.read`, `okta.apps.read`, `okta.policies.read`, `okta.devices.read`, `okta.deviceAssurance.read`, `okta.roles.read`, `okta.authenticators.read`, and, optionally, `okta.appGrants.read` (so the tool can check the app's own grants).
    **Never grant a scope ending in `.manage`.** The tool never asks for one. It can see the app's grants only when the app holds the Super Administrator role; then it refuses to run while the app holds any scope outside the list above. With Read-only Administrator it cannot see them, so this is yours to check.
-6. *Check:* **Admin roles** tab, **Edit assignments**, **Role: Read-only Administrator**, **Save changes.** It reads everything except the group push mappings and the admin role assignments; those two features then say they need the Super Administrator role and the rest keeps working. **Super Administrator** reads everything; the scopes, not the role, still stop any change (tested: one write, a group update, was refused while the app held Super Administrator and read scopes only), but see the trade-off below. An app that has been granted a `.manage` scope and holds a role allowed to make that change could make it.
+6. *Check:* **Admin roles** tab, **Edit assignments**, **Role: Read-only Administrator**, **Save changes.** It reads everything except the group push mappings and the admin role assignments; those two features then say they need the Super Administrator role and the rest keeps working. **Super Administrator** reads everything; the read scopes, not the role, stop any change (tested: one write, a group update, was refused while the app held Super Administrator and read scopes only), but see the trade-off below. An app that has been granted a `.manage` scope and holds a role allowed to make that change could make it.
 
 **Part 3: back in the tool.** Paste the **Client ID** (Settings, Environments, the environment, Client ID), save, then **Test the new key**. When the answer says it is ready, **Use the new key.** (To change the key later, do the same: create, add it in Okta, test, use, then delete the old public key in Okta.)
 
@@ -143,10 +143,10 @@ Good to know:
 - **Proxies and private addresses.** The OIDC sign-in and "Test the Okta connection" (both ways of signing in) check the Okta host's own address and
   refuse a private or unresolvable one. Behind an outbound proxy they check the Okta host's address and then go through the proxy as usual; they
   cannot also connect only to the address they checked, so protection against DNS rebinding is not offered behind a proxy. An OIDC environment
-  cannot use an Okta URL on a private address. An API token still syncs in both cases.
+  cannot use an Okta URL on a private address. An API token is not affected by either limit.
 - **If Okta refuses the sign-in** the tool does not fall back to a stored API token. It says what failed, and "Test the Okta connection" shows each
   feature's result.
-- **Changes in Okta** (the Folder Builder add-on) still need an API token: the OIDC app is read-only.
+- **Changes in Okta** (the Folder Builder add-on) still need an API token: the tool uses the OIDC app only for reads.
 
 ## Notes for the administrators
 
