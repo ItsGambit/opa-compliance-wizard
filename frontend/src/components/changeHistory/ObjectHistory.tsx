@@ -153,9 +153,9 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
             <section className="card" aria-labelledby="ch-what">
               <div className="border-b border-border px-4 py-3"><h2 id="ch-what" className="text-sm font-semibold text-text">What changed</h2></div>
               <div className="grid grid-cols-2 items-end gap-3 px-4 py-3 sm:flex sm:flex-wrap">
-                <div className="flex flex-col gap-1"><span id="ch-before-l" className="text-xs font-semibold text-text-dim">Before</span><Select ariaLabel="Before version" value={beforeKey} onValueChange={setBeforeKey} placeholder="Before" options={options.filter((_, i) => i > Math.max(afterIdx, -1))} /></div>
+                <div className="flex min-w-0 flex-col gap-1 [&_button]:w-full [&_button]:min-w-0 sm:[&_button]:w-auto"><span id="ch-before-l" className="text-xs font-semibold text-text-dim">Before</span><Select ariaLabel="Before version" value={beforeKey} onValueChange={setBeforeKey} placeholder="Before" options={options.filter((_, i) => i > Math.max(afterIdx, -1))} /></div>
                 <span aria-hidden="true" className="hidden pb-2 text-text-faint sm:inline">›</span>
-                <div className="flex flex-col gap-1"><span id="ch-after-l" className="text-xs font-semibold text-text-dim">After</span><Select ariaLabel="After version" value={afterKey} onValueChange={pickState} placeholder="After" options={options.filter((_, i) => i < states.length - 1)} /></div>
+                <div className="flex min-w-0 flex-col gap-1 [&_button]:w-full [&_button]:min-w-0 sm:[&_button]:w-auto"><span id="ch-after-l" className="text-xs font-semibold text-text-dim">After</span><Select ariaLabel="After version" value={afterKey} onValueChange={pickState} placeholder="After" options={options.filter((_, i) => i < states.length - 1)} /></div>
                 <div className="col-span-2 sm:col-span-1 sm:ml-auto"><Segmented label="Layout" value={inline ? 'inline' : 'side'} onChange={v => setInline(v === 'inline')} options={[{ value: 'side', label: 'Side by side' }, { value: 'inline', label: 'Inline' }]} /></div>
               </div>
               <div className="border-t border-border-sub px-4 py-3" aria-live="polite" aria-atomic="true">
