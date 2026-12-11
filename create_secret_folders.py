@@ -5301,7 +5301,7 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             return "not_permitted"
         if not archive_info or not archive_info.get("has_archive") or watermark_dt is None:
             return "no_archive"
-        if stored_scope != "all" and any(t not in audit_store.COMPLIANCE_EVENT_TYPES for t in types):
+        if stored_scope != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
             return "type_not_stored"
         return "ok"
 

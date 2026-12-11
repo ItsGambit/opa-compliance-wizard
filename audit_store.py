@@ -156,6 +156,32 @@ COMPLIANCE_EVENT_TYPES = {
     "device.user.add": "device_management",
 }
 
+# Change history (5.65.0): the System Log events that say who touched a policy, a rule, an app or an app's group assignment. They are
+# curated (sealed and never pruned) so a change seen in the sealed snapshots can be matched with the event behind it even in the
+# "curated" ingestion scope. A separate set, not part of COMPLIANCE_EVENT_TYPES: no report card, evidence-package section or control
+# mapping depends on it (that is a product decision of its own). Every place that asks "is this event type curated" calls
+# is_curated_event_type(). Names are from Okta's published event-type list (checked 2026-12-10);
+# the ones marked "seen live" produced real events in a test org the same day, the others are not yet seen live.
+# NOT curated, on purpose: application.user_membership.* (one event per assigned user, millions on a bulk import).
+CHANGE_HISTORY_EVENT_TYPES = frozenset({
+    "policy.lifecycle.update",          # seen live 2026-12-10 (carries target[].changeDetails from/to)
+    "policy.lifecycle.delete", "policy.lifecycle.activate", "policy.lifecycle.deactivate", "policy.lifecycle.overwrite",   # not yet seen live
+    "policy.rule.delete", "policy.rule.activate", "policy.rule.deactivate",                                                    # not yet seen live
+    "application.lifecycle.update",     # seen live 2026-12-10
+    "application.lifecycle.create", "application.lifecycle.delete", "application.lifecycle.activate", "application.lifecycle.deactivate",   # not yet seen live
+    "group.application_assignment.add", "group.application_assignment.update", "group.application_assignment.remove",       # not yet seen live
+})
+
+
+def is_curated_event_type(event_type):
+    """THE test for "this System Log event type is sealed and never pruned": the compliance report types plus the change history types."""
+    return event_type in COMPLIANCE_EVENT_TYPES or event_type in CHANGE_HISTORY_EVENT_TYPES
+
+
+def curated_event_types():
+    return sorted(set(COMPLIANCE_EVENT_TYPES) | CHANGE_HISTORY_EVENT_TYPES)
+
+
 INGESTION_SCOPES = ("curated", "all")
 
 # ---------------------------------------------------------------------------
@@ -1477,12 +1503,13 @@ def reflag_curated_rows():
     (environment_id, event_type) index serves every statement instead of
     a whole-table scan. Returns the number of rows re-flagged."""
     conn = _get_connection()
-    types = sorted(COMPLIANCE_EVENT_TYPES)
+    types = curated_event_types()
     if not types:
         return 0
     placeholders = ",".join("?" for _ in types)
     environment_ids = [r[0] for r in conn.execute("SELECT DISTINCT environment_id FROM events")]
     total = 0
+    reflagged = []
     with _db_lock:
         try:
             for environment_id in environment_ids:
@@ -1493,11 +1520,22 @@ def reflag_curated_rows():
                     f"AND event_type IN ({placeholders})",
                     (environment_id, *types),
                 )
-                total += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+                if cur.rowcount and cur.rowcount > 0:
+                    total += cur.rowcount
+                    reflagged.append(environment_id)
             conn.commit()
         except Exception:
             conn.rollback()
             raise
+    # 5.65.0: rows re-flagged as curated are sealed at once (in the recovery manifest's bounded batches) so deep verify does not report them
+    # as "curated but unsealed" until the next sync. A failure here is not fatal: the next sync seals them as before.
+    for environment_id in reflagged:
+        try:
+            for _ in range(20):
+                if not seal_unsealed_events(environment_id).get("sealed"):
+                    break
+        except Exception:
+            pass
     return total
 
 
@@ -1761,7 +1799,7 @@ def _insert_rows(conn, environment_id, rows, ingestion_scope):
                     continue  # malformed row (e.g. a CSV export's trailing blank line) -- skip, don't crash
                 if max_published is None or published > max_published:
                     max_published = published  # before the scope filter -- see the docstring
-                is_curated = 1 if event_type in COMPLIANCE_EVENT_TYPES else 0
+                is_curated = 1 if is_curated_event_type(event_type) else 0
                 if ingestion_scope == "curated" and not is_curated:
                     continue
                 transaction_id, root_session_id, api_token_id = _correlation_fields_from_json(raw_json)
