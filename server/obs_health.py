@@ -34,7 +34,8 @@ MINUTE_S = 60
 QUARTER_S = 15 * 60
 LOOP_WAIT_S = 5.0
 SCHEDULER_POLL_S = 300                      # serve.SCHEDULER_POLL_INTERVAL_SECS (passed in by serve.py)
-MIN_PYTHON = (3, 9)
+MIN_PYTHON = (3, 9, 2)  # 3.9.0 and 3.9.1 are refused (no supported cryptography release)
+NOTE_PYTHON = (3, 9)  # the oldest minor line, supported with a note
 TESTED_PYTHON_MAX = (3, 14)
 MIN_SQLITE = (3, 35, 0)
 BUILD_EPOCH = 1764547200                    # 2025-12-01: a clock before this is not sane
@@ -475,7 +476,7 @@ class HealthMonitor(object):
                 self.degraded_reasons.append({"part": part, "why": why or reading})
 
         pv, sv = sys.version_info[:3], sqlite3.sqlite_version_info
-        add("python", "ok" if pv[:2] >= MIN_PYTHON else "critical", "Python %s" % ".".join(map(str, pv)))
+        add("python", "ok" if pv >= MIN_PYTHON else "critical", "Python %s" % ".".join(map(str, pv)))
         add("sqlite", "ok" if sv >= MIN_SQLITE else "critical", "SQLite %s" % ".".join(map(str, sv)))
         try:
             os.makedirs(self.logs_dir, mode=0o700, exist_ok=True)
@@ -1366,11 +1367,11 @@ class HealthMonitor(object):
     def _eval_runtime(self, now):
         pv = sys.version_info[:3]
         pstr = ".".join(map(str, pv))
-        if pv[:2] < MIN_PYTHON:
-            self._set("runtime.python", "Python", "runtime", "critical", "%s, older than the minimum" % pstr, TODO["python"], now)
+        if pv < MIN_PYTHON:
+            self._set("runtime.python", "Python", "runtime", "critical", "%s, older than the minimum (3.9.2)" % pstr, TODO["python"], now)
         elif pv[:2] > TESTED_PYTHON_MAX:
             self._set("runtime.python", "Python", "runtime", "warning", "%s, newer than this release was tested on" % pstr, TODO["python"], now)
-        elif pv[:2] == MIN_PYTHON:
+        elif pv[:2] == NOTE_PYTHON:
             # D-13: the tested minimum, past its makers' support: OK with a note
             self._set("runtime.python", "Python", "runtime", "ok", "%s, supported (the oldest supported version; plan to upgrade it)" % pstr, now=now)
         else:

@@ -143,7 +143,7 @@ password is wrong. Ask the person or company that gave you the server.
    Python 3.13.5
    ```
 
-   The **Avail** column must show at least 2G on both lines, and Python must be 3.9 or newer.
+   The **Avail** column must show at least 2G on both lines, and Python must be 3.9.2 or newer (3.9.0 and 3.9.1 are refused).
 
    ```bash May you use sudo?
    sudo -v && echo "sudo works"

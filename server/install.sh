@@ -412,7 +412,7 @@ case "$PY3" in
   /usr/bin/* | /usr/local/bin/* | /bin/* | /opt/*) ;;
   *) [ -n "$TESTING" ] || die "python3 resolves to $PY3, which is not a system location; root runs the updater with it" ;;
 esac
-"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || die "Python 3.9 or newer is required"
+"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9, 2) else 1)' || die "Python 3.9.2 or newer is required (3.9.0 and 3.9.1 are not supported)"
 
 # --- discover the situation (read-only) -------------------------------------------------------------------
 

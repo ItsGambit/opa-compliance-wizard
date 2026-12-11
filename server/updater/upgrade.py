@@ -64,7 +64,7 @@ ZONE_RE = re.compile(r"^[A-Za-z0-9_+\-/]{1,64}$")
 
 _lock = threading.RLock()
 _quiesce_until = [None]
-_PY_MIN = (3, 9)
+_PY_MIN = (3, 9, 2)
 _SQLITE_MIN = (3, 35, 0)
 
 
@@ -399,7 +399,7 @@ def preflight(manifest, size, ctx, now):
         items.append({"id": "backup", "ok": True, "text": "Backup size: " + " + ".join(parts) + "." + extra})
     want_py = _vtuple((manifest or {}).get("min_python"), _PY_MIN)
     have_py = sys.version_info[:3]
-    items.append({"id": "python", "ok": have_py >= want_py, "text": f"Python {'.'.join(map(str, have_py))} ≥ {'.'.join(map(str, want_py[:2]))}."
+    items.append({"id": "python", "ok": have_py >= want_py, "text": f"Python {'.'.join(map(str, have_py))} ≥ {'.'.join(map(str, want_py[:3] if want_py[:2] == (3, 9) else want_py[:2]))}."
                   + ("" if have_py >= want_py else " Too old.")})
     want_sql = _vtuple((manifest or {}).get("min_sqlite"), _SQLITE_MIN)
     have_sql = tuple(int(p) for p in sqlite3.sqlite_version.split("."))

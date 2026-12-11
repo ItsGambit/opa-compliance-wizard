@@ -31,7 +31,7 @@ part of the tool that does (Folder Builder) is a separate add-on that you do not
    - Okta API token
 2. **A computer** with Windows 11, macOS, or Linux, and an internet connection.
 3. **A web browser,** such as Chrome, Edge, Firefox or Safari.
-4. **Python 3.9 or newer.** Python is a free program that this tool needs in order to run. "Check that you have Python" below
+4. **Python 3.9.2 or newer.** Python is a free program that this tool needs in order to run. "Check that you have Python" below
    shows how to check whether you have it and how to get it. See [Supported platforms](supported-platforms.md) for which Python versions are supported.
 
 You do **not** need Node.js. If you see that name on the screen later, the guide tells you what to answer.
@@ -112,8 +112,8 @@ Your window shows your own name where the examples show `you`. Keep this window 
    Python 3.12.4
    ```
 
-   If the number is **3.9 or higher**, go on to **Step 1. Download the tool**. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
-   higher than 3.9.
+   If the number is **3.9.2 or higher**, go on to **Step 1. Download the tool**. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
+   higher than 3.9. Python 3.9.0 and 3.9.1 are too old and are refused.
 
 **If you see something else**
 
@@ -384,7 +384,7 @@ variable: a named value that a program reads when it starts.
 
 Find the message you see in this list first.
 
-- **`No Python 3.9 or newer was found`**, or **`Python ... is below the minimum this dashboard needs`:** install Python (see "Check that you have Python"),
+- **`No Python 3.9.2 or newer was found`**, or **`Python ... is below the minimum this dashboard needs`:** install Python (see "Check that you have Python"),
   open a **new** terminal window, and start again.
 - **`its bundled SQLite ... is below the 3.35.0`:** your Python is too old inside. Install a current Python (see "Check that you have
   Python").

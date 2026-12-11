@@ -9,7 +9,7 @@ for candidate in python3 python; do
     # LNCH-05: check the version before handing over -- launch.py itself
     # can't print a friendly message on an interpreter too old to parse it
     # (a bare `python` can still be Python 2).
-    if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9, 2) else 1)' >/dev/null 2>&1; then
         PYTHON=$candidate
         break
     fi

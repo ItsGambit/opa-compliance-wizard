@@ -193,7 +193,7 @@ The manifest lists the release's real migrations, each with `since` and `rollbac
 
 `requirements.txt` is the source of truth; `requirements.lock` (hash-pinned, installed with `pip install --require-hashes -r
 requirements.lock`) is generated from it:
-`uv pip compile requirements.txt --universal --generate-hashes --python-version 3.9 --no-header --no-annotate -o requirements.lock`, then
+`uv pip compile requirements.txt --universal --generate-hashes --python-version 3.9.2 --no-header --no-annotate -o requirements.lock`, then
 restore the comment header, and check it installs on the oldest supported Python (`python3.9 -m venv v && v/bin/pip install
 --require-hashes -r requirements.lock`). Without `uv`, use `pip-compile --generate-hashes` per platform and merge with environment
 markers.
