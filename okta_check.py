@@ -16,7 +16,7 @@ _last_run = {}      # environment id -> time of the last test
 _running = set()
 
 ROLE_NOTE = ("Group push and admin roles can only be read by an app that holds the Super Administrator role. "
-             "Its read-only scopes still prevent any change. (Okta: E0000006)")
+             "While the app is granted read scopes only, it still cannot change anything. (Okta: E0000006)")
 
 # (id, label, scope the OIDC app needs, path, needs a role the app may not have)
 FEATURES = (
@@ -43,21 +43,25 @@ def test_passed(result):
     return ((result or {}).get("sign_in") or {}).get("result") == "ok" and ((result or {}).get("grants") or {}).get("result") != "blocked"
 
 
-def remember_pending_pass(environment_id, kid, result, now=None):
-    """Keeps (in memory, a few minutes) that the PENDING key `kid` passed the test, so Promote right after Test does not repeat it."""
+def remember_pending_pass(environment_id, creds, result, now=None):
+    """Keeps (in memory, a few minutes) that the PENDING key passed the OIDC test, so Promote right after Test does not repeat it.
+    Only an OIDC test of the pending key counts, and only with the key id `run()` itself signed with; the pass is bound to the Okta URL and
+    Client ID it was made with (and is dropped when the environment is saved or deleted)."""
     with _state_lock:
-        if test_passed(result):
-            _pending_pass[environment_id] = {"kid": kid, "at": time.time() if now is None else now, "result": result}
+        if (result or {}).get("method") == "oidc" and (result or {}).get("key") == "pending" and result.get("kid") and test_passed(result):
+            _pending_pass[environment_id] = {"kid": result["kid"], "url": (creds.get("okta_url") or "").rstrip("/"), "client": creds.get("okta_client_id") or "",
+                                             "at": time.time() if now is None else now, "result": result}
         else:
             _pending_pass.pop(environment_id, None)
 
 
-def recent_pending_pass(environment_id, kid, now=None):
-    """The stored result when the SAME pending key (same kid) passed within the last PENDING_PASS_SECONDS, else None."""
+def recent_pending_pass(environment_id, kid, creds, now=None):
+    """The stored result when the SAME pending key (same kid), against the same Okta URL and Client ID, passed within the last PENDING_PASS_SECONDS."""
     now = time.time() if now is None else now
     with _state_lock:
         got = _pending_pass.get(environment_id)
-        if got and got["kid"] == kid and 0 <= now - got["at"] <= PENDING_PASS_SECONDS:
+        if (got and got["kid"] == kid and got["url"] == (creds.get("okta_url") or "").rstrip("/") and got["client"] == (creds.get("okta_client_id") or "")
+                and 0 <= now - got["at"] <= PENDING_PASS_SECONDS):
             return got["result"]
     return None
 
@@ -103,6 +107,8 @@ def classify(exc, oidc, scope, needs_role):
             return "needs_role", ROLE_NOTE
         if oidc:
             return "forbidden", f"The app is missing the scope {scope} or the role it needs."
+        if needs_role:
+            return "needs_role", "The admin who made the API token needs the Super Administrator role (or a custom role that can read this) for it. (Okta: E0000006)"
         return "forbidden", "The admin who created the API token needs a role that can read this."
     if status in (404, 410) or status == "n/a":
         return "not_available", "Okta does not offer this on this organisation (feature or licence)."
@@ -135,6 +141,7 @@ def run(creds, environment_id, key="active", client_factory=None):
                 out["sign_in"] = {"result": "error", "message": "The Okta URL, the client id and a key are needed first."}
                 return out
             auth = oo.OidcAuth(creds["okta_url"], creds["okta_client_id"], None, engine._okta_client_credentials_exchange, pem=pem)
+            out["kid"] = auth.kid          # the key this test signed with (a key replaced meanwhile is a different one)
             client = engine.OktaClient(creds["okta_url"], None, auth=auth)
             client.public_only = True
         else:
@@ -163,7 +170,7 @@ def run(creds, environment_id, key="active", client_factory=None):
                 auth.record_grants_blocked(oo.OidcError(out["grants"]["code"], out["grants"]["message"]))
             return out
     else:
-        out["sign_in"] = {"result": "ok", "message": "The API token is used as it always has been."}
+        out["sign_in"] = {"result": "ok", "message": "The tool uses the stored API token. Okta checks it on each read below."}
     all_ok = True
     for fid, label, scope, path, needs_role in FEATURES:
         row = {"id": fid, "label": label, "needs": scope if oidc else None}

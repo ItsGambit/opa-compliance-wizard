@@ -88,7 +88,7 @@ describe('the test table', () => {
   const base: OktaTestReport = { method: 'oidc', key: 'active', ok: false, sign_in: { result: 'ok', message: 'Okta issued a token with read scopes only.' }, scopes: { granted: [], missing: ['okta.devices.read'] }, grants: { result: 'unchecked', message: 'x' }, warnings: ["Could not check this app's granted scopes (its role cannot read them). Make sure it has only read scopes."], features: [
     { id: 'users', label: 'Users', needs: 'okta.users.read', result: 'ok', message: '' },
     { id: 'devices', label: 'Devices', needs: 'okta.devices.read', result: 'missing_scope', message: 'The app has not been granted the scope okta.devices.read.' },
-    { id: 'iam_roles', label: 'Admin roles and resource sets (the Okta admins report)', needs: 'okta.roles.read', result: 'needs_role', message: 'Group push and admin roles can only be read by an app that holds the Super Administrator role assigned to it for this. Its read-only scopes still prevent any change.' },
+    { id: 'iam_roles', label: 'Admin roles and resource sets (the Okta admins report)', needs: 'okta.roles.read', result: 'needs_role', message: 'Group push and admin roles can only be read by an app that holds the Super Administrator role assigned to it for this. While the app is granted read scopes only, it still cannot change anything.' },
   ] }
 
   it('names missing scopes, the role sentence, and the grants warning; results are words, not only colour', () => {
@@ -105,7 +105,21 @@ describe('the test table', () => {
 
   it('shows a blocking write grant as an alert', () => {
     render(<OktaTestTable report={{ ...base, features: [], grants: { result: 'blocked', message: 'The Okta app has been granted scopes the tool does not use (okta.groups.manage).' } }} />)
-    expect(screen.getByRole('alert').textContent).toMatch(/okta.groups.manage/)
+    expect(screen.getByText(/okta.groups.manage/).textContent).toMatch(/okta.groups.manage/)
+    expect(screen.queryByRole('alert')).toBeNull()                      // announced once, by the live summary, not twice
+  })
+})
+
+describe('token mode wording (F5)', () => {
+  const tokenReport: OktaTestReport = { method: 'token', key: null, ok: false, sign_in: { result: 'ok', message: 'The tool uses the stored API token. Okta checks it on each read below.' }, scopes: null, grants: null, warnings: [], features: [
+    { id: 'users', label: 'Users', needs: null, result: 'ok', message: '' },
+    { id: 'iam_roles', label: 'Admin roles', needs: null, result: 'needs_role', message: 'The admin who made the API token needs the Super Administrator role.' },
+  ] }
+  it('never says "Sign-in worked" before a call, and a Read-only Administrator token reads as ready like the OIDC one', () => {
+    render(<OktaTestTable report={tokenReport} />)
+    expect(document.body.textContent).not.toMatch(/Sign-in worked/)
+    expect(screen.getByText(/The tool uses the stored API token/)).toBeTruthy()
+    expect(screen.getByTestId('okta-test-summary').textContent).toBe('Ready: 1 of 2 features work. 1 needs the Super Administrator role (optional: see the setup guide).')
   })
 })
 

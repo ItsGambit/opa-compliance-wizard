@@ -1242,6 +1242,7 @@ def _run_sync_job(env_id, env_name, okta_client, ingestion_scope, owner, trigger
             # 5.51.0: what the refresh job needs to word the outcome without the exception (and without its URL)
             _sync_jobs[storage_name]["error_status"] = getattr(exc, "status", None)
             _sync_jobs[storage_name]["error_class"] = _failure_summary(exc)
+            _sync_jobs[storage_name]["sign_in_error"] = exc.message if isinstance(exc, engine.OktaSignInError) else None   # what the sign-in said, not "HTTP 401"
             _sync_jobs[storage_name]["error_deliberate"] = isinstance(exc, ValueError) and not isinstance(exc, (UnicodeError, json.JSONDecodeError))
         with _sync_jobs_lock:
             deliberate = _sync_jobs[storage_name].get("error_deliberate")
@@ -2049,6 +2050,8 @@ def _refresh_part_log(job, ctx):
             state, message = rj.log_failure("cancelled", None)
         elif entry.get("partial"):
             state, message = rj.log_failure("partial", None, entry.get("error"))
+        elif entry.get("sign_in_error"):
+            state, message = rj.log_failure("sign_in", None, entry["sign_in_error"])
         elif error_status in (401, 403):
             state, message = rj.log_failure("refused", error_status)
         else:
@@ -2126,7 +2129,8 @@ def _refresh_part_okta(job, ctx):
             job.set_sub(sub, "cancelled", rj.cancelled_message())
             raise
         except Exception as exc:
-            message_out = _job_error_message(exc) if isinstance(exc, ValueError) else f"{rj.OKTA_SUB_LABELS[sub]} failed ({rj.plain_error(_failure_summary(exc))}). Nothing was changed."
+            message_out = f"{rj.OKTA_SUB_LABELS[sub]} could not run: {exc.message} Nothing was changed." if isinstance(exc, engine.OktaSignInError) else \
+                _job_error_message(exc) if isinstance(exc, ValueError) else f"{rj.OKTA_SUB_LABELS[sub]} failed ({rj.plain_error(_failure_summary(exc))}). Nothing was changed."
             _release_capture(env_id, kind, message_out)
             engine.log_error("scan", "op.warning", "An Okta capture failed.", exc, level="WARN", env=ctx['env_name'])
             _audit_for(audit, "okta_snapshot.failed", {"kind": kind, "error": _failure_summary(exc)})
@@ -3673,6 +3677,7 @@ class Handler(SimpleHTTPRequestHandler):
             return 403, {"error": str(exc)}
         except engine.EnvironmentTargetChanged:
             return self._target_changed()
+        okta_check.forget_pending_pass(upserted_id)      # a saved change (URL, Client ID, key) never reuses an earlier test of the new key
         target_meta = engine.list_all_environments().get(upserted_id) or {}
         caller_owns_target = target_meta.get("owner") == engine_owner
         details = {
@@ -3749,6 +3754,7 @@ class Handler(SimpleHTTPRequestHandler):
         if bound is not None and bound.get("environment_id") != meta["environment_id"]:
             return self._target_changed()
         jwk = engine.create_pending_oidc_key(meta["environment_id"])
+        okta_check.forget_pending_pass(meta["environment_id"])     # a replaced key has no earlier test
         self._log_audit_event(actor_email, actor_sub, "okta_oidc.key_create", {"name": meta["name"], "kid": jwk["kid"], "step_up_verified": bool(via_step_up)})
         return 200, {"jwk": jwk, "state": _okta_key_state_public(meta["environment_id"])}
 
@@ -3768,7 +3774,7 @@ class Handler(SimpleHTTPRequestHandler):
         creds = engine.get_environment_credentials_by_id(env_id, owner=engine_owner)
         creds = {**creds, "okta_auth": "oidc"}
         pending_kid = engine.okta_oidc.public_jwk(engine.pending_oidc_key_pem(env_id))["kid"]
-        result = okta_check.recent_pending_pass(env_id, pending_kid)     # Test, then Promote right away: the same key's recent pass is enough
+        result = okta_check.recent_pending_pass(env_id, pending_kid, creds)     # Test, then Promote right away: the same key's recent pass is enough
         if result is None:
             try:
                 okta_check._claim(env_id)     # otherwise the promotion's own test counts against the same cooldown as the Test button
@@ -3780,6 +3786,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return 502, {"error": "The pending key could not be tested.", "detail": type(exc).__name__}
             finally:
                 okta_check._release(env_id)
+            if result.get("kid") and result["kid"] != pending_kid:     # the new key was replaced while the test ran: that test is not of this key
+                return 409, {"error": "The new key was replaced while it was being tested, so it was not promoted. Test it again."}
         sign_in = result.get("sign_in") or {}
         if sign_in.get("result") != "ok" or (result.get("grants") or {}).get("result") == "blocked":
             return 409, {"error": "The pending key did not get a token, so it was not promoted.", "test": result}
@@ -3875,6 +3883,7 @@ class Handler(SimpleHTTPRequestHandler):
         # now stale (its cached client still holds the old credentials
         # in memory) -- drop them all, not just the caller's.
         _drop_sessions_for_environment(result["environment_id"])
+        okta_check.forget_pending_pass(result["environment_id"])
         _forget_environment_jobs(result["environment_id"])
         addons.notify_environment_deleted(result["environment_id"])   # 5.62.0: an add-on forgets what it kept for this environment
         if result.get("opa_scan_removed"):
@@ -6595,9 +6604,7 @@ class Handler(SimpleHTTPRequestHandler):
                         creds = {**creds, "okta_auth": payload["method"]}
                     result = okta_check.run(creds, env_id, key=which)
                     if which == "pending":
-                        pem = engine.pending_oidc_key_pem(env_id)
-                        if pem:
-                            okta_check.remember_pending_pass(env_id, engine.okta_oidc.public_jwk(pem)["kid"], result)
+                        okta_check.remember_pending_pass(env_id, creds, result)
                 finally:
                     okta_check._release(env_id)
                 self._log_audit_event(actor_email, actor_sub, "okta_oidc.tested", {"name": name, "method": result.get("method"), "ok": bool(result.get("ok")),

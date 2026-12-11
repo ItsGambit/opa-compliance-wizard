@@ -79,7 +79,7 @@ ACCOUNT_MANAGEMENT_RESOURCE_TYPE = "END_USER_ACCOUNT_MANAGEMENT"
 MISSING_POLICIES_MESSAGE = (
     "Your Okta token cannot read policies; this report needs a token whose admin can view policies and applications "
     "(for example Read-only Administrator, or a custom admin role with that permission). An OIDC app needs the scopes okta.policies.read "
-    "and okta.apps.read; reading group push mappings also needs the app to hold the Super Administrator role (its read-only scopes still prevent any change)."
+    "and okta.apps.read; reading group push mappings also needs the app to hold the Super Administrator role (while the app is granted read scopes only, it still cannot change anything)."
 )
 
 CAPTURE_OFF_MESSAGE = ("The Okta apps, policies and groups capture is turned off for this environment (Sync settings > Okta apps, policies and groups capture). "

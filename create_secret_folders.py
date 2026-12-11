@@ -3517,6 +3517,13 @@ class _PublicOnlyHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS to the address that was checked (see _resolve_public_address); the certificate is still verified against the host NAME."""
 
     def connect(self):
+        if self._tunnel_host:
+            # Behind an outbound proxy urllib connects to the PROXY and asks it for a tunnel to the Okta host. The Okta host's own address is checked
+            # here (a lookup that fails or gives a non-public address is refused), then the connection goes through the proxy as it always does.
+            # The proxy, set by the administrator, resolves the name for the connection itself: pinning to an address does not apply behind a
+            # proxy, so DNS-rebinding protection is not offered there (documented).
+            _resolve_public_address(self._tunnel_host, self._tunnel_port or 443)
+            return super().connect()
         ip = _resolve_public_address(self.host, self.port)
         sock = socket.create_connection((ip, self.port), self.timeout, self.source_address)
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)

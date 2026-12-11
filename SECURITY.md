@@ -127,24 +127,39 @@ sends only reads. What this does and does not guarantee:
 * **Read-only is a property of the tool, not of the key.** A key that leaks (credential store, backup, memory) can ask Okta for any scope the app has been
   granted. If the app has been granted a write scope (`.manage`) and holds an admin role that is allowed to make that change (Super Administrator,
   and in principle Organization, Group or App Administrator or a custom role with write permissions), whoever holds the key could make that change in
-  your Okta. The control is in Okta: grant the app read scopes only. The tool reads the app's own grants in the connection test and once a day and
-  refuses to run while it sees a write scope, but it can read them only when the app's role lets it (live-tested: Super Administrator can,
-  Read-only Administrator gets 403; no other role was tested), so with a smaller role it can only say it could not check. Only Read-only
+  your Okta. (This follows Okta's documented model; it was not tested here.) The control is in Okta: grant the app read scopes only. The tool reads the app's own grants in the connection test, and at most once a day when it renews its token, and refuses to run while it sees any scope outside its own read list. This finds a wrong setup; it does not protect a key that has already leaked. And it can read them only when the app's role lets it (live-tested: Super Administrator can,
+  Read-only Administrator gets 403; no other role was tested), so with a smaller role it can only say it could not check. It says so only in the connection test; a daily read that fails is not reported and is not tried again for a day. Only Read-only
   Administrator and Super Administrator were tested against a real organisation. Okta's documentation says only a Super Administrator can grant scopes to
   an app; that was not tested here, and nothing in the tool depends on it.
-* **The private key** is kept only in the server's credential store (an active key and a pending one), is never returned by any route, export, evidence
-  package or support bundle, and is never logged (the log scrub and the support-bundle redactor remove private key blocks, tokens and assertions). The
-  access token is held in memory only, for at most an hour. People an environment is shared with act through the server with its credential and never
-  see the key; only its owner or an administrator can create or promote one (a fresh second factor, audited) or switch the sign-in method (audited).
+* **A leaked key can read.** With read scopes only, whoever holds the key can read what the app's role allows, from any network, until the public
+  key is removed in Okta: users, groups, applications, policies, devices, authenticators and the System Log with Read-only Administrator, and
+  admin roles and group push mappings as well with Super Administrator (both live-tested). The tool does not use DPoP, so an access token is a
+  plain bearer token: whoever captures one can use it until it expires (an hour at most).
+* **The private key** is kept only in the tool's credential store (the operating system's keyring on a computer, the keyring file on a server; an
+  active key and a pending one), with no passphrase of its own: its protection is the store's, and root on the server, the service account, or a
+  backup together with the unlock password can read it. It is never returned by any route, export, evidence package or support bundle, and is
+  never logged (the log scrub and the support-bundle redactor remove private key blocks, tokens and assertions). The access token is held in
+  memory only, for at most an hour. People an environment is shared with act through the server with its credential and never see the key, but
+  they see what it reads through the tool. Only the environment's owner or an administrator can create or promote a key or switch the sign-in
+  method; on a server, creating and promoting need a fresh second factor, and all three are audited. A computer install has no sign-in and no
+  second factor.
 * **A refused sign-in never falls back to a stored API token.**
 * **The Okta URL cannot be used to probe your network from the sign-in or the connection test.** For the OIDC token request and for every request
-  of "Test the Okta connection" (both sign-in methods), the host is looked up once, every address it gives must be a public one (loopback, private,
-  link-local, shared-address 100.64.0.0/10, multicast and reserved addresses are refused, and so is a host that cannot be looked up), and the
-  connection is made to that checked address (the certificate is still checked against the host name), so a name that later resolves
-  somewhere else cannot redirect the request. Ordinary reads during a sync and a refresh are not checked this way: a saved Okta URL is trusted
-  the way it always was (a laboratory server on a private address still works).
-* **Known limitations.** The key does not expire (the panel shows its age); revoking an Okta app or removing its public key is done in Okta, not by
-  deleting the environment; rolling back to a version older than 5.64.0 and then deleting the environment there leaves the key in the credential store.
+  of "Test the Okta connection" (both sign-in methods), each connection looks the host up, every address it gives must be a public one (loopback,
+  private, link-local, shared-address 100.64.0.0/10, multicast and reserved addresses are refused, and so is a host that cannot be looked up),
+  and the connection is made to the address just checked (the certificate is still checked against the host name), so a name that later resolves
+  somewhere else cannot redirect the request. Behind an outbound proxy the Okta host's own address is checked the same way and the connection
+  then goes through the proxy's tunnel as usual: the proxy resolves the name itself, so this protection against DNS rebinding is not offered
+  there. What this does not cover: ordinary reads during a sync and a refresh, and the daily read of the
+  app's grants, are not checked this way (a saved Okta URL is trusted the way it always was, and the access token is sent on those reads). The
+  guard is not a list of Okta's domains: any public HTTPS host is accepted as an Okta URL, and the form warns when it is not an Okta domain.
+  Side effect: an environment that uses the OIDC app cannot have an Okta URL on a private address (with an API token a laboratory server on
+  a private address still works).
+* **Known limitations.** The key does not expire (the panel shows its age). Revoking an Okta app or removing its public key is done in Okta, not by
+  deleting the environment or by changing the key in the tool: an old key works until its public key is removed in Okta. DPoP is not supported;
+  the message for an app that requires it was not tested against such an app. A stored API token is kept while the OIDC app is chosen, and a
+  version older than 5.64.0 uses it again; rolling back to one and then deleting the environment there leaves the key in the credential store.
+  Whether Okta records each token request in the System Log, and whether removing a public key ends tokens already issued, were not checked.
 
 ## Deployment modes
 

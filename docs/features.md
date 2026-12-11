@@ -858,6 +858,6 @@ only answers for a token whose admin can view roles and admin assignments: **Sup
 error E0000006). When Okta refuses, the report says: "Your Okta token cannot read admin role assignments;
 this report needs a token whose admin can view roles and admin assignments (for example a custom admin role
 with that permission, or Super Administrator). If this environment signs in with an OIDC app instead, the app needs the Super Administrator role in
-Okta for this report; its read-only scopes still prevent any change." and every other screen keeps working. The cross-check needs a
+Okta for this report; while the app is granted read scopes only, it still cannot change anything." and every other screen keeps working. The cross-check needs a
 token whose admin can read users; the System Log archive needs log read access, as before. The app does not
 test the token's permissions up front: each screen says what it could not read.

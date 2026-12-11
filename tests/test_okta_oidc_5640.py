@@ -418,7 +418,7 @@ def test_the_table_lists_missing_scopes_and_the_role_sentence(monkeypatch):
         granted=[s for s in oo.READ_SCOPES if s != "okta.devices.read"] + ["okta.appGrants.read"]))
     rows = {r["id"]: r for r in res["features"]}
     assert rows["devices"]["result"] == "missing_scope" and "okta.devices.read" in rows["devices"]["message"]
-    assert rows["iam_roles"]["result"] == "needs_role" and "Super Administrator" in rows["iam_roles"]["message"] and "read-only scopes still prevent" in rows["iam_roles"]["message"]
+    assert rows["iam_roles"]["result"] == "needs_role" and "Super Administrator" in rows["iam_roles"]["message"] and "it still cannot change anything" in rows["iam_roles"]["message"]
     assert res["ok"] is False and res["scopes"]["missing"] == ["okta.devices.read"]
     assert any("Could not check this app's granted scopes" in w for w in res["warnings"]) and res["grants"]["result"] == "unchecked"
 
@@ -733,17 +733,24 @@ def test_L5_the_grants_read_follows_every_page(monkeypatch):
         oo.check_app_grants(got)
 
 
-def _promote_env(monkeypatch, pem_text, ran):
+CREDS = {"okta_url": ORG, "okta_client_id": CLIENT, "okta_auth": "oidc"}
+
+
+def _pass(pem, **over):
+    return {"method": "oidc", "key": "pending", "kid": oo.public_jwk(pem)["kid"], "sign_in": {"result": "ok"}, "grants": {"result": "ok"}, **over}
+
+
+def _promote_env(monkeypatch, pem_text, ran, run_kid=None):
     import types
     import server.serve as serve
     stub = types.SimpleNamespace(_caller=lambda: ("k", "owner", "a@example.com", "sub"), _okta_env_owned=lambda name: ({"environment_id": "env-l4", "name": name}, None),
                                  _log_audit_event=lambda *a, **k: None)
     monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: pem_text)
-    monkeypatch.setattr(engine, "get_environment_credentials_by_id", lambda e, owner=None: {"okta_url": ORG})
+    monkeypatch.setattr(engine, "get_environment_credentials_by_id", lambda e, owner=None: dict(CREDS))
     monkeypatch.setattr(engine, "promote_pending_oidc_key", lambda e: {"kid": "k1"})
     monkeypatch.setattr(serve, "_drop_sessions_for_environment", lambda *a, **k: None)
     monkeypatch.setattr(serve, "_okta_key_state_public", lambda e: {})
-    monkeypatch.setattr(okta_check, "run", lambda *a, **k: ran.append(1) or {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}})
+    monkeypatch.setattr(okta_check, "run", lambda *a, **k: ran.append(1) or _pass(pem_text, **({"kid": run_kid} if run_kid else {})))
     okta_check._release("env-l4")
     okta_check._last_run.pop("env-l4", None)
     okta_check.forget_pending_pass("env-l4")
@@ -755,10 +762,10 @@ def test_L4_test_then_promote_right_away_promotes_without_a_second_test(monkeypa
     promote = _promote_env(monkeypatch, pem, ran)
     okta_check._claim("env-l4")                       # the Test button just ran
     okta_check._release("env-l4")
-    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}})
+    okta_check.remember_pending_pass("env-l4", CREDS, _pass(pem))
     status, body = promote()
     assert status == 200 and body["promoted"] is True and not ran
-    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None       # used up
+    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"], CREDS) is None       # used up... a second promote needs a new test
 
 
 def test_L4_promote_with_no_recent_test_runs_its_own_under_the_cooldown(monkeypatch, pem):
@@ -777,15 +784,71 @@ def test_L4_promote_with_no_recent_test_runs_its_own_under_the_cooldown(monkeypa
 def test_L4_a_stale_or_other_key_pass_is_not_used(monkeypatch, pem):
     ran = []
     promote = _promote_env(monkeypatch, pem, ran)
-    ok = {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}}
-    okta_check.remember_pending_pass("env-l4", "some-other-kid", ok)
-    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None
-    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], ok, now=time.time() - okta_check.PENDING_PASS_SECONDS - 5)
-    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None
-    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], {"sign_in": {"result": "ok"}, "grants": {"result": "blocked"}})
-    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None       # a failed test leaves nothing to reuse
+    kid = oo.public_jwk(pem)["kid"]
+    okta_check.remember_pending_pass("env-l4", CREDS, _pass(pem, kid="some-other-kid"))
+    assert okta_check.recent_pending_pass("env-l4", kid, CREDS) is None
+    okta_check.remember_pending_pass("env-l4", CREDS, _pass(pem), now=time.time() - okta_check.PENDING_PASS_SECONDS - 5)
+    assert okta_check.recent_pending_pass("env-l4", kid, CREDS) is None
+    okta_check.remember_pending_pass("env-l4", CREDS, _pass(pem, grants={"result": "blocked"}))
+    assert okta_check.recent_pending_pass("env-l4", kid, CREDS) is None       # a failed test leaves nothing to reuse
     status, _ = promote()
     assert status == 200 and ran == [1]               # so it ran its own test
+
+
+def test_F2_only_an_oidc_test_of_the_pending_key_can_leave_a_pass(pem):
+    okta_check.forget_pending_pass("env-f2")
+    kid = oo.public_jwk(pem)["kid"]
+    for bad in (_pass(pem, method="token"), _pass(pem, key="active"), {k: v for k, v in _pass(pem).items() if k != "kid"}):
+        okta_check.remember_pending_pass("env-f2", CREDS, bad)
+        assert okta_check.recent_pending_pass("env-f2", kid, CREDS) is None, bad       # the method="token" trick sets sign_in ok without calling Okta
+    okta_check.remember_pending_pass("env-f2", CREDS, _pass(pem))
+    assert okta_check.recent_pending_pass("env-f2", kid, CREDS) is not None
+
+
+def test_F2_a_pass_is_bound_to_the_okta_url_and_client_id_and_dropped_on_save(pem):
+    kid = oo.public_jwk(pem)["kid"]
+    okta_check.remember_pending_pass("env-f2", CREDS, _pass(pem))
+    assert okta_check.recent_pending_pass("env-f2", kid, {**CREDS, "okta_client_id": "0oaOTHER"}) is None
+    assert okta_check.recent_pending_pass("env-f2", kid, {**CREDS, "okta_url": "https://other.okta.com"}) is None
+    assert okta_check.recent_pending_pass("env-f2", kid, CREDS) is not None
+    okta_check.forget_pending_pass("env-f2")
+    assert okta_check.recent_pending_pass("env-f2", kid, CREDS) is None
+
+
+def test_F2_a_key_replaced_while_the_promotions_own_test_ran_is_not_promoted(monkeypatch, pem):
+    ran = []
+    promote = _promote_env(monkeypatch, pem, ran, run_kid="a-different-kid")
+    status, body = promote()
+    assert status == 409 and "replaced while it was being tested" in body["error"] and ran == [1]
+
+
+def test_F2_run_reports_the_kid_it_signed_with(pem, monkeypatch):
+    monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: pem)
+    monkeypatch.setattr(engine, "check_okta_host_is_public", lambda u: None)
+    res = okta_check.run({"okta_auth": "oidc", "okta_url": ORG, "okta_client_id": CLIENT, "environment_id": "e"}, "e", key="pending")
+    assert res["kid"] == oo.public_jwk(pem)["kid"]      # (the sign-in itself fails offline; the kid is known before any call)
+
+
+# F1: behind an outbound proxy
+def test_F1_behind_a_proxy_the_okta_host_is_checked_and_the_connection_goes_through_the_tunnel(monkeypatch):
+    import http.client
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(["93.184.216.34"]))
+    calls = []
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", lambda self: calls.append(("tunnel", self.host, self._tunnel_host)))
+    monkeypatch.setattr(engine.socket, "create_connection", lambda *a, **k: calls.append(("direct",)) or (_ for _ in ()).throw(AssertionError("pinned path used behind a proxy")))
+    conn = engine._PublicOnlyHTTPSConnection("proxy.corp.example", 3128)       # urllib's ProxyHandler gives the PROXY as the host and tunnels to Okta
+    conn.set_tunnel("example.okta.com")
+    conn.connect()
+    assert calls == [("tunnel", "proxy.corp.example", "example.okta.com")]
+
+
+def test_F1_behind_a_proxy_an_okta_host_on_a_private_address_or_a_failed_lookup_is_still_refused(monkeypatch):
+    for answer in (["10.0.0.5"], OSError("no dns")):
+        monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(answer))
+        conn = engine._PublicOnlyHTTPSConnection("proxy.corp.example", 3128)
+        conn.set_tunnel("internal.example.com")
+        with pytest.raises(engine._BlockedAddress):
+            conn.connect()
 
 
 def test_L6_a_blank_client_id_removes_the_stored_one_and_an_absent_one_leaves_it(monkeypatch, tmp_audit_store, tmp_environments_file):
@@ -802,3 +865,26 @@ def test_L6_a_blank_client_id_removes_the_stored_one_and_an_absent_one_leaves_it
     assert deleted == []                                           # not mentioned: untouched
     engine.upsert_environment("l6", {**base, "okta_client_id": ""}, owner="o-l6", environment_id=env_id)
     assert deleted == ["okta_client_id"] and ("svc", "okta_client_id") not in store
+
+
+def test_F5_token_mode_does_not_claim_a_sign_in_and_marks_the_role_rows_like_oidc(monkeypatch):
+    import okta_apps_policies
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: (_ for _ in ()).throw(engine.OktaApiError(403, "u", "{}")))
+    forbidden = engine.OktaApiError(403, "u", '{"errorCode":"E0000006"}')
+
+    class C:
+        def request(self, method, path, **kw):
+            if "/iam/" in path:
+                raise forbidden
+            return []
+    res = okta_check.run({"okta_auth": "token", "okta_url": ORG, "okta_api_token": "00x"}, "e", client_factory=lambda c, k: (C(), None))
+    assert "worked" not in res["sign_in"]["message"] and "stored API token" in res["sign_in"]["message"]
+    rows = {r["id"]: r for r in res["features"]}
+    assert rows["iam_roles"]["result"] == "needs_role" and rows["group_push"]["result"] == "needs_role" and "Super Administrator" in rows["iam_roles"]["message"]
+    assert "Okta refused" not in rows["iam_roles"]["message"]
+
+
+def test_a_sign_in_failure_in_a_job_says_what_happened_not_http_401():
+    import server.refresh_jobs as rj
+    state, text = rj.log_failure("sign_in", None, "The Okta app has been granted scopes the tool does not use (okta.groups.manage).")
+    assert state == "refused" and "could not sign in to Okta" in text and "okta.groups.manage" in text and "401" not in text

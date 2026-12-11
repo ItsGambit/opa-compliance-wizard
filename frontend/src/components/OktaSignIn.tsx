@@ -19,19 +19,19 @@ export function OktaTestTable({ report }: { report: OktaTestReport }) {
     <div className="flex flex-col gap-2" aria-label="Okta connection test result" role="group">
       <p className={`text-sm font-semibold ${summary.ready ? 'text-text' : 'text-loss'}`} data-testid="okta-test-summary">{summary.text}</p>
       {report.sign_in && (
-        <p className={`text-xs ${report.sign_in.result === 'ok' ? 'text-text-dim' : 'text-loss'}`} role={report.sign_in.result === 'ok' ? undefined : 'alert'}>
-          Sign-in {report.sign_in.result === 'ok' ? 'worked' : 'failed'}. {report.sign_in.message}
+        <p className={`text-xs ${report.sign_in.result === 'ok' ? 'text-text-dim' : 'text-loss'}`}>
+          {report.method === 'token' && report.sign_in.result === 'ok' ? '' : `Sign-in ${report.sign_in.result === 'ok' ? 'worked' : 'failed'}. `}{report.sign_in.message}
         </p>
       )}
       {report.scopes && report.scopes.missing.length > 0 && (
         <p className="text-xs text-warn">Scopes the app has not been granted: {report.scopes.missing.join(', ')}. The features that need them show "Missing scope" below.</p>
       )}
-      {report.grants?.result === 'blocked' && <p className="text-xs text-loss" role="alert">{report.grants.message}</p>}
+      {report.grants?.result === 'blocked' && <p className="text-xs text-loss">{report.grants.message}</p>}
       {report.warnings.map(w => <p key={w} className="text-xs text-warn">{w}</p>)}
       {report.features.length > 0 && (
         <table role="table" className="w-full text-xs text-left border-collapse max-[600px]:block">
           <caption className="sr-only">One read for each feature the tool uses</caption>
-          <thead role="rowgroup" className="max-[600px]:sr-only"><tr role="row"><th role="columnheader" scope="col" className="py-1 pr-2">Feature</th>{report.method === 'oidc' && <th scope="col" className="py-1 pr-2">Needs</th>}<th scope="col" className="py-1 pr-2">Result</th></tr></thead>
+          <thead role="rowgroup" className="max-[600px]:sr-only"><tr role="row"><th role="columnheader" scope="col" className="py-1 pr-2">Feature</th>{report.method === 'oidc' && <th role="columnheader" scope="col" className="py-1 pr-2">Needs</th>}<th role="columnheader" scope="col" className="py-1 pr-2">Result</th></tr></thead>
           <tbody role="rowgroup" className="max-[600px]:block">
             {report.features.map(f => (
               <tr role="row" key={f.id} className="border-t border-border-sub align-top max-[600px]:block max-[600px]:py-1.5">
@@ -208,7 +208,7 @@ export function OktaSignInChoice({ method, clientId, environmentName, oktaUrl, u
             <a className="text-accent-text underline underline-offset-2" href={OKTA_SETUP_URL} target="_blank" rel="noreferrer">How to set up the app in Okta</a>
           </p>
           <p className="text-xs text-text-dim">
-            Super Administrator lets the tool read everything (Read-only Administrator reads most). If the key ever leaked, it could use any scope granted to the app, so grant read scopes only.
+            Super Administrator lets the tool read everything its scopes cover (Read-only Administrator reads most). Anyone who got the key could read the same, and could use any other scope granted to the app, so grant read scopes only.
             A stored API token is kept but not used while this is chosen.
           </p>
           {environmentName ? <OktaKeyPanel name={environmentName} unsaved={unsaved} /> : <p className="text-xs text-text-dim">Save the environment first; then you can create the key here.</p>}

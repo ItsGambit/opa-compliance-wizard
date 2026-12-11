@@ -33,7 +33,7 @@ KIND_PRINCIPAL_STATUS = "opa_principal_status"
 MISSING_ROLES_MESSAGE = (
     "Your Okta token cannot read admin role assignments; this report needs a token whose admin can view roles and "
     "admin assignments (for example a custom admin role with that permission, or Super Administrator). If this environment signs in with an "
-    "OIDC app instead, the app needs the Super Administrator role in Okta for this report; its read-only scopes still prevent any change."
+    "OIDC app instead, the app needs the Super Administrator role in Okta for this report; while the app is granted read scopes only, it still cannot change anything."
 )
 MISSING_USERS_MESSAGE = (
     "Your Okta token cannot read users; the lifecycle cross-check needs a token whose admin can view users "

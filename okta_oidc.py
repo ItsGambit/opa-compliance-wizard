@@ -165,8 +165,8 @@ def check_app_grants(grants):
     if extra:
         manage = [x for x in extra if x.endswith(".manage")]
         shown = ", ".join((manage or extra)[:3])
-        raise OidcError("write_scope", f"The Okta app has been granted scopes the tool does not use ({shown}). A key that leaked could use them to make "
-                                       "changes in Okta, so the tool will not run with this app until they are removed (Okta API Scopes).")
+        raise OidcError("write_scope", f"The Okta app has been granted scopes the tool does not use ({shown}). A key that leaked could use them, "
+                                       "so the tool will not run with this app until they are removed (Okta API Scopes).")
     return ids
 
 
