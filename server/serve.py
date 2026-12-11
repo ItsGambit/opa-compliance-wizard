@@ -3767,20 +3767,24 @@ class Handler(SimpleHTTPRequestHandler):
             return 409, {"error": "There is no pending key. Create one first."}
         creds = engine.get_environment_credentials_by_id(env_id, owner=engine_owner)
         creds = {**creds, "okta_auth": "oidc"}
-        try:
-            okta_check._claim(env_id)     # the promotion's own test counts against the same cooldown as the Test button (L4)
-        except okta_check.TooSoon as exc:
-            return 429, {"error": f"A test ran a moment ago. Try again in {exc.wait} seconds.", "retry_after": exc.wait}
-        try:
-            result = okta_check.run(creds, env_id, key="pending")
-        except Exception as exc:   # never let the promotion run on an unfinished test
-            return 502, {"error": "The pending key could not be tested.", "detail": type(exc).__name__}
-        finally:
-            okta_check._release(env_id)
+        pending_kid = engine.okta_oidc.public_jwk(engine.pending_oidc_key_pem(env_id))["kid"]
+        result = okta_check.recent_pending_pass(env_id, pending_kid)     # Test, then Promote right away: the same key's recent pass is enough
+        if result is None:
+            try:
+                okta_check._claim(env_id)     # otherwise the promotion's own test counts against the same cooldown as the Test button
+            except okta_check.TooSoon as exc:
+                return 429, {"error": f"A test just ran. Wait {exc.wait} seconds, then promote again.", "retry_after": exc.wait}
+            try:
+                result = okta_check.run(creds, env_id, key="pending")
+            except Exception as exc:   # never let the promotion run on an unfinished test
+                return 502, {"error": "The pending key could not be tested.", "detail": type(exc).__name__}
+            finally:
+                okta_check._release(env_id)
         sign_in = result.get("sign_in") or {}
         if sign_in.get("result") != "ok" or (result.get("grants") or {}).get("result") == "blocked":
             return 409, {"error": "The pending key did not get a token, so it was not promoted.", "test": result}
         jwk = engine.promote_pending_oidc_key(env_id)
+        okta_check.forget_pending_pass(env_id)
         self._log_audit_event(actor_email, actor_sub, "okta_oidc.key_promote", {"name": meta["name"], "kid": jwk["kid"], "step_up_verified": bool(via_step_up)})
         _drop_sessions_for_environment(env_id, except_owner=None, reactivate=True)
         return 200, {"promoted": True, "kid": jwk["kid"], "test": result, "state": _okta_key_state_public(env_id)}
@@ -6590,6 +6594,10 @@ class Handler(SimpleHTTPRequestHandler):
                     if isinstance(payload, dict) and payload.get("method") in engine.OKTA_AUTH_METHODS:
                         creds = {**creds, "okta_auth": payload["method"]}
                     result = okta_check.run(creds, env_id, key=which)
+                    if which == "pending":
+                        pem = engine.pending_oidc_key_pem(env_id)
+                        if pem:
+                            okta_check.remember_pending_pass(env_id, engine.okta_oidc.public_jwk(pem)["kid"], result)
                 finally:
                     okta_check._release(env_id)
                 self._log_audit_event(actor_email, actor_sub, "okta_oidc.tested", {"name": name, "method": result.get("method"), "ok": bool(result.get("ok")),

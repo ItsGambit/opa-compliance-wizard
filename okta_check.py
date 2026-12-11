@@ -34,6 +34,39 @@ FEATURES = (
 )
 
 
+PENDING_PASS_SECONDS = 600
+_pending_pass = {}    # environment id -> {"kid": the pending key's id, "at": time, "result": the test result}; memory only
+
+
+def test_passed(result):
+    """A test result that lets a pending key be promoted: it got a token with read scopes only and the app holds no write grant."""
+    return ((result or {}).get("sign_in") or {}).get("result") == "ok" and ((result or {}).get("grants") or {}).get("result") != "blocked"
+
+
+def remember_pending_pass(environment_id, kid, result, now=None):
+    """Keeps (in memory, a few minutes) that the PENDING key `kid` passed the test, so Promote right after Test does not repeat it."""
+    with _state_lock:
+        if test_passed(result):
+            _pending_pass[environment_id] = {"kid": kid, "at": time.time() if now is None else now, "result": result}
+        else:
+            _pending_pass.pop(environment_id, None)
+
+
+def recent_pending_pass(environment_id, kid, now=None):
+    """The stored result when the SAME pending key (same kid) passed within the last PENDING_PASS_SECONDS, else None."""
+    now = time.time() if now is None else now
+    with _state_lock:
+        got = _pending_pass.get(environment_id)
+        if got and got["kid"] == kid and 0 <= now - got["at"] <= PENDING_PASS_SECONDS:
+            return got["result"]
+    return None
+
+
+def forget_pending_pass(environment_id):
+    with _state_lock:
+        _pending_pass.pop(environment_id, None)
+
+
 class TooSoon(Exception):
     def __init__(self, wait):
         super().__init__("wait")

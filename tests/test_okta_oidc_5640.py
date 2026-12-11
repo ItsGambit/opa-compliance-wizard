@@ -733,21 +733,59 @@ def test_L5_the_grants_read_follows_every_page(monkeypatch):
         oo.check_app_grants(got)
 
 
-def test_L4_the_promotion_test_counts_against_the_same_cooldown(monkeypatch):
+def _promote_env(monkeypatch, pem_text, ran):
     import types
     import server.serve as serve
-    stub = types.SimpleNamespace(_caller=lambda: ("k", "owner", "a@example.com", "sub"), _okta_env_owned=lambda name: ({"environment_id": "env-l4", "name": name}, None))
-    monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: "pem")
+    stub = types.SimpleNamespace(_caller=lambda: ("k", "owner", "a@example.com", "sub"), _okta_env_owned=lambda name: ({"environment_id": "env-l4", "name": name}, None),
+                                 _log_audit_event=lambda *a, **k: None)
+    monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: pem_text)
     monkeypatch.setattr(engine, "get_environment_credentials_by_id", lambda e, owner=None: {"okta_url": ORG})
-    ran = []
+    monkeypatch.setattr(engine, "promote_pending_oidc_key", lambda e: {"kid": "k1"})
+    monkeypatch.setattr(serve, "_drop_sessions_for_environment", lambda *a, **k: None)
+    monkeypatch.setattr(serve, "_okta_key_state_public", lambda e: {})
     monkeypatch.setattr(okta_check, "run", lambda *a, **k: ran.append(1) or {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}})
     okta_check._release("env-l4")
     okta_check._last_run.pop("env-l4", None)
+    okta_check.forget_pending_pass("env-l4")
+    return lambda: serve.Handler._exec_okta_oidc_key_promote(stub, {"name": "dev"}, False, True)
+
+
+def test_L4_test_then_promote_right_away_promotes_without_a_second_test(monkeypatch, pem):
+    ran = []
+    promote = _promote_env(monkeypatch, pem, ran)
     okta_check._claim("env-l4")                       # the Test button just ran
     okta_check._release("env-l4")
-    status, body = serve.Handler._exec_okta_oidc_key_promote(stub, {"name": "dev"}, False, True)
-    assert status == 429 and body["retry_after"] > 0 and not ran
+    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}})
+    status, body = promote()
+    assert status == 200 and body["promoted"] is True and not ran
+    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None       # used up
+
+
+def test_L4_promote_with_no_recent_test_runs_its_own_under_the_cooldown(monkeypatch, pem):
+    ran = []
+    promote = _promote_env(monkeypatch, pem, ran)
+    status, body = promote()
+    assert status == 200 and ran == [1]
     okta_check._last_run.pop("env-l4", None)
+    okta_check.forget_pending_pass("env-l4")
+    okta_check._claim("env-l4")                       # a test (of something else) ran a moment ago and left no pass for this key
+    okta_check._release("env-l4")
+    status, body = promote()
+    assert status == 429 and "A test just ran" in body["error"] and body["retry_after"] > 0 and ran == [1]
+
+
+def test_L4_a_stale_or_other_key_pass_is_not_used(monkeypatch, pem):
+    ran = []
+    promote = _promote_env(monkeypatch, pem, ran)
+    ok = {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}}
+    okta_check.remember_pending_pass("env-l4", "some-other-kid", ok)
+    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None
+    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], ok, now=time.time() - okta_check.PENDING_PASS_SECONDS - 5)
+    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None
+    okta_check.remember_pending_pass("env-l4", oo.public_jwk(pem)["kid"], {"sign_in": {"result": "ok"}, "grants": {"result": "blocked"}})
+    assert okta_check.recent_pending_pass("env-l4", oo.public_jwk(pem)["kid"]) is None       # a failed test leaves nothing to reuse
+    status, _ = promote()
+    assert status == 200 and ran == [1]               # so it ran its own test
 
 
 def test_L6_a_blank_client_id_removes_the_stored_one_and_an_absent_one_leaves_it(monkeypatch, tmp_audit_store, tmp_environments_file):
