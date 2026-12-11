@@ -81,7 +81,15 @@ def project(object_type, part, obj):
     return sections, unknown, name
 
 
-def tracked_state(sections, unknown, snapshot_id, previous=None):
+def scope_of(object_type, obj):
+    """The completeness scope of an object: its Okta policy type (a policy), DEVICE_ASSURANCE, or APP. A read that was not complete for a scope never
+    removes an object of that scope and never makes a newly listed one an "added" change."""
+    if object_type == "okta_policy":
+        return obj.get("type") if isinstance(obj, dict) and isinstance(obj.get("type"), str) else None
+    return "DEVICE_ASSURANCE" if object_type == "okta_device_assurance" else "APP"
+
+
+def tracked_state(sections, unknown, snapshot_id, previous=None, scope=None):
     """The compact record kept per item: {"s": {section: hash}, "u": [unknown], "f": {section: last snapshot that read it in full}}.
     A section that is unknown now keeps the hash of the last full read (carried), so a later full read compares against that."""
     prev_s = (previous or {}).get("s") or {}
@@ -94,7 +102,7 @@ def tracked_state(sections, unknown, snapshot_id, previous=None):
         if name in prev_s:
             s[name] = prev_s[name]
             f[name] = prev_f.get(name)
-    return {"s": s, "u": sorted(unknown), "f": f}
+    return {"s": s, "u": sorted(unknown), "f": f, "t": scope}
 
 
 def compare_state(previous, current):

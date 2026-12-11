@@ -191,11 +191,15 @@ def _record_unchanged_read(conn, environment_id, kind):
         conn.commit()
 
 
-def _windows(conn, environment_id, kind, snapshot_id, seen_at, floor):
+def _prev_row(conn, environment_id, kind, snapshot_id, floor):
+    """The previous ok snapshot of the kind (with its meta), or None for the first."""
+    return conn.execute("SELECT snapshot_id, captured_at, meta_json, item_count FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' "
+                        "AND snapshot_id < ? AND snapshot_id >= ? ORDER BY snapshot_id DESC LIMIT 1", (environment_id, kind, snapshot_id, floor)).fetchone()
+
+
+def _windows(conn, environment_id, kind, snapshot_id, seen_at, prev):
     """(window_from, basis, sealed_window_from, previous ok snapshot id). The sealed bound is the previous ok snapshot of the kind; the read
     bound is the latest unchanged read after it that matched it."""
-    prev = conn.execute("SELECT snapshot_id, captured_at FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' "
-                        "AND snapshot_id < ? AND snapshot_id >= ? ORDER BY snapshot_id DESC LIMIT 1", (environment_id, kind, snapshot_id, floor)).fetchone()
     if prev is None:
         return seen_at, "snapshot", None, None
     read = conn.execute("SELECT MAX(read_at) FROM history_reads WHERE environment_id = ? AND kind = ? AND snapshot_id = ? AND read_at < ?",
@@ -219,17 +223,48 @@ def _item(conn, environment_id, snapshot_id, item_key):
         return None, row["sha"]
 
 
-def _complete(kind, meta, item_count):
-    """True when this read lists everything of its kind, so an item missing from it is really gone. A kind read with any unreadable list,
-    a capped list or an unavailable type is treated as incomplete as a whole (a removal is then found by the next complete read)."""
+ALL_SCOPES = "*"
+DEVICE_ASSURANCE_CAP = 1000          # okta_apps_policies reads at most this many device assurance policies
+
+
+def blocked_scopes(conn, kind, meta, item_count, snapshot_id):
+    """The scopes this read did NOT cover completely (ADR-001 section 6 step 5), as a set of Okta policy types, "DEVICE_ASSURANCE", "APP" or ALL_SCOPES.
+    An object of a blocked scope is never removed by this read, and an object first listed after a read that blocked its scope is the object's first
+    record, not an "added" change. Per type: a type Okta does not offer has no objects and blocks only itself; a failed list blocks its own type;
+    a list cut at its cap blocks its own type. A failed, empty or unreadable meta blocks everything."""
     if item_count == 0 or not isinstance(meta, dict):
-        return False
+        return {ALL_SCOPES}
     if kind == KIND_APPS:
-        return not meta.get("apps_truncated")
-    if kind == KIND_POLICIES:
-        unreadable = [u for u in meta.get("unreadable") or [] if isinstance(u, dict) and u.get("part") in ("policy_list", "device_assurances")]
-        return not unreadable and not meta.get("unavailable_types") and int(meta.get("policies_total") or 0) < POLICY_LIST_CAP
-    return False
+        return {ALL_SCOPES} if meta.get("apps_truncated") else set()
+    if kind != KIND_POLICIES:
+        return {ALL_SCOPES}
+    blocked = set()
+    for u in meta.get("unreadable") or []:
+        if not isinstance(u, dict):
+            continue
+        if u.get("part") == "policy_list":
+            blocked.add(u.get("policy_type") if isinstance(u.get("policy_type"), str) else ALL_SCOPES)
+        elif u.get("part") == "device_assurances":
+            blocked.add("DEVICE_ASSURANCE")
+    for t in meta.get("unavailable_types") or []:
+        if isinstance(t, str):
+            blocked.add(t)
+    if int(meta.get("policies_total") or 0) >= POLICY_LIST_CAP:
+        try:      # a type list is cut at POLICY_LIST_CAP: find the types whose list reached it, from the sealed items' type field
+            for row in conn.execute("SELECT json_extract(json, '$.type') AS t, COUNT(*) AS n FROM config_snapshot_items WHERE snapshot_id = ? AND item_key LIKE 'policy:%' GROUP BY 1",
+                                    (snapshot_id,)):
+                if row["n"] >= POLICY_LIST_CAP or not isinstance(row["t"], str):
+                    blocked.add(row["t"] if isinstance(row["t"], str) else ALL_SCOPES)
+        except Exception:
+            blocked.add(ALL_SCOPES)
+    n_assurance = conn.execute("SELECT COUNT(*) FROM config_snapshot_items WHERE snapshot_id = ? AND item_key LIKE 'device_assurance:%'", (snapshot_id,)).fetchone()[0]
+    if n_assurance >= DEVICE_ASSURANCE_CAP:
+        blocked.add("DEVICE_ASSURANCE")
+    return blocked
+
+
+def _is_blocked(blocked, scope):
+    return ALL_SCOPES in blocked or scope is None or scope in blocked
 
 
 def _erased(conn, environment_id, object_type, object_id, settings):
@@ -267,7 +302,7 @@ def _insert_version(conn, environment_id, object_type, object_id, kind, snap, ch
     return cur.rowcount > 0
 
 
-def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, settings, stats):
+def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, prev_blocked, settings, stats):
     """One object's changed items of this snapshot -> history_items, history_objects and at most one history_versions row. Runs inside the
     caller's transaction."""
     if _erased(conn, environment_id, object_type, object_id, settings):
@@ -279,6 +314,7 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
                            (environment_id, object_type, object_id)).fetchone()
     parts, summary_ops, unknown_all, net, newly_unknown_all = [], [], set(), set(), set()
     name = None
+    scope = None
     item_rows = []
     for part, item_key, sha in changed:
         obj, got_sha = _item(conn, environment_id, snap["snapshot_id"], item_key)
@@ -290,7 +326,8 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
             name = item_name
         prev = existing.get(item_key)
         prev_state = json.loads(prev["tracked_sha"]) if prev is not None else None
-        cur_state = dd.tracked_state(sections, unknown, snap["snapshot_id"], prev_state)
+        scope = dd.scope_of(object_type, obj)
+        cur_state = dd.tracked_state(sections, unknown, snap["snapshot_id"], prev_state, scope)
         item_rows.append((part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown))
     if not item_rows:
         return
@@ -324,15 +361,17 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
         ops_all += res["ops"]
         version_parts.append(entry)
     existing_object = obj_row is not None
+    # an object listed for the first time is a first record (no "added" version) when this is the kind's first read OR the previous read did not cover its scope
+    baseline = first or (prev_blocked is not None and _is_blocked(prev_blocked, scope))
     change = None
     summary = None
     if not existing_object:
         conn.execute("INSERT INTO history_objects (environment_id, object_type, object_id, name, name_fold, state, first_seen_at, first_snapshot_id, "
                      "first_is_baseline, last_change_at, versions_pruned) VALUES (?, ?, ?, ?, ?, 'present', ?, ?, ?, ?, 0)",
-                     (environment_id, object_type, object_id, name, (name or "").lower(), snap["captured_at"], snap["snapshot_id"], 1 if first else 0,
-                      None if first else snap["captured_at"]))
+                     (environment_id, object_type, object_id, name, (name or "").lower(), snap["captured_at"], snap["snapshot_id"], 1 if baseline else 0,
+                      None if baseline else snap["captured_at"]))
         stats["objects"] += 1
-        if not first:
+        if not baseline:
             change, summary = "added", dd.summarise([], unknown_all, extra={"added": True})
     else:
         returned = obj_row["state"] == "removed"
@@ -378,9 +417,16 @@ CHANGED_ITEMS_SQL = (
 def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_end, stats, clock):
     """True when the snapshot is fully derived (the caller then advances the watermark)."""
     snapshot_id = snap["snapshot_id"]
-    first = conn.execute("SELECT 1 FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' AND snapshot_id < ? AND snapshot_id >= ? LIMIT 1",
-                         (environment_id, kind, snapshot_id, floor)).fetchone() is None
-    win = _windows(conn, environment_id, kind, snapshot_id, snap["captured_at"], floor)
+    prev = _prev_row(conn, environment_id, kind, snapshot_id, floor)
+    first = prev is None
+    win = _windows(conn, environment_id, kind, snapshot_id, snap["captured_at"], prev)
+    prev_blocked = None
+    if prev is not None:
+        try:
+            prev_meta = json.loads(prev["meta_json"]) if prev["meta_json"] else None
+        except ValueError:
+            prev_meta = None
+        prev_blocked = blocked_scopes(conn, kind, prev_meta, prev["item_count"], prev["snapshot_id"])
     # changed or new items: one anti-join on keys and hashes; no JSON is read here
     rows = conn.execute(CHANGED_ITEMS_SQL, (kind, snapshot_id, environment_id)).fetchall()
     groups = {}
@@ -396,7 +442,7 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
-                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, settings, stats)
+                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, prev_blocked, settings, stats)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -406,14 +452,20 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
         meta = json.loads(snap["meta_json"]) if snap["meta_json"] else None
     except ValueError:
         pass
-    if not first and _complete(kind, meta, snap["item_count"]):
+    blocked = blocked_scopes(conn, kind, meta, snap["item_count"], snapshot_id)
+    if not first and ALL_SCOPES not in blocked:
         gone = conn.execute(
-            "SELECT h.item_key, h.object_type, h.object_id FROM history_items h WHERE h.environment_id = ? AND h.kind = ? AND h.present = 1 AND NOT EXISTS "
+            "SELECT h.item_key, h.object_type, h.object_id, h.tracked_sha FROM history_items h WHERE h.environment_id = ? AND h.kind = ? AND h.present = 1 AND NOT EXISTS "
             "(SELECT 1 FROM config_snapshot_items i WHERE i.snapshot_id = ? AND i.environment_id = h.environment_id AND i.item_key = h.item_key)",
             (environment_id, kind, snapshot_id)).fetchall()
         by_object = {}
         for r in gone:
-            by_object.setdefault((r["object_type"], r["object_id"]), []).append(r["item_key"])
+            try:
+                scope = json.loads(r["tracked_sha"]).get("t")
+            except ValueError:
+                scope = None
+            if not _is_blocked(blocked, scope):       # a scope this read did not cover completely never loses an object
+                by_object.setdefault((r["object_type"], r["object_id"]), []).append(r["item_key"])
         for start in range(0, len(by_object), BATCH_OBJECTS):
             if clock() > budget_end:
                 return False

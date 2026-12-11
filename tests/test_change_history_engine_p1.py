@@ -25,8 +25,8 @@ def rule(rid, name, priority, status="ACTIVE", actions=None, conditions=None):
             "lastUpdated": "l", "conditions": conditions, "actions": actions or {"appSignOn": {"access": "ALLOW"}}}
 
 
-def policy(pid=P1, name="VPN sign-in", status="ACTIVE", rules=(), last="2026-12-01T00:00:00.000Z", app_ids=(), state="read", description="d", truncated=False):
-    obj = {"kind": "policy", "id": pid, "type": "ACCESS_POLICY", "category": "app_sign_in", "resource_type": "APP", "name": name, "description": description,
+def policy(pid=P1, name="VPN sign-in", status="ACTIVE", rules=(), last="2026-12-01T00:00:00.000Z", app_ids=(), state="read", description="d", truncated=False, ptype="ACCESS_POLICY"):
+    obj = {"kind": "policy", "id": pid, "type": ptype, "category": "app_sign_in", "resource_type": "APP", "name": name, "description": description,
            "status": status, "priority": 1, "system": False, "created": "c", "lastUpdated": last, "conditions": None, "settings": None,
            "rules": None if rules is None else list(rules), "app_ids": sorted(app_ids) if state == "read" else None, "mappings_state": state}
     if truncated:
@@ -144,13 +144,59 @@ def test_failed_refused_and_empty_reads_never_remove(db):
     assert {o["object_id"]: o["state"] for o in rows("history_objects")}[P2] == "removed"
 
 
-def test_a_truncated_app_list_and_a_capped_policy_list_do_not_remove(db):
-    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
-    snap_policies([policy(P1)], day(2), m=meta(ch.POLICY_LIST_CAP))
+def test_a_truncated_app_list_does_not_remove(db):
     snap_apps([(app(), assignment())], day(1))
     snap_apps([], day(2), m={"unreadable": [], "apps_total": 0, "apps_truncated": True})
     ch.derive(ENV)
     assert versions() == []
+
+
+def test_a_type_list_cut_at_its_cap_blocks_that_type_only(db):
+    many = [policy(f"rstFILL{i:014d}", name=f"fill {i}") for i in range(1999)]
+    snap_policies([policy(P1, ptype="ACCESS_POLICY"), policy(P2, name="pw", ptype="PASSWORD")] + many, day(1), m=meta(2001))
+    # the ACCESS_POLICY list now returns exactly its cap (2000): it may be cut, so P1 missing means nothing; the PASSWORD list is short, so P2 missing is real
+    snap_policies([policy(f"rstOTHER{i:013d}", name=f"o{i}") for i in range(2000)], day(2), m=meta(2000))
+    ch.derive(ENV)
+    removed = {v["object_id"] for v in versions() if v["change"] == "removed"}
+    assert P2 in removed and P1 not in removed and not any(o.startswith("rstFILL") for o in removed)
+
+
+def test_an_unavailable_policy_type_does_not_hide_the_removal_of_another_type(db):
+    """A typical org lacks a policy type (Okta answers 400): that must not stop a deletion of another type from being seen (spec 16, ADR 6.5)."""
+    m = meta(2, unavailable_types=["DEVICE_SIGNAL_COLLECTION"])
+    snap_policies([policy(P1), policy(P2, name="Two", ptype="PASSWORD")], day(1), m=m)
+    snap_policies([policy(P1)], day(2), m=meta(1, unavailable_types=["DEVICE_SIGNAL_COLLECTION"]))
+    ch.derive(ENV)
+    [v] = versions()
+    assert v["change"] == "removed" and v["object_id"] == P2
+
+
+def test_a_failed_type_list_blocks_removals_of_that_type_only(db):
+    snap_policies([policy(P1), policy(P2, name="Two", ptype="PASSWORD")], day(1))
+    bad = meta(1, unreadable=[{"part": "policy_list", "policy_type": "PASSWORD", "state": "error"}])
+    snap_policies([policy("rstNEWONE000000000001", name="new", ptype="ACCESS_POLICY")], day(2), m=bad)
+    ch.derive(ENV)
+    gone = {v["object_id"] for v in versions() if v["change"] == "removed"}
+    assert P1 in gone and P2 not in gone                       # the ACCESS_POLICY list was read, the PASSWORD list was not
+
+
+def test_a_policy_first_listed_after_a_read_that_could_not_list_its_type_is_first_recorded_not_added(db):
+    pw = "rstPASSWORD0000000001"
+    snap_policies([policy(P1)], day(1), m=meta(1, unreadable=[{"part": "policy_list", "policy_type": "PASSWORD", "state": "error"}]))
+    snap_policies([policy(P1), policy(pw, name="Password policy", ptype="PASSWORD")], day(2))
+    snap_policies([policy(P1), policy(pw, name="Password policy", ptype="PASSWORD"), policy(P2, name="really new", ptype="ACCESS_POLICY")], day(3))
+    ch.derive(ENV)
+    objs = {o["object_id"]: o for o in rows("history_objects")}
+    assert objs[pw]["first_is_baseline"] == 1                  # it existed all along; the earlier read just could not see it
+    assert objs[P2]["first_is_baseline"] == 0
+    assert [(v["object_id"], v["change"]) for v in versions()] == [(P2, "added")]
+
+
+def test_an_app_first_listed_after_a_truncated_read_is_first_recorded(db):
+    snap_apps([(app(), assignment())], day(1), m={"unreadable": [], "apps_total": 1, "apps_truncated": True})
+    snap_apps([(app(), assignment()), (app("0oaLATER0000000001", label="Later"), assignment("0oaLATER0000000001"))], day(2))
+    ch.derive(ENV)
+    assert versions() == [] and {o["object_id"]: o["first_is_baseline"] for o in rows("history_objects")}["0oaLATER0000000001"] == 1
 
 
 def test_a_removed_object_that_returns_is_added_again(db):
