@@ -288,30 +288,30 @@ def summarise(ops, unknown=(), net=(), extra=None):
     return out
 
 
+def _counts(c, order):
+    return ", ".join(f"{c[op]} {op}" for op in order if c.get(op))
+
+
 def summary_text(summary):
-    """One line for the feed from a stored summary alone (no values): "Status changed", "Rules: 1 added, 1 changed", "Groups: +2 / -0"."""
+    """The feed's and the rail's words from a stored summary alone (field names and counts, never a value): sentences, zero counts left out.
+    "Status changed." "Rules: 1 added, 1 changed. Mapped apps: 1 added." A part that was not fully read is shown by the page's badge and note, not here."""
     if not isinstance(summary, dict):
         return ""
     bits = []
     if summary.get("added"):
-        bits.append("Returned in Okta" if summary.get("returned") else "New since the first read")
+        bits.append("Returned in Okta's list" if summary.get("returned") else "New since the first read")
     if summary.get("removed"):
         bits.append("No longer in Okta's list")
-    fields = summary.get("fields") or []
+    fields = [SECTION_LABELS.get(f, f.replace("_", " ").capitalize()) for f in summary.get("fields") or []]
     if fields:
-        labels = [SECTION_LABELS.get(f, f.replace("_", " ").capitalize()) for f in fields]
-        bits.append((labels[0] if len(labels) == 1 else ", ".join(labels[:3]) + (f" and {len(labels) - 3} more" if len(labels) > 3 else "")) + " changed")
-    for key in ("rules", "app_ids", "groups", "direct_users"):
+        bits.append((fields[0] if len(fields) == 1 else ", ".join(fields[:-1]) + " and " + fields[-1]) + " changed")
+    for key, label in (("rules", "Rules"), ("app_ids", "Mapped apps"), ("groups", "Assigned groups"), ("direct_users", "Direct users")):
         c = summary.get(key)
         if not isinstance(c, dict):
             continue
-        if key in ("groups", "direct_users", "app_ids"):
-            bits.append(f"{SECTION_NAMES[key]}: +{c.get('added', 0)} / -{c.get('removed', 0)}" + (f", {c['changed']} changed" if c.get("changed") else ""))
-        else:
-            parts = [f"{c[op]} {op}" for op in ("added", "changed", "removed", "moved") if c.get(op)]
-            bits.append("Rules: " + ", ".join(parts))
-    if summary.get("net"):
-        bits.append("net change since the last full read of " + ", ".join(SECTION_NAMES.get(n, n).lower() for n in summary["net"]))
-    if summary.get("unknown"):
+        text = _counts(c, ("added", "changed", "removed", "moved"))
+        if text:
+            bits.append(f"{label}: {text}")
+    if not bits and summary.get("unknown"):
         bits.append(", ".join(SECTION_NAMES.get(n, n) for n in summary["unknown"]) + " not fully read")
-    return "; ".join(bits)
+    return ". ".join(bits) + ("." if bits else "")

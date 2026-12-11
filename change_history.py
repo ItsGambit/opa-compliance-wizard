@@ -112,8 +112,9 @@ def _ensure_state(conn, environment_id, kind):
                  (environment_id, kind, DERIVER_VERSION, _now_iso()))
 
 
-def status(environment_id):
-    """What Settings and the page show: per kind the watermark and state, whether history is still being built, and the counts."""
+def status(environment_id, with_counts=True):
+    """What Settings and the page show: per kind the watermark and state, whether history is still being built, and (only on request: they count the whole index, so
+    a page view never asks for them) the counts."""
     conn = _conn()
     kinds, building, failed = {}, False, False
     for kind in TRACKED_KINDS:
@@ -128,17 +129,19 @@ def status(environment_id):
                        "last_error_code": row["last_error_code"] if row else None, "retry_at": row["retry_at"] if row else None}
         building = building or st == "building"
         failed = failed or st == "failed"
-    counts = {
-        "objects": conn.execute("SELECT COUNT(*) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
-        "versions": conn.execute("SELECT COUNT(*) FROM history_versions WHERE environment_id = ? AND is_marker = 0", (environment_id,)).fetchone()[0],
-        "pruned": conn.execute("SELECT COALESCE(SUM(versions_pruned), 0) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
-    }
     updated = conn.execute("SELECT MAX(updated_at) FROM history_state WHERE environment_id = ?", (environment_id,)).fetchone()[0]
     settings = get_settings(environment_id)
-    counts["items"] = conn.execute("SELECT COUNT(*) FROM history_items WHERE environment_id = ?", (environment_id,)).fetchone()[0]
-    counts["estimate_bytes"] = estimate_bytes(counts["objects"], counts["items"], settings["versions_kept"])
-    return {"state": "failed" if failed else "building" if building else "ready", "kinds": kinds, "counts": counts, "updated_at": updated,
-            "settings": settings}
+    out = {"state": "failed" if failed else "building" if building else "ready", "kinds": kinds, "updated_at": updated, "settings": settings}
+    if with_counts:
+        counts = {
+            "objects": conn.execute("SELECT COUNT(*) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
+            "versions": conn.execute("SELECT COUNT(*) FROM history_versions WHERE environment_id = ? AND is_marker = 0", (environment_id,)).fetchone()[0],
+            "pruned": conn.execute("SELECT COALESCE(SUM(versions_pruned), 0) FROM history_objects WHERE environment_id = ?", (environment_id,)).fetchone()[0],
+            "items": conn.execute("SELECT COUNT(*) FROM history_items WHERE environment_id = ?", (environment_id,)).fetchone()[0],
+        }
+        counts["estimate_bytes"] = estimate_bytes(counts["objects"], counts["items"], settings["versions_kept"])
+        out["counts"] = counts
+    return out
 
 
 ROW_BYTES = {"object": 150, "item": 150, "version": 400}   # measured in tests/test_change_history_engine_p1.py::test_the_estimate_matches_the_rows

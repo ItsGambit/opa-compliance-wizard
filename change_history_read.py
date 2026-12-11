@@ -166,17 +166,20 @@ def _reason_context(environment_id):
 def _no_event_reason(ctx, object_type, row):
     """Why no archived event matches, when OCW knows. Returns {"code", "text"}; the text is the sentence the page shows."""
     conn = _conn()
-    gap = conn.execute("SELECT 1 FROM sync_runs WHERE environment_id = ? AND started_at <= ? AND (finished_at IS NULL OR finished_at >= ?) "
-                       "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], row["seen_at"], row["window_from"])).fetchone()
+    # lower bound on started_at (a run lasts hours, not days): without it the index walks every older run of a busy schedule for each row
+    gap = conn.execute("SELECT 1 FROM sync_runs WHERE environment_id = ? AND started_at >= ? AND started_at <= ? AND (finished_at IS NULL OR finished_at >= ?) "
+                       "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], _shift(row["window_from"], -timedelta(days=2)), row["seen_at"], row["window_from"])).fetchone()
     if gap:
         return {"code": "sync_gap", "text": "No event found in OCW's archive. A System Log sync did not finish in this window, so events may be missing."}
     types = EVENT_TYPES.get(object_type, ())
     if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
         types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
+    if object_type == "okta_device_assurance" and ctx["scope"] != "all":
+        return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and device assurance policy events are not among them (Sync settings, What to ingest)."}
     if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
-        return {"code": "scope", "text": "No event found in OCW's archive. Events about directly assigned users are not kept while the archive stores only the compliance event types (Sync settings, What to ingest)."}
+        return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and events about directly assigned users are not among them (Sync settings, What to ingest)."}
     if ctx["curated_since"] and ctx["scope"] != "all" and row["window_from"] < ctx["curated_since"]:
-        return {"code": "before_curation", "text": "No event found in OCW's archive. OCW did not keep these events before this version, so changes from earlier have none to show."}
+        return {"code": "before_curation", "text": "No event found in OCW's archive. OCW did not keep these events before Change history was added (5.65.0)."}
     if ctx["oldest"] and row["window_from"] < ctx["oldest"]:
         return {"code": "before_archive", "text": "No event found in OCW's archive. The archive starts after the start of this window."}
     return {"code": "none", "text": "No event found in OCW's archive for this window."}
@@ -256,7 +259,7 @@ def _row_dict(r):
             "what_changed": dd.summary_text(summary), "partial": bool(summary.get("unknown"))}
 
 
-def feed(environment_id, type_=None, change=None, q=None, frm=None, to=None, cursor=None, limit=FEED_PAGE_DEFAULT):
+def feed(environment_id, type_=None, change=None, q=None, frm=None, to=None, cursor=None, limit=FEED_PAGE_DEFAULT, with_strip=True):
     conn = _conn()
     try:
         limit = int(limit)
@@ -279,7 +282,7 @@ def feed(environment_id, type_=None, change=None, q=None, frm=None, to=None, cur
     _attribute(environment_id, items)
     return {"rows": items, "next_cursor": _cursor_encode(rows[-1]["seen_at"], rows[-1]["version_id"]) if more and rows else None,
             "total": min(total, FEED_TOTAL_CAP), "total_capped": total > FEED_TOTAL_CAP, "range": {"from": lo, "to": hi},
-            "strip": strip(environment_id, lo, hi)}
+            "strip": strip(environment_id, lo, hi) if with_strip else None}
 
 
 def strip(environment_id, lo=None, hi=None):
@@ -311,8 +314,8 @@ def strip(environment_id, lo=None, hi=None):
             if best is None or span > best[0]:
                 best = (span, a, b)
         longest = {"hours": round(best[0], 1), "from": best[1], "to": best[2]} if best else None
-    st = ch.status(environment_id)
-    return {"kinds": kinds, "gaps": gaps, "longest_gap": longest, "history": {"state": st["state"], "counts": st["counts"], "updated_at": st["updated_at"],
+    st = ch.status(environment_id, with_counts=False)      # no counts here: they scan the whole index and belong to the Settings card (GET status)
+    return {"kinds": kinds, "gaps": gaps, "longest_gap": longest, "history": {"state": st["state"], "updated_at": st["updated_at"],
                                                                                    "kinds": {k: {"status": v["status"], "last_snapshot_id": v["last_snapshot_id"], "newest_snapshot_id": v["newest_snapshot_id"],
                                                                                                  "last_error_code": v["last_error_code"]} for k, v in st["kinds"].items()}},
             "versions_kept": st["settings"]["versions_kept"]}
@@ -389,6 +392,9 @@ def _part_pointers_after(versions, upto, parts):
                 if p.get("part") == part and p.get("after_sha"):
                     found = (v["snapshot_id"], p["item_key"], p["after_sha"])
                     break
+                if p.get("part") == part and v["change"] == "removed":
+                    found = "removed"          # the object was no longer listed at this point: say so, never show the state before the removal as "after"
+                    break
             if found:
                 break
         if found is None:
@@ -417,13 +423,14 @@ def _part_pointers_before_first(versions, parts):
     return out
 
 
-def diff(environment_id, object_type, object_id, version_id=None, from_id=None, to_id=None):
+def diff(environment_id, object_type, object_id, version_id=None, from_id=None, to_id=None, _shared=None):
     """The diff of one version (its before and its after), or between the states after two versions of the same object. Ids are version ids
     of THIS object; anything else is not found."""
-    obj = _object(environment_id, object_type, object_id)
-    rows = [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]]
+    if _shared is None:       # (the JSON export reads the object and its rows once and shares them across the versions it diffs)
+        _shared = {"obj": _object(environment_id, object_type, object_id),
+                   "rows": [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]], "cache": {}}
+    obj, rows, cache = _shared["obj"], _shared["rows"], _shared["cache"]
     index = {r["version_id"]: i for i, r in enumerate(rows)}
-    cache = {}
     parts_all = sorted({p.get("part") for r in rows for p in _json(r["parts_json"], []) if p.get("part")})
 
     def need(vid):
@@ -443,7 +450,7 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
         for p in _json(v["parts_json"], []):
             name = p.get("part")
             before[name] = (p["before_snapshot_id"], p["item_key"], p["before_sha"]) if p.get("before_snapshot_id") else None
-            after[name] = (v["snapshot_id"], p["item_key"], p["after_sha"]) if p.get("after_sha") else None
+            after[name] = (v["snapshot_id"], p["item_key"], p["after_sha"]) if p.get("after_sha") else ("removed" if v["change"] == "removed" else None)
         sections_by_part = {p.get("part"): p.get("sections") for p in _json(v["parts_json"], [])}
         before_full = {p.get("part"): p.get("before_full") for p in _json(v["parts_json"], [])}
         label = {"from": {"version_id": v["version_id"], "side": "before"}, "to": {"version_id": v["version_id"], "side": "after"}}
@@ -468,9 +475,13 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
     results, mismatch = [], False
     for name in sorted(set(before) | set(after)):
         b, a = before.get(name), after.get(name)
-        entry = {"part": name, "before": None, "after": None, "ops": [], "unknown": [], "truncated": False, "error": None}
+        entry = {"part": name, "before": None, "after": None, "ops": [], "unknown": [], "truncated": False, "error": None, "removed": None}
         objs = {}
         for side, ptr in (("before", b), ("after", a)):
+            if ptr == "removed":
+                entry["removed"] = side
+                objs[side] = None
+                continue
             if ptr is None:
                 objs[side] = None
                 continue
@@ -497,11 +508,11 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
                     if sec in secs:
                         carried[sec] = secs[sec]
             if entry["error"] is None:
-                if objs.get("before") is None and objs.get("after") is None:
+                if objs.get("before") is None and objs.get("after") is None and not entry["removed"]:
                     continue
                 res = dd.diff_sections(object_type, name, objs.get("before") or {}, objs.get("after") or {}, sections=sections_by_part.get(name) or None,
                                        before_sections=carried)
-                entry.update({"ops": res["ops"], "unknown": res["unknown"], "truncated": res["truncated"]})
+                entry.update({"ops": [] if entry["removed"] else res["ops"], "unknown": res["unknown"], "truncated": res["truncated"]})   # a removed object has no fields to list
                 entry["net_change"] = sorted(bf) if bf else []
         results.append(entry)
     ids = sorted({o["id"] for part in results for o in part["ops"] if o.get("section") == "app_ids" and isinstance(o.get("id"), str)})[:200]
@@ -521,8 +532,9 @@ def export_object(environment_id, object_type, object_id):
     hist = object_history(environment_id, object_type, object_id)
     versions = [v for v in hist["versions"] if not v["marker"]][:EXPORT_MAX_VERSIONS]
     out = []
+    shared = {"obj": _object(environment_id, object_type, object_id), "rows": [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]], "cache": {}}
     for v in versions:
-        d = diff(environment_id, object_type, object_id, version_id=v["version_id"])
+        d = diff(environment_id, object_type, object_id, version_id=v["version_id"], _shared=shared)
         out.append({"number": v["number"], "change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"],
                     "sealed_window_from": v["sealed_window_from"], "summary": v["summary"], "deriver_version": ch.DERIVER_VERSION,
                     "parts": v["parts"], "diff": d["parts"], "evidence_mismatch": d["evidence_mismatch"],
@@ -540,7 +552,7 @@ def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None
     """Up to EXPORT_MAX_VERSIONS rows of the filtered feed, a page at a time, as lists of strings."""
     cursor, sent = None, 0
     while sent < EXPORT_MAX_VERSIONS:
-        page = feed(environment_id, type_, change, q, frm, to, cursor, FEED_PAGE_MAX)
+        page = feed(environment_id, type_, change, q, frm, to, cursor, FEED_PAGE_MAX, with_strip=False)   # the strip is for a screen, not for every page of a file
         for r in page["rows"]:
             events = r["events"]
             names = sorted({e["actor_login"] for e in events if e.get("actor_login")})

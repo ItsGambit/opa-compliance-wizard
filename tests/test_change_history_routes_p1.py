@@ -36,7 +36,7 @@ def test_the_feed_object_diff_and_exports_over_http_are_audited_without_names(ma
     feed = get(base, "/api/environments/dev/change_history?from=2026-12-01&to=2026-12-31")
     assert feed.status_code == 200 and len(feed.json()["rows"]) == 2
     row = next(r for r in feed.json()["rows"] if r["object_id"] == P1)
-    assert row["what_changed"] == "Rules: 1 added" and feed.json()["strip"]["history"]["state"] == "ready"
+    assert row["what_changed"] == "Rules: 1 added." and feed.json()["strip"]["history"]["state"] == "ready"
     obj = get(base, f"/api/environments/dev/change_history/object?type=okta_policy&id={P1}")
     assert obj.status_code == 200 and obj.json()["versions"][0]["number"] == 2
     diff = get(base, f"/api/environments/dev/change_history/diff?type=okta_policy&id={P1}&version={obj.json()['versions'][0]['version_id']}")

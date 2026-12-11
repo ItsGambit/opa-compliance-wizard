@@ -669,15 +669,17 @@ What an Okta policy or app looked like before, what changed and when. It is read
 
 **What counts as a change.** Policies (with their rules and the apps they apply to), device assurance policies, and apps (with their group and direct-user assignments). Not a change: Okta's own "last updated" time, the order of an id list, the numbering of rule priorities (a rule inserted at position 2 is one change, not a change to every later rule), a direct user's name. A read that failed, was refused, timed out, was cut short or capped never marks anything as removed. A part that could not be read (rules, app mappings, an app's assignment lists when Okta's list for the app was cut short) is "not fully read", never "removed"; when it is read in full again the change shown is the net change since the last full read. An app whose assignment lists are cut short (a very large app) shows its group and direct-user changes as "not fully read" until a full read.
 
+**Page views and counts.** A page view reads only what it shows; the counts of objects and versions are on the Settings card (the status route), not on every page. The status route is not written to the audit log (it returns counts and state only and is polled while history is being built); every feed, object and diff read and every export is.
+
 **Versions kept.** Sync settings, Change history: the number of states kept per object, 2 to 100, default 5. The first-recorded state counts, so at 5 an object lists its last 4 changes and says "older versions pruned: n". Pruning removes index rows only; the sealed snapshots and the evidence chain are untouched. Lowering the number prunes in the background; raising it brings older states back only after **Rebuild history** (the page says so).
 
-**When it runs.** As its own step after a refresh or a manual read, and from the scheduler as a catch-up, never inside the Okta read. A run is limited to two minutes and continues next time; a failure is recorded with a retry time and never fails a refresh. After an upgrade the history is built from the snapshots already stored (the page says "History is being built" until it has caught up).
+**When it runs.** As its own step after a refresh or a manual read, and from the scheduler as a catch-up, never inside the Okta read. A run is limited to two minutes, checked between batches, so one very large batch can run a little past it; it continues next time; a failure is recorded with a retry time and never fails a refresh. After an upgrade the history is built from the snapshots already stored (the page says "History is being built" until it has caught up).
 
 **Events.** The System Log events for changes to policies, rules, apps and the groups assigned to apps are kept in full (sealed, never pruned) even when the archive keeps only the compliance event types. Per-user app assignment events are not (one per assigned user). Events from before an upgrade are marked as kept and sealed at once.
 
 **Exports.** CSV of the filtered feed (up to 5,000 rows; times in UTC, ISO 8601) and JSON for one object: for every version the sealed snapshot, item, hashes, snapshot hash, sealed record, both window bounds and the diff computed at export time, with a header line saying the file is an index into the sealed snapshots. Exports and every page read are written to the audit log.
 
-**Rolling back.** Safe: an older version ignores the tables and the next run of this one catches up. Events of the new types that arrive while the older version runs are not archived in "curated" scope, and a change in that period shows "not archived in this window".
+**Rolling back.** Safe: an older version ignores the tables and the next run of this one catches up. Events of the new types that arrive while the older version runs are not archived in "curated" scope, so a change in that period may show "No event found in OCW's archive" without a reason that names the rollback.
 
 ### Okta Admins report and cross-checks
 

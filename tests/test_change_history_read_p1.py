@@ -39,7 +39,7 @@ def test_the_feed_is_newest_first_with_text_from_the_summary_and_pages_by_keyset
     ids = [r["version_id"] for p in (page, rest) for r in p["rows"]]
     assert len(ids) == len(set(ids)) == 4 and rest["next_cursor"] is None
     by_obj = {(r["object_id"], r["seen_at"]): r["what_changed"] for p in (page, rest) for r in p["rows"]}
-    assert by_obj[(P1, day(3))] == "Rules: 1 added" and by_obj[(P2, day(3))] == "Status changed" and by_obj[(P1, day(2))].startswith("Description changed")
+    assert by_obj[(P1, day(3))] == "Rules: 1 added." and by_obj[(P2, day(3))] == "Status changed." and by_obj[(P1, day(2))].startswith("Description changed")
     texts = " ".join(by_obj.values())
     assert "Payroll" not in texts and "Staff" not in texts          # text from the summary: no value, no name
 
@@ -144,7 +144,7 @@ def test_a_partial_read_shows_in_the_feed_row(db):
     snap_policies([policy(P1, rules=None, description="x")], day(2))
     ch.derive(ENV)
     [row] = rd.feed(ENV, frm="2026-12-01")["rows"]
-    assert row["partial"] and "Rules not fully read" in row["what_changed"]
+    assert row["partial"] is True and row["summary"]["unknown"] == ["rules"] and row["what_changed"] == "Description changed."      # the badge says "not fully read", the words do not repeat it
 
 
 def test_the_feed_and_attribution_queries_use_their_indexes(db):
@@ -190,3 +190,35 @@ def test_the_scope_reason_only_applies_to_changes_whose_events_are_not_kept(db):
     by = {r["seen_at"]: r for r in rd.feed(ENV, frm="2026-12-01")["rows"]}
     assert by[day(2)]["events_reason"]["code"] != "scope"
     assert by[day(3)]["events_reason"]["code"] == "scope"
+
+
+def test_a_compare_that_ends_at_a_removal_says_removed_and_never_shows_the_state_before_it(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1, description="b"), policy(P2, name="Two")], day(2))
+    snap_policies([policy(P1, description="b")], day(3))
+    ch.derive(ENV)
+    hist = rd.object_history(ENV, "okta_policy", P2)
+    removed = hist["versions"][0]
+    assert removed["change"] == "removed"
+    one = rd.diff(ENV, "okta_policy", P2, version_id=removed["version_id"])
+    assert one["parts"][0]["removed"] == "after" and one["parts"][0]["ops"] == []
+    # P1 changed (day 2) and has no removal: a compare on it is unaffected
+    assert rd.diff(ENV, "okta_policy", P1, version_id=rd.object_history(ENV, "okta_policy", P1)["versions"][0]["version_id"])["parts"][0]["removed"] is None
+
+
+def test_reason_texts_name_the_kind_of_event_and_status_counts_stay_off_the_page_views(db, monkeypatch):
+    snap_apps([(app(), assignment())], day(1))
+    snap_apps([(app(), assignment(users=["u1"]))], day(2))
+    audit_store.record_config_snapshot(ENV, "okta_policies", [("device_assurance:daeX", {"kind": "device_assurance", "id": "daeX", "name": "Mac", "platform": "MACOS"})], captured_at=day(1), meta=meta(1))
+    audit_store.record_config_snapshot(ENV, "okta_policies", [("device_assurance:daeX", {"kind": "device_assurance", "id": "daeX", "name": "Mac", "platform": "MACOS", "osVersion": {"minimum": "15"}})], captured_at=day(2), meta=meta(1))
+    ch.derive(ENV)
+    by = {r["object_type"]: r["events_reason"] for r in rd.feed(ENV, frm="2026-12-01")["rows"]}
+    assert "device assurance policy events are not among them" in by["okta_device_assurance"]["text"] and "directly assigned users" in by["okta_app"]["text"]
+    calls = []
+    real = ch.status
+    monkeypatch.setattr(ch, "status", lambda env, with_counts=True: calls.append(with_counts) or real(env, with_counts))
+    page = rd.feed(ENV, frm="2026-12-01")
+    rd.object_history(ENV, "okta_app", A1)
+    list(rd.iter_feed_csv_rows(ENV, frm="2026-12-01"))
+    assert calls and not any(calls) and "counts" not in page["strip"]["history"]       # no page view counts the whole index; the CSV builds no strip per page
+    assert len(calls) == 2
