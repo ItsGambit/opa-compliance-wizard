@@ -482,3 +482,53 @@ def test_a_date_in_the_future_is_the_latest_map_and_never_labelled_as_that_date(
     assert "as_of_future" not in am.expand(ENV, "user:ou-alex", "out")
     assert am.paths(ENV, "user:ou-alex", "out", as_of="2099-05-01")["as_of"] is None
     assert am._norm_as_of("2099-05-01") is None
+
+
+def test_5630_the_totals_report_how_many_inactive_policies_are_in_the_count_and_change_nothing_else(db):
+    """The answer sentence, the "Not counted" line and the export header use this number; `distinct` (what the List and the CSV count) is unchanged."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    t = am.paths(ENV, "user:ou-alex", "out")["totals"]
+    assert t["not_counted"]["inactive_policies"] == 1
+    assert t["not_counted"]["people"] == 0
+    assert t["distinct"]["policy"] >= 1          # still in the distinct count: the client takes it off, the List and CSV keep counting rows
+    rows = am.paths(ENV, "user:ou-alex", "out", limit=500)["rows"]
+    inactive_in_rows = {n["id"] for r in rows for n in r["chain"] if n["kind"] == "policy" and (n.get("link") or {}).get("kind") == "policy_inactive"}
+    assert len(inactive_in_rows) == t["not_counted"]["inactive_policies"]          # the same policies the rows mark, whatever page they are on
+    am.clear_cache()
+    seal(scan=_with(policies={}))
+    assert am.paths(ENV, "user:ou-alex", "out")["totals"]["not_counted"]["inactive_policies"] == 0
+
+
+def test_5630_totals_count_the_groups_and_policies_on_a_counted_path_apart_from_the_distinct_count(db):
+    """The answer sentence and the export header use `on_path`; a group whose only policy is inactive, or that is "not in the OPA group", is in `distinct` but not on a path."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    checked = 0
+    for start, direction in (("user:ou-alex", "out"), ("group:g-eng", "out"), ("okta_group:og-eng", "in")):
+        p = am.paths(ENV, start, direction, limit=100)
+        if not p:
+            continue          # not in this fixture's snapshot
+        t, rows = p["totals"], p["rows"]
+        checked += 1
+        want = {k: {n["id"] for r in rows if r["paths"] > 0 for n in r["chain"] if n["kind"] == k} for k in ("okta_group", "group", "policy")}
+        assert t["on_path"] == {k: len(v) for k, v in want.items()}, start
+        for k in want:
+            assert t["on_path"][k] <= t["distinct"][k]
+    assert checked >= 2
+    t = am.paths(ENV, "user:ou-alex", "out")["totals"]
+    assert t["on_path"]["policy"] == t["distinct"]["policy"] - t["not_counted"]["inactive_policies"]          # the inactive policy carries no path
+
+
+def test_5640_who_can_reach_it_from_an_inactive_policy_counts_nobody(db):
+    """R2: the sentence, the totals and the Not counted line agree: an inactive policy grants nothing, so no one is counted; the chain is still drawn to review."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    p = am.paths(ENV, "policy:p-ssh", "in", limit=100)
+    assert p["root"]["not_counted"] == "inactive in OPA"
+    t = p["totals"]
+    assert t["not_counted"]["self"] is True and t["not_counted"]["paths"] > 0
+    assert t["paths"] == 0 and t["on_path"] == {"okta_group": 0, "group": 0, "policy": 0}
+    assert p["rows"] and all(r["paths"] == 0 and r["review"] for r in p["rows"])
+    assert am.expand(ENV, "policy:p-ssh", "in")["node"]["not_counted"] == "inactive in OPA"
+    am.clear_cache()
+    seal(scan=_with(policies={}))
+    active = am.paths(ENV, "policy:p-ssh", "in", limit=100)
+    assert "not_counted" not in active["root"] and active["totals"]["paths"] > 0

@@ -49,6 +49,8 @@ export interface AppRoute {
   settingsEnv: string | null
   /** 5.57.0, only on the reports list: one of CRITERIA, or null for all. */
   criterion: string | null
+  /** 5.64.0, only on an opened report: the UTC days it opens on (`?from=2026-12-10&to=2026-12-10`), from a link such as the Overview's user churn. Both valid days or none. */
+  reportRange?: { from: string; to: string } | null
   /** 5.57.0, only on the Access Explorer Users view: the chosen USER_STATUSES, in the fixed order. */
   statuses: string[]
   /** 5.59.0, only on the Logs and Activity pages: the validated filters from the hash (see obsRoute.ts). */
@@ -90,6 +92,9 @@ export interface RouteVocabulary {
   accessSubTabs: readonly string[]
 }
 
+const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+/** A real calendar day: 2026-02-31 has the right shape but is no date (L7, 5.64.0). */
+const isRealDay = (s: string): boolean => DAY_PATTERN.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
@@ -137,6 +142,7 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     // A report key is only read behind an EXPLICIT browse segment -- an
     // unknown sub-tab must not let its trailing segment through as a key.
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
+    if (route.reportKey) { const q = queryOf(hash); const from = q.get('from'); const to = q.get('to'); if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to } }
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
@@ -160,6 +166,8 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
     const base = `#/reports/${encodeURIComponent(route.reportsSubTab)}`
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) {
       const path = route.reportKey ? `${base}/${encodeURIComponent(route.reportKey)}` : base
+      const rr = route.reportKey ? route.reportRange : null
+      if (rr && isRealDay(rr.from) && isRealDay(rr.to)) return `${path}?from=${rr.from}&to=${rr.to}`
       return route.criterion && (CRITERIA as readonly string[]).includes(route.criterion) ? `${path}?criterion=${route.criterion}` : path
     }
     return base
@@ -184,6 +192,7 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
 
 export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
+    && a.reportRange?.from === b.reportRange?.from && a.reportRange?.to === b.reportRange?.to
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
     && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
     && a.map.start === b.map.start && a.map.dir === b.map.dir && a.map.asOf === b.map.asOf

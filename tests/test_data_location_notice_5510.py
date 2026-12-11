@@ -42,3 +42,11 @@ def test_whoami_says_nothing_on_this_host(matrix_server):
     base_url, _serve = matrix_server
     body = _call(base_url, "GET", "/api/whoami", headers=_who(OWNER_A)).json()
     assert body["data_location_notice"] is None
+
+
+def test_5630_whoami_carries_the_callers_own_opaque_subject_and_none_in_local_mode(matrix_server):
+    from test_http_authz_matrix import _call, _who, OWNER_A
+    base_url, _serve = matrix_server
+    body = _call(base_url, "GET", "/api/whoami", headers=_who(OWNER_A)).json()
+    assert body["sub"] and "@" not in body["sub"]           # the gate's subject, not the address
+    assert _call(base_url, "GET", "/api/whoami").json()["sub"] is None          # a direct, local run has no sign-in

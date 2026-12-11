@@ -3,6 +3,46 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.6.1 (2026-12-10)
+
+### Changed
+
+- The site points at release 5.64.0: the Download button, the version shown and the guides (read at the `v5.64.0` tag).
+
+## 0.6.0 (2026-12-10)
+
+### Added
+
+- Every product screenshot is now a link to a larger image. With JavaScript it opens a viewer. On a wide screen the image opens at its own
+  size (100%), or at the window's width if that is narrower, and a tall screenshot scrolls down: it is never shrunk to fit the height. **Actual size**
+  (the `+` key, or a click on the image) and **Fit to window** (the `-` key) are toggle buttons, and dragging moves around. Left and Right
+  (or Previous and Next) move through the screenshots on the page; the screen reader hears "Image 2 of 12" and the first sentence of the caption; a
+  loading note shows while the next image arrives. Escape or Close returns to the picture you opened, and "New tab" opens the image on its
+  own (to pinch and zoom on a phone). The viewer follows the active theme and shows only the caption. A phone opens at actual size.
+  Without JavaScript the picture simply opens the image file.
+- The viewer is one small script (`viewer.js`, about 8 KB) loaded only on pages with screenshots. The large image is fetched only when
+  a picture is opened. The strict Content-Security-Policy is unchanged (no inline script or style).
+- `prep_images.py` writes a full-resolution `-x.webp` for each screenshot captured at twice the size (`<name>-<theme>-2x.png`); the viewer uses it.
+- A test that every screenshot has a working link per theme and that the viewer script is free of inline style, HTML strings, eval and network calls.
+
+### Changed
+
+- The two Access map screenshots are new, from release 5.63.0 (lanes, the answer sentence, "Not counted", one card for a pushed group) in light,
+  dark and bold, with 2x versions for the viewer (160 to 210 KB each, about 1.1 MB in all, loaded only when opened). The phone pictures show the answer bar and the outline. The Features text
+  describes the lanes, the answer sentence, "Not counted", the pushed-group card, stacks, the phone outline and the PNG and PDF export.
+  All data in the pictures is fictional.
+
+### Known limitations
+
+- The other screenshots are still 1x captures (1440 px wide at most), so 100% shows their real pixels, not more detail. They can be recaptured
+  the same way as the Access map.
+
+## 0.5.1 (2026-12-10)
+
+### Changed
+
+- The site points at release 5.63.0: the Download button, the version shown and the guides (read at the `v5.63.0` tag).
+
 ## 0.5.0 (2026-12-10)
 
 ### Added

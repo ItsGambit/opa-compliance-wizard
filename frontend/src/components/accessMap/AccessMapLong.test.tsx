@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchMapExpand, fetchMapFind, fetchMapPaths, fetchMapSearch, fetchWhoami } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
@@ -29,8 +29,9 @@ const open = async (start: string, w = 1440) => {
   await waitFor(() => expect(screen.getByTestId(`node-${start}`)).toBeTruthy())
 }
 const discX = (key: string) => {
-  const d = screen.getByTestId(`node-${key}`).querySelector('.disc')!
-  return Number(d.getAttribute('cx') ?? Number(d.getAttribute('x')) + 15)
+  const g = screen.getByTestId(`node-${key}`)
+  const d = g.querySelector('.disc') ?? g.querySelector('.rowbg')!      // a card has a disc, a row of a stack has its own background
+  return Number(d.getAttribute('cx') ?? d.getAttribute('x'))
 }
 const flat = (el: Element) => (el.textContent ?? '').replace(/\s+/g, '')
 
@@ -39,16 +40,21 @@ describe('Access map: long names on the canvas', () => {
     await open('policy:p1', 2200)
     await waitFor(() => expect(screen.getByTestId('node-resource:r1')).toBeTruthy())
     const gap = discX('resource:r1') - discX('policy:p1')
-    expect(gap).toBeGreaterThan(400)
-    expect(discX('policy:p1')).toBeGreaterThan(400)                                    // centred, not packed in the left 232 px
+    expect(gap).toBeGreaterThan(300)                                                   // lanes share the 2200 px: the gap grows past the minimum
+    expect(discX('policy:p1')).toBeLessThan(60)                                        // the start is at the top left, in the first lane
   })
 
   it('the full name is on every label (a <title>) and in the tooltip on hover and on keyboard focus', async () => {
     await open('policy:p1')
     await waitFor(() => expect(screen.getByTestId('node-resource:r1')).toBeTruthy())
-    const lab = screen.getByTestId('node-resource:r1').querySelector('text.lab')!
-    expect(lab.querySelector('title')!.textContent).toContain(LONG.resource.replace('-01', '-01'))
-    expect(lab.textContent).toContain('…')                                              // the drawn label is cut
+    const labs = Array.from(screen.getByTestId('node-resource:r1').querySelectorAll('text.lab'))
+    expect(labs.length).toBeGreaterThan(1)                                              // the name wraps over lines instead of being cut
+    expect(labs.length).toBeLessThanOrEqual(3)
+    const drawn = labs.map(l => l.textContent).join('')
+    expect(drawn.startsWith(LONG.resource.slice(0, 12))).toBe(true)
+    expect(drawn.endsWith(LONG.resource.slice(-8))).toBe(true)                          // past three lines the middle is cut, the end is kept
+    if (drawn.includes('…')) expect(labs[0].querySelector('title')!.textContent).toBe(LONG.resource)      // a cut name carries the whole name in its title
+    else { expect(drawn.replace(/\s/g, '')).toBe(LONG.resource.replace(/\s/g, '')); expect(labs[0].querySelector('title')).toBeNull() }      // a name drawn whole needs no tooltip
     fireEvent.mouseEnter(screen.getByTestId('node-resource:r1'))
     expect(flat(await screen.findByTestId('map-tip'))).toContain(LONG.resource.replace(/\s/g, ''))
     fireEvent.mouseLeave(screen.getByTestId('node-resource:r1'))
@@ -106,13 +112,22 @@ describe('Access map: details panel with long names', () => {
     expect(within(d).getByRole('button', { name: 'Copy' })).toBeTruthy()
   })
 
-  it('is wider on a large screen (a clamp from 372 px up to 520 px) and the values get at least 60% of it', async () => {
+  it('docks under the map at 1440 px (the map keeps its width) and sits beside it, resizable in three steps, at 2200 px', async () => {
     await open('user:u1')
-    const d = await openDetails('user:u1')
-    expect(d.className).toContain('lg:w-[clamp(372px,26vw,520px)]')
-    // jsdom has no layout: the value share is structural. Each value is on its own full-width row inside the panel's padding (16 px each side).
-    const panel = 372
-    expect((panel - 32) / panel).toBeGreaterThan(0.6)
+    const dock = await openDetails('user:u1')
+    expect(dock.getAttribute('data-mode')).toBe('dock')
+    cleanup()
+    localStorage.clear()
+    await open('user:u1', 2200)
+    const pane = await openDetails('user:u1')
+    expect(pane.getAttribute('data-mode')).toBe('pane')
+    const grip = within(pane).getByRole('separator', { name: 'Details width' })
+    expect(grip.getAttribute('aria-valuenow')).toBe('432')
+    expect(grip.getAttribute('aria-valuetext')).toBe('Details width, 432 pixels, default')
+    fireEvent.keyDown(grip, { key: 'ArrowLeft' })                                      // wider: the next snap
+    expect(within(screen.getByTestId('map-details')).getByRole('separator').getAttribute('aria-valuenow')).toBe('560')
+    fireEvent.keyDown(within(screen.getByTestId('map-details')).getByRole('separator'), { key: 'Home' })
+    expect(within(screen.getByTestId('map-details')).getByRole('separator').getAttribute('aria-valuenow')).toBe('360')
   })
 })
 
@@ -177,6 +192,18 @@ describe('Access map: invalid directions, search states and keyboard', () => {
     expect(input.getAttribute('aria-activedescendant')).toBe('amap-find-list-opt-0')
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(screen.queryByTestId('find-results')).toBeNull()
+  })
+
+  it('Find suggestions mark the typed letters, show kind and where, and say the keys', async () => {
+    vi.mocked(fetchMapFind).mockResolvedValue({ state: 'ok', results: [longPolicyNode()] } as never)
+    await open('policy:p1')
+    const input = screen.getByRole('combobox', { name: 'Find in this map' })
+    const word = longPolicyNode().label.slice(0, 4)
+    fireEvent.change(input, { target: { value: word } })
+    const list = await screen.findByTestId('find-results', undefined, { timeout: 2000 })
+    expect(list.querySelector('mark')!.textContent!.toLowerCase()).toBe(word.toLowerCase())
+    expect(list.textContent).toContain('Policy')
+    expect(list.textContent).toContain('Up and Down choose. Enter shows its paths. Escape closes.')
   })
 
   it('M6: a failed Find says "Search failed", not "No match"', async () => {

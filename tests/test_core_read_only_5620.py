@@ -27,6 +27,7 @@ EXCLUDED_TOP = {"tests", "tools", "docs", "website", "frontend", "addon-folder-b
 # (file, function) pairs whose non-read call is NOT a write to OPA or Okta, with the reason. Nothing else may pass a write method.
 ALLOWED = {
     ("create_secret_folders.py", "_fetch_token"): "the OPA service-token exchange: sends the key, creates nothing",
+    ("create_secret_folders.py", "_okta_client_credentials_exchange"): "5.64.0 the Okta OIDC token request: a form POST to <org>/oauth2/v1/token only (checked at run time), signs in, creates nothing",
     ("create_secret_folders.py", "http_json_request"): "the transport itself: it refuses every method but GET and HEAD before this line (runtime tests below)",
     ("server/auth_gate.py", "_exchange_code_for_tokens"): "sign-in: the identity provider's OpenID token endpoint (authorization code to tokens)",
     ("server/obs_outbound.py", "post_json"): "an alert, posted to the operator's own webhook address (never OPA or Okta)",

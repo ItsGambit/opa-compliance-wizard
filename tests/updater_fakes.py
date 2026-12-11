@@ -78,6 +78,11 @@ class FakeHost(ocw_host.SystemHost):
         for u, port in (("opa-compliance-wizard", 8766), ("opa-auth-gate", 8767)):
             self.units[u] = {"ActiveState": "active", "MainPID": str(self._next_pid()), "NRestarts": "0", "port": port, "enabled": True}
         self.serving["opa-compliance-wizard"] = "5.46.0"
+        self.sticky_restarts = False   # model systemd: a crash-looping unit keeps its NRestarts until `reset-failed`
+        self.carry = {}
+        self.reset_clears = True       # False: `reset-failed` leaves the counter, so only the baseline protects the health check
+        self.restart_in_window = set() # versions whose healthy start is followed by one restart by systemd, during the health window
+        self._bump = None
         self.kill_on = None  # a callable(argv) that may raise act.Killed
         self.fail_reload = False
         self.broken_units = set()
@@ -95,6 +100,10 @@ class FakeHost(ocw_host.SystemHost):
 
     def sleep(self, seconds):
         self.clock += seconds
+        if self._bump:
+            u = self.units[self._bump]
+            u["NRestarts"] = str(int(u["NRestarts"]) + 1)
+            self._bump = None
 
     def free_bytes(self, path):
         return self.free
@@ -131,6 +140,8 @@ class FakeHost(ocw_host.SystemHost):
             u["MainPID"] = str(self._next_pid())
             if ver in self.crash_versions:
                 u.update(ActiveState="activating", NRestarts="1")
+                if self.sticky_restarts:
+                    self.carry[unit] = "2"
                 self.serving.pop(unit, None)
                 return True
             if ver in self.fail_migration and ver in self.schema_on_start:
@@ -152,7 +163,9 @@ class FakeHost(ocw_host.SystemHost):
             self.serving[unit] = ver
         else:
             u["MainPID"] = str(self._next_pid())
-        u.update(ActiveState="active", NRestarts="0")
+        u.update(ActiveState="active", NRestarts=self.carry.get(unit, "0") if self.sticky_restarts else "0")
+        if unit == "opa-compliance-wizard" and _installed(self.m.opt_current()) in self.restart_in_window:
+            self._bump = unit
         return True
 
     def run(self, argv, timeout=120):
@@ -251,6 +264,12 @@ class FakeHost(ocw_host.SystemHost):
             return 0, ""
         if cmd == "daemon-reload":
             self.reload_calls = getattr(self, "reload_calls", 0) + 1
+            return 0, ""
+        if cmd == "reset-failed":
+            if self.reset_clears:
+                self.carry.pop(name, None)
+            if name in self.units and self.units[name].get("ActiveState") == "failed":
+                self.units[name]["ActiveState"] = "inactive"
             return 0, ""
         if cmd in ("enable", "disable"):
             return 0, ""

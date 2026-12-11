@@ -90,7 +90,7 @@ export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel
               <div key={item.key} className="contents">
                 {item.separated && <hr className="border-0 border-t border-border-sub my-1" />}
                 {item.href ? (
-                  <a role="menuitem" tabIndex={-1} href={item.href} className={cls} onClick={() => setOpen(false)}><span>{item.label}</span></a>
+                  <a role="menuitem" tabIndex={-1} href={item.href} className={cls} onClick={() => { setOpen(false); item.onSelect() }}><span>{item.label}</span></a>
                 ) : (
                   <button type="button" tabIndex={-1} role={item.kind === 'radio' ? 'menuitemradio' : 'menuitem'} aria-checked={item.kind === 'radio' ? !!item.checked : undefined}
                     aria-disabled={!!item.disabled}

@@ -141,6 +141,20 @@ describe('UserMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Log out' }).getAttribute('href')).toBe('/logout')
   })
 
+  it('clicking Log out removes everything the Access map keeps in this browser, before the page navigates', async () => {
+    const { writePane } = await import('../../utils/accessMapPrefs')
+    writePane(560)
+    expect(Object.keys(localStorage).some(k => k.startsWith('ocw.amap.'))).toBe(true)
+    renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
+    await waitFor(() => expect(fetchWhoami).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+    const stop = (e: Event) => e.preventDefault()          // jsdom cannot navigate; the point is what happened before it
+    document.addEventListener('click', stop)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Log out' }))
+    document.removeEventListener('click', stop)
+    expect(Object.keys(localStorage).filter(k => k.startsWith('ocw.amap.'))).toEqual([])
+  })
+
   it('offers Bold between Dark and Match system, and choosing it applies Bold', async () => {
     renderWithClient(<TopBar onMenu={() => {}} onManageEnvironments={() => {}} />)
     await waitFor(() => expect(fetchWhoami).toHaveBeenCalled())

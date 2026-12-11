@@ -414,6 +414,11 @@ def render(events, final=None):
                                                                           str(_f(e2, "quote", "")).strip().replace("\n", " ")[:300]))
         for e in failed[:3]:
             lines.append("  %s%s" % (_step_label(e), (": " + str(_f(e, "detail"))) if _f(e, "detail") else ""))
+        rc = _f(fs, "reason_code") if fs else None
+        if not rc:
+            rc = next((_f(e, "reason_code") for e in failed if _f(e, "reason_code")), None)
+        if rc:
+            lines.append("  Reason code: %s (the same code the Updates page shows)" % rc)
         lines.append("")
     # STEPS
     lines.append("WHAT HAPPENED, STEP BY STEP")
@@ -466,8 +471,10 @@ def render(events, final=None):
             parts.append("updater %s" % sup["updater_version"])
         elif sup.get("updater_marker"):
             parts.append("updater release not known")
-        if sup.get("updater_marker"):
-            parts.append("updater install marker %s" % sup["updater_marker"])
+        if sup.get("installer_version"):
+            parts.append("installer version %s%s" % (sup["installer_version"], " (installed with %s)" % sup["install_method"] if sup.get("install_method") else ""))
+        elif sup.get("updater_marker"):
+            parts.append("installer version not recorded (updater install marker %s)" % sup["updater_marker"])
         if sup.get("schema_before") is not None:
             parts.append("schema version before: %s" % sup["schema_before"])
         lines += ["FOR SUPPORT", "  " + ("; ".join(parts) + "." if parts else "Nothing further was recorded."),

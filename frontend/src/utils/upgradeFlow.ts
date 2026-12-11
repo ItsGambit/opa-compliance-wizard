@@ -121,7 +121,7 @@ export function describeReason(code: string | null | undefined): string {
     case 'in_flight': return 'another upgrade was in progress'
     case 'target_changed': case 'backup_changed': return 'the release or the backup changed after the page was loaded; reload and look again'
     case 'confirm_required': case 'action_unsupported': case 'prune_refused': case 'cli_only': return 'this action needs a confirmation or is only available from the server\'s command line'
-    case 'needs_install_sh': return 'this change needs the installer'
+    case 'needs_install_sh': return 'this server\'s installer is older than this release needs (run sudo server/install.sh --refresh-updater from the unpacked release folder, or sudo bash get-ocw.sh --refresh-updater with --version set to this release on a server installed with get-ocw.sh; never a bare sudo server/install.sh)'
     case 'rollback_unavailable': return 'there is no previous release to go back to, or the 24-hour rollback window has passed'
     case 'activator_too_old': return 'the server\'s updater is older than this release (from the unpacked release folder, run sudo server/install.sh --refresh-updater)'
     case 'internal_error': return 'the updater hit an unexpected error'

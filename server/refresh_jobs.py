@@ -276,6 +276,8 @@ def opa_failure(kind, status, failed_step, previous_built_at, error_class, key_p
 
 def log_failure(kind, status, previous_message=None):
     """(state, message) for the System Log part."""
+    if kind == "sign_in":       # the OIDC sign-in failed before any read: say what it said (5.64.0)
+        return "refused", f"The tool could not sign in to Okta: {previous_message} Events stored before are kept."
     if kind == "refused":
         return "refused", (f"Okta refused the System Log read (HTTP {status}). Events stored before the refusal are kept. "
                            "The token needs permission to read the System Log.")

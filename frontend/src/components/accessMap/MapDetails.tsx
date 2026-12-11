@@ -3,8 +3,9 @@ import { X } from 'lucide-react'
 import type { MapDir, MapExpandResponse, MapKind, MapNode } from '../../types/accessMap'
 import { formatDateTimeZone } from '../../utils/format'
 import type { VNode } from '../../utils/accessMapTree'
-import { KIND_LABEL, childCountText, plural } from '../../utils/accessMapText'
+import { KIND_LABEL, childCountText, grantReason, plural } from '../../utils/accessMapText'
 import { iconFor } from './mapIcons'
+import { PANE_WIDTHS, snapPane } from '../../utils/accessMapPrefs'
 
 // The details panel of the Access map (5.62.0): what the item is, WHY this link exists as numbered sentences, what it leads to, its facts
 // and which snapshot each fact was read from. A panel on the right on a wide screen; a screen-level bottom sheet on a phone (at most 85%
@@ -20,7 +21,10 @@ export interface DetailsProps {
   dir: MapDir
   resp: MapExpandResponse | undefined
   loading: boolean
-  asSheet: boolean
+  /** 'pane' beside the map on a wide screen, 'dock' under it when there is no room beside it, 'sheet' on a phone. */
+  mode: 'pane' | 'dock' | 'sheet'
+  paneWidth?: number
+  onPaneWidth?: (w: number) => void
   onClose: () => void
   onStartFromHere: (node: MapNode) => void
   onOpenIn: (node: MapNode) => void
@@ -29,7 +33,7 @@ export interface DetailsProps {
 const KIND_LOWER: Record<MapKind, string> = { user: 'person', okta_group: 'Okta group', group: 'OPA group', policy: 'policy', resource: 'resource' }
 const OPEN_IN_LABEL: Record<MapKind, string> = { user: 'Open in Users', okta_group: 'Open Okta apps & policies', group: 'Open in Groups', policy: 'Open in Policies', resource: 'Open in Resources' }
 
-export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStartFromHere, onOpenIn }: DetailsProps) {
+export function MapDetails({ chain, dir, resp, loading, mode, paneWidth = 432, onPaneWidth, onClose, onStartFromHere, onOpenIn }: DetailsProps) {
   const sel = chain[chain.length - 1]
   const root = chain[0]
   const node = sel.node
@@ -46,26 +50,39 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
   const oktaTime = resp?.snapshots?.okta_group_push?.captured_at
 
   const why = chain.slice(1).reverse().map(v => v.node).filter(n => n.link)
-  const body = (
-    <>
-      {why.length > 0 && <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">{dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>}
-      {why.length === 0 ? <p className="text-sm text-text-dim mt-4 mb-0">This is where the map starts.</p> : (
-        <ol className="list-decimal pl-5 text-sm text-text m-0 flex flex-col gap-1.5 [overflow-wrap:anywhere]" data-testid="why-chain">
-          {why.map(n => <li key={n.key}><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {n.link!.reason}</li>)}
+  const whyEl = (
+    <section aria-labelledby="amap-why-h">
+      <h3 id="amap-why-h" className="amap-dh">{why.length === 0 ? 'Start' : dir === 'out' ? `Why ${root.node.label} is linked to this ${KIND_LOWER[node.kind]}` : `Why this ${KIND_LOWER[node.kind]} is linked to ${root.node.label}`}</h3>
+      {why.length === 0 ? <p className="text-sm text-text-dim m-0">This is where the map starts.</p> : (
+        <ol className="list-none p-0 text-sm text-text m-0 flex flex-col gap-2 [overflow-wrap:anywhere]" data-testid="why-chain">
+          {why.map((n, i) => <li key={n.key} className="grid grid-cols-[22px_1fr] gap-x-2"><span className="amap-step" aria-hidden="true">{i + 1}</span><span><strong>{KIND_LABEL[n.kind]}</strong> {n.label}: {grantReason(n.link!)}</span></li>)}
         </ol>
       )}
-      {node.partial && <p className="text-xs text-warn mt-3">{node.partial}. Members past that were not read, so an absent person is not shown as having no access.</p>}
-      <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">What this leads to</h3>
-      <Leads node={node} facts={facts} dir={dir} />
-      <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">Facts</h3>
-      <FactList node={node} facts={facts} />
-      <h3 className="text-xs font-medium text-text-dim mt-4 mb-1.5">Read from</h3>
-      <ul className="m-0 p-0 list-none text-sm flex flex-col gap-0.5">
-        <li>OPA scan, {opaTime ? formatDateTimeZone(opaTime) : 'no stored scan'}</li>
-        {(node.kind === 'group' || node.kind === 'okta_group' || node.kind === 'user') && <li>Okta groups and push, {oktaTime ? formatDateTimeZone(oktaTime) : 'not collected'}</li>}
-      </ul>
-    </>
+      {node.partial && <p className="text-xs text-warn mt-3 mb-0">{node.partial}. Members past that were not read, so an absent person is not shown as having no access.</p>}
+    </section>
   )
+  const leadsEl = (
+    <section aria-labelledby="amap-leads-h">
+      <h3 id="amap-leads-h" className="amap-dh">What this leads to</h3>
+      <Leads node={node} facts={facts} dir={dir} />
+    </section>
+  )
+  const factsEl = (
+    <section aria-labelledby="amap-facts-h">
+      <h3 id="amap-facts-h" className="amap-dh">Facts</h3>
+      <FactList node={node} facts={facts} />
+    </section>
+  )
+  const readEl = (
+    <section aria-labelledby="amap-read-h">
+      <h3 id="amap-read-h" className="amap-dh">Read from</h3>
+      <dl className="m-0 flex flex-col gap-2.5 text-[0.8125rem]">
+        <div><dt className="text-text-dim">OPA scan</dt><dd className="m-0">{opaTime ? formatDateTimeZone(opaTime) : 'No stored scan'}</dd></div>
+        {(node.kind === 'group' || node.kind === 'okta_group' || node.kind === 'user') && <div><dt className="text-text-dim">Okta groups, rules and push</dt><dd className="m-0">{oktaTime ? formatDateTimeZone(oktaTime) : 'Not collected'}</dd></div>}
+      </dl>
+    </section>
+  )
+  const body = <div className="flex flex-col gap-5">{whyEl}{leadsEl}{factsEl}{readEl}</div>
 
   const header = (
     <div className="flex items-center gap-2.5">
@@ -81,22 +98,65 @@ export function MapDetails({ chain, dir, resp, loading, asSheet, onClose, onStar
     </div>
   )
 
-  if (asSheet) {
+  if (mode === 'sheet') {
     return (
       <>
         <div className="amap-sheet-scrim" onClick={onClose} aria-hidden="true" />
-        <section className="amap-sheet" role="dialog" aria-modal="true" aria-labelledby="amap-details-title" data-testid="map-details">
+        <section className="amap-sheet" role="dialog" aria-modal="true" aria-labelledby="amap-details-title" data-testid="map-details"
+          onKeyDown={e => {
+            // the sheet is modal: Tab and Shift+Tab stay inside it while it is open
+            if (e.key !== 'Tab') return
+            const f = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+            if (!f.length) return
+            const first = f[0], last = f[f.length - 1]
+            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+            else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+          }}>
           <div className="px-4 pt-5 pb-2.5 border-b border-border-sub">{header}</div>
-          <div className="overflow-auto px-4 pb-3" aria-busy={loading}>{body}</div>
+          <div className="overflow-auto px-4 py-3" aria-busy={loading}>{body}</div>
           <div className="px-4 py-3 border-t border-border">{actions}</div>
         </section>
       </>
     )
   }
+  if (mode === 'dock') {
+    return (
+      <aside className="amap-dock" aria-labelledby="amap-details-title" data-testid="map-details" data-mode="dock" aria-busy={loading}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3 pb-3 border-b border-border-sub">
+          <div className="min-w-0 flex-1 basis-72">{header}</div>
+          {actions}
+        </div>
+        <div className="amap-dock-grid gap-x-8 gap-y-5 px-4 py-4 [overflow-wrap:anywhere]">
+          <div className="flex flex-col gap-5">{whyEl}{leadsEl}</div>
+          {factsEl}
+          {readEl}
+        </div>
+      </aside>
+    )
+  }
+  const snaps = PANE_WIDTHS as readonly number[]
+  const move = (to: number) => { onPaneWidth?.(to) }
   return (
-    <aside className="amap-panel border-l border-border p-4 overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] lg:w-[clamp(372px,26vw,520px)] shrink-0 max-h-[820px]" aria-labelledby="amap-details-title" data-testid="map-details" aria-busy={loading}>
+    <aside className="amap-panel relative border-l border-border p-4 overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] shrink-0 max-h-[820px] w-[var(--amap-pane)]" ref={el => { el?.style.setProperty('--amap-pane', `${paneWidth}px`) }} aria-labelledby="amap-details-title" data-testid="map-details" data-mode="pane" aria-busy={loading}>
+      <div role="separator" aria-orientation="vertical" aria-label="Details width" aria-valuemin={snaps[0]} aria-valuemax={snaps[snaps.length - 1]} aria-valuenow={paneWidth}
+        aria-valuetext={`Details width, ${paneWidth} pixels${paneWidth === 432 ? ', default' : ''}`} tabIndex={0} className="amap-grip"
+        onKeyDown={e => {
+          const i = snaps.indexOf(paneWidth)
+          if (e.key === 'ArrowLeft') { move(snaps[Math.min(snaps.length - 1, i + 1)]); e.preventDefault() }
+          else if (e.key === 'ArrowRight') { move(snaps[Math.max(0, i - 1)]); e.preventDefault() }
+          else if (e.key === 'Home') { move(snaps[0]); e.preventDefault() }
+          else if (e.key === 'End') { move(snaps[snaps.length - 1]); e.preventDefault() }
+        }}
+        onPointerDown={e => {
+          const startX = e.clientX
+          const startW = paneWidth
+          const el = e.currentTarget
+          el.setPointerCapture?.(e.pointerId)
+          const up = (ev: PointerEvent) => { el.removeEventListener('pointerup', up); move(snapPane(startW + (startX - ev.clientX))) }
+          el.addEventListener('pointerup', up)
+        }} />
       {header}
-      {body}
+      <div className="mt-4">{body}</div>
       <div className="mt-4">{actions}</div>
     </aside>
   )

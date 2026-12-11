@@ -668,7 +668,11 @@ class _UpgradeHost:
         return _stop_pid(pid)
 
     def pip_python(self):
-        return getattr(sys, "_base_executable", None) or sys.executable
+        from server.updater import baseinterp, localupgrade   # a venv's own python is never the base (Python 3.10 reports it)
+        try:
+            return baseinterp.base_interpreter([str(PROJECT_ROOT)])
+        except baseinterp.BaseInterpreterError as exc:
+            raise localupgrade.Refused("venv_failed", str(exc), localupgrade.EXIT_FAILED)
 
 
 def run_upgrade(args):

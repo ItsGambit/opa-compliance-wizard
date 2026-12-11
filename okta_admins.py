@@ -32,11 +32,12 @@ KIND_PRINCIPAL_STATUS = "opa_principal_status"
 
 MISSING_ROLES_MESSAGE = (
     "Your Okta token cannot read admin role assignments; this report needs a token whose admin can view roles and "
-    "admin assignments (for example a custom admin role with that permission, or Super Administrator)."
+    "admin assignments (for example a custom admin role with that permission, or Super Administrator). If this environment signs in with an "
+    "OIDC app instead, the app needs the Super Administrator role in Okta for this report; while the app is granted read scopes only, it still cannot change anything."
 )
 MISSING_USERS_MESSAGE = (
     "Your Okta token cannot read users; the lifecycle cross-check needs a token whose admin can view users "
-    "(for example Read-only Administrator, or a custom admin role with that permission)."
+    "(for example Read-only Administrator, or a custom admin role with that permission). An OIDC app needs the scope okta.users.read."
 )
 
 # A role label is a plain-English name; the Okta type is what the report keys on.
@@ -946,6 +947,7 @@ def build_overview(environment_id, as_of=None, access_model=None, service_accoun
         "cross_checks": [{**{k: cross[k] for k in ("id", "title", "statement", "state", "message", "inputs", "counts")}, "result": _c1_result(cross)}, c5_card],
         "evidence_readiness": ox.evidence_readiness(end, src["archive"], (admins.get("as_of_snapshot") or {}).get("captured_at")),
         "inventory": inv_summary,
+        "user_churn": ox.user_churn(environment_id, end, bool(src["archive"].get("has_archive"))),
         "signins_mfa": signins_mfa,
         "okta_admins": admin_block,
         "opa_privileged_users": {"state": index["state"], "count": sum(1 for u in index["users"] if u["powerful_roles"]) if index["state"] != "not_loaded" else None,

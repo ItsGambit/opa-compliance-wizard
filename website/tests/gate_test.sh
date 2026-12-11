@@ -24,9 +24,12 @@ cp "$T/dist/.htaccess" "$T/home/ocw-site/htaccess.template"
 mkdir -p "$T/home/ocw-site/app"; cp -R app/src "$T/home/ocw-site/app/src"
 render() {   # render <on|off>: the server's own function, into the real folder the test serves (a symlink-free copy of the web root)
   local mode=$1
-  ( export HOME="$T/home"; rm -rf "$T/home/$WEB"; ln -s "$T/web" "$T/home/$WEB" 2>/dev/null
+  ( export HOME="$T/home"; rm -rf "${T:?}/home/${WEB:?}"; ln -s "$T/web" "$T/home/$WEB" 2>/dev/null
     # The guard refuses links; render with W/A set directly, as after ocw_remote_guard.
-    unset 'BASH_ENV'; W="$T/web"; A="$T/home/ocw-site"
+    # W and A are read by the eval'd ocw_preview_render below.
+    unset 'BASH_ENV'
+    # shellcheck disable=SC2034
+    W="$T/web" A="$T/home/ocw-site"
     # shellcheck disable=SC1091
     eval "$(sed -n '/^ocw_preview_render()/,/^}/p' remote/guard.sh)"
     ocw_preview_render "$mode" )
@@ -71,7 +74,7 @@ h=$(c -D - -o /dev/null "$B/")
 echo "$h" | grep -qi '^x-robots-tag: noindex' && ok "X-Robots-Tag: noindex is sent" || bad "no X-Robots-Tag"
 echo "$h" | grep -qi '^cache-control: private, no-store' && ok "the page is not cacheable" || bad "cache header: $(echo "$h" | grep -i cache-control)"
 echo "$h" | grep -qi 'content-security-policy' && ok "the policy is on the gated page" || bad "no policy on the gated page"
-for p in /features/ /install/ /security/ /feedback/ /sitemap.xml /404.html /index.html /api/feedback-token.php /api/feedback.php /nothing-here/ /og.png "/$(cd "$T/dist" && ls assets/product/* | head -1)" "/$(cd "$T/dist" && ls assets/*.js | grep -v soon | head -1)"; do
+for p in /features/ /install/ /security/ /feedback/ /sitemap.xml /404.html /index.html /api/feedback-token.php /api/feedback.php /nothing-here/ /og.png "/$(cd "$T/dist" && ls assets/product/* | head -1)" "/$(cd "$T/dist" && for f in assets/*.js; do case $f in (*soon*) ;; (*) echo "$f"; break;; esac; done)"; do
   r=$(c -o /dev/null -w '%{http_code} %{redirect_url}' "$B$p"); [ "$r" = "302 https://ocw.ruchir.pw/" ] && ok "gated: $p -> 302 /" || bad "gated: $p gave $r"
 done
 [ "$(code "$B/.well-known/security.txt")" = 200 ] && ok "public: /.well-known/security.txt" || bad "security.txt not reachable"

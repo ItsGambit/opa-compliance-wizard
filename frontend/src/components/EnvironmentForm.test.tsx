@@ -1,5 +1,6 @@
 /** 5.53.0: the environment form asks "Who can build evidence packages" as a required, explicit, preselected choice. */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
+import { renderWithClient as render } from '../test/renderWithClient'
 import { describe, expect, it, vi } from 'vitest'
 import type { SettingsEnvironment } from '../types'
 import { EnvironmentForm } from './EnvironmentForm'

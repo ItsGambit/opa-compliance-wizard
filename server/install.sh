@@ -48,6 +48,9 @@
 #                              Touches no data. This is the command a refused upgrade asks for ("needs_install_sh").
 #   --self-refresh | --no-self-refresh   let (the default) or stop the updater from refreshing its own units and command during an upgrade;
 #                              recorded as `self_refresh` in the updater's config.json and kept across re-runs (a value that is not exactly on or off is kept as off)
+#   --install-method M         get-ocw or release-folder: how this server is installed, recorded in the updater's config.json so a refused
+#                              upgrade names the right command (5.63.0). Default: get-ocw when --release-info is given (get-ocw.sh always
+#                              gives it), else release-folder.
 #   --regenerate-second-sites  regenerate the nginx site of every additional login gate (opa-auth-gate-*) from the live main site
 #                              with this release's deny rules (every denied route), with `nginx -t` first and a restore on failure
 #   --yes                      do not ask for confirmation (a fresh install must then name its certificate choice)
@@ -133,6 +136,7 @@ REMOVE_SUDOERS=""
 APPLY_NGINX=""
 REFRESH_UPDATER=""
 SELF_REFRESH_ARG=""
+INSTALL_METHOD=""
 REGEN_SECOND=""
 CREATE_APP_USER=""
 SERVER_NAME=""
@@ -173,6 +177,7 @@ while [ $# -gt 0 ]; do
     --refresh-updater) REFRESH_UPDATER=1; shift ;;
     --self-refresh) SELF_REFRESH_ARG="on"; shift ;;
     --no-self-refresh) SELF_REFRESH_ARG="off"; shift ;;
+    --install-method) [ $# -ge 2 ] || die "--install-method needs get-ocw or release-folder"; INSTALL_METHOD="$2"; shift 2 ;;
     --regenerate-second-sites) REGEN_SECOND=1; shift ;;
     --create-app-user) CREATE_APP_USER=1; shift ;;
     --server-name) [ $# -ge 2 ] || die "--server-name needs a name or address"; SERVER_NAME="$2"; shift 2 ;;
@@ -196,6 +201,11 @@ while [ $# -gt 0 ]; do
 done
 
 [ -z "$SELF_REFRESH_ARG" ] || [ -z "$UNINSTALL" ] || die "--self-refresh and --no-self-refresh set a value in the updater's config.json, which an uninstall does not write; nothing was changed"
+case "$INSTALL_METHOD" in
+  get-ocw | release-folder) ;;
+  "") if [ -n "$RELEASE_INFO" ]; then INSTALL_METHOD="get-ocw"; else INSTALL_METHOD="release-folder"; fi ;;
+  *) die "--install-method must be get-ocw or release-folder" ;;
+esac
 
 # --log: run this script again with everything it prints also appended to the log (created 0600), and pass its exit status on
 if [ -n "$LOG_FILE" ] && [ -z "${OCW_INSTALL_LOGGING:-}" ]; then
@@ -1142,7 +1152,7 @@ cat > "$_cfg_tmp" <<EOF
 {"app_user": "$APP_USER", "app_group": "$APP_GROUP", "stage_user": "$UPDATER_USER",
  "backend_service": "${SERVICE_NAME:-opa-compliance-wizard}", "gate_service": "opa-auth-gate",
  "nginx_site": "$CONF_NGINX_SITE", "backend_port": $CONF_PORT, "second_gate_sites_dir": "$NGINX_SITES_DIR",
- "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "bin_dir": "$BIN_DIR"$_isv_json}
+ "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "bin_dir": "$BIN_DIR", "install_method": "$INSTALL_METHOD"$_isv_json}
 EOF
 own root:root 0644 "$_cfg_tmp"
 mv "$_cfg_tmp" "$OPT_DIR/updater/config.json"

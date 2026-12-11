@@ -79,6 +79,7 @@ describe('Access map: drawing and tree', () => {
 
   it('arrow keys: Down and Up move in order, Right goes to the first child of an open node and opens a closed one, Left closes then goes to the parent', async () => {
     await open()
+    await waitFor(() => expect(screen.getByTestId('node-resource:s9')).toBeTruthy())      // the whole opening state is drawn before the keys
     const rootItem = items()[0]
     await act(async () => rootItem.focus())
     fireEvent.keyDown(tree_(), { key: 'ArrowDown' })
@@ -88,6 +89,8 @@ describe('Access map: drawing and tree', () => {
     fireEvent.keyDown(tree_(), { key: 'ArrowRight' })
     await waitFor(() => expect(focusedName()).toContain('SSH access'))
     expect(focusedName()).toMatch(/Level 3, 1 of 1\./)
+    fireEvent.keyDown(tree_(), { key: 'ArrowLeft' })                        // the policy ends the chain and is open with the map: Left closes it
+    await waitFor(() => expect(items().find(i => i.textContent === 'SSH access')!.getAttribute('aria-expanded')).toBe('false'))
     fireEvent.keyDown(tree_(), { key: 'ArrowLeft' })                        // a closed item: the parent
     await waitFor(() => expect(focusedName()).toContain('Engineering-Admins'))
     fireEvent.keyDown(tree_(), { key: 'ArrowLeft' })                        // an open group: closes
@@ -132,9 +135,7 @@ describe('Access map: drawing and tree', () => {
 
   it('pages a long list: the first page is 10, "Show 25 more" adds 25, Enter on the more item loads it, and the response is never the whole list', async () => {
     await open()
-    await waitFor(() => expect(screen.getByTestId('node-policy:p1')).toBeTruthy())     // the small group opened with the map; the policy has 40 resources and stays closed
-    fireEvent.click(screen.getByTestId('junction-policy:p1'))
-    await waitFor(() => expect(screen.getByTestId('node-resource:s9')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('node-resource:s9')).toBeTruthy())     // the policy ends the chain: it opens with the map, its first page drawn as one stack
     expect(screen.queryByTestId('node-resource:s10')).toBeNull()
     expect(vi.mocked(fetchMapExpand).mock.calls.at(-1)![1]).toMatchObject({ node: 'policy:p1', ctx: 'group:g1' })
     const more = within(tree_()).getByRole('treeitem', { name: /Show more\. 30 more/ })
@@ -205,7 +206,7 @@ describe('Access map: views and export', () => {
     const result = await screen.findByRole('option', { name: /host-03/ }, { timeout: 2000 })
     fireEvent.click(result)
     const answer = await screen.findByTestId('find-answer')
-    expect(answer.textContent).toBe('host-03 is reached by 1 path through 1 policy: ssh: admin.')
+    expect(answer.textContent).toBe('host-03 is reached by 1 path through 1 policy: SSH, admin.')
     await waitFor(() => expect(screen.getByTestId('node-resource:s3')).toBeTruthy())
     expect(items().find(i => i.textContent === 'Ops')!.getAttribute('aria-label')).toContain('Not on a path to host-03')
     fireEvent.click(screen.getByRole('button', { name: /Clear/ }))
@@ -222,7 +223,8 @@ describe('Access map: views and export', () => {
 
   it('without a start item it asks for one and makes no map call', async () => {
     renderWithClient(<AccessMap environment="prod-example" route={{ start: null, dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
-    expect(await screen.findByText(/Pick a person, a group, a policy or a server/)).toBeTruthy()
+    expect(await screen.findByText('Pick where to start')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /^(Person|OPA group|Okta group|Policy|Resource group|Project|Server or other resource)$/ }).length).toBeGreaterThanOrEqual(7)
     expect(vi.mocked(fetchMapExpand)).not.toHaveBeenCalled()
   })
 })
@@ -318,9 +320,7 @@ describe('Access map: review fixes', () => {
       return expand(p)
     })
     await open()
-    await waitFor(() => expect(screen.getByTestId('node-policy:p1')).toBeTruthy())
-    fireEvent.click(screen.getByTestId('junction-policy:p1'))
-    await waitFor(() => expect(screen.getByTestId('more-user:u1>group:g1>policy:p1')).toBeTruthy())
+    await waitFor(() => expect(screen.getByTestId('more-user:u1>group:g1>policy:p1')).toBeTruthy())      // opened with the map: it ends the chain
     fireEvent.click(screen.getByTestId('more-user:u1>group:g1>policy:p1'))
     await waitFor(() => expect(vi.mocked(fetchMapExpand).mock.calls.some(c => c[1].node === 'policy:p1' && c[1].after === 12)).toBe(true))
   })

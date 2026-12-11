@@ -35,6 +35,8 @@ FILE_LIKE_TLDS = frozenset(
 _EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 _SUB = re.compile(r"\b00[uUgG][A-Za-z0-9]{16,20}\b")
 _SSWS = re.compile(r"\b00[A-Za-z0-9_-]{40}\b")
+# 5.64.0: a private key block (the OIDC app's signing key): the whole block, with real line breaks or escaped ones, and a lone BEGIN line
+_PEM = re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----(?:.|\\n|\n)*?(?:-----END (?:[A-Z]+ )?PRIVATE KEY-----|$)")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*")
 # A run that follows "=" is still a token (sig=<hex>, code=<hex>, key_id=<hex>): only a letter, digit, "_", "+" or "-" before it
 # means it is the middle of a longer word.
@@ -107,6 +109,7 @@ class Redactor:
         text = self._sub(_NAMED_SECRET, self._named_secret, text, "secrets")
         text = self._sub(_QUERY_SECRET, lambda m: m.group(1) + "[REDACTED:secret]", text, "secrets")
         text = self._sub(_BEARER, lambda m: m.group(1) + " [REDACTED:token]", text, "tokens")
+        text = self._sub(_PEM, lambda m: "[REDACTED:private-key]", text, "secrets")
         text = self._sub(_JWT, lambda m: "[REDACTED:token]", text, "tokens")
         text = self._sub(_SSWS, lambda m: "[REDACTED:token]", text, "tokens")
         def email(m):

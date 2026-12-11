@@ -932,6 +932,11 @@ def _group_member_count(index, gid):
     return count if isinstance(count, int) else len(index.g_members.get(gid, []))
 
 
+def _root_inactive_in(index, kind, ident, direction):
+    """R2 (5.64.0): "Who can reach it" from a policy that is inactive in OPA. The policy grants nothing, so nobody is counted; the chain is still drawn to review."""
+    return kind == "policy" and direction == "in" and not (index.policies.get(ident) or {}).get("active")
+
+
 def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra):
     """One node as the browser draws it. `child_count` is the number of children in this direction (None when unknown)."""
     node = {"key": f"{kind}:{ident}", "kind": kind, "id": ident, "side": "okta" if kind in ("okta_group",) else "opa" if kind != "user" else "person",
@@ -1325,6 +1330,8 @@ def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx
                     n["also_via"] = total_paths - 1
     nxt = after + size if after + size < len(kids) else None
     root = make_node(index, kind, ident, ctx=cx, direction=direction)
+    if _root_inactive_in(index, kind, ident, direction):
+        root["not_counted"] = "inactive in OPA"
     root["facts"] = node_facts(index, kind, ident)
     out = {"state": "ok", "node": root, "children": nodes, "total": len(kids), "next": nxt, **_snapshots_block(index)}
     if kind == "group" and direction == "in" and index.has_push:
@@ -1570,7 +1577,12 @@ def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail
     rows, more = _page_rows(cursor_key, index, after, limit, make)
     if kind == "user" and direction == "out" and index.person_not_counted(ident):
         rows = [{**r, "paths": 0, "not_counted_paths": r["paths"], "review": True} for r in rows]
-    out = {"state": "ok", "root": make_node(index, kind, ident, direction=direction), "dir": direction, "rows": rows, "next": after + limit if more else None,
+    if _root_inactive_in(index, kind, ident, direction):
+        rows = [{**r, "paths": 0, "not_counted_paths": r["paths"], "review": True} for r in rows]
+    root_node = make_node(index, kind, ident, direction=direction)
+    if _root_inactive_in(index, kind, ident, direction):
+        root_node["not_counted"] = "inactive in OPA"
+    out = {"state": "ok", "root": root_node, "dir": direction, "rows": rows, "next": after + limit if more else None,
            **_snapshots_block(index)}
     if after == 0:
         out["totals"] = path_totals(index, kind, ident, direction)
@@ -1631,12 +1643,15 @@ def path_totals(index, kind, ident, direction):
     kinds = {"user": set(), "okta_group": set(), "group": set(), "policy": set(), "resource": set()}
     leaf = _leaf_kind(direction)
     leaf_ids, skipped = set(), set()
+    on_path = {"okta_group": set(), "group": set(), "policy": set()}
     for r in _iter_rows(index, (kind, ident), direction, False):
         rows += 1
         paths_count += r["paths"]
         review_rows += 1 if r["review"] else 0
         for n in r["chain"]:
             kinds[n["kind"]].add(n["id"])
+            if r["paths"] > 0 and n["kind"] in on_path:
+                on_path[n["kind"]].add(n["id"])
     # distinct leaves, counted once: walk the penultimate nodes again (cheap lists, no row objects); the same shared walk, so an "in Okta only" group
     # is counted itself and nothing below it is
     stack = [((kind, ident), None, False)]
@@ -1654,13 +1669,19 @@ def path_totals(index, kind, ident, direction):
                 stack.append(((c[0], c[1]), child_ctx(direction, k, i, c[0]), bool(c[3].get("end"))))
     kinds[leaf] |= leaf_ids
     kinds[kind] |= {ident}
-    if kind == "user" and direction == "out" and index.person_not_counted(ident):
+    # An inactive policy grants nothing. It stays in `distinct` (what the List and the CSV count, unchanged) and is also reported here, so the answer
+    # sentence, the "Not counted" line and the export header all use one number from the server, for every row, not only the ones a page has loaded.
+    inactive_policies = sum(1 for p in kinds["policy"] if not (index.policies.get(p) or {}).get("active"))
+    if (kind == "user" and direction == "out" and index.person_not_counted(ident)) or _root_inactive_in(index, kind, ident, direction):
         # A map started from a person who is disabled in OPA or suspended in Okta: drawn to review, never counted as access.
-        result = {"rows": rows, "paths": 0, "review_rows": max(review_rows, 1), "distinct": {k: (1 if k == "user" else 0) for k in kinds},
-                  "not_counted": {"people": 0, "self": True, "paths": paths_count}}
+        result = {"rows": rows, "paths": 0, "review_rows": max(review_rows, 1), "distinct": {k: (1 if k == kind else 0) for k in kinds},
+                  "not_counted": {"people": 0, "self": True, "paths": paths_count, "inactive_policies": inactive_policies}, "on_path": {k: 0 for k in on_path}}
         index._remember(key, result)
         return result
-    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped)} if direction == "in" else {"people": 0}}
+    result = {"rows": rows, "paths": paths_count, "review_rows": review_rows, "distinct": {k: len(v) for k, v in kinds.items()}, "not_counted": {"people": len(skipped) if direction == "in" else 0, "inactive_policies": inactive_policies},
+              # Groups and policies that carry at least one counted path (one that reaches a counted person or resource): what the answer sentence and the export header
+              # count. `distinct` still counts every one that appears (the List and the CSV), including a group "not in the OPA group" or one whose only policy is inactive.
+              "on_path": {k: len(v) for k, v in on_path.items()}}
     if direction == "out" and kind == "resource" and ident in index.c_kind:
         inside = index.c_all.get(ident, frozenset())
         result["contained"] = {"items": sum(1 for x in inside if x not in index.c_kind), "projects": sum(1 for x in inside if index.c_kind.get(x) == "project")}
@@ -1674,7 +1695,7 @@ def _find_chains(index, root, direction, target, limit, counted_only=True):
     target, so the cost follows the answer, not the size of the tree. Children come only from _walk_children, so nothing below an "in Okta only"
     group is a path; leaves (people, resources) are tested by membership in O(1), never by building a member list."""
     tk, ti = target
-    if counted_only and ((tk == "user" and index.person_not_counted(ti)) or (root[0] == "user" and index.person_not_counted(root[1]))):
+    if counted_only and ((tk == "user" and index.person_not_counted(ti)) or (root[0] == "user" and index.person_not_counted(root[1])) or _root_inactive_in(index, root[0], root[1], direction)):
         return [], 0          # shown to review, never counted as able to reach anything
     want = _ancestor_sets(index, target, direction)
     leaf = _leaf_kind(direction)
@@ -1819,7 +1840,8 @@ def find(environment_id, root, direction, as_of=None, q=None, target=None):
         else:
             chains, total = _find_chains(index, (rk, ri), direction, (tk, ti), FIND_PATH_LIMIT, counted_only=False)
         who = ti if tk == "user" and index.person_not_counted(ti) else ri if rk == "user" and index.person_not_counted(ri) else None
-        uncounted = who is not None
+        inactive_root = _root_inactive_in(index, rk, ri, direction)
+        uncounted = who is not None or inactive_root
         policies = []
         for chain in chains:
             for n in chain:
@@ -1832,7 +1854,7 @@ def find(environment_id, root, direction, as_of=None, q=None, target=None):
                     grants.append(chain[-1]["link"]["caption"])
         return {"state": "ok", "root": make_node(index, rk, ri, direction=direction), "target": make_node(index, tk, ti, direction=direction), "paths": chains,
                 "total_paths": 0 if uncounted else total, "shown_paths": len(chains), "policy_count": len(policies), "grants": grants[:10],
-                **({"not_counted": ("disabled in OPA" if index.person_opa_inactive(who) else f"{str(index.person_okta_state(who)).lower()} in Okta"), "uncounted_paths": total} if uncounted else {}),
+                **({"not_counted": ("inactive in OPA" if inactive_root else "disabled in OPA" if index.person_opa_inactive(who) else f"{str(index.person_okta_state(who)).lower()} in Okta"), "uncounted_paths": total} if uncounted else {}),
                 **_snapshots_block(index)}
     text = _norm((q or "").strip())
     if len(text) < 2:

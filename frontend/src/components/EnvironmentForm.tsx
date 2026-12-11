@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import type { EnvironmentFormValues, SettingsEnvironment } from '../types'
 import { Field } from './Field'
+import { OktaSignInChoice } from './OktaSignIn'
 
 interface Props {
   initial?: SettingsEnvironment
@@ -16,7 +17,7 @@ interface Props {
 }
 
 const EMPTY: EnvironmentFormValues = {
-  name: '', base_domain: '', team_name: '', key_id: '', key_secret: '', okta_url: '', okta_api_token: '', evidence_builders: 'owner',
+  name: '', base_domain: '', team_name: '', key_id: '', key_secret: '', okta_url: '', okta_api_token: '', evidence_builders: 'owner', okta_auth: 'token', okta_client_id: '',
 }
 
 /** Callers key this form by the environment being edited, so switching rows
@@ -29,6 +30,8 @@ export function EnvironmentForm({ initial, draft, submitLabel, onSubmit, isSubmi
   useEffect(() => { onValuesChange?.(values) }, [values, onValuesChange])
 
   const isEditing = !!initial
+  // the key panel and the test use what is SAVED: say so when the form holds a different Okta URL, method or Client ID
+  const oktaUnsaved = isEditing && ((values.okta_url ?? '') !== (initial?.okta_url ?? '') || (values.okta_auth ?? 'token') !== (initial?.okta_auth ?? 'token') || (values.okta_client_id ?? '') !== (initial?.okta_client_id ?? '') || values.okta_api_token !== '')
   const set = (field: keyof EnvironmentFormValues) => (e: ChangeEvent<HTMLInputElement>) =>
     setValues(v => ({ ...v, [field]: e.target.value }))
 
@@ -81,7 +84,9 @@ export function EnvironmentForm({ initial, draft, submitLabel, onSubmit, isSubmi
       <Field label="Okta URL">
         {id => <input id={id} value={values.okta_url} onChange={set('okta_url')} placeholder="https://yourorg.okta.com" className="text-input" />}
       </Field>
-      <Field label="Okta API Token">
+      <OktaSignInChoice method={values.okta_auth ?? 'token'} clientId={values.okta_client_id ?? ''} environmentName={isEditing ? values.name : undefined} unsaved={oktaUnsaved}
+        oktaUrl={values.okta_url} onMethod={m => setValues(v => ({ ...v, okta_auth: m }))} onClientId={c => setValues(v => ({ ...v, okta_client_id: c }))} />
+      {(values.okta_auth ?? 'token') === 'token' && <Field label="Okta API Token">
         {id => (
           <input
             id={id}
@@ -93,7 +98,7 @@ export function EnvironmentForm({ initial, draft, submitLabel, onSubmit, isSubmi
             className="text-input"
           />
         )}
-      </Field>
+      </Field>}
 
       <fieldset className="border-t border-border-sub pt-3 mt-1 flex flex-col gap-1.5">
         <legend className="section-label">Who can build evidence packages</legend>

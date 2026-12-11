@@ -15,16 +15,16 @@ export function TopBar({ onMenu, onManageEnvironments }: { onMenu: () => void; o
   const { resolved, setChoice } = useTheme()
   const toDark = resolved === 'light'
   return (
-    <header className="topbar flex h-[52px] shrink-0 items-center gap-3 border-b border-border bg-bg-card px-3 min-[760px]:h-14 min-[760px]:px-4">
+    <header className="topbar flex h-[52px] shrink-0 items-center gap-3 max-[420px]:gap-1.5 overflow-x-clip border-b border-border bg-bg-card px-3 min-[760px]:h-14 min-[760px]:px-4">
       <button type="button" onClick={onMenu} aria-label="Toggle menu" title="Toggle menu"
         className="flex h-9 w-9 items-center justify-center rounded-md text-text-dim hover:bg-bg-hover min-[760px]:hidden">
         <Menu size={18} aria-hidden="true" />
       </button>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 max-[400px]:hidden">
         <BrandMark size={22} />
         <span className="hidden whitespace-nowrap text-sm font-semibold text-text min-[760px]:inline">{BRAND_NAME}</span>
       </div>
-      <RegionBoundary region="environment picker"><EnvironmentPicker onManage={onManageEnvironments} /></RegionBoundary>
+      <div className="min-w-0 shrink [&>*]:min-w-0 [&>*]:max-w-full"><RegionBoundary region="environment picker"><EnvironmentPicker onManage={onManageEnvironments} /></RegionBoundary></div>
       {/* 5.57.0: the command menu. A search field from 760 px up, an icon button under it; both open the same menu as Ctrl+K / Cmd+K. */}
       <button type="button" onClick={openCommandMenu} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"
         className="ml-1 hidden h-9 min-w-0 max-w-[360px] flex-1 items-center gap-2 rounded-md border border-border-input bg-bg-subtle px-3 text-left text-sm text-text-dim hover:bg-bg-hover min-[760px]:flex">

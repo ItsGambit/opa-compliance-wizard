@@ -16,6 +16,7 @@ import { LogsPage } from './components/logs/LogsPage'
 import { RegionBoundary } from './components/ErrorBoundaries'
 import { ObsErrorBoundary } from './components/ObsErrorBoundary'
 import { setViewerIsAdmin } from './utils/viewerRole'
+import { plainErrorText } from './utils/oktaKey'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { Footer } from './components/Footer'
@@ -220,7 +221,7 @@ export default function App() {
         description: 'Approved via step-up MFA.',
         variant: 'success',
       })
-      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status', 'addons']) {
+      for (const key of ['environments', 'settings_environments', 'settings_status', 'banner', 'shared_permissions', 'orphaned_archives', 'audit_log', 'sync_status', 'upgrade_status', 'addons', 'okta_key']) {
         queryClient.invalidateQueries({ queryKey: [key] })
       }
     },
@@ -230,7 +231,7 @@ export default function App() {
       if (err.body?.saved) {
         // The environment WAS saved (502 "Saved, but could not connect").
         queryClient.invalidateQueries({ queryKey: ['environments'] })
-        toast({ title: 'Saved, but could not connect', description: err.message, variant: 'error' })
+        toast({ title: 'Saved, but could not connect', description: plainErrorText(err.message), variant: 'error' })
         return
       }
       if (pending.action === 'folder_builder.unlock') {
@@ -403,9 +404,10 @@ export default function App() {
           {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<>{canAdmin && <HealthLine />}<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} /></>} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
-            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}
+            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })}
+            onOpenUserLifecycle={day => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: 'provisioning', criterion: null, reportRange: { from: day, to: day } })} />}
           {activeTab === 'reports' && reportsSubTab === 'browse' && (
-            <ComplianceReports selectedReport={route.reportKey} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
+            <ComplianceReports selectedReport={route.reportKey} initialRange={route.reportRange} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
               criterion={route.criterion} onCriterionChange={criterion => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: null, criterion })}
               onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })} />
           )}

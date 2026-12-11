@@ -1,30 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus, Maximize2 } from 'lucide-react'
+import { Minus, Plus, Maximize2, TriangleAlert, Search } from 'lucide-react'
 import type { MapDir, MapKind, MapNode } from '../../types/accessMap'
-import { EXPORT_ROW_H, COLUMN_HEADS, containerColumns, HEADER_H, JUNCTION_DX, LABEL_CHARS, PAD_TOP, captionChars, COL_W, columnsFor, gapFor, layoutTree, offsetFor, linkPath, seamPosition, type LayoutResult } from '../../utils/accessMapLayout'
-import { FIND_IN_GROUP_MIN, findPath, type MapTree, type VisibleItem } from '../../utils/accessMapTree'
-import { childCountText, nodeSentence, plural } from '../../utils/accessMapText'
+import { COLUMN_HEADS, columnsFor, containerColumns } from '../../utils/accessMapLayout'
+import { OUTLINE_MAX_WIDTH, CARD_PAD_X, CARD_PAD_Y, DISC, DISC_GAP, FIND_H, MORE_H, NAME_LH, PORT, SUB_LH, VIA_H, layoutLanes, sideOf, wasCut, moreFooter, TABLE_SHARES, stackNoun, breakName, NAME_CHAR_W, MAX_NAME_LINES, type CardUnit, type LaneItem, type LanesResult, type MoreUnit, type NoteUnit, type PairUnit, type StackUnit } from '../../utils/accessMapLanes'
+import { findPath, type MapTree, type VisibleItem, type VNode } from '../../utils/accessMapTree'
+import { childCountText, halfSub, laneCaption, nodeSentence, plural } from '../../utils/accessMapText'
 import { usePanZoom, MIN_ZOOM, MAX_ZOOM } from './usePanZoom'
 import { iconFor } from './mapIcons'
 
-// The Access map's drawing (5.62.0): one hand-written <svg> (ADR: no graph library), classes and tokens only. The tree semantics live in a
-// visually hidden HTML tree that holds the roles and the focus (the robust option of the ADR's screen-reader fallback); the SVG mirrors it.
+// The Access map's drawing (5.63.0, "lanes"): one hand-written <svg> (ADR: no graph library), classes and tokens only. Cards sit in one lane
+// per kind; the layout is a pure function (utils/accessMapLanes.ts). The tree semantics live in a visually hidden HTML tree that holds the
+// roles and the focus (the robust option of the ADR's screen-reader fallback); the SVG mirrors it. The drawing is at its real size: the
+// svg is as wide as the measured canvas and nothing is stretched with a viewBox.
 
-const R = 15            // half the node disc
 const TIP_LINE = 44     // characters per tip line
-
-const trunc = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
-
-function wrap(text: string, width: number): string[] {
-  const words = text.split(/\s+/)
-  const lines: string[] = []
-  let cur = ''
-  for (const w of words) {
-    if ((cur + ' ' + w).trim().length > width && cur) { lines.push(cur); cur = w } else cur = (cur + ' ' + w).trim()
-  }
-  if (cur) lines.push(cur)
-  return lines
-}
+import { HEAD_H, foldLine, foldedOkta, laneItemsFor, reviewOf } from './laneItems'
+const BAND_H = 18
+const EXPORT_WIDTH = 1500
 
 export interface CanvasProps {
   tree: MapTree
@@ -34,7 +26,7 @@ export interface CanvasProps {
   rootKind: MapKind
   selectedPath: string | null
   focusPath: string | null
-  /** "Opens at 100% centred on the root" on a phone and when fitting would shrink the text below the floor. */
+  /** A phone: the same tree drawn as an indented outline, one column wide. */
   phone: boolean
   onFocusPath: (path: string) => void
   onSelect: (path: string) => void
@@ -56,18 +48,29 @@ export function MapCanvas(p: CanvasProps) {
   const [width, setWidth] = useState(900)
   const [tipPath, setTipPath] = useState<string | null>(null)
   const [treeFocused, setTreeFocused] = useState(false)
-  const { columns, layout, nodeItems } = useMemo(() => {
+  const useWidth = p.forExport ? EXPORT_WIDTH : width
+  // below about 900 px of map the same tree is an indented outline: full names, no panning, 44 px targets (it also reflows at 400% zoom, which a drawing cannot)
+  const outline = !p.forExport && width < OUTLINE_MAX_WIDTH
+  const fold = dir === 'in' && !!tree.nodes[tree.rootPath]?.node.container
+  const folded = useMemo(() => (fold ? foldedOkta(items, tree) : new Set<string>()), [fold, items, tree])
+  const { layout } = useMemo(() => {
     const rootContainer = dir === 'out' ? tree.nodes[tree.rootPath]?.node.container : undefined
     const cc = rootContainer ? containerColumns(rootContainer) : null
     const base = columnsFor(dir, rootKind, hasOkta)
-    const cols = cc ? { kinds: cc.heads.map(() => 'resource' as MapKind), index: base.index, heads: cc.heads } : { ...base, heads: base.kinds.map(k => COLUMN_HEADS[dir][k]) }
-    const colOf = (n: MapNode): number => (cc ? cc.of(n) : cols.index[n.kind])
-    const li = items.filter(it => it.type !== 'find').map(it => ({ path: it.path, parent: it.type === 'node' ? it.v.parent : it.parent, column: it.type === 'node' ? colOf(it.v.node) : it.type === 'note' ? cols.index.user : childColumn(items, it, colOf) }))
-    const extra = items.some(it => (it.type === 'more' && (tree.nodes[it.parent]?.total ?? 0) > FIND_IN_GROUP_MIN) || it.type === 'note') ? 170 : 0
-    const ncols = Math.max(cols.kinds.length, ...li.map(i => i.column + 1))
-    return { columns: cols, layout: (() => { const gap = p.forExport ? COL_W : gapFor(ncols, width, extra); return layoutTree(li, cols.kinds.length, extra, gap, p.forExport ? 0 : offsetFor(ncols, width, gap, extra), p.forExport ? EXPORT_ROW_H : undefined, !p.forExport) })(), nodeItems: items }
-  }, [items, dir, rootKind, hasOkta, tree.nodes, tree.rootPath, width, p.forExport])
+    const keep = fold ? base.kinds.filter(k => k !== 'okta_group') : base.kinds
+    const index = {} as Record<MapKind, number>
+    keep.forEach((k, i) => { index[k] = i })
+    const kinds: MapKind[] = cc ? cc.heads.map(() => 'resource' as MapKind) : keep
+    const headsText = cc ? cc.heads : keep.map(k => COLUMN_HEADS[dir][k])
+    const colOf = (n: MapNode): number => (cc ? cc.of(n) : index[n.kind] ?? base.index[n.kind])
+    const li = laneItemsFor(items, tree, dir, hasOkta, colOf, fold)
+    const sides = kinds.map(k => (cc ? 'opa' : sideOf(k, dir)))
+    return { layout: layoutLanes(li, { width: useWidth, heads: headsText, sides, forExport: p.forExport }) }
+  }, [items, dir, rootKind, hasOkta, tree, useWidth, p.forExport, fold])
   const pz = usePanZoom({ min: MIN_ZOOM, max: MAX_ZOOM })
+  // sideways only: the page scrolls up and down, so the map never holds a vertical offset of its own
+  const maxPan = Math.max(0, layout.width * pz.k - useWidth)
+  const tx = p.forExport ? 0 : Math.min(0, Math.max(-maxPan, pz.tx))
 
   useLayoutEffect(() => {
     const el = host.current
@@ -80,36 +83,44 @@ export function MapCanvas(p: CanvasProps) {
     return () => ro.disconnect()
   }, [])
 
-  const height = p.forExport ? layout.height : Math.max(360, Math.min(layout.height * Math.max(pz.k, 0.6) + 8, 1200))
-
-  // The map opens at 100% (text is never below 12 px at the default zoom), centred on the root; Fit is a button.
+  // a new start: back to 100%, left edge
   useEffect(() => {
     if (p.forExport) return
-    const root = layout.pos[tree.rootPath]
-    const ty = Math.min(0, Math.max(height - layout.height, height / 2 - (root?.y ?? height / 2)))
-    pz.set(1, p.phone ? 112 - (root?.x ?? 0) : 0, ty)
+    pz.set(1, 0, 0)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tree.rootPath, p.fitSignal, p.phone])
+  }, [tree.rootPath, p.fitSignal])
+
+  const height = p.forExport ? layout.height + HEAD_H : Math.max(240, layout.height * pz.k + 56)       // room under the last row for the zoom control
 
   const visible = useMemo(() => {
     const m = new Map<string, VisibleItem>()
-    for (const it of nodeItems) m.set(it.path, it)
+    for (const it of items) m.set(it.path, it)
     return m
-  }, [nodeItems])
+  }, [items])
 
-  // keep the focused node in view
+  // keep the focused item in view: sideways by panning, up and down by the browser's own scroll
   useEffect(() => {
     if (p.forExport || !focusPath) return
-    const at = layout.pos[focusPath]
-    if (!at) return
-    const sx = at.x * pz.k + pz.tx
-    const sy = at.y * pz.k + pz.ty
-    let dx = 0, dy = 0
-    if (sx < 90) dx = 90 - sx
-    else if (sx > width - 130) dx = width - 130 - sx
-    if (sy < PAD_TOP + HEADER_H) dy = PAD_TOP + HEADER_H - sy
-    else if (sy > height - 60) dy = height - 60 - sy
-    if (dx || dy) pz.set(pz.k, pz.tx + dx, pz.ty + dy)
+    const u = layout.unitOf[focusPath]
+    if (!u) return
+    const sx = u.x * pz.k + tx
+    let dx = 0
+    if (sx < 8) dx = 8 - sx
+    else if (sx + u.w * pz.k > width - 8) dx = Math.max(width - 8 - (sx + u.w * pz.k), 8 - sx)
+    if (dx) pz.set(pz.k, tx + dx, 0)
+    // The page only scrolls for a keyboard move, and only UP AND DOWN: scrollIntoView can also scroll the page sideways (it did, past the clipped
+    // drawing), so the scroll is done by hand on the page's own scroller and never touches scrollLeft. Opening a map never moves the page.
+    if (!treeRef.current?.contains(document.activeElement)) return
+    const el = host.current?.querySelector<SVGGraphicsElement>(`[data-path="${CSS.escape(focusPath)}"]`)
+    const scroller = host.current?.closest('main')
+    if (el && scroller) {
+      const r = el.getBoundingClientRect()
+      const sr = scroller.getBoundingClientRect()
+      const top = sr.top + 70
+      const bottom = sr.bottom - Math.min(sr.height * 0.5, 360)
+      if (r.top < top) scroller.scrollTop -= top - r.top
+      else if (r.bottom > bottom) scroller.scrollTop += r.bottom - bottom
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPath])
 
@@ -121,10 +132,15 @@ export function MapCanvas(p: CanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusPath])
 
-  const navItems = useMemo(() => items.filter(it => it.type !== 'note'), [items])
+  const navItems = useMemo(() => items.filter((it): it is Exclude<VisibleItem, { type: 'note' }> => it.type !== 'note' && !folded.has(it.path)), [items, folded])
   const orderIndex = useMemo(() => new Map(navItems.map((it, i) => [it.path, i])), [navItems])
-  const seamX = useMemo(() => seamPosition(columns.kinds, hasOkta, layout.gap, layout.left), [columns, hasOkta, layout.gap, layout.left])
   const dimmedFor = tree.find?.text ?? null
+  // the push an Okta group (folded into the OPA row) reports, said on the row itself, also on the phone outline
+  const foldLines = useMemo(() => { const m = new Map<string, string>(); for (const f of folded) { const v = tree.nodes[f]; if (v?.parent) m.set(v.parent, foldLine(laneCaption(v.node.link))) } return m }, [folded, tree.nodes])
+  // a folded Okta group is not a level of its own: the people under it sit one level under the OPA card
+  const foldedAbove = (path: string): number => { let n = 0; let cur = tree.nodes[path]?.parent ?? null; while (cur) { if (folded.has(cur)) n += 1; cur = tree.nodes[cur]?.parent ?? null } return n }
+  // phone outline: the path above the row you are on stays pinned at the top, so a deep row never loses where it sits
+  const pinChain = useMemo(() => { const out: VNode[] = []; let cur: string | null = focusPath ?? selectedPath; while (cur) { const v: VNode | undefined = tree.nodes[cur]; if (!v) break; out.unshift(v); cur = v.parent } return out }, [tree.nodes, focusPath, selectedPath])
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!focusPath) return
@@ -140,14 +156,14 @@ export function MapCanvas(p: CanvasProps) {
       case 'ArrowRight':
         if (it?.type === 'node') {
           if (it.v.node.child_count > 0 && !it.v.open) p.onToggle(it.path)
-          else if (it.v.open && it.v.childPaths.length) p.onFocusPath(it.v.childPaths[0])
+          else if (it.v.open && it.v.childPaths.length) { let k: string | undefined = it.v.childPaths[0]; while (k && folded.has(k)) k = tree.nodes[k]?.childPaths[0]; if (k) p.onFocusPath(k) }
         }
         break
       case 'ArrowLeft':
         if (it?.type === 'node') {
           if (it.v.open && it.v.childPaths.length) p.onToggle(it.path)
-          else if (it.v.parent) p.onFocusPath(it.v.parent)
-        } else if (it?.type === 'more' || it?.type === 'find') p.onFocusPath(it.parent)
+          else if (it.v.parent) { let k: string | null = it.v.parent; while (k && folded.has(k)) k = tree.nodes[k]?.parent ?? null; if (k) p.onFocusPath(k) }
+        } else if (it?.type === 'more' || it?.type === 'find') { let k: string | null = it.parent; while (k && folded.has(k)) k = tree.nodes[k]?.parent ?? null; if (k) p.onFocusPath(k) }
         break
       case 'Enter': case ' ':
         if (it?.type === 'more') p.onLoadMore(it.parent)
@@ -169,7 +185,7 @@ export function MapCanvas(p: CanvasProps) {
         }
     }
     if (handled) e.preventDefault()
-  }, [focusPath, navItems, orderIndex, p, pz])
+  }, [focusPath, navItems, orderIndex, p, pz, folded, tree.nodes])
   const typeahead = useRef({ text: '', at: 0 })
   useEffect(() => {
     const id = setInterval(() => { if (Date.now() - typeahead.current.at > 700) typeahead.current.text = '' }, 400)
@@ -186,48 +202,48 @@ export function MapCanvas(p: CanvasProps) {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [shownTip])
-  useEffect(() => { if (tipDismissed && wanted !== tipDismissed) setTipDismissed(null) }, [wanted, tipDismissed])       // the link's reason shows for the focused item too, not only under the pointer
-  const tipFor = shownTip ? layout.pos[shownTip] : null
+  useEffect(() => { if (tipDismissed && wanted !== tipDismissed) setTipDismissed(null) }, [wanted, tipDismissed])
+  const tipUnit = shownTip ? layout.unitOf[shownTip] : null
   const tipNode = shownTip ? (visible.get(shownTip) as Extract<VisibleItem, { type: 'node' }> | undefined) : undefined
+
+  const state = (path: string) => ({ selected: selectedPath === path, focused: treeFocused && focusPath === path && !p.forExport, hit: !!tree.find?.hits.has(path), dimmed: !!tree.find && !tree.find.paths.has(path) })
+  const common = { tree, setTip: setTipPath, onSelect: p.onSelect, forExport: !!p.forExport, state }
+  const oy = p.forExport ? HEAD_H : 0
+  const headSvg = (
+    <Heads layout={layout} k={p.forExport ? 1 : pz.k} tx={tx} width={useWidth} />
+  )
 
   return (
     <div ref={host} className="amap-canvas" data-testid="map-canvas">
+      {!outline && (<>
+      {!p.forExport && <svg className="amap-heads" width={width} height={HEAD_H} aria-hidden="true" focusable="false">{headSvg}</svg>}
       <svg
         ref={pz.svgRef}
         className={`amap-svg ${pz.panning ? 'is-panning' : ''}`}
-        width={width}
+        width={useWidth}
         height={height}
-        viewBox={`0 0 ${width} ${height}`}
+        viewBox={`0 0 ${useWidth} ${height}`}
         role="img"
         aria-label="Access map drawing. The tree below it and the List view carry the same paths."
         {...pz.handlers}
       >
-        <g data-testid="map-pan" transform={`translate(${pz.tx} ${pz.ty}) scale(${pz.k})`}>
-          {seamX !== null && (
-            <g>
-              <line className="amap-seam" x1={seamX} x2={seamX} y1={PAD_TOP - 6} y2={layout.height - 12} />
-              <text className="amap-seamt" x={seamX - 8} y={PAD_TOP + 6} textAnchor="end">{seamLabel(columns.kinds, true)}</text>
-              <text className="amap-seamt" x={seamX + 8} y={PAD_TOP + 6}>{seamLabel(columns.kinds, false)}</text>
-            </g>
-          )}
-          {layout.links.map(l => <Link key={`${l.from}->${l.to}`} full={!!p.forExport} layout={layout} from={l.from} to={l.to} visible={visible} tree={tree} tipPath={tipPath} setTip={setTipPath} />)}
-          {nodeItems.map(it => it.type === 'note' ? <NoteMark key={it.path} it={it} layout={layout} /> : it.type === 'node'
-            ? <NodeMark key={it.path} full={!!p.forExport} it={it} layout={layout} tree={tree} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} focused={treeFocused && focusPath === it.path && !p.forExport}
-                onSelect={p.onSelect} onToggle={p.onToggle} setTip={setTipPath} dimmed={!!tree.find && !tree.find.paths.has(it.path)} hit={!!tree.find?.hits.has(it.path)} />
-            : it.type === 'find' ? null
-            : <MoreMark key={it.path} it={it} layout={layout} focused={treeFocused && focusPath === it.path && !p.forExport} findFocused={treeFocused && focusPath === findPath(it.parent)}
-                onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} tree={tree} />)}
-          {tipFor && tipNode?.type === 'node' && !p.forExport && (
-            <Tip x={tipFor.x} y={tipFor.y} below={tipFor.y * pz.k + pz.ty < 150} view={{ k: pz.k, tx: pz.tx, width }} name={tipNode.v.node.label}
+        <g data-testid="map-pan" transform={`translate(${tx} ${oy}) scale(${p.forExport ? 1 : pz.k})`}>
+          <Bands layout={layout} />
+          {layout.wires.map((w, i) => <Wire key={i} w={w} tree={tree} visible={visible} tipPath={tipPath} setTip={setTipPath} layout={layout} />)}
+          {layout.units.map(u => (
+            u.type === 'card' ? <CardMark key={u.id} u={u} {...common} isRoot={u.item.path === tree.rootPath} />
+            : u.type === 'pair' ? <PairMark key={u.id} u={u} {...common} />
+            : u.type === 'stack' ? <StackMark key={u.id} u={u} {...common} onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} focusedMore={treeFocused && focusPath === `${u.more?.parent}>__more`} focusedFind={treeFocused && !!u.find && focusPath === findPath(u.find.parent)} />
+            : u.type === 'more' ? <MoreMark key={u.id} u={u} onLoadMore={p.onLoadMore} onFindInGroup={p.onFindInGroup} focused={treeFocused && focusPath === `${u.parent}>__more`} findFocused={treeFocused && focusPath === findPath(u.parent)} />
+            : <NoteMark key={u.id} u={u} />
+          ))}
+          {layout.junctions.map(j => <Junction key={j.path} j={j} node={tree.nodes[j.path]?.node} loading={!!tree.nodes[j.path]?.loading} onToggle={p.onToggle} />)}
+          {tipUnit && tipNode?.type === 'node' && !p.forExport && (
+            <Tip x={tipUnit.x} y={tipUnit.y} below={tipUnit.y * pz.k < 40} h={tipUnit.h} view={{ k: pz.k, tx, width }} name={tipNode.v.node.label}
               grants={tipNode.v.node.link?.kind === 'grant' ? grantsOf(tipNode.v.node.link.caption) : null} text={tipNode.v.node.link ? linkText(tipNode.v.node.link) : null} />
           )}
         </g>
-        {/* pinned column headings: they follow the pan sideways only */}
-        <g aria-hidden="true">
-          <rect className="amap-headbg" x={0} y={0} width={width} height={HEADER_H} />
-          <line className="amap-headrule" x1={0} x2={width} y1={HEADER_H} y2={HEADER_H} />
-          {columns.heads.map((h, i) => <text key={`${h}-${i}`} className="amap-colh" x={(layout.columnX[i] ?? 0) * pz.k + pz.tx} y={HEADER_H / 2 + 4} textAnchor="middle">{h}</text>)}
-        </g>
+        {p.forExport && <g aria-hidden="true">{headSvg}</g>}
       </svg>
       {!p.forExport && (
         <div className="amap-zoom" role="group" aria-label="Zoom">
@@ -237,15 +253,21 @@ export function MapCanvas(p: CanvasProps) {
           <button type="button" aria-label="Fit the map to the screen" onClick={() => { const k = Math.min(1, (width - 16) / layout.width); pz.set(Math.max(k, MIN_ZOOM), 0, 0); p.onAnnounce('Map fitted to the screen') }}><Maximize2 size={14} aria-hidden="true" /></button>
         </div>
       )}
+      </>)}
+      {outline && pinChain.length > 1 && (
+        <div className="amap-pin" aria-hidden="true" data-testid="map-pin">
+          <span className="amap-pin-k">Inside</span> {pinChain.slice(0, -1).map(n => n.node.label).join(' › ')}
+        </div>
+      )}
       {/* the tree: real elements with roles, one tab stop, the focus lives here; the drawing above mirrors it */}
-      <ul ref={treeRef} role="tree" aria-label="Access map tree. The List view has the same paths." className="sr-only" onKeyDown={onKeyDown} onFocus={() => setTreeFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTreeFocused(false) }} data-testid="map-tree">
+      <ul ref={treeRef} role="tree" aria-label="Access map tree. The List view has the same paths." className={outline ? 'amap-outline' : 'sr-only'} onKeyDown={onKeyDown} onFocus={() => setTreeFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setTreeFocused(false) }} data-testid="map-tree">
         {navItems.map(it => {
           const focused = (focusPath ?? tree.rootPath) === it.path
           if (it.type === 'more') {
             return (
               <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize} tabIndex={focused ? 0 : -1}
                 onFocus={() => p.onFocusPath(it.path)} aria-label={`Show more. ${it.remaining.toLocaleString()} more. Press Enter to load the next page. Level ${it.depth}, ${it.posInSet} of ${it.setSize}.`}>
-                Show more
+                {outline ? <button type="button" tabIndex={-1} className={`amap-ol-btn amap-ind-${Math.min(it.depth - 1, 4)}`} onClick={() => p.onLoadMore(it.parent)}>{it.remaining <= 25 ? `Show all ${it.remaining.toLocaleString()}` : 'Show 25 more'}<span>{it.remaining.toLocaleString()} not drawn yet</span></button> : 'Show more'}
               </li>
             )
           }
@@ -253,17 +275,20 @@ export function MapCanvas(p: CanvasProps) {
             return (
               <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize} tabIndex={focused ? 0 : -1}
                 onFocus={() => p.onFocusPath(it.path)} aria-label={`Find in this group. The map never draws all of them. Press Enter to search. Level ${it.depth}, ${it.posInSet} of ${it.setSize}.`}>
-                Find in this group
+                {outline ? <button type="button" tabIndex={-1} className={`amap-ol-btn amap-ind-${Math.min(it.depth - 1, 4)}`} onClick={() => p.onFindInGroup(it.parent)}>Find in this group</button> : 'Find in this group'}
               </li>
             )
           }
           const v = it.v
+          const pair = layout.unitOf[it.path]?.type === 'pair'
+          const pairNote = pair ? ` One card with ${v.node.kind === 'okta_group' ? 'the OPA group' : 'the Okta group'} of the same name, joined by the push.` : ''
           return (
-            <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth} aria-posinset={it.posInSet} aria-setsize={it.setSize}
+            <li key={it.path} id={`${p.idPrefix ?? 'amap'}-${it.path}`} data-path={it.path} role="treeitem" aria-level={it.depth - foldedAbove(it.path)} aria-posinset={it.posInSet} aria-setsize={it.setSize}
               aria-expanded={v.node.child_count > 0 ? v.open : undefined} aria-selected={selectedPath === it.path} tabIndex={focused ? 0 : -1}
               onFocus={() => p.onFocusPath(it.path)}
-              aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth, pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
-              {v.node.label}
+              aria-label={nodeSentence(v.node, { dir, hasOkta, level: it.depth - foldedAbove(it.path), pos: it.posInSet, size: it.setSize, open: v.open, dimmedFor: tree.find && !tree.find.paths.has(it.path) ? dimmedFor : null }) + pairNote + (v.inOktaOnly ? ` ${v.inOktaOnly.toLocaleString()} in Okta only, not in OPA: not members of the OPA group, so no path through it.` : '')}>
+              {outline ? <OutlineRow extra={foldLines.get(it.path)} it={it} v={v} dir={dir} hasOkta={hasOkta} selected={selectedPath === it.path} dimmed={!!tree.find && !tree.find.paths.has(it.path)} focused={treeFocused && focusPath === it.path}
+                onSelect={p.onSelect} onToggle={p.onToggle} /> : v.node.label}
             </li>
           )
         })}
@@ -281,167 +306,293 @@ function linkText(l: NonNullable<MapNode['link']>): string | null {
   return low.includes(l.caption.toLowerCase()) ? l.reason : `${l.caption}. ${l.reason}`
 }
 
-function childColumn(items: VisibleItem[], more: Extract<VisibleItem, { type: 'more' | 'note' | 'find' }>, colOf: (n: MapNode) => number): number {
-  const sib = items.filter(i => i.type === 'node' && i.v.parent === more.parent)
-  const last = sib[sib.length - 1]
-  if (last && last.type === 'node') return colOf(last.v.node)
-  const par = items.find(i => i.type === 'node' && i.path === more.parent)
-  return (par && par.type === 'node' ? colOf(par.v.node) : 0) + 1
-}
+// -- headings and the Okta | OPA bands ---------------------------------------------------------------------------------------------------
 
-function seamLabel(kinds: MapKind[], left: boolean): string {
-  const leftIsOkta = kinds[0] === 'user' || kinds[0] === 'okta_group'
-  return (left ? leftIsOkta : !leftIsOkta) ? 'Okta' : 'OPA'
-}
-
-function Link({ full, layout, from, to, visible, tree, tipPath, setTip }: { full: boolean; layout: LayoutResult; from: string; to: string; visible: Map<string, VisibleItem>; tree: MapTree; tipPath: string | null; setTip: (p: string | null) => void }) {
-  const a = layout.pos[from]
-  const b = layout.pos[to]
-  const child = visible.get(to)
-  if (!a || !b) return null
-  const jx = a.x + JUNCTION_DX
-  const link = child?.type === 'node' ? child.v.node.link : null
-  const kind = link?.kind ?? 'named'
-  const review = !!link?.review
-  const dim = !!tree.find && !tree.find.paths.has(to)
-  const on = !!tree.find?.paths.has(to)
-  const x2 = b.x - R - 2
-  // an inactive policy's link says just "inactive" on the drawing (the node under it says "Policy, inactive"); "grants nothing" is in the tip and the details
-  const shownCaption = link?.kind === 'policy_inactive' ? 'inactive' : link?.caption ?? ''
+function Heads({ layout, k, tx, width }: { layout: LanesResult; k: number; tx: number; width: number }) {
+  const cols = layout.columns
+  // a band runs over each run of columns on one side; a column with no side (people on the OPA group) has none
+  const runs: { side: 'okta' | 'opa'; from: number; to: number }[] = []
+  cols.forEach((c, i) => { if (c.side === 'none') return; const r = runs[runs.length - 1]; if (r && r.side === c.side && r.to === i - 1) r.to = i; else runs.push({ side: c.side, from: i, to: i }) })
+  const X = (v: number) => v * k + tx
   return (
-    <g className={dim ? 'amap-dim' : undefined} onMouseEnter={() => child?.type === 'node' && setTip(to)} onMouseLeave={() => tipPath === to && setTip(null)}>
-      <path d={`M${a.x + R},${a.y} L${jx},${a.y}`} className="amap-lk k-stem" />
-      <path d={linkPath(jx, a.y, x2, b.y)} className={`amap-lk k-${kind} ${link?.matched_by_name ? 'is-match' : ''} ${on ? 'is-on' : ''}`} />
-      {link?.caption && wrapLines(shownCaption, captionChars(layout.gap), full ? 3 : 2).map((l, i, all) => <text key={i} className={`amap-cap ${review ? 'is-review' : ''}`} x={x2 - 4} y={b.y - 9 - 14 * (all.length - 1 - i)} textAnchor="end">{l}{i === 0 && !full && <title>{link.caption}</title>}</text>)}
+    <>
+      <rect className="amap-headbg" x={0} y={0} width={width} height={HEAD_H} />
+      {runs.length > 1 || runs.some(r => r.side === 'okta') ? runs.map(r => (
+        <g key={`${r.side}-${r.from}`}>
+          <text className="amap-band" x={X(cols[r.from].x)} y={BAND_H - 5}>{r.side === 'okta' ? 'In Okta' : 'In OPA'}</text>
+          <line className="amap-bandrule" x1={X(cols[r.from].x)} x2={X(cols[r.to].x + cols[r.to].w)} y1={BAND_H} y2={BAND_H} />
+        </g>
+      )) : null}
+      {cols.map(c => <text key={c.index} className="amap-colh" x={X(c.x)} y={BAND_H + 20}>{c.head}</text>)}
+      <line className="amap-headrule" x1={0} x2={width} y1={HEAD_H - 0.5} y2={HEAD_H - 0.5} />
+    </>
+  )
+}
+
+function Bands({ layout }: { layout: LanesResult }) {
+  const okta = layout.columns.filter(c => c.side === 'okta')
+  if (!okta.length || okta.length === layout.columns.length) return null
+  const g = layout.gutter / 2
+  const first = okta[0]
+  const last = okta[okta.length - 1]
+  const x = first.index === 0 ? 0 : first.x - g
+  const x2 = last.x + last.w + g
+  return <rect className="amap-tint" x={x} y={0} width={Math.max(0, x2 - x)} height={layout.height} aria-hidden="true" />
+}
+
+// -- wires ------------------------------------------------------------------------------------------------------------------------------
+
+function Wire({ w, tree, visible, tipPath, setTip, layout }: { w: LanesResult['wires'][number]; tree: MapTree; visible: Map<string, VisibleItem>; tipPath: string | null; setTip: (p: string | null) => void; layout: LanesResult }) {
+  void layout
+  const dim = !!tree.find && w.to.every(t => !tree.find!.paths.has(t))
+  const on = !!tree.find && w.to.some(t => tree.find!.paths.has(t))
+  const first = w.to[0]
+  const child = first ? visible.get(first) : undefined
+  const match = child?.type === 'node' && child.v.node.link?.matched_by_name
+  return (
+    <path d={w.d} className={`amap-lk k-${w.kind} ${match ? 'is-match' : ''} ${on && !w.stem ? 'is-on' : ''} ${dim ? 'amap-dim' : ''}`} data-testid={w.stem ? undefined : 'map-wire'}
+      onMouseEnter={() => child?.type === 'node' && setTip(first)} onMouseLeave={() => tipPath === first && setTip(null)} />
+  )
+}
+
+function Junction({ j, node, loading, onToggle }: { j: LanesResult['junctions'][number]; node?: MapNode; loading: boolean; onToggle: (p: string) => void }) {
+  if (!node) return null
+  return (
+    <g className={`amap-jn ${j.open ? '' : 'is-closed'}`} data-testid={`junction-${node.key}`} onClick={e => { e.stopPropagation(); onToggle(j.path) }}>
+      <circle className="hit" cx={j.x} cy={j.y} r={22} />
+      <circle className="dot" cx={j.x} cy={j.y} r={8} />
+      <path d={j.open ? `M${j.x - 3.5},${j.y} h7` : `M${j.x - 3.5},${j.y} h7 M${j.x},${j.y - 3.5} v7`} />
+      {loading && <text className="amap-jn-count" x={j.x + 14} y={j.y + 4}>Loading…</text>}
     </g>
   )
 }
 
-function NodeMark({ full, it, layout, tree, dir, hasOkta, selected, focused, onSelect, onToggle, setTip, dimmed, hit }: {
-  full: boolean
-  it: Extract<VisibleItem, { type: 'node' }>; layout: LayoutResult; tree: MapTree; dir: MapDir; hasOkta: boolean; selected: boolean; focused: boolean
-  onSelect: (p: string) => void; onToggle: (p: string) => void; setTip: (p: string | null) => void; dimmed: boolean; hit: boolean
-}) {
-  const v = it.v
-  const n = v.node
-  const at = layout.pos[it.path]
-  if (!at) return null
-  const Icon = iconFor(n)
-  const isRoot = it.path === tree.rootPath
-  const review = !!n.link?.review || (n.flags ?? []).includes('okta_inactive')
-  const round = n.side !== 'opa'
-  const hasKids = n.child_count > 0
-  const jx = at.x + JUNCTION_DX
-  // an exported image cannot be hovered: the whole name is written, over up to three lines, and the rows are taller to hold them
-  const labelLines = full ? wrapLines(n.label, LABEL_CHARS, 3) : [n.label]
-  const subY = at.y + 44 + (full ? 14 * (labelLines.length - 1) : 0)
-  const cls = ['amap-nd', isRoot ? 'is-root' : '', review ? 'is-review' : '', selected ? 'is-sel' : '', focused ? 'is-focus' : '', hit ? 'is-hit' : ''].filter(Boolean).join(' ')
+// -- cards ------------------------------------------------------------------------------------------------------------------------------
+
+interface MarkProps {
+  tree: MapTree
+  setTip: (p: string | null) => void
+  onSelect: (p: string) => void
+  forExport: boolean
+  state: (path: string) => { selected: boolean; focused: boolean; hit: boolean; dimmed: boolean }
+}
+
+/** A short sample of the link into a card, in its own line style: the first line of every card, so meaning never rests on colour alone. */
+function Sample({ kind, x, y, review }: { kind: string; x: number; y: number; review: boolean }) {
+  return <path d={`M${x},${y} h22`} className={`amap-lk amap-smp k-${kind || 'named'} ${review ? 'is-review' : ''}`} />
+}
+
+function Via({ item, x, y, lines }: { item: LaneItem; x: number; w: number; y: number; lines: string[] }) {
+  if (!item.parent) return <text className="amap-cap" x={x + CARD_PAD_X} y={y + 14}>The map starts here</text>
+  const warn = item.review && !item.off
+  const shift = warn ? 18 : 0
   return (
-    <g className={dimmed ? 'amap-dim' : undefined}>
+    <>
+      <Sample kind={item.linkKind} x={x + CARD_PAD_X} y={y + 10} review={warn} />
+      {warn && <TriangleAlert className="amap-warn-ic" x={x + CARD_PAD_X + 28} y={y + 3} width={13} height={13} aria-hidden="true" />}
+      {lines.map((l, i) => <text key={i} className={`amap-cap ${warn ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28 + shift} y={y + 14 + i * SUB_LH}>{l}</text>)}
+    </>
+  )
+}
+
+function CardMark({ u, tree, setTip, onSelect, forExport, state, isRoot }: MarkProps & { u: CardUnit; isRoot: boolean }) {
+  const it = u.item
+  const n = tree.nodes[it.path]?.node
+  if (!n) return null
+  const st = state(it.path)
+  const Icon = iconFor(n)
+  const y0 = u.y + CARD_PAD_Y
+  const viaH = u.hasVia ? Math.max(VIA_H, u.capLines.length * SUB_LH + 6) : 0
+  const my = y0 + viaH
+  const tx = u.x + CARD_PAD_X + DISC + DISC_GAP
+  const off = n.link?.kind === 'policy_inactive'
+  const cls = ['amap-nd', 'amap-card', isRoot ? 'is-root' : '', it.review && !off ? 'is-review' : '', off ? 'is-off' : '', st.selected ? 'is-sel' : '', st.focused ? 'is-focus' : '', st.hit ? 'is-hit' : ''].filter(Boolean).join(' ')
+  const rx = it.round ? 12 : 4
+  let ty = my + 13
+  return (
+    <g className={st.dimmed ? 'amap-dim' : undefined}>
       <g className={cls} data-testid={`node-${n.key}`} data-path={it.path} onClick={() => onSelect(it.path)} onMouseEnter={() => n.link && setTip(it.path)} onMouseLeave={() => setTip(null)}>
-        <rect x={at.x - 38} y={at.y - 22} width={76} height={74} fill="transparent" />
-        {round
-          ? <circle className="disc" cx={at.x} cy={at.y} r={R} />
-          : <rect className="disc" x={at.x - R} y={at.y - R} width={R * 2} height={R * 2} rx={7} />}
-        <Icon className="gl" x={at.x - 8} y={at.y - 8} width={16} height={16} strokeWidth={2} aria-hidden="true" />
-        {focused && (round ? <circle className="ring" cx={at.x} cy={at.y} r={R + 4} /> : <rect className="ring" x={at.x - R - 4} y={at.y - R - 4} width={R * 2 + 8} height={R * 2 + 8} rx={10} />)}
-        {full
-          ? labelLines.map((l, i) => <text key={i} className="lab" x={at.x} y={at.y + 28 + 14 * i} textAnchor="middle">{l}</text>)
-          : <text className="lab" x={at.x} y={at.y + 28} textAnchor="middle">{trunc(n.label, LABEL_CHARS)}<title>{n.label}</title></text>}
-        <text className={`sub ${review ? 'is-review' : ''}`} x={at.x} y={subY} textAnchor="middle">{full ? subText(n) : trunc(subText(n), 34)}</text>
-        {n.also_via ? <text className="also" x={at.x} y={subY + 15} textAnchor="middle">Also via {plural(n.also_via, 'more path', 'more paths')}</text> : null}
+        <rect className="box" x={u.x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={rx} />
+        {u.hasVia && <Via item={it} x={u.x} w={u.w} y={y0} lines={u.capLines} />}
+        {it.round ? <circle className="disc" cx={u.x + CARD_PAD_X + DISC / 2} cy={my + DISC / 2} r={DISC / 2} /> : <rect className="disc" x={u.x + CARD_PAD_X} y={my} width={DISC} height={DISC} rx={7} />}
+        <Icon className="gl" x={u.x + CARD_PAD_X + 5} y={my + 5} width={14} height={14} strokeWidth={2} aria-hidden="true" />
+        {u.nameLines.map((l, i) => { const e = <text key={i} className="lab" x={tx} y={ty}>{l}{i === 0 && !forExport && wasCut(u.nameLines, n.label) && <title>{n.label}</title>}</text>; ty += NAME_LH; return e })}
+        {u.subLines.map((l, i) => { const e = <text key={`s${i}`} className="sub" x={tx} y={ty - 1}>{l}</text>; ty += SUB_LH; return e })}
+        {it.alsoVia ? <text className="also" x={tx} y={ty - 1}>Also via {plural(it.alsoVia, 'more path', 'more paths')}</text> : null}
+        {it.alsoVia ? (ty += SUB_LH, null) : null}
+        {u.countLine && <text className="also" x={tx} y={ty - 1}>{u.countLine}</text>}
       </g>
-      {hasKids && (
-        <g className={`amap-jn ${v.open ? '' : 'is-closed'}`} data-testid={`junction-${n.key}`} onClick={e => { e.stopPropagation(); onToggle(it.path) }}>
-          <circle className="hit" cx={jx} cy={at.y} r={22} />
-          <circle className="dot" cx={jx} cy={at.y} r={8.5} />
-          <path d={v.open ? `M${jx - 4},${at.y} h8` : `M${jx - 4},${at.y} h8 M${jx},${at.y - 4} v8`} />
-          {!v.open && <text className="amap-jn-count" x={jx + 14} y={at.y + 4}>{childCountText(dir, n, hasOkta)}</text>}
+    </g>
+  )
+}
+
+function PairMark({ u, tree, setTip, onSelect, forExport, state }: MarkProps & { u: PairUnit }) {
+  const na = tree.nodes[u.a.path]?.node
+  const nb = tree.nodes[u.b.path]?.node
+  if (!na || !nb) return null
+  const sa = state(u.a.path)
+  const sb = state(u.b.path)
+  const y0 = u.y + CARD_PAD_Y
+  const viaH = Math.max(VIA_H, u.capA.length * SUB_LH + 6, u.capB.length * SUB_LH + 6)
+  const nameY = y0 + viaH + 13
+  const rowY = y0 + viaH + u.nameLines.length * NAME_LH + 6
+  const review = u.a.review || u.b.review
+  const bx = u.x + u.halves[1].x
+  const dim = sa.dimmed && sb.dimmed
+  const half = (side: 0 | 1, it: LaneItem, n: MapNode, st: ReturnType<typeof state>, cap: string[]) => {
+    const h = u.halves[side]
+    const hx = u.x + h.x
+    const cls = ['amap-nd', 'amap-half', it.review ? 'is-review' : '', st.selected ? 'is-sel' : '', st.focused ? 'is-focus' : '', st.hit ? 'is-hit' : ''].filter(Boolean).join(' ')
+    const Icon = iconFor(n)
+    return (
+      <g className={cls} data-testid={`node-${n.key}`} data-path={it.path} onClick={() => onSelect(it.path)} onMouseEnter={() => n.link && setTip(it.path)} onMouseLeave={() => setTip(null)}>
+        <rect className="hl" x={hx - (side === 1 ? 5 : 0) + 0.5} y={u.y + 0.5} width={h.w + (side === 1 ? 5 : 0) + (side === 0 ? 5 : 0) - 1} height={u.h - 1} rx={side === 0 ? 12 : 4} />
+        <rect className="hit" x={hx - (side === 1 ? u.halves[1].x - u.split : 0)} y={u.y} width={h.w + u.halves[1].x - u.split} height={u.h} fill="transparent" />
+        <Via item={it} x={hx} w={h.w} y={y0} lines={cap} />
+        <circle className="disc" cx={hx + CARD_PAD_X + 10} cy={rowY + DISC / 2} r={DISC / 2 - 2} />
+        <Icon className="gl" x={hx + CARD_PAD_X + 4} y={rowY + 6} width={12} height={12} strokeWidth={2} aria-hidden="true" />
+        <text className="sub" x={hx + CARD_PAD_X + 28} y={rowY + 16}>{halfSub(n.sub)}</text>
+      </g>
+    )
+  }
+  return (
+    <g className={dim ? 'amap-dim' : undefined}>
+      <rect className={`box amap-card amap-pair ${review ? 'is-review' : ''}`} x={u.x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={12} />
+      {/* the seam runs beside the captions and the counts, never through the name that spans both halves */}
+      <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={u.y + 4} y2={y0 + viaH - 2} />
+      <line className="amap-seamline" x1={u.x + u.split} x2={u.x + u.split} y1={rowY - 2} y2={u.y + u.h - 4} />
+      {half(0, u.a, na, sa, u.capA)}
+      {half(1, u.b, nb, sb, u.capB)}
+      {u.nameLines.map((l, i) => <text key={i} className="lab" pointerEvents="none" x={u.x + CARD_PAD_X} y={nameY + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(u.nameLines, na.label) && <title>{na.label}</title>}</text>)}
+      <rect x={bx} y={u.y} width={0} height={0} aria-hidden="true" />
+    </g>
+  )
+}
+
+function StackMark({ u, tree, setTip, onSelect, forExport, state, onLoadMore, onFindInGroup, focusedMore, focusedFind }: MarkProps & { u: StackUnit; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; focusedMore: boolean; focusedFind: boolean }) {
+  const first = tree.nodes[u.items[0].path]?.node
+  if (!first) return null
+  const allDim = u.items.every(i => state(i.path).dimmed)
+  const x = u.x
+  const reviewN = u.items.filter(i => i.review).length
+  const count = u.items.length + (u.more?.remaining ?? 0)
+  const nameX = x + CARD_PAD_X + 22
+  return (
+    <g className={allDim ? 'amap-dim' : undefined}>
+      <rect className={`box amap-card amap-stack ${u.review ? 'is-review' : ''}`} x={x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={u.items[0].round ? 12 : 4} />
+      <Sample kind={u.linkKind} x={x + CARD_PAD_X} y={u.y + 15} review={u.review} />
+      {u.headLines.map((l, i) => <text key={i} className={`amap-cap ${u.review ? 'is-review' : ''}`} x={x + CARD_PAD_X + 28} y={u.y + 19 + i * SUB_LH}>{l}</text>)}
+      <text className="amap-cap amap-cnt" x={u.countLine2 ? x + CARD_PAD_X + 28 : x + u.w - CARD_PAD_X} y={u.y + 19 + (u.countLine2 ? u.headLines.length * SUB_LH : 0)} textAnchor={u.countLine2 ? 'start' : 'end'}>{stackNoun(u.items[0], count)}{reviewN ? `, ${reviewN} to review` : ''}</text>
+      {u.table && <g aria-hidden="true">{u.table.map((h, i) => <text key={h} className="amap-th" x={x + (i === 0 ? nameX - x : tableX(u.w, i))} y={u.y + u.headH + 14}>{h}</text>)}</g>}
+      {u.rows.map((r, ri) => {
+        const it = u.items[ri]
+        const n = tree.nodes[r.path]?.node
+        if (!n) return null
+        const st = state(r.path)
+        const Icon = iconFor(n)
+        const cls = ['amap-nd', 'amap-row', it.review ? 'is-review' : '', st.selected ? 'is-sel' : '', st.focused ? 'is-focus' : '', st.hit ? 'is-hit' : '', st.dimmed ? 'amap-dim' : ''].filter(Boolean).join(' ')
+        const ry = u.y + r.y
+        return (
+          <g key={r.path} className={cls} data-testid={`node-${n.key}`} data-path={r.path} onClick={() => onSelect(r.path)} onMouseEnter={() => n.link && setTip(r.path)} onMouseLeave={() => setTip(null)}>
+            <rect className="rowbg" x={x + 1} y={ry} width={u.w - 2} height={r.h} />
+            <line className="rowrule" x1={x + 1} x2={x + u.w - 1} y1={ry} y2={ry} />
+            <Icon className="gl" x={x + CARD_PAD_X} y={ry + ROWP} width={15} height={15} strokeWidth={2} aria-hidden="true" />
+            {r.nameLines.map((l, i) => <text key={i} className="lab is-row" x={nameX} y={ry + ROWP + 12 + i * NAME_LH}>{l}{i === 0 && !forExport && wasCut(r.nameLines, n.label) && <title>{n.label}</title>}</text>)}
+            {r.cells && r.cells.map((cl, i) => cl.map((t, j) => <text key={`${i}-${j}`} className="sub" x={x + tableX(u.w, i + 1)} y={ry + ROWP + 12 + j * SUB_LH}>{t}</text>))}
+            {r.subLines.map((l, si) => <text key={`rs${si}`} className="sub" x={nameX} y={ry + ROWP + 12 + r.nameLines.length * NAME_LH - 2 + si * SUB_LH}>{l}</text>)}
+            {r.review && <><TriangleAlert className="amap-warn-ic" x={nameX} y={ry + r.h - ROWP - 13} width={12} height={12} aria-hidden="true" /><text className="sub is-review" x={nameX + 16} y={ry + r.h - ROWP - 2}>To review</text></>}
+            {r.alsoVia ? <text className="also" x={nameX} y={ry + r.h - ROWP - 1 - (r.review ? SUB_LH : 0)}>Also via {plural(r.alsoVia, 'more path', 'more paths')}</text> : null}
+            {st.focused && <rect className="ring" x={x + 2} y={ry + 1} width={u.w - 4} height={r.h - 2} rx={4} />}
+          </g>
+        )
+      })}
+      {u.find && (
+        <g className={`amap-more ${focusedFind ? 'is-focus' : ''}`} data-testid={`find-in-${u.find.parent}`} onClick={() => onFindInGroup(u.find!.parent)}>
+          <rect x={x + 8} y={u.y + u.find.y + 3} width={u.w - 16} height={FIND_H - 8} rx={6} />
+          <Search className="amap-find-ic" x={x + 16} y={u.y + u.find.y + 10} width={13} height={13} aria-hidden="true" />
+          <text className="is-find" x={x + 36} y={u.y + u.find.y + 19}>{u.find.label}</text>
         </g>
       )}
-      {v.loading && <text className="amap-jn-count" x={jx + 14} y={at.y + 4}>Loading…</text>}
+      {u.more && (
+        <g className={`amap-more is-bar ${focusedMore ? 'is-focus' : ''}`} data-testid={`more-${u.more.parent}`} onClick={() => onLoadMore(u.more!.parent)}>
+          <line className="rowrule is-dash" x1={x + 1} x2={x + u.w - 1} y1={u.y + u.more.y} y2={u.y + u.more.y} />
+          <text x={x + CARD_PAD_X} y={u.y + u.more.y + 21}>{u.more.label}</text>
+          {moreFooter(u.w, u.more.label, u.more.remaining).right && <text className="sub" x={x + u.w - CARD_PAD_X} y={u.y + u.more.y + 21} textAnchor="end">{moreFooter(u.w, u.more.label, u.more.remaining).right}</text>}
+        </g>
+      )}
     </g>
   )
 }
+const ROWP = 7
+/** The left edge of table column `i` (0 is the name) in a stack `w` wide. */
+const tableX = (w: number, i: number): number => CARD_PAD_X + Math.round(w * TABLE_SHARES.slice(0, i).reduce((a, b) => a + b, 0)) - (i === 0 ? 0 : 0)
 
-function subText(n: MapNode): string {
-  if (n.link?.kind === 'in_okta_only') return 'Not in the OPA group'
-  if (n.link?.kind === 'push_error') return `${n.sub}, push error`
-  return n.sub
-}
-
-function NoteMark({ it, layout }: { it: Extract<VisibleItem, { type: 'note' }>; layout: LayoutResult }) {
-  const at = layout.pos[it.path]
-  if (!at) return null
-  return (
-    <g className="amap-more is-note" data-testid="in-okta-only-note">
-      <rect x={at.x - 100} y={at.y - 14} width={200} height={28} rx={14} />
-      <text className="is-review" x={at.x} y={at.y + 4} textAnchor="middle">{it.count.toLocaleString()} in Okta only, not in OPA</text>
-      <text className="sub" x={at.x + 100} y={at.y + 31} textAnchor="end">Not members of the OPA group, so no path through it.</text>
-    </g>
-  )
-}
-
-function MoreMark({ it, layout, focused, findFocused, onLoadMore, onFindInGroup, tree }: { it: Extract<VisibleItem, { type: 'more' }>; layout: LayoutResult; focused: boolean; findFocused: boolean; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; tree: MapTree }) {
-  const at = layout.pos[it.path]
-  if (!at) return null
-  const label = it.remaining <= 25 ? `${it.remaining.toLocaleString()} more` : 'Show 25 more'
-  const parent = tree.nodes[it.parent]
+function MoreMark({ u, onLoadMore, onFindInGroup, focused, findFocused }: { u: MoreUnit; onLoadMore: (p: string) => void; onFindInGroup: (p: string) => void; focused: boolean; findFocused: boolean }) {
   return (
     <g>
-      <g className={`amap-more ${focused ? 'is-focus' : ''}`} data-testid={`more-${it.parent}`} onClick={() => onLoadMore(it.parent)}>
-        <rect x={at.x - 74} y={at.y - 14} width={148} height={28} rx={14} />
-        <text x={at.x} y={at.y + 4} textAnchor="middle">{label}</text>
-        <text className="sub" x={at.x} y={at.y + 31} textAnchor="middle">{it.remaining.toLocaleString()} not drawn yet</text>
+      <g className={`amap-more ${focused ? 'is-focus' : ''}`} data-testid={`more-${u.parent}`} onClick={() => onLoadMore(u.parent)}>
+        <rect x={u.x} y={u.y + 3} width={Math.min(u.w, 190)} height={MORE_H - 8} rx={14} />
+        <text x={u.x + Math.min(u.w, 190) / 2} y={u.y + 21} textAnchor="middle">{u.label}</text>
       </g>
-      {parent && parent.total > FIND_IN_GROUP_MIN && (
-        <g className={`amap-more ${findFocused ? 'is-focus' : ''}`} data-testid={`find-in-${it.parent}`} onClick={() => onFindInGroup(it.parent)}>
-          <rect x={at.x + 84} y={at.y - 14} width={150} height={28} rx={14} />
-          <text x={at.x + 159} y={at.y + 4} textAnchor="middle">Find in this group</text>
+      {u.find && (
+        <g className={`amap-more ${findFocused ? 'is-focus' : ''}`} data-testid={`find-in-${u.parent}`} onClick={() => onFindInGroup(u.parent)}>
+          <rect x={u.x} y={u.y + MORE_H + 3} width={Math.min(u.w, 190)} height={FIND_H - 8} rx={14} />
+          <text x={u.x + Math.min(u.w, 190) / 2} y={u.y + MORE_H + 21} textAnchor="middle">Find in this group</text>
         </g>
       )}
     </g>
   )
 }
 
-function Tip({ x, y, name, grants, text, below, view }: { x: number; y: number; name: string; grants: string | null; text: string | null; below?: boolean; view?: { k: number; tx: number; width: number } }) {
-  // the full name, then one line for what the link grants (or why it exists); every line wraps so a long name never runs off the tip
-  const lines = [...breakLong(name, TIP_LINE), ...(grants ? wrap(`Grants: ${grants}`, TIP_LINE) : []), ...(text ? wrap(text, TIP_LINE) : [])]
-  const nameCount = breakLong(name, TIP_LINE).length
-  const w = Math.min(Math.max(1, ...lines.map(l => l.length)) * 6.6 + 24, 340)
-  const h = 12 + lines.length * 16
-  // starts just left of the node's centre and runs right, so it does not sit on the node's own edge label (which ends left of the disc)
-  let tx = x - 20
-  if (view) { const lo = (8 - view.tx) / view.k; const hi = (view.width - 8 - view.tx) / view.k - w; tx = Math.max(lo, Math.min(hi, tx)) }       // on screen even on a phone
-  const ax = Math.max(tx + 10, Math.min(tx + w - 10, x))
-  // above the node; below its labels when there is no room above (the first row sits under the pinned column headings)
-  const ty = below ? y + 66 : y - R - 18 - h
+function NoteMark({ u }: { u: NoteUnit }) {
   return (
-    <g className="amap-tip" pointerEvents="none" aria-hidden="true" data-testid="map-tip">
-      <rect x={tx} y={ty} width={w} height={h} rx={6} />
-      <path d={below ? `M${ax - 6},${ty} L${ax},${ty - 7} L${ax + 6},${ty}` : `M${ax - 6},${ty + h} L${ax},${ty + h + 7} L${ax + 6},${ty + h}`} />
-      {lines.map((l, i) => <text key={i} className={i < nameCount ? 't1' : ''} x={tx + 12} y={ty + 17 + 16 * i}>{l}</text>)}
+    <g className="amap-more is-note" data-testid="in-okta-only-note">
+      <rect x={u.x + 0.5} y={u.y + 0.5} width={u.w - 1} height={u.h - 1} rx={6} />
+      <text className="is-review" x={u.x + CARD_PAD_X} y={u.y + CARD_PAD_Y + 12}>{(u.item.count ?? 0).toLocaleString()} in Okta only, not in OPA</text>
+      {u.lines.map((l, i) => <text key={i} className="sub" x={u.x + CARD_PAD_X} y={u.y + CARD_PAD_Y + 12 + NAME_LH + i * SUB_LH}>{l}</text>)}
     </g>
   )
 }
 
-/** Breaks a name with no spaces after _ - . and / so it wraps at word edges. */
-/** Wraps at separators over at most `maxLines` lines; what does not fit on the last line is cut with an ellipsis. */
-function wrapLines(text: string, width: number, maxLines: number): string[] {
-  const lines = breakLong(text, width)
-  if (lines.length <= maxLines) return lines.map(l => l.trimEnd())
-  return [...lines.slice(0, maxLines - 1).map(l => l.trimEnd()), trunc(lines.slice(maxLines - 1).join(''), width)]
+function Tip({ x, y, h, name, grants, text, below, view }: { x: number; y: number; h: number; name: string; grants: string | null; text: string | null; below?: boolean; view?: { k: number; tx: number; width: number } }) {
+  // the full name, then one line for what the link grants (or why it exists); every line wraps so a long name never runs off the tip
+  const wrap = (t: string) => breakName(t, TIP_LINE)
+  const nameLines = wrap(name)
+  const lines = [...nameLines, ...(grants ? wrap(`Grants: ${grants}`) : []), ...(text ? wrap(text) : [])]
+  const w = Math.min(Math.max(1, ...lines.map(l => l.length)) * 6.6 + 24, 340)
+  const th = 12 + lines.length * 16
+  let tx = x + 8
+  if (view) { const lo = (8 - view.tx) / view.k; const hi = (view.width - 8 - view.tx) / view.k - w; tx = Math.max(lo, Math.min(hi, tx)) }
+  // under the card (a tip above it would cover the card above); above when it is the first row
+  const ty = below ? y + h + 6 : y - th - 6
+  void MAX_NAME_LINES; void NAME_CHAR_W; void PORT
+  return (
+    <g className="amap-tip" pointerEvents="none" aria-hidden="true" data-testid="map-tip">
+      <rect x={tx} y={ty} width={w} height={th} rx={6} />
+      {lines.map((l, i) => <text key={i} className={i < nameLines.length ? 't1' : ''} x={tx + 12} y={ty + 17 + 16 * i}>{l}</text>)}
+    </g>
+  )
 }
 
-function breakLong(text: string, width: number): string[] {
-  const parts = text.split(/(?<=[_\-./ ])/)
-  const lines: string[] = []
-  let cur = ''
-  for (const part of parts) {
-    if (cur && cur.length + part.length > width) { lines.push(cur); cur = '' }
-    cur += part
-    while (cur.length > width) { lines.push(cur.slice(0, width)); cur = cur.slice(width) }
-  }
-  if (cur) lines.push(cur)
-  return lines
+
+/** One row of the phone outline: the same tree turned on its side. Indent stops at four levels; each level gets a rail of its own (5.63.0). */
+function OutlineRow({ extra, it, v, dir, hasOkta, selected, dimmed, focused, onSelect, onToggle }: { extra?: string; it: Extract<VisibleItem, { type: 'node' }>; v: Extract<VisibleItem, { type: 'node' }>['v']; dir: MapDir; hasOkta: boolean; selected: boolean; dimmed: boolean; focused: boolean; onSelect: (p: string) => void; onToggle: (p: string) => void }) {
+  const n = v.node
+  const Icon = iconFor(n)
+  const review = reviewOf(n)
+  const kids = n.child_count > 0
+  const cap = laneCaption(n.link)
+  return (
+    <div className={`amap-ol amap-ind-${Math.min(it.depth - 1, 4)} ${selected ? 'is-sel' : ''} ${review ? 'is-review' : ''} ${dimmed ? 'amap-dim' : ''} ${focused ? 'is-focus' : ''} ${n.side === 'opa' ? 'is-opa' : 'is-okta'}`} data-testid={`node-${n.key}`}>
+      <button type="button" tabIndex={-1} className="amap-ol-main" onClick={() => onSelect(it.path)} aria-label={`Details of ${n.label}`}>
+        <span className="amap-ol-disc" aria-hidden="true"><Icon size={14} strokeWidth={2} /></span>
+        <span className="amap-ol-txt">
+          {cap && <span className={`amap-ol-cap ${review ? 'is-review' : ''}`}>{review && <TriangleAlert size={12} aria-hidden="true" />} {cap}</span>}
+          <span className="amap-ol-name">{n.label}</span>
+          <span className="amap-ol-sub">{n.sub}{extra ? `, ${extra}` : ''}{n.also_via ? ` · Also via ${plural(n.also_via, 'more path', 'more paths')}` : ''}</span>
+        </span>
+      </button>
+      {kids && <button type="button" tabIndex={-1} className="amap-ol-tog" aria-label={`${v.open ? 'Close' : 'Open'} ${n.label}: ${childCountText(dir, n, hasOkta)}`} onClick={() => onToggle(it.path)}>{v.open ? <Minus size={16} aria-hidden="true" /> : <><Plus size={16} aria-hidden="true" /><span>{childCountText(dir, n, hasOkta)}</span></>}</button>}
+    </div>
+  )
 }

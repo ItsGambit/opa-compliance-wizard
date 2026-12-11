@@ -20,9 +20,9 @@ export function utcDaysAgo(days: number, now: number = Date.now()): string {
  *   left open past midnight UTC silently excluded the newest events).
  * - From after To is reported as an error, and `range` is undefined so the
  *   caller doesn't run a query that can only come back empty. */
-export function useReportDateRange(defaultDays = 90) {
-  const [from, setFrom] = useState(() => utcDaysAgo(defaultDays))
-  const [toInput, setToInput] = useState<string | null>(null)
+export function useReportDateRange(defaultDays = 90, initial?: { from: string; to: string } | null) {
+  const [from, setFrom] = useState(() => initial?.from ?? utcDaysAgo(defaultDays))
+  const [toInput, setToInput] = useState<string | null>(() => initial?.to ?? null)
   const to = toInput ?? utcToday()
   const error = from && to && from > to ? '"From" is after "To". Pick a From date on or before the To date.' : null
   return {

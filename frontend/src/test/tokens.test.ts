@@ -167,16 +167,41 @@ describe('heat map ramp', () => {
 })
 
 
+/** A colour at `pct` percent over a background: the Okta lane tint (4% of the Okta blue) on the map ground. */
+const blend = (fg: string, bg: string, pct: number): string => {
+  const c = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16)
+  return `#${[0, 1, 2].map(i => Math.round(c(fg, i) * pct + c(bg, i) * (1 - pct)).toString(16).padStart(2, '0')).join('')}`
+}
+
+describe('Access map lanes (5.63.0): card and tint contrast', () => {
+  for (const [name, t] of THEMES) {
+    describe(name, () => {
+      const m = MAP[name]
+      const tint = blend(t['s1'], m.ground, 0.04)
+      it('text on a card is at least 4.5:1, and the card text colours hold on the Okta tint', () => {
+        for (const fg of ['text', 'text-dim', 'text-faint', 'warn', 'accent-text']) expect(ratio(t[fg], t['bg-card']), `${fg} on the card`).toBeGreaterThanOrEqual(4.5)
+        for (const fg of ['text', 'text-dim', 'text-faint', 'warn']) expect(ratio(t[fg], tint), `${fg} on the tint`).toBeGreaterThanOrEqual(4.5)
+      })
+      it('a card border and the pushed line are at least 3:1 on the tint and on the card', () => {
+        expect(ratio(t['border-input'], tint)).toBeGreaterThanOrEqual(3)
+        expect(ratio(m.push, tint)).toBeGreaterThanOrEqual(3)
+        expect(ratio(m.push, t['bg-card'])).toBeGreaterThanOrEqual(3)
+        expect(ratio(m.warn, t['bg-card'])).toBeGreaterThanOrEqual(3)
+      })
+    })
+  }
+})
+
 describe('Access map tokens (5.62.0)', () => {
   for (const [name, t] of THEMES) {
     describe(name, () => {
       const m = MAP[name]
-      it('declares the five map tokens', () => { expect(Object.keys(m).sort()).toEqual(['contain', 'grant', 'ground', 'link', 'warn']) })
+      it('declares the six map tokens', () => { expect(Object.keys(m).sort()).toEqual(['contain', 'grant', 'ground', 'link', 'push', 'warn']) })
       it('every colour used for TEXT on the map ground is at least 5.2:1', () => {
         for (const fg of ['text', 'text-dim', 'text-faint', 'warn', 'accent-text', 'axis']) expect(ratio(t[fg], m.ground), `${fg} on the ground`).toBeGreaterThanOrEqual(5.2)
       })
       it('every line and outline colour is at least 3.3:1 on the map ground', () => {
-        for (const line of [m.link, m.warn, m.grant, m.contain, t['s1'], t['s3'], t['border-input'], t['focus']]) expect(ratio(line, m.ground)).toBeGreaterThanOrEqual(3.3)
+        for (const line of [m.link, m.warn, m.grant, m.contain, m.push, t['s1'], t['s3'], t['border-input'], t['focus']]) expect(ratio(line, m.ground)).toBeGreaterThanOrEqual(3.3)
       })
       it('the grant colour is told apart from the review colour by more than a dash (hue is not the only difference: they differ in luminance or hue by a margin)', () => {
         expect(m.grant.toLowerCase()).not.toBe(m.warn.toLowerCase())

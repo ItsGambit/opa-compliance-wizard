@@ -42,3 +42,14 @@ ocw_docs_ref_published() {
   git -C "$repo" merge-base --is-ancestor "$ref^{commit}" "$branch" || { echo "docs_ref $ref is not on $branch yet. The guide pages link to GitHub at that commit, and those links would be dead. Push it to main first, then deploy." >&2; return 1; }
   return 0
 }
+
+# ocw_asset_cache_ok <on|off> <response headers>: the cache header an asset must carry. Gate off: kept one year, immutable. Gate on: every file is
+# private and not stored, and varies by cookie (public/.htaccess, PREVIEW GATE headers).
+ocw_asset_cache_ok() {
+  local gate=${1:-} h=${2:-}
+  if [ "$gate" = on ]; then
+    printf '%s\n' "$h" | grep -qi '^cache-control: private, no-store' && printf '%s\n' "$h" | grep -qi '^vary:.*cookie'
+  else
+    printf '%s\n' "$h" | grep -qi '^cache-control:.*max-age=31536000.*immutable'
+  fi
+}

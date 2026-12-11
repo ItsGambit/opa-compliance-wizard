@@ -39,6 +39,7 @@ export function useHashRoute(vocab: RouteVocabulary) {
       // report; switching to another tab never carries a stale key along.
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.reportKey = null
       if (next.tab !== 'reports' || next.reportsSubTab !== vocab.reportsSubTabs[0]) next.criterion = null
+      if (!next.reportKey) next.reportRange = null
       if (next.tab !== 'access' || next.accessSubTab !== 'users') next.statuses = []
       if (next.tab !== 'access' || next.accessSubTab !== 'map') next.map = EMPTY_MAP_ROUTE
       if (next.tab !== 'logs' && next.tab !== 'activity') next.obsQuery = {}

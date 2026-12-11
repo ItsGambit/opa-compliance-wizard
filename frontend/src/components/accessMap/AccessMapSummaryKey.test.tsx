@@ -41,7 +41,7 @@ describe('Access map summary after a Direction change', () => {
     const { rerender } = renderWithClient(<AccessMap {...props} route={{ start: 'okta_group:o1', dir: 'out', asOf: null }} />)
 
     const sum = () => screen.getByTestId('map-summary')
-    await waitFor(() => expect(sum().textContent).toMatch(/1 OPA group, 2 policies, 32 resources/))
+    await waitFor(() => expect(sum().textContent).toMatch(/has configured paths to 32 resources, through 2 policies and 1 OPA group/))
     expect(sum().dataset.for).toBe('okta_group:o1|out|')
     expect(sum().dataset.counted).toBe('yes')
 
@@ -57,7 +57,7 @@ describe('Access map summary after a Direction change', () => {
     await act(async () => { answerIn(paths('in')) })
     await waitFor(() => expect(sum().dataset.counted).toBe('yes'))
     expect(sum().dataset.for).toBe('okta_group:o1|in|')
-    expect(sum().textContent).toMatch(/1 person\. Each counted once\./)
+    expect(sum().textContent).toMatch(/1 person has a configured path to Example-Okta-Group\. Each counted once\./)
     expect(screen.queryByText(/taking longer than usual/)).toBeNull()
   })
 })

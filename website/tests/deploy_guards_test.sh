@@ -60,6 +60,16 @@ n=$((n+1)); msg=$(ocw_docs_ref_published "$T" "$TWO" 2>&1 >/dev/null); case "$ms
 "${G[@]}" update-ref refs/remotes/origin/main "$TWO"
 pub yes "$TWO"                     # after the push it is accepted
 pub yes "$ONE"                     # and an older commit on the branch still is
+ok() { n=$((n+1)); echo "ok   $1"; }
+bad() { n=$((n+1)); fail=1; echo "FAIL $1"; }
+# the cache header the asset check expects, with the gate on and off
+PUB=$'cache-control: public, max-age=31536000, immutable\nvary: Accept-Encoding'
+PRIV=$'Cache-Control: private, no-store\nVary: Cookie'
+ocw_asset_cache_ok off "$PUB" && ok "gate off: a year, immutable is accepted" || bad "gate off public"
+ocw_asset_cache_ok off "$PRIV" && bad "gate off: private accepted" || ok "gate off: private, no-store is not accepted"
+ocw_asset_cache_ok on "$PRIV" && ok "gate on: private, no-store with Vary: Cookie is accepted" || bad "gate on private"
+ocw_asset_cache_ok on "$PUB" && bad "gate on: public accepted" || ok "gate on: public, immutable is refused"
+ocw_asset_cache_ok on "Cache-Control: private, no-store" && bad "gate on: no Vary accepted" || ok "gate on: missing Vary: Cookie is refused"
 rm -rf -- "$T"
 echo "$n checks, $fail failed"
 exit $fail

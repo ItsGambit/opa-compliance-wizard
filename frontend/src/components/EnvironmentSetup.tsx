@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { plainErrorText } from '../utils/oktaKey'
 import { useEnvironments } from '../api/hooks'
 import { activateEnvironment, isStepUpRequired, saveEnvironment, type ApiError } from '../api/client'
 import { toast } from '../hooks/useToast'
@@ -35,7 +36,7 @@ export function EnvironmentSetup({ draft, embedded }: Props = {}) {
       // FE-11: a 502 with saved:true means the environment WAS stored --
       // refresh so it shows up under "Available environments".
       if (err.body?.saved) queryClient.invalidateQueries({ queryKey: ['environments'] })
-      toast({ title: err.body?.saved ? 'Saved, but could not connect' : 'Could not connect', description: err.message, variant: 'error' })
+      toast({ title: err.body?.saved ? 'Saved, but could not connect' : 'Could not connect', description: plainErrorText(err.message), variant: 'error' })
     },
   })
 
