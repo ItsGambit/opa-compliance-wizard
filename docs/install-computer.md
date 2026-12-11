@@ -29,7 +29,7 @@ part of the tool that does (Folder Builder) is a separate add-on that you do not
    - OPA service-user key ID and key secret
    - Okta URL
    - Okta API token
-2. **A computer** with Windows 10 or newer, macOS, or Linux, and an internet connection.
+2. **A computer** with Windows 11, macOS, or Linux, and an internet connection.
 3. **A web browser,** such as Chrome, Edge, Firefox or Safari.
 4. **Python 3.9 or newer.** Python is a free program that this tool needs in order to run. "Check that you have Python" below
    shows how to check whether you have it and how to get it. See [Supported platforms](supported-platforms.md) for which Python versions are supported.

@@ -638,22 +638,27 @@ def _plat_rows():
     rows = [
         ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "OCW drops Python 3.9 in the next release. If <code>python3 --version</code> shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04."),
         ("Debian 11", "31 August 2026", "End of Debian LTS.", 'Not supported. Move to Debian 12 or newer.'),
-        ("Python 3.10, on Ubuntu 22.04 only", "May 2027", "Standard support ends.", "The warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12. Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026."),
+        ("Python 3.10, on Ubuntu 22.04 only", "May 2027", "Standard support ends.", "Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026. Install Python 3.11 or newer. On Ubuntu 22.04 the warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12."),
         ("Debian 12", "30 June 2028", "End of Debian LTS.", ""),
         ("Ubuntu 24.04", "May 2029", "Standard support ends.", ""),
         ("Debian 13", "30 June 2030", "End of Debian LTS.", ""),
         ("Ubuntu 26.04", "May 2031", "Standard support ends.", ""),
+        ("Windows 10", "14 October 2025", "Microsoft's free support ended.", "Not supported. Paid Extended Security Updates don't count. Move to Windows 11."),
+        ("Windows 11", "In support", "Microsoft Lifecycle.", "Use a version Microsoft still patches."),
+        ("macOS", "Releases Apple still patches", "Intel Macs included.", "Apple publishes no end dates, so we count a release while Apple's security releases page shows fixes for it. On 9 November 2026 that was macOS 27, 26 and 15; macOS 14 and older are not supported. Intel Macs stay supported while Apple patches a release they can run."),
+        ("Desktop Linux", "Same rule as servers", "Your distribution's vendor.", "Your distribution must be in its vendor's security support that needs no subscription, and the Python minimum applies."),
     ]
     return "".join(f'<tr><th scope="row">{a}</th><td data-l="Vendor support ends"><strong>{b}</strong><br>{c}</td><td data-l="What to know">{d or "No action needed."}</td></tr>' for a, b, c, d in rows)
 
 
 C_CHECK_OS = "cat /etc/os-release\npython3 --version"
 SUPPORT_RULE = "We count support that every user gets without a subscription. That is Debian's security support followed by Debian LTS, and Ubuntu's standard support. Ubuntu's paid Expanded Security Maintenance doesn't count."
-SUPPORT_POLICY = 'OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff, the app and the Supported platforms page warn you. At a cutoff, existing servers never break: the in-app upgrade declines, with clear guidance on moving the server to a supported release.'
-SUPPORT_INSTALLS = 'Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions, and other Linux distributions are not supported, including hand installs. Desktop installs run on Windows, macOS and Linux. Apple still issues security fixes for Intel Macs, so under this policy they stay supported.'
+SUPPORT_POLICY = 'OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. From the next release, the app warns about 3 months before a cutoff, and at a cutoff the upgrade declines before it changes anything; existing servers keep running.'
+SUPPORT_INSTALLS = "Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions. You can still install by hand on another Linux distribution, but that is not tested, and the same rule applies to it: its distribution must be in its vendor's security support that needs no subscription, and the Python minimum applies. Desktop installs run on Windows 11, macOS and Linux."
 SUPPORT_CUT = 'From the next release, OCW warns in the app about 3 months before a cutoff and the upgrade declines with a clear message naming the release. Until then, check this page.'
 SUPPORT_MOVE_WHY = "Do not upgrade the operating system in place: the app's Python environment is tied to the system Python, and a release upgrade replaces that Python, so the app can fail to start."
 SUPPORT_FIX = 'On Debian, <code>check-support-status</code> (from the debian-security-support package) lists installed packages that security support does not cover.'
+SUPPORT_EVENTS = "Events written to the old server after the backup are not copied. The new server's first sync fetches them again from Okta (up to 90 days back). Stop the old server's sync, or take the backup last, if you need them exactly."
 HOSTING_BACKUP = f"{REPO}/blob/{_guides.LINK_REF}/docs/hosting.md#backups-and-restore"
 
 
@@ -699,13 +704,16 @@ def supported_platforms():
   <div class="wrap">
     <div class="sec-head"><h2 id="sp-move">Move a server to a supported release</h2><p>Move to a new server. Keep the old one until the new one works.</p></div>
     <ol class="narrow">
-      <li>Take the full backup set, as <a href="{HOSTING_BACKUP}">Backups and restore</a> describes. It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file <code>/etc/opa-compliance-wizard.env</code>, which holds the password that opens them, plus the session key, the nginx site and the certificate.</li>
+      <li>Take the full backup set, as <a href="{HOSTING_BACKUP}">Backups and restore</a> describes. It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file <code>/etc/opa-compliance-wizard.env</code>, which holds the password that opens them, plus the session key, the nginx site, the certificate and any additional login gates.</li>
       <li>Prepare a new server on a supported release, for example Ubuntu 24.04 or Debian 12 or 13.</li>
       <li>Install OCW on it with <a href="/install/server/">the server guide</a>, using the same <code>--server-name</code>.</li>
       <li>Restore the backup onto it with the restore drill in <a href="{HOSTING_BACKUP}">Backups and restore</a>.</li>
+      <li>Test the new server before you switch, for example with <code>curl --resolve opa.example.com:443:203.0.113.10 https://opa.example.com/healthz</code>, using your own server name and the new server's address.</li>
+      <li>Point the DNS name at the new server, and use the same certificate: Okta's redirect addresses and the certificate are tied to that name.</li>
       <li>Keep the old server until the new one passes the restore checks. Then retire it.</li>
     </ol>
-    <p class="narrow mt-20">{SUPPORT_MOVE_WHY}</p>
+    <p class="narrow mt-20">{SUPPORT_EVENTS}</p>
+    <p class="narrow mt-12">{SUPPORT_MOVE_WHY}</p>
   </div>
 </section>
 
@@ -818,7 +826,7 @@ install = f"""
 <section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
   <div class="wrap">
     <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 15 minutes of your work, plus the first sync.</p></div>
-    <p class="dim narrow mb-36">You need Windows 10 or newer, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
+    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
     <ol class="steps narrow measure-wide">
       <li><h3>Download the release file and unpack it</h3>
         <p>Download the release file. Do not use GitHub's green Code button or the "Source code" files: they have no finished web pages and would need Node.js to build them.</p>
