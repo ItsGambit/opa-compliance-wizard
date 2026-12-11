@@ -25,9 +25,9 @@ def rule(rid, name, priority, status="ACTIVE", actions=None, conditions=None):
             "lastUpdated": "l", "conditions": conditions, "actions": actions or {"appSignOn": {"access": "ALLOW"}}}
 
 
-def policy(pid=P1, name="VPN sign-in", status="ACTIVE", rules=(), last="2026-12-01T00:00:00.000Z", app_ids=(), state="read", description="d", truncated=False, ptype="ACCESS_POLICY"):
+def policy(pid=P1, name="VPN sign-in", status="ACTIVE", rules=(), last="2026-12-01T00:00:00.000Z", app_ids=(), state="read", description="d", truncated=False, ptype="ACCESS_POLICY", priority=1):
     obj = {"kind": "policy", "id": pid, "type": ptype, "category": "app_sign_in", "resource_type": "APP", "name": name, "description": description,
-           "status": status, "priority": 1, "system": False, "created": "c", "lastUpdated": last, "conditions": None, "settings": None,
+           "status": status, "priority": priority, "system": False, "created": "c", "lastUpdated": last, "conditions": None, "settings": None,
            "rules": None if rules is None else list(rules), "app_ids": sorted(app_ids) if state == "read" else None, "mappings_state": state}
     if truncated:
         obj["truncated"] = True
@@ -117,6 +117,24 @@ def test_a_rule_inserted_is_one_change_and_later_priorities_are_not_listed(db):
     before, after = (audit_store.get_config_snapshot(ENV, s["snapshot_id"]) for s in reversed(audit_store.list_config_snapshots(ENV, kind="okta_policies")))
     res = dd.diff_sections("okta_policy", "main", before["items"][0]["object"], after["items"][0]["object"])
     assert [(o["op"], o.get("position")) for o in res["ops"]] == [("added", 2)]
+
+
+def test_inserting_a_policy_renumbers_the_others_without_a_version_each_but_a_reorder_is_one(db):
+    a, b, c = "rstA0000000000000001", "rstB0000000000000001", "rstC0000000000000001"
+    snap_policies([policy(a, name="A", priority=1), policy(b, name="B", priority=2), policy(c, name="C", priority=3)], day(1))
+    new = "rstNEW000000000000001"
+    snap_policies([policy(new, name="New", priority=1), policy(a, name="A", priority=2), policy(b, name="B", priority=3), policy(c, name="C", priority=4)], day(2))
+    ch.derive(ENV)
+    assert [(v["object_id"], v["change"]) for v in versions()] == [(new, "added")]          # not a "Priority changed" version for every later policy
+    snap_policies([policy(new, name="New", priority=1), policy(b, name="B", priority=2), policy(a, name="A", priority=3), policy(c, name="C", priority=4)], day(3))
+    ch.derive(ENV)
+    moved = [v for v in versions() if v["seen_at"] == day(3)]
+    assert len(moved) == 1 and json.loads(moved[0]["summary_json"])["fields"] == ["priority"]     # a real swap: one policy moved relative to the others
+    res = dd.diff_sections("okta_policy", "main", policy(a, name="A", priority=2), policy(a, name="A", priority=3), sections=["order"])
+    assert [(o["field"], o["before"], o["after"]) for o in res["ops"]] == [("priority", 2, 3)]
+    snap_policies([policy(new, name="New", priority=1), policy(b, name="B", priority=2), policy(c, name="C", priority=7)], day(4), m=meta(3))     # a removal and a gap in the numbers
+    ch.derive(ENV)
+    assert [v for v in versions() if v["seen_at"] == day(4) and v["change"] != "removed"] == []
 
 
 def test_a_gap_in_the_numbers_is_not_a_change_but_a_reorder_is(db):

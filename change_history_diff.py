@@ -16,7 +16,7 @@ MAX_VALUE_CHARS = 2048
 
 # Okta policy fields that identify what a policy is and does. lastUpdated and created are noise (Okta moves them on edits that
 # change nothing tracked); `system`, `id`, `kind`, `resource_type` never change.
-POLICY_CORE = ("name", "description", "status", "priority", "type", "category", "conditions", "settings")
+POLICY_CORE = ("name", "description", "status", "type", "category", "conditions", "settings")   # priority is the section "order": see below
 RULE_FIELDS = ("name", "status", "type", "conditions", "actions")
 APP_CORE = ("name", "label", "status", "sign_on_mode", "features", "self_service", "universal_logout", "access_policy_id")
 ASSURANCE_BOOKKEEPING = {"_links", "createdBy", "lastUpdatedBy", "createdDate", "lastUpdate", "lastUpdated", "created", "kind", "id"}
@@ -52,6 +52,9 @@ def project(object_type, part, obj):
     name = None
     if object_type == "okta_policy":
         sections["core"] = {k: obj.get(k) for k in POLICY_CORE}
+        # The policy's own priority number is recorded but never makes a version by itself: inserting or removing another policy of its type renumbers
+        # the rest. Only a change in the RELATIVE order of the policies of a type counts (change_history._moved_policies, like rank for rules).
+        sections["order"] = obj.get("priority") if isinstance(obj.get("priority"), int) else None
         name = obj.get("name") if isinstance(obj.get("name"), str) else None
         rules = obj.get("rules")
         if not isinstance(rules, list) or obj.get("truncated"):
@@ -76,8 +79,8 @@ def project(object_type, part, obj):
         if obj.get("state") == "unreadable" or obj.get("truncated"):
             unknown += ["groups", "direct_users"]   # one flag covers both lists, so both are unknown (documented limit)
         else:
-            sections["groups"] = sorted([g.get("id"), g.get("priority")] for g in obj.get("groups") or [] if isinstance(g, dict))
-            sections["direct_users"] = sorted([u.get("id"), u.get("status")] for u in obj.get("direct_users") or [] if isinstance(u, dict))
+            sections["groups"] = sorted(([g.get("id"), g.get("priority")] for g in obj.get("groups") or [] if isinstance(g, dict)), key=lambda p: (str(p[0]), str(p[1])))
+            sections["direct_users"] = sorted(([u.get("id"), u.get("status")] for u in obj.get("direct_users") or [] if isinstance(u, dict)), key=lambda p: (str(p[0]), str(p[1])))
     return sections, unknown, name
 
 
@@ -110,7 +113,7 @@ def compare_state(previous, current):
     "now recorded", not a change."""
     prev_s = (previous or {}).get("s") or {}
     prev_u = set((previous or {}).get("u") or [])
-    changed = sorted(n for n, h in (current.get("s") or {}).items() if n not in current.get("u", []) and n in prev_s and prev_s[n] != h)
+    changed = sorted(n for n, h in (current.get("s") or {}).items() if n != "order" and n not in current.get("u", []) and n in prev_s and prev_s[n] != h)
     newly_unknown = sorted(n for n in current.get("u") or [] if n not in prev_u and n in prev_s)
     return changed, newly_unknown
 
@@ -158,7 +161,7 @@ def _diff_core(a, b, budget):
     return out
 
 
-def _longest_increasing(seq):
+def longest_increasing(seq):
     """Indexes (into seq) of one longest strictly increasing subsequence."""
     best, prev = [], []
     for i, x in enumerate(seq):
@@ -202,7 +205,7 @@ def _diff_rules(a, b, budget):
     survivors_b = [r["id"] for r in b if r["id"] in ia]
     if survivors_a != survivors_b:     # relative order changed: shifts caused by an insert or a removal are not moves
         pos = [survivors_a.index(rid) for rid in survivors_b]
-        stay = _longest_increasing(pos)            # the rules that kept their relative order; the others are the ones that moved
+        stay = longest_increasing(pos)            # the rules that kept their relative order; the others are the ones that moved
         for n, rid in enumerate(survivors_b):
             if n not in stay:
                 out.append({"section": "rules", "op": "moved", "id": rid, "name": b[ib[rid]].get("name"), "before": ia[rid] + 1, "after": ib[rid] + 1})
@@ -249,7 +252,10 @@ def diff_sections(object_type, part, before, after, sections=None, before_sectio
         a, b = sa[name], sb[name]
         if a == b:
             continue
-        if name == "core":
+        if name == "order":
+            if sections is not None:      # only when the engine saw a real reorder; otherwise the number alone is noise
+                ops.append({"section": "core", "field": "priority", "fields": [], "op": "changed", "before": a, "after": b})
+        elif name == "core":
             ops += _diff_core(a, b, budget)
         elif name == "rules":
             ops += _diff_rules(a or [], b or [], budget)

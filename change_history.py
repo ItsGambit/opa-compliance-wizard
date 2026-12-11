@@ -223,6 +223,48 @@ def _item(conn, environment_id, snapshot_id, item_key):
         return None, row["sha"]
 
 
+def _policy_orders(conn, snapshot_id):
+    """{policy type: [policy ids in priority order]} of one sealed snapshot (priority, then id; no priority last)."""
+    rows = []
+    try:
+        rows = [(r["k"], r["t"], r["p"]) for r in conn.execute(
+            "SELECT item_key AS k, json_extract(json, '$.type') AS t, json_extract(json, '$.priority') AS p FROM config_snapshot_items WHERE snapshot_id = ? AND item_key LIKE 'policy:%'",
+            (snapshot_id,))]
+    except Exception:       # a SQLite without json1: read the (bounded) items
+        for r in conn.execute("SELECT item_key, json FROM config_snapshot_items WHERE snapshot_id = ? AND item_key LIKE 'policy:%'", (snapshot_id,)):
+            try:
+                o = json.loads(r["json"])
+            except ValueError:
+                continue
+            rows.append((r["item_key"], o.get("type"), o.get("priority")))
+    by_type = {}
+    for key, t, pr in rows:
+        by_type.setdefault(t, []).append((pr is None, pr if isinstance(pr, int) else 0, key))
+    return {t: [k.split(":", 1)[1] for _n, _p, k in sorted(v)] for t, v in by_type.items()}
+
+
+def _moved_policies(conn, snapshot_id, prev_snapshot_id):
+    """Ids of policies whose place among the policies of their type changed between two reads. Inserting or removing a policy renumbers the others and moves
+    none of them; a real reorder moves the policies outside the longest run that kept its relative order."""
+    if prev_snapshot_id is None:
+        return set()
+    cur, prev = _policy_orders(conn, snapshot_id), _policy_orders(conn, prev_snapshot_id)
+    moved = set()
+    for t, order in cur.items():
+        before = prev.get(t)
+        if not before:
+            continue
+        in_before, in_cur = set(before), set(order)
+        surv_prev = [i for i in before if i in in_cur]
+        surv_cur = [i for i in order if i in in_before]
+        if surv_prev == surv_cur:
+            continue
+        pos = [surv_prev.index(i) for i in surv_cur]
+        stay = dd.longest_increasing(pos)
+        moved |= {surv_cur[n] for n in range(len(surv_cur)) if n not in stay}
+    return moved
+
+
 ALL_SCOPES = "*"
 DEVICE_ASSURANCE_CAP = 1000          # okta_apps_policies reads at most this many device assurance policies
 
@@ -302,7 +344,7 @@ def _insert_version(conn, environment_id, object_type, object_id, kind, snap, ch
     return cur.rowcount > 0
 
 
-def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, prev_blocked, settings, stats):
+def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, prev_blocked, moved, settings, stats):
     """One object's changed items of this snapshot -> history_items, history_objects and at most one history_versions row. Runs inside the
     caller's transaction."""
     if _erased(conn, environment_id, object_type, object_id, settings):
@@ -338,6 +380,8 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
             unknown_all |= set(unknown)
             continue
         changed_sections, newly_unknown = dd.compare_state(prev_state, cur_state)
+        if part == "main" and object_type == "okta_policy" and object_id in moved and "order" not in changed_sections:
+            changed_sections = sorted(changed_sections + ["order"])      # a real reorder among the policies of its type
         newly_unknown_all |= set(newly_unknown)
         unknown_all |= set(cur_state["u"])
         if not changed_sections:
@@ -435,6 +479,7 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
         if c:
             groups.setdefault((c[0], c[1]), []).append((c[2], r["item_key"], r["sha"]))
     objects = sorted(groups.items())
+    moved = _moved_policies(conn, snapshot_id, prev["snapshot_id"] if prev is not None else None) if kind == KIND_POLICIES and groups else set()
     for start in range(0, len(objects), BATCH_OBJECTS):
         if clock() > budget_end:
             return False
@@ -442,7 +487,7 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
-                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, prev_blocked, settings, stats)
+                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, prev_blocked, moved, settings, stats)
                 conn.commit()
             except Exception:
                 conn.rollback()
