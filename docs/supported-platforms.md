@@ -6,14 +6,16 @@ OCW supports an operating system or Python version only while its own vendor sti
 
 Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions. Desktop installs run on Windows, macOS on Apple silicon, and Linux.
 
+We count support that every user gets without a subscription. That is Debian's security support followed by Debian LTS, and Ubuntu's standard support. Ubuntu's paid Expanded Security Maintenance doesn't count.
+
 | Platform | Supported until | What to know |
 |---|---|---|
-| Python 3.9 | Ended 31 October 2025: the Python project's security fixes ended | Support is removed in the next release. It only affects desktop installs that use a Mac's built-in Python. Those users install a current Python from python.org or a package manager. |
-| Python 3.10 and Ubuntu 22.04 | The end of Ubuntu 22.04's standard support, May 2027 (1 June 2027 for OCW) | The warning starts in March 2027. Support is removed in the first release after 1 June 2027. After that the minimums are Python 3.11, Ubuntu 24.04 and Debian 12. |
-| Debian 12 | The end of Debian LTS support, 30 June 2028 | |
-| Ubuntu 24.04 | The end of standard support, May 2029 | |
-| Debian 13 | The end of Debian LTS support, 30 June 2030 | |
-| Ubuntu 26.04 | The end of standard support, May 2031 | |
+| Python 3.9 | 31 October 2025: the Python project's security fixes ended | Support is removed in the next release. It only affects desktop installs that use a Mac's built-in Python. Those users install a current Python from python.org or a package manager. |
+| Python 3.10 and Ubuntu 22.04 | Standard support ends May 2027 | The warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12. |
+| Debian 12 | End of Debian LTS, 30 June 2028 | |
+| Ubuntu 24.04 | Standard support ends May 2029 | |
+| Debian 13 | End of Debian LTS, 30 June 2030 | |
+| Ubuntu 26.04 | Standard support ends May 2031 | |
 
 The dates are the vendors' own: [Python](https://devguide.python.org/versions/), [Ubuntu](https://ubuntu.com/about/release-cycle) and [Debian](https://wiki.debian.org/LTS). Python 3.10 stays supported only on Ubuntu 22.04, which keeps fixing its own copy until then. This page was last checked against them on 10 December 2026.
 

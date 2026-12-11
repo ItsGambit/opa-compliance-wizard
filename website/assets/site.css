@@ -269,7 +269,7 @@ html.no-js .theme-pick, html.no-js .copy-btn, html.no-js .menu-btn { display: no
 
 /* ── Product screenshots: framed cards, no fake browser chrome ──────────── */
 .shot { margin: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-shot); overflow: hidden; }
-.shot img { width: 100%; }
+.shot:not(.guide-shot) img { width: 100%; }
 .shot figcaption { font-size: 0.875rem; line-height: 1.45; color: var(--ink-2); padding: 10px 14px; border-top: 1px solid var(--line); background: var(--card); }
 /* One <picture> per theme; only the active theme's is displayed, and because every image is lazy the others are never fetched. */
 .shot picture { display: none; }
@@ -580,7 +580,7 @@ main:focus { outline: none; }
 .md .callout a { color: inherit; }
 
 .guide-shot { width: fit-content; max-width: 100%; }
-.guide-shot img { width: auto; max-width: 100%; }
+.guide-shot img { max-width: 100%; }   /* the width attribute sizes it: with width:auto an unloaded lazy picture collapsed to 0x0, so its Enlarge link had no size and keyboard focus landed on nothing visible */
 .guide-dl { padding: 14px 18px 6px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); }
 .guide-dl p + p { margin-top: 10px; }
 
