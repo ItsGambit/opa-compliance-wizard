@@ -1257,6 +1257,111 @@ def _migration_015_heat_map_rollup(conn):
     """)
 
 
+def _migration_016_change_history(conn):
+    """5.65.0: Change history. An INDEX over the sealed configuration snapshots, never a copy of their values: which objects OCW
+    tracks (history_objects), the last sealed copy of each tracked item and its hashes (history_items), one row per object and sealed
+    snapshot in which a change was seen (history_versions: pointers to the sealed items before and after, and a summary of field names
+    and counts), how far each kind has been derived (history_state), OCW's own log of reads that found a kind unchanged (history_reads),
+    the objects whose history must never be derived again (history_erasures) and per-environment settings (history_settings). Derived
+    data: everything but history_reads, history_erasures and history_settings can be rebuilt from the snapshots. New tables only, no
+    triggers or views, no foreign keys, nothing in an existing table changes, so the previous release ignores them and a code
+    rollback is safe (the next run of the new code catches up from the watermark)."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS history_objects (
+            environment_id    TEXT NOT NULL,
+            object_type       TEXT NOT NULL,
+            object_id         TEXT NOT NULL,
+            name              TEXT,
+            name_fold         TEXT,
+            state             TEXT NOT NULL,
+            first_seen_at     TEXT NOT NULL,
+            first_snapshot_id INTEGER NOT NULL,
+            first_is_baseline INTEGER NOT NULL,
+            last_change_at    TEXT,
+            versions_pruned   INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (environment_id, object_type, object_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_history_objects_name ON history_objects (environment_id, object_type, name_fold);
+        CREATE TABLE IF NOT EXISTS history_items (
+            environment_id    TEXT NOT NULL,
+            kind              TEXT NOT NULL,
+            item_key          TEXT NOT NULL,
+            object_type       TEXT NOT NULL,
+            object_id         TEXT NOT NULL,
+            part              TEXT NOT NULL,
+            item_sha          TEXT NOT NULL,
+            snapshot_id       INTEGER NOT NULL,
+            tracked_sha       TEXT NOT NULL,
+            capture_format    INTEGER NOT NULL DEFAULT 0,
+            present           INTEGER NOT NULL DEFAULT 1,
+            full_read_snapshot_id INTEGER,
+            PRIMARY KEY (environment_id, kind, item_key)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS idx_history_items_object ON history_items (environment_id, object_type, object_id);
+        CREATE TABLE IF NOT EXISTS history_versions (
+            version_id        INTEGER PRIMARY KEY,
+            environment_id    TEXT NOT NULL,
+            object_type       TEXT NOT NULL,
+            object_id         TEXT NOT NULL,
+            kind              TEXT NOT NULL,
+            snapshot_id       INTEGER NOT NULL,
+            change            TEXT NOT NULL,
+            is_marker         INTEGER NOT NULL DEFAULT 0,
+            seen_at           TEXT NOT NULL,
+            window_from       TEXT NOT NULL,
+            window_basis      TEXT NOT NULL,
+            sealed_window_from TEXT,
+            parts_json        TEXT NOT NULL,
+            summary_json      TEXT NOT NULL,
+            deriver_version   INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_history_versions_identity
+            ON history_versions (environment_id, object_type, object_id, snapshot_id);
+        CREATE INDEX IF NOT EXISTS idx_history_versions_feed
+            ON history_versions (environment_id, seen_at DESC, version_id DESC);
+        CREATE INDEX IF NOT EXISTS idx_history_versions_type_feed
+            ON history_versions (environment_id, object_type, seen_at DESC, version_id DESC);
+        CREATE TABLE IF NOT EXISTS history_state (
+            environment_id    TEXT NOT NULL,
+            kind              TEXT NOT NULL,
+            last_snapshot_id  INTEGER NOT NULL DEFAULT 0,
+            floor_snapshot_id INTEGER NOT NULL DEFAULT 0,
+            target_snapshot_id INTEGER NOT NULL DEFAULT 0,
+            status            TEXT NOT NULL,
+            deriver_version   INTEGER NOT NULL,
+            fail_count        INTEGER NOT NULL DEFAULT 0,
+            last_error_code   TEXT,
+            retry_at          TEXT,
+            updated_at        TEXT NOT NULL,
+            PRIMARY KEY (environment_id, kind)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS history_reads (
+            environment_id    TEXT NOT NULL,
+            kind              TEXT NOT NULL,
+            read_at           TEXT NOT NULL,
+            snapshot_id       INTEGER NOT NULL,
+            PRIMARY KEY (environment_id, kind, read_at)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS history_erasures (
+            environment_id    TEXT NOT NULL,
+            object_type       TEXT NOT NULL,
+            object_id         TEXT NOT NULL,
+            erased_at         TEXT NOT NULL,
+            PRIMARY KEY (environment_id, object_type, object_id)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS history_settings (
+            environment_id    TEXT PRIMARY KEY,
+            versions_kept     INTEGER NOT NULL DEFAULT 5,
+            user_history      INTEGER NOT NULL DEFAULT 1,
+            user_floor_snapshot_id INTEGER NOT NULL DEFAULT 0,
+            curated_since     TEXT,
+            rebuilt_at        TEXT,
+            prune_pending     INTEGER NOT NULL DEFAULT 0,
+            updated_at        TEXT NOT NULL
+        );
+    """)
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1273,6 +1378,7 @@ MIGRATIONS = {
     13: _migration_013_sync_runs_and_prune_history,
     14: _migration_014_sync_schedule_interval_hours,
     15: _migration_015_heat_map_rollup,
+    16: _migration_016_change_history,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -3688,7 +3794,8 @@ def list_orphaned_archives():
 
 
 # Every table holding one environment's archive, in purge order (children first).
-ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history")
+ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history",
+                  "history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings")
 
 
 def archive_has_rows(environment_id):

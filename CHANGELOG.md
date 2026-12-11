@@ -2,6 +2,11 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
+5.65.0 — **Change history for Okta policies and apps: what each one looked like before, what changed, and when (in progress).**
+Database change: one additive migration (16) adds seven tables for the change history index. Older versions ignore them, so rolling back to 5.64.0 is safe: nothing is lost, and the next run of this version catches up from where it stopped.
+- **Added (database).** The change history index. It is a finding aid over the sealed daily snapshots, not a second copy of them: it records which object changed, in which sealed snapshot, and a summary of the field names and counts that changed. It never stores a value; every value shown later is read from the sealed snapshot and re-checked against its sealed hash first. The index can be deleted and rebuilt at any time.
+- **Security and privacy.** The index holds an object's display name and no other value. Removing an environment's archive removes its history rows too, and a start-up check removes rows left behind by an older version's removal.
+
 5.64.0 — **Sign in to Okta with an OIDC app that is read-only by scope (a second way; the API token is unchanged).**
 No database change. Existing environments keep their API token and behave exactly as before. Rolling back to an earlier version is safe: it ignores the new settings and uses a stored API token if there is one.
 - **Added (sign-in choice).** Settings, Environments: each environment can choose how the tool signs in to Okta, the API token (the default, the simpler way) or an OIDC app. The tool makes the app's RSA key itself and keeps the private half in the server's credential store; you paste the public half into the app in Okta. A key is created as pending, tested, then promoted; the old key is deleted when the new one is used. Creating or promoting a key needs a fresh second factor on a server and is audited; so is switching the method.
