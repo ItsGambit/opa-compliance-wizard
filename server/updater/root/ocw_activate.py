@@ -121,6 +121,8 @@ ISSUE_STEP = "open an issue on the project's GitHub page"
 BUNDLE_STEP = "Download the support bundle (Audit Log, the upgrade.failed entry) and attach it to an issue on the project's GitHub page."
 # the same step when the application may be down (the service is stopped, or an operator is needed): nothing in it needs a page
 BUNDLE_STEP_SERVER = "Build the support bundle on the server (`sudo ocw-updater bundle`) and attach it to an issue on the project's GitHub page."
+INSTALL_METHODS = ("get-ocw", "release-folder")
+INSTALL_DOC = "https://github.com/ItsGambit/opa-compliance-wizard/blob/main/docs/upgrading.md#if-an-upgrade-says-it-needs-a-newer-installer"
 INSTALL_STEP = "From the unpacked release folder, run `sudo server/install.sh --refresh-updater`, then try again."
 STATUS_STEP = "`sudo ocw-updater status`"
 LOG_STEP = "`sudo ocw-updater status --report`"
@@ -200,7 +202,9 @@ REASON_TEXT = {
     "confirm_required": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
     "action_unsupported": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
     "prune_refused": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
-    "needs_install_sh": ("This change needs the installer.", "From the unpacked release folder, run `sudo server/install.sh` as the release notes say."),
+    "needs_install_sh": ("This change needs a newer installer on this server.",
+                         "From the unpacked release folder, run `sudo server/install.sh --refresh-updater` (on a server installed with get-ocw.sh, run get-ocw.sh "
+                         "with --refresh-updater and --version instead), then run `sudo ocw-updater clear-failure` and upgrade again."),
     "rollback_unavailable": ("There is no previous release to go back to, or the 24-hour rollback window has passed.",
                              "Nothing to do. Request the release you want instead."),
     "archive_damaged": ("The archive was found damaged after the previous version stopped, and could not be restored automatically.",
@@ -228,7 +232,25 @@ def updater_release(cfg):
     return m.group(1) if m else None
 
 
-def describe_reason(code, result=None, detail=None, installed=None, switched=False):
+def installer_step(method, version, need=None, have=None):
+    """(what happened, next step) for a `needs_install_sh` refusal: the comparison, then the exact command for how this server was
+    installed, then to clear the failure and upgrade again. Never the bare `sudo server/install.sh` (that is a full reinstall). When
+    the method was not recorded (a server installed before 5.63.0) both commands are named."""
+    folder = "`sudo server/install.sh --refresh-updater` from the unpacked release folder"
+    oneline = f"`sudo bash get-ocw.sh --refresh-updater --version {version}`"
+    if method == "get-ocw":
+        how = "Run " + oneline + "."
+    elif method == "release-folder":
+        how = "Run " + folder + " for " + version + "."
+    else:
+        how = "If this server was installed with get-ocw.sh, run " + oneline + "; if it was installed from an unpacked release folder, run " + folder + " for " + version + "."
+    text = f"{version} needs installer version {need} or newer; this server's installer is {have or 'not recorded'}." if need else \
+        "This change needs a newer installer on this server."
+    return text, (how + " It refreshes the updater's units and command and touches no data. Then run `sudo ocw-updater clear-failure` and "
+                  "upgrade again. Details: " + INSTALL_DOC)
+
+
+def describe_reason(code, result=None, detail=None, installed=None, switched=False, extra=None, method=""):
     """(reason_text, changed, next_step) for a reason code. `changed` follows what the run actually did (result), not the code:
     a refusal before the switch changed nothing, an automatic rollback put the previous release back, and only a rollback that
     failed (or a restore that was interrupted) leaves the server in a state an operator has to check."""
@@ -239,6 +261,8 @@ def describe_reason(code, result=None, detail=None, installed=None, switched=Fal
         text = "There was not enough free disk space " + detail[len("not enough free disk space "):] + "."
     elif code == "version_not_newer" and installed:
         text = f"This server already runs {installed} (the same or a newer version)."
+    elif code == "needs_install_sh" and isinstance(extra, dict) and extra.get("install_version"):
+        text, step = installer_step(method, str(extra["install_version"]), extra.get("install_need"), extra.get("install_have"))
     if code == "archive_damaged":
         changed = "The service is stopped so that nothing writes to the damaged archive."
         if installed in UNSAFE_VERSIONS:   # the run came from a release the updater never starts: it would refuse the restore
@@ -350,6 +374,8 @@ class Cfg:
         self.backend_port = int(c.get("backend_port", 8766))
         v = c.get("install_sh_version")
         self.install_sh_version = v if isinstance(v, str) else ""   # written by server/install.sh: the release it was last run from
+        m = c.get("install_method")   # written by server/install.sh (5.63.0): how this server was installed, to name the right command
+        self.install_method = m if m in INSTALL_METHODS else ""
         sites = c.get("second_gate_sites_dir")
         self.second_gate_sites_dir = sites if isinstance(sites, str) and sites.startswith("/") else "/etc/nginx/sites-available"
         self.faults = set()
@@ -966,7 +992,8 @@ class Updater:
                      {"version_from": self.st.get("version_from"), "version_to": self.st.get("version_to"), "how": how,
                       "signature": "verified" if self.st.get("signed_by") else "not checked", "key_id": self.st.get("signed_by"),
                       "sha256_prefix": (self.st.get("sha256") or "")[:12] or None, "updater_version": updater_release(self.cfg),
-                      "updater_marker": ACTIVATOR_VERSION, "action": self.st.get("action"),
+                      "updater_marker": ACTIVATOR_VERSION, "installer_version": self.cfg.install_sh_version or None,
+                      "install_method": self.cfg.install_method or None, "action": self.st.get("action"),
                       "schema_before": self.st.get("schema_before")},
                      "Started a %s from %s to %s." % (self.st.get("action") or "run", self.st.get("version_from"), self.st.get("version_to")))
 
@@ -1053,7 +1080,10 @@ class Updater:
                                     tier1_passed_at=facts["archive"].get("at"))
         facts["support"] = {"signature": "verified" if st.get("signed_by") else "not checked", "key_id": st.get("signed_by"),
                             "sha256_prefix": (st.get("sha256") or "")[:12] or None, "updater_version": updater_release(c),
-                            "updater_marker": ACTIVATOR_VERSION, "schema_before": st.get("schema_before")}
+                            "updater_marker": ACTIVATOR_VERSION, "installer_version": c.install_sh_version or None,
+                            "install_method": c.install_method or None, "schema_before": st.get("schema_before")}
+        if res not in ("completed",) and st.get("reason_code"):
+            facts["reason_code"] = st["reason_code"]
         self.rec("final_state", None, res in ("completed",), None, facts, ocw_report.RESULT_HEAD.get(facts["result"], ""))
         self.write_report_txt()
         self.st["report"] = {"run": self.st.get("correlation_id"), "result": facts["result"], "archive": facts["archive"].get("state")}
@@ -1512,6 +1542,29 @@ class Updater:
                 return os.path.realpath(value.strip())
         return None
 
+    def _venv_link_chain_problem(self, path, real_root):
+        """5.63.0: walk a link hop by hop WITHOUT resolving it, so a venv python built on top of another venv (Python 3.10 reports
+        the running venv's python as the base) is refused instead of being followed to /usr/bin: a chain that loops, or a hop
+        that lies under the install directory outside this release (for example <install>/current/.venv/bin/python, which points
+        at itself once `current` is switched). Returns a reason, or None."""
+        opts = {os.path.normpath(self.cfg.opt), os.path.realpath(self.cfg.opt)}   # OCW_OPT_DIR may itself be a link
+        seen, p = set(), path
+        for _ in range(40):
+            if not os.path.islink(p):
+                return None
+            if p in seen:
+                return "that loops back on itself"
+            seen.add(p)
+            t = os.readlink(p)
+            hop = os.path.normpath(t if os.path.isabs(t) else os.path.join(os.path.dirname(p), t))
+            where = os.path.realpath(os.path.dirname(hop))   # a hop through a linked directory is judged where it really is
+            for opt in opts:
+                if any(x == opt or x.startswith(opt + os.sep) for x in (hop, where)):
+                    if not (where == real_root or where.startswith(real_root + os.sep)) or hop.startswith(os.path.join(opt, "current") + os.sep):
+                        return "through the install directory (%s) instead of the system Python" % hop
+            p = hop
+        return "with too many hops"
+
     def check_venv(self, root):
         """The virtualenv is not in the manifest (pip built it), but it is walked too: no link may resolve outside the release
         directory (except a link in bin/ to the base interpreter: see _is_base_interpreter_link), no hard links, no setuid/setgid/group- or
@@ -1526,6 +1579,9 @@ class Updater:
                 rel = os.path.relpath(p, root).replace(os.sep, "/")
                 st = os.lstat(p)
                 if stat.S_ISLNK(st.st_mode):
+                    bad = self._venv_link_chain_problem(p, real_root)
+                    if bad:
+                        raise StepFailed("environment_unexpected", f"{rel} is a link {bad}", "staged")
                     target = os.path.realpath(p)
                     inside = target == real_root or target.startswith(real_root + os.sep)
                     interpreter = self._is_base_interpreter_link(root, rel, target)
@@ -1580,9 +1636,10 @@ class Updater:
                                                          "downtime_estimate_seconds", "nginx_template_changed", "expected_schema_version",
                                                          "migration_time_estimate_seconds", "nginx_change_required", "requires_install_sh", "install_sh_min_version") if k in manifest}
         self.st["downtime_estimate_seconds"] = manifest.get("downtime_estimate_seconds") or 60
-        self.check_install_sh(manifest, ver)
+        # recorded before any later check can refuse the release: the signature WAS verified, and the report must say so
         self.st["signed_by"] = info["key_id"]
         self.st["sha256"] = info["sha256"]
+        self.check_install_sh(manifest, ver)
         self._adoption = (info["adoption"], info["candidate_keys"])
         root = self.take_staged(ver)
         # The tree is now under releases/ (a directory only root can write): take it away from the staging account
@@ -1707,12 +1764,14 @@ class Updater:
         if have_t is not None and have_t >= need_t:
             return
         recorded = f"was last run from {have}" if have_t is not None else "has not recorded a version"
-        raise StepFailed("needs_install_sh", f"{ver} needs the systemd units, the ocw-updater command or server/install.sh from release {need} or newer, "
-                                             f"and install.sh {recorded} on this server. Unpack the release file for {ver} that you downloaded "
-                                             "(not the copy in the staging directory) and run `sudo server/install.sh --refresh-updater` from "
-                                             "that unpacked directory (on a server installed with get-ocw.sh, run "
+        raise StepFailed("needs_install_sh", f"{ver} needs installer version {need} or newer; this server's installer is "
+                                             f"{have if have_t is not None else 'not recorded'} (the systemd units, the ocw-updater command or "
+                                             f"server/install.sh changed in {need}; install.sh {recorded} on this server). Unpack the release "
+                                             f"file for {ver} that you downloaded (not the copy in the staging directory) and run "
+                                             "`sudo server/install.sh --refresh-updater` from that unpacked directory (on a server installed with get-ocw.sh, run "
                                              f"`sudo bash get-ocw.sh --refresh-updater --version {ver}` instead); it refreshes the units, the command and "
-                                             "the updater, records the version and touches no data. Then apply this release again.", "staged")
+                                             "the updater, records the version and touches no data. Then apply this release again.", "staged",
+                         {"install_need": str(need), "install_have": have if have_t is not None else "", "install_version": ver})
 
     def _second_gate_sites_where(self, lacks):
         """The names of the additional login gates' generated nginx sites (read-only, like check_second_gate_sites) whose
@@ -2286,14 +2345,26 @@ class Updater:
         self.rec("step.started", pre + "start", text="Starting the application")
         failed = []
         for u in self.units():
+            if label == "rollback":
+                # A release that crash-looped leaves systemd's failed state and its restart counter on the unit, and `stop` does not clear
+                # them. Clear them before the previous release starts, so its health check does not mistake the old count for its own.
+                self.host.run(["systemctl", "reset-failed", u + ".service"])
             ok, out = self.host.restart(u)
             if not ok:
                 failed.append(f"{u}: {out.strip()[-200:]}")
+        # The restart count right after OUR start: a restart by systemd after this point is what the health check looks for.
+        self._restarts_base = {u: self._nrestarts(u) for u in self.units()}
         self.st["restarted_at"] = iso(self.host.now())
         self.rec("step.finished", pre + "start", not failed, self.host.now() - t1, {"units": self.units(), "detail": "; ".join(failed)[:300]},
                  "Started %s" % ("the services" if not failed else "the services (some did not start)"))
         if failed:
             raise StepFailed("restart_failed", "a service did not restart: " + "; ".join(failed), "restarting")
+
+    def _nrestarts(self, unit):
+        try:
+            return int(self.host.unit_prop(unit, "NRestarts") or 0)
+        except ValueError:
+            return 0
 
     def _how_stopped(self, unit, ok):
         if not ok:
@@ -2559,9 +2630,10 @@ class Updater:
             if not ok:
                 return False, d
             self.host.sleep(0 if c.fast else 6)
-            bad = [f"{u} (NRestarts {self.host.unit_prop(u, 'NRestarts')})" for u in units
-                   if self.host.unit_prop(u, "NRestarts") not in ("0", "") or self.host.unit_prop(u, "ActiveState") != "active"]
-            return (not bad, "restarted by systemd: " + ", ".join(bad) if bad else f"{len(units)} units active, 0 restarts")
+            base = getattr(self, "_restarts_base", None) or {}
+            bad = [f"{u} (NRestarts {self.host.unit_prop(u, 'NRestarts')}, was {base.get(u, 0)} at the start)" for u in units
+                   if self._nrestarts(u) > base.get(u, 0) or self.host.unit_prop(u, "ActiveState") != "active"]
+            return (not bad, "restarted by systemd: " + ", ".join(bad) if bad else f"{len(units)} units active, 0 restarts since the start")
 
         def version():
             budget = self.health_budget(manifest, rollback)
@@ -2796,24 +2868,24 @@ class Updater:
             self.persist()
 
     # --- failure paths -----------------------------------------------------------------------------------
-    def say(self, code, detail=None):
+    def say(self, code, detail=None, extra=None):
         """Records what the run's outcome means in plain words (reason_text, changed, next_step) once result is set."""
         text, changed, step = describe_reason(code, self.st.get("result"), detail, self.st.get("version_from"),
                                                    switched=any(d.get("step") in ("switching", "restarting") for d in self.st.get("steps_done") or [])
-                                                   or self.st.get("step") in ("switching", "restarting"))
+                                                   or self.st.get("step") in ("switching", "restarting"), extra=extra, method=self.cfg.install_method)
         self.st.update(reason_text=text, changed=changed, next_step=step)
 
     def fail_before_switch(self, f):
         """Nothing was switched: leave the install exactly as it was."""
         self.st.update(result="failed", reason_code=f.code if f.code in REASONS else "internal_error", failed_step=f.step or self.st.get("step"),
                        error=str(f)[:500], settling=True)
-        self.say(self.st["reason_code"], str(f))
+        self.say(self.st["reason_code"], str(f), f.detail)
         self.st["failed_detail"] = f.detail
         name, label = self._REPORT_STEPS.get(self.st["failed_step"], (None, "The upgrade was refused"))
         why = self.st.get("reason_text") or ""
         if self.st["reason_code"] in ("internal_error", "interrupted") and str(f):
             why = (why + " " + str(f)[:300]).strip()
-        self.rec("step.finished", name, False, None, {"detail": why, "check": self.st["reason_code"]}, label)   # the report's WHY
+        self.rec("step.finished", name, False, None, {"detail": why, "check": self.st["reason_code"], "reason_code": self.st["reason_code"]}, label)   # the report's WHY
         self.page_off()
         self.persist()
         log("ERROR", f"upgrade refused or failed before switching: {f.code}: {f}")

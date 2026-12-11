@@ -196,6 +196,53 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
 
+### If an upgrade says it needs a newer installer
+
+The refusal `needs_install_sh` ("X.Y.Z needs installer version X.Y.Z or newer; this server's installer is A.B.C") means the release changed
+something only the installer replaces (the systemd units or the `ocw-updater` command). Nothing was changed on the server. Run the command that
+matches how the server was installed (the report and `ocw-updater status` say which):
+
+| Installed with | Run, on the server |
+|---|---|
+| the one-line installer (`get-ocw.sh`) | `sudo bash get-ocw.sh --refresh-updater --version X.Y.Z` |
+| an unpacked release folder | `sudo server/install.sh --refresh-updater` from the folder of release X.Y.Z |
+
+If you run `sudo server/install.sh --refresh-updater` by hand from the cached release folder on a server installed with `get-ocw.sh`, the install is recorded as a release-folder install, and a later refusal then names the folder command; run the `get-ocw.sh` command once to record it again.
+
+Then `sudo ocw-updater clear-failure` and upgrade again. Do not run `sudo server/install.sh` without `--refresh-updater`: that is a full reinstall.
+The refresh touches no data. A server installed before 5.63.0 did not record how it was installed, so its report names both commands; the next
+refresh records it. `sudo ocw-updater status` shows "installer X (method)" on its updater line.
+
+### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
+
+On Python 3.9 or 3.10 (Ubuntu 22.04, Debian 11) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the
+running one, the link pointed at itself after the switch, the service failed to start and the upgrade was rolled back. 5.63.0 fixes this, **but the
+staging step of the upgrade into 5.63.0 is run by the version you have installed, so the fix only helps upgrades from 5.63.0 on.** Servers on Python
+3.11 or newer (Ubuntu 24.04, Debian 12 and 13) are not affected and need nothing. To check, on the server:
+
+```bash
+/opt/opa-compliance-wizard/current/.venv/bin/python --version
+```
+
+If it prints `Python 3.9.x` or `Python 3.10.x` (use the folder you installed to, if it is not the default), do the steps below once before upgrading to 5.63.0:
+
+1. Open a drop-in for the staging service: `sudo systemctl edit ocw-stage@.service`. Paste exactly this into the editor (it works for any 3.x minor
+   version, because it runs the installed release's own Python and puts that release's packages on the staging program's path only), then save and close it:
+
+   ```ini
+   [Service]
+   ExecStart=
+   ExecStart=/bin/sh -c "V=/opt/opa-compliance-wizard/current/.venv; exec \"$$(readlink -f $$V/bin/python)\" -c \"import sys, runpy; sys.path.insert(1, sys.argv[2]); sys.argv[1:] = sys.argv[1:2]; runpy.run_module('server.updater.stage', run_name='__main__', alter_sys=True)\" %i $$V/lib/python3.*/site-packages"
+   ```
+2. Stage and apply as usual: `sudo ocw-updater stage 5.63.0`, then `sudo ocw-updater apply 5.63.0` (or approve it on the Updates page).
+3. When the upgrade has finished, remove the drop-in: `sudo systemctl revert ocw-stage@.service`. If you leave it in place, later staging would run with
+   the old release's packages. Later upgrades need nothing else.
+
+The one-line installer cannot do this for you: on a server that already has the upgrade layout, `get-ocw.sh` leaves the installed release alone, and `--refresh-updater` replaces only the updater, the units and the `ocw-updater` command, not the release the service runs.
+
+If an upgrade was already tried and rolled back, run `sudo ocw-updater status --report`, then `sudo ocw-updater clear-failure`, and follow the steps above.
+If the report says the upgrade could not be rolled back automatically, run `sudo ocw-updater status` and send the support bundle before doing anything else.
+
 ### Upgrading to 5.62.0: Folder Builder is an add-on
 
 **Before upgrading a server to 5.62.0, run `sudo server/install.sh --refresh-updater` from the 5.62.0 download (with the one-line installer: `sudo bash get-ocw.sh --refresh-updater --version 5.62.0`).** Every existing server needs this, with or

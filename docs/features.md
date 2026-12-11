@@ -289,6 +289,17 @@ Nothing is drawn below an "in Okta only" group: not in Find, the List, the CSV, 
 than 25,000, the Everyone group, a failed read), the people it feeds are shown as "not known (members not read)" and are neither flagged for review nor counted
 as "in Okta only".
 
+**The drawing, in lanes (5.63.0).** The map is one lane per kind over the width of the page, with a pinned heading row and an "In Okta" and "In OPA" band.
+Each item is a card: the first line is a sample of the link into it and its words, then the full name (wrapped over up to three lines; longer names keep their
+start and end, and the whole name is in the tooltip and the details), then what it is. Round corners are Okta, square corners are OPA. The start and the first
+path are at the top left. An Okta group and the OPA group of the same name, joined by a push, are one card across the Okta | OPA line; each half is a tree item of
+its own. Leaves that share a link are one stack ("SSH, admin, 214 servers") with "Show 25 more" and "Find in these N" inside it; on a wide page a long list of
+resources is a small table (Name, Kind, Project, Resource group). The summary, the "to review" chip (it steps through the items and says what each is) and Find in
+this map (with Previous and Next path buttons) share one bar. Details dock under the map, sticky to the bottom of the window, or sit beside it on a wide screen in
+three widths (left and right arrow keys move between them); the width is the only thing kept in this browser (no names, no e-mail addresses, no starts), under an anonymous key; it is removed at Log out and the next time the Access map is opened by a different
+person on the same browser (a salted hash of the sign-in's opaque identifier is kept, never a name or an e-mail address). Below about 900 px of map width the tree is an indented outline (44 px targets, indent capped at four levels). Exports draw
+the same lanes with every name wrapped in full. Same data, routes, paging and tree keyboard model as 5.62.2. The opening walk draws the chain to its end within a budget of 40 nodes, where a stack counts as one node, and also stops at 150 drawn rows and opens at most 8 branches at a time.
+
 **Resource groups and projects as starts (5.62.2).** Start from can also be a **Resource group** or a **Project**. *What it can reach* draws the resource group's
 projects, and a project's servers, secret folders and other resources that a policy names (only items the sealed scan knows are drawn: the hierarchy comes from
 the OPA scan's resource groups, projects and the resolved resources, not from a separate listing of everything in OPA). *Who can reach it* draws every policy that

@@ -43,6 +43,7 @@ import time
 from pathlib import Path
 
 from . import addon_verify as addonlib
+from . import baseinterp
 from . import check
 from . import keys as keylib
 from . import verify as verifylib
@@ -264,7 +265,10 @@ def stage(version):
         lock = target / "requirements.lock"
         if not lock.exists():
             raise StageError("pip_failed", "the release has no requirements.lock, so a hash-checked install is impossible")
-        base_python = getattr(sys, "_base_executable", None) or sys.executable
+        try:   # never the venv's own python: on Python 3.10 sys._base_executable is that (5.63.0)
+            base_python = baseinterp.base_interpreter([str(opt)])
+        except baseinterp.BaseInterpreterError as exc:
+            raise StageError("stage_failed", str(exc))
         venv = target / ".venv"
         subprocess.run([base_python, "-m", "venv", str(venv)], check=True, capture_output=True, text=True, timeout=600)
         env = dict(os.environ, PIP_DISABLE_PIP_VERSION_CHECK="1", PIP_NO_INPUT="1")

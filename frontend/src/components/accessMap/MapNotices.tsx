@@ -8,10 +8,12 @@ export interface Notice { id: string; testId: string; node: ReactNode }
 export function MapNotices({ notices, compact }: { notices: Notice[]; compact: boolean }) {
   const [open, setOpen] = useState(false)
   if (notices.length === 0) return null
-  const collapsed = compact && !open
+  // two or more notes are one line on every screen ("3 notes about this map", Show): the map starts where the reader's eyes are
+  const collapsible = compact || notices.length >= 2
+  const collapsed = collapsible && !open
   return (
     <section className="card p-0 text-xs border-warn/40 bg-warn/10" aria-label="Notes about this map" data-testid="map-notices">
-      {compact && (
+      {collapsible && (
         <div className="flex items-center justify-between gap-2 px-3 py-1">
           <span className="font-semibold">{notices.length === 1 ? '1 note about this map' : `${notices.length} notes about this map`}</span>
           <button type="button" className="btn-secondary min-h-11 !text-xs" aria-expanded={open} aria-controls="amap-notices-list" onClick={() => setOpen(o => !o)}>

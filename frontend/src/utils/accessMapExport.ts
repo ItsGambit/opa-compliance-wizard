@@ -1,5 +1,6 @@
 // Access map exports (5.62.0): the image, the PDF and the CSV. Pure parts here (counts that reconcile, the CSV rows, the evidence text,
 // the size caps, the light palette); the browser parts (canvas, print window) are in components/accessMap/mapExport.ts.
+import { countedOf } from './accessMapText'
 import type { MapDir, MapKind, MapNode, MapPathRow, MapSnapshots, MapTotals } from '../types/accessMap'
 import { CONFIG_SENTENCE, KIND_PLURAL, plural } from './accessMapText'
 import { toCsv, type ExportSection } from './export'
@@ -25,7 +26,7 @@ export const LIGHT_TOKENS: Record<string, string> = {
   '--color-border': '#DCE0E6', '--color-border-sub': '#E8EBF0', '--color-border-input': '#80879A', '--color-text': '#16191F', '--color-text-dim': '#4A5261',
   '--color-text-faint': '#646A7C', '--color-accent': '#1662DD', '--color-accent-text': '#1458C6', '--color-accent-dim': '#E8F0FD', '--color-accent-border': '#B7CEF6',
   '--color-focus': '#1662DD', '--color-warn': '#8A5A00', '--color-warn-soft': '#FBF0D9', '--color-s1': '#2A78D6', '--color-s3': '#199E70',
-  '--map-ground': '#FBFCFD', '--map-link': '#6B7385', '--map-warn': '#A86A00', '--map-grant': '#7A4FD0',
+  '--map-ground': '#FBFCFD', '--map-link': '#6B7385', '--map-warn': '#A86A00', '--map-grant': '#7A4FD0', '--map-push': '#15875F', '--map-contain': '#566070',
 }
 
 export interface KindCount { kind: MapKind; label: string; drawn: number; notDrawn: number; total: number }
@@ -34,9 +35,9 @@ export interface KindCount { kind: MapKind; label: string; drawn: number; notDra
 export function reconcileCounts(totals: MapTotals, drawn: Record<MapKind, number>): KindCount[] {
   const order: MapKind[] = ['user', 'okta_group', 'group', 'policy', 'resource']
   return order
-    .filter(k => (totals.distinct[k] ?? 0) > 0)
+    .filter(k => countedOf(totals, k) > 0)
     .map(k => {
-      const total = totals.distinct[k] ?? 0
+      const total = countedOf(totals, k)       // groups and policies on a counted path, as on screen
       const d = Math.min(drawn[k] ?? 0, total)
       return { kind: k, label: KIND_PLURAL[k], drawn: d, notDrawn: total - d, total }
     })

@@ -158,7 +158,7 @@ modes=$(for f in preview.php preview-token; do stat -f '%Lp' "$T/home/ocw-site/c
 php -r '$c = require $argv[1]; exit(is_array($c) && $c["hash"] === $argv[2] && $c["origin"] === "https://www.example.com" && strlen($c["salt"]) === 64 && $c["salt"] !== file_get_contents($argv[3]) ? 0 : 1);' "$T/home/ocw-site/config/preview.php" "$HASHV" "$T/home/ocw-site/config/preview-token" && ok "preview.php is valid PHP with the hash, the address and its own salt" || bad "preview.php content"
 grep -q "$tok1" "$T/home/$WEB/.htaccess" && ! grep -q 'PREVIEW_TOKEN_NONE' "$T/home/$WEB/.htaccess" && ok "preview-set (gate on) rendered the .htaccess with the token" || bad "rendered .htaccess"
 [ "$(stat -f '%Lp' "$T/home/$WEB/.htaccess" 2>/dev/null || stat -c '%a' "$T/home/$WEB/.htaccess")" = 644 ] && ok "the rendered .htaccess is readable by the web server (644)" || bad ".htaccess mode"
-ls -A "$T/home/ocw-site" "$T/home/ocw-site/config" | grep -q '\.htaccess\.\|\.preview\.' && bad "a temp file was left behind" || ok "no temp file is left behind"
+tmpleft=$(find "$T/home/ocw-site" "$T/home/ocw-site/config" -maxdepth 1 \( -name '.htaccess.*' -o -name '*.preview.*' -o -name '.preview.*' \) -print -quit); [ -n "$tmpleft" ] && bad "a temp file was left behind" || ok "no temp file is left behind"
 [ "$before_out" = "$(outside_sum)" ] && ok "preview-set changed nothing outside the site folder and the web root" || bad "preview-set changed something outside"
 runp preview-status "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "token=yes" ] && ok "preview-status: password set" || bad "preview-status after"
 runp preview-token "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "$tok1" ] && ok "preview-token prints the token and nothing else" || bad "preview-token"

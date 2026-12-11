@@ -16,3 +16,22 @@ describe('List sorting scope (QA M9)', () => {
     expect(screen.getByRole('columnheader', { name: /Grant/ })).toBeTruthy()
   })
 })
+
+describe('List of a resource group (5.63.0)', () => {
+  const holds = (project: string, n: number): MapPathRow => ({ paths: n, review: false, leaf: { kind: 'resource', count: n, by_kind: { Server: n }, sample: ['web-01'], review: 0 },
+    chain: [{ key: 'resource:rg1', kind: 'resource', id: 'rg1', label: 'Production Infrastructure', sub: 'Resource group', link: null },
+      { key: `resource:${project}`, kind: 'resource', id: project, label: project, sub: 'Project', link: { kind: 'contains', caption: 'contains', reason: '', review: false } }] })
+  const props = { dir: 'out' as const, totals, rootLabel: 'Production Infrastructure', hasOkta: false, reviewOnly: false, onReviewOnly: () => undefined, hasMore: false, onMore: () => undefined, loading: false, onOpenNode: () => undefined }
+
+  it('on a phone each row is named by its project, not by the resource group every row is under', () => {
+    render(<MapList rows={[holds('gateways', 8), holds('prod-linux-fleet', 136)]} compact {...props} />)
+    const heads = screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent)
+    expect(heads).toEqual(['gateways', 'prod-linux-fleet'])
+  })
+  it('on a wide screen the table has a Project column, not the empty policy columns', () => {
+    render(<MapList rows={[holds('gateways', 8), holds('prod-linux-fleet', 136)]} compact={false} {...props} />)
+    expect(screen.getByRole('columnheader', { name: /Project/ })).toBeTruthy()
+    expect(screen.queryByRole('columnheader', { name: /OPA group/ })).toBeNull()
+    expect(screen.getByText('prod-linux-fleet')).toBeTruthy()
+  })
+})

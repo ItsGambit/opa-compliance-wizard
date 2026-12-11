@@ -215,7 +215,7 @@ export function isSettingsLockedError(err: unknown): boolean {
 // true for a verified admin, and for the operator of a local-mode run (no
 // login gate there; the server exempts it). is_admin stays the verified-admin
 // flag (Access Control needs the hosted step-up flow, so it keys off that).
-export function fetchWhoami(): Promise<{ email: string | null; is_local: boolean; is_admin: boolean; can_admin?: boolean; data_location_notice?: string | null }> {
+export function fetchWhoami(): Promise<{ email: string | null; /** 5.63.0: the gate's opaque subject of the caller (never an address); null in local mode. */ sub?: string | null; is_local: boolean; is_admin: boolean; can_admin?: boolean; data_location_notice?: string | null }> {
   return apiFetch('/api/whoami')
 }
 

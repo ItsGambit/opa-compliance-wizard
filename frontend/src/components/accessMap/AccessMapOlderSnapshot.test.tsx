@@ -149,8 +149,8 @@ describe('the summary always says something once totals exist', () => {
         expect(text).not.toMatch(/undefined|NaN|null/)
       }
     }
-    expect(summaryText({ rows: 1, paths: 17, review_rows: 0, distinct: D({ policy: 1, resource: 17 }) }, roots[3], 'out')).toBe('17 resources. Each counted once.')
-    expect(summaryText({ rows: 1, paths: 9, review_rows: 0, distinct: D({ user: 9, okta_group: 1, group: 1, policy: 1 }) }, roots[3], 'in')).toBe('1 OPA group, 1 Okta group, 9 people. Each counted once.')
+    expect(summaryText({ rows: 1, paths: 17, review_rows: 0, distinct: D({ policy: 1, resource: 17 }) }, roots[3], 'out')).toBe('Policy has configured paths to 17 resources. Each counted once.')
+    expect(summaryText({ rows: 1, paths: 9, review_rows: 0, distinct: D({ user: 9, okta_group: 1, group: 1, policy: 1 }) }, roots[3], 'in')).toBe('9 people have a configured path to Policy, through 1 OPA group and 1 Okta group. Each counted once.')
   })
 })
 
@@ -188,6 +188,8 @@ describe('one notice area (QA M1)', () => {
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: '2027-05-01' }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     const area = await screen.findByTestId('map-notices')
     expect(screen.getAllByTestId('map-notices')).toHaveLength(1)
+    expect(area.textContent).toContain('3 notes about this map')              // two or more notes are one line on every screen
+    fireEvent.click(within(area).getByRole('button', { name: /Show/ }))
     for (const id of ['map-future-note', 'map-data-note', 'map-unmatched-push']) expect(area.contains(screen.getByTestId(id))).toBe(true)
     expect(within(screen.getByTestId('map-future-note')).getByRole('button', { name: 'Show today' })).toBeTruthy()
     expect(within(screen.getByTestId('map-data-note')).getByRole('button', { name: /Scan now/ })).toBeTruthy()
@@ -232,7 +234,7 @@ describe('the opening budget (spec: at most 40 nodes)', () => {
     const items = await run(1440)
     expect(items.length).toBeLessThanOrEqual(40)
     expect(items.length).toBe(1 + 4)      // the root and its 4 projects: the first screen shows the start and every project
-    expect(screen.getByTestId('junction-resource:b').textContent).toContain('136 items')
+    expect(screen.getByTestId('node-resource:b').textContent).toContain('136 items')      // the closed count is on the card
     expect(items.find(i => i.textContent === 'project-b')!.getAttribute('aria-expanded')).toBe('false')
   })
   it('the same on a phone: the budget holds at every screen size', async () => {

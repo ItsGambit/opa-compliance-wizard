@@ -5118,6 +5118,9 @@ class Handler(SimpleHTTPRequestHandler):
                 import audit_store
                 return self._send_json(200, {
                     "email": email, "is_local": email is None,
+                    # 5.63.0: the caller's own opaque subject from the gate (never an e-mail address), so the browser can tell, without keeping a name, that
+                    # a different person signed in. Local mode has none. It is returned only to the person it names.
+                    "sub": None if owner_key == LOCAL_OWNER_KEY_HEADER else owner_key,
                     # 5.59.0: when this version was first started here (Settings > About shows it to everyone who can sign in).
                     "installed_at": (obs_health.get().installed_info().get("at") if obs_health.get() is not None else None),
                     "is_admin": _is_admin_from_headers(self.headers),
