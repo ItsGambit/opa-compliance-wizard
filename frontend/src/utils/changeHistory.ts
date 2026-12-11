@@ -13,7 +13,7 @@ export const CHANGE_FILTER_LABELS = { added: 'Added', changed: 'Changed', remove
 export const RANGES = [{ value: '24h', label: '24 hours', days: 1 }, { value: '7d', label: '7 days', days: 7 }, { value: '30d', label: '30 days', days: 30 }, { value: '90d', label: '90 days', days: 90 }] as const
 export type HistoryRange = typeof RANGES[number]['value'] | 'custom'
 
-const SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
+const SHORT: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }   // 24-hour: one line per window in a table cell
 
 /** "9 Dec, 06:01" in the viewer's zone. */
 export function shortTime(iso: string | null | undefined): string {
@@ -94,25 +94,27 @@ export function eventWords(e: Pick<HistoryEvent, 'event_type'>): string {
   return EVENT_WORDS[e.event_type] ?? e.event_type
 }
 
-/** A sentence for a pair of states from the diff's operations: "Rules: 1 added, 1 changed. Changed: Status." (field names and counts). */
+/** Sentences for a pair of states from the diff's operations (counts and field names, zero counts left out): "Status changed. Rules: 1 added, 1 changed. Mapped apps: 1 added." */
 export function describeOps(ops: HistoryOp[], unknown: string[] = []): string {
   const bits: string[] = []
   const fields = Array.from(new Set(ops.filter(o => o.section === 'core' && o.field).map(o => fieldLabel(o.field!))))
-  if (fields.length) bits.push(`${fields.join(', ')} changed`)
-  for (const [section, label] of [['rules', 'Rules'], ['app_ids', 'Apps'], ['groups', 'Groups'], ['direct_users', 'Direct users']] as const) {
+  if (fields.length) bits.push(`${fields.length === 1 ? fields[0] : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`} changed`)
+  for (const [section, label] of [['rules', 'Rules'], ['app_ids', 'Mapped apps'], ['groups', 'Assigned groups'], ['direct_users', 'Direct users']] as const) {
     const mine = ops.filter(o => o.section === section)
-    if (!mine.length) continue
-    const count = (op: string) => mine.filter(o => o.op === op).length
-    if (section === 'rules') {
-      const parts = (['added', 'changed', 'removed'] as const).filter(op => count(op)).map(op => `${count(op)} ${op}`)
-      const moved = count('moved')
-      bits.push(`${label}: ${parts.join(', ') || 'no counted change'}${moved ? `; ${moved} moved, not counted` : ''}`)
-    } else {
-      bits.push(`${label}: +${count('added')} / -${count('removed')}${count('changed') ? `, ${count('changed')} changed` : ''}`)
-    }
+    const parts = (['added', 'changed', 'removed', 'moved'] as const).map(op => [op, mine.filter(o => o.op === op).length] as const).filter(([, n]) => n > 0).map(([op, n]) => `${n} ${op}`)
+    if (parts.length) bits.push(`${label}: ${parts.join(', ')}${section === 'rules' && mine.some(o => o.op === 'moved') ? ' (moves are not counted as changes)' : ''}`)
   }
-  if (unknown.length) bits.push(`${unknown.map(u => sectionLabel(u)).join(', ')} not fully read`)
-  return bits.length ? bits.join('. ') + '.' : 'No tracked field differs between these two versions.'
+  if (unknown.length) bits.push(`${unknown.map(u => sectionLabel(u)).join(', ')} could not be compared`)
+  return bits.length ? bits.join('. ') + '.' : 'No tracked setting differs between these two versions.'
+}
+
+/** Okta read error codes in words (the same wording on the feed's gap note and the Settings card). */
+export function errorWords(code: string | null | undefined, status?: string): string {
+  if (status === 'refused') return 'Okta refused it'
+  if (code === 'timed_out') return 'it ran out of time'
+  if (code === 'rate_limited') return 'Okta rate-limited it'
+  if (code === 'capture_failed' || code === 'store_failed') return 'the read failed'
+  return 'it did not complete'
 }
 
 const FIELD_LABELS: Record<string, string> = {

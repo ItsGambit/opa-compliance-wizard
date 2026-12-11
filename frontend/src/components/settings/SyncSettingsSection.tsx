@@ -212,6 +212,17 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
     // 'fresh' -- nothing further to do, tonight's scheduled run starts the archive
   }
 
+  // what differs from the saved schedule, by name: the save bar says so while something is unsaved (and stays out of the way otherwise)
+  const dirtyNames = [
+    enabled !== initial.enabled && 'Scheduled refresh',
+    (intervalHours.trim() !== (initial.interval_hours != null ? String(initial.interval_hours) : '') || (!intervalHours.trim() && runTime !== initial.run_time)) && 'Refresh time',
+    ingestionScope !== initial.ingestion_scope && 'What to ingest',
+    retentionDays.trim() !== (initial.retention_days != null ? String(initial.retention_days) : '') && 'Retention (days)',
+    retentionMaxSizeMb.trim() !== (initial.retention_max_size_mb != null ? String(initial.retention_max_size_mb) : '') && 'Max size',
+    appsPoliciesCapture !== (initial.okta_apps_policies_capture !== false) && 'Okta apps, policies and groups capture',
+    versionsKept.trim() !== String(initial.change_history_versions_kept ?? 5) && 'Versions kept per object',
+  ].filter((x): x is string => !!x)
+
   const state = job.status?.sync_state
   const isRunning = job.phase === 'running' || job.phase === 'starting'
 
@@ -247,11 +258,11 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                   </label>
                   <p id={`${env.id}-apps-policies-help`} className="text-xs text-text-faint mt-1">
                     On: each refresh reads Okta's policies, apps, devices, the groups and users they name, and the group rules and the groups pushed to Okta Privileged Access with their members (names, e-mail addresses and device names), at most once a day, and stores a copy only when it changed. Reading group push needs an Okta role that can view it; if the token's role cannot, that part is skipped and says so.
-                    Off: nothing is read and nothing new is stored; what is already stored is kept and can still be viewed.
+                    Off: nothing is read and nothing new is stored; what is already stored is kept and can still be viewed. Change history needs this capture: turn it off and Okta history pauses too.
                   </p>
                 </div>
 
-                <div className="card p-3"><h3 className="mb-2 text-sm font-semibold text-text">Change history</h3><VersionsKeptField id={`${env.id}-versions-kept`} value={versionsKept} saved={initial.change_history_versions_kept ?? 5} onChange={setVersionsKept} environment={env.name} disabled={!canEditSettings} /></div>
+                <div className="border-t border-border-sub pt-3"><h3 className="mb-2 text-sm font-semibold text-text">Change history</h3><VersionsKeptField id={`${env.id}-versions-kept`} value={versionsKept} saved={initial.change_history_versions_kept ?? 5} onChange={setVersionsKept} environment={env.name} disabled={!canEditSettings} /></div>
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>
@@ -453,7 +464,8 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                 </div>
               </div>
 
-              <div className="sticky bottom-0 z-10 -mx-5 -mb-5 mt-5 flex justify-end gap-2 border-t border-border bg-bg-card px-5 py-3">
+              <div className={`${dirtyNames.length ? 'sticky bottom-0 z-10 ' : ''}-mx-5 -mb-5 mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-card px-5 py-3`}>
+                {dirtyNames.length > 0 && <p role="status" className="mr-auto text-[0.8125rem] text-text-dim">{dirtyNames.length} {dirtyNames.length === 1 ? 'change' : 'changes'} not saved: {dirtyNames.join(', ')}</p>}
                 <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
                 {/* Save waits for the sync status to have loaded: the first-run
                     prompt keys off is_first_sync, and saving before that answer
@@ -526,7 +538,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
             </>
           )}
     </div>
-    {!firstRunPrompt && <ChangeHistoryPanel environment={env.name} canEdit={canEditSettings} />}
+    {!firstRunPrompt && <ChangeHistoryPanel environment={env.name} canEdit={canEditSettings} captureOn={appsPoliciesCapture} />}
     </div>
   )
 }

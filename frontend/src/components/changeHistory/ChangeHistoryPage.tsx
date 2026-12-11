@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef } from 'react'
 import { Download, History, Loader2, RefreshCw } from 'lucide-react'
 import { useEnvironments, useChangeHistoryFeed } from '../../api/hooks'
 import { downloadChangeHistory } from '../../api/client'
+import { useChangeHistoryRefresh } from '../../hooks/useChangeHistoryRefresh'
 import { useRefreshActions, useRefreshStatus } from '../../hooks/useRefresh'
 import { toast } from '../../hooks/useToast'
 import type { ApiErrorBody } from '../../types'
@@ -37,8 +37,12 @@ export function ChangeHistoryPage({ history, navigate }: { history?: HistoryRout
   return <Feed environment={environment} h={h} navigate={navigate} />
 }
 
+/** The version whose row opened the object page: focus goes back to its button when the feed returns (and to the page's heading on the way in). */
+let lastOpenedVersion: number | null = null
+
 function Feed({ environment, h, navigate }: { environment: string; h: HistoryRoute; navigate: (h: HistoryRoute | undefined) => void }) {
-  const queryClient = useQueryClient()
+  const exportRef = useRef<HTMLButtonElement | null>(null)
+  useChangeHistoryRefresh(environment)
   const range = useMemo(() => rangeQuery(h), [h.range, h.from, h.to]) // eslint-disable-line react-hooks/exhaustive-deps
   const query: Omit<HistoryQuery, 'cursor'> = useMemo(() => ({ type: h.type ?? undefined, change: h.change ?? undefined, q: h.q || undefined, ...range, limit: 50 }), [h.type, h.change, h.q, range])
   const feed = useChangeHistoryFeed(environment, query)
@@ -57,6 +61,12 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
   const building = strip?.history.state === 'building'
   const failed = strip?.history.state === 'failed'
 
+  // coming back from an object: focus its row's button again, so a keyboard or screen-reader user is where they were
+  useEffect(() => {
+    if (lastOpenedVersion === null || !items.length) return
+    const el = document.querySelector<HTMLElement>(`[data-version-id="${lastOpenedVersion}"]`)
+    if (el) { el.focus(); lastOpenedVersion = null }
+  }, [items])
   const patch = (p: Partial<HistoryRoute>) => navigate({ ...h, ...p, object: null, version: null })
   const exportCsv = async () => {
     setBusy(true)
@@ -66,7 +76,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
       toast({ title: 'Could not download the CSV', description: (e as Error & { body?: ApiErrorBody }).message, variant: 'error' })
     } finally { setBusy(false) }
   }
-  const readNow = () => { void start(['okta']).then(() => queryClient.invalidateQueries({ queryKey: ['change_history'] })) }
+  const readNow = () => { void start(['okta']) }   // the lists are asked again when the read finishes (useChangeHistoryRefresh)
   const exportItems = [
     { key: 'csv', label: busy ? 'Preparing the CSV…' : 'Download CSV (the list as shown)', disabled: busy || !rows.length, onSelect: () => void exportCsv() },
     { key: 'info', label: 'What is in an export', separated: true, onSelect: () => setInfoOpen(true) },
@@ -75,11 +85,11 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
   return (
     <div className="flex flex-col gap-4">
       <PageHeader group="Evidence" title="Change history" subtitle={SUBTITLE}
-        actions={<ActionMenu label="Export" menuLabel="Export" buttonContent={<><Download size={14} aria-hidden="true" /> Export</>} items={exportItems} buttonClassName="btn-secondary" />}
+        actions={<ActionMenu triggerRef={exportRef} label="Export" menuLabel="Export" buttonContent={<><Download size={14} aria-hidden="true" /> Export</>} items={exportItems} buttonClassName="btn-secondary" />}
         primary={<button type="button" className="btn-secondary" onClick={readNow} disabled={running}>
           {running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} {running ? 'Reading…' : 'Read Okta now'}
         </button>} />
-      <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
+      <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} returnFocusRef={exportRef} />
 
       {feed.isLoading && <div className="card p-4 text-sm text-text-faint" role="status">Loading the change history…</div>}
       {feed.isError && <div className="card p-4 text-sm text-loss" role="alert">{(feed.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load the change history.'}</div>}
@@ -104,7 +114,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
         <>
           {building && <Note tone="info" role="status">History is being built from the earlier reads. The list fills in as it goes; it is complete when this note goes away.</Note>}
           {failed && <Note tone="warn" role="alert">History could not be updated after the last read. The list shows what was derived before; it tries again by itself. The reads themselves are unaffected.</Note>}
-          <HistoryStrip strip={strip} total={first?.total} totalCapped={first?.total_capped} />
+          <HistoryStrip environment={environment} strip={strip} total={first?.total} totalCapped={first?.total_capped} />
           <FeedFilters route={h} onChange={patch} />
           {items.length === 0 ? (
             <section className="card flex flex-col items-center gap-3 px-6 py-10 text-center" aria-labelledby="ch-empty">
@@ -120,7 +130,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
             </section>
           ) : (
             <>
-              <FeedList items={items} onOpen={r => navigate({ ...h, object: { type: r.object_type, id: r.object_id }, version: r.version_id })} />
+              <FeedList items={items} onOpen={r => { lastOpenedVersion = r.version_id; navigate({ ...h, object: { type: r.object_type, id: r.object_id }, version: r.version_id }) }} />
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-text-dim">
                 <span aria-live="polite">Showing {rows.length.toLocaleString()} of {first?.total.toLocaleString()}{first?.total_capped ? '+' : ''} changes</span>
                 {feed.hasNextPage && <button type="button" className="btn-secondary" onClick={() => void feed.fetchNextPage()} disabled={feed.isFetchingNextPage}>{feed.isFetchingNextPage ? 'Loading…' : 'Show 50 more'}</button>}

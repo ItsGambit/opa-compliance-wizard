@@ -58,7 +58,7 @@ export interface HistoryStrip {
   kinds: Record<string, HistoryKindRead>
   gaps: HistoryGap[]
   longest_gap: { hours: number; from: string; to: string } | null
-  history: { state: 'ready' | 'building' | 'failed'; counts: HistoryCounts; updated_at: string | null; kinds: Record<string, HistoryKindState> }
+  history: { state: 'ready' | 'building' | 'failed'; updated_at: string | null; kinds: Record<string, HistoryKindState> }
   versions_kept: number
 }
 export interface HistoryCounts { objects: number; versions: number; pruned: number; items?: number; estimate_bytes?: number }
@@ -75,7 +75,7 @@ export interface HistoryFeed {
 export interface HistoryStatus {
   state: 'ready' | 'building' | 'failed'
   kinds: Record<string, HistoryKindState & { retry_at: string | null }>
-  counts: HistoryCounts
+  counts?: HistoryCounts
   updated_at: string | null
   settings: { versions_kept: number; user_history: number; user_floor_snapshot_id: number; curated_since: string | null; prune_pending: number }
 }
@@ -142,6 +142,8 @@ export interface HistoryDiffPart {
   ops: HistoryOp[]
   unknown: string[]
   truncated: boolean
+  /** 'before' or 'after' when the object was no longer listed at that side of the comparison. */
+  removed?: 'before' | 'after' | null
   net_change?: string[]
   error: { code: string; message: string } | null
 }

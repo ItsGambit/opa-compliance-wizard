@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeOps, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, noEventParts, plural, windowText, zoneLabel } from './changeHistory'
+import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, noEventParts, plural, windowText, zoneLabel } from './changeHistory'
 import { row } from '../test/changeHistoryFixtures'
 import { pickHistoryRoute, historyQueryString, parseRoute, routeToHash, EMPTY_HISTORY_ROUTE } from './route'
 
@@ -20,11 +20,14 @@ describe('words', () => {
   })
   it('describes a comparison from counts and field names', () => {
     const text = describeOps([{ section: 'rules', op: 'added' }, { section: 'rules', op: 'moved' }, { section: 'core', op: 'changed', field: 'status' }, { section: 'groups', op: 'added' }], ['direct_users'])
-    expect(text).toContain('Status changed')
-    expect(text).toContain('Rules: 1 added; 1 moved, not counted')
-    expect(text).toContain('Groups: +1 / -0')
-    expect(text).toContain('Directly assigned users not fully read')
-    expect(describeOps([])).toBe('No tracked field differs between these two versions.')
+    expect(text).toBe('Status changed. Rules: 1 added, 1 moved (moves are not counted as changes). Assigned groups: 1 added. Directly assigned users could not be compared.')
+    expect(text).not.toMatch(/\+\d+ \/ -\d+/)                           // no "+1 / -0" notation, no zero counts
+    expect(describeOps([])).toBe('No tracked setting differs between these two versions.')
+  })
+  it('puts read errors in words', () => {
+    expect(errorWords('rate_limited')).toBe('Okta rate-limited it')
+    expect(errorWords(null, 'refused')).toBe('Okta refused it')
+    expect(errorWords('whatever')).toBe('it did not complete')
   })
   it('formats plurals, windows, offsets and zones', () => {
     expect(plural(1, 'event')).toBe('1 event')

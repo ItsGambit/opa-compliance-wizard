@@ -75,11 +75,11 @@ describe('the feed', () => {
   })
 
   it('says the history is being built, and that it failed, in words', async () => {
-    mocked(fetchChangeHistory).mockResolvedValue(feed([row()], { strip: strip({ history: { state: 'building', counts: { objects: 1, versions: 1, pruned: 0 }, updated_at: null, kinds: {} } }) }))
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row()], { strip: strip({ history: { state: 'building', updated_at: null, kinds: {} } }) }))
     const { unmount } = renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
     expect(await screen.findByText(/History is being built from the earlier reads/)).toBeTruthy()
     unmount()
-    mocked(fetchChangeHistory).mockResolvedValue(feed([row()], { strip: strip({ history: { state: 'failed', counts: { objects: 1, versions: 1, pruned: 0 }, updated_at: null, kinds: {} } }) }))
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row()], { strip: strip({ history: { state: 'failed', updated_at: null, kinds: {} } }) }))
     renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
     expect(await screen.findByText(/History could not be updated after the last read/)).toBeTruthy()
   })
@@ -143,7 +143,9 @@ describe('one object', () => {
   it('names each version button with its number, current, time and side, and moves with the arrow keys', async () => {
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
     const v3 = await screen.findByRole('button', { name: /^v3, current, seen .*shown as After$/ })
-    expect(v3.getAttribute('aria-pressed')).toBe('true')
+    expect(v3.getAttribute('aria-current')).toBe('true')
+    expect(v3.getAttribute('tabindex')).toBe('0')                                           // one tab stop in the list; the arrows move within it
+    expect(screen.getByRole('button', { name: /^v2,/ }).getAttribute('tabindex')).toBe('-1')
     expect(screen.getByRole('button', { name: /^v2, seen .*shown as Before$/ })).toBeTruthy()
     v3.focus()
     fireEvent.keyDown(v3, { key: 'ArrowDown' })
@@ -180,6 +182,78 @@ describe('one object', () => {
     mocked(fetchChangeHistoryObject).mockRejectedValue(Object.assign(new Error('That object is not in the change history.'), { status: 404 }))
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstNOSUCH' } }} navigate={vi.fn()} />)
     expect((await screen.findByRole('alert')).textContent).toContain('That object is not in the change history.')
+  })
+})
+
+describe('review fixes', () => {
+  const hostile = '<img src=x onerror=alert(1)> Payroll'
+  it('renders a hostile name as text in the feed row, the object heading, the breadcrumb and the rail', async () => {
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ name: hostile })]))
+    const { unmount } = renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    expect(await screen.findByText(hostile)).toBeTruthy()
+    expect(document.querySelector('img')).toBeNull()
+    unmount()
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ object: { ...objectResponse().object, name: hostile }, versions: [version({ version_id: 3, number: 3, name: hostile })] }))
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe(hostile)
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getAllByText(hostile).length).toBeGreaterThan(1)             // the heading and the breadcrumb
+  })
+
+  it('keeps one live region mounted while the pair changes, so a new summary is announced', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 4, number: 4 }), version({ version_id: 3, number: 3 }), version({ version_id: 2, number: 2 })] }))
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    await screen.findByText(/Rules: 1 added, 1 changed, 1 moved/)
+    const region = document.querySelector('[aria-live="polite"][aria-atomic="true"]')!
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff({ parts: [{ part: 'main', before: null, after: null, unknown: [], truncated: false, error: null, ops: [{ section: 'core', op: 'changed', field: 'status', before: 'A', after: 'B' }] }] }))
+    fireEvent.click(screen.getByRole('button', { name: /^v3,/ }))
+    await waitFor(() => expect(region.textContent).toContain('Status changed.'))
+    expect(document.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(region)   // the same node, never removed and re-inserted
+  })
+
+  it('says the comparison is complete, or that a part could not be compared', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse())
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
+    const { unmount } = renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    expect(await screen.findByText('No other tracked setting changed between these versions.')).toBeTruthy()
+    unmount()
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff({ parts: [{ part: 'main', before: null, after: null, unknown: ['rules'], truncated: false, error: null, ops: [] }] }))
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    await screen.findByText(/Rules could not be compared/)
+    expect(screen.queryByText('No other tracked setting changed between these versions.')).toBeNull()
+  })
+
+  it('moves focus to the object heading on arrival, and back to the row button on return; the info dialog returns to Export', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse())
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
+    const { unmount } = renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    const h1 = await screen.findByRole('heading', { level: 1 })
+    await waitFor(() => expect(document.activeElement).toBe(h1))
+    // the dialog opened from the object page's menu hands focus back to its own Export button
+    const exportBtn = screen.getByRole('button', { name: /Export this object/ })
+    fireEvent.click(exportBtn)
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'What is in an export' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(exportBtn))
+    unmount()
+    const navigate = vi.fn()
+    const first = renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={navigate} />)
+    fireEvent.click(await screen.findByRole('button', { name: /View changes to VPN access/ }))
+    first.unmount()
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={navigate} />)
+    await waitFor(() => expect((document.activeElement as HTMLElement).getAttribute('data-version-id')).toBe('1'))
+  })
+
+  it('shows the counts only when Details is opened', async () => {
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    await screen.findByRole('button', { name: /Details/ })
+    expect(mocked(fetchChangeHistoryStatus)).not.toHaveBeenCalled()            // no whole-index count on a page view
+    fireEvent.click(screen.getByRole('button', { name: /Details/ }))
+    await waitFor(() => expect(mocked(fetchChangeHistoryStatus)).toHaveBeenCalled())
+    expect(await screen.findByText('12')).toBeTruthy()
   })
 })
 

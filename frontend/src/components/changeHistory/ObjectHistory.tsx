@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, Loader2, RefreshCw } from 'lucide-react'
 import { downloadChangeHistory } from '../../api/client'
 import { useChangeHistoryDiff, useChangeHistoryObject } from '../../api/hooks'
+import { useChangeHistoryRefresh } from '../../hooks/useChangeHistoryRefresh'
 import { useRefreshActions, useRefreshStatus } from '../../hooks/useRefresh'
 import { toast } from '../../hooks/useToast'
 import type { ApiErrorBody } from '../../types'
@@ -36,6 +37,11 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
   const [inline, setInline] = useState(false)
   const [infoOpen, setInfoOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+  const exportRef = useRef<HTMLButtonElement | null>(null)
+  const h1Ref = useRef<HTMLHeadingElement | null>(null)
+  useChangeHistoryRefresh(environment)
+  // arriving from the list: the page's heading takes focus so a screen reader says where it is
+  useEffect(() => { if (data) h1Ref.current?.focus() }, [!!data]) // eslint-disable-line react-hooks/exhaustive-deps
   // The version the link named is After and the one before it is Before; a version that has been pruned (or never existed) falls back to the newest.
   useEffect(() => {
     if (!states.length) return
@@ -107,7 +113,7 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
       </nav>
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
-          <h1 className="break-words text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{o.name ?? o.object_id}</h1>
+          <h1 ref={h1Ref} tabIndex={-1} className="break-words text-2xl font-semibold leading-tight text-text outline-none min-[760px]:text-[1.75rem]">{o.name ?? o.object_id}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Badge tone="info">Okta</Badge><Badge tone="outline">{noun.replace(/^./, c => c.toUpperCase())}</Badge>
             {o.state === 'removed' && <Badge tone="bad">Removed</Badge>}
@@ -115,10 +121,10 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
             <CopyButton text={o.object_id} label="Copy object id" />
           </div>
         </div>
-        <ActionMenu label="Export this object" menuLabel="Export this object" buttonClassName="btn-secondary" buttonContent={<><Download size={14} aria-hidden="true" /> Export this object</>}
+        <ActionMenu triggerRef={exportRef} label="Export this object" menuLabel="Export this object" buttonClassName="btn-secondary" buttonContent={<><Download size={14} aria-hidden="true" /> Export this object</>}
           items={[{ key: 'json', label: busy ? 'Preparing the JSON…' : 'Download JSON, with seals', disabled: busy || onlyBaseline, onSelect: () => void download() },
                   { key: 'info', label: 'What is in an export', separated: true, onSelect: () => setInfoOpen(true) }]} />
-        <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} />
+        <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} returnFocusRef={exportRef} />
       </header>
 
       {unknownNow.length > 0 && (
@@ -146,17 +152,17 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
           ) : (
             <section className="card" aria-labelledby="ch-what">
               <div className="border-b border-border px-4 py-3"><h2 id="ch-what" className="text-sm font-semibold text-text">What changed</h2></div>
-              <div className="flex flex-wrap items-end gap-3 px-4 py-3">
+              <div className="grid grid-cols-2 items-end gap-3 px-4 py-3 sm:flex sm:flex-wrap">
                 <div className="flex flex-col gap-1"><span id="ch-before-l" className="text-xs font-semibold text-text-dim">Before</span><Select ariaLabel="Before version" value={beforeKey} onValueChange={setBeforeKey} placeholder="Before" options={options.filter((_, i) => i > Math.max(afterIdx, -1))} /></div>
-                <span aria-hidden="true" className="pb-2 text-text-faint">›</span>
+                <span aria-hidden="true" className="hidden pb-2 text-text-faint sm:inline">›</span>
                 <div className="flex flex-col gap-1"><span id="ch-after-l" className="text-xs font-semibold text-text-dim">After</span><Select ariaLabel="After version" value={afterKey} onValueChange={pickState} placeholder="After" options={options.filter((_, i) => i < states.length - 1)} /></div>
-                <div className="ml-auto"><Segmented label="Layout" value={inline ? 'inline' : 'side'} onChange={v => setInline(v === 'inline')} options={[{ value: 'side', label: 'Side by side' }, { value: 'inline', label: 'Inline' }]} /></div>
+                <div className="col-span-2 sm:col-span-1 sm:ml-auto"><Segmented label="Layout" value={inline ? 'inline' : 'side'} onChange={v => setInline(v === 'inline')} options={[{ value: 'side', label: 'Side by side' }, { value: 'inline', label: 'Inline' }]} /></div>
               </div>
-              {diff.isLoading && <p className="px-4 py-5 text-sm text-text-faint" role="status">Checking the sealed items and working out the changes…</p>}
-              {diff.isError && <p className="px-4 py-5 text-sm text-loss" role="alert">{(diff.error as Error)?.message ?? 'Could not work out the changes.'}</p>}
-              {diff.data && (
-                <>
-                  <div className="border-t border-border-sub px-4 py-3" aria-live="polite">
+              <div className="border-t border-border-sub px-4 py-3" aria-live="polite" aria-atomic="true">
+                {diff.isLoading && <p className="text-sm text-text-faint">Checking the sealed items and working out the changes…</p>}
+                {diff.isError && <p className="text-sm text-loss" role="alert">{(diff.error as Error)?.message ?? 'Could not work out the changes.'}</p>}
+                {diff.data && (
+                  <>
                     <p className="text-[0.9375rem] font-semibold text-text">{describeOps(parts.flatMap(p => p.ops), unknownInDiff)}</p>
                     {afterVersion && comparable && beforeIdx === afterIdx + 1 && (
                       <p className="mt-1 text-[0.8125rem] text-text-dim">
@@ -165,12 +171,16 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
                       </p>
                     )}
                     {comparable && beforeIdx > afterIdx + 1 && <p className="mt-1 text-[0.8125rem] text-text-dim">This compares two versions with changes between them. It shows the net difference, not each step.</p>}
-                  </div>
+                  </>
+                )}
+              </div>
+              {diff.data && (
+                <>
                   <div className="border-t border-border-sub px-4 py-3"><DiffLegend /></div>
                   {diffError ? (
                     <div className="px-4 pb-4"><Note tone="bad" role="alert"><strong>{diffError.message}</strong> No values are shown for an item that does not match what was sealed. This is an integrity problem: choose Verify the chain in the Overview's Refresh menu.</Note></div>
                   ) : (
-                    <DiffGrid names={diff.data.names} parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} />
+                    <DiffGrid names={diff.data.names} parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} complete={unknownInDiff.length === 0} />
                   )}
                 </>
               )}

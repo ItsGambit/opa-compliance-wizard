@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import type { HistoryObject, HistoryVersion } from '../../types/changeHistory'
 import { Badge } from '../ui/Badge'
-import { CHANGE_LABELS, exactTime, plural, shortTime } from '../../utils/changeHistory'
+import { CHANGE_LABELS, exactTime, plural, shortTime, zoneLabel } from '../../utils/changeHistory'
 
 export interface RailState { key: string; number: number; version: HistoryVersion | null }
 
@@ -26,6 +26,7 @@ export function VersionRail({ object, states, markers, beforeKey, afterKey, onPi
     e.preventDefault()
     els[e.key === 'Home' ? 0 : e.key === 'End' ? els.length - 1 : Math.max(0, Math.min(els.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))].focus()
   }
+  const tabKey = states.some(s => s.key === afterKey) ? afterKey : states[0]?.key      // one tab stop in the list; the arrow keys move within it
   // markers sit between the states they fall between, by time
   const items: ({ t: 'state'; s: RailState; i: number } | { t: 'marker'; m: HistoryVersion })[] = []
   states.forEach((s, i) => {
@@ -45,19 +46,19 @@ export function VersionRail({ object, states, markers, beforeKey, afterKey, onPi
             <p className="mt-1 text-xs text-text-dim">{x.m.what_changed || 'Part of this object could not be read.'} Not a version, and not counted toward the {object.versions_kept} kept.</p>
           </li>
         ) : (
-          <RailItem key={x.s.key} s={x.s} current={x.i === 0} object={object} before={x.s.key === beforeKey} after={x.s.key === afterKey}
+          <RailItem key={x.s.key} s={x.s} current={x.i === 0} object={object} before={x.s.key === beforeKey} after={x.s.key === afterKey} tabStop={x.s.key === tabKey}
             older={states[x.i + 1]} onPick={onPick} onCompare={onCompare} />
         ))}
       </ol>
       <p className="px-4 py-3 text-xs text-text-faint">
-        Times are in the zone of this browser. {object.versions_pruned > 0 ? `Older versions not listed: ${object.versions_pruned.toLocaleString()}. The sealed snapshots are kept. ` : ''}A partial read is shown with a dashed marker.
+        Times are in {zoneLabel()}. {object.versions_pruned > 0 ? `Older versions not listed: ${object.versions_pruned.toLocaleString()}. The sealed snapshots are kept. ` : ''}A partial read is shown with a dashed marker.
       </p>
     </section>
   )
 }
 
-function RailItem({ s, current, object, before, after, older, onPick, onCompare }: {
-  s: RailState; current: boolean; object: HistoryObject; before: boolean; after: boolean; older: RailState | undefined
+function RailItem({ s, current, object, before, after, tabStop, older, onPick, onCompare }: {
+  s: RailState; current: boolean; object: HistoryObject; before: boolean; after: boolean; tabStop: boolean; older: RailState | undefined
   onPick: (key: string) => void; onCompare: (afterKey: string, beforeKey: string) => void
 }) {
   const v = s.version
@@ -68,7 +69,7 @@ function RailItem({ s, current, object, before, after, older, onPick, onCompare 
   return (
     <li className={`border-b border-border-sub px-4 py-3 last:border-b-0 ${after ? 'bg-accent-dim' : before ? 'bg-bg-subtle' : ''}`}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" data-version aria-pressed={after || before} aria-label={name} onClick={() => onPick(s.key)}
+        <button type="button" data-version aria-current={after ? 'true' : undefined} tabIndex={tabStop ? 0 : -1} aria-label={name} onClick={() => onPick(s.key)}
           className="min-h-6 rounded-[var(--radius-sm)] text-sm font-semibold text-accent-text underline underline-offset-2 max-sm:min-h-11 max-sm:px-1">v{s.number}</button>
         {current && <Badge tone="info">Current</Badge>}
         {v ? <Badge tone={v.change === 'removed' ? 'bad' : v.change === 'added' ? 'ok' : 'neutral'}>{CHANGE_LABELS[v.change]}</Badge> : <Badge tone="info">{first ? 'First recorded' : 'Oldest kept'}</Badge>}

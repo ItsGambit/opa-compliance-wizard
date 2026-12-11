@@ -38,9 +38,6 @@ export function VersionsKeptField({ id, value, saved, onChange, environment, dis
       {est !== null && counts && (
         <div className="mt-2">
           <p className="text-xs text-text-dim">About {formatBytes(est)} at most for the {counts.objects.toLocaleString()} objects tracked now, if every one changed {n - 1} times. The sealed snapshots are not part of this.</p>
-          <div role="meter" aria-label="Versions kept, from 2 to 100" aria-valuemin={VERSIONS_MIN} aria-valuemax={VERSIONS_MAX} aria-valuenow={n} className="mt-1.5 h-1.5 w-72 max-w-full overflow-hidden rounded-full bg-bg-hover">
-            <div className="h-full rounded-full bg-accent" style={{ width: `${((n - VERSIONS_MIN) / (VERSIONS_MAX - VERSIONS_MIN)) * 100}%` }} />
-          </div>
         </div>
       )}
     </div>
@@ -54,7 +51,7 @@ const TRACKED = [
 ]
 
 /** The Status and Maintenance cards and the "What is tracked" table that go with the setting. */
-export function ChangeHistoryPanel({ environment, canEdit }: { environment: string; canEdit: boolean }) {
+export function ChangeHistoryPanel({ environment, canEdit, captureOn = true }: { environment: string; canEdit: boolean; captureOn?: boolean }) {
   const q = useChangeHistoryStatus(environment)
   const qc = useQueryClient()
   const d = q.data
@@ -77,17 +74,18 @@ export function ChangeHistoryPanel({ environment, canEdit }: { environment: stri
         {!d ? <p className="mt-2 text-sm text-text-faint" role="status">Loading…</p> : (
           <>
             <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
-              <Fact name="State"><Badge tone={d.state === 'ready' ? 'ok' : d.state === 'building' ? 'info' : 'warn'}>{d.state === 'ready' ? 'Up to date' : d.state === 'building' ? 'Being built' : 'Needs attention'}</Badge></Fact>
+              <Fact name="State">{!captureOn ? <Badge tone="warn">Paused</Badge> : <Badge tone={d.state === 'ready' ? 'ok' : d.state === 'building' ? 'info' : 'warn'}>{d.state === 'ready' ? 'Up to date' : d.state === 'building' ? 'Being built' : 'Needs attention'}</Badge>}</Fact>
               <Fact name="Last update">{d.updated_at ? shortTime(d.updated_at) : 'Not yet'}</Fact>
-              <Fact name="Objects tracked">{d.counts.objects.toLocaleString()}</Fact>
-              <Fact name="Versions listed">{d.counts.versions.toLocaleString()}</Fact>
-              <Fact name="Older versions not listed">{d.counts.pruned.toLocaleString()}</Fact>
+              <Fact name="Objects tracked">{d.counts?.objects.toLocaleString() ?? '—'}</Fact>
+              <Fact name="Versions listed">{d.counts?.versions.toLocaleString() ?? '—'}</Fact>
+              <Fact name="Older versions not listed">{d.counts?.pruned.toLocaleString() ?? '—'}</Fact>
             </dl>
+            {!captureOn && <div className="mt-3"><Note tone="info" role="status">Paused: the Okta apps, policies and groups capture is off, so no new reads are stored and no new versions are listed. What is already listed stays.</Note></div>}
             {d.state === 'building' && progress && progress.total > 0 && (
               <div className="mt-3"><p className="text-xs text-text-dim">Reading earlier reads: {progress.done.toLocaleString()} of {progress.total.toLocaleString()} stored reads worked through. You can keep using OCW.</p>
                 <progress className="mt-1 h-1.5 w-72 max-w-full" value={progress.done} max={progress.total} aria-label="History build progress" /></div>
             )}
-            {d.state === 'failed' && <div className="mt-3"><Note tone="warn" role="alert">The last update did not finish ({Object.values(d.kinds).find(k => k.last_error_code)?.last_error_code ?? 'error'}). It tries again by itself. The reads themselves are not affected.</Note></div>}
+            {d.state === 'failed' && <div className="mt-3"><Note tone="warn" role="alert">The last update did not finish. It tries again by itself. The reads themselves are not affected.</Note></div>}
           </>
         )}
       </section>

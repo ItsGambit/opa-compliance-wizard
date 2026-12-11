@@ -29,13 +29,32 @@ function Pre({ v }: { v: unknown }) {
   return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
 }
 
+/** "path: value" lines for a nested value (arrays joined with commas); the raw JSON stays one click away. */
+function flatten(value: unknown, prefix = '', out: string[] = [], depth = 0): string[] {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value) && depth < 6) {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) flatten(v, prefix ? `${prefix}.${k}` : k, out, depth + 1)
+  } else out.push(`${prefix}: ${Array.isArray(value) ? value.map(v => valueText(v)).join(', ') || '(none)' : valueText(value)}`)
+  return out.slice(0, 40)
+}
+
+function Facts({ label, value }: { label: string; value: unknown }) {
+  const lines = flatten(value)
+  return (
+    <div>
+      <span className="text-text-dim">{label}</span>
+      <ul className="m-0 list-none p-0 font-mono text-xs text-text">{lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul>
+      <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} /></details>
+    </div>
+  )
+}
+
 function ruleFacts(rule: unknown): ReactNode {
   const r = (rule && typeof rule === 'object' ? rule : {}) as Record<string, unknown>
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       {r.status !== undefined && <div><span className="font-semibold">Status</span> {valueText(r.status)}</div>}
-      {r.conditions != null && <div><span className="text-text-dim">Conditions</span><Pre v={r.conditions} /></div>}
-      {r.actions != null && <div><span className="text-text-dim">Actions</span><Pre v={r.actions} /></div>}
+      {r.conditions != null && <Facts label="Conditions" value={r.conditions} />}
+      {r.actions != null && <Facts label="Actions" value={r.actions} />}
     </div>
   )
 }
@@ -83,7 +102,7 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
 
 /** The before and after of one comparison. Each row is its own labelled group ("Rule Contractors, added") with real "Before" and "After" captions, so a screen reader hears
  * the same thing the grid shows. Nothing from Okta is rendered as HTML. */
-export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {} }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null> }) {
+export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {}, complete = true }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null>; complete?: boolean }) {
   const movedId = useId()
   const [movedOpen, setMovedOpen] = useState(false)
   const net = parts.flatMap(p => p.net_change ?? [])
@@ -99,7 +118,8 @@ export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {} }:
           <div>Field</div><div>{beforeLabel}</div><div>{afterLabel}</div>
         </div>
       )}
-      {rows.length === 0 && <p className="px-4 py-5 text-sm text-text-dim">No tracked field differs between these two versions.</p>}
+      {parts.some(p => p.removed) && <p className="px-4 py-4 text-sm font-semibold text-loss">At {parts.find(p => p.removed)?.removed === 'before' ? 'the earlier' : 'this'} version the object was no longer in Okta’s list, so there is no state to compare on that side.</p>}
+      {rows.length === 0 && !parts.some(p => p.removed) && <p className="px-4 py-5 text-sm text-text-dim">No tracked setting differs between these two versions.</p>}
       {sections.map(sec => (
         <section key={sec} aria-label={sectionLabel(sec)}>
           <h3 className="border-b border-border-sub bg-bg-card px-4 pb-1 pt-3 text-sm font-semibold text-text">{sectionLabel(sec)}</h3>
@@ -138,6 +158,7 @@ export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {} }:
           <ul id={movedId} hidden={!movedOpen} className="m-0 mt-2 list-disc pl-6 text-text-dim">{moved.map((m, i) => <li key={i}>{m.name ?? m.id}: position {String(m.before)} to {String(m.after)}</li>)}</ul>
         </div>
       )}
+      {rows.length > 0 && complete && <p className="border-b border-border-sub px-4 py-3 text-xs text-text-dim">No other tracked setting changed between these versions.</p>}
       {net.length > 0 && <p className="px-4 py-3 text-xs text-text-dim">{net.map(sectionLabel).join(', ')}: this is the net change since the last full read. OCW cannot say when in that time each part changed.</p>}
     </div>
   )

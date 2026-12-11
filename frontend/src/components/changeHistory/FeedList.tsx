@@ -3,15 +3,14 @@ import { AppWindow, ChevronRight, Shield } from 'lucide-react'
 import type { HistoryGap, HistoryRow } from '../../types/changeHistory'
 import { Badge, type Tone } from '../ui/Badge'
 import { Note } from '../ui/Note'
-import { CHANGE_LABELS, dayHeading, eventsText, exactTime, noEventParts, plural, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
+import { CHANGE_LABELS, dayHeading, errorWords, eventsText, exactTime, noEventParts, plural, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
 
 const CHANGE_TONE: Record<string, Tone> = { added: 'ok', changed: 'neutral', removed: 'bad', became_unreadable: 'warn' }
 
 import { type FeedItem as Item } from '../../utils/changeHistory'
 
 function gapText(g: HistoryGap): string {
-  const why = g.status === 'refused' ? 'Okta refused it' : g.error_code === 'timed_out' ? 'it ran out of time' : g.error_code === 'rate_limited' ? 'Okta rate-limited it' : 'Okta did not answer or the read failed'
-  return `The Okta read of ${g.kind === 'okta_apps' ? 'apps' : 'policies'} at ${shortTime(g.at)} did not finish: ${why}.`
+  return `The Okta read of ${g.kind === 'okta_apps' ? 'apps' : 'policies'} at ${shortTime(g.at)} did not finish: ${errorWords(g.error_code, g.status)}.`
 }
 
 export function FeedList({ items, onOpen }: { items: Item[]; onOpen: (row: HistoryRow) => void }) {
@@ -19,15 +18,15 @@ export function FeedList({ items, onOpen }: { items: Item[]; onOpen: (row: Histo
   return (
     <div className="card overflow-hidden">
       <div className="hidden grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-6 border-b border-border bg-bg-subtle px-4 py-2 text-[0.8125rem] font-semibold text-text-dim min-[1200px]:grid" aria-hidden="true">
-        <div>Object</div><div>What changed</div><div>Seen between ({zone})</div><div>System Log events</div>
+        <div>Object</div><div>What changed</div><div>Seen between, {zone}</div><div>System Log events</div>
       </div>
       <div>
         {items.map(item => item.kind === 'rows' ? (
-          <section key={item.key} aria-label={dayHeading(item.rows[0].seen_at)}>
-            <h2 className="border-b border-border-sub bg-bg-card px-4 py-2.5 text-[0.8125rem] font-semibold text-text">
+          <section key={item.key} aria-labelledby={`ch-day-${item.day}`}>
+            <h2 id={`ch-day-${item.day}`} className="border-b border-border-sub bg-bg-card px-4 py-2.5 text-[0.8125rem] font-semibold text-text">
               {dayHeading(item.rows[0].seen_at)} <span className="ml-2 font-normal text-text-faint">{plural(item.rows.length, 'change')}</span>
             </h2>
-            <ul className="m-0 list-none p-0" aria-label={`Changes seen on ${dayHeading(item.rows[0].seen_at)}`}>
+            <ul className="m-0 list-none p-0">
               {item.rows.map(r => <Row key={r.version_id} row={r} onOpen={onOpen} />)}
             </ul>
           </section>
@@ -66,7 +65,7 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
           {row.partial && <Badge tone="warn">Part not fully read</Badge>}
         </div>
         <p className="mt-1.5 text-sm text-text">{row.change === 'removed' ? removedText(row) : row.what_changed}</p>
-        <button type="button" onClick={() => onOpen(row)} className="mt-1 inline-flex min-h-6 items-center gap-0.5 text-[0.8125rem] font-medium text-accent-text underline underline-offset-2 max-sm:min-h-11">
+        <button type="button" data-version-id={row.version_id} onClick={() => onOpen(row)} className="mt-1 inline-flex min-h-6 items-center gap-0.5 text-[0.8125rem] font-medium text-accent-text underline underline-offset-2 max-sm:min-h-11">
           View changes <span className="sr-only">to {label}</span> <ChevronRight size={13} aria-hidden="true" />
         </button>
       </div>

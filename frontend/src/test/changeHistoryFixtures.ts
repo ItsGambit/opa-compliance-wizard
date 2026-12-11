@@ -3,7 +3,7 @@ import type { HistoryDiff, HistoryFeed, HistoryObjectResponse, HistoryRow, Histo
 export const strip = (over: Partial<HistoryStrip> = {}): HistoryStrip => ({
   kinds: { okta_policies: { last_snapshot_at: '2026-12-10T14:02:00.000Z', last_status: 'ok', last_read_at: '2026-12-10T14:02:00.000Z' }, okta_apps: { last_snapshot_at: '2026-12-10T14:02:00.000Z', last_status: 'ok', last_read_at: '2026-12-10T14:02:00.000Z' } },
   gaps: [], longest_gap: null, versions_kept: 5,
-  history: { state: 'ready', counts: { objects: 12, versions: 9, pruned: 0 }, updated_at: '2026-12-10T14:03:00.000Z', kinds: {} }, ...over,
+  history: { state: 'ready', updated_at: '2026-12-10T14:03:00.000Z', kinds: {} }, ...over,
 })
 
 export const row = (over: Partial<HistoryRow> = {}): HistoryRow => ({

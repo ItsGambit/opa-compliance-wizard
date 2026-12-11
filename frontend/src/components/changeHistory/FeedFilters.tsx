@@ -28,19 +28,19 @@ export function FeedFilters({ route, onChange }: { route: HistoryRoute; onChange
           <input id={searchId} type="search" className="text-input w-full pl-9" placeholder="Search by name" value={text} maxLength={100}
             onChange={e => setText(e.target.value)} onBlur={commit} />
         </form>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
           <label htmlFor={typeId} className="text-[0.8125rem] text-text-dim">Object type</label>
           <Select id={typeId} value={route.type ?? ALL} onValueChange={v => onChange({ type: v === ALL ? null : (v as 'policy' | 'app') })} placeholder="All types"
             options={[{ value: ALL, label: 'All types' }, { value: 'policy', label: TYPE_FILTER_LABELS.policy }, { value: 'app', label: TYPE_FILTER_LABELS.app }]} />
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
           <label htmlFor={changeId} className="text-[0.8125rem] text-text-dim">Kind of change</label>
           <Select id={changeId} value={route.change ?? ALL} onValueChange={v => onChange({ change: v === ALL ? null : (v as 'added' | 'changed' | 'removed') })} placeholder="All changes"
             options={[{ value: ALL, label: 'All changes' }, ...(['added', 'changed', 'removed'] as const).map(c => ({ value: c, label: CHANGE_FILTER_LABELS[c] }))]} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Segmented label="Time range" value={route.range} onChange={r => onChange({ range: r as HistoryRoute['range'] })}
+        <Segmented nowrap label="Time range" value={route.range} onChange={r => onChange({ range: r as HistoryRoute['range'] })}
           options={[...RANGES.map(r => ({ value: r.value as string, label: r.label })), { value: 'custom', label: 'Custom' }]} />
         {route.range === 'custom' && <CustomRange from={route.from} to={route.to} onChange={(from, to) => onChange({ from, to })} />}
       </div>
