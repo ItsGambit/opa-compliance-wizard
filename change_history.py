@@ -366,6 +366,15 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
              dd.CAPTURE_FORMAT, full))
 
 
+# The anti-join of one snapshot's sealed items against what is tracked. The plan is PINNED to the sealed table's primary key (snapshot_id, item_key): without the
+# pin SQLite picks the (environment_id) index and walks every item of every kind in the environment once per snapshot (reviewed 2026-12-10).
+# tests/test_change_history_engine_p1.py asserts the plan from this very string.
+CHANGED_ITEMS_SQL = (
+    "SELECT i.item_key, i.sha FROM config_snapshot_items i INDEXED BY sqlite_autoindex_config_snapshot_items_1 "
+    "LEFT JOIN history_items h ON h.environment_id = i.environment_id AND h.kind = ? AND h.item_key = i.item_key "
+    "WHERE i.snapshot_id = ? AND i.environment_id = ? AND (h.item_sha IS NULL OR h.item_sha != i.sha OR h.present = 0)")
+
+
 def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_end, stats, clock):
     """True when the snapshot is fully derived (the caller then advances the watermark)."""
     snapshot_id = snap["snapshot_id"]
@@ -373,10 +382,7 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
                          (environment_id, kind, snapshot_id, floor)).fetchone() is None
     win = _windows(conn, environment_id, kind, snapshot_id, snap["captured_at"], floor)
     # changed or new items: one anti-join on keys and hashes; no JSON is read here
-    rows = conn.execute(
-        "SELECT i.item_key, i.sha FROM config_snapshot_items i LEFT JOIN history_items h ON h.environment_id = i.environment_id AND h.kind = ? "
-        "AND h.item_key = i.item_key WHERE i.snapshot_id = ? AND i.environment_id = ? AND (h.item_sha IS NULL OR h.item_sha != i.sha OR h.present = 0)",
-        (kind, snapshot_id, environment_id)).fetchall()
+    rows = conn.execute(CHANGED_ITEMS_SQL, (kind, snapshot_id, environment_id)).fetchall()
     groups = {}
     for r in rows:
         c = classify(kind, r["item_key"])

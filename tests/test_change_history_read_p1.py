@@ -157,9 +157,10 @@ def test_the_feed_and_attribution_queries_use_their_indexes(db):
     where, params, _lo, _hi = rd._feed_filter(ENV, None, None, None, "2026-12-01", None)
     p = plan("SELECT v.* FROM history_versions v WHERE " + " AND ".join(where) + " ORDER BY v.seen_at DESC, v.version_id DESC LIMIT 51", params)
     assert "idx_history_versions_feed" in p and "TEMP B-TREE" not in p
-    p = plan("SELECT uuid FROM events WHERE environment_id = ? AND event_type IN (?, ?) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT 10",
-             (ENV, "policy.rule.add", "policy.rule.update", "2026-12-01", "2026-12-31"))
-    assert "SCAN events" not in p and "idx_events_env_type" in p or "SEARCH" in p
+    assert "INDEXED BY idx_events_env_type_published" in rd.EVENTS_SQL
+    p = plan(rd.EVENTS_SQL.format(ph="?, ?"), (ENV, "policy.rule.add", "policy.rule.update", "2026-12-01", "2026-12-31", 10))
+    assert "idx_events_env_type_published (environment_id=? AND event_type=? AND published>? AND published<?)" in p or "idx_events_env_type_published (environment_id=? AND event_type=?" in p
+    assert "idx_events_env_published" not in p and "SCAN events" not in p
 
 
 def test_a_compare_can_start_from_the_oldest_kept_state(db):
@@ -178,7 +179,7 @@ def test_a_compare_can_start_from_the_oldest_kept_state(db):
                    policy("rstNEWPOLICY00000001", name="New", status="INACTIVE")], day(5))
     ch.derive(ENV)
     rows = rd.object_history(ENV, "okta_policy", "rstNEWPOLICY00000001")["versions"]
-    assert [r["change"] for r in rows] == ["added", "changed"] or [r["change"] for r in rows][-1] == "added"
+    assert [r["change"] for r in rows] == ["changed", "added"]                 # newest first: the change, then the object's own "added" row
 
 
 def test_the_scope_reason_only_applies_to_changes_whose_events_are_not_kept(db):

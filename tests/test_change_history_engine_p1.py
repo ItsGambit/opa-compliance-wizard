@@ -364,15 +364,33 @@ def test_purge_environment_archive_clears_the_history_tables(db):
     assert audit_store.purge_environment_archive(ENV)["history_objects"] == 1
 
 
-def test_the_anti_join_uses_the_primary_keys(db):
+def _plan(sql, params):
+    return " | ".join(r[3] for r in audit_store._get_connection().execute("EXPLAIN QUERY PLAN " + sql, params))
+
+
+def test_the_anti_join_is_pinned_to_the_sealed_primary_key(db):
+    """The exact SQL the engine runs: pinned to (snapshot_id, item_key), never the (environment_id) index that walks every item of the environment."""
     snap_policies([policy()], day(1))
     ch.derive(ENV)
+    assert "INDEXED BY sqlite_autoindex_config_snapshot_items_1" in ch.CHANGED_ITEMS_SQL
+    plan = _plan(ch.CHANGED_ITEMS_SQL, ("okta_policies", 1, ENV))
+    assert "sqlite_autoindex_config_snapshot_items_1 (snapshot_id=?)" in plan
+    assert "idx_config_snapshot_items_env" not in plan and "SCAN i" not in plan
+    # the removal side: tracked items missing from the snapshot, looked up by primary key in the sealed table
+    gone = _plan("SELECT h.item_key FROM history_items h WHERE h.environment_id = ? AND h.kind = ? AND h.present = 1 AND NOT EXISTS "
+                 "(SELECT 1 FROM config_snapshot_items i WHERE i.snapshot_id = ? AND i.environment_id = h.environment_id AND i.item_key = h.item_key)", (ENV, "okta_policies", 1))
+    assert "idx_config_snapshot_items_env" not in gone
+
+
+def test_the_pin_matters_on_a_busy_archive(db):
+    """With many sealed items in other kinds the unpinned query would take the environment index; the pinned one must not (this fails if the pin is removed)."""
     conn = audit_store._get_connection()
-    plan = " ".join(r[3] for r in conn.execute(
-        "EXPLAIN QUERY PLAN SELECT i.item_key, i.sha FROM config_snapshot_items i LEFT JOIN history_items h ON h.environment_id = i.environment_id AND h.kind = ? "
-        "AND h.item_key = i.item_key WHERE i.snapshot_id = ? AND i.environment_id = ? AND (h.item_sha IS NULL OR h.item_sha != i.sha OR h.present = 0)",
-        ("okta_policies", 1, ENV)))
-    assert "SCAN h" not in plan and "SCAN i" not in plan and "SEARCH" in plan
+    snap_policies([policy()], day(1))
+    for k in range(3):
+        audit_store.record_config_snapshot(ENV, "opa_access_state", [(f"user:{k}-{i}", {"i": i}) for i in range(300)], captured_at=day(2 + k))
+    ch.derive(ENV)
+    assert "idx_config_snapshot_items_env" not in _plan(ch.CHANGED_ITEMS_SQL, ("okta_policies", 1, ENV))
+    assert conn.execute(ch.CHANGED_ITEMS_SQL, ("okta_policies", 1, ENV)).fetchall() == []
 
 
 def test_the_engine_makes_no_network_call_and_imports_no_client():

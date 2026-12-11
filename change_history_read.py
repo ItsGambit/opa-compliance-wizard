@@ -99,15 +99,19 @@ def _snapshot_evidence(environment_id, snapshot_id, cache):
 # ---------------------------------------------------------------------------
 # Attribution: event-first
 # ---------------------------------------------------------------------------
+# Config-change events of some types in a window. PINNED to (environment_id, event_type, published): the ORDER BY otherwise makes SQLite walk the whole
+# environment's events by time and test each row's type (reviewed 2026-12-10). The test asserts the plan from this string.
+EVENTS_SQL = ("SELECT uuid, event_type, published, actor_display_name, actor_alternate_id, outcome_result FROM events INDEXED BY idx_events_env_type_published "
+              "WHERE environment_id = ? AND event_type IN ({ph}) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT ?")
+
+
 def _events_in(environment_id, types, start, end):
     """Config-change events of these types published in [start, end], newest first, at most EVENT_CAP, with their target ids."""
     if not types or not start or not end:
         return [], False
     conn = _conn()
     ph = ",".join("?" for _ in types)
-    rows = conn.execute(f"SELECT uuid, event_type, published, actor_display_name, actor_alternate_id, outcome_result FROM events WHERE environment_id = ? "
-                        f"AND event_type IN ({ph}) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT ?",
-                        (environment_id, *types, start, end, EVENT_CAP + 1)).fetchall()
+    rows = conn.execute(EVENTS_SQL.format(ph=ph), (environment_id, *types, start, end, EVENT_CAP + 1)).fetchall()
     capped = len(rows) > EVENT_CAP
     rows = rows[:EVENT_CAP]
     targets = {}
