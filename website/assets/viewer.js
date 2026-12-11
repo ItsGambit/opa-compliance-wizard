@@ -34,7 +34,8 @@
     prevBtn = ctl('button', '‹', 'Previous image', 'Previous', 'ArrowLeft')
     nextBtn = ctl('button', '›', 'Next image', 'Next', 'ArrowRight')
     actualBtn = ctl('button', '1:1', 'Actual size', 'Actual size', '+')
-    fitBtn = ctl('button', '⤢', 'Fit to window', 'Fit to window', '-')
+    fitBtn = ctl('button', '⤢', 'Fit to window', 'Fit to window', '-', 'vw-fit')
+    fitBtn.appendChild(hide(el('span', 'vw-lbl-s', 'Fit')))   // the short word a phone shows in place of the full label
     tab = ctl('a', '↗', 'Open image in new tab', 'New tab'); tab.target = '_blank'; tab.rel = 'noopener'
     var close = ctl('button', '✕', 'Close', 'Close', 'Escape', 'vw-close')
     ;[count, live, prevBtn, nextBtn, actualBtn, fitBtn, tab, close].forEach(function (n) { bar.appendChild(n) })

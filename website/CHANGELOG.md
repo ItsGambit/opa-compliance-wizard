@@ -22,7 +22,7 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 ### Changed
 
 - The two Access map screenshots are new, from release 5.63.0 (lanes, the answer sentence, "Not counted", one card for a pushed group) in light,
-  dark and bold, with 2x versions for the viewer (about 210 KB each, loaded only when opened; 1.3 MB in all across the six). The Features text
+  dark and bold, with 2x versions for the viewer (160 to 210 KB each, about 1.1 MB in all, loaded only when opened). The phone pictures show the answer bar and the outline. The Features text
   describes the lanes, the answer sentence, "Not counted", the pushed-group card, stacks, the phone outline and the PNG and PDF export.
   All data in the pictures is fictional.
 
@@ -30,6 +30,12 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 - The other screenshots are still 1x captures (1440 px wide at most), so 100% shows their real pixels, not more detail. They can be recaptured
   the same way as the Access map.
+
+## 0.5.1 (2026-12-10)
+
+### Changed
+
+- The site points at release 5.63.0: the Download button, the version shown and the guides (read at the `v5.63.0` tag).
 
 ## 0.5.0 (2026-12-10)
 
