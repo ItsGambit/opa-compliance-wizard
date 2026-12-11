@@ -570,3 +570,119 @@ def test_rows_written_by_an_older_deriver_version_are_rebuilt_once(db):
     ch.derive(ENV)
     assert {r["deriver_version"] for r in rows("history_state")} == {ch.DERIVER_VERSION} and {v["deriver_version"] for v in versions()} == {ch.DERIVER_VERSION}
     assert [(v["object_id"], v["change"]) for v in versions()] == [(P1, "changed")]
+
+
+# ---------------------------------------------------------------------------
+# Pinned plans for the per-object lookups (found by the enterprise-size release gate) and the per-object time ceiling
+# ---------------------------------------------------------------------------
+def test_per_object_item_lookups_are_pinned_to_the_object_index(db):
+    """Unpinned, SQLite walks the (environment_id) prefix of history_items for every object: milliseconds per call at enterprise size, growing with the table."""
+    snap_policies([policy()], day(1))
+    ch.derive(ENV)
+    for name in ("ITEMS_OF_OBJECT_SQL", "PRESENT_KEYS_OF_OBJECT_SQL", "PRESENT_ITEMS_OF_OBJECT_SQL", "MARK_OBJECT_ABSENT_SQL"):
+        sql = getattr(ch, name)
+        assert "INDEXED BY idx_history_items_object" in sql
+        plan = _plan(sql, (ENV, "okta_policy", P1))
+        assert "idx_history_items_object (environment_id=? AND object_type=? AND object_id=?)" in plan, (name, plan)
+        assert "PRIMARY KEY" not in plan
+
+
+def test_per_object_version_lookups_are_pinned_to_the_identity_index(db):
+    """Unpinned, the type feed index is chosen and every version of the object TYPE is walked for each object written or read."""
+    snap_policies([policy()], day(1))
+    ch.derive(ENV)
+    for name, params in (("KEPT_CANDIDATES_SQL", (ENV, "okta_policy", P1)), ("DELETE_OLD_MARKERS_SQL", (ENV, "okta_policy", P1, "9999")),
+                         ("VERSIONS_OF_OBJECT_SQL", (ENV, "okta_policy", P1))):
+        sql = getattr(ch, name)
+        assert "INDEXED BY idx_history_versions_identity" in sql
+        plan = _plan(sql, params)
+        assert "idx_history_versions_identity (environment_id=? AND object_type=? AND object_id=?)" in plan, (name, plan)
+        assert "idx_history_versions_type_feed" not in plan
+
+
+def _many_policies(env, n):
+    items = [(f"policy:rstBUDGET{i:012d}", policy(f"rstBUDGET{i:012d}", name=f"Policy {i}")) for i in range(n)]
+    audit_store.record_config_snapshot(env, "okta_policies", items, captured_at=day(1), meta=meta(n))
+    items2 = [(k, {**o, "description": "edited"}) for k, o in items]
+    audit_store.record_config_snapshot(env, "okta_policies", items2, captured_at=day(2), meta=meta(n))
+
+
+def _derived_shape(env):
+    conn = audit_store._get_connection()
+    out = {}
+    for t, cols in (("history_objects", "object_type, object_id, state, first_snapshot_id, last_change_at"),
+                    ("history_items", "kind, item_key, item_sha, snapshot_id, present"),
+                    ("history_versions", "object_type, object_id, snapshot_id, change, is_marker, seen_at, summary_json")):
+        out[t] = sorted(tuple(r) for r in conn.execute(f"SELECT {cols} FROM {t} WHERE environment_id = ?", (env,)))
+    out["state"] = sorted(tuple(r) for r in conn.execute("SELECT kind, last_snapshot_id, status FROM history_state WHERE environment_id = ?", (env,)))
+    return out
+
+
+class _TickClock:
+    """Each read of the clock is one second; a run's budget is a number of reads, so a test can stop it between two objects."""
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        self.now += 1.0
+        return self.now
+
+
+def _reset_index(env):
+    conn = audit_store._get_connection()
+    for t in ("history_versions", "history_items", "history_objects", "history_reads"):
+        conn.execute(f"DELETE FROM {t} WHERE environment_id = ?", (env,))
+    conn.execute("UPDATE history_state SET last_snapshot_id = floor_snapshot_id, status = 'building' WHERE environment_id = ?", (env,))
+    conn.commit()
+
+
+def _derive_in_short_runs(env, budget, clock):
+    runs = 0
+    while ch.status(env)["state"] != "ready":
+        stats = ch.derive(env, budget_secs=budget, clock=clock)
+        assert not stats["failed"]
+        runs += 1
+        assert runs < 200
+    return runs
+
+
+def test_a_budget_that_ends_mid_batch_writes_what_was_prepared_and_the_next_run_finishes_identically(db):
+    n = 40
+    _many_policies(ENV, n)
+    assert not ch.derive(ENV)["building"]
+    control = _derived_shape(ENV)
+    assert len(control["history_objects"]) == n
+    _reset_index(ENV)
+    first = ch.derive(ENV, budget_secs=25, clock=_TickClock())    # ends inside the first snapshot's only batch: far fewer reads than objects
+    assert first["building"] and not first["failed"]
+    assert 0 < len(rows("history_objects")) < n                   # the prepared objects were written, not thrown away
+    assert [r["status"] for r in rows("history_state", kind="okta_policies")] == ["building"]
+    assert _derive_in_short_runs(ENV, 25, _TickClock()) >= 1
+    assert _derived_shape(ENV) == control
+
+
+def test_the_run_stops_within_a_few_reads_of_its_budget(db):
+    """The overrun is bounded by one object (a handful of clock reads), not by a 500-object batch."""
+    _many_policies(ENV, 60)
+    reads = []
+    clock = _TickClock()
+
+    def counting():
+        reads.append(1)
+        return clock()
+    ch.derive(ENV, budget_secs=15, clock=counting)
+    assert len(reads) <= 15 + 10
+
+
+def test_a_budget_that_ends_in_the_removal_loop_finishes_identically_next_run(db):
+    n = 30
+    items = [(f"policy:rstGONE{i:014d}", policy(f"rstGONE{i:014d}", name=f"Policy {i}")) for i in range(n)]
+    audit_store.record_config_snapshot(ENV, "okta_policies", items, captured_at=day(1), meta=meta(n))
+    audit_store.record_config_snapshot(ENV, "okta_policies", items[:1], captured_at=day(2), meta=meta(1))
+    ch.derive(ENV)
+    control = _derived_shape(ENV)
+    assert len([r for r in rows("history_objects") if r["state"] == "removed"]) == n - 1
+    for budget in range(3, 80, 6):                                 # some of these end inside the first snapshot, some inside the removal loop
+        _reset_index(ENV)
+        _derive_in_short_runs(ENV, budget, _TickClock())
+        assert _derived_shape(ENV) == control, budget

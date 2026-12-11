@@ -334,7 +334,7 @@ def _object(environment_id, object_type, object_id):
 
 
 def _version_rows(environment_id, object_type, object_id):
-    rows = _conn().execute("SELECT * FROM history_versions WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id)).fetchall()
+    rows = _conn().execute(ch.VERSIONS_OF_OBJECT_SQL, (environment_id, object_type, object_id)).fetchall()
     return sorted(rows, key=lambda r: (r["seen_at"], r["snapshot_id"], r["version_id"]))
 
 

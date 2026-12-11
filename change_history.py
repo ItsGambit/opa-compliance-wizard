@@ -328,18 +328,26 @@ def _erased(conn, environment_id, object_type, object_id, settings):
     return False
 
 
+# Per-object lookups of versions, pinned to the identity index (environment_id, object_type, object_id, snapshot_id). Unpinned, SQLite takes the type feed index
+# and walks every version of the object TYPE for each object written. Asserted by tests/test_change_history_engine_p1.py.
+KEPT_CANDIDATES_SQL = ("SELECT version_id, seen_at FROM history_versions INDEXED BY idx_history_versions_identity "
+                       "WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 0 ORDER BY seen_at DESC, snapshot_id DESC, version_id DESC")
+DELETE_OLD_MARKERS_SQL = ("DELETE FROM history_versions INDEXED BY idx_history_versions_identity "
+                          "WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 1 AND seen_at < ?")
+VERSIONS_OF_OBJECT_SQL = ("SELECT * FROM history_versions INDEXED BY idx_history_versions_identity "
+                          "WHERE environment_id = ? AND object_type = ? AND object_id = ?")
+
+
 def _prune_object(conn, environment_id, object_type, object_id, keep_changes):
     """Keeps the newest `keep_changes` (= N - 1) change rows; deletes older ones and the markers older than the oldest kept one. Index rows only."""
-    rows = conn.execute("SELECT version_id, seen_at FROM history_versions WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 0 "
-                        "ORDER BY seen_at DESC, snapshot_id DESC, version_id DESC", (environment_id, object_type, object_id)).fetchall()
+    rows = conn.execute(KEPT_CANDIDATES_SQL, (environment_id, object_type, object_id)).fetchall()
     if len(rows) <= keep_changes:
         return 0
     drop = rows[keep_changes:]
     oldest_kept = rows[keep_changes - 1]["seen_at"] if keep_changes else None
     conn.executemany("DELETE FROM history_versions WHERE version_id = ?", [(r["version_id"],) for r in drop])
     if oldest_kept:
-        conn.execute("DELETE FROM history_versions WHERE environment_id = ? AND object_type = ? AND object_id = ? AND is_marker = 1 AND seen_at < ?",
-                     (environment_id, object_type, object_id, oldest_kept))
+        conn.execute(DELETE_OLD_MARKERS_SQL, (environment_id, object_type, object_id, oldest_kept))
     conn.execute("UPDATE history_objects SET versions_pruned = versions_pruned + ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
                  (len(drop), environment_id, object_type, object_id))
     return len(drop)
@@ -355,6 +363,19 @@ def _insert_version(conn, environment_id, object_type, object_id, kind, snap, ch
     return cur.rowcount > 0
 
 
+# Per-object lookups of tracked items. Without a pin SQLite walks the (environment_id) prefix of the WITHOUT ROWID primary key (no statistics exist), which costs
+# milliseconds per call on an enterprise-size environment and grows with the table; the (environment_id, object_type, object_id) index answers in microseconds.
+# tests/test_change_history_engine_p1.py asserts the plan of each of these exact strings.
+ITEMS_OF_OBJECT_SQL = ("SELECT * FROM history_items INDEXED BY idx_history_items_object "
+                       "WHERE environment_id = ? AND object_type = ? AND object_id = ?")
+PRESENT_KEYS_OF_OBJECT_SQL = ("SELECT item_key FROM history_items INDEXED BY idx_history_items_object "
+                              "WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1")
+PRESENT_ITEMS_OF_OBJECT_SQL = ("SELECT item_key, part, item_sha, snapshot_id FROM history_items INDEXED BY idx_history_items_object "
+                               "WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1")
+MARK_OBJECT_ABSENT_SQL = ("UPDATE history_items INDEXED BY idx_history_items_object SET present = 0 "
+                          "WHERE environment_id = ? AND object_type = ? AND object_id = ?")
+
+
 def _prepare_object(conn, environment_id, kind, snap, object_type, object_id, changed, first, prev_blocked, moved, settings, stats):
     """READS ONLY: one object's changed items of this snapshot are parsed, projected and compared, and what to write is returned as a plan (or None). This runs
     BEFORE the write lock is taken, so parsing up to 256 KiB per item never holds the process-wide write lock (only this engine writes history_* rows, and
@@ -363,7 +384,7 @@ def _prepare_object(conn, environment_id, kind, snap, object_type, object_id, ch
         stats["erased"] += 1
         return None
     existing = {r["item_key"]: r for r in conn.execute(
-        "SELECT * FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id))}
+        ITEMS_OF_OBJECT_SQL, (environment_id, object_type, object_id))}
     obj_row = conn.execute("SELECT * FROM history_objects WHERE environment_id = ? AND object_type = ? AND object_id = ?",
                            (environment_id, object_type, object_id)).fetchone()
     parts, summary_ops, unknown_all, net, newly_unknown_all = [], [], set(), set(), set()
@@ -507,23 +528,29 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
     objects = sorted(groups.items())
     moved = _moved_policies(conn, snapshot_id, prev["snapshot_id"] if prev is not None else None) if kind == KIND_POLICIES and groups else set()
     for start in range(0, len(objects), BATCH_OBJECTS):
-        if clock() > budget_end:
-            return False
-        # read and parse first, with no write lock held; then take the lock only to write
+        # read and parse first, with no write lock held; then take the lock only to write. The clock is read per object so a run stops within moments of its
+        # budget: what was prepared is still written, and the next run continues (the anti-join skips every item already written, so a re-run is idempotent).
         plans = []
+        out_of_time = False
         for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
+            if clock() > budget_end:
+                out_of_time = True
+                break
             plan = _prepare_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), first, prev_blocked, moved, settings, stats)
             if plan is not None:
                 plans.append(plan)
-        with audit_store._db_lock:
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                for plan in plans:
-                    _write_object(conn, plan, win, stats)
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        if plans:
+            with audit_store._db_lock:
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    for plan in plans:
+                        _write_object(conn, plan, win, stats)
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+        if out_of_time:
+            return False
     meta = None
     try:
         meta = json.loads(snap["meta_json"]) if snap["meta_json"] else None
@@ -543,18 +570,24 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
                 scope = None
             if not _is_blocked(blocked, scope):       # a scope this read did not cover completely never loses an object
                 by_object.setdefault((r["object_type"], r["object_id"]), []).append(r["item_key"])
-        for start in range(0, len(by_object), BATCH_OBJECTS):
-            if clock() > budget_end:
-                return False
+        removals = list(by_object.items())
+        for start in range(0, len(removals), BATCH_OBJECTS):
+            batch = removals[start:start + BATCH_OBJECTS]
+            done = 0
             with audit_store._db_lock:
                 try:
                     conn.execute("BEGIN IMMEDIATE")
-                    for (otype, oid), keys in list(by_object.items())[start:start + BATCH_OBJECTS]:
+                    for (otype, oid), keys in batch:
+                        if clock() > budget_end:        # per object: what was applied is committed, the next run finds the rest still present
+                            break
                         _apply_removal(conn, environment_id, kind, snap, otype, oid, keys, win, settings, stats)
+                        done += 1
                     conn.commit()
                 except Exception:
                     conn.rollback()
                     raise
+            if done < len(batch):
+                return False
     return True
 
 
@@ -562,15 +595,15 @@ def _apply_removal(conn, environment_id, kind, snap, object_type, object_id, gon
     """An object leaves only when EVERY one of its tracked items is missing from a complete read; a part missing alone is a partial read."""
     if _erased(conn, environment_id, object_type, object_id, settings):
         return
-    present = [r["item_key"] for r in conn.execute("SELECT item_key FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1",
+    present = [r["item_key"] for r in conn.execute(PRESENT_KEYS_OF_OBJECT_SQL,
                                                    (environment_id, object_type, object_id))]
     if set(present) - set(gone_keys):
         return
     parts = []
-    for r in conn.execute("SELECT item_key, part, item_sha, snapshot_id FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ? AND present = 1",
+    for r in conn.execute(PRESENT_ITEMS_OF_OBJECT_SQL,
                           (environment_id, object_type, object_id)).fetchall():
         parts.append({"part": r["part"], "item_key": r["item_key"], "after_sha": None, "before_snapshot_id": r["snapshot_id"], "before_sha": r["item_sha"]})
-    conn.execute("UPDATE history_items SET present = 0 WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id))
+    conn.execute(MARK_OBJECT_ABSENT_SQL, (environment_id, object_type, object_id))
     conn.execute("UPDATE history_objects SET state = 'removed', last_change_at = ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
                  (snap["captured_at"], environment_id, object_type, object_id))
     if _insert_version(conn, environment_id, object_type, object_id, kind, snap, "removed", False, win, parts, {"removed": True}):
