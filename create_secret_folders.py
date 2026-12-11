@@ -6363,9 +6363,18 @@ def service_account_roster_from_model(model):
 
 def incomplete_roster_sections(model):
     """The scan's own warnings that say a project's SaaS or Okta account list could not be read (5.66.0): those accounts are missing from
-    the Service Accounts roster, so the report says so instead of showing a complete-looking list. Returns the warning sections."""
-    prefixes = ("SaaS app accounts in project", "Okta Universal Directory accounts in project")
-    return [w["section"] for w in (model.get("warnings") or []) if isinstance(w, dict) and str(w.get("section", "")).startswith(prefixes)] if isinstance(model, dict) else []
+    the Service Accounts roster, so the report says so instead of showing a complete-looking list. Returns the DISTINCT project names, in
+    scan order (one project whose two lists both failed is one project), parsed from the warning sections."""
+    prefixes = ("SaaS app accounts in project ", "Okta Universal Directory accounts in project ")
+    names = []
+    for w in (model.get("warnings") or []) if isinstance(model, dict) else []:
+        section = str(w.get("section", "")) if isinstance(w, dict) else ""
+        for prefix in prefixes:
+            if section.startswith(prefix):
+                name = section[len(prefix):]
+                if name not in names:
+                    names.append(name)
+    return names
 
 
 def _audit_entry(event):

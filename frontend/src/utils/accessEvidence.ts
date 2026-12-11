@@ -73,7 +73,7 @@ export function evidenceFooter(info: ResourceAccessInfo, now: number): string {
   if (from) parts.push(`covers ${from} to ${archiveOnly ? (dateOnly(info.coverage_to) ?? 'the last sync') : info.live_checked ? `${formatDateTimeZone(info.coverage_to)} (checked live)` : 'now'}`)
   else parts.push(`covers ${windowLabel(info.window_days)}`)
   if (info.source !== 'live') {
-    parts.push(info.last_synced_at ? `last synced ${relativeTime(info.last_synced_at, now) ?? formatDateTime(info.last_synced_at)}` : 'last sync time unknown')
+    parts.push(info.last_synced_at ? `${info.live_checked === false ? 'events read up to' : 'last synced'} ${relativeTime(info.last_synced_at, now) ?? formatDateTime(info.last_synced_at)}` : 'last sync time unknown')
   }
   return parts.join(' · ')
 }

@@ -2685,9 +2685,13 @@ def _scheduled_run_done_on(state, last_completed, day):
     # and must not hide the next day's. (Records written before 5.66.0 have no started_at: their finish day is all there is.)
     started = scheduled.get("started_at") if isinstance(scheduled.get("started_at"), str) else finished
     log_part = (scheduled.get("parts") or {}).get("log") if isinstance(scheduled.get("parts"), dict) else None
+    log_ok = isinstance(log_part, dict) and log_part.get("state") == "ok"
     if not (isinstance(started, str) and started[:10] == day):
-        return False
-    if isinstance(log_part, dict) and log_part.get("state") == "ok":
+        # The newest scheduled record is from an earlier day. If that run never completed its log part (scheduled runs are failing), it cannot
+        # settle a day, so a sync that completed today and after it does (the earlier rule); otherwise today's scheduled run is still due, even
+        # after a manual refresh (tracker #183).
+        return (not log_ok) and isinstance(finished, str) and last_completed[:10] == day and last_completed > finished
+    if log_ok:
         return True
     # Today's scheduled run did not complete its log part. A sync that completed AFTER it still settles the day (otherwise every poll would
     # start another refresh until one scheduled run ends ok); a failed run with nothing after it is retried by the back-off as before.
@@ -6029,7 +6033,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(500, {"error": "A stored event in the compliance archive could not be parsed."})
                 incomplete = engine.incomplete_roster_sections(scan["model"])
                 report["roster"] = {"source": "opa_scan", "built_at": scan["built_at"], "modified_at": scan.get("modified_at"),
-                                    "incomplete_projects": len(incomplete), "incomplete_sections": incomplete[:5]}
+                                    "incomplete_projects": len(incomplete), "incomplete_project_names": incomplete[:5]}
                 summary = report["summary"]
                 engine.log("INFO", (
                     f"service_accounts_report: {summary['total']} account(s) "

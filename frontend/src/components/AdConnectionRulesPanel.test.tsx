@@ -70,6 +70,12 @@ describe('AdConnectionRulesPanel (stored copy)', () => {
     expect(screen.getByText(/^No OPA scan yet, so there are no discovery rules to show\. Run a scan to capture them\./)).toBeTruthy()
   })
 
+  it('with no stored scan but a scan on the page, it says the scan did not include the rules (the scan was removed after the page loaded)', () => {
+    mockConfig({ error: new ApiError('x', 404, { error: 'x', reason: 'no_scan' } as never) })
+    open({ job: { phase: 'idle' } as never, meta: { built_at: BUILT, source: 'cache', modified_at: null }, refresh: vi.fn() })
+    expect(screen.getByText("This scan didn't include discovery rules for this connection. Refresh the OPA scan to capture them.")).toBeTruthy()
+  })
+
   it('an unknown connection and a static state carry no live-region role (only changes are announced)', () => {
     mockConfig({ error: new ApiError('x', 404, { error: 'x', reason: 'unknown_connection' } as never) })
     const { unmount } = open()

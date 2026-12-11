@@ -29,7 +29,7 @@ export function LiveCheck({ checking, error, checkedAt, onCheck, mode = 'since' 
       {/* A live region that is always in the page, so the result is announced when its text changes (one inserted already filled is often missed). */}
       <span role="status" className="sr-only">{checking ? 'Checking the live System Log.' : error ? '' : checkedAt ? `Checked live ${formatDateTimeZone(checkedAt)}. Includes activity since the last sync.` : ''}</span>
       {checkedAt && !checking && !error && <span aria-hidden="true">Checked live {formatDateTimeZone(checkedAt)}: includes activity since the last sync.</span>}
-      {error && <span role="alert" className="text-warn">Could not check the live System Log: {error}</span>}
+      {error && <span role="alert" className="text-warn">Could not check the live System Log: {error} The stored answer above still applies. Try again in a minute.</span>}
     </span>
   )
 }

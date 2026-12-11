@@ -207,7 +207,7 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     mutate.mockImplementation((_vars, handlers) => handlers.onError(new Error('This environment has no Okta connection.')))
     open()
     fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
-    expect(screen.getByRole('alert').textContent).toContain('Could not check the live System Log: This environment has no Okta connection.')
+    expect(screen.getByRole('alert').textContent).toContain('Could not check the live System Log: This environment has no Okta connection. The stored answer above still applies. Try again in a minute.')
     expect(screen.getByTestId('evidence-note').textContent).toContain("Newer activity isn't included")
   })
 

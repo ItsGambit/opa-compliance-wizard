@@ -41,6 +41,7 @@ export function Footer() {
   const { start } = useRefreshActions(activeEnv)
   useRefreshWatcher(activeEnv)  // the finish toast and the data reload, once, on every page
   const isSyncing = refreshStatus?.status === 'running'
+  const opaOnly = isSyncing && !!refreshStatus && requestedParts(refreshStatus).every(p => p === 'opa')   // 5.66.0: the Service Accounts and Access Explorer refresh reads OPA only
   const parts = refreshStatus && isSyncing ? requestedParts(refreshStatus) : []
   const endedParts = refreshStatus ? parts.filter(p => !isActive(refreshStatus.parts[p].state)).length : 0
   const syncProgressPercent = parts.length ? Math.max(8, Math.round((endedParts / parts.length) * 100)) : null  // parts finished, not an animated bar
@@ -86,7 +87,7 @@ export function Footer() {
             className="inline-flex items-center gap-1 hover:text-text-dim aria-disabled:opacity-60 aria-disabled:cursor-not-allowed"
           >
             <RefreshCw size={11} aria-hidden="true" className={isSyncing ? 'animate-spin' : ''} />
-            {isSyncing ? 'Syncing…' : 'Sync now'}
+            {isSyncing ? (opaOnly ? 'Refreshing…' : 'Syncing…') : 'Sync now'}
           </button>
           {reason && <span id="footer-sync-reason" className="sr-only">{reason}</span>}
           {isSyncing && (

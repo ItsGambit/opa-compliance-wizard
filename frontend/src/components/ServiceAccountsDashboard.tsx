@@ -25,6 +25,7 @@ import { AuditCell, AuditHistoryCell } from './AuditCells'
 import { ExportButtons } from './ExportButtons'
 import { ResourceHistoryPanel } from './ResourceHistoryPanel'
 import { Select } from './Select'
+import { ScanStaleBanner } from './ScanStaleBanner'
 import { StatusBadge } from './StatusBadge'
 
 // The SaaS / Okta service-account counterpart of SecretsAccessDashboard
@@ -213,12 +214,12 @@ export function ServiceAccountsDashboard() {
     setStarting(true)
     void startRefresh(['opa'], 'Refresh').then(out => { if (!out) setStarting(false) })
   }
-  // One announcement at the start and one at the end of the scan (the visible card below is aria-hidden: its steps change every few seconds).
+  // The end of the scan is announced once (the visible card below is aria-hidden: its steps change every few seconds).
   const [announce, setAnnounce] = useState('')
   const wasRefreshing = useRef(false)
   useEffect(() => {
-    if (refreshing && !wasRefreshing.current) setAnnounce('Reading OPA for the account list.')
-    else if (!refreshing && wasRefreshing.current) setAnnounce('The OPA scan finished. The report is reloading.')
+    // Only the end is announced here: the start already is (the "Refresh started" toast is a live region).
+    if (!refreshing && wasRefreshing.current) setAnnounce('The OPA scan finished. The report is reloading.')
     wasRefreshing.current = refreshing
   }, [refreshing])
   const [now, setNow] = useState(() => Date.now())
@@ -313,7 +314,7 @@ export function ServiceAccountsDashboard() {
 
       {isLoading && <span className="text-sm text-text-faint" role="status">Loading the service accounts from the stored OPA scan and the archive…</span>}
 
-      <span role="status" className="sr-only">{announce}</span>
+      <span role="status" className="sr-only" data-testid="scan-announce">{announce}</span>
       {refreshing && (
         <div className="card p-2.5 text-xs text-text-dim flex items-center gap-2" aria-hidden="true">
           <Loader2 size={13} className="animate-spin text-accent-text" />
@@ -356,6 +357,10 @@ export function ServiceAccountsDashboard() {
             </div>
           )}
 
+          {builtAt && staleText && !refreshing && (
+            <ScanStaleBanner builtAt={builtAt} now={now} subject="The account list" onRefresh={startScan} />
+          )}
+
           {builtAt && (
             <span className="inline-flex flex-wrap items-center gap-2 self-start rounded-[var(--radius)] border border-border bg-bg-card px-2.5 py-1.5 text-xs text-text-dim">
               <span className="text-text-faint">OPA scan as of</span> {formatDateTimeZone(builtAt)}
@@ -367,8 +372,11 @@ export function ServiceAccountsDashboard() {
             </span>
           )}
           {(report.roster.incomplete_projects ?? 0) > 0 && (
-            <div className="card p-2.5 text-xs text-warn" title={(report.roster.incomplete_sections ?? []).join('\n')}>
+            <div className="card p-2.5 text-xs text-warn">
               <StatusBadge label="Incomplete roster" variant="warn" /> The scan could not read the account lists of {report.roster.incomplete_projects} project{report.roster.incomplete_projects === 1 ? '' : 's'} (the service key may not be allowed to), so accounts in {report.roster.incomplete_projects === 1 ? 'it' : 'them'} are missing below and may show as deleted or unknown.
+              {(report.roster.incomplete_project_names ?? []).length > 0 && (
+                <> Not read: {(report.roster.incomplete_project_names ?? []).join(', ')}{(report.roster.incomplete_projects ?? 0) > (report.roster.incomplete_project_names ?? []).length ? ` and ${(report.roster.incomplete_projects ?? 0) - (report.roster.incomplete_project_names ?? []).length} more` : ''}.</>
+              )}
             </div>
           )}
 

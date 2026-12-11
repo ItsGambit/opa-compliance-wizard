@@ -201,7 +201,7 @@ describe('evidence text', () => {
 
   it('5.66.0: an archive-only answer says it ends at the last sync (the watermark), and the footer says so', () => {
     const stored = info({ source: 'archive', live_checked: false, coverage_to: '2026-10-18T06:00:00.000Z' })
-    expect(evidenceFooter(stored, now)).toBe(`Source: archive · covers ${formatDateOnly('2026-07-20T00:00:00.000Z')} to ${formatDateOnly('2026-10-18T06:00:00.000Z')} · last synced 3 hours ago`)
+    expect(evidenceFooter(stored, now)).toBe(`Source: archive · covers ${formatDateOnly('2026-07-20T00:00:00.000Z')} to ${formatDateOnly('2026-10-18T06:00:00.000Z')} · events read up to 3 hours ago`)
     const note = coverageNote([stored], now)!
     expect(note).toBe(`Last used comes from the archive, ${formatDateOnly('2026-07-20T00:00:00.000Z')} to the last sync (events read up to ${formatDateTimeZone('2026-10-18T06:00:00.000Z')}, 3 hours ago). Newer activity isn't included. It counts reveals, checkouts and credentials issued.`)
   })

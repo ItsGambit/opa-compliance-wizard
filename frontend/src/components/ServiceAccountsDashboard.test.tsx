@@ -22,7 +22,7 @@ const report: ServiceAccountsReport = {
   }],
   summary: { total: 1, saas: 1, okta: 0, active: 1, deleted: 0, unknown: 0 },
   walked: { resource_groups: 1, projects: 1 },
-  roster: { source: 'opa_scan', built_at: '2026-12-10T08:00:00.000Z', modified_at: null },
+  roster: { source: 'opa_scan', built_at: new Date(Date.now() - 2 * 3_600_000).toISOString(), modified_at: null },   // two hours old: current, whenever the test runs
   excluded: { other_account_types: 0, unclassified: 0 }, warnings: { conflicting_family_markers: 0 },
   event_total: 0, truncated: false, since_days: null, local_retention_enabled: true, oldest_captured_at: '2026-10-01T00:00:00.000Z',
 }
@@ -109,20 +109,37 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
   })
 
   it('a partial scan is said so: the roster is incomplete and the accounts may be missing', () => {
-    mockReport({ data: { ...report, roster: { ...report.roster, incomplete_projects: 2, incomplete_sections: ['SaaS app accounts in project Payments'] } } })
+    mockReport({ data: { ...report, roster: { ...report.roster, incomplete_projects: 2, incomplete_project_names: ['Payments', 'Internal tools'] } } })
     renderWithClient(<ServiceAccountsDashboard />)
     expect(screen.getByText('Incomplete roster')).toBeTruthy()
     expect(screen.getByText(/could not read the account lists of 2 projects/)).toBeTruthy()
   })
 
-  it('the scan progress is announced once at the start and once at the end, and the busy card itself is hidden from screen readers', () => {
+  it('the end of the scan is announced once (the toast already announces the start), and the busy card is hidden from screen readers', () => {
     mockReport({ data: report })
     vi.mocked(useRefreshStatus).mockReturnValue({ data: { status: 'running', parts: { opa: { state: 'running', steps: [{ key: 'users', status: 'start', detail: 'Fetching users' }] } } } } as never)
     const { rerender } = renderWithClient(<ServiceAccountsDashboard />)
-    expect(screen.getByRole('status').textContent).toBe('Reading OPA for the account list.')
+    expect(screen.getByTestId('scan-announce').textContent).toBe('')
     expect(screen.getByText(/Reading OPA for the account list: Fetching users\./).closest('[aria-hidden="true"]')).toBeTruthy()
     vi.mocked(useRefreshStatus).mockReturnValue({ data: { status: 'done', parts: { opa: { state: 'ok' } } } } as never)
     rerender(<ServiceAccountsDashboard />)
-    expect(screen.getByRole('status').textContent).toBe('The OPA scan finished. The report is reloading.')
+    expect(screen.getByTestId('scan-announce').textContent).toBe('The OPA scan finished. The report is reloading.')
+  })
+
+  it('an old scan gets the same stale banner as the Access Explorer, with an inline Refresh OPA scan link that starts the scan', () => {
+    mockReport({ data: { ...report, roster: { ...report.roster, built_at: '2020-01-01T00:00:00.000Z' } } })
+    renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByText(/This OPA scan is .* days? old\./)).toBeTruthy()
+    expect(screen.getByText(/The account list may have changed since/)).toBeTruthy()
+    const links = screen.getAllByRole('button', { name: 'Refresh OPA scan' })
+    fireEvent.click(links.find(b => b.className.includes('underline'))!)
+    expect(start).toHaveBeenCalledWith(['opa'], 'Refresh')
+  })
+
+  it('the incomplete notice lists the projects that were not read, as visible text', () => {
+    mockReport({ data: { ...report, roster: { ...report.roster, incomplete_projects: 7, incomplete_project_names: ['Payments', 'Internal tools'] } } })
+    renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByText(/could not read the account lists of 7 projects/)).toBeTruthy()
+    expect(screen.getByText(/Not read: Payments, Internal tools and 5 more\./)).toBeTruthy()
   })
 })

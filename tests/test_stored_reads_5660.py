@@ -163,7 +163,7 @@ def test_the_service_accounts_report_reads_the_stored_scan_and_says_which(stored
     base_url, serve, env_id, outbound = stored
     _archive(env_id, [_event("e1", _ts(5))])
     body = _get(base_url, "/api/service_accounts_report").json()
-    assert body["roster"] == {"source": "opa_scan", "built_at": BUILT_AT, "modified_at": None, "incomplete_projects": 0, "incomplete_sections": []}
+    assert body["roster"] == {"source": "opa_scan", "built_at": BUILT_AT, "modified_at": None, "incomplete_projects": 0, "incomplete_project_names": []}
     by_id = {r["id"]: r for r in body["accounts"]}
     assert by_id[ACCT_ID]["status"] == "active" and by_id[ACCT_ID]["project_name"] == "Example Project" and by_id[ACCT_ID]["resource_group_name"] == "Example RG"
     assert by_id[ACCT_ID]["app_name"] == "Example App" and by_id[ACCT_ID]["sync_status"] == "SYNCED"
@@ -477,7 +477,11 @@ def test_a_partial_scan_is_reported_as_an_incomplete_roster(stored):
                          {"section": "Okta Universal Directory accounts in project Payments", "status": 403, "message": "x"},
                          {"section": "workload roles", "status": 403, "message": "unrelated"}]
     roster = _get(base_url, "/api/service_accounts_report").json()["roster"]
-    assert roster["incomplete_projects"] == 2 and roster["incomplete_sections"][0] == "SaaS app accounts in project Payments"
+    # one project whose two lists both failed is ONE project; the names are parsed from the section names
+    assert roster["incomplete_projects"] == 1 and roster["incomplete_project_names"] == ["Payments"]
+    model["warnings"].append({"section": "SaaS app accounts in project Internal tools", "status": 403, "message": "x"})
+    roster = _get(base_url, "/api/service_accounts_report").json()["roster"]
+    assert roster["incomplete_projects"] == 2 and roster["incomplete_project_names"] == ["Payments", "Internal tools"]
     model["warnings"] = []
     assert _get(base_url, "/api/service_accounts_report").json()["roster"]["incomplete_projects"] == 0
 
@@ -556,3 +560,13 @@ def test_the_scheduled_record_stores_when_the_run_started(monkeypatch):
     serve._persist_last_refresh(Job(), finished_at="2026-12-11T00:20:00.000Z")
     record = json.loads(saved["last_refresh_json"])["scheduled"]
     assert record["started_at"] == "2026-12-10T23:50:00.000Z" and record["finished_at"] == "2026-12-11T00:20:00.000Z"
+
+
+def test_an_older_failed_scheduled_record_is_settled_by_a_later_completed_sync_today_but_a_healthy_one_is_not():
+    """No refresh on every poll when scheduled runs keep failing; and #183 still holds when they are healthy."""
+    from server import serve
+    failing_before = {"last_refresh": _scheduled_record("2026-12-10T21:00:05.000Z", log_state="error")}
+    assert serve._scheduled_run_done_on(failing_before, "2026-12-11T18:46:00.000Z", "2026-12-11") is True
+    assert serve._scheduled_run_done_on(failing_before, "2026-12-10T22:00:00.000Z", "2026-12-11") is False   # nothing completed today
+    healthy_before = {"last_refresh": _scheduled_record("2026-12-10T21:00:05.000Z")}
+    assert serve._scheduled_run_done_on(healthy_before, "2026-12-11T18:46:00.000Z", "2026-12-11") is False   # the manual refresh does not cancel it

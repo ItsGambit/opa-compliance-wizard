@@ -85,7 +85,8 @@ export function AdConnectionRulesPanel({ connectionId, connectionLabel, onClose 
       ) : !data ? (
         <div className="card p-4 text-sm text-text-dim">
           {noScan ? (
-            <>No OPA scan yet, so there are no discovery rules to show. Run a scan to capture them.{refreshButton && <div>{refreshButton}</div>}</>
+            // The page chip shows a scan while the server has none (it was removed after the page loaded): the rules are still missing.
+            <>{scan?.meta ? "This scan didn't include discovery rules for this connection. Refresh the OPA scan to capture them." : 'No OPA scan yet, so there are no discovery rules to show. Run a scan to capture them.'}{refreshButton && <div>{refreshButton}</div>}</>
           ) : unknownConnection ? 'This connection is not in the stored OPA scan. Refresh the OPA scan if it was added recently.' : 'Could not load discovery configuration.'}
         </div>
       ) : (
