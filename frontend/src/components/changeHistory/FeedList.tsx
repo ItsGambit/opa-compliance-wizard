@@ -10,8 +10,8 @@ const CHANGE_TONE: Record<string, Tone> = { added: 'ok', changed: 'neutral', rem
 import { type FeedItem as Item } from '../../utils/changeHistory'
 
 function gapText(g: HistoryGap): string {
-  const why = g.status === 'refused' ? 'Okta refused it' : g.error_code === 'timed_out' ? 'it ran out of time' : 'it did not complete'
-  return `The Okta read of ${g.kind === 'okta_apps' ? 'apps' : 'policies'} at ${shortTime(g.at)} did not finish (${why}).`
+  const why = g.status === 'refused' ? 'Okta refused it' : g.error_code === 'timed_out' ? 'it ran out of time' : g.error_code === 'rate_limited' ? 'Okta rate-limited it' : 'Okta did not answer or the read failed'
+  return `The Okta read of ${g.kind === 'okta_apps' ? 'apps' : 'policies'} at ${shortTime(g.at)} did not finish: ${why}.`
 }
 
 export function FeedList({ items, onOpen }: { items: Item[]; onOpen: (row: HistoryRow) => void }) {
@@ -67,7 +67,7 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
         </div>
         <p className="mt-1.5 text-sm text-text">{row.change === 'removed' ? removedText(row) : row.what_changed}</p>
         <button type="button" onClick={() => onOpen(row)} className="mt-1 inline-flex min-h-6 items-center gap-0.5 text-[0.8125rem] font-medium text-accent-text underline underline-offset-2 max-sm:min-h-11">
-          View changes<span className="sr-only"> to {label}</span> <ChevronRight size={13} aria-hidden="true" />
+          View changes <span className="sr-only">to {label}</span> <ChevronRight size={13} aria-hidden="true" />
         </button>
       </div>
       <div className="min-w-0 text-sm text-text">

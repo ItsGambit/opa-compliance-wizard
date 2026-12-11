@@ -40,7 +40,7 @@ function ruleFacts(rule: unknown): ReactNode {
   )
 }
 
-function rowsFor(ops: HistoryOp[], unknown: string[], net: string[]): { rows: Row[]; moved: HistoryOp[] } {
+function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Record<string, string | null>): { rows: Row[]; moved: HistoryOp[] } {
   const rows: Row[] = []
   const moved: HistoryOp[] = []
   ops.forEach((o, i) => {
@@ -58,7 +58,7 @@ function rowsFor(ops: HistoryOp[], unknown: string[], net: string[]): { rows: Ro
     } else {
       const noun = o.section === 'app_ids' ? 'App' : o.section === 'groups' ? 'Group' : 'User'
       const attr = (v: unknown) => (v === undefined || v === null ? '' : o.section === 'groups' ? ` (priority ${valueText(v)})` : o.section === 'direct_users' ? ` (${valueText(v)})` : '')
-      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed', name: o.id ?? '', sub: noun, aria: `${noun} ${o.id}, ${o.op}`,
+      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed', name: (o.section === 'app_ids' && o.id && names[o.id]) || o.id || '', sub: o.section === 'app_ids' && o.id && names[o.id] ? `${noun} · ${o.id}` : noun, aria: `${noun} ${o.id}, ${o.op}`,
         before: o.op === 'added' ? <span className="text-text-dim">Not present</span> : <span>{o.op === 'changed' ? `Assigned${attr(o.before)}` : `${o.section === 'app_ids' ? 'Mapped' : 'Assigned'}${attr(o.before)}`}</span>,
         after: o.op === 'removed' ? <span className="text-text-dim">Not present</span> : <span>{o.section === 'app_ids' ? 'Mapped' : 'Assigned'}{attr(o.after)}</span> })
     }
@@ -83,11 +83,11 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
 
 /** The before and after of one comparison. Each row is its own labelled group ("Rule Contractors, added") with real "Before" and "After" captions, so a screen reader hears
  * the same thing the grid shows. Nothing from Okta is rendered as HTML. */
-export function DiffGrid({ parts, beforeLabel, afterLabel, inline }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean }) {
+export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {} }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null> }) {
   const movedId = useId()
   const [movedOpen, setMovedOpen] = useState(false)
   const net = parts.flatMap(p => p.net_change ?? [])
-  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? []))
+  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? [], names))
   const rows = all.flatMap(a => a.rows)
   const moved = all.flatMap(a => a.moved)
   const sections: string[] = []
@@ -110,7 +110,7 @@ export function DiffGrid({ parts, beforeLabel, afterLabel, inline }: { parts: Hi
               <div key={r.key} role="group" aria-label={r.aria} className={`grid gap-0 border-b border-border-sub ${inline ? 'grid-cols-1' : 'grid-cols-1 min-[900px]:grid-cols-[minmax(8rem,0.7fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]'}`}>
                 <div className={`px-4 py-3 ${r.kind === 'added' ? 'bg-win-soft' : ''}`}>
                   <span className={`mb-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${st.box}`}>{st.glyph}{st.word}</span>
-                  <div className="break-words text-sm font-semibold text-text">{r.name}</div>
+                  <div className="break-all text-sm font-semibold text-text">{r.name}</div>
                   <div className="text-xs text-text-dim">{r.sub}</div>
                 </div>
                 {inline ? (

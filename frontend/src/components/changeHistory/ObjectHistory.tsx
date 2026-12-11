@@ -96,7 +96,7 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
         <div className="min-w-0">
           <h1 className="break-words text-2xl font-semibold leading-tight text-text min-[760px]:text-[1.75rem]">{o.name ?? o.object_id}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Badge tone="info">Okta</Badge><Badge tone="outline">{noun}</Badge>
+            <Badge tone="info">Okta</Badge><Badge tone="outline">{noun.replace(/^./, c => c.toUpperCase())}</Badge>
             {o.state === 'removed' && <Badge tone="bad">Removed</Badge>}
             <span className="text-xs text-text-dim">Id <code className="font-mono">{o.object_id}</code></span>
             <CopyButton text={o.object_id} label="Copy object id" />
@@ -110,13 +110,13 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
 
       {unknownNow.length > 0 && (
         <Note tone="warn" role="status">
-          <strong>{unknownNow.map(sectionLabel).join(', ')} {unknownNow.length === 1 ? 'was' : 'were'} not fully read in at least one read.</strong> A change to a part that was not read is shown as one net change since the last full read, and OCW says it cannot tell when in that time it happened. A partial read is never shown as a removal.
+          <strong>{unknownNow.map(sectionLabel).join(', ').replace(/^./, c => c.toUpperCase())} were not fully read in at least one read.</strong> A change to a part that was not read is shown as one net change since the last full read, and OCW says it cannot tell when in that time it happened. A partial read is never shown as a removal.
         </Note>
       )}
 
       <div className="grid grid-cols-1 items-start gap-4 min-[900px]:grid-cols-[minmax(18rem,0.9fr)_minmax(0,2.4fr)]">
         <div className="order-2 min-[900px]:order-1">
-          <VersionRail object={o} states={states} markers={markers} beforeKey={comparable ? beforeKey : ''} afterKey={afterKey} onPick={pickState}
+          <VersionRail object={o} states={states} markers={markers} beforeKey={comparable ? beforeKey : ''} afterKey={onlyBaseline ? '' : afterKey} onPick={pickState}
             onCompare={(a, b) => { setAfterKey(a); setBeforeKey(b) }} />
         </div>
         <div className="order-1 flex min-w-0 flex-col gap-4 min-[900px]:order-2">
@@ -157,7 +157,7 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
                   {diffError ? (
                     <div className="px-4 pb-4"><Note tone="bad" role="alert"><strong>{diffError.message}</strong> No values are shown for an item that does not match what was sealed. This is an integrity problem: run the evidence chain check on the Overview.</Note></div>
                   ) : (
-                    <DiffGrid parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} />
+                    <DiffGrid names={diff.data.names} parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} />
                   )}
                 </>
               )}

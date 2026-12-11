@@ -10,7 +10,7 @@ function Body({ v }: { v: HistoryVersion }) {
       <p className="mb-3 text-sm text-text-dim">This version is worked out from sealed snapshots. The ids and hashes below are what the JSON export carries. OCW checks each item against its sealed hash before it shows a value.</p>
       {v.parts.map(p => (
         <dl key={p.item_key} className="mb-4 grid grid-cols-1 gap-x-8 gap-y-3 border-b border-border-sub pb-4 last:border-b-0 sm:grid-cols-2 lg:grid-cols-3">
-          <Fact name="Sealed snapshot">{p.after ? `#${p.after.snapshot_id}, ${p.after.kind.replace(/_/g, ' ')}, ${shortTime(p.after.captured_at)}` : '—'}</Fact>
+          <Fact name="Sealed snapshot">{p.after ? `#${p.after.snapshot_id}, ${p.after.kind.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())}, ${shortTime(p.after.captured_at)}` : '—'}</Fact>
           <Fact name="Item"><code className="break-all font-mono text-xs">{p.item_key}</code></Fact>
           <Fact name="Sealed record">{p.after?.manifest ? <><code className="break-all font-mono text-xs">{p.after.manifest.source}</code>, record {p.after.manifest.id}</> : '—'}</Fact>
           <Fact name="Item hash"><Hash text={p.after_sha} label="Copy item hash" /></Fact>

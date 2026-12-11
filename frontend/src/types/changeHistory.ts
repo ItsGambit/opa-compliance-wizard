@@ -152,6 +152,8 @@ export interface HistoryDiff {
   from: { version_id: number; side: 'before' | 'after' }
   to: { version_id: number; side: 'before' | 'after' }
   parts: HistoryDiffPart[]
+  /** Names of the apps an app-mapping change names, where OCW tracks them (an app id otherwise stays an id). */
+  names?: Record<string, string | null>
   evidence_mismatch: boolean
   message: string | null
 }
