@@ -3,7 +3,7 @@
 Every release is signed. An upgrade checks the signature against keys your install already trusts, **before** it unpacks
 anything, and refuses a file that is unsigned, altered, older than what you run, or built for another version. Your data is
 backed up first, the archive is checked again after the old version stops, and a server rolls back by itself if the new version does
-not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked. When a server's operating system or Python is no longer supported, the upgrade declines: see [Supported platforms](supported-platforms.md).
+not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked. From the next release the upgrade declines on an operating system or Python that is no longer supported. Until then, see [Supported platforms](supported-platforms.md) and move a server before its cutoff.
 
 Find your case:
 

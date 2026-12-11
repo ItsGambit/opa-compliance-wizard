@@ -636,20 +636,25 @@ def guide_body(g, prev, nxt):
 
 def _plat_rows():
     rows = [
-        ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "Support is removed in the next release. It only affects desktop installs that use a Mac's built-in Python. Those users install a current Python from python.org or a package manager."),
-        ("Python 3.10 and Ubuntu 22.04", "May 2027", "Standard support ends.", "The warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12."),
+        ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "OCW drops Python 3.9 in the next release. If <code>python3 --version</code> shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04."),
+        ("Debian 11", "31 August 2026", "End of Debian LTS.", 'Not supported. Move to Debian 12 or newer.'),
+        ("Python 3.10, on Ubuntu 22.04 only", "May 2027", "Standard support ends.", "The warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12. Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026."),
         ("Debian 12", "30 June 2028", "End of Debian LTS.", ""),
         ("Ubuntu 24.04", "May 2029", "Standard support ends.", ""),
         ("Debian 13", "30 June 2030", "End of Debian LTS.", ""),
         ("Ubuntu 26.04", "May 2031", "Standard support ends.", ""),
     ]
-    return "".join(f'<tr><th scope="row">{a}</th><td data-l="Supported until"><strong>{b}</strong><br>{c}</td><td data-l="What to know">{d or "No action needed."}</td></tr>' for a, b, c, d in rows)
+    return "".join(f'<tr><th scope="row">{a}</th><td data-l="Vendor support ends"><strong>{b}</strong><br>{c}</td><td data-l="What to know">{d or "No action needed."}</td></tr>' for a, b, c, d in rows)
 
 
 C_CHECK_OS = "cat /etc/os-release\npython3 --version"
-SUPPORT_RULE = ("We count support that every user gets without a subscription. That is Debian\'s security support followed by Debian LTS, and Ubuntu\'s standard support. Ubuntu\'s paid Expanded Security Maintenance doesn\'t count.")
-SUPPORT_POLICY = ("OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff, "
-                  "the app and the Supported platforms page warn you. At a cutoff, existing servers never break: the in-app upgrade declines, with clear guidance on moving the server to a supported release.")
+SUPPORT_RULE = "We count support that every user gets without a subscription. That is Debian's security support followed by Debian LTS, and Ubuntu's standard support. Ubuntu's paid Expanded Security Maintenance doesn't count."
+SUPPORT_POLICY = 'OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff, the app and the Supported platforms page warn you. At a cutoff, existing servers never break: the in-app upgrade declines, with clear guidance on moving the server to a supported release.'
+SUPPORT_INSTALLS = 'Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions, and other Linux distributions are not supported, including hand installs. Desktop installs run on Windows, macOS and Linux. Apple still issues security fixes for Intel Macs, so under this policy they stay supported.'
+SUPPORT_CUT = 'From the next release, OCW warns in the app about 3 months before a cutoff and the upgrade declines with a clear message naming the release. Until then, check this page.'
+SUPPORT_MOVE_WHY = "Do not upgrade the operating system in place: the app's Python environment is tied to the system Python, and a release upgrade replaces that Python, so the app can fail to start."
+SUPPORT_FIX = 'On Debian, <code>check-support-status</code> (from the debian-security-support package) lists installed packages that security support does not cover.'
+HOSTING_BACKUP = f"{REPO}/blob/{_guides.LINK_REF}/docs/hosting.md#backups-and-restore"
 
 
 def supported_platforms():
@@ -664,11 +669,11 @@ def supported_platforms():
 
 <section class="sec" aria-labelledby="sp-what">
   <div class="wrap">
-    <div class="sec-head"><h2 id="sp-what">What is supported</h2><p>Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions. Desktop installs run on Windows, macOS on Apple silicon, and Linux.</p></div>
+    <div class="sec-head"><h2 id="sp-what">What is supported</h2><p>{SUPPORT_INSTALLS}</p></div>
     <div class="callout mb-20 narrow">{I_OK}<div><h3>Which support counts</h3><p>{SUPPORT_RULE}</p></div></div>
     <div class="table-wrap"><table class="table-stack">
-      <caption class="vh">Operating systems and Python versions, and until when each is supported</caption>
-      <thead><tr><th scope="col">Platform</th><th scope="col">Supported until</th><th scope="col">What to know</th></tr></thead>
+      <caption class="vh">Operating systems and Python versions, and when the vendor's support ends</caption>
+      <thead><tr><th scope="col">Platform</th><th scope="col">Vendor support ends</th><th scope="col">What to know</th></tr></thead>
       <tbody>{_plat_rows()}</tbody>
     </table></div>
     <p class="dim narrow mt-20">The dates are the vendors' own. Python 3.10 stays supported only on Ubuntu 22.04, which keeps fixing its own copy until then. Last checked against the vendors on 10 December 2026:</p>
@@ -682,10 +687,9 @@ def supported_platforms():
 
 <section class="sec sec-alt" aria-labelledby="sp-cutoff">
   <div class="wrap">
-    <div class="sec-head"><h2 id="sp-cutoff">What happens at a cutoff</h2></div>
+    <div class="sec-head"><h2 id="sp-cutoff">What happens at a cutoff</h2><p>{SUPPORT_CUT}</p></div>
     <ul class="narrow list-tight">
       <li><strong>Existing servers keep running.</strong> Nothing is switched off and no data is touched.</li>
-      <li><strong>The in-app upgrade declines.</strong> It checks the system first and stops before it changes anything. Its message says which release the server needs to move to.</li>
       <li><strong>Security fixes go only to supported platforms.</strong> A server on an unsupported release stays on the version it has until it is moved.</li>
     </ul>
   </div>
@@ -693,24 +697,26 @@ def supported_platforms():
 
 <section class="sec" aria-labelledby="sp-move">
   <div class="wrap">
-    <div class="sec-head"><h2 id="sp-move">Move a server to a supported release</h2></div>
+    <div class="sec-head"><h2 id="sp-move">Move a server to a supported release</h2><p>Move to a new server. Keep the old one until the new one works.</p></div>
     <ol class="narrow">
-      <li>Back up the server's data folder first.</li>
-      <li>Prepare a server on a supported release (for example Ubuntu 24.04 or Debian 12 or 13), or upgrade the operating system in place using your distribution's own instructions.</li>
-      <li>Install OCW on it with <a href="/install/server/">the server guide</a>, or, if you upgraded in place, run the upgrade as usual.</li>
+      <li>Take the full backup set, as <a href="{HOSTING_BACKUP}">Backups and restore</a> describes. It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file <code>/etc/opa-compliance-wizard.env</code>, which holds the password that opens them, plus the session key, the nginx site and the certificate.</li>
+      <li>Prepare a new server on a supported release, for example Ubuntu 24.04 or Debian 12 or 13.</li>
+      <li>Install OCW on it with <a href="/install/server/">the server guide</a>, using the same <code>--server-name</code>.</li>
+      <li>Restore the backup onto it with the restore drill in <a href="{HOSTING_BACKUP}">Backups and restore</a>.</li>
+      <li>Keep the old server until the new one passes the restore checks. Then retire it.</li>
     </ol>
+    <p class="narrow mt-20">{SUPPORT_MOVE_WHY}</p>
   </div>
 </section>
 
 <section class="sec sec-alt" aria-labelledby="sp-check">
   <div class="wrap">
-    <div class="sec-head"><h2 id="sp-check">Check your versions</h2><p>On a server, run these two commands. The first shows <code>PRETTY_NAME</code>, for example <code>Ubuntu 24.04 LTS</code>.</p></div>
+    <div class="sec-head"><h2 id="sp-check">Check your versions</h2><p>On a server, run these two commands. The first shows <code>PRETTY_NAME</code>, for example <code>Ubuntu 24.04 LTS</code>. {SUPPORT_FIX}</p></div>
     {code("On the server", C_CHECK_OS)}
     <p class="narrow mt-20">On a computer, run <code>python3 --version</code> in a terminal (on Windows, <code>py -3 --version</code>). <a href="/install/computer/#check-that-you-have-python">Install on your computer</a> shows what to do if the command is not found.</p>
   </div>
 </section>
 """
-
 
 # ───────────────────────────────────────────────────────────────── Install
 

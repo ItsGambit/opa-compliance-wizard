@@ -3,9 +3,10 @@
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
 Unreleased — **A published platform support policy.**
-No code change. OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. About 3 months before each cutoff the app and the Supported platforms page warn you; at a cutoff, existing servers never break and the in-app upgrade declines with guidance on moving the server to a supported release.
-- **Added.** A new guide, [Supported platforms](docs/supported-platforms.md), with the version table, what happens at a cutoff, how to move a server and how to check your versions. It is linked from the server and computer install guides, the upgrade guide, the README and SECURITY.md (which now has a Supported platforms section).
-- **Known limitations.** This only states the policy. The code that enforces it (dropping Python 3.9, the in-app warning and the declining upgrade) is a separate release; until then the install guides still say Python 3.9 or newer.
+No code change. OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. From the next release the app warns about 3 months before a cutoff and the upgrade declines with a clear message naming the release; until then the Supported platforms page is where to check.
+- **Added.** A new guide, [Supported platforms](docs/supported-platforms.md): the version table (Python 3.9 and Debian 11 are no longer supported), which support counts, what happens at a cutoff, moving a server to a new one with a full backup and restore, and how to check your versions. It is linked from the server and computer install guides, the upgrade guide, the README and SECURITY.md, each of which carries a short summary.
+- **Changed.** The upgrade guide says the declining upgrade arrives in the next release.
+- **Known limitations.** This only states the policy. The code that enforces it (dropping Python 3.9, the in-app warning, an operating-system check in the upgrade) is a separate release; until then the install guides still say Python 3.9 or newer.
 
 5.64.0 — **Sign in to Okta with an OIDC app that is read-only by scope (a second way; the API token is unchanged).**
 No database change. Existing environments keep their API token and behave exactly as before. Rolling back to an earlier version is safe: it ignores the new settings and uses a stored API token if there is one.
