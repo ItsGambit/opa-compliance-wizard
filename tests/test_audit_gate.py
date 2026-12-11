@@ -58,3 +58,89 @@ def test_composer_and_cargo_shapes():
     assert g.evaluate("composer", {"advisories": []})[0] == []
     r = {"vulnerabilities": {"list": [{"advisory": {"id": "RUSTSEC-2099-1", "aliases": [], "title": "t"}, "package": {"name": "x"}}]}}
     assert len(g.evaluate("cargo", r)[0]) == 1
+
+
+# --- 5.65.1 review: the gate fails closed on anything that is not a real audit report ---------------------------------------
+
+def _run(tmp_path, fmt, text, *extra):
+    f = tmp_path / "in.json"
+    f.write_text(text)
+    return g.main(["x", fmt, "--prod", str(f), *extra])
+
+
+def test_an_empty_file_is_exit_2(tmp_path):
+    assert _run(tmp_path, "npm", "") == 2
+    assert _run(tmp_path, "pip", "  \n") == 2
+
+
+def test_json_that_is_not_an_object_is_exit_2(tmp_path):
+    assert _run(tmp_path, "npm", "[]") == 2
+    assert _run(tmp_path, "pip", '"ok"') == 2
+
+
+def test_npms_error_document_is_exit_2(tmp_path):
+    assert _run(tmp_path, "npm", json.dumps({"error": {"code": "ENOAUDIT", "summary": "x"}})) == 2
+
+
+def test_npm_output_without_vulnerabilities_or_metadata_is_exit_2(tmp_path):
+    assert _run(tmp_path, "npm", "{}") == 2
+    assert _run(tmp_path, "npm", json.dumps({"vulnerabilities": {}})) == 2
+    assert _run(tmp_path, "npm", json.dumps({"vulnerabilities": {}, "metadata": {"vulnerabilities": {"total": 0}}})) == 0
+
+
+def test_pip_output_with_no_dependencies_is_exit_2(tmp_path):
+    assert _run(tmp_path, "pip", json.dumps({"dependencies": []})) == 2
+    assert _run(tmp_path, "pip", "{}") == 2
+
+
+LOCK = """# comment
+alpha==1.0 ; python_full_version < '3.0' \\
+    --hash=sha256:aa
+beta==2.0 \\
+    --hash=sha256:bb
+Gamma_Pkg==3.0 ; sys_platform != 'nowhere' \\
+    --hash=sha256:cc
+"""
+
+
+def test_the_lock_lists_only_the_packages_whose_marker_matches_this_interpreter(tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_text(LOCK)
+    assert g.lock_packages(str(lock)) == {("beta", "2.0"), ("gamma-pkg", "3.0")}
+    assert g.lock_packages(str(lock), {"python_full_version": "2.7.0"}) >= {("alpha", "1.0")}
+
+
+def test_pip_output_with_fewer_packages_than_the_lock_has_is_exit_2(tmp_path):
+    lock = tmp_path / "lock"
+    lock.write_text(LOCK)
+    short = {"dependencies": [{"name": "beta", "version": "2.0", "vulns": []}]}
+    assert _run(tmp_path, "pip", json.dumps(short), "--lock", str(lock)) == 2
+    skipped = {"dependencies": [{"name": "beta", "version": "2.0", "vulns": []}, {"name": "gamma-pkg", "skip_reason": "not on PyPI"}]}
+    assert _run(tmp_path, "pip", json.dumps(skipped), "--lock", str(lock)) == 2
+    full = {"dependencies": [{"name": "beta", "version": "2.0", "vulns": []}, {"name": "Gamma-Pkg", "version": "3.0", "vulns": []}]}
+    assert _run(tmp_path, "pip", json.dumps(full), "--lock", str(lock)) == 0
+
+
+def test_the_real_lock_parses_and_every_line_counts_for_some_interpreter():
+    repo = Path(__file__).resolve().parent.parent
+    here = g.lock_packages(str(repo / "requirements.lock"))
+    assert 10 <= len(here) <= 25
+    names = {n for n, _ in here}
+    assert "cryptography" in names
+
+
+def test_ci_audits_every_python_the_lock_covers_installs_the_tool_with_hashes_and_passes_the_lock_to_the_gate():
+    repo = Path(__file__).resolve().parent.parent
+    ci = (repo / ".github" / "workflows" / "ci.yml").read_text()
+    job = ci[ci.index("  pip-audit:"):ci.index("  frontend-build-min-node:")]
+    for py in ("3.9", "3.10", "3.11", "3.12", "3.13"):
+        assert 'python-version: "%s"}' % py in job
+    assert "windows-latest" in job
+    assert "--lock requirements.lock" in job
+    assert "pip install --require-hashes -r tools/requirements-pip-audit.txt" in job
+    assert "pip install pip-audit" not in job
+    req = (repo / "tools" / "requirements-pip-audit.txt").read_text()
+    pins = [l for l in req.splitlines() if l and not l.startswith(("#", " "))]
+    assert any(l.startswith("pip-audit==2.9.0") for l in pins)
+    body = req.replace("\\\n", " ")
+    assert all("--hash=sha256:" in l for l in body.splitlines() if l and not l.startswith("#"))

@@ -123,6 +123,26 @@ def updater_activator_version():
     return None
 
 
+def updater_has_recovery_seal_rule():
+    """5.65.1: True when the installed root updater's chain check knows that a new version sealing older events at its first start moves
+    the chain heads (the file it is in is root-owned and world-readable, like the activator's), False when it does not, None on doubt.
+    The marker is the name of that check's function; an updater older than 5.65.1 stops an upgrade across 5.65.0 for an operator."""
+    opt = opt_dir()
+    if not opt:
+        return None
+    for path in (opt / "updater" / "current" / "ocw_host.py", opt / "updater" / "ocw_host.py"):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        return "def recovery_explained(" in text
+    return None
+
+
+RECOVERY_RULE_VERSION = (5, 65, 0)
+RECOVERY_REFRESH_COMMAND = "sudo bash get-ocw.sh --refresh-updater --version 5.65.1"
+
+
 GATE_FIX_MIN_ACTIVATOR = (5, 53, 0)
 GATE_REFRESH_COMMAND = "sudo bash get-ocw.sh --refresh-updater --version 5.53.0"
 
@@ -434,6 +454,18 @@ def preflight(manifest, size, ctx, now):
                               "5.53.0: it would restart the gate, the gate would fail to start, and the upgrade and its automatic rollback would both fail. "
                               f"Run `{GATE_REFRESH_COMMAND}` on the server first (it refreshes the updater and touches no data), or finish the "
                               "gate setup, then upgrade."})
+    try:
+        crossing = (keylib.parse_version(ctx.get("installed_version")) < RECOVERY_RULE_VERSION <= keylib.parse_version(ctx.get("target_version")))
+    except keylib.KeyListError:
+        crossing = False
+    if crossing and updater_has_recovery_seal_rule() is False:
+        # Advice, not a refusal: the upgrade works unless the archive holds older events the new version seals at its first start; then
+        # the old updater stops for an operator (data intact) and the retry passes. Refreshing the updater first avoids that.
+        items.append({"id": "updater_recovery_rule", "ok": True,
+                      "text": "Advice: this server's updater is older than 5.65.1. If this upgrade has to seal older events at its first start, that "
+                              "updater can stop the upgrade for an operator (your data stays intact). To avoid that, run "
+                              f"`{RECOVERY_REFRESH_COMMAND}` on the server first (it refreshes the updater and touches no data), or "
+                              "`sudo bash server/install.sh --refresh-updater` from the unpacked release, then upgrade."})
     st = updater_state()
     if st["ready"]:
         act = st["activator"]
@@ -491,7 +523,7 @@ def build_preview(installed_version, size, ctx, now=None):
                                                         "signed copy inside the archive before installing)",
                "checked_at": _iso(now), "db_bytes": ctx.get("db_bytes"), "backup_dir": str(service.upgrade_dir() / "backups"),
                "free_bytes": _free_bytes(),
-               "preflight": preflight(manifest, size, ctx, now)}
+               "preflight": preflight(manifest, size, dict(ctx, installed_version=installed_version, target_version=latest), now)}
     preview["preflight_ok"] = all(i["ok"] for i in preview["preflight"])
     save_preview(preview)
     return preview
@@ -502,7 +534,7 @@ def refresh_preflight(ctx, now=None):
     p = load_preview()
     if not p:
         return None
-    p["preflight"] = preflight(p.get("manifest"), p.get("size"), ctx, now)
+    p["preflight"] = preflight(p.get("manifest"), p.get("size"), dict(ctx, installed_version=p.get("installed_version"), target_version=p.get("version")), now)
     p["preflight_ok"] = all(i["ok"] for i in p["preflight"])
     p["free_bytes"] = _free_bytes()
     p["checked_at"] = _iso(now)

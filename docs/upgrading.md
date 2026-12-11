@@ -196,6 +196,23 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
 
+### Upgrading from 5.64.0 or older to 5.65.1: refresh the updater first
+
+5.65.0 marks older change-history events as kept and seals them the first time it starts, which moves each environment's evidence
+chain head without a sync. The updater that shipped with 5.65.0 and earlier did not accept that, so the upgrade could stop with
+"chain head(s) changed although no sync ran", roll back, fail the same check again and ask for an operator. Your data is intact
+when that happens. 5.65.1 fixes it, but the fix lives in the root-owned updater, and an upgrade is checked by the updater that is
+already installed. So, before upgrading a server that is on 5.64.0 or older, run once:
+
+```bash On the server
+sudo bash get-ocw.sh --refresh-updater --version 5.65.1
+```
+
+(From a checkout: unpack the 5.65.1 release and run `sudo bash server/install.sh --refresh-updater`.) It refreshes the updater and
+touches no data. The Updates page shows this as advice ("this server's updater is older than 5.65.1") when it applies; it does not
+block the upgrade. If you did not refresh and the upgrade stopped, run `sudo ocw-updater clear-failure` and apply again: the retry
+passes because the events are then already sealed. A server that is already on 5.65.0 or newer does not need this step.
+
 ### If an upgrade says it needs a newer installer
 
 The refusal `needs_install_sh` ("X.Y.Z needs installer version X.Y.Z or newer; this server's installer is A.B.C") means the release changed

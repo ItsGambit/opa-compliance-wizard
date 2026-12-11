@@ -498,18 +498,26 @@ def test_chain_heads_that_move_without_a_sync_or_vanish_fail_the_check(m):
 
 # --- 5.65.1: a new version that seals older events at its first start moves the heads without a sync -------------------
 
-def _add_recovery_rows(db, env, prev, names, created, source="sync_recovery", link_prev=None):
-    """Appends manifest rows to `env` the way the application's recovery seal does, moves chain_heads to the last, returns it."""
+def _add_recovery_rows(db, env, prev, count, created, source="sync_recovery", link_prev=None, uuids=()):
+    """Appends `count` manifest rows to `env` the way the application's recovery seal does (real link hashes), moves chain_heads to the
+    last, returns the new rows' hashes. `uuids` are sealed in the first new row."""
     conn = sqlite3.connect(db)
-    head = prev
-    for i, name in enumerate(names):
-        conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, prev_manifest_hash, created_at, entry_hash)"
-                     " VALUES (?, ?, 1, ?, ?, ?, ?)", (env, source, "b-" + name, link_prev if (link_prev and i == 0) else head, created, name))
-        head = name
+    head, hashes = prev, []
+    for i in range(count):
+        batch, content = "b-%s-%d" % (env, i), "c-%s-%d" % (env, i)
+        wrote_prev = link_prev if (link_prev and i == 0) else head
+        entry = uf.ocw_host.manifest_entry_hash(wrote_prev, env, source, None, None, 1, created, batch, content)
+        cur = conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, prev_manifest_hash, created_at, content_hash, entry_hash)"
+                           " VALUES (?, ?, 1, ?, ?, ?, ?, ?)", (env, source, batch, wrote_prev, created, content, entry))
+        if i == 0:
+            for u in uuids:
+                conn.execute("INSERT INTO manifest_entries VALUES (?, ?, ?, 'x')", (env, cur.lastrowid, u))
+        head = entry
+        hashes.append(entry)
     conn.execute("UPDATE chain_heads SET head_hash = ? WHERE environment_id = ?", (head, env))
     conn.commit()
     conn.close()
-    return head
+    return hashes
 
 
 def _seal_on_start(m, version, **kw):
@@ -519,11 +527,9 @@ def _seal_on_start(m, version, **kw):
         ok = real_start(unit)
         if unit == "opa-compliance-wizard" and m.host.serving.get(unit) == version and not getattr(m, "_sealed", False):
             m._sealed = True
-            created = kw.pop("created", None) or act.iso(m.host.now()).replace("Z", ".000Z")
+            created = kw.get("created") or act.iso(m.host.now()).replace("Z", ".000Z")
             for env, prev in (("env-a", "hash-a"), ("env-b", "hash-b")):
-                if env in kw.pop("only", ("env-a", "env-b")):
-                    _add_recovery_rows(m.db, env, prev, kw.get("names") or [env + "-r1", env + "-r2"], created,
-                                       **{k: v for k, v in kw.items() if k in ("source", "link_prev")})
+                _add_recovery_rows(m.db, env, prev, 2, created, **{k: v for k, v in kw.items() if k in ("source", "link_prev")})
         return ok
     m.host._start_unit = start_and_seal
 
@@ -566,44 +572,84 @@ def test_other_head_moves_still_fail_the_check(m, what, kw):
     assert m.read_state()["failure"]["reason_code"] == "health_chain"
 
 
-def test_the_recovery_check_in_isolation(tmp_path):
-    host = uf.ocw_host
-    m = uf.Machine(tmp_path / "x")
-    db = m.db
-    before = {"env-a": "hash-a", "env-b": "hash-b"}
-    since = "2026-12-11T16:57:00Z"
-    ok_ts = "2026-12-11T16:57:03.000Z"
+SINCE = "2026-12-11T16:57:00Z"
+OK_TS = "2026-12-11T16:57:03.000Z"
+BEFORE = {"env-a": "hash-a", "env-b": "hash-b"}
 
-    conn = sqlite3.connect(db)
-    assert host.recovery_explained(conn, before, since) == {}  # nothing moved
+
+def _explained(tmp_path, name, since=SINCE, mutate=None, **kw):
+    """A fresh fake archive, env-a moved by two recovery rows built with `kw`, `mutate(conn)` applied, then the root-side verdict."""
+    m = uf.Machine(tmp_path / name)
+    _add_recovery_rows(m.db, "env-a", "hash-a", 2, kw.pop("created", OK_TS), **kw)
+    conn = sqlite3.connect(m.db)
+    try:
+        if mutate:
+            mutate(conn)
+            conn.commit()
+        return uf.ocw_host.recovery_explained(conn, BEFORE, since)
+    finally:
+        conn.close()
+
+
+def test_the_recovery_check_accepts_an_unbroken_recovery_chain_and_leaves_unmoved_heads_out(tmp_path):
+    assert _explained(tmp_path, "ok") == {"env-a": True}
+    assert _explained(tmp_path, "same-second", created="2026-12-11T16:57:00.000Z") == {"env-a": True}
+
+
+@pytest.mark.parametrize("name,kw", [
+    ("before-start", {"created": "2026-12-11T16:56:59.000Z"}),
+    ("broken-link", {"link_prev": "elsewhere"}),
+    ("wrong-source", {"source": "sync"}),
+])
+def test_the_recovery_check_refuses_rows_that_do_not_qualify(tmp_path, name, kw):
+    assert _explained(tmp_path, name, **kw) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_a_head_that_is_not_the_last_row(tmp_path):
+    def mutate(conn):
+        first = conn.execute("SELECT entry_hash FROM ingestion_manifests WHERE source = 'sync_recovery' ORDER BY id LIMIT 1").fetchone()[0]
+        conn.execute("UPDATE chain_heads SET head_hash = ? WHERE environment_id = 'env-a'", (first,))
+    assert _explained(tmp_path, "head-mid", mutate=mutate) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_a_head_that_moved_with_no_row_behind_it_and_ignores_a_lost_one(tmp_path):
+    m = uf.Machine(tmp_path / "x")
+    conn = sqlite3.connect(m.db)
+    conn.execute("UPDATE chain_heads SET head_hash = 'unrelated' WHERE environment_id = 'env-b'")
+    conn.execute("DELETE FROM chain_heads WHERE environment_id = 'env-a'")
+    conn.commit()
+    assert uf.ocw_host.recovery_explained(conn, BEFORE, SINCE) == {"env-b": False}
     conn.close()
-    _add_recovery_rows(db, "env-a", "hash-a", ["a1", "a2"], ok_ts)
-    conn = sqlite3.connect(db)
-    assert host.recovery_explained(conn, before, since) == {"env-a": True}
-    # the same second as the start counts as "at or after"
-    conn.execute("UPDATE ingestion_manifests SET created_at = '2026-12-11T16:57:00.000Z' WHERE environment_id = 'env-a' AND source = 'sync_recovery'")
-    conn.commit()
-    assert host.recovery_explained(conn, before, since) == {"env-a": True}
-    conn.execute("UPDATE ingestion_manifests SET created_at = '2026-12-11T16:56:59.000Z' WHERE entry_hash = 'a1'")  # before the start
-    conn.commit()
-    assert host.recovery_explained(conn, before, since) == {"env-a": False}
-    conn.execute("UPDATE ingestion_manifests SET created_at = ? WHERE entry_hash = 'a1'", (ok_ts,))
-    conn.execute("UPDATE ingestion_manifests SET prev_manifest_hash = 'x' WHERE entry_hash = 'a2'")  # broken link
-    conn.commit()
-    assert host.recovery_explained(conn, before, since) == {"env-a": False}
-    conn.execute("UPDATE ingestion_manifests SET prev_manifest_hash = 'a1' WHERE entry_hash = 'a2'")
-    conn.execute("UPDATE ingestion_manifests SET source = 'sync' WHERE entry_hash = 'a1'")  # wrong source
-    conn.commit()
-    assert host.recovery_explained(conn, before, since) == {"env-a": False}
-    conn.execute("UPDATE ingestion_manifests SET source = 'sync_recovery' WHERE entry_hash = 'a1'")
-    conn.execute("UPDATE chain_heads SET head_hash = 'a1' WHERE environment_id = 'env-a'")  # head not at the end
-    conn.commit()
-    assert host.recovery_explained(conn, before, since) == {"env-a": False}
-    conn.execute("UPDATE chain_heads SET head_hash = 'unrelated' WHERE environment_id = 'env-b'")  # head moved, no row explains it
-    conn.commit()
-    assert host.recovery_explained(conn, before, since)["env-b"] is False
-    conn.execute("DELETE FROM chain_heads WHERE environment_id = 'env-b'")  # lost head: not this check's business, never "explained"
-    conn.commit()
-    assert "env-b" not in host.recovery_explained(conn, before, since)
-    assert host.recovery_explained(conn, before, "") == {}  # no start time: nothing is explained
-    conn.close()
+
+
+def test_the_recovery_check_refuses_a_row_whose_fields_were_edited_after_it_was_hashed(tmp_path):
+    def mutate(conn):
+        conn.execute("UPDATE ingestion_manifests SET row_count = 99 WHERE source = 'sync_recovery' AND id = (SELECT MIN(id) FROM ingestion_manifests WHERE source = 'sync_recovery')")
+    assert _explained(tmp_path, "edited", mutate=mutate) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_rows_that_seal_events_already_sealed_before_the_recorded_head(tmp_path):
+    def old_seal(conn):
+        old = conn.execute("SELECT id FROM ingestion_manifests WHERE environment_id = 'env-a' AND entry_hash = 'hash-a'").fetchone()[0]
+        conn.execute("INSERT INTO manifest_entries VALUES ('env-a', ?, 'uuid-1', 'x')", (old,))
+    assert _explained(tmp_path, "dup", mutate=old_seal, uuids=("uuid-1",)) == {"env-a": False}
+    assert _explained(tmp_path, "fresh", mutate=old_seal, uuids=("uuid-2",)) == {"env-a": True}
+
+
+def test_the_recovery_check_refuses_a_recorded_head_that_more_than_one_row_carries(tmp_path):
+    def twin(conn):
+        conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, created_at, entry_hash) "
+                     "VALUES ('env-a', 'sync', 0, 'x', '2020-01-01T00:00:00.000Z', 'hash-a')")
+    assert _explained(tmp_path, "twin", mutate=twin) == {"env-a": False}
+
+
+@pytest.mark.parametrize("since", ["", "2026-12-11T16:57:00.000Z", "2026-12-11 16:57:00", "yesterday", None])
+def test_the_recovery_check_explains_nothing_unless_the_start_time_is_an_exact_utc_time(tmp_path, since):
+    assert _explained(tmp_path, "since", since=since) == {}
+
+
+def test_the_roots_copy_of_the_link_hash_is_the_applications(tmp_path):
+    import audit_store
+    args = ("prev", "env-x", "sync_recovery", "2026-01-01T00:00:00.000Z", None, 7, "2026-01-02T03:04:05.000Z", "batch", "content")
+    assert uf.ocw_host.manifest_entry_hash(*args) == audit_store._manifest_entry_hash(*args)
+    assert uf.ocw_host.manifest_entry_hash(None, *args[1:]) == audit_store._manifest_entry_hash(None, *args[1:])

@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 """Dependency audit gate: reads a package audit tool's JSON output and applies the repo's allowlist.
 
-Usage: audit_gate.py FORMAT --prod FILE [--all FILE] [--allowlist FILE]
+Usage: audit_gate.py FORMAT --prod FILE [--all FILE] [--allowlist FILE] [--lock FILE]
   FORMAT: npm | pip | composer | cargo
   --prod  audit output for the dependencies that ship (npm: --omit=dev; composer: --no-dev; pip and cargo: the shipped lockfile)
   --all   (npm, composer) audit output including dev dependencies; findings only in this file are dev-only and only warn
   --allowlist  JSON file {"entries":[{"id","reason","expires":"YYYY-MM-DD"}]}; an id listed there (by advisory id or CVE) is tolerated
                until its expiry date. An expired entry fails the check, so a "no fix yet" exception cannot be forgotten.
 
+  --lock  (pip) the hash-pinned lock file. The audit must list every package of it that applies to THIS interpreter and platform
+          (its environment markers are evaluated here): pip-audit skips lines whose marker does not match the interpreter it runs
+          under, so each Python and platform the lock covers is audited by running the gate on that interpreter.
+
 Fails (exit 1) on a high or critical finding (or one with no severity: the tool did not say) in a shipped dependency that is not allowed.
-Dev-only findings and anything below high are printed as warnings. Exit 2 means the input could not be read: that is a failure, never a pass.
+Dev-only findings and anything below high are printed as warnings. Exit 2 means the input could not be read or is not what the tool prints (an empty file, a JSON value that is not an object,
+npm's error document, a pip report with no dependencies, or fewer packages than the lock has for this interpreter): that is a
+failure, never a pass.
 """
 import json
 import sys
@@ -18,10 +24,69 @@ from datetime import date
 FAIL_SEVERITIES = {"high", "critical", "unknown"}
 
 
+class BadInput(Exception):
+    pass
+
+
 def _load(path):
     with open(path, encoding="utf-8") as fh:
         text = fh.read().strip()
     return json.loads(text) if text else {}
+
+
+def _load_report(path):
+    """An audit tool's output: it must be non-empty JSON holding an object. An empty file means the tool died before it wrote anything."""
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read().strip()
+    if not text:
+        raise BadInput("the file is empty")
+    d = json.loads(text)
+    if not isinstance(d, dict):
+        raise BadInput("the JSON is not an object")
+    return d
+
+
+def lock_packages(path, env=None):
+    """{(normalised name, version)} of the lock lines whose environment marker is true for this interpreter (or for `env`)."""
+    try:
+        from packaging.requirements import Requirement
+        from packaging.utils import canonicalize_name
+    except ImportError:
+        raise BadInput("the 'packaging' library is needed to read the lock (it comes with pip-audit)")
+    out = set()
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.rstrip("\n")
+            if not line.strip() or line.lstrip().startswith(("#", "--hash")) or line.startswith((" ", "\t")):
+                continue
+            req = Requirement(line.rstrip(" \\"))
+            spec = [x.version for x in req.specifier if x.operator == "=="]
+            if not spec:
+                raise BadInput("lock line without an exact version: " + line[:60])
+            if req.marker is None or req.marker.evaluate(env):
+                out.add((canonicalize_name(req.name), spec[0]))
+    return out
+
+
+def validate(fmt, d, lock=None):
+    """None when the report has the shape the tool prints, else the reason it cannot be trusted."""
+    if fmt == "npm":
+        if "error" in d:
+            return "npm printed an error document instead of an audit"
+        if "vulnerabilities" not in d or "metadata" not in d:
+            return "npm output has no vulnerabilities/metadata"
+    elif fmt == "pip":
+        deps = d.get("dependencies")
+        if not isinstance(deps, list) or not deps:
+            return "pip-audit output lists no dependencies"
+        if lock is not None:
+            from packaging.utils import canonicalize_name
+            audited = {(canonicalize_name(str(x.get("name", ""))), str(x.get("version", ""))) for x in deps if isinstance(x, dict) and not x.get("skip_reason")}
+            missing = sorted(lock - audited)
+            if missing:
+                return "%d of the %d packages the lock has for this interpreter were not audited: %s" % (
+                    len(missing), len(lock), ", ".join("%s==%s" % m for m in missing[:8]))
+    return None
 
 
 def _sev(s):
@@ -113,10 +178,15 @@ def main(argv):
         return 2
     args = dict(zip(argv[2::2], argv[3::2]))
     try:
-        prod = _load(args["--prod"])
-        all_ = _load(args["--all"]) if "--all" in args else None
-    except (KeyError, OSError, ValueError) as e:
-        print("audit_gate: cannot read the audit output (%s): treated as a failure" % type(e).__name__)
+        prod = _load_report(args["--prod"])
+        all_ = _load_report(args["--all"]) if "--all" in args else None
+        lock = lock_packages(args["--lock"]) if "--lock" in args else None
+        for label, d in (("--prod", prod), ("--all", all_)):
+            bad = validate(fmt, d, lock if label == "--prod" else None) if d is not None else None
+            if bad:
+                raise BadInput("%s: %s" % (label, bad))
+    except (KeyError, OSError, ValueError, BadInput) as e:
+        print("audit_gate: cannot trust the audit output (%s%s): treated as a failure" % (type(e).__name__, (": " + str(e)) if isinstance(e, BadInput) else ""))
         return 2
     allow, problems = load_allowlist(args.get("--allowlist"), date.today())
     fails, warns, dev = evaluate(fmt, prod, all_, allow)

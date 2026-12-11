@@ -306,3 +306,45 @@ def test_after_the_refresh_record_of_5_53_0_the_upgrade_proceeds(m):
     from test_updater_hardening import _apply_5_47_0, _set_install_sh_version
     _set_install_sh_version(m, "5.53.0")             # what `install.sh --refresh-updater` records
     assert _apply_5_47_0(m, {"install_sh_min_version": "5.53.0"}, "upg-aaaa0f06") == "completed"
+
+
+# --- 5.65.1: advice to refresh an updater that does not know the recovery-seal rule --------------------------------------------
+
+def _recovery_preflight(installed, target):
+    return {i["id"]: i for i in upgrade.preflight({}, 1000, {"installed_version": installed, "target_version": target}, datetime.now(timezone.utc))}
+
+
+@pytest.fixture
+def updater_dir(tmp_path, monkeypatch):
+    cur = tmp_path / "opt" / "updater" / "current"
+    cur.mkdir(parents=True)
+    monkeypatch.setenv(upgrade.OPT_DIR_ENV, str(tmp_path / "opt"))
+    return cur
+
+
+def test_preflight_advises_refreshing_an_updater_that_lacks_the_recovery_seal_rule(updater_dir):
+    (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
+    item = _recovery_preflight("5.64.0", "5.65.1")["updater_recovery_rule"]
+    assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "data stays intact" in item["text"]
+
+
+@pytest.mark.parametrize("installed,target", [("5.65.0", "5.65.1"), ("5.64.0", "5.64.1"), ("5.60.0", "5.64.0")])
+def test_preflight_gives_no_advice_unless_the_upgrade_crosses_5_65_0(updater_dir, installed, target):
+    (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
+    assert "updater_recovery_rule" not in _recovery_preflight(installed, target)
+
+
+def test_preflight_gives_no_advice_to_an_updater_that_has_the_rule_or_cannot_be_read(updater_dir, tmp_path, monkeypatch):
+    (updater_dir / "ocw_host.py").write_text("def recovery_explained(conn, heads, since):\n    pass\n")
+    assert "updater_recovery_rule" not in _recovery_preflight("5.64.0", "5.65.1")
+    (updater_dir / "ocw_host.py").unlink()
+    assert "updater_recovery_rule" not in _recovery_preflight("5.64.0", "5.65.1")
+    monkeypatch.delenv(upgrade.OPT_DIR_ENV)
+    monkeypatch.setattr(upgrade, "opt_dir", lambda: None)
+    assert "updater_recovery_rule" not in _recovery_preflight("5.64.0", "5.65.1")
+
+
+def test_the_advice_never_blocks_the_upgrade(updater_dir):
+    (updater_dir / "ocw_host.py").write_text("x = 1\n")
+    items = upgrade.preflight({}, 1000, {"installed_version": "5.64.0", "target_version": "5.65.1"}, datetime.now(timezone.utc))
+    assert [i for i in items if i["id"] == "updater_recovery_rule"][0]["ok"] is True

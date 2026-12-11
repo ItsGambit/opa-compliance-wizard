@@ -329,6 +329,8 @@ class Machine:
             "CREATE TABLE chain_heads (environment_id TEXT PRIMARY KEY, manifest_id TEXT, head_hash TEXT, updated_at TEXT);"
             "CREATE TABLE ingestion_manifests (id INTEGER PRIMARY KEY AUTOINCREMENT, environment_id TEXT, source TEXT, since TEXT, until TEXT,"
             " row_count INTEGER, batch_hash TEXT, prev_manifest_hash TEXT, created_at TEXT, content_hash TEXT, entry_hash TEXT);"
+            "CREATE TABLE manifest_entries (environment_id TEXT NOT NULL, manifest_id INTEGER NOT NULL, uuid TEXT NOT NULL, sha TEXT NOT NULL,"
+            " PRIMARY KEY (manifest_id, uuid));"
             "CREATE TABLE sync_state (environment_id TEXT PRIMARY KEY, last_synced_at TEXT, last_sync_status TEXT, last_sync_attempt_at TEXT);"
             "CREATE TABLE events (id INTEGER PRIMARY KEY, who TEXT, what TEXT);")
         for v in range(1, 10):
