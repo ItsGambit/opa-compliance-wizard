@@ -19,7 +19,7 @@ function Body({ v }: { v: HistoryVersion }) {
         </dl>
       ))}
       <dl className="grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2">
-        <Fact name={`Window starts (${zoneLabel()})`}><span title={exactTime(v.window_from)}>{shortTime(v.window_from)}</span> <span className="text-text-dim">{v.window_basis === 'read' ? "from OCW's own log of reads, not sealed" : 'from the previous sealed snapshot'}</span></Fact>
+        <Fact name={`Window starts, ${zoneLabel()}`}><span title={exactTime(v.window_from)}>{shortTime(v.window_from)}</span> <span className="text-text-dim">{v.window_basis === 'read' ? "from OCW's own log of reads, not sealed" : 'from the previous sealed snapshot'}</span></Fact>
         {v.sealed_window_from && v.window_basis === 'read' && <Fact name="Sealed lower bound"><span title={exactTime(v.sealed_window_from)}>{shortTime(v.sealed_window_from)}</span> <span className="text-text-dim">previous sealed snapshot</span></Fact>}
       </dl>
     </div>

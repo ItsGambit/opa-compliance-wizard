@@ -42,14 +42,14 @@ function OpenButton({ entity, id, label, onOpen }: { entity: OktaEntity; id: str
 /** 5.65.0: a link to the object's Change history (a hash route, so it is a real link). */
 function HistoryLink({ type, id, label }: { type: 'okta_policy' | 'okta_app'; id: string; label: string }) {
   return (
-    <a className="btn-secondary !px-2 text-xs whitespace-nowrap" href={`#/reports/change_history?object=${type}:${encodeURIComponent(id)}`}>History <span className="sr-only">of {label}</span></a>
+    <a className="btn-secondary !px-2 text-xs whitespace-nowrap" href={`#/reports/change_history?object=${type}:${encodeURIComponent(id)}`} aria-label={`History of ${label}`}>History</a>
   )
 }
 
 function TableCard({ label, children, shown, total }: { label: string; children: ReactNode; shown: number; total: number }) {
   return (
     <div className="flex flex-col gap-1">
-      <div className="card p-0 overflow-x-auto" role="region" aria-label={`${label}, scrolls sideways`} tabIndex={0}>
+      <div className="card relative p-0 overflow-x-auto" role="region" aria-label={`${label}, scrolls sideways`} tabIndex={0}>
         <table className="w-full min-w-[720px] text-sm">{children}</table>
       </div>
       {total > shown && <div className="text-xs text-text-faint">Showing the first {shown} of {total}. Narrow the search to see the rest.</div>}

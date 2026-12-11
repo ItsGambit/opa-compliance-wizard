@@ -20,8 +20,9 @@ describe('words', () => {
   })
   it('describes a comparison from counts and field names', () => {
     const text = describeOps([{ section: 'rules', op: 'added' }, { section: 'rules', op: 'moved' }, { section: 'core', op: 'changed', field: 'status' }, { section: 'groups', op: 'added' }], ['direct_users'])
-    expect(text).toBe('Status changed. Rules: 1 added, 1 moved (moves are not counted as changes). Assigned groups: 1 added. Directly assigned users could not be compared.')
+    expect(text).toBe('Status changed. Rules: 1 added. 1 other rule moved; moves are not counted as changes. Assigned groups: 1 added. Directly assigned users could not be compared.')
     expect(text).not.toMatch(/\+\d+ \/ -\d+/)                           // no "+1 / -0" notation, no zero counts
+    expect(describeOps([{ section: 'rules', op: 'moved' }])).toBe('1 rule moved; moves are not counted as changes.')       // never "1 moved" and "not counted" in one breath
     expect(describeOps([])).toBe('No tracked setting differs between these two versions.')
   })
   it('puts read errors in words', () => {

@@ -1,11 +1,11 @@
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 
 /** A named group of toggle buttons (the Explorer's view switch). It is a group of buttons with aria-pressed, not a tablist.
  * Arrow keys, Home and End move focus; Enter or Space presses. */
 export function Segmented<T extends string>({ label, value, options, onChange, nowrap }: {
   label: string
   value: T
-  options: { value: T; label: string; count?: number }[]
+  options: { value: T; label: ReactNode; count?: number }[]
   onChange: (v: T) => void
   /** One row that scrolls sideways instead of wrapping (a phone's time range). */
   nowrap?: boolean

@@ -42,13 +42,18 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
   useChangeHistoryRefresh(environment)
   // arriving from the list: the page's heading takes focus so a screen reader says where it is
   useEffect(() => { if (data) h1Ref.current?.focus() }, [!!data]) // eslint-disable-line react-hooks/exhaustive-deps
-  // The version the link named is After and the one before it is Before; a version that has been pruned (or never existed) falls back to the newest.
+  // The version the link named is After and the one before it is Before; a version that has been pruned (or never existed) falls back to the newest. This is
+  // applied when the object or the named version changes, not when the data is fetched again: a finished read must not undo the person's own choice.
+  const applied = useRef('')
   useEffect(() => {
     if (!states.length) return
-    const at = version ? Math.max(0, states.findIndex(s => s.key === String(version))) : 0
-    setAfterKey(states[at].key)
-    setBeforeKey((states[at + 1] ?? states[at]).key)
-  }, [states, version])
+    const key = `${object.type}:${object.id}:${version ?? ''}`
+    const choose = (at: number) => { setAfterKey(states[at].key); setBeforeKey((states[at + 1] ?? states[at]).key) }
+    if (applied.current !== key) {
+      applied.current = key
+      choose(version ? Math.max(0, states.findIndex(s => s.key === String(version))) : 0)
+    } else if (!states.some(s => s.key === afterKey)) choose(0)                 // the chosen version no longer exists: the newest
+  }, [states, version, object.type, object.id, afterKey])
   const after = states.find(s => s.key === afterKey)
   const before = states.find(s => s.key === beforeKey)
   const afterIdx = states.findIndex(s => s.key === afterKey)
@@ -198,7 +203,7 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
 
 function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }) {
   const people = Array.from(new Set(version.events.map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
-  const heading = `System Log events for this ${noun}, ${windowText(version.window_from, version.seen_at)} (${zoneLabel()})`
+  const heading = `System Log events for this ${noun}, ${windowText(version.window_from, version.seen_at)}, ${zoneLabel()}`
   return (
     <section className="card p-4" aria-labelledby="ch-events">
       <h2 id="ch-events" className="text-sm font-semibold text-text">{heading}</h2>

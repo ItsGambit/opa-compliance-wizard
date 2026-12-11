@@ -37,12 +37,20 @@ function flatten(value: unknown, prefix = '', out: string[] = [], depth = 0): st
   return out.slice(0, 40)
 }
 
+/** A path line breaks after a dot (a break opportunity), not in the middle of a word. */
+function breakAtDots(line: string): ReactNode {
+  const at = line.indexOf(': ')
+  const path = at < 0 ? line : line.slice(0, at)
+  const rest = at < 0 ? '' : line.slice(at)
+  return <>{path.split('.').map((seg, i) => <span key={i}>{i > 0 && <>.<wbr /></>}{seg}</span>)}{rest}</>
+}
+
 function Facts({ label, value }: { label: string; value: unknown }) {
   const lines = flatten(value)
   return (
     <div>
       <span className="text-text-dim">{label}</span>
-      <ul className="m-0 list-none p-0 font-mono text-xs text-text">{lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}</ul>
+      <ul className="m-0 list-none p-0 font-mono text-xs text-text">{lines.map((l, i) => <li key={i} className="break-words">{breakAtDots(l)}</li>)}</ul>
       <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} /></details>
     </div>
   )

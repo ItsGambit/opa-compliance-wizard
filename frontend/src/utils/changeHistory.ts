@@ -101,8 +101,10 @@ export function describeOps(ops: HistoryOp[], unknown: string[] = []): string {
   if (fields.length) bits.push(`${fields.length === 1 ? fields[0] : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`} changed`)
   for (const [section, label] of [['rules', 'Rules'], ['app_ids', 'Mapped apps'], ['groups', 'Assigned groups'], ['direct_users', 'Direct users']] as const) {
     const mine = ops.filter(o => o.section === section)
-    const parts = (['added', 'changed', 'removed', 'moved'] as const).map(op => [op, mine.filter(o => o.op === op).length] as const).filter(([, n]) => n > 0).map(([op, n]) => `${n} ${op}`)
-    if (parts.length) bits.push(`${label}: ${parts.join(', ')}${section === 'rules' && mine.some(o => o.op === 'moved') ? ' (moves are not counted as changes)' : ''}`)
+    const counted = (['added', 'changed', 'removed'] as const).map(op => [op, mine.filter(o => o.op === op).length] as const).filter(([, n]) => n > 0).map(([op, n]) => `${n} ${op}`)
+    const moved = mine.filter(o => o.op === 'moved').length
+    if (section === 'rules' && moved) bits.push(counted.length ? `${label}: ${counted.join(', ')}. ${moved} other ${moved === 1 ? 'rule' : 'rules'} moved; moves are not counted as changes` : `${moved} ${moved === 1 ? 'rule' : 'rules'} moved; moves are not counted as changes`)
+    else if (counted.length) bits.push(`${label}: ${counted.join(', ')}`)
   }
   if (unknown.length) bits.push(`${unknown.map(u => sectionLabel(u)).join(', ')} could not be compared`)
   return bits.length ? bits.join('. ') + '.' : 'No tracked setting differs between these two versions.'

@@ -41,7 +41,7 @@ export function FeedFilters({ route, onChange }: { route: HistoryRoute; onChange
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Segmented nowrap label="Time range" value={route.range} onChange={r => onChange({ range: r as HistoryRoute['range'] })}
-          options={[...RANGES.map(r => ({ value: r.value as string, label: r.label })), { value: 'custom', label: 'Custom' }]} />
+          options={[...RANGES.map(r => ({ value: r.value as string, label: <><span className="sm:hidden">{r.value.replace(/^(\d+)h$/, '$1 h').replace(/^(\d+)d$/, '$1 d')}</span><span className="hidden sm:inline">{r.label}</span></> })), { value: 'custom', label: 'Custom' }]} />
         {route.range === 'custom' && <CustomRange from={route.from} to={route.to} onChange={(from, to) => onChange({ from, to })} />}
       </div>
       {chips.length > 0 && (

@@ -465,7 +465,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
               </div>
 
               <div className={`${dirtyNames.length ? 'sticky bottom-0 z-10 ' : ''}-mx-5 -mb-5 mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-bg-card px-5 py-3`}>
-                {dirtyNames.length > 0 && <p role="status" className="mr-auto text-[0.8125rem] text-text-dim">{dirtyNames.length} {dirtyNames.length === 1 ? 'change' : 'changes'} not saved: {dirtyNames.join(', ')}</p>}
+                <p role="status" className="mr-auto text-[0.8125rem] text-text-dim">{dirtyNames.length > 0 ? `${dirtyNames.length} ${dirtyNames.length === 1 ? 'change' : 'changes'} not saved: ${dirtyNames.join(', ')}` : ''}</p>
                 <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
                 {/* Save waits for the sync status to have loaded: the first-run
                     prompt keys off is_first_sync, and saving before that answer
@@ -538,7 +538,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
             </>
           )}
     </div>
-    {!firstRunPrompt && <ChangeHistoryPanel environment={env.name} canEdit={canEditSettings} captureOn={appsPoliciesCapture} />}
+    {!firstRunPrompt && <ChangeHistoryPanel environment={env.name} canEdit={canEditSettings} captureOn={initial.okta_apps_policies_capture !== false} capturePending={appsPoliciesCapture !== (initial.okta_apps_policies_capture !== false)} />}
     </div>
   )
 }

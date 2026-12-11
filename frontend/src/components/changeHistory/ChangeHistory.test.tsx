@@ -205,7 +205,7 @@ describe('review fixes', () => {
     mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 4, number: 4 }), version({ version_id: 3, number: 3 }), version({ version_id: 2, number: 2 })] }))
     mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
-    await screen.findByText(/Rules: 1 added, 1 changed, 1 moved/)
+    await screen.findByText(/Rules: 1 added, 1 changed\. 1 other rule moved/)
     const region = document.querySelector('[aria-live="polite"][aria-atomic="true"]')!
     mocked(fetchChangeHistoryDiff).mockResolvedValue(diff({ parts: [{ part: 'main', before: null, after: null, unknown: [], truncated: false, error: null, ops: [{ section: 'core', op: 'changed', field: 'status', before: 'A', after: 'B' }] }] }))
     fireEvent.click(screen.getByRole('button', { name: /^v3,/ }))
@@ -245,6 +245,19 @@ describe('review fixes', () => {
     first.unmount()
     renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={navigate} />)
     await waitFor(() => expect((document.activeElement as HTMLElement).getAttribute('data-version-id')).toBe('1'))
+  })
+
+  it('keeps the version the person chose when a finished read loads the object again', async () => {
+    const three = () => objectResponse({ versions: [version({ version_id: 4, number: 4 }), version({ version_id: 3, number: 3 }), version({ version_id: 2, number: 2 })] })
+    mocked(fetchChangeHistoryObject).mockResolvedValue(three())
+    mocked(fetchChangeHistoryDiff).mockResolvedValue(diff())
+    const { client } = renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' }, version: 4 }} navigate={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('button', { name: /^v3,/ }))
+    expect(screen.getByRole('button', { name: /^v3, seen .*shown as After$/ })).toBeTruthy()
+    mocked(fetchChangeHistoryObject).mockResolvedValue(three())                      // a new array of the same versions, as a refetch gives
+    await client.invalidateQueries({ queryKey: ['change_history_object'] })
+    await waitFor(() => expect(mocked(fetchChangeHistoryObject).mock.calls.length).toBeGreaterThan(1))
+    expect(screen.getByRole('button', { name: /^v3, seen .*shown as After$/ })).toBeTruthy()   // not back to v4
   })
 
   it('shows the counts only when Details is opened', async () => {

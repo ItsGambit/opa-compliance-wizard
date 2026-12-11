@@ -2,7 +2,7 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-5.65.0 — **Change history for Okta policies and apps: what each one looked like before, what changed, and when (in progress).**
+5.65.0 — 2026-12-10 — **Change history for Okta policies and apps: what each one looked like before, what changed, and when.**
 Database change: one additive migration (16) adds seven tables for the change history index. Older versions ignore them, so rolling back to 5.64.0 is safe: nothing is lost, and the next run of this version catches up from where it stopped.
 - **Added (database).** The change history index. It is a finding aid over the sealed daily snapshots, not a second copy of them: it records which object changed, in which sealed snapshot, and a summary of the field names and counts that changed. It never stores a value; every value shown later is read from the sealed snapshot and re-checked against its sealed hash first. The index can be deleted and rebuilt at any time.
 - **Added (the engine).** Policies (with their rules and the apps they apply to), device assurance policies and apps (with their group and direct-user assignments) are tracked from the sealed snapshots, in the background, after the daily read and never inside it. A change that only moves Okta's own "last updated" time, the order of an id list, the numbering of rule priorities, the priority numbers of policies when another policy is inserted or removed, or a direct user's name is not a change. A rule inserted into a policy is one change ("rule added at position 2"), not a list of every later priority.

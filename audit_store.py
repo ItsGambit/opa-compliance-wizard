@@ -1384,6 +1384,8 @@ def _migration_016_change_history(conn):
             rebuilt_at        TEXT,
             prune_pending     INTEGER NOT NULL DEFAULT 0,
             rebuild_pending   INTEGER NOT NULL DEFAULT 0,
+            housekeeping_error TEXT,
+            housekeeping_retry_at TEXT,
             updated_at        TEXT NOT NULL
         );
     """)

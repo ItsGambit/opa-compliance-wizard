@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 import audit_store
 import change_history_diff as dd
 
-DERIVER_VERSION = 1
+DERIVER_VERSION = 2      # 2: policy priority is the "order" section, per-type completeness and scope in tracked_state; rows written by version 1 (pre-release) are rebuilt
 KIND_POLICIES, KIND_APPS = "okta_policies", "okta_apps"
 TRACKED_KINDS = (KIND_POLICIES, KIND_APPS)
 OBJECT_TYPES = {"okta_policy": "Okta policy", "okta_device_assurance": "Okta device assurance policy", "okta_app": "Okta app"}
@@ -68,8 +68,8 @@ def get_settings(environment_id):
     """{"versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending"}; defaults when no row yet."""
     row = _conn().execute("SELECT * FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
     if row is None:
-        return {"versions_kept": VERSIONS_KEPT_DEFAULT, "user_history": 1, "user_floor_snapshot_id": 0, "curated_since": None, "prune_pending": 0, "rebuild_pending": 0}
-    return {k: row[k] for k in ("versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending", "rebuild_pending")}
+        return {"versions_kept": VERSIONS_KEPT_DEFAULT, "user_history": 1, "user_floor_snapshot_id": 0, "curated_since": None, "prune_pending": 0, "rebuild_pending": 0, "housekeeping_retry_at": None}
+    return {k: row[k] for k in ("versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending", "rebuild_pending", "housekeeping_retry_at")}
 
 
 def _ensure_settings(conn, environment_id):
@@ -158,7 +158,8 @@ def environments_to_derive():
     conn = _conn()
     out = []
     now = _now_iso()
-    pending = {r[0] for r in conn.execute("SELECT environment_id FROM history_settings WHERE prune_pending = 1 OR rebuild_pending = 1")}
+    pending = {r[0] for r in conn.execute("SELECT environment_id FROM history_settings WHERE (prune_pending = 1 OR rebuild_pending = 1) "
+                                          "AND (housekeeping_retry_at IS NULL OR housekeeping_retry_at <= ?)", (now,))}
     out.extend(sorted(pending))
     for (env,) in conn.execute("SELECT DISTINCT environment_id FROM config_snapshots WHERE kind IN (?, ?)", TRACKED_KINDS).fetchall():
         if env in pending:
@@ -230,6 +231,9 @@ def _item(conn, environment_id, snapshot_id, item_key):
         return None, row["sha"]
 
 
+# NOTE for P2: _policy_orders and the cap branch of blocked_scopes read the JSON of every policy item of one snapshot (a primary-key range, at most about 2,000
+# policies). That is acceptable for the policies kind ONLY. Do not copy this pattern for large kinds (users, OPA state): keep what the order needs in
+# history_items (it is already projected) so it comes from the index, never from every item's JSON (ADR-001 section 11.4).
 def _policy_orders(conn, snapshot_id):
     """{policy type: [policy ids in priority order]} of one sealed snapshot (priority, then id; no priority last)."""
     rows = []
@@ -645,23 +649,34 @@ def derive(environment_id, budget_secs=DERIVE_BUDGET_SECS, clock=time.monotonic,
             conn.commit()
         settings = get_settings(environment_id)
         budget_end = clock() + budget_secs
-        # Housekeeping that was asked for in a request is done here, in the background, under the environment lock. A failure is recorded like a kind's
-        # and never stops the derivation of the kinds (nor, for a prune, the other way round).
+        # Housekeeping that was asked for in a request (and the rebuild a new deriver version needs) is done here, in the background, under the environment
+        # lock. A failure is recorded on the SETTINGS row with a retry time that grows (never against a kind), and while a rebuild is pending NO kind is
+        # derived: the index is half-deleted and a derivation now would sit against the newest watermark (a later rebuild step resets it anyway).
         try:
+            _schedule_rebuild_if_outdated(conn, environment_id)
+            settings = get_settings(environment_id)
+            waiting = bool(settings["housekeeping_retry_at"] and settings["housekeeping_retry_at"] > _now_iso() and not force)   # a failed step backs off
+            if settings["rebuild_pending"] and waiting:
+                stats["building"] = True
+                return stats
             if settings["rebuild_pending"]:
                 if not _finish_rebuild(conn, environment_id, clock() + 60, clock):
                     stats["building"] = True
                     return stats
-            if settings["prune_pending"]:
+            if settings["prune_pending"] and not waiting:
                 _sweep_prune(conn, environment_id, settings, clock() + 30, clock, stats)
+            if not waiting:
+                _housekeeping_ok(conn, environment_id)
         except Exception as exc:
             stats["failed"] = True
+            stats["building"] = True
             with audit_store._db_lock:
                 try:
                     conn.rollback()
                 except Exception:
                     pass
-            _ensure_failed(conn, environment_id, TRACKED_KINDS[0], 1, type(exc).__name__)
+            _housekeeping_failed(conn, environment_id, type(exc).__name__)
+            return stats           # never derive a kind with a rebuild or a prune half done
         for kind in TRACKED_KINDS:
             try:
                 _derive_kind(conn, environment_id, kind, settings, budget_end, stats, clock, force)
@@ -678,6 +693,40 @@ def derive(environment_id, budget_secs=DERIVE_BUDGET_SECS, clock=time.monotonic,
     finally:
         lock.release()
     return stats
+
+
+def _schedule_rebuild_if_outdated(conn, environment_id):
+    """Rows written by an older deriver version are rebuilt once (same request as Rebuild, without its rate limit)."""
+    old = conn.execute("SELECT 1 FROM history_state WHERE environment_id = ? AND deriver_version < ? LIMIT 1", (environment_id, DERIVER_VERSION)).fetchone()
+    if old is None:
+        return
+    with audit_store._db_lock:
+        stamp = _now_iso()
+        conn.execute("UPDATE history_settings SET rebuild_pending = 1, updated_at = ? WHERE environment_id = ?", (stamp, environment_id))
+        conn.execute("UPDATE history_state SET last_snapshot_id = floor_snapshot_id, status = 'building', deriver_version = ?, updated_at = ? WHERE environment_id = ?",
+                     (DERIVER_VERSION, stamp, environment_id))
+        conn.commit()
+
+
+def _housekeeping_failed(conn, environment_id, code):
+    """Records a failed prune or rebuild step on the settings row with a retry time that doubles (5 minutes up to 6 hours)."""
+    with audit_store._db_lock:
+        row = conn.execute("SELECT housekeeping_error FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
+        fails = 1
+        if row and row["housekeeping_error"] and ":" in row["housekeeping_error"]:
+            try:
+                fails = int(row["housekeeping_error"].split(":", 1)[0]) + 1
+            except ValueError:
+                fails = 1
+        conn.execute("UPDATE history_settings SET housekeeping_error = ?, housekeeping_retry_at = ?, updated_at = ? WHERE environment_id = ?",
+                     (f"{fails}:{code[:64]}", _backoff(fails), _now_iso(), environment_id))
+        conn.commit()
+
+
+def _housekeeping_ok(conn, environment_id):
+    with audit_store._db_lock:
+        conn.execute("UPDATE history_settings SET housekeeping_error = NULL, housekeeping_retry_at = NULL WHERE environment_id = ? AND housekeeping_error IS NOT NULL", (environment_id,))
+        conn.commit()
 
 
 def _ensure_failed(conn, environment_id, kind, fails, code):
@@ -766,6 +815,8 @@ def _finish_rebuild(conn, environment_id, budget_end, clock):
                 conn.executemany(f"DELETE FROM {table} WHERE environment_id = ? AND {cond}", [(environment_id, *tuple(r)) for r in batch])
                 conn.commit()
     with audit_store._db_lock:
+        # the watermarks go back to their floors in the SAME transaction that clears the flag, so anything derived against a half-deleted index is redone
+        conn.execute("UPDATE history_state SET last_snapshot_id = floor_snapshot_id, status = 'building', updated_at = ? WHERE environment_id = ?", (_now_iso(), environment_id))
         conn.execute("UPDATE history_settings SET rebuild_pending = 0, updated_at = ? WHERE environment_id = ?", (_now_iso(), environment_id))
         conn.commit()
     return True

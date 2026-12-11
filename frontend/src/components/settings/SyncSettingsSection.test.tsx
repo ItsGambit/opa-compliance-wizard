@@ -137,12 +137,20 @@ describe('SyncSettingsSection', () => {
     renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
     const box = await screen.findByRole('checkbox', { name: 'Okta apps, policies and groups capture' }) as HTMLInputElement
     expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent).toMatch(/Change history needs this capture: turn it off and Okta history pauses too/)
-    expect(screen.queryByText(/not saved/)).toBeNull()                               // nothing changed: no bar text
+    const status = document.querySelector('p[role="status"].mr-auto')!
+    expect(status.textContent).toBe('')                                              // mounted and empty while nothing changed, so the first change is announced
     fireEvent.click(box)
-    expect((await screen.findByText(/1 change not saved: Okta apps, policies and groups capture/)).getAttribute('role')).toBe('status')
-    expect(await screen.findByText('Paused')).toBeTruthy()
-    expect(screen.getByText(/Paused: the Okta apps, policies and groups capture is off/)).toBeTruthy()
+    await waitFor(() => expect(status.textContent).toMatch(/1 change not saved: Okta apps, policies and groups capture/))
+    expect(document.querySelector('p[role="status"].mr-auto')).toBe(status)            // the same node
+    expect(await screen.findByText('Pauses when you save')).toBeTruthy()             // the draft is not yet the saved setting
+    expect(screen.queryByText('Paused')).toBeNull()
     fireEvent.change(screen.getByLabelText('Versions kept per object'), { target: { value: '9' } })
     expect(screen.getByText(/2 changes not saved: Okta apps, policies and groups capture, Versions kept per object/)).toBeTruthy()
+  })
+
+  it('5.65.0: shows Paused only when the SAVED capture setting is off', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
+    renderWithClient(<SyncSettingsSection env={{ ...env, sync_schedule: { ...env.sync_schedule, okta_apps_policies_capture: false } }} onClose={() => {}} />)
+    expect(await screen.findByText('Paused')).toBeTruthy()
   })
 })

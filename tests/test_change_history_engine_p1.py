@@ -415,9 +415,12 @@ def test_a_lowered_n_and_a_requested_rebuild_wake_the_scheduler_and_a_failure_do
         m.setattr(ch, "_sweep_prune", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
         stats = ch.derive(ENV)
     assert stats["failed"] is True                                   # recorded, never raised
+    assert ENV not in ch.environments_to_derive()                    # backing off: not started again on every tick
+    assert audit_store._get_connection().execute("SELECT housekeeping_error FROM history_settings").fetchone()[0].startswith("1:RuntimeError")
+    assert {r["status"] for r in rows("history_state")} <= {"ready"}   # recorded on the settings row, never against a kind
+    ch.derive(ENV, force=True)
+    assert len(versions()) == 1 and rows("history_settings")[0]["housekeeping_error"] is None
     assert ch.rebuild(ENV)["rebuilding"] is True and ch.rebuild(ENV).get("already_requested") is True   # asking twice is one rebuild
-    ch.derive(ENV)
-    assert len(versions()) == 1
 
 
 def test_windows_name_their_basis(db):
@@ -515,3 +518,55 @@ def test_items_are_parsed_before_the_write_lock_is_taken():
     prepare, write = inspect.getsource(ch._prepare_object), inspect.getsource(ch._write_object)
     assert "_db_lock" not in prepare and "BEGIN" not in prepare and "json.loads" in prepare + inspect.getsource(ch._item)
     assert "json.loads" not in write and "_item(" not in write            # the write step touches no sealed JSON
+
+
+def test_a_rebuild_whose_delete_fails_derives_nothing_until_it_finishes_and_never_turns_history_into_added(db, monkeypatch):
+    for i in range(1, 5):
+        snap_policies([policy(P1, description=f"d{i}"), policy(P2, name="Two")], day(i))
+    ch.derive(ENV)
+    live = sorted((v["object_id"], v["snapshot_id"], v["change"]) for v in versions())
+    ch.rebuild(ENV)
+    real = ch._finish_rebuild
+
+    def fails_after_the_versions(conn, env, budget_end, clock):
+        conn.execute("DELETE FROM history_versions WHERE environment_id = ?", (env,))        # part of the deletes happened, then the error
+        conn.commit()
+        raise RuntimeError("disk")
+    with monkeypatch.context() as m:
+        m.setattr(ch, "_finish_rebuild", fails_after_the_versions)
+        stats = ch.derive(ENV)
+        assert stats["failed"] and stats["snapshots"] == 0                               # no kind was derived with the rebuild pending
+        snap_policies([policy(P1, description="d5"), policy(P2, name="Two")], day(5))       # a new read arrives while it is failing
+        assert ch.derive(ENV, force=True)["snapshots"] == 0
+        assert {r["last_snapshot_id"] for r in rows("history_state")} == {0}                  # the watermark never moved
+    assert ch.get_settings(ENV)["rebuild_pending"] == 1
+    ch.derive(ENV, force=True)                                                              # the real step finishes the deletes, then builds from the floor
+    assert ch.get_settings(ENV)["rebuild_pending"] == 0
+    got = sorted((v["object_id"], v["snapshot_id"], v["change"]) for v in versions())
+    assert not any(v["change"] == "added" for v in versions()) and all(o["first_is_baseline"] == 1 for o in rows("history_objects"))
+    assert [g for g in got if g in live] == live and len(got) == len(live) + 1               # the earlier history is intact, plus the day-5 change
+
+
+def test_finishing_a_rebuild_puts_the_watermarks_back_to_the_floor_in_the_same_step(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1, description="n"), policy(P2, name="Two")], day(2))
+    ch.derive(ENV)
+    ch.rebuild(ENV)
+    conn = audit_store._get_connection()
+    conn.execute("UPDATE history_state SET last_snapshot_id = 99 WHERE environment_id = ?", (ENV,))      # a derivation that slipped in against the half-deleted index
+    conn.commit()
+    assert ch._finish_rebuild(conn, ENV, 10 ** 9, lambda: 0) is True
+    assert {r["last_snapshot_id"] for r in rows("history_state")} == {0} and ch.get_settings(ENV)["rebuild_pending"] == 0
+
+
+def test_rows_written_by_an_older_deriver_version_are_rebuilt_once(db):
+    snap_policies([policy(P1), policy(P2, name="Two")], day(1))
+    snap_policies([policy(P1, description="n"), policy(P2, name="Two")], day(2))
+    ch.derive(ENV)
+    conn = audit_store._get_connection()
+    conn.execute("UPDATE history_state SET deriver_version = 1 WHERE environment_id = ?", (ENV,))      # as a pre-release build left them
+    conn.execute("UPDATE history_versions SET deriver_version = 1 WHERE environment_id = ?", (ENV,))
+    conn.commit()
+    ch.derive(ENV)
+    assert {r["deriver_version"] for r in rows("history_state")} == {ch.DERIVER_VERSION} and {v["deriver_version"] for v in versions()} == {ch.DERIVER_VERSION}
+    assert [(v["object_id"], v["change"]) for v in versions()] == [(P1, "changed")]
