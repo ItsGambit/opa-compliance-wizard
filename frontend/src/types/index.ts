@@ -1873,6 +1873,8 @@ export interface Overview {
   archive: { has_archive: boolean; coverage_days: number | null; oldest_event: string | null; last_sync_completed_at: string | null; last_sync_status: string | null; ingestion_scope: string | null; chain: IntegrityResult | null }
   weekly_privilege_events: { grants: number; revokes: number; since: string; revokes_archived: boolean }
   snapshot_dates: { snapshot_id: number; captured_at: string; status: string }[]
+  /** 5.64.0: Okta users created and deleted per UTC day, from the archive's System Log events (counts only). not_synced: no archive yet, so nothing is shown. Absent on an older server. */
+  user_churn?: { state: 'not_synced' } | { state: 'ok'; today: string; created: number; deleted: number; days: { day: string; created: number; deleted: number }[] }
   inventory: { state: 'ok' | 'never_captured'; series: InventorySeries[]; snapshots: number; latest: string | null; problems: { series: string; state: string }[] }
   signins_mfa:
     | { state: 'not_built'; message: string; weeks: [] }

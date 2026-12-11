@@ -947,6 +947,7 @@ def build_overview(environment_id, as_of=None, access_model=None, service_accoun
         "cross_checks": [{**{k: cross[k] for k in ("id", "title", "statement", "state", "message", "inputs", "counts")}, "result": _c1_result(cross)}, c5_card],
         "evidence_readiness": ox.evidence_readiness(end, src["archive"], (admins.get("as_of_snapshot") or {}).get("captured_at")),
         "inventory": inv_summary,
+        "user_churn": ox.user_churn(environment_id, end, bool(src["archive"].get("has_archive"))),
         "signins_mfa": signins_mfa,
         "okta_admins": admin_block,
         "opa_privileged_users": {"state": index["state"], "count": sum(1 for u in index["users"] if u["powerful_roles"]) if index["state"] != "not_loaded" else None,

@@ -252,6 +252,36 @@ describe('OverviewPage', () => {
     expect(within(inv).getByText(/Users \(Okta\), per daily snapshot/)).toBeTruthy()
   })
 
+  it('Okta users: the churn from the archive sits under the count and links to the user lifecycle report for today (5.64.0)', async () => {
+    const base = overview()
+    const days = Array.from({ length: 30 }, (_, i) => ({ day: `2026-11-${String(i + 1).padStart(2, '0')}`, created: 0, deleted: 0 }))
+    days[29] = { day: '2026-11-30', created: 30, deleted: 28 }
+    vi.mocked(fetchOverview).mockResolvedValue({ ...base, user_churn: { state: 'ok', today: '2026-11-30', created: 30, deleted: 28, days } })
+    const open = vi.fn()
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} onOpenUserLifecycle={open} />)
+    await screen.findByText(/14 people hold/)
+    const inv = screen.getByRole('region', { name: 'Inventory over time' })
+    expect(within(inv).queryByTestId('user-churn')).toBeNull()                  // only under the Okta users chart
+    fireEvent.click(within(inv).getByRole('button', { name: 'Users' }))
+    const churn = within(inv).getByTestId('user-churn')
+    expect(within(churn).getByText(/\+30 created, \u221228 deleted today/)).toBeTruthy()
+    expect(within(churn).getByRole('img', { name: /created and deleted per day/ })).toBeTruthy()
+    fireEvent.click(within(churn).getByRole('button', { name: /Open the user lifecycle report for today/ }))
+    expect(open).toHaveBeenCalledWith('2026-11-30')
+  })
+
+  it('Okta users: nothing about churn when the archive is not synced or the server is older (5.64.0)', async () => {
+    for (const user_churn of [{ state: 'not_synced' as const }, undefined]) {
+      vi.mocked(fetchOverview).mockResolvedValue({ ...overview(), user_churn })
+      const { unmount } = renderWithClient(<OverviewPage onOpenReports={vi.fn()} onOpenUserLifecycle={vi.fn()} />)
+      await screen.findByText(/14 people hold/)
+      const inv = screen.getByRole('region', { name: 'Inventory over time' })
+      fireEvent.click(within(inv).getByRole('button', { name: 'Users' }))
+      expect(within(inv).queryByTestId('user-churn')).toBeNull()
+      unmount()
+    }
+  })
+
   it('an archive viewer (not an administrator) sees the counts as plain numbers with "list: administrators only", and no list can be opened', async () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: 'viewer@example.com', is_local: false, is_admin: false, can_admin: false })
     vi.mocked(fetchOverview).mockResolvedValue(overview({ tiles: { ...overview().tiles, both: 2, left_okta: { people: 3, accounts: 1, state: 'ok', effective_known: true } } }))

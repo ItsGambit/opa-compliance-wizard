@@ -41,6 +41,37 @@ def weekly_event_counts(environment_id, event_types, now, weeks=PRIV_WEEKS, succ
             out[w][r["event_type"]] = out[w].get(r["event_type"], 0) + 1
     return out
 
+CHURN_DAYS = 30  # the window is capped: never more than this many days are read, however old the archive
+CHURN_TYPES = ("user.lifecycle.create", "user.lifecycle.delete.completed")
+
+
+def user_churn(environment_id, end, has_archive, days=CHURN_DAYS):
+    """Okta user churn from the archive (5.64.0): users created and deleted per UTC day for the last `days` days,
+    and today's two numbers. Counts only, no names. One grouped read on the (environment, event type, published)
+    index, over a capped window, so it stays fast on millions of events. state: ok | not_synced. A day with no
+    events is a zero; with no archive at all nothing is shown (not_synced), never zeros."""
+    if not has_archive:
+        return {"state": "not_synced"}
+    days = max(1, min(int(days), CHURN_DAYS))
+    end_day = end.astimezone(timezone.utc).date()
+    labels = [(end_day - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+    since = labels[0] + "T00:00:00.000Z"
+    until = _iso(end)
+    created = dict.fromkeys(labels, 0)
+    deleted = dict.fromkeys(labels, 0)
+    conn = audit_store._get_connection()
+    marks = ",".join("?" for _ in CHURN_TYPES)
+    sql = (f"SELECT substr(published, 1, 10) AS d, event_type, COUNT(*) AS n FROM events WHERE environment_id = ? "
+           f"AND event_type IN ({marks}) AND published >= ? AND published <= ? "
+           f"AND (outcome_result IS NULL OR outcome_result = '' OR outcome_result = 'SUCCESS') GROUP BY d, event_type")
+    for r in conn.execute(sql, (environment_id, *CHURN_TYPES, since, until)):
+        target = created if r["event_type"] == CHURN_TYPES[0] else deleted
+        if r["d"] in target:
+            target[r["d"]] = r["n"]
+    today = labels[-1]
+    return {"state": "ok", "today": today, "created": created[today], "deleted": deleted[today],
+            "days": [{"day": d, "created": created[d], "deleted": deleted[d]} for d in labels]}
+
 
 def admin_holder_points(environment_id, as_of=None):
     """Okta admin role holders per successful okta_admins snapshot: [{t, count}] oldest first."""

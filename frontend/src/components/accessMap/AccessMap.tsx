@@ -7,7 +7,7 @@ import { isBuilding, type MapBuilding, type MapDir, type MapExpandResponse, type
 import { toast } from '../../hooks/useToast'
 import { COMPACT_MAX_WIDTH } from '../explorer/layout'
 import { CONFIG_SENTENCE, CONFIG_SHORT, DIR_LABEL, STAGE_A_NOTE, STAGE_A_NOTE_TITLE, directionsFor, findAnswer, plural, reviewChipText, summaryText } from '../../utils/accessMapText'
-import { NODE_CEILING, applyChildren, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
+import { NODE_CEILING, applyChildren, drawnByKindOnPath, chainOf, clearFind, mergeChains, newTree, setLoading, setOpen, visibleItems, type MapTree } from '../../utils/accessMapTree'
 import { CSV_COLUMNS, evidenceLines, pathRowsToCsv, reconcileCounts, type EvidenceHeader } from '../../utils/accessMapExport'
 import { downloadTextFile, toCsv } from '../../utils/export'
 import { formatDateTimeZone } from '../../utils/format'
@@ -74,6 +74,8 @@ export const OPENING_BUDGET = 40
 /** The rows the opening walk may draw in all (a stack of ten rows is one node of the budget above, but it is ten rows), and the branches it opens in one step. */
 const OPENING_ROWS = 150
 const OPENING_PARALLEL = 8
+/** The most folded Okta groups the opening walk opens in one go (R1); an OPA card with a folded group beyond this stays closed. */
+const FOLDED_OPEN_MAX = 16
 const FIRST_PAGE_ROWS = 10
 
 export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
@@ -182,6 +184,22 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           }
           setTree(t)
           level = nextLevel
+        }
+        if (foldStart) {
+          // R1 (5.64.0): the Okta groups are folded into their OPA card, so an OPA card the walk opened must hold its Okta groups' people too, or it
+          // would read as open with nothing under it. A card whose folded groups could not all be opened (too many, a failed or slow request) is shown closed.
+          const pending: { card: string; path: string; node: MapNode }[] = []
+          for (const [cardPath, v] of Object.entries(t.nodes)) {
+            if (!v.open || v.node.kind !== 'group') continue
+            for (const c of v.childPaths) { const cv = t.nodes[c]; if (cv?.node.kind === 'okta_group' && cv.node.child_count > 0 && !cv.loaded) pending.push({ card: cardPath, path: c, node: cv.node }) }
+          }
+          const batch = pending.slice(0, FOLDED_OPEN_MAX)
+          const done = await Promise.all(batch.map(x => fetchMapExpand(environment, { node: x.node.key, dir, asOf, ctx: x.node.ctx, via: start }).then(r => (isBuilding(r) ? null : { x, r })).catch(() => null)))
+          if (gen !== generation.current) return
+          const loadedPaths = new Set<string>()
+          for (const d of done) if (d) { t = applyChildren(t, d.x.path, d.r, false); loadedPaths.add(d.x.path) }
+          for (const card of new Set(pending.filter(x => !loadedPaths.has(x.path)).map(x => x.card))) t = setOpen(t, card, false)
+          setTree(t)
         }
         setState('ok'); setFitSignal(n => n + 1)      // centre on the root once the opening state is drawn
       } catch (e) {
@@ -365,11 +383,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
 
   // -- export ---------------------------------------------------------------------------------------------------------------------
   const exportRef = useRef<HTMLDivElement>(null)
-  const drawnByKind = useMemo(() => {
-    const seen: Record<MapKind, Set<string>> = { user: new Set(), okta_group: new Set(), group: new Set(), policy: new Set(), resource: new Set() }
-    if (tree) for (const v of Object.values(tree.nodes)) if (!(v.node.kind === 'policy' && v.node.link?.kind === 'policy_inactive')) seen[v.node.kind].add(v.node.id)
-    return { user: seen.user.size, okta_group: seen.okta_group.size, group: seen.group.size, policy: seen.policy.size, resource: seen.resource.size } as Record<MapKind, number>
-  }, [tree])
+  const drawnByKind = useMemo(() => (tree ? drawnByKindOnPath(tree) : { user: 0, okta_group: 0, group: 0, policy: 0, resource: 0 }), [tree])
 
   const header = (): EvidenceHeader | null => {
     if (!tree || !root || !snapshots || !totals) return null
@@ -566,7 +580,12 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       )}
       {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
       {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
-      {state === 'error' && <div className="card p-4 text-sm text-loss" role="alert">{errorText ?? 'The map could not be loaded.'} Try again in a moment; if it keeps failing, open System health.</div>}
+      {state === 'error' && (
+        <div className="card p-4 text-sm text-loss flex flex-wrap items-center gap-3" role="alert">
+          <span>{errorText ?? 'The map could not be loaded.'} If it keeps failing, open System health.</span>
+          <button type="button" className="btn-secondary" onClick={() => setReloadTick(n => n + 1)}>Try again</button>
+        </div>
+      )}
 
       {state === 'ok' && tree && root && snapshots && (
         <>

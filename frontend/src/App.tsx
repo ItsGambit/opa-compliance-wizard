@@ -403,9 +403,10 @@ export default function App() {
           {activeTab === 'overview' && canViewOverview && <OverviewPage afterHeader={<>{canAdmin && <HealthLine />}<SetupCard openSettings={openSettings} openUpdates={() => setActiveTab('updates')} /></>} onOpenReports={() => navigate({ tab: 'reports', reportsSubTab: 'browse' })}
             onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })}
             onOpenOktaAdmins={() => navigate({ tab: 'reports', reportsSubTab: 'okta_admins' })} onOpenAccessUsers={() => navigate({ tab: 'access', accessSubTab: 'users' })}
-            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })} />}
+            onOpenServiceAccounts={() => navigate({ tab: 'reports', reportsSubTab: 'service_accounts' })}
+            onOpenUserLifecycle={day => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: 'provisioning', criterion: null, reportRange: { from: day, to: day } })} />}
           {activeTab === 'reports' && reportsSubTab === 'browse' && (
-            <ComplianceReports selectedReport={route.reportKey} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
+            <ComplianceReports selectedReport={route.reportKey} initialRange={route.reportRange} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
               criterion={route.criterion} onCriterionChange={criterion => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: null, criterion })}
               onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })} />
           )}

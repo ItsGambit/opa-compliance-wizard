@@ -13,6 +13,8 @@ interface Props {
   def: ComplianceReportDef
   environment: string | undefined
   onBack: () => void
+  /** 5.64.0: the days the report opens on, from a link (the Overview's user churn); otherwise the usual last 90 days. */
+  initialRange?: { from: string; to: string } | null
 }
 
 const CONTROL_LABEL: Record<string, string> = { CC6: 'CC6', CC7: 'CC7', CC8: 'CC8' }
@@ -53,8 +55,8 @@ function MappedControls({ def }: { def: ComplianceReportDef }) {
   )
 }
 
-export function ComplianceReportDetail({ def, environment, onBack }: Props) {
-  const dateRange = useReportDateRange()
+export function ComplianceReportDetail({ def, environment, onBack, initialRange }: Props) {
+  const dateRange = useReportDateRange(90, initialRange)
 
   // No per-view Refresh here -- every report reads the SAME shared
   // audit_store.db archive, so pulling fresh Okta data is one global

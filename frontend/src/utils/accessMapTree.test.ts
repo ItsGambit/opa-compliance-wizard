@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MapExpandResponse, MapNode } from '../types/accessMap'
-import { NODE_CEILING, applyChildren, clearFind, drawnCount, mergeChains, newTree, pathOf, setOpen, visibleItems } from './accessMapTree'
+import { NODE_CEILING, applyChildren, clearFind, drawnByKindOnPath, drawnCount, mergeChains, newTree, pathOf, setOpen, visibleItems } from './accessMapTree'
 
 const node = (key: string, child_count = 0): MapNode => {
   const [kind, id] = key.split(':')
@@ -67,5 +67,21 @@ describe('map tree', () => {
     expect(t.find?.hits.size).toBe(2)
     expect(t.find?.paths.has(pathOf(t.rootPath, 'group:a'))).toBe(true)
     expect(clearFind(t).find).toBeNull()
+  })
+})
+
+describe('drawnByKindOnPath (R3, 5.64.0)', () => {
+  const policy = (id: string, inactive = false): MapNode => ({ ...node(`policy:${id}`, 1), link: inactive ? { kind: 'policy_inactive', caption: 'inactive', reason: 'x', review: true } : null })
+  it('counts a group only when it is on a counted path: not under an inactive policy, not when everything below it is a dead end', () => {
+    let t = newTree(node('resource:r', 2), 'in')
+    t = applyChildren(t, t.rootPath, page([policy('live'), policy('off', true)]), false)
+    t = applyChildren(t, pathOf(t.rootPath, 'policy:live'), page([node('group:g-on', 1), node('group:g-empty', 1)]), false)
+    t = applyChildren(t, pathOf(pathOf(t.rootPath, 'policy:live'), 'group:g-on'), page([node('user:u1')]), false)
+    t = applyChildren(t, pathOf(pathOf(t.rootPath, 'policy:live'), 'group:g-empty'), page([{ ...node('user:u2'), not_counted: 'disabled in OPA' }]), false)
+    t = applyChildren(t, pathOf(t.rootPath, 'policy:off'), page([node('group:g-behind-off', 1)]), false)
+    const d = drawnByKindOnPath(t)
+    expect(d.group).toBe(1)          // only g-on
+    expect(d.policy).toBe(1)         // the inactive policy is not counted either
+    expect(d.user).toBe(2)           // people are counted as drawn
   })
 })

@@ -516,3 +516,19 @@ def test_5630_totals_count_the_groups_and_policies_on_a_counted_path_apart_from_
     assert checked >= 2
     t = am.paths(ENV, "user:ou-alex", "out")["totals"]
     assert t["on_path"]["policy"] == t["distinct"]["policy"] - t["not_counted"]["inactive_policies"]          # the inactive policy carries no path
+
+
+def test_5640_who_can_reach_it_from_an_inactive_policy_counts_nobody(db):
+    """R2: the sentence, the totals and the Not counted line agree: an inactive policy grants nothing, so no one is counted; the chain is still drawn to review."""
+    seal(scan=_with(policies={"p-ssh": False}))
+    p = am.paths(ENV, "policy:p-ssh", "in", limit=100)
+    assert p["root"]["not_counted"] == "inactive in OPA"
+    t = p["totals"]
+    assert t["not_counted"]["self"] is True and t["not_counted"]["paths"] > 0
+    assert t["paths"] == 0 and t["on_path"] == {"okta_group": 0, "group": 0, "policy": 0}
+    assert p["rows"] and all(r["paths"] == 0 and r["review"] for r in p["rows"])
+    assert am.expand(ENV, "policy:p-ssh", "in")["node"]["not_counted"] == "inactive in OPA"
+    am.clear_cache()
+    seal(scan=_with(policies={}))
+    active = am.paths(ENV, "policy:p-ssh", "in", limit=100)
+    assert "not_counted" not in active["root"] and active["totals"]["paths"] > 0

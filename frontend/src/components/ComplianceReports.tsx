@@ -87,6 +87,8 @@ interface Props {
    * history entry and the back button returns here instead of leaving
    * the app. An unknown key (e.g. a stale link) just shows the grid. */
   selectedReport: string | null
+  /** 5.64.0: the days an opened report starts on (from the route). */
+  initialRange?: { from: string; to: string } | null
   onSelectReport: (key: string | null) => void
   /** 5.53.0: opens the Evidence package page (it replaced "Export all (CSV)" here; one export path for everything is 5.54.0). */
   onOpenEvidencePackage?: () => void
@@ -95,7 +97,7 @@ interface Props {
   onCriterionChange?: (criterion: string | null) => void
 }
 
-export function ComplianceReports({ selectedReport, onSelectReport, onOpenEvidencePackage, criterion: criterionProp, onCriterionChange }: Props) {
+export function ComplianceReports({ selectedReport, initialRange, onSelectReport, onOpenEvidencePackage, criterion: criterionProp, onCriterionChange }: Props) {
   const [localCriterion, setLocalCriterion] = useState<string | null>(null)
   const criterion = criterionProp !== undefined ? criterionProp : localCriterion
   const setCriterion = (c: string | null) => { if (onCriterionChange) onCriterionChange(c); else setLocalCriterion(c) }
@@ -110,7 +112,7 @@ export function ComplianceReports({ selectedReport, onSelectReport, onOpenEviden
   if (selectedReport && reports) {
     const def = reports.find(r => r.key === selectedReport)
     if (def) {
-      return <ComplianceReportDetail def={def} environment={activeEnv} onBack={() => onSelectReport(null)} />
+      return <ComplianceReportDetail def={def} environment={activeEnv} onBack={() => onSelectReport(null)} initialRange={initialRange} />
     }
   }
 

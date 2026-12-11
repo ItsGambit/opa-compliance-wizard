@@ -733,6 +733,20 @@ export function fetchOktaPolicyDetail(environment: string, id: string, asOf?: st
 }
 
 // ── Access map (5.62.0): one node's children at a time, from the stored snapshots (no OPA or Okta call) ──
+/** 5.64.0: how long a map request may take before the page stops waiting and says so ("Opening the map…" must never hang). */
+export const MAP_TIMEOUT_MS = 30_000
+export const MAP_TIMEOUT_TEXT = 'The map took too long to answer. Check your connection, then select Try again.'
+
+/** A map request with a time limit: a request that hangs ends in a plain-words error (the caller shows it with a way to retry), not a page that waits for ever. */
+async function mapFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  try {
+    return await apiFetch<T>(path, { ...init, signal: AbortSignal.timeout(MAP_TIMEOUT_MS) })
+  } catch (e) {
+    if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new Error(MAP_TIMEOUT_TEXT)
+    throw e
+  }
+}
+
 function mapQuery(params: Record<string, string | number | null | undefined>): string {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== '') q.set(k, String(v))
@@ -740,19 +754,19 @@ function mapQuery(params: Record<string, string | number | null | undefined>): s
 }
 
 export function fetchMapExpand(environment: string, p: { node: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; ctx?: string | null; root?: boolean; via?: string | null }): Promise<MapExpandResponse | MapBuilding> {
-  return apiFetch(envPath(environment, `access_map/expand?${mapQuery({ node: p.node, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, ctx: p.ctx, root: p.root ? 1 : undefined, via: p.via })}`))
+  return mapFetch(envPath(environment, `access_map/expand?${mapQuery({ node: p.node, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, ctx: p.ctx, root: p.root ? 1 : undefined, via: p.via })}`))
 }
 
 export function fetchMapSearch(environment: string, p: { kind: MapSearchKind; q: string; asOf?: string | null; within?: string | null; ctx?: string | null }): Promise<MapSearchResponse | MapBuilding> {
-  return apiFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within, ctx: p.ctx })}`))
+  return mapFetch(envPath(environment, `access_map/search?${mapQuery({ kind: p.kind, q: p.q, as_of: p.asOf, within: p.within, ctx: p.ctx })}`))
 }
 
 export function fetchMapPaths(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; after?: number; limit?: number; detail?: boolean; review?: boolean; reviewFirst?: boolean }): Promise<MapPathsResponse | MapBuilding> {
-  return apiFetch(envPath(environment, `access_map/paths?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, detail: p.detail ? 1 : undefined, review: p.review ? 1 : undefined, first: p.reviewFirst ? 'review' : undefined })}`))
+  return mapFetch(envPath(environment, `access_map/paths?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, after: p.after, limit: p.limit, detail: p.detail ? 1 : undefined, review: p.review ? 1 : undefined, first: p.reviewFirst ? 'review' : undefined })}`))
 }
 
 export function fetchMapFind(environment: string, p: { root: string; dir: MapDir; asOf?: string | null; q?: string; target?: string }): Promise<MapFindResponse | MapBuilding> {
-  return apiFetch(envPath(environment, `access_map/find?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, q: p.q, target: p.target })}`))
+  return mapFetch(envPath(environment, `access_map/find?${mapQuery({ root: p.root, dir: p.dir, as_of: p.asOf, q: p.q, target: p.target })}`))
 }
 
 /** Records that the image, the PDF or the CSV was taken (the file itself is built in the browser). */

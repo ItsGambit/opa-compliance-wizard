@@ -1,7 +1,7 @@
 // The Access map's tree state (5.62.0): what is drawn, what is open, what has loaded. Pure functions over one plain object, so the
 // component only decides when to fetch. A node is identified by its PATH (the keys from the root), because the same item can be drawn
 // once per path ("Also via 1 more path"); the ceiling of drawn nodes is the product limit of the spec.
-import type { MapDir, MapExpandResponse, MapNode } from '../types/accessMap'
+import type { MapDir, MapExpandResponse, MapKind, MapNode } from '../types/accessMap'
 
 export const NODE_CEILING = 400
 export const FIRST_PAGE = 10
@@ -161,4 +161,31 @@ export function chainOf(tree: MapTree, path: string): VNode[] {
   let cur: string | null = path
   while (cur) { const v: VNode | undefined = tree.nodes[cur]; if (!v) break; out.unshift(v); cur = v.parent }
   return out
+}
+
+/** What the export header's "Drawn" counts (R3, 5.64.0): each item once per kind, and a group or a policy only when it is on a counted path. An inactive
+ * policy grants nothing, so it is not counted, nor is anything that reaches only through it, nor a group whose drawn children all lead nowhere. A branch
+ * not yet opened counts as unknown, so it still counts; this matches the totals' `on_path` as far as the drawing shows. */
+export function drawnByKindOnPath(tree: MapTree): Record<MapKind, number> {
+  const memo = new Map<string, boolean>()
+  const dead = (path: string): boolean => {
+    const hit = memo.get(path)
+    if (hit !== undefined) return hit
+    const v = tree.nodes[path]
+    let isDead = false
+    if (v.node.kind === 'policy' && v.node.link?.kind === 'policy_inactive') isDead = true
+    else if ((v.node.kind === 'group' || v.node.kind === 'okta_group' || v.node.kind === 'policy') && v.loaded && v.childPaths.length > 0) isDead = v.childPaths.every(c => tree.nodes[c] && dead(c))
+    else if (v.node.kind === 'user' && v.node.not_counted) isDead = true
+    memo.set(path, isDead)
+    return isDead
+  }
+  const underDead = (path: string): boolean => { for (let p: string | null = tree.nodes[path]?.parent ?? null; p; p = tree.nodes[p]?.parent ?? null) { const n = tree.nodes[p].node; if (n.kind === 'policy' && n.link?.kind === 'policy_inactive') return true } return false }
+  const seen: Record<MapKind, Set<string>> = { user: new Set(), okta_group: new Set(), group: new Set(), policy: new Set(), resource: new Set() }
+  for (const [path, v] of Object.entries(tree.nodes)) {
+    const k = v.node.kind
+    if (k === 'policy' && v.node.link?.kind === 'policy_inactive') continue
+    if ((k === 'group' || k === 'okta_group') && (dead(path) || underDead(path))) continue
+    seen[k].add(v.node.id)
+  }
+  return { user: seen.user.size, okta_group: seen.okta_group.size, group: seen.group.size, policy: seen.policy.size, resource: seen.resource.size }
 }
