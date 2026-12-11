@@ -54,7 +54,10 @@ def shot(name, alt, caption=None, cls=""):
             sources.append(f'<source media="(max-width: 700px)" type="image/webp" srcset="{assets.url(stem + "-p.webp")}" width="{pw}" height="{ph}">')
         w, h = assets.png_size(stem + "-w.png")
         sources.append(f'<source type="image/webp" srcset="{assets.url(stem + "-w.webp")}" width="{w}" height="{h}">')
-        out.append(f'<picture class="t-{theme}">{"".join(sources)}<img src="{assets.url(stem + "-w.png")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture>')
+        # The picture is a link to the big image: without JavaScript it opens that file; with it, assets/viewer.js opens a viewer.
+        # The big file is the full-resolution -x.webp when prep_images.py made one (a 2x capture), else the wide WebP at its own size.
+        big = assets.url(stem + "-x.webp") if assets.exists(stem + "-x.webp") else assets.url(stem + "-w.webp")
+        out.append(f'<a class="shot-open t-{theme}" href="{big}" data-w="{w}" data-h="{h}"><picture class="t-{theme}">{"".join(sources)}<img src="{assets.url(stem + "-w.png")}" width="{w}" height="{h}" alt="{html.escape(alt)}" loading="lazy" decoding="async"></picture><span class="vh">View larger image</span></a>')
     cap = f"<figcaption>{caption}</figcaption>" if caption else ""
     return f'<figure class="{("shot " + cls).strip()}">{"".join(out)}{cap}</figure>'
 
@@ -112,6 +115,7 @@ def page(path, title, desc, body, scripts=(), noindex=False):
            f'<meta property="og:url" content="{canonical}">\n<meta property="og:image" content="{BASE_URL}/og.png">\n'
            f'<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{html.escape(OG_ALT)}">\n'
            f'<meta name="twitter:card" content="summary_large_image">')
+    if 'class="shot-open' in body and "viewer.js" not in scripts: scripts = (*scripts, "viewer.js")   # the image viewer, only on pages with pictures
     extra = "".join(f'\n<script src="{assets.url(s)}" defer></script>' for s in scripts)
     return f"""<!DOCTYPE html>
 <html lang="en" class="no-js" data-theme="light">

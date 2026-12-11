@@ -3,6 +3,7 @@
 Turns the lab product screenshots (synthetic data) into what the site serves, in website/assets/product/:
   <name>-<theme>-w.webp   wide image, WebP (lossless or lossy, whichever is smaller)
   <name>-<theme>-w.png    wide image, 256-colour PNG: the fallback for a browser without WebP
+  <name>-<theme>-x.webp   only when <name>-<theme>-2x.png exists (a 2x capture): the viewer's full-resolution image
   <name>-<theme>-p.webp   phone image: the 390 px lab capture where one exists (cut to 390:500 unless it is the hero),
                           otherwise the wide image scaled down, so a phone never downloads the desktop file
 Usage: prep_images.py <folder-with-lab-shots> [name ...]   (files named <name>-<light|dark|bold>-<1440|390>.png)
@@ -53,6 +54,12 @@ for name in (sys.argv[2:] or NAMES + GUIDE):
         if name in TOPCUT: wide = wide.crop((0, TOPCUT[name], wide.width, wide.height))
         if name in GUIDE: wide = trim(wide)
         write(os.path.join(OUT, stem + "-w.webp"), webp(wide))
+        big = os.path.join(SRC, f"{name}-{theme}-2x.png")   # optional: a capture at device scale factor 2, for the viewer (-x.webp, lossy 86)
+        if os.path.exists(big):
+            im2 = Image.open(big).convert("RGB")
+            if name in TOPCUT: im2 = im2.crop((0, TOPCUT[name] * 2, im2.width, im2.height))
+            if name in GUIDE: im2 = trim(im2)
+            b2 = io.BytesIO(); im2.save(b2, "WEBP", quality=86, method=6); write(os.path.join(OUT, stem + "-x.webp"), b2.getvalue())
         b = io.BytesIO(); wide.quantize(256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(b, "PNG", optimize=True)
         write(os.path.join(OUT, stem + "-w.png"), b.getvalue())
         crop = os.path.join(SRC, f"{name}-{theme}-390.png")

@@ -3,6 +3,26 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.6.0 (2026-12-10)
+
+### Added
+
+- Every product screenshot is now a link to a larger image. With JavaScript it opens a viewer: the image fits the window, a click or the
+  `+` key zooms to 100% (the screenshot's own pixels) and dragging moves around, `-` fits it again. Left and Right (or the Previous and Next
+  buttons) move through the screenshots on the page, Escape or Close returns to the picture you opened, and "New tab" opens the
+  image on its own (to pinch and zoom on a phone). The viewer follows the active theme and shows the caption and description. On a phone
+  it opens at full size, because the page's small version is no easier to read. Without JavaScript the picture simply opens the image file.
+- The viewer is one small script (`viewer.js`, about 6 KB) loaded only on pages with screenshots. The large image is fetched only when
+  a picture is opened; nothing else on the page gets heavier. The strict Content-Security-Policy is unchanged (no inline script or style).
+- `prep_images.py` can write a full-resolution `-x.webp` for each screenshot from a capture at twice the size
+  (`<name>-<theme>-2x.png`); the viewer uses it when it exists.
+- A test that every screenshot has a working link per theme and that the viewer script is free of inline style, HTML strings, eval and network calls.
+
+### Known limitations
+
+- The screenshots are still the 1x captures (1440 px wide at most), so zooming to 100% shows their real pixels, not more detail. A 2x
+  recapture from the lab is needed for sharper text; the viewer and `prep_images.py` are ready for it.
+
 ## 0.5.1 (2026-12-10)
 
 ### Changed
