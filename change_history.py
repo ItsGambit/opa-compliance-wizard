@@ -351,12 +351,13 @@ def _insert_version(conn, environment_id, object_type, object_id, kind, snap, ch
     return cur.rowcount > 0
 
 
-def _apply_object(conn, environment_id, kind, snap, object_type, object_id, changed, win, first, prev_blocked, moved, settings, stats):
-    """One object's changed items of this snapshot -> history_items, history_objects and at most one history_versions row. Runs inside the
-    caller's transaction."""
+def _prepare_object(conn, environment_id, kind, snap, object_type, object_id, changed, first, prev_blocked, moved, settings, stats):
+    """READS ONLY: one object's changed items of this snapshot are parsed, projected and compared, and what to write is returned as a plan (or None). This runs
+    BEFORE the write lock is taken, so parsing up to 256 KiB per item never holds the process-wide write lock (only this engine writes history_* rows, and
+    only one run per environment at a time, so what it reads here cannot change under it)."""
     if _erased(conn, environment_id, object_type, object_id, settings):
         stats["erased"] += 1
-        return
+        return None
     existing = {r["item_key"]: r for r in conn.execute(
         "SELECT * FROM history_items WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id))}
     obj_row = conn.execute("SELECT * FROM history_objects WHERE environment_id = ? AND object_type = ? AND object_id = ?",
@@ -379,7 +380,7 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
         cur_state = dd.tracked_state(sections, unknown, snap["snapshot_id"], prev_state, scope)
         item_rows.append((part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown))
     if not item_rows:
-        return
+        return None
     version_parts, ops_all = [], []
     for part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown in item_rows:
         if prev is None or not prev["present"]:
@@ -416,12 +417,10 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
     baseline = first or (prev_blocked is not None and _is_blocked(prev_blocked, scope))
     change = None
     summary = None
+    new_object = None
+    marker = None
     if not existing_object:
-        conn.execute("INSERT INTO history_objects (environment_id, object_type, object_id, name, name_fold, state, first_seen_at, first_snapshot_id, "
-                     "first_is_baseline, last_change_at, versions_pruned) VALUES (?, ?, ?, ?, ?, 'present', ?, ?, ?, ?, 0)",
-                     (environment_id, object_type, object_id, name, (name or "").lower(), snap["captured_at"], snap["snapshot_id"], 1 if baseline else 0,
-                      None if baseline else snap["captured_at"]))
-        stats["objects"] += 1
+        new_object = {"name": name, "baseline": baseline}
         if not baseline:
             change, summary = "added", dd.summarise([], unknown_all, extra={"added": True})
     else:
@@ -432,20 +431,35 @@ def _apply_object(conn, environment_id, kind, snap, object_type, object_id, chan
         elif version_parts and any(p.get("sections") for p in version_parts):
             change, summary = "changed", dd.summarise(ops_all, unknown_all, net)
         elif newly_unknown_all:
-            marker_parts = [{"part": p[0], "item_key": p[1], "after_sha": p[2]} for p in item_rows]
-            if _insert_version(conn, environment_id, object_type, object_id, kind, snap, "became_unreadable", True, win, marker_parts,
-                               dd.summarise([], newly_unknown_all)):
-                stats["markers"] += 1
-    if change:
-        if _insert_version(conn, environment_id, object_type, object_id, kind, snap, change, False, win, version_parts, summary):
+            marker = ([{"part": p[0], "item_key": p[1], "after_sha": p[2]} for p in item_rows], dd.summarise([], newly_unknown_all))
+    return {"environment_id": environment_id, "kind": kind, "snap": snap, "object_type": object_type, "object_id": object_id, "settings": settings,
+            "name": name, "new_object": new_object, "change": change, "summary": summary, "version_parts": version_parts, "marker": marker, "item_rows": item_rows}
+
+
+def _write_object(conn, plan, win, stats):
+    """WRITES ONLY (short, inside the caller's transaction and under the write lock): the plan from _prepare_object."""
+    environment_id, kind, snap = plan["environment_id"], plan["kind"], plan["snap"]
+    object_type, object_id, name = plan["object_type"], plan["object_id"], plan["name"]
+    if plan["new_object"] is not None:
+        baseline = plan["new_object"]["baseline"]
+        conn.execute("INSERT INTO history_objects (environment_id, object_type, object_id, name, name_fold, state, first_seen_at, first_snapshot_id, "
+                     "first_is_baseline, last_change_at, versions_pruned) VALUES (?, ?, ?, ?, ?, 'present', ?, ?, ?, ?, 0)",
+                     (environment_id, object_type, object_id, name, (name or "").lower(), snap["captured_at"], snap["snapshot_id"], 1 if baseline else 0,
+                      None if baseline else snap["captured_at"]))
+        stats["objects"] += 1
+    if plan["marker"] is not None:
+        if _insert_version(conn, environment_id, object_type, object_id, kind, snap, "became_unreadable", True, win, plan["marker"][0], plan["marker"][1]):
+            stats["markers"] += 1
+    if plan["change"]:
+        if _insert_version(conn, environment_id, object_type, object_id, kind, snap, plan["change"], False, win, plan["version_parts"], plan["summary"]):
             stats["versions"] += 1
         conn.execute("UPDATE history_objects SET last_change_at = ?, state = 'present' WHERE environment_id = ? AND object_type = ? AND object_id = ?",
                      (snap["captured_at"], environment_id, object_type, object_id))
-        stats["pruned"] += _prune_object(conn, environment_id, object_type, object_id, settings["versions_kept"] - 1)
+        stats["pruned"] += _prune_object(conn, environment_id, object_type, object_id, plan["settings"]["versions_kept"] - 1)
     if name:
         conn.execute("UPDATE history_objects SET name = ?, name_fold = ? WHERE environment_id = ? AND object_type = ? AND object_id = ?",
                      (name, name.lower(), environment_id, object_type, object_id))
-    for part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown in item_rows:
+    for part, item_key, sha, cur_state, prev, prev_state, obj, sections, unknown in plan["item_rows"]:
         full = snap["snapshot_id"] if not unknown else (prev["full_read_snapshot_id"] if prev else None)
         conn.execute(
             "INSERT INTO history_items (environment_id, kind, item_key, object_type, object_id, part, item_sha, snapshot_id, tracked_sha, capture_format, present, "
@@ -478,7 +492,8 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
         except ValueError:
             prev_meta = None
         prev_blocked = blocked_scopes(conn, kind, prev_meta, prev["item_count"], prev["snapshot_id"])
-    # changed or new items: one anti-join on keys and hashes; no JSON is read here
+    # changed or new items: one anti-join on keys and hashes; no JSON is read here (the watermark commit after a snapshot's last batch is its own
+    # transaction: ADR step 6 asks for the same one, but a re-run is idempotent, so a crash between them only repeats finished work)
     rows = conn.execute(CHANGED_ITEMS_SQL, (kind, snapshot_id, environment_id)).fetchall()
     groups = {}
     for r in rows:
@@ -490,11 +505,17 @@ def _derive_snapshot(conn, environment_id, kind, snap, settings, floor, budget_e
     for start in range(0, len(objects), BATCH_OBJECTS):
         if clock() > budget_end:
             return False
+        # read and parse first, with no write lock held; then take the lock only to write
+        plans = []
+        for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
+            plan = _prepare_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), first, prev_blocked, moved, settings, stats)
+            if plan is not None:
+                plans.append(plan)
         with audit_store._db_lock:
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                for (otype, oid), changed in objects[start:start + BATCH_OBJECTS]:
-                    _apply_object(conn, environment_id, kind, snap, otype, oid, sorted(changed), win, first, prev_blocked, moved, settings, stats)
+                for plan in plans:
+                    _write_object(conn, plan, win, stats)
                 conn.commit()
             except Exception:
                 conn.rollback()

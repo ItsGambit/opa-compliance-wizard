@@ -3514,7 +3514,7 @@ class Handler(SimpleHTTPRequestHandler):
         env_id = meta["environment_id"]
         _o, _e, actor_email, actor_sub = self._caller()
         try:
-            if op == "status":
+            if op == "status":      # not audit-logged: state and counts only, polled every few seconds while history is being built
                 return self._send_json(200, change_history.status(env_id))
             if op == "feed":
                 result = rd.feed(env_id, q("type"), q("change"), q("q"), q("from"), q("to"), q("cursor"), q("limit", rd.FEED_PAGE_DEFAULT))
@@ -6949,6 +6949,7 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     change_history.rebuild(meta["environment_id"])
                 except ValueError as exc:
+                    self._log_audit_event(actor_email, actor_sub, "change_history.rebuild_refused", {"name": name})
                     return self._send_json(409, {"error": str(exc)})
                 self._log_audit_event(actor_email, actor_sub, "change_history.rebuild_start", {"name": name})
                 started = _start_history_derive(meta["environment_id"], name)

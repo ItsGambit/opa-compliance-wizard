@@ -507,3 +507,11 @@ def test_the_estimate_is_computed_from_row_counts_and_grows_with_n(db):
     st = ch.status(ENV)
     assert st["counts"]["objects"] == 2 and st["counts"]["items"] == 2
     assert st["counts"]["estimate_bytes"] == ch.estimate_bytes(2, 2, 5) and ch.estimate_bytes(2, 2, 50) > ch.estimate_bytes(2, 2, 5)
+
+
+def test_items_are_parsed_before_the_write_lock_is_taken():
+    """The prepare step reads and parses; only the write step runs under the process-wide write lock (reviewed 2026-12-10, M6)."""
+    import inspect
+    prepare, write = inspect.getsource(ch._prepare_object), inspect.getsource(ch._write_object)
+    assert "_db_lock" not in prepare and "BEGIN" not in prepare and "json.loads" in prepare + inspect.getsource(ch._item)
+    assert "json.loads" not in write and "_item(" not in write            # the write step touches no sealed JSON

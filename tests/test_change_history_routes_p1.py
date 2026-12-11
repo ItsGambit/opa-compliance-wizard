@@ -108,6 +108,7 @@ def test_rebuild_audits_and_the_index_comes_back(matrix_server, tmp_audit_log, m
     assert "change_history.rebuild_start" in _audit_actions(tmp_audit_log)
     again = _call(base, "POST", "/api/environments/dev/change_history/rebuild", {}, _who(OWNER_A))
     assert again.status_code == 409          # not twice within ten minutes
+    assert "change_history.rebuild_refused" in _audit_actions(tmp_audit_log)
 
 
 def test_the_setting_is_saved_validated_and_returned_with_the_schedule(matrix_server):
