@@ -380,11 +380,44 @@ def test_rebuild_gives_the_same_index_and_keeps_reads_erasures_and_settings(db):
     conn.commit()
     ch.set_versions_kept(ENV, 5)
     ch.rebuild(ENV)
-    assert rows("history_versions") == [] and rows("history_objects") == [] and len(rows("history_reads")) == 1 and len(rows("history_erasures")) == 1
+    # the request only marks it: the watermark is at the floor and the flag is set; the rows are deleted by the background step
+    assert ch.get_settings(ENV)["rebuild_pending"] == 1 and {r["last_snapshot_id"] for r in rows("history_state")} == {0} and rows("history_versions")
+    assert ENV in ch.environments_to_derive()
     ch.derive(ENV)
+    assert ch.get_settings(ENV)["rebuild_pending"] == 0 and len(rows("history_reads")) == 1 and len(rows("history_erasures")) == 1
     assert shape() == live                     # backfill is the same engine: everything but the window basis is the same
     with pytest.raises(ValueError):
         ch.rebuild(ENV)                        # refused within ten minutes of the previous one
+
+
+def test_a_crash_in_the_middle_of_a_rebuild_never_turns_objects_into_added_versions(db):
+    for i in range(1, 5):
+        snap_policies([policy(P1, description=f"d{i}"), policy(P2, name="Two")], day(i))
+    ch.derive(ENV)
+    live = sorted((v["object_id"], v["snapshot_id"], v["change"]) for v in versions())
+    ch.rebuild(ENV)
+    conn = audit_store._get_connection()
+    conn.execute("DELETE FROM history_versions WHERE environment_id = ?", (ENV,))          # the process dies after the first table was emptied
+    conn.execute("DELETE FROM history_objects WHERE environment_id = ?", (ENV,))           # (or after two of the three)
+    conn.commit()
+    ch.derive(ENV)
+    assert sorted((v["object_id"], v["snapshot_id"], v["change"]) for v in versions()) == live
+    assert all(o["first_is_baseline"] == 1 for o in rows("history_objects")) and not any(v["change"] == "added" for v in versions())
+
+
+def test_a_lowered_n_and_a_requested_rebuild_wake_the_scheduler_and_a_failure_does_not_stop_the_kinds(db, monkeypatch):
+    for i in range(1, 7):
+        snap_policies([policy(description=f"d{i}")], day(i))
+    ch.derive(ENV)
+    ch.set_versions_kept(ENV, 2)
+    assert ENV in ch.environments_to_derive()                       # no new snapshot is needed for the sweep to run
+    with monkeypatch.context() as m:
+        m.setattr(ch, "_sweep_prune", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+        stats = ch.derive(ENV)
+    assert stats["failed"] is True                                   # recorded, never raised
+    assert ch.rebuild(ENV)["rebuilding"] is True and ch.rebuild(ENV).get("already_requested") is True   # asking twice is one rebuild
+    ch.derive(ENV)
+    assert len(versions()) == 1
 
 
 def test_windows_name_their_basis(db):

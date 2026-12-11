@@ -68,8 +68,8 @@ def get_settings(environment_id):
     """{"versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending"}; defaults when no row yet."""
     row = _conn().execute("SELECT * FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
     if row is None:
-        return {"versions_kept": VERSIONS_KEPT_DEFAULT, "user_history": 1, "user_floor_snapshot_id": 0, "curated_since": None, "prune_pending": 0}
-    return {k: row[k] for k in ("versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending")}
+        return {"versions_kept": VERSIONS_KEPT_DEFAULT, "user_history": 1, "user_floor_snapshot_id": 0, "curated_since": None, "prune_pending": 0, "rebuild_pending": 0}
+    return {k: row[k] for k in ("versions_kept", "user_history", "user_floor_snapshot_id", "curated_since", "prune_pending", "rebuild_pending")}
 
 
 def _ensure_settings(conn, environment_id):
@@ -155,7 +155,11 @@ def environments_to_derive():
     conn = _conn()
     out = []
     now = _now_iso()
+    pending = {r[0] for r in conn.execute("SELECT environment_id FROM history_settings WHERE prune_pending = 1 OR rebuild_pending = 1")}
+    out.extend(sorted(pending))
     for (env,) in conn.execute("SELECT DISTINCT environment_id FROM config_snapshots WHERE kind IN (?, ?)", TRACKED_KINDS).fetchall():
+        if env in pending:
+            continue
         for kind in TRACKED_KINDS:
             newest = conn.execute("SELECT MAX(snapshot_id) FROM config_snapshots WHERE environment_id = ? AND kind = ?", (env, kind)).fetchone()[0] or 0
             row = _state_row(conn, env, kind)
@@ -616,9 +620,24 @@ def derive(environment_id, budget_secs=DERIVE_BUDGET_SECS, clock=time.monotonic,
             _ensure_settings(conn, environment_id)
             conn.commit()
         settings = get_settings(environment_id)
-        if settings["prune_pending"]:
-            _sweep_prune(conn, environment_id, settings, clock() + 30, clock, stats)
         budget_end = clock() + budget_secs
+        # Housekeeping that was asked for in a request is done here, in the background, under the environment lock. A failure is recorded like a kind's
+        # and never stops the derivation of the kinds (nor, for a prune, the other way round).
+        try:
+            if settings["rebuild_pending"]:
+                if not _finish_rebuild(conn, environment_id, clock() + 60, clock):
+                    stats["building"] = True
+                    return stats
+            if settings["prune_pending"]:
+                _sweep_prune(conn, environment_id, settings, clock() + 30, clock, stats)
+        except Exception as exc:
+            stats["failed"] = True
+            with audit_store._db_lock:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            _ensure_failed(conn, environment_id, TRACKED_KINDS[0], 1, type(exc).__name__)
         for kind in TRACKED_KINDS:
             try:
                 _derive_kind(conn, environment_id, kind, settings, budget_end, stats, clock, force)
@@ -671,46 +690,69 @@ def _sweep_prune(conn, environment_id, settings, budget_end, clock, stats):
 # Rebuild and orphan sweep
 # ---------------------------------------------------------------------------
 def rebuild(environment_id, now=None):
-    """Deletes the derived rows of one environment (versions, items, objects) in batches and resets the watermarks to the floors; the next
-    derive() run builds them again from the sealed snapshots. history_reads, history_erasures and history_settings are kept. Refused
-    (ValueError) within REBUILD_MIN_INTERVAL_SECS of the previous one."""
+    """Asks for a rebuild: in ONE short transaction the watermarks go back to their floors, the state is "building" and the request is recorded
+    (`rebuild_pending`); the deletes of the derived rows and the derivation itself then run in the background step (derive -> _finish_rebuild), never in
+    the request. Crash-safe: a restart at any point finds the watermark already at the floor and the flag set, finishes the deletes and builds again
+    (an object is never "added" for lack of its rows). history_reads, history_erasures and history_settings are kept. Refused (ValueError) within
+    REBUILD_MIN_INTERVAL_SECS of the previous one."""
     conn = _conn()
     lock = _lock_for(environment_id)
     if not lock.acquire(blocking=False):
         raise ValueError("History is being built right now.")
     try:
-        row = conn.execute("SELECT rebuilt_at FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
-        stamp = _now_iso()
-        if row and row[0] and (now or datetime.now(timezone.utc)) - datetime.strptime(row[0][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) \
-                < timedelta(seconds=REBUILD_MIN_INTERVAL_SECS):
-            raise ValueError("History was rebuilt a few minutes ago. Try again later.")
-        for table, key in (("history_versions", ("version_id",)), ("history_items", ("kind", "item_key")), ("history_objects", ("object_type", "object_id"))):
-            cols = ", ".join(key)
-            cond = " AND ".join(f"{k} = ?" for k in key)
-            while True:
-                batch = conn.execute(f"SELECT {cols} FROM {table} WHERE environment_id = ? LIMIT 5000", (environment_id,)).fetchall()
-                if not batch:
-                    break
-                with audit_store._db_lock:
-                    conn.executemany(f"DELETE FROM {table} WHERE environment_id = ? AND {cond}", [(environment_id, *tuple(r)) for r in batch])
-                    conn.commit()
         with audit_store._db_lock:
-            _ensure_settings(conn, environment_id)
-            conn.execute("UPDATE history_settings SET rebuilt_at = ?, updated_at = ? WHERE environment_id = ?", (stamp, stamp, environment_id))
-            conn.execute("UPDATE history_state SET last_snapshot_id = 0, status = 'building', fail_count = 0, last_error_code = NULL, retry_at = NULL, "
-                         "updated_at = ? WHERE environment_id = ?", (stamp, environment_id))
-            conn.commit()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                _ensure_settings(conn, environment_id)
+                row = conn.execute("SELECT rebuilt_at, rebuild_pending FROM history_settings WHERE environment_id = ?", (environment_id,)).fetchone()
+                stamp = _now_iso()
+                if row["rebuild_pending"]:      # asked twice before the background step ran: one rebuild, not two
+                    conn.rollback()
+                    return {"rebuilding": True, "already_requested": True}
+                if row["rebuilt_at"] and (now or datetime.now(timezone.utc)) - datetime.strptime(row["rebuilt_at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) \
+                        < timedelta(seconds=REBUILD_MIN_INTERVAL_SECS):
+                    raise ValueError("History was rebuilt a few minutes ago. Try again later.")
+                conn.execute("UPDATE history_settings SET rebuilt_at = ?, rebuild_pending = 1, updated_at = ? WHERE environment_id = ?", (stamp, stamp, environment_id))
+                for kind in TRACKED_KINDS:
+                    _ensure_state(conn, environment_id, kind)
+                conn.execute("UPDATE history_state SET last_snapshot_id = floor_snapshot_id, status = 'building', fail_count = 0, last_error_code = NULL, retry_at = NULL, "
+                             "updated_at = ? WHERE environment_id = ?", (stamp, environment_id))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
     finally:
         lock.release()
     return {"rebuilding": True}
+
+
+def _finish_rebuild(conn, environment_id, budget_end, clock):
+    """Deletes the derived rows of one environment in batches (the watermark is already at the floor). True when done; False when the budget ended
+    (the next run continues)."""
+    for table, key in (("history_versions", ("version_id",)), ("history_items", ("kind", "item_key")), ("history_objects", ("object_type", "object_id"))):
+        cols = ", ".join(key)
+        cond = " AND ".join(f"{k} = ?" for k in key)
+        while True:
+            if clock() > budget_end:
+                return False
+            batch = conn.execute(f"SELECT {cols} FROM {table} WHERE environment_id = ? LIMIT 5000", (environment_id,)).fetchall()
+            if not batch:
+                break
+            with audit_store._db_lock:
+                conn.executemany(f"DELETE FROM {table} WHERE environment_id = ? AND {cond}", [(environment_id, *tuple(r)) for r in batch])
+                conn.commit()
+    with audit_store._db_lock:
+        conn.execute("UPDATE history_settings SET rebuild_pending = 0, updated_at = ? WHERE environment_id = ?", (_now_iso(), environment_id))
+        conn.commit()
+    return True
 
 
 def orphan_sweep():
     """Start-up: deletes history rows of an environment that no longer exists. A code rollback followed by an environment delete leaves them
     (the older release's purge does not know these tables). Reads only the small state and settings tables to find candidates."""
     conn = _conn()
-    candidates = {r[0] for r in conn.execute("SELECT environment_id FROM history_state UNION SELECT environment_id FROM history_settings "
-                                             "UNION SELECT DISTINCT environment_id FROM history_objects")}
+    # derive() always writes history_state and history_settings first, so these two small tables name every environment that has history rows
+    candidates = {r[0] for r in conn.execute("SELECT environment_id FROM history_state UNION SELECT environment_id FROM history_settings")}
     removed = 0
     for env in sorted(candidates):
         if conn.execute("SELECT 1 FROM app_environments WHERE environment_id = ?", (env,)).fetchone():

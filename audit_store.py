@@ -1383,6 +1383,7 @@ def _migration_016_change_history(conn):
             curated_since     TEXT,
             rebuilt_at        TEXT,
             prune_pending     INTEGER NOT NULL DEFAULT 0,
+            rebuild_pending   INTEGER NOT NULL DEFAULT 0,
             updated_at        TEXT NOT NULL
         );
     """)
@@ -1487,8 +1488,9 @@ def init_db():
     try:
         import change_history
         change_history.orphan_sweep()  # 5.65.0: history rows left by an older release's environment purge (the only start-up work of Change history)
-    except Exception:
-        pass
+    except Exception as exc:
+        import sys
+        print(f"WARN change history: the start-up sweep of orphaned rows failed ({type(exc).__name__})", file=sys.stderr)
     heat_rollup.verify_watermarks()  # 5.58.0: a built heat-map rollup left behind by an older release goes back to catching up
     _cleanup_expired_pending_admin_actions()
     _cleanup_expired_settings_unlocks()
