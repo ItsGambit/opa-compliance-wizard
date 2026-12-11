@@ -475,8 +475,9 @@ sync (sorted, indexed, and able to look further back than Okta's own 90
 days), and opening, switching or refreshing the Users view makes **no
 Okta call**: the person's Okta id comes from the stored Okta lookup (the
 newest "Okta status of every OPA principal" snapshot), not a live user
-lookup. The answer says "Includes activity up to the last sync at
-\<time\>"; anything newer is not in it. The **Check since last sync**
+lookup. The answer says it includes events read up to the sync's
+watermark (the newest event time the sync has read; the footer's "Last
+sync" is when it ran); anything newer is not in it. The **Check since last sync**
 button next to that sentence reads the live System Log once for that
 person, from the last sync onward (never a full 90 days when an archive
 exists), once per click, needs the same live-read permission, and is
@@ -618,10 +619,11 @@ Resources tab uses — every archived event where that account is a
 target, with the date range, fuzzy filters, truncation notice and
 export the generic reports have. **Export CSV / MD** covers the
 currently filtered rows (with a Type column, so a SaaS-only or Okta-only
-file is one filter away), and **Refresh** starts the OPA part of the
-refresh job (the same as **Refresh OPA scan** in the Access Explorer;
-it reads OPA again, not Okta or the System Log) and shows its progress
-here. An account created or deleted since the last scan appears after
+file is one filter away), and **Refresh OPA scan** runs a full OPA
+scan (the same as in the Access Explorer; it can take a while on a large
+tenant, and it reads OPA, not Okta or the System Log) and shows its
+progress here. A scan that could not read some projects' account lists
+is flagged "Incomplete roster"; exports say which scan they come from. An account created or deleted since the last scan appears after
 the next refresh; the data is as old as the scan and the last sync, and
 the page says how old.
 

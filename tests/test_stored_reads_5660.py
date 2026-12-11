@@ -82,6 +82,19 @@ def stored(matrix_server, monkeypatch):
         serve._access_jobs[env_id] = {"status": "done", "steps": [], "error": None, "result": _scan_model(), "result_at": BUILT_AT, "source": "cache", "modified_at": None}
     outbound = []
 
+    class Recorder:
+        """Both session clients: records EVERY attribute access that is a call (silently returning nothing would hide a call), and fails it."""
+
+        def __getattr__(self, name):
+            def call(*args, **kwargs):
+                outbound.append(f"client call: {name}")
+                raise AssertionError(f"a session client was called: {name}")
+            return call
+
+    with serve._sessions_lock:
+        serve._sessions[OWNER_A]["client"] = Recorder()
+        serve._sessions[OWNER_A]["okta_client"] = Recorder()
+
     class Opener:
         def open(self, req, timeout=None):
             outbound.append(req.full_url)
@@ -150,7 +163,7 @@ def test_the_service_accounts_report_reads_the_stored_scan_and_says_which(stored
     base_url, serve, env_id, outbound = stored
     _archive(env_id, [_event("e1", _ts(5))])
     body = _get(base_url, "/api/service_accounts_report").json()
-    assert body["roster"] == {"source": "opa_scan", "built_at": BUILT_AT, "modified_at": None}
+    assert body["roster"] == {"source": "opa_scan", "built_at": BUILT_AT, "modified_at": None, "incomplete_projects": 0, "incomplete_sections": []}
     by_id = {r["id"]: r for r in body["accounts"]}
     assert by_id[ACCT_ID]["status"] == "active" and by_id[ACCT_ID]["project_name"] == "Example Project" and by_id[ACCT_ID]["resource_group_name"] == "Example RG"
     assert by_id[ACCT_ID]["app_name"] == "Example App" and by_id[ACCT_ID]["sync_status"] == "SYNCED"
@@ -434,3 +447,112 @@ def test_the_scheduler_still_starts_the_daily_run_after_a_manual_refresh_that_da
     started.clear()
     serve._scheduler_tick(datetime(2026, 12, 11, 22, 0, tzinfo=timezone.utc))
     assert started == []
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Review fixes (independent code review of 5.66.0)
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_stored_scan_loaded_from_disk_serves_the_screens_with_no_call(stored):
+    """Not the in-memory result: the scan is only in the local store (as after a restart)."""
+    base_url, serve, env_id, outbound = stored
+    _archive(env_id, [_event("e1", _ts(5))])
+    _snapshot(env_id, {OPA_USER: OKTA_ID})
+    audit_store.store_opa_model_cache(env_id, _scan_model(), built_at=BUILT_AT, duration_seconds=1.0, already_redacted=True)
+    with serve._access_jobs_lock:
+        serve._access_jobs.pop(env_id, None)
+    body = _get(base_url, "/api/service_accounts_report").json()
+    assert body["roster"]["built_at"] == BUILT_AT and {r["id"] for r in body["accounts"]} >= {ACCT_ID, "ok-1"}
+    assert _get(base_url, f"/api/active_directory_connections/{AD_ID}/discovery_config").json()["state"] == "captured"
+    with serve._access_jobs_lock:
+        serve._access_jobs.pop(env_id, None)
+    assert _post(base_url, ACCESS_URL, ACCESS_BODY).status_code == 200
+    assert outbound == []
+
+
+def test_a_partial_scan_is_reported_as_an_incomplete_roster(stored):
+    base_url, serve, env_id, _outbound = stored
+    _archive(env_id, [])
+    model = serve._access_jobs[env_id]["result"]
+    model["warnings"] = [{"section": "SaaS app accounts in project Payments", "status": 403, "message": "x"},
+                         {"section": "Okta Universal Directory accounts in project Payments", "status": 403, "message": "x"},
+                         {"section": "workload roles", "status": 403, "message": "unrelated"}]
+    roster = _get(base_url, "/api/service_accounts_report").json()["roster"]
+    assert roster["incomplete_projects"] == 2 and roster["incomplete_sections"][0] == "SaaS app accounts in project Payments"
+    model["warnings"] = []
+    assert _get(base_url, "/api/service_accounts_report").json()["roster"]["incomplete_projects"] == 0
+
+
+def test_a_failed_live_check_is_audited_with_its_outcome(stored, tmp_audit_log):
+    base_url, serve, env_id, _outbound = stored
+    _archive(env_id, [])
+
+    class Failing(RecordingOkta):
+        def find_user_by_login_or_email(self, email):
+            raise engine.OktaApiError(500, "users", "boom")
+    _use_okta(serve, Failing())
+    assert _post(base_url, ACCESS_URL, {**ACCESS_BODY, "live": True}).status_code == 502
+    entries = [json.loads(line) for line in open(tmp_audit_log, encoding="utf-8") if '"access.live_check"' in line]
+    assert len(entries) == 1 and entries[0]["details"]["outcome"] == "error" and entries[0]["details"]["actor_lookup"] == "okta_user_lookup"
+
+
+def test_a_successful_live_check_audits_outcome_ok(stored, tmp_audit_log):
+    base_url, serve, env_id, _outbound = stored
+    _archive(env_id, [_event("old", _ts(30))])
+    _snapshot(env_id, {OPA_USER: OKTA_ID})
+    _use_okta(serve, RecordingOkta([]))
+    _post(base_url, ACCESS_URL, {**ACCESS_BODY, "live": True})
+    entries = [json.loads(line) for line in open(tmp_audit_log, encoding="utf-8") if '"access.live_check"' in line]
+    assert entries[0]["details"]["outcome"] == "ok"
+
+
+def test_only_what_the_rules_panel_shows_is_stored_for_ad_rules():
+    """A realistic OPA payload with fields the panel never shows (and one that would trip the storage deny-list) keeps only the shown fields."""
+    class Rich(AdModelClient):
+        def get_ad_connection_rules(self, connection_id):
+            return [{"id": "r1", "name": "Operators", "rule_type": "SHARED", "priority": 1, "organizational_units": ["OU=Ops,DC=example,DC=com"],
+                     "enable_initial_password_rotation": True, "enable_import_okta_users": False,
+                     "resource_group": {"id": "rg", "name": "Finance", "extra": "x"}, "project": {"id": "p", "name": "Payments", "secret": "not kept"},
+                     "bind_credentials": {"password": "not kept"}, "service_account_secret": "not kept"}]
+
+        def get_ad_connection_rule_settings(self, connection_id):
+            return {"is_configured": True, "matching_criteria": {"username": True}, "partial_matching_criteria": [{"operator": "STARTS_WITH", "match_value": "adm", "x": 1}],
+                    "allow_partial_matches": True, "token": "not kept"}
+    cfg = engine.build_access_model(Rich())["ad_connection_configs"][AD_ID]
+    assert "bind_credentials" not in cfg["rules"][0] and "service_account_secret" not in cfg["rules"][0]
+    assert cfg["rules"][0]["project"] == {"id": "p", "name": "Payments"} and cfg["rules"][0]["resource_group"] == {"id": "rg", "name": "Finance"}
+    assert cfg["rule_settings"] == {"is_configured": True, "matching_criteria": {"username": True},
+                                    "partial_matching_criteria": [{"operator": "STARTS_WITH", "match_value": "adm"}], "allow_partial_matches": True}
+    assert "not kept" not in json.dumps(cfg)
+
+
+def test_the_scheduled_run_counts_for_the_day_it_started_not_the_day_it_ended():
+    from server import serve
+    crossing = {"last_refresh": {"scheduled": {"started_at": "2026-12-10T23:50:00.000Z", "finished_at": "2026-12-11T00:20:00.000Z",
+                                              "parts": {"log": {"state": "ok", "message": ""}}}}}
+    assert serve._scheduled_run_done_on(crossing, "2026-12-11T00:20:00.000Z", "2026-12-10") is True
+    assert serve._scheduled_run_done_on(crossing, "2026-12-11T00:20:00.000Z", "2026-12-11") is False    # the next day's run is still due
+
+
+def test_a_failed_scheduled_run_followed_by_a_completed_sync_settles_the_day():
+    """Otherwise every poll would start another refresh until a scheduled run ended ok."""
+    from server import serve
+    failed = {"last_refresh": _scheduled_record("2026-12-11T21:00:05.000Z", log_state="error")}
+    assert serve._scheduled_run_done_on(failed, "2026-12-11T21:30:00.000Z", "2026-12-11") is True      # a sync completed after it
+    assert serve._scheduled_run_done_on(failed, "2026-12-11T18:46:00.000Z", "2026-12-11") is False     # only an earlier (manual) one: retried
+
+
+def test_the_scheduled_record_stores_when_the_run_started(monkeypatch):
+    from server import serve
+    saved = {}
+    monkeypatch.setattr(audit_store, "get_sync_state", lambda env: {})
+    monkeypatch.setattr(audit_store, "_upsert_sync_state", lambda conn, env, **kw: saved.update(kw))
+    monkeypatch.setattr(audit_store, "_get_connection", lambda: None)
+
+    class Job:
+        environment_id, job_id, trigger, parts = "env-1", "j1", "scheduled", ["log"]
+
+        def status_view(self):
+            return {"started_at": "2026-12-10T23:50:00.000Z", "finished_at": None, "parts": {"log": {"state": "ok", "message": ""}}}
+    serve._persist_last_refresh(Job(), finished_at="2026-12-11T00:20:00.000Z")
+    record = json.loads(saved["last_refresh_json"])["scheduled"]
+    assert record["started_at"] == "2026-12-10T23:50:00.000Z" and record["finished_at"] == "2026-12-11T00:20:00.000Z"

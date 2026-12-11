@@ -10,7 +10,7 @@ import { ServiceAccountsDashboard } from './ServiceAccountsDashboard'
 
 vi.mock('../api/hooks', () => ({ useEnvironments: vi.fn(), useServiceAccountsReport: vi.fn() }))
 vi.mock('../hooks/useRefresh', () => ({ useRefreshActions: vi.fn(), useRefreshStatus: vi.fn() }))
-vi.mock('./ExportButtons', () => ({ ExportButtons: () => <div>export</div> }))
+vi.mock('./ExportButtons', () => ({ ExportButtons: ({ sections }: { sections: { title: string }[] }) => <div data-testid="export-title">{sections[0]?.title}</div> }))
 vi.mock('./ResourceHistoryPanel', () => ({ ResourceHistoryPanel: () => <div>history</div> }))
 
 const NO_ROTATIONS = { total: 0, by_outcome: {}, first_at: null, last_at: null, recent: [] }
@@ -44,7 +44,7 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
   it('says which OPA scan the list is from and no longer talks about walking every project', () => {
     mockReport({ data: report })
     renderWithClient(<ServiceAccountsDashboard />)
-    expect(screen.getByText(/From the OPA scan of/)).toBeTruthy()
+    expect(screen.getByText('OPA scan as of')).toBeTruthy()
     expect(screen.getByText(/Accounts from the stored OPA scan \(1 project across 1 resource group\)/)).toBeTruthy()
     expect(screen.queryByText(/live roster/i)).toBeNull()
     expect(screen.queryByText(/Walking every resource group/)).toBeNull()
@@ -59,8 +59,8 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
   it('Refresh starts only the OPA part of the refresh job, with a tooltip that says what it reads', () => {
     mockReport({ data: report })
     renderWithClient(<ServiceAccountsDashboard />)
-    const button = screen.getByRole('button', { name: /Refresh/ })
-    expect(button.getAttribute('title')).toMatch(/Reads OPA again .*does not read Okta or sync the System Log/)
+    const button = screen.getByRole('button', { name: 'Refresh OPA scan' })
+    expect(button.getAttribute('title')).toMatch(/full OPA scan .*can take a while on a large tenant.*does not read Okta or sync the System Log/)
     fireEvent.click(button)
     expect(start).toHaveBeenCalledWith(['opa'], 'Refresh')
   })
@@ -69,7 +69,7 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
     mockReport({ data: report })
     vi.mocked(useRefreshStatus).mockReturnValue({ data: { status: 'running', parts: { opa: { state: 'running', steps: [{ key: 'users', status: 'start', detail: 'Fetching users' }] } } } } as never)
     renderWithClient(<ServiceAccountsDashboard />)
-    const button = screen.getByRole('button', { name: /Refreshing…/ })
+    const button = screen.getByRole('button', { name: 'Refreshing…' })
     expect(button.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(button)
     expect(start).not.toHaveBeenCalled()
@@ -85,7 +85,8 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
   it('with no stored scan it shows the empty state and a button to start one, never a live walk', () => {
     mockReport({ isError: true, error: new ApiError('No stored OPA scan', 404, { error: 'No stored OPA scan', reason: 'no_scan' } as never) })
     renderWithClient(<ServiceAccountsDashboard />)
-    expect(screen.getByText(/No OPA scan has been stored for this environment yet/)).toBeTruthy()
+    expect(screen.getByText(/^No OPA scan yet\. This report lists the service accounts an OPA scan finds, with their history from the archive\. Start a scan to fill it in\./)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Refresh OPA scan' })).toBeNull()   // one button, not two, while the card shows
     expect(screen.queryByText(/Could not load the service accounts report/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Start OPA scan/ }))
     expect(start).toHaveBeenCalledWith(['opa'], 'Refresh')
@@ -95,5 +96,33 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
     mockReport({ isError: true, error: new ApiError('x', 409, { error: 'x', reason: 'not_synced' } as never) })
     renderWithClient(<ServiceAccountsDashboard />)
     expect(screen.getByText(/has not completed a compliance sync yet/)).toBeTruthy()
+  })
+
+  it('the export says which scan the list is from, and that it was edited since', () => {
+    mockReport({ data: report })
+    const { unmount } = renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByTestId('export-title').textContent).toMatch(/^Service Accounts \(from the OPA scan of .+\)$/)
+    unmount()
+    mockReport({ data: { ...report, roster: { ...report.roster, modified_at: '2026-12-10T09:00:00.000Z' } } })
+    renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByTestId('export-title').textContent).toContain(', edited since the scan)')
+  })
+
+  it('a partial scan is said so: the roster is incomplete and the accounts may be missing', () => {
+    mockReport({ data: { ...report, roster: { ...report.roster, incomplete_projects: 2, incomplete_sections: ['SaaS app accounts in project Payments'] } } })
+    renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByText('Incomplete roster')).toBeTruthy()
+    expect(screen.getByText(/could not read the account lists of 2 projects/)).toBeTruthy()
+  })
+
+  it('the scan progress is announced once at the start and once at the end, and the busy card itself is hidden from screen readers', () => {
+    mockReport({ data: report })
+    vi.mocked(useRefreshStatus).mockReturnValue({ data: { status: 'running', parts: { opa: { state: 'running', steps: [{ key: 'users', status: 'start', detail: 'Fetching users' }] } } } } as never)
+    const { rerender } = renderWithClient(<ServiceAccountsDashboard />)
+    expect(screen.getByRole('status').textContent).toBe('Reading OPA for the account list.')
+    expect(screen.getByText(/Reading OPA for the account list: Fetching users\./).closest('[aria-hidden="true"]')).toBeTruthy()
+    vi.mocked(useRefreshStatus).mockReturnValue({ data: { status: 'done', parts: { opa: { state: 'ok' } } } } as never)
+    rerender(<ServiceAccountsDashboard />)
+    expect(screen.getByRole('status').textContent).toBe('The OPA scan finished. The report is reloading.')
   })
 })

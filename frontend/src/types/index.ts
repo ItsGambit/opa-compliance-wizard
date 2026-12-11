@@ -1618,7 +1618,7 @@ export interface ServiceAccountsReport {
   /** What the stored OPA scan held (5.66.0; before that, what a live walk cost). */
   walked: { resource_groups: number; projects: number }
   /** 5.66.0: the roster is the stored OPA scan's; `built_at` is when that scan was read. */
-  roster: { source: 'opa_scan'; built_at: string; modified_at: string | null }
+  roster: { source: 'opa_scan'; built_at: string; modified_at: string | null; incomplete_projects?: number; incomplete_sections?: string[] }
   /** Account ids seen in the archive but deliberately left out: Database /
    * Active Directory accounts (same event types, different report) and ids
    * with no recognisable family marker (never guessed into a type). */

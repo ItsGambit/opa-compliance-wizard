@@ -44,11 +44,12 @@ export function AdConnectionRulesPanel({ connectionId, connectionLabel, onClose 
   const rules = captured?.rules ?? []
   const scanning = scan ? scan.job.phase === 'starting' || scan.job.phase === 'running' : false
   const noScan = error instanceof ApiError && error.body?.reason === 'no_scan'
+  const unknownConnection = error instanceof ApiError && error.body?.reason === 'unknown_connection'
 
   const exportSections: ExportSection[] = captured
     ? [
         {
-          title: `Discovery config: ${connectionLabel}`,
+          title: `Discovery config: ${connectionLabel} (from the OPA scan of ${formatDateTimeZone(captured.scan_built_at)})`,
           rows: rules.map(r => ({
             Name: r.name,
             Type: r.rule_type,
@@ -62,18 +63,18 @@ export function AdConnectionRulesPanel({ connectionId, connectionLabel, onClose 
     : []
 
   const refreshButton = scan ? (
-    <button type="button" className="btn-secondary text-xs mt-2" disabled={scanning} onClick={scan.refresh}>
+    <button type="button" className="btn-secondary text-xs mt-2 max-[560px]:min-h-9" aria-disabled={scanning} onClick={() => { if (!scanning) scan.refresh() }}>
       {scanning ? 'Refreshing…' : 'Refresh OPA scan'}
     </button>
   ) : null
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-text">Discovery config — {connectionLabel}</h3>
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <h3 className="text-sm font-semibold text-text min-w-0 break-words">Discovery config — {connectionLabel}</h3>
+        <div className="flex items-center gap-2 shrink-0">
           <ExportButtons sections={exportSections} filenameBase={`opa-ad-discovery-${connectionLabel}`} />
-          <button type="button" className="btn-secondary text-xs" onClick={onClose}>
+          <button type="button" className="btn-secondary text-xs max-[560px]:min-h-9" onClick={onClose} aria-label={`Close discovery config for ${connectionLabel}`}>
             Close
           </button>
         </div>
@@ -82,21 +83,24 @@ export function AdConnectionRulesPanel({ connectionId, connectionLabel, onClose 
       {isLoading ? (
         <div className="card p-4 text-sm text-text-faint">Loading…</div>
       ) : !data ? (
-        <div className="card p-4 text-sm text-text-faint" role="status">
-          {noScan ? 'There is no stored OPA scan yet, so the discovery rules are not available. Run an OPA scan to capture them.' : 'Could not load discovery configuration.'}
+        <div className="card p-4 text-sm text-text-dim">
+          {noScan ? (
+            <>No OPA scan yet, so there are no discovery rules to show. Run a scan to capture them.{refreshButton && <div>{refreshButton}</div>}</>
+          ) : unknownConnection ? 'This connection is not in the stored OPA scan. Refresh the OPA scan if it was added recently.' : 'Could not load discovery configuration.'}
         </div>
       ) : (
         <>
           <p className="text-xs text-text-faint m-0">From the OPA scan of {formatDateTimeZone(data.scan_built_at)}</p>
           {data.state === 'not_captured' && (
-            <div className="card p-4 text-sm text-text-dim" role="status">
-              Not captured yet. This scan was made before the rules were part of it. Refresh the OPA scan to capture them.
+            <div className="card p-4 text-sm text-text-dim">
+              Not captured yet. Scans made before version 5.66.0 don't include discovery rules. Refresh the OPA scan to capture them.
               {refreshButton && <div>{refreshButton}</div>}
             </div>
           )}
           {data.state === 'unavailable' && (
-            <div className="card p-4 text-sm text-warn" role="status">
-              Not available. The service key used by the scan could not read this connection's rules{data.status ? ` (HTTP ${data.status})` : ''}. This is not the same as having no rules.
+            <div className="card p-4 text-sm text-warn">
+              Not available. The OPA scan's service key isn't allowed to read this connection's rules{data.status ? ` (HTTP ${data.status})` : ''}, so it's unknown whether any exist. Give the key read access to Active Directory connections, then refresh the OPA scan.
+              {refreshButton && <div>{refreshButton}</div>}
             </div>
           )}
           {captured && (

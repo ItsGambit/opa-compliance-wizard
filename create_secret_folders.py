@@ -6361,6 +6361,13 @@ def service_account_roster_from_model(model):
     return accounts, walked
 
 
+def incomplete_roster_sections(model):
+    """The scan's own warnings that say a project's SaaS or Okta account list could not be read (5.66.0): those accounts are missing from
+    the Service Accounts roster, so the report says so instead of showing a complete-looking list. Returns the warning sections."""
+    prefixes = ("SaaS app accounts in project", "Okta Universal Directory accounts in project")
+    return [w["section"] for w in (model.get("warnings") or []) if isinstance(w, dict) and str(w.get("section", "")).startswith(prefixes)] if isinstance(model, dict) else []
+
+
 def _audit_entry(event):
     """One history entry for the per-resource reports (Secrets Access and
     Service Accounts): who, when, Okta request id, and the event's own
@@ -6764,6 +6771,34 @@ def _report(on_progress, key, status, detail=None):
         pass
 
 
+def _named_ref(value):
+    return {"id": value.get("id"), "name": value.get("name")} if isinstance(value, dict) else None
+
+
+def _ad_rule_for_storage(rule):
+    """Only what the Resources tab's rules panel renders (5.66.0): the rest of OPA's payload is not kept, so nothing the panel does not
+    show can reach the stored scan or its redaction deny-list."""
+    out = {key: rule.get(key) for key in ("id", "name", "rule_type", "priority", "enable_initial_password_rotation", "enable_import_okta_users")}
+    out["organizational_units"] = [u for u in rule.get("organizational_units") or [] if isinstance(u, str)]
+    for key in ("resource_group", "project"):
+        ref = _named_ref(rule.get(key))
+        if ref:
+            out[key] = ref
+    return out
+
+
+def _ad_rule_settings_for_storage(settings):
+    settings = settings if isinstance(settings, dict) else {}
+    criteria = settings.get("matching_criteria") if isinstance(settings.get("matching_criteria"), dict) else {}
+    return {
+        "is_configured": bool(settings.get("is_configured")),
+        "matching_criteria": {str(k): bool(v) for k, v in criteria.items()},
+        "partial_matching_criteria": [{"operator": p.get("operator"), "match_value": p.get("match_value")}
+                                      for p in settings.get("partial_matching_criteria") or [] if isinstance(p, dict)],
+        "allow_partial_matches": bool(settings.get("allow_partial_matches")),
+    }
+
+
 def build_access_model(client, okta_client=None, on_progress=None):
     """Fetches resource groups, projects, groups, users (+ their groups),
     and every security policy, then resolves each policy rule's selectors
@@ -6900,8 +6935,8 @@ def build_access_model(client, okta_client=None, on_progress=None):
         label = f"Active Directory connection rules ({ad_connection.get('domain') or ad_connection.get('name') or connection_id})"
         try:
             ad_connection_configs[connection_id] = {
-                "rules": client.get_ad_connection_rules(connection_id),
-                "rule_settings": client.get_ad_connection_rule_settings(connection_id),
+                "rules": [_ad_rule_for_storage(r) for r in client.get_ad_connection_rules(connection_id) if isinstance(r, dict)],
+                "rule_settings": _ad_rule_settings_for_storage(client.get_ad_connection_rule_settings(connection_id)),
             }
         except OpaApiError as exc:
             if exc.status not in (401, 403, 404):

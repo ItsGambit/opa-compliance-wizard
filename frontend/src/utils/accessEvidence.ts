@@ -1,5 +1,5 @@
 import type { ResourceAccessInfo } from '../types'
-import { formatDateTime } from './format'
+import { formatDateOnly, formatDateTime, formatDateTimeZone } from './format'
 import { relativeTime } from './relativeTime'
 
 /** Plain words for the System Log event types the last-used lookup counts. */
@@ -43,14 +43,15 @@ const ARCHIVE_NOTES: Record<string, string> = {
   type_not_stored: 'The archive does not hold this event type: showing live 90-day data.',
   not_permitted: 'You do not have permission to read the archive here: showing live 90-day data.',
   stale_gap: 'The archive was last synced more than 90 days ago, so a stretch of time cannot be read by anyone.',
-  no_snapshot: 'No Okta lookup is stored yet, so this person\'s activity cannot be found in the archive. Run a refresh (it includes the Okta scan), or use "Check since last sync".',
-  not_in_snapshot: 'The stored Okta lookup has no Okta account for this person (a user added since it ran, or none exists). Run a refresh, or use "Check since last sync" to look them up once.',
 }
-/** The same notes when nothing at all could be read (source "none"): what is missing, in the words of the state, not "showing live data". */
+/** The notes when nothing at all could be read (source "none"): what is missing, and what the button below does about it. Sync now is the
+ * footer's full refresh (OPA and Okta): this page's own refresh reads OPA only, so it is not offered here. */
 const NOTHING_READ_NOTES: Record<string, string> = {
-  no_archive: 'This environment has no synced archive yet, so nothing was read. Run Sync now in the footer, or use "Check since last sync" to read the live 90-day System Log once.',
-  not_permitted: 'You do not have permission to read the archive here, so nothing was read. "Check since last sync" reads the live 90-day System Log once.',
-  type_not_stored: 'The archive does not hold this event type, so nothing was read. "Check since last sync" reads the live 90-day System Log once.',
+  no_snapshot: "No Okta lookup is stored yet, so this person's activity can't be matched in the archive. Select Sync now in the footer (it reads OPA and Okta), or check the live System Log once with the button below.",
+  not_in_snapshot: 'The stored Okta lookup has no account for this person. They may have been added since it ran, or have no Okta account. Select Sync now in the footer, or check the live System Log once with the button below.',
+  no_archive: "This environment has no synced archive yet, so nothing was read. Select Sync now in the footer, or check the live 90-day System Log once with the button below.",
+  not_permitted: "You don't have permission to read the archive here, so nothing was read. The button below reads the live 90-day System Log once.",
+  type_not_stored: "The archive doesn't hold this event type, so nothing was read. The button below reads the live 90-day System Log once.",
 }
 
 export function archiveNote(info: ResourceAccessInfo): string | undefined {
@@ -60,7 +61,7 @@ export function archiveNote(info: ResourceAccessInfo): string | undefined {
 }
 
 function dateOnly(iso: string | null | undefined): string | undefined {
-  return iso ? iso.slice(0, 10) : undefined
+  return iso ? formatDateOnly(iso) : undefined
 }
 
 /** One line saying how the answer was reached:
@@ -69,7 +70,7 @@ export function evidenceFooter(info: ResourceAccessInfo, now: number): string {
   const parts = [`Source: ${sourceLabel(info.source)}`]
   const from = dateOnly(info.coverage_from)
   const archiveOnly = info.live_checked === false
-  if (from) parts.push(`covers ${from} to ${archiveOnly ? (dateOnly(info.coverage_to) ?? 'the last sync') : 'now'}`)
+  if (from) parts.push(`covers ${from} to ${archiveOnly ? (dateOnly(info.coverage_to) ?? 'the last sync') : info.live_checked ? `${formatDateTimeZone(info.coverage_to)} (checked live)` : 'now'}`)
   else parts.push(`covers ${windowLabel(info.window_days)}`)
   if (info.source !== 'live') {
     parts.push(info.last_synced_at ? `last synced ${relativeTime(info.last_synced_at, now) ?? formatDateTime(info.last_synced_at)}` : 'last sync time unknown')
@@ -88,19 +89,25 @@ export function coverageNote(infos: ResourceAccessInfo[], now: number): string |
     const unread = infos.find(i => i.supported && i.source === 'none')
     return unread ? archiveNote(unread) : undefined
   }
-  const sources = [...new Set(seen.map(i => sourceLabel(i.source)))]
   const narrowest = seen.map(i => i.coverage_from as string).sort().at(-1) as string
   const synced = seen.find(i => i.last_synced_at)?.last_synced_at
   const archiveOnly = seen.every(i => i.live_checked === false)
+  const note = seen.map(archiveNote).find(Boolean)
+  const counts = 'It counts reveals, checkouts and credentials issued.'
+  if (archiveOnly) {
+    // last_synced_at is the sync's watermark: the newest event time the sync has read (the footer's "Last sync" is when it ran).
+    const upTo = synced ? ` (events read up to ${formatDateTimeZone(synced)}, ${relativeTime(synced, now) ?? 'earlier'})` : ''
+    return `Last used comes from the archive, ${dateOnly(narrowest)} to the last sync${upTo}. Newer activity isn't included. ${counts}${note ? ` ${note}` : ''}`
+  }
+  const sources = [...new Set(seen.map(i => sourceLabel(i.source)))]
+  const checked = seen.filter(i => i.live_checked).map(i => i.coverage_to).filter((t): t is string => !!t).sort().at(-1)
+  const to = checked ? `${formatDateTimeZone(checked)} (checked live)` : 'now'
   const parts = [
     `Last used reads ${sources.length === 1 ? sources[0] : `a mix of ${sources.join(' and ')}`}`,
-    `covers ${dateOnly(narrowest)} to ${archiveOnly ? 'the last sync' : 'now'}`,
+    `covers ${dateOnly(narrowest)} to ${to}`,
   ]
-  if (synced && !archiveOnly) parts.push(`archive last synced ${relativeTime(synced, now) ?? formatDateTime(synced)}`)
-  const note = seen.map(archiveNote).find(Boolean)
-  // The one sentence the stored read must say: activity after the last sync is not in this answer.
-  const upTo = archiveOnly && synced ? ` Includes activity up to the last sync at ${formatDateTime(synced)} (${relativeTime(synced, now) ?? 'earlier'}).` : ''
-  return `${parts.join(' · ')}.${upTo} It counts reveals, checkouts and credentials issued.${note ? ` ${note}` : ''}`
+  if (synced && !checked) parts.push(`archive last synced ${relativeTime(synced, now) ?? formatDateTime(synced)}`)
+  return `${parts.join(' · ')}. ${counts}${note ? ` ${note}` : ''}`
 }
 
 /** The short count chip: "12 uses · 90d". Nothing when there is no count or no use. */

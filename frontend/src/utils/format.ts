@@ -18,7 +18,15 @@ export function formatDateTimeZone(iso: string | null | undefined): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
   // (dateStyle/timeStyle cannot be combined with timeZoneName: that throws in browsers, so the fields are spelled out)
-  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+}
+
+/** "Oct 12, 2026": a date without a time, in the viewer's zone (5.66.0: one date style beside formatDateTimeZone). */
+export function formatDateOnly(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 /** Renders a value for on-screen display — empty/null/undefined become an

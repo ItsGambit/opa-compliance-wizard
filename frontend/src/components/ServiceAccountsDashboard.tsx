@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, RefreshCw, Search } from 'lucide-react'
 import { useEnvironments, useServiceAccountsReport } from '../api/hooks'
 import type { ApiErrorBody, SecretsAccessStatus, ServiceAccountCheckoutEntry, ServiceAccountKind, ServiceAccountReportRow, ServiceAccountRotationEntry } from '../types'
@@ -187,7 +187,10 @@ export function ServiceAccountsDashboard() {
   const results = useFuzzyFilter(structuredRows, query, FUZZY_KEYS)
   const visibleRows = useMemo(() => results.map(r => r.item), [results])
   const summary = useMemo(() => summarizeServiceAccounts(visibleRows), [visibleRows])
-  const exportSections = useMemo(() => serviceAccountsReportExportSections(visibleRows), [visibleRows])
+  const exportSections = useMemo(
+    () => serviceAccountsReportExportSections(visibleRows, report?.roster ? { builtAt: report.roster.built_at, edited: !!report.roster.modified_at } : undefined),
+    [visibleRows, report?.roster],
+  )
   const options = useMemo(() => serviceAccountFilterOptions(allRows, filters.resourceGroupId), [allRows, filters.resourceGroupId])
   const resourceGroupOptions = useMemo(() => [{ value: ALL, label: 'All resource groups' }, ...options.resourceGroups], [options.resourceGroups])
   const projectOptions = useMemo(() => [{ value: ALL, label: 'All projects' }, ...options.projects], [options.projects])
@@ -210,6 +213,14 @@ export function ServiceAccountsDashboard() {
     setStarting(true)
     void startRefresh(['opa'], 'Refresh').then(out => { if (!out) setStarting(false) })
   }
+  // One announcement at the start and one at the end of the scan (the visible card below is aria-hidden: its steps change every few seconds).
+  const [announce, setAnnounce] = useState('')
+  const wasRefreshing = useRef(false)
+  useEffect(() => {
+    if (refreshing && !wasRefreshing.current) setAnnounce('Reading OPA for the account list.')
+    else if (!refreshing && wasRefreshing.current) setAnnounce('The OPA scan finished. The report is reloading.')
+    wasRefreshing.current = refreshing
+  }, [refreshing])
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(id) }, [])
   const builtAt = report?.roster?.built_at ?? null
@@ -283,35 +294,38 @@ export function ServiceAccountsDashboard() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="btn-secondary"
-            aria-disabled={refreshing}
-            aria-describedby="sa-refresh-help"
-            onClick={() => { if (!refreshing) startScan() }}
-            title="Reads OPA again (the OPA scan part of the refresh, the same as Refresh OPA scan) and reloads this report. It does not read Okta or sync the System Log."
-          >
-            {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
-          <span id="sa-refresh-help" className="sr-only">Reads OPA again for the account list. It does not read Okta or sync the System Log.</span>
+          {!noScan && (
+            <button
+              type="button"
+              className="btn-secondary max-[560px]:min-h-9"
+              aria-disabled={refreshing}
+              aria-describedby="sa-refresh-help"
+              onClick={() => { if (!refreshing) startScan() }}
+              title="Runs a full OPA scan (the same as Refresh OPA scan in the Access Explorer; it can take a while on a large tenant) and reloads this report. It does not read Okta or sync the System Log."
+            >
+              {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Refreshing…' : 'Refresh OPA scan'}
+            </button>
+          )}
+          <span id="sa-refresh-help" className="sr-only">Runs a full OPA scan for the account list. It does not read Okta or sync the System Log.</span>
           <ExportButtons sections={exportSections} filenameBase="opa-service-accounts" />
         </div>
       </div>
 
       {isLoading && <span className="text-sm text-text-faint" role="status">Loading the service accounts from the stored OPA scan and the archive…</span>}
 
+      <span role="status" className="sr-only">{announce}</span>
       {refreshing && (
-        <div className="card p-2.5 text-xs text-text-dim flex items-center gap-2" role="status">
-          <Loader2 size={13} aria-hidden="true" className="animate-spin text-accent-text" />
-          <span>Reading OPA for the account list{scanStep ? `: ${scanStep}` : '…'} This report reloads when it finishes.</span>
+        <div className="card p-2.5 text-xs text-text-dim flex items-center gap-2" aria-hidden="true">
+          <Loader2 size={13} className="animate-spin text-accent-text" />
+          <span>Reading OPA for the account list{scanStep ? `: ${scanStep}.` : '…'} This report reloads when it finishes.</span>
         </div>
       )}
 
       {noScan && (
         <div className="card p-3 text-sm text-text-dim flex flex-col gap-2 items-start">
-          <span>No OPA scan has been stored for this environment yet. This report lists the accounts the scan found, merged with the archive, so there is nothing to show until a scan has run.</span>
-          <button type="button" className="btn-secondary" aria-disabled={refreshing} onClick={() => { if (!refreshing) startScan() }}>
-            {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Scanning…' : 'Start OPA scan'}
+          <span>No OPA scan yet. This report lists the service accounts an OPA scan finds, with their history from the archive. Start a scan to fill it in.</span>
+          <button type="button" className="btn-secondary max-[560px]:min-h-9" aria-disabled={refreshing} onClick={() => { if (!refreshing) startScan() }}>
+            {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Refreshing…' : 'Start OPA scan'}
           </button>
         </div>
       )}
@@ -344,13 +358,18 @@ export function ServiceAccountsDashboard() {
 
           {builtAt && (
             <span className="inline-flex flex-wrap items-center gap-2 self-start rounded-[var(--radius)] border border-border bg-bg-card px-2.5 py-1.5 text-xs text-text-dim">
-              <span className="text-text-faint">From the OPA scan of</span> {formatDateTimeZone(builtAt)}
+              <span className="text-text-faint">OPA scan as of</span> {formatDateTimeZone(builtAt)}
               <span className="text-text-faint">·</span> {ageText(builtAt, now)}
               {refreshing ? <StatusBadge label="Refreshing…" variant="exists" />
                 : staleText ? <StatusBadge label={staleText} variant={freshness === 'very_stale' ? 'error' : 'warn'} />
                 : <StatusBadge label="Current" variant="active" />}
               {report.roster.modified_at && <StatusBadge label="Edited since the scan" variant="neutral" />}
             </span>
+          )}
+          {(report.roster.incomplete_projects ?? 0) > 0 && (
+            <div className="card p-2.5 text-xs text-warn" title={(report.roster.incomplete_sections ?? []).join('\n')}>
+              <StatusBadge label="Incomplete roster" variant="warn" /> The scan could not read the account lists of {report.roster.incomplete_projects} project{report.roster.incomplete_projects === 1 ? '' : 's'} (the service key may not be allowed to), so accounts in {report.roster.incomplete_projects === 1 ? 'it' : 'them'} are missing below and may show as deleted or unknown.
+            </div>
           )}
 
           <div className="flex flex-wrap gap-2">

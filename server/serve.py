@@ -1852,7 +1852,7 @@ def _persist_last_refresh(job, finished_at=None):
     Overview can still say a scheduled run did not read OPA after a restart."""
     import audit_store
     view = job.status_view()
-    record = {"job_id": job.job_id, "trigger": job.trigger, "finished_at": finished_at or view["finished_at"],
+    record = {"job_id": job.job_id, "trigger": job.trigger, "started_at": view.get("started_at"), "finished_at": finished_at or view["finished_at"],
               "parts": {p: {"state": view["parts"][p]["state"], "message": (view["parts"][p].get("message") or "")[:300]} for p in job.parts}}
     state = audit_store.get_sync_state(job.environment_id) or {}
     stored = state.get("last_refresh") if isinstance(state.get("last_refresh"), dict) else {}
@@ -2681,8 +2681,17 @@ def _scheduled_run_done_on(state, last_completed, day):
     if not isinstance(scheduled, dict):
         return last_completed[:10] == day
     finished = scheduled.get("finished_at")
+    # The day a run counts for is the day it STARTED: a run that began before midnight UTC and ended after it is that earlier day's run,
+    # and must not hide the next day's. (Records written before 5.66.0 have no started_at: their finish day is all there is.)
+    started = scheduled.get("started_at") if isinstance(scheduled.get("started_at"), str) else finished
     log_part = (scheduled.get("parts") or {}).get("log") if isinstance(scheduled.get("parts"), dict) else None
-    return isinstance(finished, str) and finished[:10] == day and isinstance(log_part, dict) and log_part.get("state") == "ok"
+    if not (isinstance(started, str) and started[:10] == day):
+        return False
+    if isinstance(log_part, dict) and log_part.get("state") == "ok":
+        return True
+    # Today's scheduled run did not complete its log part. A sync that completed AFTER it still settles the day (otherwise every poll would
+    # start another refresh until one scheduled run ends ok); a failed run with nothing after it is retried by the back-off as before.
+    return isinstance(finished, str) and last_completed[:10] == day and last_completed > finished
 
 
 def _scheduler_tick(now_utc):
@@ -6018,7 +6027,9 @@ class Handler(SimpleHTTPRequestHandler):
                 except json.JSONDecodeError as exc:
                     engine.log_error("http", "op.error", "The service-accounts report found a corrupt stored row.", exc, level="ERROR")
                     return self._send_json(500, {"error": "A stored event in the compliance archive could not be parsed."})
-                report["roster"] = {"source": "opa_scan", "built_at": scan["built_at"], "modified_at": scan.get("modified_at")}
+                incomplete = engine.incomplete_roster_sections(scan["model"])
+                report["roster"] = {"source": "opa_scan", "built_at": scan["built_at"], "modified_at": scan.get("modified_at"),
+                                    "incomplete_projects": len(incomplete), "incomplete_sections": incomplete[:5]}
                 summary = report["summary"]
                 engine.log("INFO", (
                     f"service_accounts_report: {summary['total']} account(s) "
@@ -7124,15 +7135,19 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(200, {**evidence, "live": False, "actor": actor})
                 if not _require_okta_client(self._send_json, local_okta_client):
                     return
-                lookup = "snapshot"
-                if actor_id is None:
-                    # The one live lookup: System Log's actor.id is the Okta identity id, not this PAM user's own -- see resolve_okta_actor_id.
-                    actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
-                    lookup = "okta_user_lookup"
-                evidence = engine.find_access_evidence(
-                    local_okta_client, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive)
-                self._log_audit_event(actor_email, actor_sub, "access.live_check", {
-                    "name": _local_env_name, "resources": len(resources), "archive_used": bool(use_archive), "actor_lookup": lookup})
+                lookup, outcome = "snapshot", "error"
+                try:
+                    if actor_id is None:
+                        # The one live lookup: System Log's actor.id is the Okta identity id, not this PAM user's own -- see resolve_okta_actor_id.
+                        lookup = "okta_user_lookup"
+                        actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
+                    evidence = engine.find_access_evidence(
+                        local_okta_client, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive)
+                    outcome = "ok"
+                finally:
+                    # Every press that reached Okta is audited, also one that failed (a failed lookup still cost an Okta call).
+                    self._log_audit_event(actor_email, actor_sub, "access.live_check", {
+                        "name": _local_env_name, "resources": len(resources), "archive_used": bool(use_archive), "actor_lookup": lookup, "outcome": outcome})
                 return self._send_json(200, {**evidence, "live": True, "actor": {**actor, "state": "snapshot" if lookup == "snapshot" else "okta_lookup"}})
 
             return self._send_json(404, {"error": "not found"})

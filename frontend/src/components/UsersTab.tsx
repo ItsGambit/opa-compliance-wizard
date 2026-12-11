@@ -90,17 +90,19 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   // 5.66.0: the answer above is the archive as of its last sync (no Okta call). "Check since last sync" runs one live top-up for this
   // person and its answer replaces the stored one on screen until the person, the resources or the stored answer change.
   const liveCheck = useLiveAccessCheck()
-  const [live, setLive] = useState<{ userId: string; response: ResourceAccessResponse; at: string } | null>(null)
+  const [live, setLive] = useState<{ userId: string; key: string; response: ResourceAccessResponse; at: string } | null>(null)
   const [liveError, setLiveError] = useState<string | null>(null)
   useEffect(() => { setLive(null); setLiveError(null) }, [user?.id, trackedResources, dataUpdatedAt])
-  const accessResponse = live && live.userId === user?.id ? live.response : storedAccess
+  const trackedKey = trackedResources.map(r => `${r.resource_kind}:${r.resource_id}`).sort().join(',')
+  const liveHere = live && live.userId === user?.id && live.key === trackedKey ? live : null   // a live answer is only shown for the person and resources it was asked about
+  const accessResponse = liveHere ? liveHere.response : storedAccess
   const accessResults = accessResponse?.results
   const runLiveCheck = () => {
     if (!user) return
     const userId = user.id
     setLiveError(null)
     liveCheck.mutate({ userId, resources: trackedResources }, {
-      onSuccess: response => setLive({ userId, response, at: new Date().toISOString() }),
+      onSuccess: response => setLive({ userId, key: trackedKey, response, at: new Date().toISOString() }),
       onError: err => setLiveError(err instanceof Error ? err.message : String(err)),
     })
   }
@@ -118,8 +120,10 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
     if (!accessResults) return { status: 'loading' }
     return { status: 'ready', byId: new Map<string, ResourceAccessInfo>(Object.entries(accessResults)) }
   }, [isServiceAccount, user, accessIsError, accessError, refetchAccess, accessFetching, accessResults, trackedResources])
+  const supportedInfos = accessResults ? Object.values(accessResults).filter(i => i.supported) : []
+  const nothingRead = supportedInfos.length > 0 && supportedInfos.every(i => i.source === 'none')
   const evidenceNote = accessResults && trackedResources.length > 0
-    ? <>{coverageNote(Object.values(accessResults), now)} <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={live && live.userId === user?.id ? live.at : null} onCheck={runLiveCheck} /></>
+    ? <>{coverageNote(Object.values(accessResults), now)} <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={liveHere ? liveHere.at : null} onCheck={runLiveCheck} mode={nothingRead ? 'full' : 'since'} /></>
     : undefined
 
   const ex = useGrantsExplorer({ resources, lookup: accessLookup, resetKey: user?.id ?? '' })

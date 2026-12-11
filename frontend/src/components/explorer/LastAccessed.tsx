@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ResourceAccessEvent, ResourceAccessInfo } from '../../types'
 import type { AccessLookup, TrackGap, TrackTarget } from '../../utils/accessResources'
 import { archiveNote, describeEventTypes, evidenceFooter, eventWord, usesChip, windowLabel } from '../../utils/accessEvidence'
-import { formatDateTime } from '../../utils/format'
+import { formatDateTime, formatDateTimeZone } from '../../utils/format'
 import { relativeTime } from '../../utils/relativeTime'
 
 /** A request id you can copy. Shows the first 8 characters; the full id is
@@ -96,7 +96,7 @@ function Footer({ info, now }: { info: ResourceAccessInfo; now: number }) {
       {note && <p className="xp-evidence-foot">{note}</p>}
       {info.newer_than_sync && <p className="xp-evidence-foot xp-flag">Includes activity newer than the last sync, found in the live System Log.</p>}
       {info.live_checked === false && info.source !== 'none' && (
-        <p className="xp-evidence-foot">Includes activity up to the last sync{info.last_synced_at ? ` at ${formatDateTime(info.last_synced_at)}` : ''}. Newer activity is not included: use Check since last sync.</p>
+        <p className="xp-evidence-foot">Includes activity up to the last sync{info.last_synced_at ? ` (events read up to ${formatDateTimeZone(info.last_synced_at)})` : ''}. Newer activity isn't included. Use the button above to check since the last sync.</p>
       )}
       {info.live_error && <p className="xp-evidence-foot xp-flag">The newest events could not be checked: {info.live_error}. This is the archive only.</p>}
     </>
@@ -129,7 +129,9 @@ function TargetAccess({ lookup, target, now }: { lookup: AccessLookup; target: T
       <div>
         {info.complete === false
           ? <span className="text-warn">Unknown: no use found in the events read, but the lookup is not complete (a page limit, a stretch the archive does not cover, or the live log could not be read), so this is not a full answer for {windowLabel(info.window_days)}.</span>
-          : <span className="xp-mute">Never used in {windowLabel(info.window_days)}{covered ? ` (counts: ${covered})` : ''}</span>}
+          : info.live_checked === false
+            ? <span className="xp-mute">Not used up to the last sync ({windowLabel(info.window_days)}){covered ? ` (counts: ${covered})` : ''}</span>
+            : <span className="xp-mute">Never used in {windowLabel(info.window_days)}{covered ? ` (counts: ${covered})` : ''}</span>}
         {info.coverage_from && <Footer info={info} now={now} />}
       </div>
     )

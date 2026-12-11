@@ -8,7 +8,7 @@ import { renderWithClient } from '../test/renderWithClient'
 import { AdConnectionRulesPanel } from './AdConnectionRulesPanel'
 
 vi.mock('../api/hooks', () => ({ useAdConnectionDiscoveryConfig: vi.fn() }))
-vi.mock('./ExportButtons', () => ({ ExportButtons: () => <div>export</div> }))
+vi.mock('./ExportButtons', () => ({ ExportButtons: ({ sections }: { sections: { title: string }[] }) => <div data-testid="export-title">{sections[0]?.title}</div> }))
 
 const SETTINGS = { is_configured: true, matching_criteria: { username: true }, partial_matching_criteria: [], allow_partial_matches: false }
 const RULE = { id: 'r1', name: 'Rule one', rule_type: 'SHARED', organizational_units: ['OU=Example,DC=example,DC=com'], priority: 1, enable_initial_password_rotation: false, enable_import_okta_users: false }
@@ -44,7 +44,7 @@ describe('AdConnectionRulesPanel (stored copy)', () => {
     mockConfig({ data: { state: 'not_captured', scan_built_at: BUILT } })
     const refresh = vi.fn()
     open({ job: { phase: 'idle' } as never, refresh })
-    expect(screen.getByText(/Not captured yet/)).toBeTruthy()
+    expect(screen.getByText(/^Not captured yet\. Scans made before version 5\.66\.0 don't include discovery rules\. Refresh the OPA scan to capture them\./)).toBeTruthy()
     expect(screen.queryByText('No discovery rules configured for this connection.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh OPA scan' }))
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -60,13 +60,30 @@ describe('AdConnectionRulesPanel (stored copy)', () => {
   it('a connection the scan could not read is "not available", with the status, not "no rules"', () => {
     mockConfig({ data: { state: 'unavailable', status: 403, scan_built_at: BUILT } })
     open()
-    expect(screen.getByText(/Not available\. The service key used by the scan could not read this connection's rules \(HTTP 403\)/)).toBeTruthy()
+    expect(screen.getByText(/Not available\. The OPA scan's service key isn't allowed to read this connection's rules \(HTTP 403\), so it's unknown whether any exist\. Give the key read access to Active Directory connections, then refresh the OPA scan\./)).toBeTruthy()
     expect(screen.queryByText('No discovery rules configured for this connection.')).toBeNull()
   })
 
   it('with no stored scan it says to run one', () => {
     mockConfig({ error: new ApiError('No stored OPA scan', 404, { error: 'No stored OPA scan', reason: 'no_scan' } as never) })
     open()
-    expect(screen.getByText(/no stored OPA scan yet, so the discovery rules are not available/)).toBeTruthy()
+    expect(screen.getByText(/^No OPA scan yet, so there are no discovery rules to show\. Run a scan to capture them\./)).toBeTruthy()
+  })
+
+  it('an unknown connection and a static state carry no live-region role (only changes are announced)', () => {
+    mockConfig({ error: new ApiError('x', 404, { error: 'x', reason: 'unknown_connection' } as never) })
+    const { unmount } = open()
+    expect(screen.getByText(/This connection is not in the stored OPA scan/)).toBeTruthy()
+    unmount()
+    mockConfig({ data: { state: 'not_captured', scan_built_at: BUILT } })
+    open()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('the close button names its connection, and the export names the scan', () => {
+    mockConfig({ data: { state: 'captured', rules: [RULE], rule_settings: SETTINGS, scan_built_at: BUILT } })
+    open()
+    expect(screen.getByRole('button', { name: 'Close discovery config for Example AD' })).toBeTruthy()
+    expect(screen.getByTestId('export-title').textContent).toMatch(/^Discovery config: Example AD \(from the OPA scan of .+\)$/)
   })
 })

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAddons, useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
 import { exampleModel, exampleUser } from '../test/accessFixtures'
 import { renderWithClient } from '../test/renderWithClient'
+import { formatDateOnly } from '../utils/format'
 import type { AccessModel } from '../types'
 import { UsersTab } from './UsersTab'
 
@@ -110,7 +111,7 @@ describe('UsersTab', () => {
     }) as never)
     open()
     expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
-    expect(screen.getByTestId('evidence-note').textContent).toContain('covers 2026-06-20 to now')
+    expect(screen.getByTestId('evidence-note').textContent).toContain(`covers ${formatDateOnly('2026-06-20T00:00:00.000Z')} to now`)
     const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
     expect(row.textContent).toContain('12 uses · 120d')
     fireEvent.click(row)
@@ -167,16 +168,15 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
     open()
     const note = screen.getByTestId('evidence-note').textContent ?? ''
-    expect(note).toContain('Last used reads archive')
-    expect(note).toContain('covers 2026-06-20 to the last sync')
-    expect(note).toContain('Includes activity up to the last sync at')
+    expect(note).toContain(`Last used comes from the archive, ${formatDateOnly('2026-06-20T00:00:00.000Z')} to the last sync (events read up to`)
+    expect(note).toContain("Newer activity isn't included.")
     expect(within(screen.getByTestId('evidence-note')).getByRole('button', { name: 'Check since last sync' })).toBeTruthy()
     expect(screen.getByText(/Reads the Okta System Log once for this person, from the last sync onward/)).toBeTruthy()
     // opening the row says the same, and where newer activity is
     fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
     const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
-    expect(within(detail).getByText(/^Includes activity up to the last sync at/)).toBeTruthy()
-    expect(within(detail).getByText(/^Source: archive · covers 2026-06-20 to 2026-12-10/)).toBeTruthy()
+    expect(within(detail).getByText(/^Includes activity up to the last sync \(events read up to/)).toBeTruthy()
+    expect(within(detail).getByText(/^Source: archive · covers /)).toBeTruthy()
   })
 
   it('opening and switching make no live request: only the button does, once per click, with this person and these resources', () => {
@@ -197,7 +197,8 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
     expect(screen.getByText(/Checked live .*: includes activity since the last sync/)).toBeTruthy()
     expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
-    expect(screen.getByTestId('evidence-note').textContent).not.toContain('Includes activity up to the last sync at')
+    expect(screen.getByTestId('evidence-note').textContent).not.toContain("Newer activity isn't included")
+    expect(screen.getByTestId('evidence-note').textContent).toContain('(checked live)')
     expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
   })
 
@@ -207,7 +208,7 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     open()
     fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
     expect(screen.getByRole('alert').textContent).toContain('Could not check the live System Log: This environment has no Okta connection.')
-    expect(screen.getByTestId('evidence-note').textContent).toContain('Includes activity up to the last sync at')
+    expect(screen.getByTestId('evidence-note').textContent).toContain("Newer activity isn't included")
   })
 
   it('while the check runs the button says so and does not send a second request', () => {
@@ -221,22 +222,35 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
   })
 
   it.each([
-    ['no_snapshot', /No Okta lookup is stored yet/],
-    ['not_in_snapshot', /no Okta account for this person/],
-    ['no_archive', /no synced archive yet, so nothing was read/],
-    ['not_permitted', /do not have permission to read the archive here, so nothing was read/],
-  ])('when nothing could be read (%s) it says what is missing, never "never used", and still offers the button', (note, text) => {
+    ['no_snapshot', /^No Okta lookup is stored yet, so this person's activity can't be matched in the archive\. Select Sync now in the footer \(it reads OPA and Okta\), or check the live System Log once with the button below\./],
+    ['not_in_snapshot', /^The stored Okta lookup has no account for this person\. They may have been added since it ran, or have no Okta account\. Select Sync now in the footer, or check the live System Log once with the button below\./],
+    ['no_archive', /no synced archive yet, so nothing was read\. Select Sync now in the footer, or check the live 90-day System Log once with the button below/],
+    ['not_permitted', /You don't have permission to read the archive here, so nothing was read\. The button below reads the live 90-day System Log once\./],
+  ])('when nothing could be read (%s) it says what is missing, never "never used", and offers the full live check', (note, text) => {
     vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult({
       s1: { resource_kind: 'individual_server_account', supported: true, complete: false, source: 'none', live_checked: false, archive_note: note, events: [], uses: 0, coverage_from: null, coverage_to: null, window_days: null },
     }) as never)
     open()
     expect(screen.getByTestId('evidence-note').textContent).toMatch(text)
-    expect(screen.getByRole('button', { name: 'Check since last sync' })).toBeTruthy()
+    // nothing was read, so there is no "last sync" to check from: the button reads the last 90 days
+    expect(screen.getByRole('button', { name: 'Check the live System Log' })).toBeTruthy()
+    expect(screen.getByText('Reads the last 90 days of the Okta System Log once for this person.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Check since last sync' })).toBeNull()
     const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
     expect(row.textContent).toContain('Unknown')
     expect(row.textContent).not.toContain('Never used')
     fireEvent.click(row)
     expect(within(screen.getByRole('region', { name: 'Details for lab-linux-example-01' })).getByText(/^Unknown: not read\./)).toBeTruthy()
+  })
+
+  it('an archive-only answer with nothing found says "Not used up to last sync", not "Never used"', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult({
+      s1: { ...archiveOnly.s1, events: [], uses: 0 },
+    }) as never)
+    open()
+    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
+    expect(row.textContent).toContain('Not used up to last sync (120 days)')
+    expect(row.textContent).not.toContain('Never used')
   })
 
   it('a service account makes no lookup and shows no button', () => {
