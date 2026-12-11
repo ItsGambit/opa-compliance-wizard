@@ -1,13 +1,22 @@
+import { useEffect, useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { DialogCloseButton } from '../DialogCloseButton'
 
 /** "What is in an export": the panel behind the Export menu's last item. A real dialog (focus moves in, Esc closes, focus returns to the control that opened it). */
 export function ExportInfoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  // The dialog is opened from a menu item that unmounts with its menu, so Radix has no trigger to give focus back to. Remember the last menu button that had
+  // focus (the Export button) and return to it when the dialog closes.
+  const opener = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => { const b = (e.target as HTMLElement | null)?.closest?.('[aria-haspopup="menu"]'); if (b instanceof HTMLElement) opener.current = b }
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [])
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-        <Dialog.Content aria-describedby="ch-export-info-desc" className="card fixed left-1/2 top-1/2 z-50 flex max-h-[85dvh] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto p-5 shadow-[var(--shadow-xl)]">
+        <Dialog.Content aria-describedby="ch-export-info-desc" onCloseAutoFocus={e => { if (opener.current && document.contains(opener.current)) { e.preventDefault(); opener.current.focus() } }} className="card fixed left-1/2 top-1/2 z-50 flex max-h-[85dvh] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto p-5 shadow-[var(--shadow-xl)]">
           <div className="flex items-start justify-between gap-3">
             <Dialog.Title className="text-base font-semibold text-text">What is in an export</Dialog.Title>
             <DialogCloseButton />

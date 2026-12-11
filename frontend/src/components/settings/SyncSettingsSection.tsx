@@ -251,7 +251,7 @@ export function SyncSettingsSection({ env, restoreDraft, onClose }: Props & { on
                   </p>
                 </div>
 
-                <VersionsKeptField id={`${env.id}-versions-kept`} value={versionsKept} saved={initial.change_history_versions_kept ?? 5} onChange={setVersionsKept} environment={env.name} disabled={!canEditSettings} />
+                <div className="card p-3"><h3 className="mb-2 text-sm font-semibold text-text">Change history</h3><VersionsKeptField id={`${env.id}-versions-kept`} value={versionsKept} saved={initial.change_history_versions_kept ?? 5} onChange={setVersionsKept} environment={env.name} disabled={!canEditSettings} /></div>
 
                 <fieldset className="field">
                   <legend className="section-label block mb-1">What to ingest</legend>

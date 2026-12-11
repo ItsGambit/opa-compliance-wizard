@@ -170,9 +170,9 @@ def _no_event_reason(ctx, object_type, row):
     if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
         types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
     if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
-        return {"code": "scope", "text": "No event found in OCW's archive. Events of some of these types are not kept when the archive keeps only the compliance event types."}
+        return {"code": "scope", "text": "No event found in OCW's archive. Events about directly assigned users are not kept while the archive stores only the compliance event types (Sync settings, What to ingest)."}
     if ctx["curated_since"] and ctx["scope"] != "all" and row["window_from"] < ctx["curated_since"]:
-        return {"code": "before_curation", "text": "No event found in OCW's archive. These events were not archived before this version of OCW started keeping them."}
+        return {"code": "before_curation", "text": "No event found in OCW's archive. OCW did not keep these events before this version, so changes from earlier have none to show."}
     if ctx["oldest"] and row["window_from"] < ctx["oldest"]:
         return {"code": "before_archive", "text": "No event found in OCW's archive. The archive starts after the start of this window."}
     return {"code": "none", "text": "No event found in OCW's archive for this window."}

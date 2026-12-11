@@ -143,7 +143,7 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
               {diff.isError && <p className="px-4 py-5 text-sm text-loss" role="alert">{(diff.error as Error)?.message ?? 'Could not work out the changes.'}</p>}
               {diff.data && (
                 <>
-                  <div className="border-t border-border-sub px-4 py-3">
+                  <div className="border-t border-border-sub px-4 py-3" aria-live="polite">
                     <p className="text-[0.9375rem] font-semibold text-text">{describeOps(parts.flatMap(p => p.ops), unknownInDiff)}</p>
                     {afterVersion && comparable && beforeIdx === afterIdx + 1 && (
                       <p className="mt-1 text-[0.8125rem] text-text-dim">
@@ -155,7 +155,7 @@ export function ObjectHistory({ environment, object, onBack }: { environment: st
                   </div>
                   <div className="border-t border-border-sub px-4 py-3"><DiffLegend /></div>
                   {diffError ? (
-                    <div className="px-4 pb-4"><Note tone="bad" role="alert"><strong>{diffError.message}</strong> No values are shown for an item that does not match what was sealed. This is an integrity problem: run the evidence chain check on the Overview.</Note></div>
+                    <div className="px-4 pb-4"><Note tone="bad" role="alert"><strong>{diffError.message}</strong> No values are shown for an item that does not match what was sealed. This is an integrity problem: choose Verify the chain in the Overview's Refresh menu.</Note></div>
                   ) : (
                     <DiffGrid names={diff.data.names} parts={parts} beforeLabel={`${fromWord(before)}, before`} afterLabel={`${fromWord(after)}, after`} inline={inline} />
                   )}

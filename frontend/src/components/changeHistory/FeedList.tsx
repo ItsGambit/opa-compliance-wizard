@@ -71,7 +71,7 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
         </button>
       </div>
       <div className="min-w-0 text-sm text-text">
-        <span className="text-xs text-text-faint min-[1200px]:sr-only">Seen between </span>
+        <span className="block text-xs text-text-faint min-[1200px]:sr-only">Seen between</span>
         <span title={`${exactTime(row.window_from)} to ${exactTime(row.seen_at)}`}>{windowText(row.window_from, row.seen_at)}</span>
       </div>
       <div className="min-w-0 text-sm">
