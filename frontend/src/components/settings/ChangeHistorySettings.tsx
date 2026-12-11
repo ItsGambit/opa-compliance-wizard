@@ -81,7 +81,8 @@ export function ChangeHistoryPanel({ environment, canEdit, captureOn = true, cap
               <Fact name="Versions listed">{d.counts?.versions.toLocaleString() ?? '—'}</Fact>
               <Fact name="Older versions not listed">{d.counts?.pruned.toLocaleString() ?? '—'}</Fact>
             </dl>
-            {(!captureOn || capturePending) && <div className="mt-3"><Note tone="info" role="status">{captureOn ? 'The capture is turned off in the form above. History pauses when you save: no new reads are stored and no new versions are listed. What is already listed stays.' : 'Paused: the Okta apps, policies and groups capture is off, so no new reads are stored and no new versions are listed. What is already listed stays.'}</Note></div>}
+            {/* always mounted, so a note that appears when the form changes is announced (the same pattern as the save bar's status) */}
+            <div role="status" className="mt-3 empty:hidden">{(!captureOn || capturePending) && <Note tone="info" role="none">{captureOn ? 'The capture is turned off in the form above. History pauses when you save: no new reads are stored and no new versions are listed. What is already listed stays.' : 'Paused: the Okta apps, policies and groups capture is off, so no new reads are stored and no new versions are listed. What is already listed stays.'}</Note>}</div>
             {d.state === 'building' && progress && progress.total > 0 && (
               <div className="mt-3"><p className="text-xs text-text-dim">Reading earlier reads: {progress.done.toLocaleString()} of {progress.total.toLocaleString()} stored reads worked through. You can keep using OCW.</p>
                 <progress className="mt-1 h-1.5 w-72 max-w-full" value={progress.done} max={progress.total} aria-label="History build progress" /></div>

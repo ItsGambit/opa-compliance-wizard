@@ -143,6 +143,8 @@ describe('SyncSettingsSection', () => {
     await waitFor(() => expect(status.textContent).toMatch(/1 change not saved: Okta apps, policies and groups capture/))
     expect(document.querySelector('p[role="status"].mr-auto')).toBe(status)            // the same node
     expect(await screen.findByText('Pauses when you save')).toBeTruthy()             // the draft is not yet the saved setting
+    const live = document.querySelector('section[aria-labelledby$="-status"] [role="status"]') as HTMLElement
+    expect(live.textContent).toMatch(/History pauses when you save/)                 // announced from a region that was already mounted
     expect(screen.queryByText('Paused')).toBeNull()
     fireEvent.change(screen.getByLabelText('Versions kept per object'), { target: { value: '9' } })
     expect(screen.getByText(/2 changes not saved: Okta apps, policies and groups capture, Versions kept per object/)).toBeTruthy()
@@ -152,5 +154,17 @@ describe('SyncSettingsSection', () => {
     vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
     renderWithClient(<SyncSettingsSection env={{ ...env, sync_schedule: { ...env.sync_schedule, okta_apps_policies_capture: false } }} onClose={() => {}} />)
     expect(await screen.findByText('Paused')).toBeTruthy()
+  })
+
+  it('5.65.0: the capture note region is mounted and empty before anything changes, and the note adds no second live region', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
+    renderWithClient(<SyncSettingsSection env={env} onClose={() => {}} />)
+    await screen.findByText('Up to date')
+    const region = document.querySelector('section[aria-labelledby$="-status"] [role="status"]') as HTMLElement
+    expect(region.textContent).toBe('')
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Okta apps, policies and groups capture' }))
+    await waitFor(() => expect(region.textContent).toMatch(/pauses when you save/))
+    expect(region.querySelector('[role="status"], [role="alert"]')).toBeNull()       // not nested
+    expect(document.querySelector('section[aria-labelledby$="-status"] [role="status"]')).toBe(region)   // the same node
   })
 })

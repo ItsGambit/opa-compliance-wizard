@@ -260,6 +260,13 @@ describe('review fixes', () => {
     expect(screen.getByRole('button', { name: /^v3, seen .*shown as After$/ })).toBeTruthy()   // not back to v4
   })
 
+  it('names each time-range button with its full words, not the short label', async () => {
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    await screen.findByRole('button', { name: /Details/ })
+    for (const name of ['Last 24 hours', 'Last 7 days', 'Last 30 days', 'Last 90 days', 'Custom range']) expect(screen.getByRole('button', { name })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Last 30 days' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('shows the counts only when Details is opened', async () => {
     renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
     await screen.findByRole('button', { name: /Details/ })
