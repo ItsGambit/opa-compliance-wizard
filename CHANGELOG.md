@@ -2,7 +2,7 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-5.65.1 — **Dependency security updates and automatic checks for known-vulnerable dependencies.**
+5.65.1 — 2026-12-11 — **Dependency security updates and automatic checks for known-vulnerable dependencies.**
 No database change.
 - **Security.** The Python cryptography library moves to 51.0.1 (the pinned list already used 50.0.2 on Python 3.9.2 and newer). The older 47.0.0 entry, kept only for the two earliest Python 3.9 releases, is removed.
 - **Changed (Python 3.9.0 and 3.9.1 are no longer accepted).** OCW now needs Python 3.9.2 or newer. Those two early 3.9 releases are not supported by the security-critical libraries any more. The server installer (and the one-line installer), the computer launchers, the in-app health check and the upgrade check refuse them with a plain message that names 3.9.2. Any current 3.9, 3.10 or newer is unaffected.

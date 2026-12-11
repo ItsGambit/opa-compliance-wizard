@@ -348,3 +348,10 @@ def test_the_advice_never_blocks_the_upgrade(updater_dir):
     (updater_dir / "ocw_host.py").write_text("x = 1\n")
     items = upgrade.preflight({}, 1000, {"installed_version": "5.64.0", "target_version": "5.65.1"}, datetime.now(timezone.utc))
     assert [i for i in items if i["id"] == "updater_recovery_rule"][0]["ok"] is True
+
+
+def test_the_preflight_marker_names_a_function_the_shipped_updater_has():
+    """5.65.1: the preflight detects an updater without the recovery-seal rule by this text; a rename must fail here, not show false advice."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "server" / "updater" / "root" / "ocw_host.py").read_text()
+    assert "def recovery_explained(" in src
