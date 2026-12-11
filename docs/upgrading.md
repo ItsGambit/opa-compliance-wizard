@@ -209,8 +209,8 @@ sudo bash get-ocw.sh --refresh-updater --version 5.65.1
 ```
 
 (From a checkout: unpack the 5.65.1 release and run `sudo bash server/install.sh --refresh-updater`.) It refreshes the updater and
-touches no data. The Updates page shows this as advice ("this server's updater is older than 5.65.1") when it applies; it does not
-block the upgrade. If you did not refresh and the upgrade stopped, run `sudo ocw-updater clear-failure` and apply again: the retry
+touches no data. The Updates page of a 5.64.0 server does not show this step (it still runs the 5.64.0 code), so do it by hand
+before you upgrade. If you did not refresh and the upgrade stopped, run `sudo ocw-updater clear-failure` and apply again: the retry
 passes because the events are then already sealed. A server that is already on 5.65.0 or newer does not need this step.
 
 ### If an upgrade says it needs a newer installer
