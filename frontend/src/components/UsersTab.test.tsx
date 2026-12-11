@@ -40,7 +40,7 @@ describe('UsersTab', () => {
     const detail = screen.getByRole('region', { name: 'Selected user' })  // beside the rail, as in the approved design
     expect(within(detail).getAllByText('Example Admin').length).toBeGreaterThan(0)
     expect(within(detail).getByText(/admin@example\.test · human · \d+ groups? → \d+ polic/)).toBeTruthy()
-    expect(within(detail).getByRole('link', { name: 'Resource evidence (live + archive)' })).toBeTruthy()
+    expect(within(detail).getByRole('link', { name: 'Resource evidence' })).toBeTruthy()
     expect(within(detail).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Grants', 'Conditions'])  // no "Last accessed" column: no per-policy source
     expect(within(detail).getByText(/→ 2 servers, 3 SaaS accounts/)).toBeTruthy()  // the counts are in the summary line
     expect(within(rail).getByRole('button', { name: /3\s*groups/ })).toBeTruthy()

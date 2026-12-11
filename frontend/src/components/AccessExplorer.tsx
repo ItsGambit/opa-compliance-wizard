@@ -200,7 +200,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
 
       {builtAt && subTab !== 'users' && (  // the Users view says it in its detail card
         <p className="text-xs text-muted m-0">
-          Policy grants come from the stored OPA scan ({formatDateTimeZone(builtAt)}). "Last accessed" and "Resource evidence" read the archive and the live System Log when you ask; they are not part of the scan.
+          Policy grants come from the stored OPA scan ({formatDateTimeZone(builtAt)}). "Last accessed" and "Resource evidence" come from the synced System Log archive, and from the live System Log only when you use the check button; they are not part of the scan.
         </p>
       )}
 

@@ -55,7 +55,7 @@ export function UserDetail({ user, model, grants, groupIds, okta, reach, evidenc
           <p className="text-xs text-muted mt-1 mb-0">{summary}</p>
         </div>
         <a href={`#${evidenceTarget}`} className="btn-secondary no-underline" onClick={e => { e.preventDefault(); document.getElementById(evidenceTarget)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }) }}>
-          Resource evidence (live + archive)
+          Resource evidence
         </a>
       </div>
       {okta?.flag && okta.flag !== 'unknown' && (
@@ -90,7 +90,7 @@ export function UserDetail({ user, model, grants, groupIds, okta, reach, evidenc
         </div>
       )}
       <p className="text-xs text-muted m-0">
-        Policy grants come from the stored OPA scan. "Last accessed" and "Resource evidence" read the archive and the live System Log when you ask; they are in the list below and are not part of the scan.
+        Policy grants come from the stored OPA scan. "Last accessed" and "Resource evidence" come from the synced System Log archive, and from the live System Log only when you use the check button; they are in the list below and are not part of the scan.
       </p>
     </section>
   )

@@ -198,7 +198,7 @@ describe('AccessExplorer', () => {
     renderShell()
     await screen.findByText('resource groups view')
     expect(screen.queryByText(/This OPA scan is/)).toBeNull()
-    expect(screen.getByText(/Policy grants come from the stored OPA scan \(.*2026.*\)\. "Last accessed" and "Resource evidence" read the archive/)).toBeTruthy()
+    expect(screen.getByText(/Policy grants come from the stored OPA scan \(.*2026.*\)\. "Last accessed" and "Resource evidence" come from the synced System Log archive/)).toBeTruthy()
   })
 
   it('while refreshing the bottom panel has a progress bar, Stop and the sentence that the scan stays on screen', async () => {
