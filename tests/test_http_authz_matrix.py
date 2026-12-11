@@ -161,7 +161,7 @@ ROUTES = {
     ("GET", "path.startswith('/api/resources/') and path.endswith('/history')"):
         Route("GET", f"/api/resources/{FOLDER}/history?environment=dev", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/active_directory_connections/') and path.endswith('/discovery_config')"):
-        Route("GET", f"/api/active_directory_connections/{RG}/discovery_config", "session", None, 502, caps=('live_read',)),
+        Route("GET", f"/api/active_directory_connections/{RG}/discovery_config", "session", None, 404, caps=('live_read',)),  # 5.66.0: stored scan only; this scan has no such connection
     ("GET", "path == '/api/resource_groups'"): Route("GET", "/api/resource_groups", "session", None, 502, caps=('live_read',)),
     ("GET", "path.startswith('/api/resource_groups/') and path.endswith('/projects')"):
         Route("GET", f"/api/resource_groups/{RG}/projects", "session", None, 502, caps=('live_read',)),
@@ -287,7 +287,7 @@ ROUTES = {
     ("POST", "path == '/api/addons/unlock'"): Route("POST", "/api/addons/unlock", "open", {"name": "folder-builder"}, 404, stepup="folder_builder.unlock"),
     ("POST", "path.startswith('/api/access/users/') and path.endswith('/resource_access')"):
         Route("POST", f"/api/access/users/{OPA_USER}/resource_access", "session",
-              {"resources": [{"resource_kind": "secret", "resource_id": FOLDER}]}, 502, caps=('live_read',)),
+              {"resources": [{"resource_kind": "secret", "resource_id": FOLDER}]}, 200, caps=('live_read',)),  # 5.66.0: archive-only by default (no Okta call)
     # Past the admin gate: no archive rows for that id -> the route's own 404.
     ("DELETE", "path.startswith('/api/archives/')"): Route("DELETE", f"/api/archives/{ORPHAN}", "admin", None, 404, stepup='archive.purge'),
     ("DELETE", "path.startswith('/api/environments/')"): Route("DELETE", "/api/environments/dev", "env", None, 200, caps=(), stepup='environment.delete'),

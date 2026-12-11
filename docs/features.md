@@ -432,7 +432,13 @@ evidence stay live reads and say so.
   principals, resolved resources and the policies using it.
 - **Resources** — the tenant's servers, accounts, clients, devices and
   connections, one kind at a time; open a row for every column and its
-  access history.
+  access history. An Active Directory connection opens to its discovery
+  rules and matching settings. Since 5.66.0 the OPA scan reads those
+  (two calls per connection per scan) and the panel shows the stored copy
+  with "From the OPA scan of \<time\>": opening it makes no OPA call. A scan
+  made before 5.66.0 says "Not captured yet" until the next scan, and a
+  connection the scan's key could not read says "Not available", never
+  "no rules".
 
 **Layout (all seven views, since 5.44.0).** At 1100 px of page content or
 wider the view is two columns: a sticky left rail (the selector or
@@ -463,18 +469,27 @@ some. The codes are listed in the 5.45.1 changelog entry.
 **Last used and its evidence (Users view, since 5.45.0).** "Last used"
 means the newest time the user revealed a password or secret, checked an
 account out, or was issued gateway or server credentials for it (the
-System Log event types it counts are listed in the row's tooltip). The
-answer reads the app's synced System Log archive first (sorted, indexed,
-and able to look further back than Okta's own 90 days) and asks the live
-System Log only for the time since the archive's last synced event, so a
-fresh answer never misses recent events. Without a usable archive (never
-synced, no permission to read it, or an ingestion scope that does not
-hold a needed event type) it falls back to the live 90-day answer and
-says so. A row shows "Last used 3 days ago" with a count chip
+System Log event types it counts are listed in the row's tooltip). Since
+5.66.0 the answer is the app's synced System Log archive as of its last
+sync (sorted, indexed, and able to look further back than Okta's own 90
+days), and opening, switching or refreshing the Users view makes **no
+Okta call**: the person's Okta id comes from the stored Okta lookup (the
+newest "Okta status of every OPA principal" snapshot), not a live user
+lookup. The answer says "Includes activity up to the last sync at
+\<time\>"; anything newer is not in it. The **Check since last sync**
+button next to that sentence reads the live System Log once for that
+person, from the last sync onward (never a full 90 days when an archive
+exists), once per click, needs the same live-read permission, and is
+written to the audit log as `access.live_check` (counts only). Without a
+usable archive (never synced, no permission to read it, an ingestion
+scope that does not hold a needed event type) or without a stored Okta
+lookup for the person (a user added since the last refresh), the rows
+say "Unknown: not read" with what is missing; the button then looks the
+person up once, or reads the live 90 days, if the connection allows it. A row shows "Last used 3 days ago" with a count chip
 ("12 uses · 90d"); the opened row adds the latest events in plain words
 ("Revealed password", "Checked out", "Issued gateway credentials") with
 outcome and a copyable request id, and a footer such as "Source: archive
-+ live · covers 2026-07-20 to now · last synced 3 hours ago". "Never used"
++ live · covers 2026-07-20 to now · last synced 3 hours ago" (a stored answer reads "Source: archive · covers 2026-07-20 to 2026-12-10 · last synced 3 hours ago"). "Never used"
 always names the window it is based on; an answer that may be incomplete
 reads "Unknown" with the reason. An event is matched to a resource only by
 id, or by an exact account name that is unique; a shared name is reported
@@ -562,15 +577,16 @@ revealed its password or checked it out, and its password-rotation
 history (totals by outcome, first/last, and the most recent rotations),
 all from the compliance archive.
 
-Two sources merged, same as Secrets: the live roster (the same
-per-project SaaS / Okta account lists the Access Explorer's Resources
-tab shows, walked across every resource group and project) for what
-exists right now, plus the archive's `pam.service_account.create /
+Two sources merged, same as Secrets: the roster in the **stored OPA
+scan** (the same per-project SaaS / Okta account lists the Access
+Explorer's Resources tab shows; since 5.66.0 the report makes no OPA or
+Okta call and says "From the OPA scan of \<time\>") for what existed at
+the last scan, plus the archive's `pam.service_account.create /
 .update / .delete / .assign / .password.reveal /
 .password_rotation.end` and `pam.resource.checkout` history — see
 [confirmed tenant behavior #17](api-notes.md#confirmed-tenant-behavior-found-via-live-testing-not-docs)
 for what was actually verified. The same honesty rule applies: an
-account absent from the live roster is only ever **deleted** when the
+account absent from the scan's roster is only ever **deleted** when the
 archive holds a successful delete event for it; otherwise it's
 **unknown**, never guessed. Every history entry carries the event's real
 outcome, because a service-account create or rotation genuinely ends
@@ -602,13 +618,18 @@ Resources tab uses — every archived event where that account is a
 target, with the date range, fuzzy filters, truncation notice and
 export the generic reports have. **Export CSV / MD** covers the
 currently filtered rows (with a Type column, so a SaaS-only or Okta-only
-file is one filter away), and **Refresh** re-walks the live roster.
+file is one filter away), and **Refresh** starts the OPA part of the
+refresh job (the same as **Refresh OPA scan** in the Access Explorer;
+it reads OPA again, not Okta or the System Log) and shows its progress
+here. An account created or deleted since the last scan appears after
+the next refresh; the data is as old as the scan and the last sync, and
+the page says how old.
 
 Requires a completed compliance sync for the active environment — this
-report is sourced from the archive only (no live, 90-day Okta fallback
-like the Secrets report's pre-sync path); until then the tab says so
-and points at **Sync now**. It needs the OPA credentials for the roster
-walk, not an Okta API token.
+report is sourced from the archive (no live, 90-day Okta fallback like
+the Secrets report's pre-sync path) — and a stored OPA scan; until then
+the tab says so and points at **Sync now** or **Start OPA scan**. It
+needs neither the OPA credentials nor an Okta API token to open.
 
 **Cost and freshness.** Loading the tab walks every resource group and
 project (one call per project per account type) and then reads the

@@ -1,6 +1,6 @@
 /** FE-05 / FE-07 / FE-15: the fetch wrapper. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, SessionExpiredError, activateEnvironment, fetchEnvironments, fetchReportCsv, onSessionExpired, saveAccessControl, saveBanner } from './client'
+import { ApiError, SessionExpiredError, activateEnvironment, fetchEnvironments, fetchReportCsv, fetchUserResourceAccess, onSessionExpired, saveAccessControl, saveBanner } from './client'
 
 function mockFetch(response: Partial<Response> & { json?: () => Promise<unknown> }) {
   const fn = vi.fn().mockResolvedValue({ ok: false, status: 200, type: 'basic', json: async () => ({}), ...response })
@@ -89,5 +89,21 @@ describe('fetchReportCsv (5.53.0)', () => {
   it('throws the server\'s reason, with no file', async () => {
     mockFetch({ ok: false, status: 400, json: async () => ({ error: 'The end date is in the future (dates are UTC)' }) })
     await expect(fetchReportCsv('dev', 'session_activity', '2026-01-01', '2999-01-01')).rejects.toMatchObject({ message: 'The end date is in the future (dates are UTC)', status: 400 })
+  })
+})
+
+describe('fetchUserResourceAccess (5.66.0)', () => {
+  const resources = [{ resource_kind: 'secret', resource_id: 's1' }]
+
+  it('asks for the stored answer by default: no live flag in the request', async () => {
+    const fetch = mockFetch({ ok: true, json: async () => ({ results: {} }) })
+    await fetchUserResourceAccess('u1', resources)
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ resources })
+  })
+
+  it('sends live: true only when the button asks for it', async () => {
+    const fetch = mockFetch({ ok: true, json: async () => ({ results: {}, live: true }) })
+    await fetchUserResourceAccess('u1', resources, true)
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ resources, live: true })
   })
 })

@@ -45,7 +45,7 @@ import type {
   StepUpRequiredOrResult,
   OpaGroup,
   Project,
-  ResourceAccessInfo,
+  ResourceAccessResponse,
   ResourceGroup,
   ResourceHistoryResponse,
   SecretsAccessReport,
@@ -530,13 +530,16 @@ export function fetchWorkloadRoles(): Promise<{ workload_roles: WorkloadRole[] }
   return apiFetch('/api/workload_roles')
 }
 
+/** 5.66.0: by default answers from the archive as of its last sync and makes no Okta call. `live: true` is the explicit "Check since last
+ * sync" button: one System Log top-up from the last sync, audited on the server. */
 export function fetchUserResourceAccess(
   userId: string,
-  resources: { resource_kind: string; resource_id: string; account_name?: string; name_unique?: boolean; server_id?: string }[]
-): Promise<{ results: Record<string, ResourceAccessInfo> }> {
+  resources: { resource_kind: string; resource_id: string; account_name?: string; name_unique?: boolean; server_id?: string }[],
+  live = false
+): Promise<ResourceAccessResponse> {
   return apiFetch(`/api/access/users/${encodeURIComponent(userId)}/resource_access`, {
     method: 'POST',
-    body: JSON.stringify({ resources }),
+    body: JSON.stringify(live ? { resources, live: true } : { resources }),
   })
 }
 

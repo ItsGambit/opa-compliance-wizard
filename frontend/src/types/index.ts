@@ -939,6 +939,15 @@ export interface AccessGroup {
   deleted_at?: string | null
 }
 
+/** The answer of POST /api/access/users/{id}/resource_access (5.66.0): the per-resource results plus where the person's Okta id came
+ * from. `actor.state`: snapshot (the stored Okta lookup), okta_lookup (looked up live by the button), no_snapshot, not_in_snapshot,
+ * not_permitted (no archive permission). `live` is true only for the explicit "Check since last sync" answer. */
+export interface ResourceAccessResponse {
+  results: Record<string, ResourceAccessInfo>
+  live?: boolean
+  actor?: { state: 'snapshot' | 'okta_lookup' | 'no_snapshot' | 'not_in_snapshot' | 'not_permitted'; lookup_at?: string | null }
+}
+
 export interface AccessUser {
   id: string
   name: string
@@ -1326,6 +1335,8 @@ export interface AccessModel {
   devices: AccessDevice[]
   /** Sections the service key may not read (shown empty, not "none"). */
   warnings?: AccessModelWarning[]
+  /** 5.66.0: every Active Directory connection's discovery rules, read during the scan (absent in a scan made before 5.66.0). */
+  ad_connection_configs?: Record<string, { rules: AdConnectionRule[]; rule_settings: AdConnectionRuleSettings } | { unavailable: true; status: number | string }>
 }
 
 export interface AccessModelWarning {
@@ -1335,10 +1346,10 @@ export interface AccessModelWarning {
 }
 
 // ── Access Explorer: AD account-discovery configuration ──────────────────
-// On-demand only (fetched when an AD connection row is clicked in
-// ResourcesTab) -- explains WHY an individual AD account got discovered/
+// Read during the OPA scan (5.66.0) and served from it when an AD connection row is
+// clicked in ResourcesTab -- explains WHY an individual AD account got discovered/
 // matched to an Okta user at all. See create_secret_folders.py's
-// get_ad_connection_discovery_config.
+// stored_ad_connection_discovery_config.
 
 export interface AdConnectionRule {
   id: string
@@ -1359,10 +1370,12 @@ export interface AdConnectionRuleSettings {
   allow_partial_matches: boolean
 }
 
-export interface AdConnectionDiscoveryConfig {
-  rules: AdConnectionRule[]
-  rule_settings: AdConnectionRuleSettings
-}
+/** The stored answer for one connection. `captured`: the rules the scan read; `unavailable`: the scan's key could not read them
+ * (`status` is the HTTP status); `not_captured`: a scan made before 5.66.0 kept no rules. `scan_built_at` is that scan's time. */
+export type AdConnectionDiscoveryConfig =
+  | { state: 'captured'; rules: AdConnectionRule[]; rule_settings: AdConnectionRuleSettings; scan_built_at: string }
+  | { state: 'unavailable'; status: number | string | null; scan_built_at: string }
+  | { state: 'not_captured'; scan_built_at: string }
 
 // ── Access Explorer: System Log last-accessed lookup ─────────────────────
 // On-demand only (see UsersTab) -- querying this for every user/resource up
@@ -1407,17 +1420,20 @@ export interface ResourceAccessInfo {
   uses?: number
   /** The event types this answer counted. */
   event_types?: string[]
-  source?: 'archive' | 'live' | 'archive+live'
-  coverage_from?: string
-  coverage_to?: string
-  window_days?: number
+  /** 'none' (5.66.0): nothing could be read (see archive_note), so "no events" is not an answer. */
+  source?: 'archive' | 'live' | 'archive+live' | 'none'
+  /** False when the answer is the archive as of its last sync (the default); true after the "Check since last sync" button. */
+  live_checked?: boolean
+  coverage_from?: string | null
+  coverage_to?: string | null
+  window_days?: number | null
   last_synced_at?: string | null
   archive_oldest?: string | null
   /** A live event newer than the archive's last synced event was found. */
   newer_than_sync?: boolean
   /** Why the archive was not used (or only partly): no_archive, type_not_stored,
    * not_permitted, stale_gap. */
-  archive_note?: 'no_archive' | 'type_not_stored' | 'not_permitted' | 'stale_gap' | null
+  archive_note?: 'no_archive' | 'type_not_stored' | 'not_permitted' | 'stale_gap' | 'no_snapshot' | 'not_in_snapshot' | null
   /** The live top-up failed: the newest events could not be checked. */
   live_error?: string
 }
@@ -1599,9 +1615,10 @@ export interface ServiceAccountReportRow {
 export interface ServiceAccountsReport {
   accounts: ServiceAccountReportRow[]
   summary: { total: number; saas: number; okta: number; active: number; deleted: number; unknown: number }
-  /** What the live roster walk cost -- surfaced so a large tenant can see
-   * what a Refresh does. */
+  /** What the stored OPA scan held (5.66.0; before that, what a live walk cost). */
   walked: { resource_groups: number; projects: number }
+  /** 5.66.0: the roster is the stored OPA scan's; `built_at` is when that scan was read. */
+  roster: { source: 'opa_scan'; built_at: string; modified_at: string | null }
   /** Account ids seen in the archive but deliberately left out: Database /
    * Active Directory accounts (same event types, different report) and ids
    * with no recognisable family marker (never guessed into a type). */

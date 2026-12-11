@@ -1,4 +1,5 @@
 import type { AccessPolicy, NamedRef, PolicyRule, PolicyRuleResolution, ResourceAccessInfo } from '../types'
+import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
 
@@ -488,7 +489,11 @@ export function lastUsedFor(resource: AccessResource, lookup: AccessLookup | und
       }),
     }
   }
-  if (infos.some(i => i.supported && i.complete === false)) return { state: 'unknown' }
+  if (infos.some(i => i.supported && i.complete === false)) {
+    // 5.66.0: when nothing could be read, say what is missing instead of the generic "not a complete answer".
+    const unread = infos.find(i => i.supported && i.source === 'none')
+    return unread ? { state: 'unknown', reason: archiveNote(unread) } : { state: 'unknown' }
+  }
   if (infos.some(i => i.ambiguous)) return { state: 'ambiguous' }
   return { state: 'never', ...defined({ windowDays, anyAccount, eventTypes: eventTypes.length > 0 ? eventTypes : undefined }) }
 }

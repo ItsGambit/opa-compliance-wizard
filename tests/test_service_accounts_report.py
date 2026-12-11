@@ -132,7 +132,9 @@ def _insert_legacy_row(env, raw, resource_type_detail=None):
 
 
 class FakeOpaClient:
-    """Just the four list calls walk_service_account_rosters makes."""
+    """A fake tenant (resource groups, projects and the two account lists). Since 5.66.0 the report reads the stored OPA scan, not
+    a client: model() is the scan's shape for this tenant (what build_access_model keeps), and the list calls are only here so a test can
+    prove nothing calls them."""
 
     def __init__(self, resource_groups=None, projects=None, saas=None, okta=None):
         self._rgs = resource_groups or []
@@ -140,6 +142,17 @@ class FakeOpaClient:
         self._saas = saas or {}
         self._okta = okta or {}
         self.calls = []
+
+    def model(self):
+        """The slice of a stored OPA scan the report reads: projects, resource groups and the two account lists with their project refs."""
+        projects, saas, okta = [], [], []
+        for rg in self._rgs:
+            for project in self._projects.get(rg["id"], []):
+                projects.append({**project, "resource_group_id": rg["id"]})
+                ref = {"project_id": project["id"], "project_name": project["name"], "resource_group_id": rg["id"], "resource_group_name": rg["name"]}
+                saas += [{**a, **ref} for a in self._saas.get(project["id"], [])]
+                okta += [{**a, **ref} for a in self._okta.get(project["id"], [])]
+        return {"resource_groups": list(self._rgs), "projects": projects, "saas_accounts": saas, "okta_accounts": okta}
 
     def list_resource_groups(self):
         self.calls.append("resource_groups")
@@ -198,7 +211,7 @@ def test_live_account_with_no_history_is_active_with_empty_history(schema):
     _ingest(ENV, [])
     client = _one_project_client(saas=[_saas_acct(SAAS_LIVE)], okta=[_okta_acct(OKTA_LIVE)])
 
-    report = engine.build_service_accounts_report_from_archive(client, ENV)
+    report = engine.build_service_accounts_report_from_archive(client.model(), ENV)
 
     rows = _by_id(report)
     assert set(rows) == {SAAS_LIVE, OKTA_LIVE}
@@ -231,7 +244,7 @@ def test_event_only_account_is_deleted_only_with_a_successful_delete_event(schem
         _sa_event("e4", "pam.service_account.delete", OKTA_GONE, _ts(4), sa_type="OKTA_USER_ACCOUNT", outcome="FAILURE",
                   reason="example failure", name="Gone Okta"),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
 
     rows = _by_id(report)
     assert rows[SAAS_GONE]["status"] == "deleted"
@@ -255,7 +268,7 @@ def test_live_roster_wins_over_a_stale_delete_event(schema):
     """Present live => active, even if the archive holds a delete for the
     same id (the delete entry is still surfaced, status is not guessed)."""
     _ingest(ENV, [_sa_event("e1", "pam.service_account.delete", SAAS_LIVE, _ts(5))])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(saas=[_saas_acct(SAAS_LIVE)]), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client(saas=[_saas_acct(SAAS_LIVE)]).model(), ENV)
     row = _by_id(report)[SAAS_LIVE]
     assert row["status"] == "active"
     assert row["deleted"]["at"] == _ts(5)
@@ -270,7 +283,7 @@ def test_database_and_ad_accounts_are_excluded_and_counted_not_silently_dropped(
         _rotation("e2", AD_ACCT, _ts(2), sa_type="PAM_AD_ACCOUNT", outcome="FAILURE", reason="example"),
         _sa_event("e3", "pam.service_account.password.reveal", SAAS_GONE, _ts(1)),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
 
     assert set(_by_id(report)) == {SAAS_GONE}
     assert report["excluded"] == {"other_account_types": 2, "unclassified": 0}
@@ -287,7 +300,7 @@ def test_update_with_empty_marker_resolves_from_the_accounts_other_evidence(sche
         _sa_event("e3", "pam.service_account.update", SAAS_GONE, _ts(1), sa_type=""),
         _sa_event("e4", "pam.service_account.create", SAAS_GONE, _ts(9)),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(okta=[_okta_acct(OKTA_LIVE)]), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client(okta=[_okta_acct(OKTA_LIVE)]).model(), ENV)
 
     rows = _by_id(report)
     assert set(rows) == {OKTA_LIVE, SAAS_GONE}
@@ -307,7 +320,7 @@ def test_checkout_attaches_to_known_accounts_but_only_creates_one_from_a_confirm
         # Database account checkout (shares the "Service Account" target type) -> excluded as other.
         _checkout("c4", DB_ACCT, _ts(1), "PAM_DATABASE_ACCOUNT"),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(okta=[_okta_acct(OKTA_LIVE)]), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client(okta=[_okta_acct(OKTA_LIVE)]).model(), ENV)
 
     rows = _by_id(report)
     assert set(rows) == {SAAS_GONE, OKTA_LIVE}
@@ -326,7 +339,7 @@ def test_conflicting_family_markers_are_counted_and_the_roster_wins(schema):
         _sa_event("e2", "pam.service_account.create", OKTA_GONE, _ts(2), sa_type="OKTA_USER_ACCOUNT"),
         _sa_event("e3", "pam.service_account.update", OKTA_GONE, _ts(1), sa_type="APP_ACCOUNT"),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(saas=[_saas_acct(SAAS_LIVE)]), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client(saas=[_saas_acct(SAAS_LIVE)]).model(), ENV)
     rows = _by_id(report)
     assert rows[SAAS_LIVE]["kind"] == "saas" and len(rows[SAAS_LIVE]["reveals"]) == 1
     assert OKTA_GONE in rows  # still reported (saas wins the tie-break), but flagged
@@ -349,7 +362,7 @@ def test_created_prefers_a_successful_create_over_a_deferred_attempt(schema):
         _sa_event("e7", "pam.service_account.create", SAAS_LIVE, _ts(4), outcome="DEFERRED", actor="System"),
     ])
     client = _one_project_client(saas=[_saas_acct(SAAS_LIVE)], okta=[_okta_acct(OKTA_LIVE)])
-    report = engine.build_service_accounts_report_from_archive(client, ENV)
+    report = engine.build_service_accounts_report_from_archive(client.model(), ENV)
 
     rows = _by_id(report)
     assert rows[SAAS_LIVE]["created"]["by"] == "Alex Example"
@@ -375,7 +388,7 @@ def test_rotation_summary_counts_every_outcome_and_caps_the_recent_list(schema):
     _ingest(ENV, events)
 
     report = engine.build_service_accounts_report_from_archive(
-        _one_project_client(saas=[_saas_acct(SAAS_LIVE)]), ENV, rotation_limit=2
+        _one_project_client(saas=[_saas_acct(SAAS_LIVE)]).model(), ENV, rotation_limit=2
     )
     rot = _by_id(report)[SAAS_LIVE]["rotations"]
     assert rot["total"] == 5
@@ -397,7 +410,7 @@ def test_rotation_only_account_is_discovered_and_classified_from_stored_markers(
         _rotation("r1", OKTA_GONE, _ts(3), sa_type="OKTA_USER_ACCOUNT", name="Rotation-only Okta"),
         _rotation("r2", OKTA_GONE, _ts(2), sa_type="", name=""),
     ])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
     rows = _by_id(report)
     assert set(rows) == {OKTA_GONE}
     assert rows[OKTA_GONE]["kind"] == "okta" and rows[OKTA_GONE]["status"] == "unknown"
@@ -414,7 +427,7 @@ def test_rotation_only_rows_ingested_before_the_fallback_are_classified_from_raw
     _insert_legacy_row(ENV, _rotation("l1", SAAS_GONE, _ts(3), name="Legacy SaaS"))
     _insert_legacy_row(ENV, _rotation("l2", DB_ACCT, _ts(2), sa_type="DATABASE_ACCOUNT"))
     _insert_legacy_row(ENV, _rotation("l3", MYSTERY, _ts(1), sa_type=""))
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
     rows = _by_id(report)
     assert set(rows) == {SAAS_GONE}
     assert rows[SAAS_GONE]["kind"] == "saas" and rows[SAAS_GONE]["name"] == "Legacy SaaS"
@@ -425,7 +438,7 @@ def test_rotation_only_rows_ingested_before_the_fallback_are_classified_from_raw
 # Edge cases
 # ---------------------------------------------------------------------------
 def test_empty_roster_and_empty_archive_returns_the_zero_shape(schema):
-    report = engine.build_service_accounts_report_from_archive(FakeOpaClient(), ENV)
+    report = engine.build_service_accounts_report_from_archive(FakeOpaClient().model(), ENV)
     assert report["accounts"] == []
     assert report["summary"] == {"total": 0, "saas": 0, "okta": 0, "active": 0, "deleted": 0, "unknown": 0}
     assert report["walked"] == {"resource_groups": 0, "projects": 0}
@@ -436,7 +449,7 @@ def test_empty_roster_and_empty_archive_returns_the_zero_shape(schema):
 def test_events_from_another_environment_are_never_included(schema):
     _ingest(ENV_OTHER, [_sa_event("x1", "pam.service_account.delete", SAAS_GONE, _ts(1))])
     _ingest(ENV, [])
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
     assert report["accounts"] == []
 
 
@@ -447,7 +460,7 @@ def test_roster_rows_without_an_id_are_skipped_and_duplicates_collapse(schema):
         projects={"rg-1": [{"id": "p1", "name": "P1"}], "rg-2": [{"id": "p2", "name": "P2"}]},
         saas={"p1": [{"name": "no id"}, _saas_acct(SAAS_LIVE)], "p2": [_saas_acct(SAAS_LIVE, name="dup")]},
     )
-    report = engine.build_service_accounts_report_from_archive(client, ENV)
+    report = engine.build_service_accounts_report_from_archive(client.model(), ENV)
     assert [r["id"] for r in report["accounts"]] == [SAAS_LIVE]
     assert report["accounts"][0]["project_name"] == "P1"  # first sighting wins, walk order
     assert report["walked"] == {"resource_groups": 2, "projects": 2}
@@ -459,14 +472,14 @@ def test_live_rows_come_first_in_walk_order_then_event_only_rows_by_name(schema)
         _sa_event("e2", "pam.service_account.create", SAAS_GONE, _ts(2), name="Alpha"),
     ])
     client = _one_project_client(saas=[_saas_acct(SAAS_LIVE, name="zz live")], okta=[_okta_acct(OKTA_LIVE, name="aa live")])
-    report = engine.build_service_accounts_report_from_archive(client, ENV)
+    report = engine.build_service_accounts_report_from_archive(client.model(), ENV)
     assert [r["id"] for r in report["accounts"]] == [SAAS_LIVE, OKTA_LIVE, SAAS_GONE, OKTA_GONE]
 
 
 def test_truncated_is_reported_when_the_bulk_load_cap_is_hit(schema, monkeypatch):
     _ingest(ENV, [_sa_event(f"e{i}", "pam.service_account.password.reveal", SAAS_GONE, _ts(i + 1)) for i in range(4)])
     monkeypatch.setattr(engine, "SERVICE_ACCOUNT_EVENT_LOAD_LIMIT", 2)
-    report = engine.build_service_accounts_report_from_archive(_one_project_client(), ENV)
+    report = engine.build_service_accounts_report_from_archive(_one_project_client().model(), ENV)
     assert report["event_total"] == 4 and report["truncated"] is True
     assert len(_by_id(report)[SAAS_GONE]["reveals"]) == 2  # the newest two, never silently "complete"
 
@@ -474,7 +487,7 @@ def test_truncated_is_reported_when_the_bulk_load_cap_is_hit(schema, monkeypatch
 @pytest.mark.parametrize("bad", [0, -1, 201, "5", None, 2.5])
 def test_rotation_limit_is_validated(schema, bad):
     with pytest.raises(ValueError):
-        engine.build_service_accounts_report_from_archive(FakeOpaClient(), ENV, rotation_limit=bad)
+        engine.build_service_accounts_report_from_archive(FakeOpaClient().model(), ENV, rotation_limit=bad)
 
 
 # ---------------------------------------------------------------------------
@@ -614,7 +627,9 @@ def live_server(schema, fake_keyring, tmp_audit_log, monkeypatch):
             break
         except requests.exceptions.ConnectionError:
             time.sleep(0.1)
+    serve._access_jobs.clear()  # a scan held in memory by an earlier test must not answer for this one
     yield base_url, serve
+    serve._access_jobs.clear()
     server_instance.shutdown()
     server_instance.server_close()
 
@@ -637,12 +652,23 @@ def _headers(sub="00uOWNERA", admin="false"):
     return {"X-Nginx-Proxy-Secret": "test-proxy-secret", "X-Auth-Sub": sub, "X-Auth-Is-Admin": admin}
 
 
-def _seed_session(serve, sub, env_id, client=None):
+def _seed_session(serve, sub, env_id, client=None, scan=True):
+    """A session for `sub` on `env_id`. Since 5.66.0 the report reads the STORED OPA scan, so `client` (a FakeOpaClient) is stored as that
+    environment's scan (scan=False: no scan was ever stored). The session's own client is a bare object that fails on any call."""
     if env_id is not None:
         _register_environment_row(env_id, None if sub == serve.LOCAL_OWNER_KEY_HEADER else sub)
+        if scan:
+            model = (client if client is not None else FakeOpaClient()).model()
+            audit_store.store_opa_model_cache(env_id, model, built_at="2026-12-01T08:00:00.000Z", duration_seconds=1.0, already_redacted=True)
     with serve._sessions_lock:
-        serve._sessions[sub] = {"client": client if client is not None else object(), "okta_client": None,
-                                "env_name": "dev", "env_id": env_id}
+        serve._sessions[sub] = {"client": _NoCalls(), "okta_client": _NoCalls(), "env_name": "dev", "env_id": env_id}
+
+
+class _NoCalls:
+    """Stands in for the session's OPA and Okta clients: this route must not call either."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the service accounts report called {name} on a live client")
 
 
 def test_route_requires_an_active_environment(live_server):

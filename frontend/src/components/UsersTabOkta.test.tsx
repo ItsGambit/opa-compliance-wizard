@@ -7,12 +7,12 @@ import { renderWithClient } from '../test/renderWithClient'
 import { UsersTab, type OktaUserFlags } from './UsersTab'
 
 vi.mock('../api/client', () => ({ removeUserFromGroup: vi.fn() }))
-vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn() }))
+vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: () => <div>export</div> }))
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(useUserResourceAccess).mockReturnValue({ data: undefined, isError: false, error: null, refetch: vi.fn(), isFetching: false } as never)
+  vi.mocked(useUserResourceAccess).mockReturnValue({ data: undefined, isError: false, error: null, refetch: vi.fn(), isFetching: false, dataUpdatedAt: 0 } as never)
 })
 
 function open(okta?: OktaUserFlags) {

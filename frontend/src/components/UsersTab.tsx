@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { peekMapHandoff } from '../utils/mapHandoff'
-import { useUserResourceAccess } from '../api/hooks'
-import type { AccessModel, ResourceAccessInfo } from '../types'
+import { useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
+import type { AccessModel, ResourceAccessInfo, ResourceAccessResponse } from '../types'
 import { coverageNote } from '../utils/accessEvidence'
 import { aggregateResources, countLabel, sectionsByType, trackedRequests, type AccessLookup } from '../utils/accessResources'
 import { policiesUsingGroup, rulesGrantedToGroupIds } from '../utils/policy'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
 import { GrantsMain } from './explorer/GrantsMain'
 import { GroupRemoveSlot } from './GroupRemoveSlot'
+import { LiveCheck } from './explorer/LiveCheck'
 import { RailGroupsExpander } from './explorer/RailGroupsExpander'
 import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { UserDetail } from './explorer/UserDetail'
@@ -85,7 +86,24 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   // skip firing a request known to fail rather than surface an error for
   // something that was never going to work.
   const accessQuery = useUserResourceAccess(user?.id, trackedResources, !isServiceAccount)
-  const { data: accessResults, isError: accessIsError, error: accessError, refetch: refetchAccess, isFetching: accessFetching } = accessQuery
+  const { data: storedAccess, isError: accessIsError, error: accessError, refetch: refetchAccess, isFetching: accessFetching, dataUpdatedAt } = accessQuery
+  // 5.66.0: the answer above is the archive as of its last sync (no Okta call). "Check since last sync" runs one live top-up for this
+  // person and its answer replaces the stored one on screen until the person, the resources or the stored answer change.
+  const liveCheck = useLiveAccessCheck()
+  const [live, setLive] = useState<{ userId: string; response: ResourceAccessResponse; at: string } | null>(null)
+  const [liveError, setLiveError] = useState<string | null>(null)
+  useEffect(() => { setLive(null); setLiveError(null) }, [user?.id, trackedResources, dataUpdatedAt])
+  const accessResponse = live && live.userId === user?.id ? live.response : storedAccess
+  const accessResults = accessResponse?.results
+  const runLiveCheck = () => {
+    if (!user) return
+    const userId = user.id
+    setLiveError(null)
+    liveCheck.mutate({ userId, resources: trackedResources }, {
+      onSuccess: response => setLive({ userId, response, at: new Date().toISOString() }),
+      onError: err => setLiveError(err instanceof Error ? err.message : String(err)),
+    })
+  }
   // UI-12: undefined for a service account (no lookup runs, so no
   // "Last accessed" section), and an explicit error state when it failed.
   const accessLookup = useMemo<AccessLookup | undefined>(() => {
@@ -100,10 +118,9 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
     if (!accessResults) return { status: 'loading' }
     return { status: 'ready', byId: new Map<string, ResourceAccessInfo>(Object.entries(accessResults)) }
   }, [isServiceAccount, user, accessIsError, accessError, refetchAccess, accessFetching, accessResults, trackedResources])
-  const evidenceNote = useMemo(
-    () => (accessResults && trackedResources.length > 0 ? coverageNote(Object.values(accessResults), now) : undefined),
-    [accessResults, trackedResources, now]
-  )
+  const evidenceNote = accessResults && trackedResources.length > 0
+    ? <>{coverageNote(Object.values(accessResults), now)} <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={live && live.userId === user?.id ? live.at : null} onCheck={runLiveCheck} /></>
+    : undefined
 
   const ex = useGrantsExplorer({ resources, lookup: accessLookup, resetKey: user?.id ?? '' })
 

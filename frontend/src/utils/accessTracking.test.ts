@@ -197,6 +197,23 @@ describe('evidence text', () => {
     expect(coverageNote([info({ supported: false })], now)).toBeUndefined()
   })
 
+  it('5.66.0: an archive-only answer says it ends at the last sync, and the footer says so', () => {
+    const stored = info({ source: 'archive', live_checked: false, coverage_to: '2026-10-18T06:00:00.000Z' })
+    expect(evidenceFooter(stored, now)).toBe('Source: archive · covers 2026-07-20 to 2026-10-18 · last synced 3 hours ago')
+    const note = coverageNote([stored], now)!
+    expect(note).toContain('covers 2026-07-20 to the last sync')
+    expect(note).toContain('Includes activity up to the last sync at')
+    expect(note).not.toContain('to now')
+  })
+
+  it('5.66.0: when nothing was read the note says what is missing, and the lookup is Unknown with that reason, never Never used', () => {
+    const none = info({ source: 'none', live_checked: false, complete: false, archive_note: 'no_snapshot', coverage_from: null, coverage_to: null, window_days: null, events: [], last_synced_at: undefined })
+    expect(coverageNote([none], now)).toMatch(/No Okta lookup is stored yet/)
+    const used = lastUsedFor(one(resolved('sec1', 'a secret', 'secret')), ready({ sec1: none }))
+    expect(used).toMatchObject({ state: 'unknown' })
+    expect((used as { reason?: string }).reason).toMatch(/No Okta lookup is stored yet/)
+  })
+
   it('a used answer carries the newer-than-sync flag and the union of event types', () => {
     const r = one(resolved('sec-1', 's', 'secret'))
     const lu = lastUsedFor(r, ready({ 'sec-1': { events: [ev('2026-10-05T00:00:00Z')], uses: 2, newer_than_sync: true, event_types: ['pam.secret.reveal'] } }))

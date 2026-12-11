@@ -1,7 +1,7 @@
 /** FE-07 / UI-05: query defaults and the environment-scope reset. */
 import { describe, expect, it } from 'vitest'
 import { ApiError, SessionExpiredError } from './client'
-import { createQueryClient, removeEnvironmentScopedQueries, shouldRetry } from './queryClient'
+import { createQueryClient, invalidateArchiveQueries, removeEnvironmentScopedQueries, shouldRetry } from './queryClient'
 
 describe('shouldRetry', () => {
   it('never retries a 4xx that cannot succeed', () => {
@@ -33,5 +33,15 @@ describe('removeEnvironmentScopedQueries', () => {
     removeEnvironmentScopedQueries(qc)
     const left = qc.getQueryCache().getAll().map(q => q.queryKey[0]).sort()
     expect(left).toEqual(['banner', 'environments', 'version', 'whoami'])
+  })
+})
+
+describe('invalidateArchiveQueries (5.66.0)', () => {
+  it('reloads the stored reads when a sync or refresh finishes: the service accounts report, last accessed and the AD rules', () => {
+    const qc = createQueryClient()
+    const keys: string[] = []
+    qc.invalidateQueries = (async (filters: { queryKey?: unknown[] }) => { keys.push(String(filters.queryKey?.[0])) }) as never
+    invalidateArchiveQueries(qc)
+    expect(keys).toEqual(expect.arrayContaining(['service_accounts_report', 'user_resource_access', 'ad_connection_discovery_config']))
   })
 })

@@ -2670,6 +2670,21 @@ def _heat_map_tick():
             _start_heat_build(env_id, names.get(env_id))
 
 
+def _scheduled_run_done_on(state, last_completed, day):
+    """True when today's scheduled daily run has already happened (5.66.0, tracker #183). Only a SCHEDULED refresh whose System Log part
+    completed counts: a manual refresh or a sync started by hand earlier in the UTC day used to satisfy the check and cancel that
+    day's scheduled run (and with it the scheduled-only records and the "scheduled refresh" expectation). A failed or stopped
+    scheduled run does not count either, so the back-off below still retries it. An environment that has never recorded a scheduled
+    refresh (it predates the record, or none has run yet) keeps the earlier rule: a completed sync today."""
+    last_refresh = state.get("last_refresh") if isinstance(state, dict) and isinstance(state.get("last_refresh"), dict) else {}
+    scheduled = last_refresh.get("scheduled")
+    if not isinstance(scheduled, dict):
+        return last_completed[:10] == day
+    finished = scheduled.get("finished_at")
+    log_part = (scheduled.get("parts") or {}).get("log") if isinstance(scheduled.get("parts"), dict) else None
+    return isinstance(finished, str) and finished[:10] == day and isinstance(log_part, dict) and log_part.get("state") == "ok"
+
+
 def _scheduler_tick(now_utc):
     """One poll of _scheduler_loop: starts every environment's due sync.
     Split out (TEST-10) so the date math, catch-up and back-off rules are
@@ -2725,8 +2740,7 @@ def _scheduler_tick(now_utc):
             except ValueError:
                 pass  # an unreadable completion time must not stop the schedule
         elif last_completed:
-            last_completed_date = last_completed[:10]  # "YYYY-MM-DD" prefix of the ISO (UTC) timestamp
-            if last_completed_date == now_utc.strftime("%Y-%m-%d"):
+            if _scheduled_run_done_on(state, last_completed, now_utc.strftime("%Y-%m-%d")):
                 continue  # already ran today (UTC)
         # DATA-05: back off after a failed/unfinished attempt instead of
         # retrying on every poll (see SCHEDULER_RETRY_BACKOFF_SECS).
@@ -5836,8 +5850,9 @@ class Handler(SimpleHTTPRequestHandler):
                 })
 
             if path.startswith("/api/active_directory_connections/") and path.endswith("/discovery_config"):
-                if not _require_client(self._send_json, local_client):
-                    return
+                # 5.66.0: the rules are read during the OPA scan and served from it; this route makes no OPA call.
+                if not local_env_id:
+                    return self._send_json(409, {"error": "No active environment."})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 connection_id = unquote(
@@ -5846,7 +5861,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if not connection_id:
                     return self._send_json(400, {"error": "missing connection_id"})
                 engine.validate_resource_id(connection_id, "connection_id")
-                return self._send_json(200, engine.get_ad_connection_discovery_config(local_client, connection_id))
+                view = _access_model_view(local_env_id)
+                if view is None:
+                    return self._send_json(404, {"error": "No stored OPA scan for this environment yet.", "reason": "no_scan"})
+                found = engine.stored_ad_connection_discovery_config(view["model"], connection_id)
+                if found["state"] == "unknown_connection":
+                    return self._send_json(404, {"error": "That Active Directory connection is not in the stored OPA scan.", "reason": "unknown_connection"})
+                return self._send_json(200, {**found, "scan_built_at": view["built_at"]})
 
             if path == "/api/resource_groups":
                 if not _require_client(self._send_json, local_client):
@@ -5948,8 +5969,12 @@ class Handler(SimpleHTTPRequestHandler):
                 # inside the nginx/owner-session gate, scoped to THIS
                 # owner's active environment and client, not admin-only).
                 # Tenant-wide rather than per-project -- see
-                # engine.walk_service_account_rosters for why a project
+                # engine.service_account_roster_from_model for why a project
                 # scope could never report a deleted account honestly.
+                # 5.66.0: makes NO Okta or OPA call. The roster is the stored
+                # OPA scan's (before this it was walked live on every open,
+                # refresh and sync) and the history is the archive's; the
+                # answer says which scan it used (`roster.built_at`).
                 # Archive-only by design: unlike the Secrets report there
                 # is no live System Log fallback for an environment that
                 # has never synced -- the archive is this tool's system of
@@ -5957,8 +5982,6 @@ class Handler(SimpleHTTPRequestHandler):
                 # alone were 83k rows on a real tenant) don't fit a
                 # bounded live query anyway; the 409 tells the user what
                 # to do instead of silently returning a thinner report.
-                if not _require_client(self._send_json, local_client):
-                    return
                 if self._capability_refused(engine_owner, local_env_id, ("live_read", "view_archive")):
                     return
                 if not local_env_id:
@@ -5978,6 +6001,10 @@ class Handler(SimpleHTTPRequestHandler):
                     rotation_limit = int((qs.get("rotation_limit") or [engine.SERVICE_ACCOUNT_ROTATION_LIMIT_DEFAULT])[0])
                 except ValueError:
                     return self._send_json(400, {"error": "rotation_limit must be an integer"})
+                scan = _access_model_view(local_env_id)
+                if scan is None:
+                    return self._send_json(404, {"error": "No stored OPA scan for this environment yet. Run an OPA scan first: the Service Accounts report lists the accounts the scan found.",
+                                                 "reason": "no_scan"})
                 # An out-of-range rotation_limit raises ValueError inside
                 # the builder -> 400 via the shared handler below. A
                 # corrupt stored raw_json row would ALSO surface as a
@@ -5986,17 +6013,18 @@ class Handler(SimpleHTTPRequestHandler):
                 # it is caught first and reported as what it is.
                 try:
                     report = engine.build_service_accounts_report_from_archive(
-                        local_client, local_env_id, rotation_limit=rotation_limit
+                        scan["model"], local_env_id, rotation_limit=rotation_limit
                     )
                 except json.JSONDecodeError as exc:
                     engine.log_error("http", "op.error", "The service-accounts report found a corrupt stored row.", exc, level="ERROR")
                     return self._send_json(500, {"error": "A stored event in the compliance archive could not be parsed."})
+                report["roster"] = {"source": "opa_scan", "built_at": scan["built_at"], "modified_at": scan.get("modified_at")}
                 summary = report["summary"]
                 engine.log("INFO", (
                     f"service_accounts_report: {summary['total']} account(s) "
                     f"({summary['saas']} saas, {summary['okta']} okta; "
                     f"{summary['active']} active, {summary['deleted']} deleted, {summary['unknown']} unknown) "
-                    f"across {report['walked']['projects']} project(s); excluded {report['excluded']}; "
+                    f"across {report['walked']['projects']} project(s) in the stored scan; excluded {report['excluded']}; "
                     f"warnings {report['warnings']}; truncated={report['truncated']}"
                 ))
                 return self._send_json(200, report)
@@ -7044,8 +7072,11 @@ class Handler(SimpleHTTPRequestHandler):
                                              "job_id": outcome["job_id"], "steps": engine.ACCESS_MODEL_STEPS})
 
             if path.startswith("/api/access/users/") and path.endswith("/resource_access"):
-                if not _require_okta_client(self._send_json, local_okta_client):
-                    return
+                # 5.66.0: opening, switching and refreshing the Users view make NO Okta call. By default this answers from the
+                # archive as of its last sync (the person's Okta id comes from the newest Okta lookup snapshot, not a live user
+                # lookup). `{"live": true}` is the explicit "Check since last sync" button: one live top-up from the archive's
+                # watermark (never a full 90 days when an archive exists), audited, and it may do the single user lookup when
+                # the snapshot has no Okta id for the person. Same `live_read` permission for both.
                 if self._capability_refused(engine_owner, _local_env_id, ("live_read",)):
                     return
                 user_id = path[len("/api/access/users/"):-len("/resource_access")]
@@ -7053,29 +7084,56 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": "missing user_id"})
                 # 5.45.0: every id and kind is validated (ValueError -> 400).
                 resources = engine.validate_access_requests(payload.get("resources") or [])
+                live = payload.get("live", False)
+                if not isinstance(live, bool):
+                    return self._send_json(400, {"error": "live must be true or false"})
                 if not resources:
                     return self._send_json(200, {"results": {}})
-                with _access_jobs_lock:
-                    job = _access_jobs.get(_local_env_id)
-                if job is None or job.get("result") is None:
-                    return self._send_json(409, {"error": "Access model not loaded yet -- run the Access Explorer bootstrap first."})
-                opa_user = next((u for u in job["result"]["users"] if u.get("id") == user_id), None)
+                view = _access_model_view(_local_env_id) if _local_env_id else None
+                if view is None:
+                    return self._send_json(409, {"error": "No stored OPA scan for this environment yet -- run an OPA scan first.", "reason": "no_scan"})
+                opa_user = next((u for u in view["model"].get("users") or [] if isinstance(u, dict) and u.get("id") == user_id), None)
                 if not opa_user:
                     return self._send_json(404, {"error": f"Unknown user id '{user_id}'"})
-                # System Log's actor.id is the Okta identity id, not this PAM
-                # user's own (OPA-internal) id -- see resolve_okta_actor_id.
-                actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
-                # 5.45.0: the answer is archive-first (the app's synced System
-                # Log, this environment only) topped up from the live log.
-                # Reading the archive needs the same `view_archive` permission
-                # as the reports; without it the lookup is live-only (what it
-                # was before) and says so. Live access still needs `live_read`
-                # (checked above), so nobody sees more than they could.
+                import audit_store
+                # Reading the archive (and the lookup snapshot, which is part of it) needs the same `view_archive` permission as
+                # the reports; without it the answer says so (stored-only) or, for the live button, is the live 90 days.
                 use_archive = bool(_local_env_id) and engine.shared_capability_allowed(
                     _local_env_id, engine_owner, "view_archive", caller_issuer=_issuer_from_headers(self.headers))
+                actor_id, actor_state, lookup_at = None, "not_permitted", None
+                if use_archive:
+                    item = audit_store.latest_config_snapshot_item(_local_env_id, "opa_principal_status", f"opa_user:{user_id}")
+                    if item is None:
+                        actor_state = "no_snapshot"
+                    else:
+                        lookup_at = item["captured_at"]
+                        okta_id = (item["object"] or {}).get("okta_id") if item["found"] and isinstance(item["object"], dict) else None
+                        if isinstance(okta_id, str) and okta_id:
+                            try:
+                                actor_id, actor_state = engine.validate_resource_id(okta_id, "actor id"), "snapshot"
+                            except ValueError:
+                                actor_state = "not_in_snapshot"
+                        else:
+                            actor_state = "not_in_snapshot"
+                actor = {"state": actor_state, "lookup_at": lookup_at}
+                if not live:
+                    if actor_id is None:
+                        evidence = {"results": engine.access_evidence_unread(resources, actor_state), "coverage": {"archive": None}}
+                    else:
+                        evidence = engine.find_access_evidence(None, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive, live=False)
+                    return self._send_json(200, {**evidence, "live": False, "actor": actor})
+                if not _require_okta_client(self._send_json, local_okta_client):
+                    return
+                lookup = "snapshot"
+                if actor_id is None:
+                    # The one live lookup: System Log's actor.id is the Okta identity id, not this PAM user's own -- see resolve_okta_actor_id.
+                    actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
+                    lookup = "okta_user_lookup"
                 evidence = engine.find_access_evidence(
                     local_okta_client, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive)
-                return self._send_json(200, evidence)
+                self._log_audit_event(actor_email, actor_sub, "access.live_check", {
+                    "name": _local_env_name, "resources": len(resources), "archive_used": bool(use_archive), "actor_lookup": lookup})
+                return self._send_json(200, {**evidence, "live": True, "actor": {**actor, "state": "snapshot" if lookup == "snapshot" else "okta_lookup"}})
 
             return self._send_json(404, {"error": "not found"})
         except _RequestAborted:

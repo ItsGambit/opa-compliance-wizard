@@ -95,6 +95,9 @@ function Footer({ info, now }: { info: ResourceAccessInfo; now: number }) {
       <p className="xp-evidence-foot">{evidenceFooter(info, now)}</p>
       {note && <p className="xp-evidence-foot">{note}</p>}
       {info.newer_than_sync && <p className="xp-evidence-foot xp-flag">Includes activity newer than the last sync, found in the live System Log.</p>}
+      {info.live_checked === false && info.source !== 'none' && (
+        <p className="xp-evidence-foot">Includes activity up to the last sync{info.last_synced_at ? ` at ${formatDateTime(info.last_synced_at)}` : ''}. Newer activity is not included: use Check since last sync.</p>
+      )}
       {info.live_error && <p className="xp-evidence-foot xp-flag">The newest events could not be checked: {info.live_error}. This is the archive only.</p>}
     </>
   )
@@ -109,6 +112,10 @@ function TargetAccess({ lookup, target, now }: { lookup: AccessLookup; target: T
   if (!info) return <span className="xp-mute italic">Unknown: no result was returned for this resource</span>
   if (!info.supported) return <span className="xp-mute italic">Not tracked: the System Log does not record access for this resource type</span>
   const covered = describeEventTypes(info.event_types)
+  if (info.source === 'none') {
+    // Nothing was read (5.66.0, stored reads): say what is missing; "no events" here is not "never used".
+    return <span className="text-warn">Unknown: not read. {archiveNote(info) ?? 'No archive answer is available yet.'}</span>
+  }
   if (info.events.length === 0 && info.ambiguous) {
     return (
       <div>

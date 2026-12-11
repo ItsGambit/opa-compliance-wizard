@@ -2626,6 +2626,28 @@ def latest_config_snapshot(environment_id, kind, as_of=None, with_items=True, on
     return get_config_snapshot(environment_id, row["snapshot_id"], with_items) if row else None
 
 
+def latest_config_snapshot_item(environment_id, kind, item_key):
+    """One object of the newest successful snapshot of `kind`, without reading the others (5.66.0: the Users view takes a person's
+    Okta id from the lookup snapshot without walking all of it). Returns {"snapshot_id", "captured_at", "found": bool, "object"} or
+    None when there is no successful snapshot of that kind. `found` False = the snapshot exists but holds no such item. One indexed read."""
+    conn = _get_connection()
+    row = conn.execute(
+        "SELECT snapshot_id, captured_at FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' "
+        "ORDER BY captured_at DESC, snapshot_id DESC LIMIT 1", (environment_id, kind)).fetchone()
+    if row is None:
+        return None
+    out = {"snapshot_id": row["snapshot_id"], "captured_at": row["captured_at"], "found": False, "object": None}
+    item = conn.execute("SELECT json FROM config_snapshot_items WHERE snapshot_id = ? AND environment_id = ? AND item_key = ?",
+                        (row["snapshot_id"], environment_id, item_key)).fetchone()
+    if item is not None:
+        try:
+            out["object"] = json.loads(item["json"])
+            out["found"] = True
+        except ValueError:
+            pass
+    return out
+
+
 def diff_config_snapshots(environment_id, older_id, newer_id):
     """added / removed / changed objects between two snapshots of the same kind
     (and environment). `changed` lists the keys whose canonical JSON differs,
