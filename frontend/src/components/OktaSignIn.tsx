@@ -4,16 +4,10 @@ import { createOktaKey, fetchOktaKeyState, isStepUpRequired, promoteOktaKey, tes
 import { toast } from '../hooks/useToast'
 import type { OktaAuthMethod, OktaKeySlot, OktaTestReport } from '../types'
 import { beginStepUp } from '../utils/stepUp'
+import { KEY_REMINDER_DAYS, keyAgeDays } from '../utils/oktaKey'
 
 /** 5.64.0: the Okta sign-in choice of an environment: the API token (the default and the simpler way) or an OIDC app that is read-only by
  * scope. Shown inside the environment form; the key panel needs the environment to exist (the key belongs to it). */
-
-export const KEY_REMINDER_DAYS = 365
-
-export function keyAgeDays(created: string | undefined, now = Date.now()): number | null {
-  const t = created ? Date.parse(created) : NaN
-  return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86_400_000)) : null
-}
 
 const RESULT_TEXT: Record<string, string> = {
   ok: 'Works', missing_scope: 'Missing scope', forbidden: 'Okta refused', not_available: 'Not offered here', error: 'Error',

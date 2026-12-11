@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OktaTestReport, SettingsEnvironment } from '../types'
 import { EnvironmentForm } from './EnvironmentForm'
-import { KEY_REMINDER_DAYS, OktaKeyPanel, OktaTestTable, keyAgeDays } from './OktaSignIn'
+import { OktaKeyPanel, OktaTestTable } from './OktaSignIn'
+import { KEY_REMINDER_DAYS, keyAgeDays } from '../utils/oktaKey'
 
 vi.mock('../api/client', async () => {
   const actual = await vi.importActual<typeof import('../api/client')>('../api/client')
