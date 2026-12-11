@@ -98,7 +98,7 @@ def test_capture_validation_and_missing_credentials(matrix_server, monkeypatch):
                                       "okta_url": "", "okta_api_token": ""}, owner=OWNER_A, environment_id=env_id)
     _call(base_url, "POST", url, {"kind": "okta_admins"}, _who(OWNER_A))
     job = _wait_capture(serve, env_id)
-    assert job["status"] == "error" and "No Okta URL/API token" in job["error"]
+    assert job["status"] == "error" and "No Okta URL and API token" in job["error"]
 
 
 def test_a_second_capture_while_one_runs_is_refused_not_queued(matrix_server, monkeypatch):

@@ -93,6 +93,8 @@ export interface RouteVocabulary {
 }
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+/** A real calendar day: 2026-02-31 has the right shape but is no date (L7, 5.64.0). */
+const isRealDay = (s: string): boolean => DAY_PATTERN.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s
 const REPORT_KEY_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
 
 export function defaultRoute(vocab: RouteVocabulary): AppRoute {
@@ -140,7 +142,7 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     // A report key is only read behind an EXPLICIT browse segment -- an
     // unknown sub-tab must not let its trailing segment through as a key.
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
-    if (route.reportKey) { const q = queryOf(hash); const from = q.get('from'); const to = q.get('to'); if (from && to && DAY_PATTERN.test(from) && DAY_PATTERN.test(to) && from <= to) route.reportRange = { from, to } }
+    if (route.reportKey) { const q = queryOf(hash); const from = q.get('from'); const to = q.get('to'); if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to } }
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
@@ -165,7 +167,7 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) {
       const path = route.reportKey ? `${base}/${encodeURIComponent(route.reportKey)}` : base
       const rr = route.reportKey ? route.reportRange : null
-      if (rr && DAY_PATTERN.test(rr.from) && DAY_PATTERN.test(rr.to)) return `${path}?from=${rr.from}&to=${rr.to}`
+      if (rr && isRealDay(rr.from) && isRealDay(rr.to)) return `${path}?from=${rr.from}&to=${rr.to}`
       return route.criterion && (CRITERIA as readonly string[]).includes(route.criterion) ? `${path}?criterion=${route.criterion}` : path
     }
     return base

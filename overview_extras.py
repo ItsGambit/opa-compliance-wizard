@@ -45,6 +45,13 @@ CHURN_DAYS = 30  # the window is capped: never more than this many days are read
 CHURN_TYPES = ("user.lifecycle.create", "user.lifecycle.delete.completed")
 
 
+# One grouped read on the (environment, event type, published) index: the plan is pinned with INDEXED BY (SQLite otherwise picked an index with no time
+# column and read every lifecycle event ever archived), and a test checks it with EXPLAIN QUERY PLAN.
+CHURN_SQL = ("SELECT substr(published, 1, 10) AS d, event_type, COUNT(*) AS n FROM events INDEXED BY idx_events_env_type_published WHERE environment_id = ? "
+             "AND event_type IN (?, ?) AND published >= ? AND published <= ? "
+             "AND (outcome_result IS NULL OR outcome_result = '' OR outcome_result = 'SUCCESS') GROUP BY d, event_type")
+
+
 def user_churn(environment_id, end, has_archive, days=CHURN_DAYS):
     """Okta user churn from the archive (5.64.0): users created and deleted per UTC day for the last `days` days,
     and today's two numbers. Counts only, no names. One grouped read on the (environment, event type, published)
@@ -60,11 +67,7 @@ def user_churn(environment_id, end, has_archive, days=CHURN_DAYS):
     created = dict.fromkeys(labels, 0)
     deleted = dict.fromkeys(labels, 0)
     conn = audit_store._get_connection()
-    marks = ",".join("?" for _ in CHURN_TYPES)
-    sql = (f"SELECT substr(published, 1, 10) AS d, event_type, COUNT(*) AS n FROM events WHERE environment_id = ? "
-           f"AND event_type IN ({marks}) AND published >= ? AND published <= ? "
-           f"AND (outcome_result IS NULL OR outcome_result = '' OR outcome_result = 'SUCCESS') GROUP BY d, event_type")
-    for r in conn.execute(sql, (environment_id, *CHURN_TYPES, since, until)):
+    for r in conn.execute(CHURN_SQL, (environment_id, *CHURN_TYPES, since, until)):
         target = created if r["event_type"] == CHURN_TYPES[0] else deleted
         if r["d"] in target:
             target[r["d"]] = r["n"]

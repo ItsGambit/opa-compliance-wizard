@@ -1356,6 +1356,9 @@ def _launch_claimed_sync(env_id, env_name, ingestion_scope, owner, trigger, acto
         # escapes the scheduler tick and skips every other environment.
         return _refuse(str(exc))
     if not engine.has_okta_credential(creds):
+        if (creds.get("okta_auth") or "token") == "oidc":
+            return _refuse("This environment signs in to Okta with an OIDC app, but its Okta URL, Client ID or key is missing. Open Settings, Environments, "
+                           "and finish the setup (create the key and test the connection).")
         return _refuse("No Okta URL/API token configured for this environment.")
     try:
         okta_client = engine.okta_client_for(creds)
@@ -1487,7 +1490,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
     try:
         creds = engine.get_environment_credentials_by_id(env_id, owner=owner)
         if kind not in ("mfa_aggregates", "ad_accounts") and not engine.has_okta_credential(creds):
-            raise ValueError("No Okta URL/API token configured for this environment.")
+            raise ValueError("No Okta URL and API token (or OIDC app key) is configured for this environment.")
         okta_client = engine.okta_client_for(creds) if engine.has_okta_credential(creds) else None
         if kind == "mfa_aggregates":
             import signin_mfa
@@ -2093,7 +2096,7 @@ def _refresh_part_okta(job, ctx):
         job.finish(part, "error", f"The saved credentials could not be read: {exc} Nothing was changed.")
         return
     if okta_client is None:
-        job.finish(part, "skipped", "No Okta URL or API token is configured for this environment, so the Okta scan did not run.")
+        job.finish(part, "skipped", "No Okta URL and API token (or OIDC app key) is configured for this environment, so the Okta scan did not run.")
         for sub in wanted:
             job.set_sub(sub, "skipped")
         return
@@ -3765,9 +3768,15 @@ class Handler(SimpleHTTPRequestHandler):
         creds = engine.get_environment_credentials_by_id(env_id, owner=engine_owner)
         creds = {**creds, "okta_auth": "oidc"}
         try:
+            okta_check._claim(env_id)     # the promotion's own test counts against the same cooldown as the Test button (L4)
+        except okta_check.TooSoon as exc:
+            return 429, {"error": f"A test ran a moment ago. Try again in {exc.wait} seconds.", "retry_after": exc.wait}
+        try:
             result = okta_check.run(creds, env_id, key="pending")
         except Exception as exc:   # never let the promotion run on an unfinished test
             return 502, {"error": "The pending key could not be tested.", "detail": type(exc).__name__}
+        finally:
+            okta_check._release(env_id)
         sign_in = result.get("sign_in") or {}
         if sign_in.get("result") != "ok" or (result.get("grants") or {}).get("result") == "blocked":
             return 409, {"error": "The pending key did not get a token, so it was not promoted.", "test": result}

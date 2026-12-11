@@ -79,7 +79,7 @@ The API token stays the simpler way and needs nothing below. If you would rather
 each environment can choose it in Settings, Environments, "How the tool signs in to Okta". An app is limited by the **scopes** it is granted, not by
 the role of the person who made it, so it can read what you want and still be unable to change anything.
 
-What you do in Okta (a Super Administrator does the scope step, because only a Super Administrator can grant scopes to an app):
+What you do in Okta (a Super Administrator does the scope step; Okta's documentation says only a Super Administrator can grant scopes to an app):
 
 1. **Applications, Create App Integration, API Services.** Name it (for example "OPA Compliance Wizard, read only"). Under General, Client Credentials,
    check that **Demonstrating Proof of Possession (DPoP) is off** for the app: the tool does not use DPoP and says so if Okta requires it.
@@ -92,11 +92,11 @@ What you do in Okta (a Super Administrator does the scope step, because only a S
    **Never grant a scope ending in `.manage`.** The tool never asks for one, and refuses to run while the app has been granted one.
 5. **Admin roles** on the app: **Read-only Administrator** is the minimum. It reads everything except the group push mappings and the admin role
    assignments; those two features then say "Okta refused this read" and the rest keeps working. **Super Administrator** reads everything. Even then the
-   app can only read: the scopes, not the role, stop any change (tested: a write was refused while the app held Super Administrator).
+   app can only read: the scopes, not the role, stop any change (tested: a write was refused while the app held Super Administrator and read scopes only; an app that has been granted a `.manage` scope and holds a role allowed to make that change could make it).
 
 **Say this plainly to whoever approves it.** The tool never requests a write scope. Whether the *key* could be used to write depends on what the app
 has been granted in Okta: a key that leaks can ask for any scope the app holds. So keep the app to the read scopes above. The tool reads the app's own
-grants (needs `okta.appGrants.read`, which Okta lets only a Super Administrator app read) in the connection test and once a day, and refuses to run if it
+grants (needs `okta.appGrants.read`, which Okta let a Super Administrator app read and refused to a Read-only Administrator app; other roles were not tested) in the connection test and once a day, and refuses to run if it
 sees a write scope. With Read-only Administrator it cannot read them and says "Could not check this app's granted scopes (its role cannot read them).
 Make sure it has only read scopes." That is a warning, not an error. Okta's organisation setting **"Public client app admins"** is documented to assign the Super
 Administrator role to an app automatically once scopes are granted; this has not been tested here, so check the app's roles after you grant the scopes.

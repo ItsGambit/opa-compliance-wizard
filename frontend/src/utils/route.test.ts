@@ -143,6 +143,8 @@ describe('report range (5.64.0)', () => {
     expect(parseRoute('#/reports/browse/provisioning?from=bad&to=2026-12-10', vocab).reportRange).toBeUndefined()
     expect(parseRoute('#/reports/browse/provisioning?from=2026-12-11&to=2026-12-10', vocab).reportRange).toBeUndefined()
     expect(parseRoute('#/reports/browse?from=2026-12-10&to=2026-12-10', vocab).reportRange).toBeUndefined()
+    expect(parseRoute('#/reports/browse/provisioning?from=2026-02-31&to=2026-03-01', vocab).reportRange).toBeUndefined()      // L7: impossible days
+    expect(parseRoute('#/reports/browse/provisioning?from=2026-13-01&to=2026-13-02', vocab).reportRange).toBeUndefined()
     expect(sameRoute(r, { ...r, reportRange: { from: '2026-12-09', to: '2026-12-10' } })).toBe(false)
   })
 })

@@ -1091,9 +1091,14 @@ def known_secret_values():
         return list(KNOWN_SECRET_VALUES)
 
 
+# 5.64.0: stored beside the secrets but not secret themselves: they are not registered for redaction (a client id or a date in a log line is not a leak)
+NON_SECRET_KEYRING_FIELDS = frozenset({"okta_client_id", "okta_auth", "okta_oidc_key_created", "okta_oidc_pending_created"})
+
+
 def keyring_set(storage_name, field, value):
     _require_keyring()
-    _remember_secret(value)
+    if field not in NON_SECRET_KEYRING_FIELDS:
+        _remember_secret(value)
     keyring.set_password(_keyring_service(storage_name), field, value)
 
 
@@ -1142,7 +1147,8 @@ def keyring_get(storage_name, field):
     for prefix in (KEYRING_SERVICE_PREFIX, _LEGACY_KEYRING_SERVICE_PREFIX):
         value = _keyring_get_raw(_keyring_service(storage_name, prefix), field)
         if value is not None:
-            _remember_secret(value)
+            if field not in NON_SECRET_KEYRING_FIELDS:
+                _remember_secret(value)
             return value
     return None
 
@@ -1379,6 +1385,7 @@ def upsert_environment(name, fields, owner=LOCAL_OWNER_KEY, is_admin=False, envi
         if method not in OKTA_AUTH_METHODS:
             raise ValueError("okta_auth must be 'token' or 'oidc'.")
         okta_auth_values["okta_auth"] = method
+    clear_client_id = "okta_client_id" in fields and not (fields.get("okta_client_id") or "").strip()   # sent blank on purpose (the form shows the stored id): remove it
     if (fields.get("okta_client_id") or "").strip():
         okta_auth_values["okta_client_id"] = okta_oidc.validate_client_id(fields["okta_client_id"])
     secret_values.update(okta_auth_values)
@@ -1458,6 +1465,11 @@ def upsert_environment(name, fields, owner=LOCAL_OWNER_KEY, is_admin=False, envi
             if value:  # blank + already exists -> leave the previously stored secret alone
                 written[(target_id, field)] = None if is_create else keyring_get(target_id, field)
                 keyring_set(target_id, field, value)
+        if clear_client_id and not is_create:
+            old = keyring_get(target_id, "okta_client_id")
+            if old:
+                written[(target_id, "okta_client_id")] = old
+                keyring_delete(target_id, "okta_client_id")
     except BaseException:
         _undo_keyring_writes(written)
         _undo_environment_row(conn, target_id, is_create, previous_row, written_row)
@@ -2569,6 +2581,22 @@ class OktaApiError(Exception):
         super().__init__(_api_error_message(status, url, body))
 
 
+class OktaSignInError(OktaApiError):
+    """5.64.0: the OIDC sign-in failed before a call could be made (the token endpoint did not answer, the key was refused, the app holds a write
+    scope). It IS an OktaApiError, so every place that degrades one section when Okta refuses a call (status 401, or "network" for an outage)
+    degrades the same way for an OIDC environment as for an API token. `code` and `message` are okta_oidc.OidcError's."""
+
+    def __init__(self, oidc_error):
+        code = getattr(oidc_error, "code", "")
+        super().__init__(API_STATUS_NETWORK if code == "network" else 401, "okta sign-in", oidc_error.message)
+        self.code = code
+        self.message = oidc_error.message
+        self.oidc_error = oidc_error
+
+    def __str__(self):
+        return self.message
+
+
 _CHALLENGE_PARAM = re.compile(r'(\w+)="([^"]{0,200})"')
 
 
@@ -2961,7 +2989,7 @@ def _vendor_retry_fields(error_cls, url, attempt, **extra):
 
 
 def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiError, return_headers=False,
-                      idempotent=None, rate_limit_wait=True, allow_methods=READ_METHODS, form=None):
+                      idempotent=None, rate_limit_wait=True, allow_methods=READ_METHODS, form=None, public_only=False):
     """Shared retrying HTTP-JSON helper used by both OpaClient and
     OktaClient, so the retry/backoff logic lives in exactly one place.
     Tracks x-ratelimit-* response headers per host and proactively waits
@@ -3026,7 +3054,7 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
             waited += _wait_if_rate_limited(url) or 0.0
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with _SAFE_OPENER.open(req, timeout=REQUEST_TIMEOUT_SECS) as resp:
+            with (_PUBLIC_OPENER if public_only else _SAFE_OPENER).open(req, timeout=REQUEST_TIMEOUT_SECS) as resp:
                 _record_rate_limit(url, resp.headers)
                 resp_headers = resp.headers
                 raw = resp.read()
@@ -3065,6 +3093,9 @@ def http_json_request(method, url, headers=None, body=None, error_cls=OpaApiErro
                 raise _attach_challenge(error_cls(e.code, url, raw_body), e.headers) from None  # the caller refreshes its token and tries once more; it logs if that fails too
             raise _attach_challenge(_vendor_failed(error_cls, url, e.code, raw_body, max(error_attempt, 1)), e.headers) from None
         except urllib.error.URLError as e:
+            if isinstance(e.reason, _BlockedAddress):     # never retried: the host is not a public address, nothing was sent
+                _observe_vendor(error_cls, "network")
+                raise _vendor_failed(error_cls, url, API_STATUS_NETWORK, "_BlockedAddress: the host is not a public address", 1) from None
             if idempotent or _is_connect_phase_error(e.reason):
                 error_attempt += 1
                 if error_attempt <= MAX_RETRIES:
@@ -3454,19 +3485,56 @@ class OpaClient:
 
 
 
-def _okta_host_is_public(host):
-    """False when the Okta URL's host resolves to a loopback, private, link-local or otherwise non-public address (5.64.0): the sign-in and
-    the connection test must not turn a saved Okta URL into a way to probe internal services."""
+class _BlockedAddress(OSError):
+    """5.64.0: the Okta URL's host is not a public address (or could not be looked up). Nothing was sent."""
+
+
+def _resolve_public_address(host, port=443):
+    """Looks `host` up ONCE and returns the first address, after checking that EVERY address it resolved to is a global (public) one:
+    loopback, private, link-local, 100.64.0.0/10, multicast, reserved and unspecified addresses all fail `is_global`. A failed lookup also
+    fails (closed). The caller connects to the address returned here, never to the name again, so a resolver that answers differently the
+    second time (DNS rebinding) cannot send the request to an internal host."""
     import ipaddress
     try:
-        infos = socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return True   # cannot resolve: the request itself will fail with a clear network error
+        raise _BlockedAddress("The Okta URL's host could not be looked up, so nothing was sent.") from None
+    ips = []
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-            return False
-    return True
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        except ValueError:
+            raise _BlockedAddress("The Okta URL's host gave an address that could not be read, so nothing was sent.") from None
+        if not ip.is_global or ip.is_multicast or ip.is_unspecified:
+            raise _BlockedAddress("The Okta URL points to an address inside this network, so nothing was sent.")
+        ips.append(str(ip))
+    if not ips:
+        raise _BlockedAddress("The Okta URL's host gave no address, so nothing was sent.")
+    return ips[0]
+
+
+class _PublicOnlyHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS to the address that was checked (see _resolve_public_address); the certificate is still verified against the host NAME."""
+
+    def connect(self):
+        ip = _resolve_public_address(self.host, self.port)
+        sock = socket.create_connection((ip, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class _PublicOnlyHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicOnlyHTTPSConnection, req, context=self._context)
+
+
+_PUBLIC_OPENER = urllib.request.build_opener(_NoCrossHostRedirectHandler, _PublicOnlyHTTPSHandler)
+
+
+def check_okta_host_is_public(org_url):
+    """Raises _BlockedAddress when the Okta URL's host is not public (or cannot be looked up). Used to stop early with a clear message;
+    the connection itself is pinned separately (_PublicOnlyHTTPSConnection), so this check is not what the guarantee rests on."""
+    host = urllib.parse.urlsplit(org_url.rstrip("/")).hostname or ""
+    _resolve_public_address(host)
 
 
 def _okta_client_credentials_exchange(org_url, form):
@@ -3477,12 +3545,18 @@ def _okta_client_credentials_exchange(org_url, form):
     url = base + okta_oidc.TOKEN_PATH
     if url != base + "/oauth2/v1/token":       # runtime pin: no other URL can ever be sent a POST by this function
         raise okta_oidc.OidcError("token_error", "internal error: unexpected token URL")
-    host = urllib.parse.urlsplit(base).hostname or ""
-    if not _okta_host_is_public(host):
-        raise okta_oidc.OidcError("blocked_host", "The Okta URL points to an address inside this network, so the tool did not send the sign-in there. "
-                                                  "Use your Okta organisation's address (for example https://your-org.okta.com).")
-    return http_json_request("POST", url, form=form, error_cls=OktaApiError, idempotent=False, rate_limit_wait=False,
-                             allow_methods=frozenset({"POST"}))
+    blocked = okta_oidc.OidcError("blocked_host", "The Okta URL points to an address inside this network (or could not be looked up), so the tool did not "
+                                                  "send the sign-in there. Use your Okta organisation's address (for example https://your-org.okta.com).")
+    try:
+        check_okta_host_is_public(base)
+        return http_json_request("POST", url, form=form, error_cls=OktaApiError, idempotent=False, rate_limit_wait=False,
+                                 allow_methods=frozenset({"POST"}), public_only=True)
+    except _BlockedAddress:
+        raise blocked from None
+    except OktaApiError as exc:
+        if exc.status == API_STATUS_NETWORK and "_BlockedAddress" in str(exc.body):
+            raise blocked from None
+        raise
 
 
 def okta_client_for(creds, allow_methods=READ_METHODS):
@@ -3497,9 +3571,17 @@ def okta_client_for(creds, allow_methods=READ_METHODS):
         base = creds["okta_url"].rstrip("/")
         cid = creds["okta_client_id"]
 
-        def grants_fetch(bearer):   # the app's own grants (GET): the daily check that no write scope has been granted to it
-            return http_json_request("GET", f"{base}/api/v1/apps/{_path_id(cid)}/grants", headers={"Authorization": bearer}, error_cls=OktaApiError,
-                                     allow_methods=READ_METHODS)
+        def grants_fetch(bearer):   # the app's own grants (GET, every page): the daily check that no write scope has been granted to it
+            path = f"/api/v1/apps/{_path_id(cid)}/grants"
+            items, seen, nxt = [], {path}, path
+            for _ in range(50):
+                page, headers = http_json_request("GET", base + nxt, headers={"Authorization": bearer}, error_cls=OktaApiError, allow_methods=READ_METHODS,
+                                                  return_headers=True)
+                items.extend(x for x in page if isinstance(x, dict)) if isinstance(page, list) else None
+                nxt = _next_page_path(base, headers, seen, OktaApiError, path)
+                if not nxt:
+                    break
+            return items
         auth = okta_oidc.OidcAuth(creds["okta_url"], cid, lambda: keyring_get(env_id, "okta_oidc_private_key"),
                                   _okta_client_credentials_exchange, grants_fetch=grants_fetch)
         return OktaClient(creds["okta_url"], None, allow_methods=allow_methods, auth=auth)
@@ -3535,16 +3617,20 @@ class OktaClient:
 
     def request(self, method, path, body=None, return_headers=False, idempotent=None, _retried_auth=False):
         url = self.base_url + path
-        header = self.auth.header()
+        try:
+            header = self.auth.header()
+        except okta_oidc.OidcError as exc:   # a sign-in failure is an Okta failure like any other (M2, 5.64.0)
+            raise OktaSignInError(exc) from None
         headers = {"Authorization": header}
         allowed = getattr(self, "allow_methods", READ_METHODS)
+        public_only = bool(getattr(self, "public_only", False))   # the connection test sets it: connect only to a public address
         if not self.auth.oidc:
             return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
-                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed)
+                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed, public_only=public_only)
         defer = _DEFER_401.set(not _retried_auth)   # a 401 is not final while one new token can still fix it
         try:
             return http_json_request(method, url, headers=headers, body=body, error_cls=OktaApiError,
-                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed)
+                                     return_headers=return_headers, idempotent=idempotent, allow_methods=allowed, public_only=public_only)
         except OktaApiError as e:
             if e.status == 401 and not _retried_auth:
                 log_event("WARN", None, "vendor.retrying", "An Okta access token was rejected (401); getting a new one and retrying once.")

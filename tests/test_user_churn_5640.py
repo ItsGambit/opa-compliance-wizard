@@ -63,8 +63,9 @@ def test_overview_carries_the_churn_and_has_no_names(db):
 
 def test_window_is_capped_and_uses_the_type_time_index(db):
     assert len(ox.user_churn(ENV, NOW, True, days=100000)["days"]) == ox.CHURN_DAYS
+
+
+def test_L2_the_churn_read_uses_the_type_and_time_index_on_the_real_query(db):
     conn = audit_store._get_connection()
-    plan = " ".join(r[3] for r in conn.execute(
-        "EXPLAIN QUERY PLAN SELECT substr(published,1,10), event_type, COUNT(*) FROM events WHERE environment_id=? AND event_type IN (?,?) "
-        "AND published>=? AND published<=? GROUP BY 1,2", (ENV, "a", "b", "x", "y")))
-    assert "idx_events_env_type_published" in plan
+    plan = " ".join(str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + ox.CHURN_SQL, (ENV, *ox.CHURN_TYPES, "2026-11-11T00:00:00.000Z", "2026-12-10T15:00:00.000Z")))
+    assert "idx_events_env_type_published" in plan and "published>" in plan.replace(" ", "")

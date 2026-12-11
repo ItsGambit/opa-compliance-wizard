@@ -125,15 +125,24 @@ sends only reads. What this does and does not guarantee:
   scopes include anything outside the read list (read from the token's own `scp` claim, then the response; a response with neither is refused) is
   never used.
 * **Read-only is a property of the tool, not of the key.** A key that leaks (credential store, backup, memory) can ask Okta for any scope the app has been
-  granted, and an app that holds the Super Administrator role and a `.manage` grant could then change your Okta. The control is in Okta: grant the app
-  read scopes only. The tool reads the app's own grants in the connection test and once a day and refuses to run while it sees a write scope, but Okta lets only
-  a Super Administrator app read them: with a smaller role it can only say it could not check. Only a Super Administrator can change the granted scopes,
-  and that is also the only case where a write grant could be used.
+  granted. If the app has been granted a write scope (`.manage`) and holds an admin role that is allowed to make that change (Super Administrator,
+  and in principle Organization, Group or App Administrator or a custom role with write permissions), whoever holds the key could make that change in
+  your Okta. The control is in Okta: grant the app read scopes only. The tool reads the app's own grants in the connection test and once a day and
+  refuses to run while it sees a write scope, but it can read them only when the app's role lets it (live-tested: Super Administrator can,
+  Read-only Administrator gets 403; no other role was tested), so with a smaller role it can only say it could not check. Only Read-only
+  Administrator and Super Administrator were tested against a real organisation. Okta's documentation says only a Super Administrator can grant scopes to
+  an app; that was not tested here, and nothing in the tool depends on it.
 * **The private key** is kept only in the server's credential store (an active key and a pending one), is never returned by any route, export, evidence
   package or support bundle, and is never logged (the log scrub and the support-bundle redactor remove private key blocks, tokens and assertions). The
   access token is held in memory only, for at most an hour. People an environment is shared with act through the server with its credential and never
   see the key; only its owner or an administrator can create or promote one (a fresh second factor, audited) or switch the sign-in method (audited).
-* **A refused sign-in never falls back to a stored API token.** The Okta URL must not resolve to a loopback, private or link-local address.
+* **A refused sign-in never falls back to a stored API token.**
+* **The Okta URL cannot be used to probe your network from the sign-in or the connection test.** For the OIDC token request and for every request
+  of "Test the Okta connection" (both sign-in methods), the host is looked up once, every address it gives must be a public one (loopback, private,
+  link-local, shared-address 100.64.0.0/10, multicast and reserved addresses are refused, and so is a host that cannot be looked up), and the
+  connection is made to that checked address (the certificate is still checked against the host name), so a name that later resolves
+  somewhere else cannot redirect the request. Ordinary reads during a sync and a refresh are not checked this way: a saved Okta URL is trusted
+  the way it always was (a laboratory server on a private address still works).
 * **Known limitations.** The key does not expire (the panel shows its age); revoking an Okta app or removing its public key is done in Okta, not by
   deleting the environment; rolling back to a version older than 5.64.0 and then deleting the environment there leaves the key in the credential store.
 

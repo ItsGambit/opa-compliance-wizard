@@ -189,7 +189,7 @@ def explain_token_error(status, body):
     if err == "consent_required" or err == "invalid_scope" or "invalid_scope" in low:
         return "invalid_scope", NONE_GRANTED_MESSAGE
     if err in ("invalid_client", "invalid_request") or status in (400, 401):
-        if "exp" in low or "iat" in low or "expired" in low or "clock" in low:
+        if re.search(r"\b(exp|iat|expired|clock)\b", low):      # whole words: "expected" or "explicit" in a key error is not a clock problem
             return "clock", ("Okta says the sign-in assertion is out of date. This server's clock may be wrong: check the time (NTP) and try again.")
         return "invalid_client", ("Okta did not accept the app's sign-in (" + (err or f"HTTP {status}") + "). The key in Okta does not match: paste the public key "
                                   "again, the whole JSON including \"kid\" (Client Credentials, Public keys). Also check the Client ID and that the app is active.")
@@ -215,6 +215,7 @@ _cache_lock = threading.Lock()
 _renew_locks = {}
 RETRIES = 3
 GRANTS_RECHECK_SECONDS = 24 * 3600          # the app's own grants are read at most once a day, when a token is renewed
+BLOCKED_RECHECK_SECONDS = 300               # an app blocked for a write grant is re-checked this soon: fixing the grant in Okta needs no restart
 _grants_state = {}                          # key -> {"at": time, "blocked": OidcError | None}
 RETRY_PAUSE_SECONDS = 1.0
 
@@ -275,16 +276,28 @@ class OidcAuth:
         with self._lock:
             with _cache_lock:
                 _cache.pop(self._key, None)
+                _grants_state.pop(self._key, None)      # a fresh test forgets an earlier block, as the docstring says (M1)
             entry = self._fetch()
             with _cache_lock:
                 _cache[self._key] = entry
         return list(entry["scopes"])
 
+    def record_grants_blocked(self, exc):
+        """The connection test found a write grant: the engine refuses too, until the grants are re-read (a few minutes, or the next test)."""
+        with _cache_lock:
+            _grants_state[self._key] = {"at": self._clock(), "blocked": exc}
+
     def _token(self):
         now = self._clock()
         with _cache_lock:
             entry = _cache.get(self._key)
-            blocked = (_grants_state.get(self._key) or {}).get("blocked")
+            state = _grants_state.get(self._key) or {}
+            blocked = state.get("blocked")
+            if blocked is not None and now - state.get("at", now) >= BLOCKED_RECHECK_SECONDS:
+                # time to look again: forget the block and the cached token, so the renewal below reads the grants (M1)
+                _grants_state.pop(self._key, None)
+                _cache.pop(self._key, None)
+                entry, blocked = None, None
         if blocked is not None:
             raise blocked
         if entry and entry["expires_at"] - now > RENEW_BEFORE_SECONDS:

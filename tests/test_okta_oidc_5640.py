@@ -359,6 +359,7 @@ def test_the_only_post_an_oidc_client_ever_sends_is_the_token_request(pem, monke
             return Resp(json.dumps({"expires_in": 3600, "access_token": make_token(list(oo.ALLOWED_SCOPES))}).encode())
         return Resp(b"[]")
     monkeypatch.setattr(engine._SAFE_OPENER, "open", fake_open)
+    monkeypatch.setattr(engine._PUBLIC_OPENER, "open", fake_open)         # the token request is pinned to a public address
     client = engine.OktaClient(ORG, None, auth=oo.OidcAuth(ORG, CLIENT, lambda: pem, engine._okta_client_credentials_exchange))
     client.request("GET", "/api/v1/users")
     client.request("GET", "/api/v1/groups")
@@ -519,3 +520,247 @@ def test_okta_auth_defaults_to_token_and_ignores_unknown_values(ring):
     assert engine._okta_auth_settings("e4")["okta_auth"] == "token"
     ring[("e4", "okta_auth")] = "bogus"
     assert engine._okta_auth_settings("e4")["okta_auth"] == "token"
+
+
+# ---- review fixes (5.64.0 code and security review) ----------------------------------------------------------------------
+class Clock:
+    def __init__(self, t=1_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def test_M1_a_blocked_app_is_checked_again_when_the_grant_is_fixed_without_a_restart(pem):
+    grants = [{"scopeId": "okta.users.read", "status": "ACTIVE"}, {"scopeId": "okta.apps.manage", "status": "ACTIVE"}]
+    clock = Clock()
+    a = oo.OidcAuth(ORG, CLIENT, lambda: pem, Exchange(scp=list(oo.ALLOWED_SCOPES)), clock=clock, sleep=lambda s: None, grants_fetch=lambda bearer: grants)
+    with pytest.raises(oo.OidcError):
+        a.header()
+    del grants[1]                                  # the admin removes the write grant in Okta
+    with pytest.raises(oo.OidcError):
+        a.header()                                 # still inside the short interval: refused
+    clock.t += oo.BLOCKED_RECHECK_SECONDS + 1
+    assert a.header().startswith("Bearer ")        # re-read: runs again
+
+
+def test_M1_a_fresh_test_forgets_the_block_and_the_table_never_says_grants_ok_while_features_fail(pem, monkeypatch):
+    import okta_apps_policies
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: None)
+    grants = [{"scopeId": s, "status": "ACTIVE"} for s in oo.ALLOWED_SCOPES] + [{"scopeId": "okta.apps.manage", "status": "ACTIVE"}]
+    auth_ = oo.OidcAuth(ORG, CLIENT, lambda: pem, Exchange(scp=list(oo.ALLOWED_SCOPES)), sleep=lambda s: None, grants_fetch=lambda bearer: grants)
+    with pytest.raises(oo.OidcError):
+        auth_.header()                             # blocked by the daily check
+
+    class C:
+        def request(self, method, path, **kw):
+            auth_.header()                         # what the real client does first
+            return grants if "/grants" in path else []
+    del grants[-1]                                 # fixed in Okta; now the admin presses Test
+    res = okta_check.run(_oidc_creds(), "e", client_factory=lambda creds, key: (C(), auth_))
+    assert res["grants"]["result"] == "ok"
+    assert res["ok"] is True and all(r["result"] in ("ok", "not_available") for r in res["features"])
+    assert not any("write_scope" in str(r) or "allow changes" in r["message"] for r in res["features"])
+
+
+def test_M1_a_test_that_finds_a_write_grant_blocks_the_engine_too(pem):
+    grants = [{"scopeId": s, "status": "ACTIVE"} for s in oo.ALLOWED_SCOPES] + [{"scopeId": "okta.apps.manage", "status": "ACTIVE"}]
+    auth_ = oo.OidcAuth(ORG, CLIENT, lambda: pem, Exchange(scp=list(oo.ALLOWED_SCOPES)), sleep=lambda s: None)
+
+    class C:
+        def request(self, method, path, **kw):
+            return grants
+    res = okta_check.run(_oidc_creds(), "e", client_factory=lambda creds, key: (C(), auth_))
+    assert res["grants"]["result"] == "blocked"
+    with pytest.raises(oo.OidcError) as e:
+        auth_.header()
+    assert e.value.code == "write_scope"
+
+
+def test_M2_a_token_endpoint_outage_during_a_refresh_is_an_okta_api_error_so_a_section_degrades(pem):
+    clock = Clock()
+    net = engine.OktaApiError("network", "u", "down")
+    ex = Exchange(scp=list(oo.ALLOWED_SCOPES), expires_in=60)
+    a = oo.OidcAuth(ORG, CLIENT, lambda: pem, ex, clock=clock, sleep=lambda s: None)
+    client = engine.OktaClient(ORG, None, auth=a)
+    a.header()                                     # one good token, which then expires
+    clock.t += 4000
+    ex.fail = [net, net, net]
+    with pytest.raises(engine.OktaApiError) as e:
+        client.request("GET", "/api/v1/users?limit=1")
+    assert isinstance(e.value, engine.OktaSignInError) and e.value.status == "network" and e.value.code == "network"
+    assert "could not get a sign-in" in str(e.value)
+    # the same handler a token environment relies on catches it
+    try:
+        client.request("GET", "/api/v1/users?limit=1") if ex.fail.extend([net, net, net]) is None else None
+    except engine.OktaApiError as again:
+        assert again.status == "network"
+    # a refused key is a 401 of the same kind, not a crash
+    ex.fail = [engine.OktaApiError(401, "u", json.dumps({"error": "invalid_client"}))]
+    with pytest.raises(engine.OktaApiError) as e2:
+        client.request("GET", "/api/v1/users?limit=1")
+    assert e2.value.status == 401 and e2.value.code == "invalid_client"
+    assert okta_check.classify(e2.value, True, "okta.users.read", False)[0] == "error"
+
+
+def test_L1_only_whole_words_make_a_clock_problem():
+    body = json.dumps({"error": "invalid_client", "error_description": "The key was expected to be explicit about the exponent"})
+    assert oo.explain_token_error(401, body)[0] == "invalid_client"
+    assert oo.explain_token_error(401, json.dumps({"error": "invalid_client", "error_description": "The exp claim is in the past"}))[0] == "clock"
+    assert oo.explain_token_error(401, json.dumps({"error": "invalid_client", "error_description": "iat is in the future"}))[0] == "clock"
+
+
+# M3: the address guard
+def _gai(*answers):
+    seq = list(answers)
+    calls = []
+
+    def fake(host, port, *a, **k):
+        calls.append(host)
+        r = seq.pop(0) if len(seq) > 1 else seq[0]
+        if isinstance(r, Exception):
+            raise r
+        return [(2, 1, 6, "", (ip, port)) for ip in r]
+    fake.calls = calls
+    return fake
+
+
+@pytest.mark.parametrize("ip", ["127.0.0.1", "10.0.0.5", "192.168.1.9", "169.254.169.254", "100.64.0.7", "0.0.0.0", "224.0.0.1", "::1", "fe80::1"])
+def test_M3_non_public_addresses_are_refused(monkeypatch, ip):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai([ip]))
+    with pytest.raises(engine._BlockedAddress):
+        engine._resolve_public_address("x.example.com")
+
+
+def test_M3_a_failed_lookup_fails_closed_and_one_bad_address_among_good_ones_refuses(monkeypatch):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(OSError("no")))
+    with pytest.raises(engine._BlockedAddress):
+        engine._resolve_public_address("x.example.com")
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(["93.184.216.34", "10.0.0.1"]))
+    with pytest.raises(engine._BlockedAddress):
+        engine._resolve_public_address("x.example.com")
+
+
+def test_M3_the_connection_goes_to_the_address_that_was_checked_not_to_a_second_lookup(monkeypatch):
+    gai = _gai(["93.184.216.34"], ["127.0.0.1"])           # the second answer is what a rebinding resolver would give
+    monkeypatch.setattr(engine.socket, "getaddrinfo", gai)
+    connected = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_connect(addr, timeout=None, source=None):
+        connected.append(addr)
+        raise Stop
+    monkeypatch.setattr(engine.socket, "create_connection", fake_connect)
+    conn = engine._PublicOnlyHTTPSConnection("rebind.example.com", 443)
+    with pytest.raises(Stop):
+        conn.connect()
+    assert connected == [("93.184.216.34", 443)] and len(gai.calls) == 1
+
+
+def test_M3_a_blocked_address_never_connects_and_is_never_retried(monkeypatch):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(["10.0.0.5"]))
+    made = []
+    monkeypatch.setattr(engine.socket, "create_connection", lambda *a, **k: made.append(a))
+    with pytest.raises(engine.OktaApiError) as e:
+        engine.http_json_request("GET", "https://internal.example.com/api/v1/users", error_cls=engine.OktaApiError, public_only=True)
+    assert e.value.status == "network" and "_BlockedAddress" in str(e.value.body) and not made
+
+
+def test_M3_the_exchange_turns_a_blocked_address_into_blocked_host_and_a_failed_lookup_too(monkeypatch):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(OSError("no")))
+    with pytest.raises(oo.OidcError) as e:
+        engine._okta_client_credentials_exchange("https://nowhere.example.com", {"a": "b"})
+    assert e.value.code == "blocked_host"
+
+
+@pytest.mark.parametrize("method", ["token", "oidc"])
+def test_M3_the_connection_test_refuses_an_internal_okta_url_for_both_methods(monkeypatch, method):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(["10.0.0.5"]))
+    sent = []
+    monkeypatch.setattr(engine, "http_json_request", lambda *a, **k: sent.append(a) or {})
+    creds = {"okta_auth": method, "okta_url": "https://internal.example.com", "okta_api_token": "00x", "okta_client_id": CLIENT, "environment_id": "e"}
+    res = okta_check.run(creds, "e")
+    assert res["ok"] is False and res["sign_in"]["code"] == "blocked_host" and res["features"] == [] and not sent
+
+
+def test_M3_the_test_client_is_pinned_to_public_addresses(monkeypatch):
+    monkeypatch.setattr(engine.socket, "getaddrinfo", _gai(["93.184.216.34"]))
+    seen = []
+    monkeypatch.setattr(engine, "http_json_request", lambda method, url, **kw: seen.append(kw.get("public_only")) or [])
+    import okta_apps_policies
+    monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: None)
+    okta_check.run({"okta_auth": "token", "okta_url": ORG, "okta_api_token": "00x"}, "e")
+    assert seen and all(seen)
+
+
+def test_L3_key_dates_and_the_client_id_are_not_registered_as_secrets(monkeypatch):
+    store = {}
+    monkeypatch.setattr(engine, "KEYRING_AVAILABLE", True)
+    monkeypatch.setattr(engine, "_require_keyring", lambda: None)
+    monkeypatch.setattr(engine.keyring, "set_password", lambda svc, f, v: store.__setitem__((svc, f), v))
+    monkeypatch.setattr(engine.keyring, "get_password", lambda svc, f: store.get((svc, f)))
+    before = set(engine.known_secret_values())
+    engine.keyring_set("env-l3", "okta_client_id", "0oaLowSecret1")
+    engine.keyring_set("env-l3", "okta_oidc_key_created", "2026-12-10T10:00:00Z")
+    engine.keyring_get("env-l3", "okta_client_id")
+    assert set(engine.known_secret_values()) == before
+    engine.keyring_set("env-l3", "okta_api_token", "00realsecretvalue")
+    assert "00realsecretvalue" in engine.known_secret_values()
+
+
+def test_L5_the_grants_read_follows_every_page(monkeypatch):
+    pages = {
+        "/api/v1/apps/%s/grants" % CLIENT: ([{"scopeId": "okta.users.read", "status": "ACTIVE"}], {"Link": '<https://example.okta.com/api/v1/apps/%s/grants?after=2>; rel="next"' % CLIENT}),
+        "/api/v1/apps/%s/grants?after=2" % CLIENT: ([{"scopeId": "okta.apps.manage", "status": "ACTIVE"}], {}),
+    }
+    import email.message
+
+    def fake(method, url, **kw):
+        body, h = pages[url.replace("https://example.okta.com", "")]
+        m = email.message.Message()
+        for k, v in h.items():
+            m[k] = v
+        return body, m
+    monkeypatch.setattr(engine, "http_json_request", fake)
+    monkeypatch.setattr(engine, "has_oidc_key", lambda e: True)
+    monkeypatch.setattr(engine, "keyring_get", lambda e, f: oo.generate_private_key_pem())
+    client = engine.okta_client_for({"okta_auth": "oidc", "okta_url": ORG, "okta_client_id": CLIENT, "environment_id": "e"})
+    got = client.auth._grants_fetch("Bearer x")
+    assert [g["scopeId"] for g in got] == ["okta.users.read", "okta.apps.manage"]
+    with pytest.raises(oo.OidcError):
+        oo.check_app_grants(got)
+
+
+def test_L4_the_promotion_test_counts_against_the_same_cooldown(monkeypatch):
+    import types
+    import server.serve as serve
+    stub = types.SimpleNamespace(_caller=lambda: ("k", "owner", "a@example.com", "sub"), _okta_env_owned=lambda name: ({"environment_id": "env-l4", "name": name}, None))
+    monkeypatch.setattr(engine, "pending_oidc_key_pem", lambda e: "pem")
+    monkeypatch.setattr(engine, "get_environment_credentials_by_id", lambda e, owner=None: {"okta_url": ORG})
+    ran = []
+    monkeypatch.setattr(okta_check, "run", lambda *a, **k: ran.append(1) or {"sign_in": {"result": "ok"}, "grants": {"result": "ok"}})
+    okta_check._release("env-l4")
+    okta_check._last_run.pop("env-l4", None)
+    okta_check._claim("env-l4")                       # the Test button just ran
+    okta_check._release("env-l4")
+    status, body = serve.Handler._exec_okta_oidc_key_promote(stub, {"name": "dev"}, False, True)
+    assert status == 429 and body["retry_after"] > 0 and not ran
+    okta_check._last_run.pop("env-l4", None)
+
+
+def test_L6_a_blank_client_id_removes_the_stored_one_and_an_absent_one_leaves_it(monkeypatch, tmp_audit_store, tmp_environments_file):
+    import audit_store
+    audit_store.run_migrations()
+    store = {("svc", "okta_client_id"): CLIENT}
+    deleted = []
+    monkeypatch.setattr(engine, "keyring_get", lambda e, f: store.get(("svc", f)))
+    monkeypatch.setattr(engine, "keyring_delete", lambda e, f: deleted.append(f) or store.pop(("svc", f), None))
+    monkeypatch.setattr(engine, "keyring_set", lambda e, f, v: store.__setitem__(("svc", f), v))
+    base = {"base_domain": "a.example.com", "team_name": "t", "key_id": "k", "key_secret": "s"}
+    name, env_id = engine.upsert_environment("l6", {**base, "okta_url": ORG, "okta_auth": "oidc", "okta_client_id": CLIENT}, owner="o-l6")
+    engine.upsert_environment("l6", {**base}, owner="o-l6", environment_id=env_id)
+    assert deleted == []                                           # not mentioned: untouched
+    engine.upsert_environment("l6", {**base, "okta_client_id": ""}, owner="o-l6", environment_id=env_id)
+    assert deleted == ["okta_client_id"] and ("svc", "okta_client_id") not in store

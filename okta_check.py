@@ -59,6 +59,8 @@ def _release(environment_id):
 
 def classify(exc, oidc, scope, needs_role):
     """(result, message) for a failed read."""
+    if isinstance(exc, (oo.OidcError, engine.OktaSignInError)):     # the sign-in itself failed: say so, not "Okta refused"
+        return "error", exc.message
     status = getattr(exc, "status", None)
     challenge = getattr(exc, "auth_challenge", None) or {}
     if status == 403 or status == 401:
@@ -71,8 +73,6 @@ def classify(exc, oidc, scope, needs_role):
         return "forbidden", "Okta refused this read. The admin who created the API token needs a role that can read this."
     if status in (404, 410) or status == "n/a":
         return "not_available", "Okta does not offer this on this organisation (feature or licence)."
-    if isinstance(exc, oo.OidcError):
-        return "error", exc.message
     if status == "network":
         return "error", "The tool could not reach Okta."
     return "error", f"Okta answered with an error ({status})."
@@ -85,6 +85,14 @@ def run(creds, environment_id, key="active", client_factory=None):
     out = {"method": method, "key": key if method == "oidc" else None, "ok": False, "sign_in": None, "scopes": None, "grants": None, "features": [],
            "warnings": []}
     oidc = method == "oidc"
+    if client_factory is None and creds.get("okta_url"):
+        # Both methods: the test sends requests to the saved Okta URL, so it must not be a way to probe internal services (M3, 5.64.0).
+        # The requests themselves connect only to the address checked here (see engine._PublicOnlyHTTPSConnection).
+        try:
+            engine.check_okta_host_is_public(creds["okta_url"])
+        except engine._BlockedAddress as exc:
+            out["sign_in"] = {"result": "error", "code": "blocked_host", "message": f"{exc} Use your Okta organisation's address (for example https://your-org.okta.com)."}
+            return out
     try:
         if client_factory is not None:
             client, auth = client_factory(creds, key)
@@ -95,12 +103,14 @@ def run(creds, environment_id, key="active", client_factory=None):
                 return out
             auth = oo.OidcAuth(creds["okta_url"], creds["okta_client_id"], None, engine._okta_client_credentials_exchange, pem=pem)
             client = engine.OktaClient(creds["okta_url"], None, auth=auth)
+            client.public_only = True
         else:
             client = engine.okta_client_for(creds)
             auth = None
             if client is None:
                 out["sign_in"] = {"result": "error", "message": "The Okta URL and the API token are needed first."}
                 return out
+            client.public_only = True
     except oo.OidcError as exc:
         out["sign_in"] = {"result": "error", "code": exc.code, "message": exc.message}
         return out
@@ -116,6 +126,8 @@ def run(creds, environment_id, key="active", client_factory=None):
         out["scopes"] = {"granted": granted, "missing": missing}
         out["grants"] = _grants(client, creds, granted, out["warnings"])
         if out["grants"]["result"] == "blocked":
+            if hasattr(auth, "record_grants_blocked"):
+                auth.record_grants_blocked(oo.OidcError(out["grants"]["code"], out["grants"]["message"]))
             return out
     else:
         out["sign_in"] = {"result": "ok", "message": "The API token is used as it always has been."}
@@ -150,7 +162,8 @@ def _grants(client, creds, granted, warnings):
         return {"result": "unchecked", "message": note}
     try:
         with engine.expected_refusals():
-            grants = client.request("GET", f"/api/v1/apps/{engine._path_id(creds['okta_client_id'])}/grants")
+            path = f"/api/v1/apps/{engine._path_id(creds['okta_client_id'])}/grants"
+            grants = client.list_all(path) if hasattr(client, "list_all") else client.request("GET", path)     # every page (L5)
     except engine.OktaApiError as exc:
         if getattr(exc, "status", None) in (401, 403):
             warnings.append(note)
