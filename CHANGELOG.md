@@ -2,6 +2,13 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
+5.65.1 — **Dependency security updates and automatic checks for known-vulnerable dependencies.**
+No database change, no change to what the app does.
+- **Security.** The Python cryptography library moves to 51.0.1 (the pinned list already used 50.0.2 on Python 3.9.2 and newer). The older 47.0.0 entry is kept only for the two earliest Python 3.9 releases (3.9.0 and 3.9.1), which no newer version supports; those two releases are long out of date and should not be used.
+- **Security (build tools, not shipped).** The frontend build and test tools move to vite 8.4.2 and undici 8.14.1, which fix the advisories reported against 8.2.1 and 8.11.2. These are development-only; they are not part of what runs on a server.
+- **Added.** Automatic checks. A new CI job audits the hash-pinned Python list (`requirements.lock`) with a pinned version of pip-audit, and the existing frontend audit now also lists development-only findings as warnings. A finding in a shipped dependency fails CI (high or critical for the frontend; any known vulnerability for Python, because pip-audit gives no severity). A fix-not-yet-available exception can be recorded in `tools/audit-allowlist.json` with a reason and an expiry date; an expired entry fails CI.
+- **Known limitation.** The checks report what public advisory databases know on the day they run; they cannot see unpublished problems.
+
 5.65.0 — 2026-12-11 — **Change history for Okta policies and apps: what each one looked like before, what changed, and when.**
 Database change: one additive migration (16) adds seven tables for the change history index. Older versions ignore them, so rolling back to 5.64.0 is safe: nothing is lost, and the next run of this version catches up from where it stopped.
 - **Added (database).** The change history index. It is a finding aid over the sealed daily snapshots, not a second copy of them: it records which object changed, in which sealed snapshot, and a summary of the field names and counts that changed. It never stores a value; every value shown later is read from the sealed snapshot and re-checked against its sealed hash first. The index can be deleted and rebuilt at any time.

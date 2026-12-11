@@ -125,7 +125,33 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: "24"
-      - run: npm audit --omit=dev --audit-level=high
+      # Shipped (production) dependencies fail the job at high or critical;
+      # dev-only findings are printed as warnings. Exceptions for findings
+      # with no fix yet live in tools/audit-allowlist.json (reason + expiry).
+      - name: Audit (shipped and all dependencies)
+        run: |
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-prod.json" || true
+          npm audit --json > "$RUNNER_TEMP/npm-all.json" || true
+          python3 ../tools/audit_gate.py npm --prod "$RUNNER_TEMP/npm-prod.json" --all "$RUNNER_TEMP/npm-all.json" --allowlist ../tools/audit-allowlist.json
+
+  # Known-vulnerable Python dependencies in the hash-pinned list that ships
+  # (requirements.lock). pip-audit has no severity filter, so any known
+  # vulnerability in a shipped package fails the job unless it is allowlisted
+  # in tools/audit-allowlist.json (reason + expiry). Tool version pinned.
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit==2.9.0
+      - name: Audit requirements.lock
+        run: |
+          pip-audit -r requirements.lock --require-hashes --disable-pip --no-deps -f json -o "$RUNNER_TEMP/pip.json" || true
+          python3 tools/audit_gate.py pip --prod "$RUNNER_TEMP/pip.json" --allowlist tools/audit-allowlist.json
 
   # The oldest Node versions package.json's engines field accepts can still
   # build what deploy.sh builds (the test toolchain needs a newer Node; see
