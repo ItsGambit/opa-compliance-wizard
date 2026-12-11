@@ -1510,6 +1510,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
             snaps = okta_apps_policies.capture_and_store(env_id, okta_client)
             with _capture_jobs_lock:
                 _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
+            _start_history_derive(env_id, env_name)   # 5.65.0: the change history step, after the capture
             for part_kind, part in snaps.items():
                 if part.get("unchanged"):
                     # Proof that the read happened and found the same content: the kind, the time (the entry's own) and the hash.
@@ -1834,6 +1835,7 @@ def _conclude_refresh(job, ctx):
     except Exception as exc:
         engine.log_error("refresh", "op.warning", "The refresh outcome could not be recorded.", exc, level="WARN")
     job.conclude()
+    _start_history_derive(job.environment_id, ctx.get("env_name"))   # 5.65.0: after every part, outside every part's deadline
     outcome = job.outcome()
     ocwlog.job_outcome(_refresh_job_outcome(outcome))
     seconds = round(time.monotonic() - job.started_mono, 1)
@@ -2535,6 +2537,10 @@ def _scheduler_loop():
             _heat_map_tick()
         except Exception as exc:  # never lets the heat map stop the scheduler
             engine.log_error("scheduler", "op.error", "The heat-map build check failed.", exc, level="ERROR")
+        try:
+            _history_tick()
+        except Exception as exc:  # nor the change history catch-up
+            engine.log_error("scheduler", "op.error", "The change history catch-up check failed.", exc, level="ERROR")
         # 5.46.0: the opt-in update check (own thread; a failure here never
         # affects syncs, and update_service.maybe_start never raises).
         update_service.maybe_start(engine.SCRIPT_VERSION)
@@ -2542,6 +2548,73 @@ def _scheduler_loop():
         upgrade_service.tick(engine.SCRIPT_VERSION, _upgrade_context)
         __import__('audit_store').close_thread_connection()  # 5.58.2: the scheduler holds no connection while it sleeps
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
+
+
+_history_derives_lock = threading.Lock()
+_history_derives = set()  # environment ids whose change history derivation is running in this process
+
+
+@ocwlog.logged_job("change_history_derive", "history", env_arg="env_name")
+def _run_history_derive(env_id, env_name, correlation_id):
+    """5.65.0: the change history step. Its own background job, never inside a capture or the Okta part's deadline; it reads sealed
+    snapshots only and makes no network call. Counts only in the log and the audit entry (no names, ids or values)."""
+    import change_history
+    engine.CORRELATION_ID.set(correlation_id)
+    try:
+        stats = change_history.derive(env_id)
+        if stats.get("busy"):
+            ocwlog.job_outcome("skipped")
+            return
+        if stats.get("failed"):
+            ocwlog.job_outcome("failed")
+        if stats.get("versions") or stats.get("markers") or stats.get("failed"):
+            engine.log_audit_event(None, None, "change_history.derived", {
+                "name": env_name, "snapshots": stats["snapshots"], "versions": stats["versions"], "markers": stats["markers"],
+                "objects": stats["objects"], "pruned": stats["pruned"], "building": stats["building"], "failed": stats["failed"]})
+    except Exception as exc:
+        engine.log_error("history", "op.warning", "The change history step could not run.", exc, level="WARN")
+    finally:
+        with _history_derives_lock:
+            _history_derives.discard(env_id)
+
+
+def _start_history_derive(env_id, env_name=None):
+    """Starts the change history step for one environment unless one is running. Never raises (it is bookkeeping)."""
+    try:
+        with _history_derives_lock:
+            if env_id in _history_derives:
+                return False
+            _history_derives.add(env_id)
+        try:
+            _DbThread(target=_run_history_derive, args=(env_id, env_name, engine.CORRELATION_ID.get()), daemon=True).start()
+        except BaseException:
+            with _history_derives_lock:
+                _history_derives.discard(env_id)
+            raise
+        return True
+    except Exception as exc:
+        engine.log_error("history", "op.warning", "The change history step could not be started.", exc, level="WARN")
+        return False
+
+
+def _history_tick():
+    """5.65.0: catch-up. Starts the change history step for every environment with sealed snapshots above its watermark that is not
+    waiting for a retry and whose refresh or capture is not running."""
+    import change_history
+    todo = change_history.environments_to_derive()
+    if not todo:
+        return
+    names = {k: m.get("name") for k, m in engine.list_all_environments().items()}
+    for env_id in todo:
+        if env_id not in names:
+            continue
+        with _refresh_jobs_lock:
+            job = _refresh_jobs.get(env_id)
+            busy = job is not None and job.status == "running"
+        with _capture_jobs_lock:
+            busy = busy or (_capture_jobs.get(env_id) or {}).get("status") == "running"
+        if not busy:
+            _start_history_derive(env_id, names.get(env_id))
 
 
 _heat_builds_lock = threading.Lock()

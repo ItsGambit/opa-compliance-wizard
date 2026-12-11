@@ -1484,6 +1484,11 @@ def init_db():
     reflag_curated_rows()
     backfill_correlation_columns()
     import heat_rollup
+    try:
+        import change_history
+        change_history.orphan_sweep()  # 5.65.0: history rows left by an older release's environment purge (the only start-up work of Change history)
+    except Exception:
+        pass
     heat_rollup.verify_watermarks()  # 5.58.0: a built heat-map rollup left behind by an older release goes back to catching up
     _cleanup_expired_pending_admin_actions()
     _cleanup_expired_settings_unlocks()
