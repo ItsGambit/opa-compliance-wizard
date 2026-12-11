@@ -2,13 +2,13 @@
  * evidence-chain check is offered (deep only to admins). */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami, saveSyncSchedule } from '../../api/client'
+import { fetchChangeHistoryStatus, fetchCsvFiles, fetchIntegrity, fetchSyncStatus, fetchWhoami, saveSyncSchedule } from '../../api/client'
 import { renderWithClient } from '../../test/renderWithClient'
 import type { SettingsEnvironment } from '../../types'
 import { SyncSettingsSection } from './SyncSettingsSection'
 
 vi.mock('../../api/client', () => ({
-  fetchSyncStatus: vi.fn(), fetchCsvFiles: vi.fn(), fetchWhoami: vi.fn(), fetchIntegrity: vi.fn(),
+  fetchChangeHistoryStatus: vi.fn(), rebuildChangeHistory: vi.fn(), fetchSyncStatus: vi.fn(), fetchCsvFiles: vi.fn(), fetchWhoami: vi.fn(), fetchIntegrity: vi.fn(),
   startSync: vi.fn(), saveSyncSchedule: vi.fn(), importSyncCsv: vi.fn(), resetSyncWatermark: vi.fn(), isSessionExpiredError: () => false, onSessionRestored: () => () => {},
 }))
 
@@ -21,6 +21,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(fetchSyncStatus).mockResolvedValue({ status: 'idle', steps: [], error: null, sync_state: null, is_first_sync: false })
   vi.mocked(fetchCsvFiles).mockResolvedValue({ files: [] })
+  vi.mocked(fetchChangeHistoryStatus).mockResolvedValue({ state: 'ready', kinds: {}, counts: { objects: 3, versions: 2, pruned: 0, items: 4 }, updated_at: null, settings: { versions_kept: 5, user_history: 1, user_floor_snapshot_id: 0, curated_since: null, prune_pending: 0 } })
 })
 
 describe('SyncSettingsSection', () => {
@@ -114,5 +115,20 @@ describe('SyncSettingsSection', () => {
     const sent = vi.mocked(saveSyncSchedule).mock.calls[0][1] as unknown as Record<string, unknown>
     expect(sent.interval_hours).toBe(3)
     expect('run_time' in sent).toBe(false)
+  })
+
+  it('5.65.0: Versions kept per object is shown with its limits, validated before a save, and saved with the schedule', async () => {
+    vi.mocked(fetchWhoami).mockResolvedValue({ email: null, is_local: true, is_admin: true, can_admin: true })
+    vi.mocked(saveSyncSchedule).mockResolvedValue({ name: 'dev', sync_schedule: {} } as never)
+    renderWithClient(<SyncSettingsSection env={{ ...env, sync_schedule: { ...env.sync_schedule, change_history_versions_kept: 5 } }} onClose={() => {}} />)
+    const field = await screen.findByLabelText('Versions kept per object') as HTMLInputElement
+    expect(field.value).toBe('5')
+    expect(screen.getByText('From 2 to 100')).toBeTruthy()
+    fireEvent.change(field, { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    expect(saveSyncSchedule).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }))
+    await waitFor(() => expect(saveSyncSchedule).toHaveBeenCalledWith('dev', expect.objectContaining({ change_history_versions_kept: 8 })))
   })
 })
