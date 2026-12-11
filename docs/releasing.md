@@ -217,6 +217,14 @@ The soak proves the release does not leak open files, threads or memory, so a ru
 
 A run that exits 2 "could not run" has not tested anything: fix the cause and run it again rather than signing.
 
+### Seeding a gate archive for the first start of a new version (5.65.1)
+
+When a release re-flags or newly seals stored events at its first start (5.65.0 did, for change-history types), the chain heads move without
+a sync. Build the lab archive with the previous release's code and seed that case, then upgrade it with the gate:
+`python tools/lab_archive.py --root <extracted previous release> --db <file> --envs 4 --reflag-events 50`. It adds unsealed events of
+the types the new version curates and a recorded head per environment; the updater's `chain_heads` check must pass on the way up and after
+a rollback. Without it the lab sees no moved head and the check is never exercised.
+
 ## What the updater needs from a release (5.47.0)
 
 * **Declare every schema migration.** `server/schema_migrations.json` lists each migration in `audit_store.MIGRATIONS` with the

@@ -2690,8 +2690,8 @@ class Updater:
             return True, f"schema_version {after} (before {before})"
 
         def chain():
-            s = self.host.db_tool(["snapshot", c.db_path(), self.st.get("started_at") or ""])
             before = self.st.get("chain_heads_before") or {}
+            s = self.host.db_tool(["snapshot", c.db_path(), self.st.get("started_at") or "", json.dumps(before)])
             after = s.get("chain_heads") or {}
             self.st["chain_heads_after"] = after if not rollback else self.st.get("chain_heads_after")
             lost = [e for e in before if e not in after]
@@ -2702,6 +2702,10 @@ class Updater:
                 return True, f"chain heads unchanged for {len(before)} environment(s)"
             if s.get("sync_after"):
                 return True, f"{len(changed)} head(s) advanced: a sync ran after the upgrade began (not lost)"
+            explained = s.get("recovery_only") or {}
+            if all(explained.get(e) is True for e in changed):
+                return True, (f"{len(changed)} head(s) advanced: the new version sealed older events at its first start, "
+                              "each as a recovery link on the recorded head (not lost)")
             return False, f"{len(changed)} chain head(s) changed although no sync ran"
 
         def smoke():

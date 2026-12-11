@@ -494,3 +494,116 @@ def test_chain_heads_that_move_without_a_sync_or_vanish_fail_the_check(m):
     assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0006")) == "failed_needs_operator"
     st = m.read_state()
     assert st["failure"]["reason_code"] == "health_chain" and "chain head" in st["operator_reason"] and st["bundle"]
+
+
+# --- 5.65.1: a new version that seals older events at its first start moves the heads without a sync -------------------
+
+def _add_recovery_rows(db, env, prev, names, created, source="sync_recovery", link_prev=None):
+    """Appends manifest rows to `env` the way the application's recovery seal does, moves chain_heads to the last, returns it."""
+    conn = sqlite3.connect(db)
+    head = prev
+    for i, name in enumerate(names):
+        conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, prev_manifest_hash, created_at, entry_hash)"
+                     " VALUES (?, ?, 1, ?, ?, ?, ?)", (env, source, "b-" + name, link_prev if (link_prev and i == 0) else head, created, name))
+        head = name
+    conn.execute("UPDATE chain_heads SET head_hash = ? WHERE environment_id = ?", (head, env))
+    conn.commit()
+    conn.close()
+    return head
+
+
+def _seal_on_start(m, version, **kw):
+    real_start = m.host._start_unit
+
+    def start_and_seal(unit):
+        ok = real_start(unit)
+        if unit == "opa-compliance-wizard" and m.host.serving.get(unit) == version and not getattr(m, "_sealed", False):
+            m._sealed = True
+            created = kw.pop("created", None) or act.iso(m.host.now()).replace("Z", ".000Z")
+            for env, prev in (("env-a", "hash-a"), ("env-b", "hash-b")):
+                if env in kw.pop("only", ("env-a", "env-b")):
+                    _add_recovery_rows(m.db, env, prev, kw.get("names") or [env + "-r1", env + "-r2"], created,
+                                       **{k: v for k, v in kw.items() if k in ("source", "link_prev")})
+        return ok
+    m.host._start_unit = start_and_seal
+
+
+def _prepare(m, version="5.47.0"):
+    m.build_release(version)
+    m.put_artifacts(version)
+    m.host.schema_on_start[version] = 10
+
+
+def test_heads_advanced_only_by_recovery_rows_after_the_start_pass_the_check(m):
+    _prepare(m)
+    _seal_on_start(m, "5.47.0")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0010")) == "completed"
+    chain = [h for h in m.read_state()["health"] if h["id"] == "chain_heads"][0]
+    assert chain["ok"] and "sealed older events" in chain["detail"] and "not lost" in chain["detail"]
+
+
+def test_a_recovery_seal_also_passes_the_rollback_check(m):
+    # the new version seals, then fails another check: the code rollback leaves the heads moved, and that must not stop the updater
+    m.env["OCW_UPDATER_FAULT"] = "health_fail"
+    _prepare(m)
+    _seal_on_start(m, "5.47.0")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0011")) == "rolled_back"
+    st = m.read_state()
+    assert st["result"] == "rolled_back" and st["reason_code"] == "health_healthz"
+    rb = [h for h in st["rollback_health"] if h["id"] == "chain_heads"][0]
+    assert rb["ok"], rb
+
+
+@pytest.mark.parametrize("what,kw", [
+    ("a broken link", {"link_prev": "somewhere-else"}),
+    ("a source that is not a recovery", {"source": "sync"}),
+    ("a row created before the upgrade began", {"created": "2000-01-01T00:00:00.000Z"}),
+])
+def test_other_head_moves_still_fail_the_check(m, what, kw):
+    _prepare(m)
+    _seal_on_start(m, "5.47.0", **kw)
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0012")) == "failed_needs_operator", what
+    assert m.read_state()["failure"]["reason_code"] == "health_chain"
+
+
+def test_the_recovery_check_in_isolation(tmp_path):
+    host = uf.ocw_host
+    m = uf.Machine(tmp_path / "x")
+    db = m.db
+    before = {"env-a": "hash-a", "env-b": "hash-b"}
+    since = "2026-12-11T16:57:00Z"
+    ok_ts = "2026-12-11T16:57:03.000Z"
+
+    conn = sqlite3.connect(db)
+    assert host.recovery_explained(conn, before, since) == {}  # nothing moved
+    conn.close()
+    _add_recovery_rows(db, "env-a", "hash-a", ["a1", "a2"], ok_ts)
+    conn = sqlite3.connect(db)
+    assert host.recovery_explained(conn, before, since) == {"env-a": True}
+    # the same second as the start counts as "at or after"
+    conn.execute("UPDATE ingestion_manifests SET created_at = '2026-12-11T16:57:00.000Z' WHERE environment_id = 'env-a' AND source = 'sync_recovery'")
+    conn.commit()
+    assert host.recovery_explained(conn, before, since) == {"env-a": True}
+    conn.execute("UPDATE ingestion_manifests SET created_at = '2026-12-11T16:56:59.000Z' WHERE entry_hash = 'a1'")  # before the start
+    conn.commit()
+    assert host.recovery_explained(conn, before, since) == {"env-a": False}
+    conn.execute("UPDATE ingestion_manifests SET created_at = ? WHERE entry_hash = 'a1'", (ok_ts,))
+    conn.execute("UPDATE ingestion_manifests SET prev_manifest_hash = 'x' WHERE entry_hash = 'a2'")  # broken link
+    conn.commit()
+    assert host.recovery_explained(conn, before, since) == {"env-a": False}
+    conn.execute("UPDATE ingestion_manifests SET prev_manifest_hash = 'a1' WHERE entry_hash = 'a2'")
+    conn.execute("UPDATE ingestion_manifests SET source = 'sync' WHERE entry_hash = 'a1'")  # wrong source
+    conn.commit()
+    assert host.recovery_explained(conn, before, since) == {"env-a": False}
+    conn.execute("UPDATE ingestion_manifests SET source = 'sync_recovery' WHERE entry_hash = 'a1'")
+    conn.execute("UPDATE chain_heads SET head_hash = 'a1' WHERE environment_id = 'env-a'")  # head not at the end
+    conn.commit()
+    assert host.recovery_explained(conn, before, since) == {"env-a": False}
+    conn.execute("UPDATE chain_heads SET head_hash = 'unrelated' WHERE environment_id = 'env-b'")  # head moved, no row explains it
+    conn.commit()
+    assert host.recovery_explained(conn, before, since)["env-b"] is False
+    conn.execute("DELETE FROM chain_heads WHERE environment_id = 'env-b'")  # lost head: not this check's business, never "explained"
+    conn.commit()
+    assert "env-b" not in host.recovery_explained(conn, before, since)
+    assert host.recovery_explained(conn, before, "") == {}  # no start time: nothing is explained
+    conn.close()
