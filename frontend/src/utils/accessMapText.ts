@@ -105,6 +105,7 @@ function joinWords(parts: string[]): string {
 export function summaryText(totals: MapTotals, rootNode: MapNode, dir: MapDir): string {
   const distinct = { ...totals.distinct, policy: activePolicies(totals), group: countedOf(totals, 'group'), okta_group: countedOf(totals, 'okta_group') }
   const rootKind = rootNode.kind
+  if (rootNode.not_counted && totals.not_counted?.self && rootNode.not_counted.startsWith('inactive')) return `${rootNode.label} is ${rootNode.not_counted}, so it grants nothing. Its ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} ${(totals.not_counted.paths ?? 0) === 1 ? 'is' : 'are'} shown for review and not counted.`
   if (rootNode.not_counted && totals.not_counted?.self) return `${rootNode.label} is ${rootNode.not_counted}: ${plural(totals.not_counted.paths ?? 0, 'configured path', 'configured paths')} shown to review, not counted.`
   if (dir === 'out' && rootNode.container && totals.contained) {      // a resource group or project: what sits inside it, not a policy path
     const c = totals.contained

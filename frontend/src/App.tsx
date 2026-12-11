@@ -16,6 +16,7 @@ import { LogsPage } from './components/logs/LogsPage'
 import { RegionBoundary } from './components/ErrorBoundaries'
 import { ObsErrorBoundary } from './components/ObsErrorBoundary'
 import { setViewerIsAdmin } from './utils/viewerRole'
+import { plainErrorText } from './utils/oktaKey'
 import { ComplianceReports } from './components/ComplianceReports'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { Footer } from './components/Footer'
@@ -230,7 +231,7 @@ export default function App() {
       if (err.body?.saved) {
         // The environment WAS saved (502 "Saved, but could not connect").
         queryClient.invalidateQueries({ queryKey: ['environments'] })
-        toast({ title: 'Saved, but could not connect', description: err.message, variant: 'error' })
+        toast({ title: 'Saved, but could not connect', description: plainErrorText(err.message), variant: 'error' })
         return
       }
       if (pending.action === 'folder_builder.unlock') {

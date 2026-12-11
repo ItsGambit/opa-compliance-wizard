@@ -15,8 +15,8 @@ _state_lock = threading.Lock()
 _last_run = {}      # environment id -> time of the last test
 _running = set()
 
-ROLE_NOTE = ("Okta refused this read (E0000006). The OIDC app needs the Super Administrator role assigned to it for this. "
-             "Its read-only scopes still prevent any change.")
+ROLE_NOTE = ("Group push and admin roles can only be read by an app that holds the Super Administrator role. "
+             "Its read-only scopes still prevent any change. (Okta: E0000006)")
 
 # (id, label, scope the OIDC app needs, path, needs a role the app may not have)
 FEATURES = (
@@ -100,10 +100,10 @@ def classify(exc, oidc, scope, needs_role):
         if oidc and challenge.get("error") == "insufficient_scope":
             return "missing_scope", f"The app has not been granted the scope {scope}. In Okta, open the app, Okta API Scopes, and grant it."
         if oidc and needs_role:
-            return "forbidden", ROLE_NOTE
+            return "needs_role", ROLE_NOTE
         if oidc:
-            return "forbidden", f"Okta refused this read. The app is missing the scope {scope} or the role it needs."
-        return "forbidden", "Okta refused this read. The admin who created the API token needs a role that can read this."
+            return "forbidden", f"The app is missing the scope {scope} or the role it needs."
+        return "forbidden", "The admin who created the API token needs a role that can read this."
     if status in (404, 410) or status == "n/a":
         return "not_available", "Okta does not offer this on this organisation (feature or licence)."
     if status == "network":

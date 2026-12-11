@@ -261,12 +261,10 @@ describe('OverviewPage', () => {
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} onOpenUserLifecycle={open} />)
     await screen.findByText(/14 people hold/)
     const inv = screen.getByRole('region', { name: 'Inventory over time' })
-    expect(within(inv).queryByTestId('user-churn')).toBeNull()                  // only under the Okta users chart
-    fireEvent.click(within(inv).getByRole('button', { name: 'Users' }))
-    const churn = within(inv).getByTestId('user-churn')
-    expect(within(churn).getByText(/\+30 created, \u221228 deleted today/)).toBeTruthy()
+    const churn = within(inv).getByTestId('user-churn')                           // shown whichever chart is picked
+    expect(within(churn).getByText(/Today \(Nov 30 UTC, so far\): \+30 created, \u221228 deleted\./)).toBeTruthy()
     expect(within(churn).getByRole('img', { name: /created and deleted per day/ })).toBeTruthy()
-    fireEvent.click(within(churn).getByRole('button', { name: /Open the user lifecycle report for today/ }))
+    fireEvent.click(within(churn).getByRole('button', { name: /Open Provisioning & De-provisioning for Nov 30 \(UTC\)/ }))
     expect(open).toHaveBeenCalledWith('2026-11-30')
   })
 
@@ -276,7 +274,6 @@ describe('OverviewPage', () => {
       const { unmount } = renderWithClient(<OverviewPage onOpenReports={vi.fn()} onOpenUserLifecycle={vi.fn()} />)
       await screen.findByText(/14 people hold/)
       const inv = screen.getByRole('region', { name: 'Inventory over time' })
-      fireEvent.click(within(inv).getByRole('button', { name: 'Users' }))
       expect(within(inv).queryByTestId('user-churn')).toBeNull()
       unmount()
     }

@@ -418,7 +418,7 @@ def test_the_table_lists_missing_scopes_and_the_role_sentence(monkeypatch):
         granted=[s for s in oo.READ_SCOPES if s != "okta.devices.read"] + ["okta.appGrants.read"]))
     rows = {r["id"]: r for r in res["features"]}
     assert rows["devices"]["result"] == "missing_scope" and "okta.devices.read" in rows["devices"]["message"]
-    assert rows["iam_roles"]["result"] == "forbidden" and "Super Administrator" in rows["iam_roles"]["message"] and "read-only scopes still prevent" in rows["iam_roles"]["message"]
+    assert rows["iam_roles"]["result"] == "needs_role" and "Super Administrator" in rows["iam_roles"]["message"] and "read-only scopes still prevent" in rows["iam_roles"]["message"]
     assert res["ok"] is False and res["scopes"]["missing"] == ["okta.devices.read"]
     assert any("Could not check this app's granted scopes" in w for w in res["warnings"]) and res["grants"]["result"] == "unchecked"
 
@@ -436,7 +436,7 @@ def test_the_table_has_a_group_push_row_and_an_absent_opa_app_is_not_an_error(mo
     monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: seen.append(1) or (_ for _ in ()).throw(engine.OktaApiError(403, "u", "{}")))
     res = okta_check.run(_oidc_creds(), "e", client_factory=_fake_factory({}))
     rows = {r["id"]: r for r in res["features"]}
-    assert seen and rows["group_push"]["result"] == "forbidden" and "Super Administrator" in rows["group_push"]["message"]
+    assert seen and rows["group_push"]["result"] == "needs_role" and "Super Administrator" in rows["group_push"]["message"]
     monkeypatch.setattr(okta_apps_policies, "probe_group_push", lambda c: (_ for _ in ()).throw(engine.OktaApiError("n/a", "x", "no OPA app")))
     assert {r["id"]: r for r in okta_check.run(_oidc_creds(), "e", client_factory=_fake_factory({}))["features"]}["group_push"]["result"] == "not_available"
 

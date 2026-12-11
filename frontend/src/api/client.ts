@@ -735,7 +735,7 @@ export function fetchOktaPolicyDetail(environment: string, id: string, asOf?: st
 // ── Access map (5.62.0): one node's children at a time, from the stored snapshots (no OPA or Okta call) ──
 /** 5.64.0: how long a map request may take before the page stops waiting and says so ("Opening the map…" must never hang). */
 export const MAP_TIMEOUT_MS = 30_000
-export const MAP_TIMEOUT_TEXT = 'The map took too long to answer. Check your connection, then select Try again.'
+export const MAP_TIMEOUT_TEXT = 'The map took too long to answer (30 seconds). The server may be busy. Try again; if it keeps failing, open System health.'
 
 /** A map request with a time limit: a request that hangs ends in a plain-words error (the caller shows it with a way to retry), not a page that waits for ever. */
 async function mapFetch<T>(path: string, init?: RequestInit): Promise<T> {

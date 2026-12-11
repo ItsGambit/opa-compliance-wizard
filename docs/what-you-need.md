@@ -79,27 +79,29 @@ The API token stays the simpler way and needs nothing below. If you would rather
 each environment can choose it in Settings, Environments, "How the tool signs in to Okta". An app is limited by the **scopes** it is granted, not by
 the role of the person who made it, so it can read what you want and still be unable to change anything.
 
-What you do in Okta (a Super Administrator does the scope step; Okta's documentation says only a Super Administrator can grant scopes to an app):
+Do it in this order, because the test needs the app to exist, hold the key and have its scopes. A Super Administrator does the scope step (Okta's documentation says only a Super Administrator can grant scopes to an app). The Admin Console's menu names below are from the project's own walk-through and Okta's service-app guide; they can differ a little between Okta releases, and the steps marked *check* were not verified by the project in the Console.
 
-1. **Applications, Create App Integration, API Services.** Name it (for example "OPA Compliance Wizard, read only"). Under General, Client Credentials,
-   check that **Demonstrating Proof of Possession (DPoP) is off** for the app: the tool does not use DPoP and says so if Okta requires it.
-2. In the tool: choose **OIDC app**, paste the app's **Client ID**, save the environment, then **Create a key**. The tool makes the key itself and
-   keeps the private half; you only ever see the public half. In Okta, open the app, **Client Credentials, Public keys, Add key**, and paste the **whole public key (the JSON, including `"kid"`)**: Okta picks the key by that id, and a key without it, or with another id, is refused with "the key in Okta does not match".
-3. In the tool: **Test the new key**, then **Use the new key**. (To change the key later, do the same: create, add, test, use, then delete the old public
-   key in Okta.)
-4. **Okta API Scopes:** grant exactly these read scopes (a scope the app lacks is not an error: Okta leaves it out and the feature that needs it says "Missing scope"): `okta.logs.read`, `okta.users.read`, `okta.groups.read`, `okta.apps.read`, `okta.policies.read`,
-   `okta.devices.read`, `okta.deviceAssurance.read`, `okta.roles.read`, `okta.authenticators.read`, and, optionally, `okta.appGrants.read`.
+**Part 1: in the tool (make the key).**
+1. Settings, Environments, open the environment, **How the tool signs in to Okta: OIDC app**. Save the environment (the key belongs to it). You do not have the Client ID yet: save with the Okta URL and come back after Part 2 step 1.
+2. **Create a key.** The tool makes the key itself and keeps the private half; you only ever see the public half. Press **Copy public key** and keep it ready.
+
+**Part 2: in the Okta Admin Console.**
+1. **Applications, Applications, Create App Integration, API Services, Next.** Name it (for example "OPA Compliance Wizard, read only"), **Save**. Copy the app's **Client ID** from its General tab.
+2. General tab, **Client Credentials, Edit.** Set **Client authentication** to **Public key / Private key** (a new app starts with Client secret, and without this change there is no Add key button), **Save.**
+3. In the same place, **Add key** (Public keys) and paste the **whole public key you copied (the JSON, including `"kid"`)**: Okta picks the key by that id, and a key without it, or with another id, is refused with "the key in Okta does not match". Save.
+4. General Settings, Edit: *check* that **Require Demonstrating Proof of Possession (DPoP) header in token requests** is **not** ticked (the tool does not use DPoP and says so if Okta requires it; whether the Console ticks it by default was not checked). Save if you changed it.
+5. **Okta API Scopes** tab: **Grant** each of these read scopes (a scope the app lacks is not an error: Okta leaves it out and the feature that needs it says "Missing scope"): `okta.logs.read`, `okta.users.read`, `okta.groups.read`, `okta.apps.read`, `okta.policies.read`, `okta.devices.read`, `okta.deviceAssurance.read`, `okta.roles.read`, `okta.authenticators.read`, and, optionally, `okta.appGrants.read` (so the tool can check the app's own grants).
    **Never grant a scope ending in `.manage`.** The tool never asks for one, and refuses to run while the app has been granted one.
-5. **Admin roles** on the app: **Read-only Administrator** is the minimum. It reads everything except the group push mappings and the admin role
-   assignments; those two features then say "Okta refused this read" and the rest keeps working. **Super Administrator** reads everything. Even then the
-   app can only read: the scopes, not the role, stop any change (tested: a write was refused while the app held Super Administrator and read scopes only; an app that has been granted a `.manage` scope and holds a role allowed to make that change could make it).
+6. **Admin roles** tab, **Edit assignments**, **Role: Read-only Administrator**, **Save changes.** It reads everything except the group push mappings and the admin role assignments; those two features then say they need the Super Administrator role and the rest keeps working. **Super Administrator** reads everything; the scopes, not the role, still stop any change (tested: a write was refused while the app held Super Administrator and read scopes only), but see the trade-off below. An app that has been granted a `.manage` scope and holds a role allowed to make that change could make it.
 
-**Say this plainly to whoever approves it.** The tool never requests a write scope. Whether the *key* could be used to write depends on what the app
+**Part 3: back in the tool.** Paste the **Client ID** (Settings, Environments, the environment, Client ID), save, then **Test the new key**. When the answer says it is ready, **Use the new key.** (To change the key later, do the same: create, add it in Okta, test, use, then delete the old public key in Okta.)
+
+**Say this plainly to whoever approves it.** The tool never requests a write scope. Super Administrator lets the tool read everything; if the key ever leaked, it could use any scope granted to the app, so grant read scopes only. Whether the *key* could be used to write depends on what the app
 has been granted in Okta: a key that leaks can ask for any scope the app holds. So keep the app to the read scopes above. The tool reads the app's own
 grants (needs `okta.appGrants.read`, which Okta let a Super Administrator app read and refused to a Read-only Administrator app; other roles were not tested) in the connection test and once a day, and refuses to run if it
 sees a write scope. With Read-only Administrator it cannot read them and says "Could not check this app's granted scopes (its role cannot read them).
 Make sure it has only read scopes." That is a warning, not an error. Okta's organisation setting **"Public client app admins"** is documented to assign the Super
-Administrator role to an app automatically once scopes are granted; this has not been tested here, so check the app's roles after you grant the scopes.
+Administrator role to an app automatically once scopes are granted; this has not been tested here, so check the app's roles after you grant the scopes: if Okta gave the app Super Administrator automatically and you want Read-only Administrator, remove it under Admin roles.
 
 Good to know:
 - **Shared environments.** People an environment is shared with act through the server with the environment's credential, exactly as with a token. They

@@ -516,7 +516,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
           {findStatus && <button type="button" className="btn-secondary min-h-9" onClick={clearFindNow}><X size={12} aria-hidden="true" /> Clear</button>}
         </div>
       </div>
-      {inactivePolicies > 0 && <p className="amap-notcounted" data-testid="map-not-counted"><strong>Not counted:</strong> {plural(inactivePolicies, 'inactive policy', 'inactive policies')}, which {inactivePolicies === 1 ? 'grants' : 'grant'} nothing. {inactivePolicies === 1 ? 'It is' : 'They are'} marked “inactive” on the map, with a grey dashed outline.</p>}
+      {inactivePolicies > 0 && !root?.not_counted?.startsWith('inactive') && <p className="amap-notcounted" data-testid="map-not-counted"><strong>Not counted:</strong> {plural(inactivePolicies, 'inactive policy', 'inactive policies')}, which {inactivePolicies === 1 ? 'grants' : 'grant'} nothing. {inactivePolicies === 1 ? 'It is' : 'They are'} marked “inactive” on the map, with a grey dashed outline.</p>}
       {findStatus && (
         <div className="amap-answer" data-testid="find-answer-bar">
           <p className="m-0 text-sm flex-1 min-w-60" role="status" data-testid="find-answer">{findStatus}</p>
@@ -582,7 +582,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
       {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
       {state === 'error' && (
         <div className="card p-4 text-sm text-loss flex flex-wrap items-center gap-3" role="alert">
-          <span>{errorText ?? 'The map could not be loaded.'} If it keeps failing, open System health.</span>
+          <span>{errorText ?? 'The map could not be loaded.'}{!errorText?.includes('System health') && <> If it keeps failing, open <a className="text-accent-text underline underline-offset-2" href="#/health">System health</a>.</>}</span>
           <button type="button" className="btn-secondary" onClick={() => setReloadTick(n => n + 1)}>Try again</button>
         </div>
       )}

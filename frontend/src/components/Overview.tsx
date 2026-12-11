@@ -465,23 +465,26 @@ function SignIns({ o, environment, onOpen }: { o: OverviewData; environment: str
 
 const pctSmall = (v: number) => (v > 0 && v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`)
 
-/** 5.64.0: today's churn of Okta users from the archive, under the count: "+30 created, −30 deleted today", linking to the Provisioning report
- * on that day, with the last 30 days as bars. A refresh sees only the count at that moment, so users created and deleted between two refreshes
- * left no trace in it. Nothing is drawn when the archive is not synced. */
+/** 5.64.0: today's churn of Okta users from the archive: "Today (Dec 11 UTC, so far): +30 created, −28 deleted", linking to the Provisioning &
+ * De-provisioning report on that day, with the last 30 days as bars. A refresh sees only the count at that moment, so users created and deleted between two
+ * refreshes left no trace in it. Nothing is drawn when the archive is not synced. */
+const utcDayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+
 export function UserChurn({ o, onOpenUserLifecycle }: { o: OverviewData; onOpenUserLifecycle?: (day: string) => void }) {
   const c = o.user_churn
   if (!c || c.state !== 'ok') return null
-  const line = c.created === 0 && c.deleted === 0 ? 'No users created or deleted today (UTC).' : `+${c.created.toLocaleString()} created, \u2212${c.deleted.toLocaleString()} deleted today (UTC).`
+  const day = utcDayLabel(c.today)
+  const line = c.created === 0 && c.deleted === 0 ? `Today (${day} UTC, so far): no Okta users created or deleted.` : `Today (${day} UTC, so far): +${c.created.toLocaleString()} created, \u2212${c.deleted.toLocaleString()} deleted.`
   return (
     <div className="flex flex-col gap-2" data-testid="user-churn">
       <p className="m-0 text-sm text-text-dim">
-        {line}{' '}
-        {onOpenUserLifecycle && <button type="button" className="text-accent-text underline underline-offset-2" onClick={() => onOpenUserLifecycle(c.today)}>Open the user lifecycle report for today</button>}
+        <strong className="text-text font-semibold">Okta users.</strong> {line}{' '}
+        {onOpenUserLifecycle && <button type="button" className="text-accent-text underline underline-offset-2" onClick={() => onOpenUserLifecycle(c.today)}>Open Provisioning &amp; De-provisioning for {day} (UTC)</button>}
       </p>
-      <Legend items={[{ name: 'Created', color: 'var(--color-s1)' }, { name: 'Deleted', color: 'var(--color-s3)' }]} />
-      <TimeChart title="Okta users created and deleted per day, last 30 days" kind="bar" height={120} labels={c.days.map(d => d.day)} axisLabel={dayLabel}
-        series={[{ name: 'Created', color: 'var(--color-s1)', values: c.days.map(d => d.created) }, { name: 'Deleted', color: 'var(--color-s3)', values: c.days.map(d => d.deleted) }]} />
-      <p className="m-0 text-xs text-muted">From the archived System Log (user.lifecycle.create and user.lifecycle.delete.completed), counted per UTC day. The count above is read once per refresh, so users created and deleted between two refreshes show here and not there.</p>
+      <Legend items={[{ name: 'Created', color: 'var(--color-s1)' }, { name: 'Deleted', color: 'var(--color-s2)' }]} />
+      <TimeChart title="Okta users created and deleted per day, last 30 days" kind="bar" integer height={120} labels={c.days.map(d => d.day)} axisLabel={dayLabel}
+        series={[{ name: 'Created', color: 'var(--color-s1)', values: c.days.map(d => d.created) }, { name: 'Deleted', color: 'var(--color-s2)', values: c.days.map(d => d.deleted) }]} />
+      <p className="m-0 text-xs text-muted">From the archived System Log (user.lifecycle.create and user.lifecycle.delete.completed), counted per UTC day. The report lists all user lifecycle events that day, not only creates and deletes. The count in the table is read once per refresh, so users created and deleted between two refreshes show here and not there.</p>
     </div>
   )
 }
@@ -531,10 +534,10 @@ function Inventory({ o, onOpenUserLifecycle }: { o: OverviewData; onOpenUserLife
         <ExportButtons sections={inventoryCsv(series)} filenameBase="opa-inventory-counts" />
       </SectionHead>
       <p className="text-xs text-muted">Counts per daily snapshot, since the first snapshot on {dayLabel(series.reduce((a, s) => (s.first_seen < a ? s.first_seen : a), series[0].first_seen))} ({o.inventory.snapshots} so far). 30-day change appears once a snapshot at least 30 days older than the latest exists.</p>
+      <UserChurn o={o} onOpenUserLifecycle={onOpenUserLifecycle} />
       <ChartCard title={`${current.label} (${current.side === 'opa' ? 'OPA' : 'Okta'}), per daily snapshot`} subtitle="Click a row to chart it. One series at a time: the counts differ by orders of magnitude, so a shared axis would flatten the small ones." how="Counts only, from the daily snapshot sealed into the evidence chain; a series whose read was refused is absent from that day's snapshot and shows a gap, never zero.">
         <TimeChart title={`${current.label} per daily snapshot`} kind="line" height={190} labels={current.points.map(p => p.t)} axisLabel={dayLabel} readoutLabel={l => formatDateTime(l)} series={[{ name: current.label, color: 'var(--color-s1)', values: current.points.map(p => p.count) }]} />
       </ChartCard>
-      {current.key === 'okta.users' && <UserChurn o={o} onOpenUserLifecycle={onOpenUserLifecycle} />}
       <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
         {sideTable('opa', 'OPA', 'From the same access-model run the snapshot seals; counts only')}
         {sideTable('okta', 'Okta', 'Read-only; apps and policies are new reads in 5.50.0')}

@@ -56,7 +56,7 @@ describe('R1: an OPA card the opening walk opens holds its folded Okta groups', 
 
 describe('a map request that does not answer', () => {
   it('ends in a plain message with a way to ask again, not "Opening the map…" for ever', async () => {
-    vi.mocked(fetchMapExpand).mockRejectedValueOnce(new Error('The map took too long to answer. Check your connection, then select Try again.'))
+    vi.mocked(fetchMapExpand).mockRejectedValueOnce(new Error('The map took too long to answer (30 seconds). The server may be busy. Try again; if it keeps failing, open System health.'))
     open()
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByText(/took too long to answer/)).toBeTruthy()

@@ -192,7 +192,7 @@ def explain_token_error(status, body):
         if re.search(r"\b(exp|iat|expired|clock)\b", low):      # whole words: "expected" or "explicit" in a key error is not a clock problem
             return "clock", ("Okta says the sign-in assertion is out of date. This server's clock may be wrong: check the time (NTP) and try again.")
         return "invalid_client", ("Okta did not accept the app's sign-in (" + (err or f"HTTP {status}") + "). The key in Okta does not match: paste the public key "
-                                  "again, the whole JSON including \"kid\" (Client Credentials, Public keys). Also check the Client ID and that the app is active.")
+                                  "again, the whole JSON including \"kid\" (Client Credentials, Public keys). Also check the Client ID, that the app is active, and that its Client authentication is Public key / Private key.")
     return "token_error", f"Okta could not issue a token (HTTP {status}{', ' + err if err else ''})."
 
 

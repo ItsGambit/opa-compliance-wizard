@@ -24,6 +24,8 @@ interface Props {
   connectGaps?: boolean
   /** How a y value reads in ticks and in the readout (counts by default). */
   format?: (v: number) => string
+  /** Whole counts only: the axis ticks fall on whole numbers (4 even steps), never 12.5. */
+  integer?: boolean
   /** Fixed top of the axis (e.g. 1 for a share); otherwise a rounded maximum of the data. */
   yMax?: number
   /** x label text: the short axis form, and the longer readout form. */
@@ -49,7 +51,7 @@ function niceMax(v: number): number {
 
 const defaultFormat = (v: number) => v.toLocaleString()
 
-export function TimeChart({ title, labels, series, kind, stacked, connectGaps, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
+export function TimeChart({ title, labels, series, kind, stacked, connectGaps, integer, format = defaultFormat, yMax, axisLabel = l => l, readoutLabel = l => l, height = 170, width = DEFAULT_W }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [measured, setMeasured] = useState<number | null>(null)
   useLayoutEffect(() => {
@@ -78,8 +80,8 @@ export function TimeChart({ title, labels, series, kind, stacked, connectGaps, f
       const vals = series.map(s => s.values[i] ?? 0)
       m = Math.max(m, stacked ? vals.reduce((a, b) => a + b, 0) : Math.max(...vals, 0))
     }
-    return niceMax(m)
-  }, [series, n, stacked, yMax])
+    return integer ? 4 * niceMax(Math.max(1, Math.ceil(m / 4))) : niceMax(m)
+  }, [series, n, stacked, yMax, integer])
   const x = (i: number) => PAD.l + (n <= 1 ? plotW / 2 : (i * plotW) / (n - 1))
   const slot = n > 0 ? plotW / n : plotW
   const barX = (i: number) => PAD.l + i * slot + slot / 2

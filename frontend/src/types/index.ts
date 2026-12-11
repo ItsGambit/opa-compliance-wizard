@@ -2108,7 +2108,7 @@ export interface OktaPublicJwk { kty: string; alg: string; use: string; kid: str
 export interface OktaKeySlot { jwk: OktaPublicJwk | null; created: string; unreadable?: boolean }
 export interface OktaKeyState { active: OktaKeySlot | null; pending: OktaKeySlot | null }
 
-export type OktaTestResult = 'ok' | 'missing_scope' | 'forbidden' | 'not_available' | 'error'
+export type OktaTestResult = 'ok' | 'missing_scope' | 'forbidden' | 'needs_role' | 'not_available' | 'error'
 export interface OktaTestFeature { id: string; label: string; needs: string | null; result: OktaTestResult; message: string }
 export interface OktaTestReport {
   method: OktaAuthMethod
