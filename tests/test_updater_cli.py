@@ -345,3 +345,56 @@ def test_status_leaves_an_equal_or_newer_latest_unannotated(m, monkeypatch, caps
     assert cli(m, "status") == 0
     line = [x for x in capsys.readouterr().out.splitlines() if x.startswith("latest stable")][0]
     assert line == f"latest stable  {latest}   (checked 2026-10-19T09:00:00Z)"
+
+
+# ---- follow(): another request replaced the live state before this command saw its own result (VM finding, Ubuntu 26.04 V6) ----------------------------
+def _follow_setup(m, tmp_cid="upg-aaaa0001"):
+    cfg = m.cfg()
+    cfg.fast = False
+    os.makedirs(cfg.upgrade, exist_ok=True)
+    os.makedirs(cfg.done, exist_ok=True)
+    os.makedirs(cfg.rejections, exist_ok=True)
+    # the live state belongs to a LATER request
+    Path(cfg.state_path).write_text(json.dumps({"correlation_id": "upg-bbbb0002", "result": "failed", "reason_code": "needs_install_sh"}))
+    return cfg, tmp_cid
+
+
+class _A:
+    json = False
+
+
+def test_follow_reports_the_result_from_the_history_when_the_state_moved_on(m, capsys):
+    cfg, cid = _follow_setup(m)
+    Path(cfg.history_path).write_text(
+        json.dumps({"correlation_id": cid, "action": "apply", "version_from": "5.90.0", "version_to": "5.90.2", "result": "completed", "seconds": 14.5}) + "\n"
+        + json.dumps({"correlation_id": "upg-bbbb0002", "result": "failed"}) + "\n")
+    assert ocw_cli.follow(_A(), cfg, m.host, cid) == ocw_cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "completed in 14 s (5.90.0 to 5.90.2)" in out or "completed in 15 s (5.90.0 to 5.90.2)" in out
+    assert "history" in out
+
+
+@pytest.mark.parametrize("result,code", [("rolled_back", ocw_cli.EXIT_ROLLED_BACK), ("failed", ocw_cli.EXIT_REFUSED), ("failed_needs_operator", ocw_cli.EXIT_OPERATOR)])
+def test_follow_history_result_maps_to_the_usual_exit_codes(m, capsys, result, code):
+    cfg, cid = _follow_setup(m)
+    Path(cfg.history_path).write_text(json.dumps({"correlation_id": cid, "version_from": "1.0.0", "version_to": "1.0.1", "result": result, "reason_code": "x", "reason_text": "why"}) + "\n")
+    assert ocw_cli.follow(_A(), cfg, m.host, cid) == code
+    assert "from the history" in capsys.readouterr().out or result == "failed_needs_operator"
+
+
+def test_follow_says_superseded_when_the_request_was_taken_but_no_result_is_recorded_and_the_updater_is_idle(m, capsys):
+    cfg, cid = _follow_setup(m)
+    Path(cfg.history_path).write_text("")
+    Path(cfg.done, cid + ".json.abc123").write_text("{}")
+    m.host.broken_units.add("ocw-upgrade.service")        # the fake reports it inactive: the updater is idle
+    assert ocw_cli.follow(_A(), cfg, m.host, cid) == ocw_cli.EXIT_OPERATOR
+    err = capsys.readouterr().err
+    assert "superseded by another request" in err and "status --report" in err
+
+
+def test_follow_keeps_waiting_for_a_request_that_has_not_been_taken_yet(m, capsys):
+    cfg, cid = _follow_setup(m)
+    Path(cfg.history_path).write_text("")        # nothing recorded, the request file is not in requests-done: it is still in the inbox
+    cfg.fast = True                              # one pass only
+    assert ocw_cli.follow(_A(), cfg, m.host, cid) == ocw_cli.EXIT_OK
+    assert "still running" in capsys.readouterr().err

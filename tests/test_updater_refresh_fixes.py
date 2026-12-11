@@ -637,3 +637,39 @@ def test_a_loose_refresh_folder_is_named_for_what_it_is_and_refresh_updater_does
     assert "refresh folder is not as it should be" in msg and "mode 0700" in msg and "interrupted" not in msg
     assert ocw_cli.main(["refresh-updater"], cfg, m.host) in (2, 4)
     assert "Traceback" not in capsys.readouterr().err
+
+
+# ---- VM finding (Ubuntu 22.04 V7g/V7h): the status line and the refusal name the same step for a damaged record or folder --------------------------------
+def _status_text(m, capsys):
+    ocw_cli.main(["status"], m.cfg(), m.host)
+    return capsys.readouterr().out
+
+
+def test_status_names_the_installer_for_a_corrupt_journal_and_for_a_loose_refresh_folder(m, capsys):
+    cfg = m.cfg()
+    d = Path(rf.refresh_dir(cfg))
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o755)                                                   # a loose folder
+    out = _status_text(m, capsys)
+    assert "REFRESH RECORD UNUSABLE" in out and "refresh-updater --refresh-updater" not in out and "--refresh-updater" in out
+    assert "--recover" not in [ln for ln in out.splitlines() if ln.startswith("updater files")][0]
+    os.chmod(d, 0o700)
+    Path(rf.journal_path(cfg)).write_text("not json")                    # a damaged journal
+    out = _status_text(m, capsys)
+    line = [ln for ln in out.splitlines() if ln.startswith("updater files")][0]
+    assert "REFRESH RECORD UNUSABLE" in line and "--refresh-updater" in line and "--recover" not in line
+    assert rf.blocks_apply(cfg) and "--refresh-updater" in rf.blocks_apply(cfg)        # the refusal says the same step
+
+
+def test_recover_cannot_clear_a_corrupt_journal_or_a_loose_folder_and_changes_nothing(m, capsys):
+    cfg = m.cfg()
+    d = Path(rf.refresh_dir(cfg))
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o755)
+    assert ocw_cli.main(["refresh-updater", "--recover"], cfg, m.host) == ocw_cli.EXIT_OPERATOR
+    assert "--refresh-updater" in capsys.readouterr().err and (d.stat().st_mode & 0o777) == 0o755          # nothing was changed
+    os.chmod(d, 0o700)
+    Path(rf.journal_path(cfg)).write_text("not json")
+    assert ocw_cli.main(["refresh-updater", "--recover"], cfg, m.host) == ocw_cli.EXIT_OPERATOR
+    err = capsys.readouterr().err
+    assert "cannot be used" in err and "--refresh-updater" in err and Path(rf.journal_path(cfg)).read_text() == "not json"

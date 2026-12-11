@@ -459,6 +459,12 @@ anyone asks. From 5.60.0 its first file is the [upgrade report](#read-the-upgrad
 The installer adds `ocw-stage@.service` (downloads and unpacks as an unprivileged account; optional proxy settings in
 `/etc/ocw-updater.env`), `ocw-upgrade.path` and `ocw-upgrade.service` (root: activate, roll back, resume after a crash).
 
+**Start limits on older systemd.** The path unit sets `TriggerLimitIntervalSec=` and `TriggerLimitBurst=`, and `ocw-upgrade.service` sets
+`StartLimitIntervalSec=120` and `StartLimitBurst=30`, so a burst of requests can never trip systemd's default limit and leave the service failed.
+systemd 249 (Ubuntu 22.04) does not know the two `[Path]` keys and logs "Unknown key name 'TriggerLimitIntervalSec' in section 'Path', ignoring" at every
+`daemon-reload`. That is harmless: the limit that matters is the one on the service, which every supported systemd honours, and the path unit then
+uses systemd's own default trigger limit. Newer systemd versions apply both.
+
 ## Upgrade a computer install
 
 An install made by [Install on your computer](install-computer.md) has no sign-in, so there is **no MFA** for upgrading. The guided

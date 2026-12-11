@@ -207,7 +207,7 @@ REASON_TEXT = {
     "confirm_required": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
     "action_unsupported": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
     "prune_refused": ("The action needs a confirmation, or is only available on the server.", "Run it from the server's command line as the message says."),
-    "needs_install_sh": ("This change needs the installer.", "From the unpacked release folder, run `sudo server/install.sh` as the release notes say."),
+    "needs_install_sh": ("This change needs the installer.", "From the unpacked release folder, run `sudo server/install.sh --refresh-updater` (on a server installed with get-ocw.sh, run get-ocw.sh with --refresh-updater instead), then apply the release again."),
     "rollback_unavailable": ("There is no previous release to go back to, or the 24-hour rollback window has passed.",
                              "Nothing to do. Request the release you want instead."),
     "archive_damaged": ("The archive was found damaged after the previous version stopped, and could not be restored automatically.",

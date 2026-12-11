@@ -262,7 +262,11 @@ def cmd_status(a, cfg, host):
     rs = rf.get("state") or {}
     refresh_line = (f"installer {u.get('installer') or 'not recorded'}, updater files {u.get('files_version') or 'not recorded'}, "
                     f"self-refresh {u.get('self_refresh')}")
-    if rf.get("journal") not in (None, "none"):
+    if rf.get("journal") == "corrupt":
+        # --recover cannot use an unreadable record or a refresh folder that is not as it should be (it changes nothing and says to run the installer), so the status names the same step as the refusal
+        refresh_line += ("; REFRESH RECORD UNUSABLE (the refresh folder or its record is damaged), so upgrades are paused: "
+                         + ocw_refresh.INSTALLER_MESSAGE)
+    elif rf.get("journal") not in (None, "none"):
         refresh_line += f"; INTERRUPTED REFRESH ({rf['journal']}): run `sudo ocw-updater refresh-updater --recover`"
     elif rs.get("state") in ("failed", "skipped"):
         refresh_line += (f"; THE LAST REFRESH WAS {rs['state'].upper()}: {rs.get('message')}. Nothing is broken, but the next upgrade that changes these files will "
@@ -824,11 +828,57 @@ def _write_request(cfg, cid, req):
         os.close(fd)
 
 
+def history_entry(cfg, cid):
+    """This run's record in history.jsonl (written when a run ends), or None. Never raises."""
+    try:
+        data = act.read_tail(cfg.history_path, 2 * 1024 * 1024)
+    except (OSError, ValueError):
+        return None
+    for line in reversed(data.decode("utf-8", "replace").splitlines()):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("correlation_id") == cid:
+            return rec
+    return None
+
+
+def _request_consumed(cfg, cid):
+    """True once the updater has taken this request's file out of the inbox (it moves it to requests-done/)."""
+    try:
+        return any(n.startswith(cid + ".") for n in os.listdir(cfg.done))
+    except OSError:
+        return False
+
+
+def finish_from_history(a, cfg, rec):
+    """The live state moved on to another request before this command saw its own result: report the result recorded in the history."""
+    res = rec.get("result")
+    what = f"{rec.get('version_from')} to {rec.get('version_to')}"
+    print()
+    if getattr(a, "json", False):
+        print(json.dumps(rec, indent=2, default=str))
+    elif res == "completed":
+        print(f"✓ completed in {float(rec.get('seconds') or 0):.0f} s ({what}). Another request started before this command saw the end, so this is from the history.")
+    elif res == "rolled_back":
+        print(f"Rolled back ({what}): {rec.get('reason_text') or rec.get('reason_code')}. Another request started before this command saw the end, so this is from the history. "
+              f"Details: `sudo ocw-updater status --report {rec.get('correlation_id')}`")
+    elif res == "failed":
+        print(f"Refused or failed before anything was switched ({what}): {rec.get('reason_text') or rec.get('reason_code')} (reason code {rec.get('reason_code')}). "
+              f"Another request started before this command saw the end, so this is from the history.")
+    else:
+        print(f"This run ended as {res} ({what}). An operator must act: run `sudo ocw-updater status --report {rec.get('correlation_id')}`.")
+    return {"completed": EXIT_OK, "rolled_back": EXIT_ROLLED_BACK, "failed": EXIT_REFUSED}.get(res, EXIT_OPERATOR)
+
+
 def follow(a, cfg, host, cid):
     """Print state.json steps until this correlation id reaches a result. If the updater stops without one (killed, power
-    loss) say so instead of waiting for hours: it resumes by itself at boot, or by starting ocw-upgrade.service."""
+    loss) say so instead of waiting for hours: it resumes by itself at boot, or by starting ocw-upgrade.service. If the live state
+    has moved on to another request (a second request started first), the result is read from history.jsonl; if it is recorded
+    nowhere and the updater is idle, say the request was superseded."""
     printed = set()
-    waited = idle = 0
+    other = waited = idle = 0
     limit = 3 * 3600
     last_seen = None
     while waited < limit:
@@ -856,6 +906,19 @@ def follow(a, cfg, host, cid):
                 print("The updater stopped before finishing (this upgrade is mid-way). It resumes by itself when the server boots, or now with:\n"
                       "  sudo systemctl start ocw-upgrade.service\nThen check `ocw-updater status`.", file=sys.stderr)
                 return EXIT_OPERATOR
+        else:
+            # not this request's state: it has ended and another request replaced the live state, or it has not started yet
+            rec = history_entry(cfg, cid)
+            if rec and rec.get("result"):
+                return finish_from_history(a, cfg, rec)
+            if _request_consumed(cfg, cid) and host.unit_prop("ocw-upgrade.service", "ActiveState") not in ("active", "activating", "reloading"):
+                other += 1
+                if other >= 10:
+                    print("superseded by another request: this request was taken by the updater, but no result for it was recorded and the updater is idle. "
+                          "Check `sudo ocw-updater status` and `sudo ocw-updater status --report`.", file=sys.stderr)
+                    return EXIT_OPERATOR
+            else:
+                other = 0
         host.sleep(1)
         waited += 1
         if cfg.fast:
