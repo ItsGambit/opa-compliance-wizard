@@ -278,7 +278,7 @@ WAYS = f"""<div class="ways">
     <h3 id="way-c">On your computer</h3>
     <p>For one person who wants to try it, build reports, or prepare evidence for an audit.</p>
     <dl>
-      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
+      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9.2 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
       <div><dt>Daily sync</dt><dd>Runs only while the tool is open and the computer is awake. It catches up the next time you open it.</dd></div>
       <div><dt>Sign-in</dt><dd>None. It listens on your computer only.</dd></div>
       <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
@@ -826,7 +826,7 @@ install = f"""
 <section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
   <div class="wrap">
     <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 15 minutes of your work, plus the first sync.</p></div>
-    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
+    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.9.2 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
     <ol class="steps narrow measure-wide">
       <li><h3>Download the release file and unpack it</h3>
         <p>Download the release file. Do not use GitHub's green Code button or the "Source code" files: they have no finished web pages and would need Node.js to build them.</p>
