@@ -3,6 +3,7 @@ Okta scan, System Log sync) in two lanes. Covers coalescing, adopting a sync tha
 deadlines, partial failure, the cadence gates, purge on delete, restart behaviour, privacy of the audit entries, and the
 route-level permission rules. Every identity here is a placeholder; nothing touches a network."""
 import json
+import os
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -109,7 +110,11 @@ class Rig:
 @pytest.fixture
 def rig(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audit_log, monkeypatch):
     import server.serve as serve
-    audit_store.run_migrations()
+    try:
+        audit_store.run_migrations()
+    except Exception as exc:   # CI 2026-12-12 (3.9): "database is locked" here; say who else was alive and where this test's archive is
+        import leakdump
+        raise AssertionError(f"run_migrations failed ({exc!r}) on {audit_store._audit_db_path()}: {leakdump.state(os.path.dirname(audit_store._audit_db_path()))}") from exc
     _, env = engine.upsert_environment("dev", {"base_domain": "a.example.com", "team_name": FIXTURE_TEAM, "key_id": "k", "key_secret": "s",
                                                "okta_url": "https://example.okta.com", "okta_api_token": "t"})
     r = Rig(serve, env, monkeypatch)
