@@ -2140,6 +2140,7 @@ export interface OktaTestReport {
   grants: { result: 'ok' | 'unchecked' | 'blocked'; message: string } | null
   features: OktaTestFeature[]
   warnings: string[]
+}
 
 /** The state of the updater's own units and the ocw-updater command, shown while a refresh failed or was skipped (null otherwise). */
 export interface UpdaterFiles {
