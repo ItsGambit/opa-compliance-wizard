@@ -7,12 +7,8 @@ Versions are 0.MINOR.PATCH until the site's official launch.
 
 ### Added
 
-- A **Change history** section on the Features page, between the Overview and Access and admins, with a link in the page's own contents list. It describes the feed of changes to Okta policies and apps (what each row says, the filters, the System Log events listed for the window) and one object's page (versions, before and after side by side or inline, the evidence behind each version, the exports), and states the limits: a change made and undone between two reads is not seen, the page does not say which event changed which field, and it needs the capture of Okta apps and policies to be on.
-- Three product pictures of it in all three looks, each with a phone crop and a full-size version for the viewer: the feed, one object side by side (a rule's constraints and factor mode before and after) and one object inline (a rule's status from ACTIVE to INACTIVE). Each has alt text that says what is on screen and a caption that says it is a lab capture with synthetic data.
-
-### Changed
-
-- Design review of the new section: the phone pictures of the two object pages are cut to the card that matters (no half card at the top or bottom, no top bar showing the environment's name), the feed picture on a phone shows the list and not only its filters, and the wording says what to do (turn on the capture) and when values appear (when you open the change).
+- A **Change history** section on the Features page, between the Overview and Access and admins, with a link in the page's own contents list. It describes the feed of changes to Okta policies and apps (what each row says, the filters, the System Log events listed for the window) and one object's page (versions, before and after side by side or inline, the evidence behind each version, the exports), and states the limits: a change made and undone between two reads is not seen, the page does not say which event changed which field, and it needs the Okta apps, policies and groups capture (on by default) and at least two reads to compare.
+- Three product pictures of it in all three looks, each with a phone crop and a full-size version for the viewer: the feed, one object side by side (a rule's constraints and factor mode before and after, with the versions, the events and the evidence) and the "What changed" card inline (a rule's status from ACTIVE to INACTIVE). Each has alt text that says what is on screen and a caption that says it is a lab capture with synthetic data.
 
 ### Privacy
 
