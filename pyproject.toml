@@ -7,7 +7,12 @@
 # without relying on serve.py's own side-effecting import trick.
 pythonpath = ["."]
 testpaths = ["tests"]
+# Parallel by default: one worker per core (pytest-xdist). `--dist loadgroup` keeps tests that carry the same
+# @pytest.mark.xdist_group name on one worker (only for a genuinely shared resource; say what in a comment).
+# Debugging, or a serial run:  pytest -n 0   (or  pytest -p no:xdist). See CONTRIBUTING.md.
+addopts = "-n auto --dist loadgroup"
 markers = [
+    "needs_root: the test needs real root (a real chown to another account, say); skipped with a reason when not root, run in CI as root",
     "real_audit_db_path: the test exercises audit_store._audit_db_path itself (conftest's guard is off)",
     "perf: slow performance test, skipped unless OPA_PERF=1 (CI may also deselect it with -m \"not perf\")",
 ]
