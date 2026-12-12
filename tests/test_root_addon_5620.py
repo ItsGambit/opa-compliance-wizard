@@ -475,7 +475,7 @@ def test_old_add_on_folders_go_with_their_release(m):
 def test_the_wrapper_and_installer_know_the_command():
     import ocw_cli
     assert "ocw-updater addon" in ocw_cli.USAGE and 'cli "$@"' in (REPO / "server" / "ocw-updater.sh").read_text()   # 5.65.0: the command forwards everything
-    assert 'OCW_INSTALL_SH_REQUIRED_SINCE="5.62.0"' in (REPO / "server" / "install.sh").read_text()
+    assert 'OCW_INSTALL_SH_REQUIRED_SINCE="5.67.0"' in (REPO / "server" / "install.sh").read_text()
 
 
 def test_the_next_step_the_updater_names_for_a_missing_package_is_a_real_command(m):

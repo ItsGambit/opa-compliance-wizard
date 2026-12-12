@@ -85,7 +85,7 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
           </>
         )}
         {partlyRead && <span className="mt-0.5 block text-xs text-text-faint">Partly read: <ReadUntil iso={row.coverage?.read_until} />.</span>}
-        {margin && <span className="mt-0.5 block text-xs text-text-faint">Also {margin}. Open the change to see them.</span>}
+        {margin && <span className="mt-0.5 block text-xs text-text-faint">Also {margin}. Open the change to see {(row.events_margin_total ?? 0) + (row.events_elsewhere_total ?? 0) === 1 ? 'it' : 'them'}.</span>}
       </div>
     </li>
   )
