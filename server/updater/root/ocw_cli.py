@@ -687,6 +687,7 @@ def cmd_refresh_updater(a, cfg, host):
                     print("The record of the interrupted refresh cannot be used, so this command changed nothing. Some of the updater's own files may be "
                           "partly replaced. One step: " + ocw_refresh.INSTALLER_MESSAGE + ".", file=sys.stderr)
                     return EXIT_OPERATOR
+                ocw_refresh.note_recovery(cfg, what)
                 result = ocw_refresh.read_json_file(ocw_refresh.result_path(cfg)) or {}
                 _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_recovered", "result": what, "detail": str(result.get("message") or "")[:300], "via": "cli"})
                 if what == "undo_failed":

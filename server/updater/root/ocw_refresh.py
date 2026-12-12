@@ -881,6 +881,27 @@ def write_state(cfg, state, code, message, version, command=None):
     os.replace(tmp, path)
 
 
+# The result codes that mean "files may be half-replaced and a record waits". The same list is on the application side (service.REFRESH_UNFINISHED).
+UNFINISHED_CODES = ("undo_failed", "helper_failed", "no_result", "internal_error", "corrupt")
+UNDONE_AFTER_INTERRUPT = "undone_after_interrupt"
+
+
+def note_recovery(cfg, what):
+    """After a recovery (`--recover` or the boot run) ended as "undone" or "cleaned", rewrite the state file so the page and System health stop
+    saying the refresh did not finish: the journal is gone and every file is either as it was (undone) or already the new one (cleaned). Never raises."""
+    if what not in ("undone", "cleaned"):
+        return
+    try:
+        ver = installed_release(cfg)
+        if what == "undone":
+            write_state(cfg, "failed", UNDONE_AFTER_INTERRUPT, "The refresh was interrupted; every file was put back.", ver,
+                        command="sudo ocw-updater refresh-updater")
+        else:
+            write_state(cfg, "ok", "refreshed", "The refresh had finished; leftovers were removed.", ver)
+    except (OSError, ValueError):
+        pass
+
+
 def read_state(cfg):
     try:
         with open(state_path(cfg), encoding="utf-8") as fh:

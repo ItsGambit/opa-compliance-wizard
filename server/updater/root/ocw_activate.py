@@ -1921,6 +1921,9 @@ class Updater:
                 self.host.start("ocw-refresh.service", timeout=330)
             if ocw_refresh.journal_state(c) == "none":
                 ocw_refresh.remove_plan(c)     # refused before the journal: nothing may be left to apply later
+                if code in ocw_refresh.UNFINISHED_CODES:
+                    # the first run was stopped, the retry undid it and left no journal: every file is as it was, so the page must not say half-replaced
+                    code, msg = ocw_refresh.UNDONE_AFTER_INTERRUPT, "The refresh was interrupted; every file was put back."
             note = f"not applied: {msg}"
             ocw_refresh.write_state(c, "failed", code, msg, ver, command=self.refresh_command(ver))
             self.audit("upgrade.step", {"step": "updater_refresh_skipped", "detail": f"{code}: {msg}", "version_to": ver})
@@ -3986,6 +3989,8 @@ def run(cfg, host):
                     res = ocw_refresh.read_json_file(ocw_refresh.result_path(cfg)) or {}
                 except ocw_refresh.RefreshError:
                     res = {}
+                if ocw_refresh.journal_state(cfg) == "none":
+                    ocw_refresh.note_recovery(cfg, {"undone": "undone", "cleaned": "cleaned"}.get(res.get("code")))
                 up.st = {"correlation_id": None}
                 up.audit("upgrade.step", {"step": "updater_refresh_recovered", "result": res.get("code") or ("ok" if ok else "unknown"),
                                           "detail": str(res.get("message") or "")[:300], "via": "boot_or_request"})

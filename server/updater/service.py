@@ -111,8 +111,9 @@ REFRESH_REASON_TEXT = {
     "units_down": "a unit could not be started again after the undo", "stale_plan": "the files changed after it was prepared",
     "bad_plan": "the prepared change was not usable", "no_plan": "no prepared change was found", "unsafe_target": "one of the files or folders was not as expected",
     "skipped": "this upgrade did not refresh them",
+    "undone_after_interrupt": "it was interrupted and then undone",
 }
-REFRESH_UNFINISHED = {"undo_failed", "helper_failed", "no_result", "internal_error", "corrupt"}
+REFRESH_UNFINISHED = {"undo_failed", "helper_failed", "no_result", "internal_error", "corrupt"}   # = ocw_refresh.UNFINISHED_CODES
 
 
 def refresh_state():
