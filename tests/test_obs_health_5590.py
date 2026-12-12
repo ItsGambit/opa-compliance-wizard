@@ -279,7 +279,7 @@ def test_startup_old_sqlite_or_clock_before_the_build_is_reported(mon):
 
 
 def test_schema_mismatch_is_critical(mon):
-    mon.expected_schema_fn = lambda: 16
+    mon.expected_schema_fn = lambda: 17
     mon.start_up()
     it = _item(mon, "database.schema")
     assert it["state"] == "critical" and "expects 16" in it["reading"]

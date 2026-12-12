@@ -83,7 +83,7 @@ def test_migration_16_adds_the_seven_tables_and_they_are_archive_tables(db):
     names = {r[0] for r in audit_store._get_connection().execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'history_%'")}
     expected = {"history_objects", "history_items", "history_versions", "history_state", "history_reads", "history_erasures", "history_settings"}
     assert names == expected and expected <= set(audit_store.ARCHIVE_TABLES)
-    assert audit_store.MIGRATIONS[16] and audit_store._schema_version(audit_store._get_connection()) == 16
+    assert audit_store.MIGRATIONS[17] and audit_store._schema_version(audit_store._get_connection()) == 17
 
 
 def test_baseline_makes_objects_and_no_versions(db):
