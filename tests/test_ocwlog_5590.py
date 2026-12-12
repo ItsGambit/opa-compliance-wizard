@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 
 import pytest
+
+import leakdump
 import requests
 
 import audit_store
@@ -581,7 +583,7 @@ def test_v02_every_route_writes_exactly_one_request_line_with_its_template(matri
             assert not mine(_request_lines(logger)), "a routine poll is counted, not written"
         else:
             found = mine(_request_lines(logger, until=lambda lines: bool(mine(lines))))
-            assert len(found) == 1, (route.method, path, resp.status_code)
+            assert len(found) == 1, (route.method, path, resp.status_code, [(r.get("ts"), r.get("correlation_id"), r.get("actor_ref"), r.get("status")) for r in found], leakdump.state())
             line = found[0]
             assert line["status"] == resp.status_code and line["ms"] >= 0
         checked += 1

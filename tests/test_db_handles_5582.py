@@ -10,6 +10,8 @@ import threading
 import time
 
 import pytest
+
+import leakdump
 import requests
 
 import audit_store
@@ -69,7 +71,7 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
             requests.get(base + PATHS[i % len(PATHS)], headers=HEADERS, timeout=10)
         time.sleep(0.3)  # the last request thread finishes just after its response is sent
         handles = _handles_on(db_path)
-        assert handles <= 5, f"{handles} open handles on the archive database after 300 requests (leak)"
+        assert handles <= 5, f"{handles} open handles on the archive database after 300 requests (leak): {leakdump.state(os.path.dirname(db_path))}"
         if hasattr(audit_store, "open_connection_count"):
             assert audit_store.open_connection_count() <= base_conns + 3   # relative: other tests in this process may hold connections
     finally:
