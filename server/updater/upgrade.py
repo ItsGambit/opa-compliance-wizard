@@ -140,7 +140,6 @@ def updater_has_recovery_seal_rule():
 
 
 RECOVERY_RULE_VERSION = (5, 65, 0)
-RECOVERY_REFRESH_COMMAND = "sudo bash get-ocw.sh --refresh-updater --version 5.65.1"
 
 
 GATE_FIX_MIN_ACTIVATOR = (5, 53, 0)
@@ -588,11 +587,14 @@ def preflight(manifest, size, ctx, now):
     if crossing and updater_has_recovery_seal_rule() is False:
         # Advice, not a refusal: the upgrade works unless the archive holds older events the new version seals at its first start; then
         # the old updater stops for an operator (data intact) and the retry passes. Refreshing the updater first avoids that.
+        # The command names the release being installed (it carries the same updater fix and anything newer, such as the updater that refreshes
+        # its own files), and the installer's own wording for how this server was installed.
+        target = ctx.get("target_version") or (manifest or {}).get("version") or "X.Y.Z"
         items.append({"id": "updater_recovery_rule", "ok": True,
                       "text": "Advice: this server's updater is older than 5.65.1. If this upgrade has to seal older events at its first start, that "
                               "updater can stop the upgrade for an operator (your data stays intact). To avoid that, run "
-                              f"`{RECOVERY_REFRESH_COMMAND}` on the server first (it refreshes the updater and touches no data), or "
-                              "`sudo bash server/install.sh --refresh-updater` from the unpacked release, then upgrade."})
+                              f"{installer_command(updater_records().get('install_method'), target)} on the server first (it refreshes the updater and "
+                              "touches no data), then upgrade."})
     st = updater_state()
     if st["ready"]:
         act = st["activator"]

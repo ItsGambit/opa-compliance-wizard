@@ -328,6 +328,15 @@ def test_preflight_advises_refreshing_an_updater_that_lacks_the_recovery_seal_ru
     assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "data stays intact" in item["text"]
 
 
+def test_the_refresh_advice_names_the_release_being_installed_and_the_install_method(updater_dir, monkeypatch):
+    (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
+    item = _recovery_preflight("5.64.0", "5.67.0")["updater_recovery_rule"]
+    assert "--refresh-updater --version 5.67.0" in item["text"] and "5.65.1`" not in item["text"]
+    monkeypatch.setattr(upgrade, "updater_records", lambda: {"install_method": "release-folder"})
+    folder = _recovery_preflight("5.64.0", "5.67.0")["updater_recovery_rule"]["text"]
+    assert "`sudo server/install.sh --refresh-updater` from the unpacked release folder" in folder and "get-ocw.sh" not in folder
+
+
 @pytest.mark.parametrize("installed,target", [("5.65.0", "5.65.1"), ("5.64.0", "5.64.1"), ("5.60.0", "5.64.0")])
 def test_preflight_gives_no_advice_unless_the_upgrade_crosses_5_65_0(updater_dir, installed, target):
     (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
