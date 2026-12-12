@@ -9,12 +9,12 @@ import type { AccessModel } from '../../../types'
 import { UsersTab } from '../../../components/UsersTab'
 
 vi.mock('../api', () => ({ removeUserFromGroup: vi.fn() }))
-vi.mock('../../../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn() }))
+vi.mock('../../../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
 vi.mock('../../../components/ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(useUserResourceAccess).mockReturnValue({ data: undefined, isError: false, error: null, refetch: vi.fn(), isFetching: false } as never)
+  vi.mocked(useUserResourceAccess).mockReturnValue({ data: undefined, isError: false, error: null, refetch: vi.fn(), isFetching: false, dataUpdatedAt: 0 } as never)
   vi.mocked(useAddons).mockReturnValue({ data: { addons: { 'folder-builder': { active: true } } } } as never)
   vi.mocked(removeUserFromGroup).mockResolvedValue({ group_id: 'g1' } as never)
 })

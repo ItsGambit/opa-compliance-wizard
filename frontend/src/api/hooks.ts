@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { fetchChangeHistory, fetchChangeHistoryDiff, fetchChangeHistoryObject, fetchChangeHistoryStatus } from './client'
+import type { HistoryFeed, HistoryQuery } from '../types/changeHistory'
 import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth, fetchWhatsNew } from './observability'
 import { ApiError } from './client'
 import { pollStreak, retryDelayMs } from '../utils/upgradeOutage'
@@ -276,12 +278,10 @@ export function useWorkloadRoles(enabled = true) {
   })
 }
 
-/** Fires automatically once `userId` and `resources` are both non-empty
- * (e.g. right after selecting a user in UsersTab) -- not a manual
- * "check access" button. Kept on-demand per-user rather than folded into
- * the big Access Explorer bootstrap: fetching this for every user's every
- * resource up front would be slow and mostly wasted, since nobody looks
- * at most of it. */
+/** Fires once `userId` and `resources` are both non-empty (e.g. right after selecting a user in UsersTab) and reads the archive as of its
+ * last sync: since 5.66.0 this makes NO Okta call (the person's Okta id comes from the stored Okta lookup), so opening, switching and
+ * refreshing the screen cost nothing at Okta. It is reloaded when a sync or refresh finishes (invalidateArchiveQueries), not on a timer.
+ * The live top-up is `useLiveAccessCheck`, run only from a button. */
 export function useUserResourceAccess(
   userId: string | undefined,
   resources: { resource_kind: string; resource_id: string; account_name?: string; name_unique?: boolean; server_id?: string }[],
@@ -295,8 +295,20 @@ export function useUserResourceAccess(
   const resourceKey = resources.map(r => `${r.resource_kind}:${r.resource_id}`).sort().join(',')
   return useQuery({
     queryKey: ['user_resource_access', userId, resourceKey],
-    queryFn: async () => (await fetchUserResourceAccess(userId!, resources)).results,
+    queryFn: () => fetchUserResourceAccess(userId!, resources),
     enabled: trackable && !!userId && resources.length > 0,
+    staleTime: Infinity,   // a stored read: it changes when a sync or refresh finishes (invalidated there), never by the clock
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+/** The explicit "Check since last sync" button (5.66.0): one live System Log top-up for one person, run once per click. A mutation, so it
+ * is never retried, refetched or run by opening a screen. */
+export function useLiveAccessCheck() {
+  return useMutation({
+    mutationFn: ({ userId, resources }: { userId: string; resources: { resource_kind: string; resource_id: string; account_name?: string; name_unique?: boolean; server_id?: string }[] }) =>
+      fetchUserResourceAccess(userId, resources, true),
   })
 }
 
@@ -314,20 +326,17 @@ export function useSecretsAccessReport(resourceGroupId: string | undefined, proj
  * useSecretsAccessReport). Keyed by the active environment so switching
  * environments can never keep showing the previous one's accounts.
  *
- * No automatic refetch (staleTime: Infinity, no focus/reconnect refetch,
- * same as useWhoami/useVersion): every fetch re-walks EVERY resource
- * group and project on the OPA side (1 + R + 2P calls) plus the archive
- * queries, so React Query's default "stale immediately, refetch on
- * window focus" would re-run that whole walk every time the tab regains
- * focus -- a real rate-limit risk on a large tenant. Refresh is an
- * explicit button, and the Footer invalidates this key when a global
- * sync completes, same as every other archive-backed view. */
+ * 5.66.0: a stored read. The roster is the stored OPA scan's and the history
+ * is the archive's; nothing here calls OPA or Okta. Still no automatic
+ * refetch (staleTime: Infinity, no focus/reconnect refetch): the report is
+ * reloaded when a sync or a refresh finishes (invalidateArchiveQueries) and
+ * by the Refresh button, which starts the OPA part of the refresh job. */
 export function useServiceAccountsReport(environment: string | undefined, rotationLimit?: number) {
   return useQuery({
     queryKey: ['service_accounts_report', environment, rotationLimit],
     queryFn: () => fetchServiceAccountsReport(rotationLimit),
     enabled: !!environment,
-    retry: false, // a 409 (never synced / no environment) won't resolve by retrying
+    retry: false, // a 409 (never synced / no environment) or 404 (no scan yet) won't resolve by retrying
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -400,15 +409,15 @@ export function useSyncStatus(environmentName: string | undefined) {
   })
 }
 
-/** On-demand fetch of one AD connection's discovery configuration --
- * explains WHY an individual AD account got discovered/matched. Only
- * fired once a connection row is actually clicked in ResourcesTab, not
- * bootstrapped for every AD connection up front. */
+/** One AD connection's discovery configuration, from the stored OPA scan (5.66.0: no OPA call; it was read when the scan ran). Fired once
+ * a connection row is clicked in ResourcesTab; reloaded when a scan finishes, not on a timer. */
 export function useAdConnectionDiscoveryConfig(connectionId: string | undefined) {
   return useQuery({
     queryKey: ['ad_connection_discovery_config', connectionId],
     queryFn: () => fetchAdConnectionDiscoveryConfig(connectionId!),
     enabled: !!connectionId,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -595,4 +604,52 @@ export function useLogSettings(enabled = true) {
 
 export function useAlertSettings(enabled = true) {
   return useQuery({ queryKey: ['alert_settings'], queryFn: fetchAlertSettings, enabled, staleTime: 0 })
+}
+
+// ── Change history (5.65.0) ───────────────────────────────────────────────
+/** While the history is being built (after an upgrade or a rebuild) the page asks again every few seconds so "read up to ..." moves. */
+const HISTORY_POLL_MS = 5_000
+
+export function useChangeHistoryFeed(environment: string | undefined, query: Omit<HistoryQuery, 'cursor'>) {
+  return useInfiniteQuery({
+    queryKey: ['change_history', environment, query],
+    queryFn: ({ pageParam }) => fetchChangeHistory(environment!, { ...query, cursor: pageParam || undefined }),
+    initialPageParam: '' as string,
+    getNextPageParam: (last: HistoryFeed) => last.next_cursor ?? undefined,
+    enabled: !!environment,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: q => (q.state.data?.pages[0]?.strip.history.state === 'building' ? HISTORY_POLL_MS : false),
+  })
+}
+
+export function useChangeHistoryObject(environment: string | undefined, type: string | undefined, id: string | undefined) {
+  return useQuery({
+    queryKey: ['change_history_object', environment, type, id],
+    queryFn: () => fetchChangeHistoryObject(environment!, type!, id!),
+    enabled: !!environment && !!type && !!id,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useChangeHistoryDiff(environment: string | undefined, type: string | undefined, id: string | undefined, pick: { version: number } | { from: number | 'base'; to: number } | null) {
+  return useQuery({
+    queryKey: ['change_history_diff', environment, type, id, pick],
+    queryFn: () => fetchChangeHistoryDiff(environment!, type!, id!, pick!),
+    enabled: !!environment && !!type && !!id && !!pick,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useChangeHistoryStatus(environment: string | undefined) {
+  return useQuery({
+    queryKey: ['change_history_status', environment],
+    queryFn: () => fetchChangeHistoryStatus(environment!),
+    enabled: !!environment,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: q => (q.state.data?.state === 'building' ? HISTORY_POLL_MS : false),
+  })
 }

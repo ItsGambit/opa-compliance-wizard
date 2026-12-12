@@ -30,7 +30,7 @@ already contains the finished web pages. On a server you do not download anythin
 |  | On your computer | On a server |
 |---|---|---|
 | **Who it is for** | One person who wants to try it, build reports, or prepare evidence for an audit | A team that shares the archive, signs in with Okta, and wants it to fill up every day without anyone present |
-| **What you need** | Windows, macOS or Linux; Python 3.9 or newer; a browser; the five values above | A Debian 12+ or Ubuntu 22.04+ server with root access and a web address (DNS name); an Okta org (Identity Engine) where you can create an app and a group; the same five values |
+| **What you need** | Windows, macOS or Linux; Python 3.9.2 or newer; a browser; the five values above | A Debian 12+ or Ubuntu 22.04+ server with root access and a web address (DNS name); an Okta org (Identity Engine) where you can create an app and a group; the same five values |
 | **Daily sync runs** | Only while the tool is open and the computer is awake | Always |
 | **Sign-in** | None (it listens on your computer only) | Okta; settings changes, upgrades and evidence package builds ask for a fresh second factor |
 | **Time** | About 10 minutes of your work, plus the first sync | About 30 minutes, plus the first sync |
@@ -47,6 +47,7 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Know what to ask the OPA and Okta administrators for | [What to get before you start](docs/what-you-need.md) |
 | Install on another Linux, or see every step | [Install on a server by hand](docs/install-server-manual.md) |
 | Upgrade, roll back, or install without internet | [Upgrading](docs/upgrading.md) |
+| Check which operating systems and Python versions are supported, and until when | [Supported platforms](docs/supported-platforms.md) |
 | Read the support-bundle rules for a failed upgrade | [The support bundle](docs/upgrading.md#the-support-bundle) |
 | Check a download, or handle a signing-key problem | [Verifying releases](docs/verifying-releases.md) |
 | Learn what each page does | [Features](docs/features.md) |
@@ -61,6 +62,10 @@ New to the words used here (environment, archive, service user)? See the [glossa
 | Publish a release (maintainers) | [Releasing](docs/releasing.md) |
 | Contribute a fix or feature | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Report a security issue privately | [SECURITY.md](SECURITY.md) |
+
+## Supported platforms
+
+OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer, and Python 3.9 support is removed in the next release. See [Supported platforms](docs/supported-platforms.md) for the table, the dates and what to do at a cutoff.
 
 ## Watching the server (5.59.0)
 

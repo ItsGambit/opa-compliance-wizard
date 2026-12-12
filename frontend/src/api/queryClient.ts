@@ -46,7 +46,7 @@ export function removeEnvironmentScopedQueries(queryClient: QueryClient): void {
 /** Every view that reads the compliance archive -- refreshed when a sync
  * finishes (shared by the Footer's and the sync dialog's "Sync now"). */
 export function invalidateArchiveQueries(queryClient: QueryClient): void {
-  for (const key of ['report', 'report_defs', 'resource_history', 'secrets_access_report', 'service_accounts_report', 'sync_status']) {
+  for (const key of ['report', 'report_defs', 'resource_history', 'secrets_access_report', 'service_accounts_report', 'user_resource_access', 'ad_connection_discovery_config', 'sync_status', 'change_history', 'change_history_object', 'change_history_status']) {
     queryClient.invalidateQueries({ queryKey: [key] })
   }
 }

@@ -133,7 +133,7 @@ sudo ocw-updater status --report        # the report: read RESULT, WHY IT FAILED
 sudo ocw-updater bundle                 # build the redacted support bundle (it holds the report)
 ```
 
-1. **The Archive line says "damaged, not restored".** The updater could not prove that putting back the backup would lose nothing.
+1. **The Archive line says "damaged, not restored".** The updater could not confirm that putting back the backup would lose nothing.
    Read ARCHIVE: it lists the backup, its time, and what could not be shown. If events archived after that time do not matter (they
    are fetched again by the next sync where Okta still holds them, up to 90 days), restore the backup. The command is
    `sudo ocw-updater restore --confirm RESTORE`; it moves the damaged file aside and never deletes it. If you want to do the steps

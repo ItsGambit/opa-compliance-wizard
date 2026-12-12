@@ -9,6 +9,7 @@ import { directionsFor } from './accessMapText'
 //   #/reports/service_accounts       Service Accounts Dashboard
 //   #/reports/okta_admins            Okta Admins report (5.50.0)
 //   #/reports/okta_apps              Okta apps and policies, and their links (5.61.0)
+//   #/reports/change_history         Change history (5.65.0); ?type=policy&change=changed&q=vpn&range=30d, or ?object=okta_policy:<id> for one object's history
 //   #/reports/cross_checks           Cross-checks (5.50.0)
 //   #/access/<sub_tab>               Access Explorer sub-tab
 //   #/access/users?status=privileged,okta_inactive   the Users rail narrowed by status chips (5.57.0)
@@ -57,6 +58,55 @@ export interface AppRoute {
   obsQuery: ObsQuery
   /** 5.62.0, only on the Access map: the item it starts from, the direction and the date (`?start=<kind>:<id>&dir=out&as_of=`). Open branches are not kept. */
   map: MapRoute
+  /** 5.65.0, only on the Change history page. */
+  history?: HistoryRoute
+}
+
+/** 5.65.0, Change history: the feed's filters or one object (`object=<type>:<id>`). Every value is read against an enumeration or a pattern. */
+export interface HistoryRoute {
+  object: { type: string; id: string } | null
+  /** The version the object page opens with as After (the one before it is Before); a number the server must still find in this object's own history. */
+  version: number | null
+  type: 'policy' | 'app' | null
+  change: 'added' | 'changed' | 'removed' | null
+  q: string
+  range: '24h' | '7d' | '30d' | '90d' | 'custom'
+  from: string | null
+  to: string | null
+}
+export const EMPTY_HISTORY_ROUTE: HistoryRoute = { object: null, version: null, type: null, change: null, q: '', range: '30d', from: null, to: null }
+const HISTORY_OBJECT_TYPES = ['okta_policy', 'okta_device_assurance', 'okta_app']
+const HISTORY_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/
+
+export function pickHistoryRoute(q: URLSearchParams): HistoryRoute {
+  const obj = (q.get('object') ?? '').split(':')
+  const object = obj.length === 2 && HISTORY_OBJECT_TYPES.includes(obj[0]) && HISTORY_ID_PATTERN.test(obj[1]) ? { type: obj[0], id: obj[1] } : null
+  const type = q.get('type'); const change = q.get('change'); const range = q.get('range')
+  const from = q.get('from'); const to = q.get('to')
+  const custom = range === 'custom' && !!from && !!to && isRealDay(from) && isRealDay(to) && from <= to
+  const v = q.get('v')
+  return {
+    object,
+    version: object && v && /^[1-9]\d{0,9}$/.test(v) && Number(v) <= 2147483647 ? Number(v) : null,
+    type: type === 'policy' || type === 'app' ? type : null,
+    change: change === 'added' || change === 'changed' || change === 'removed' ? change : null,
+    q: Array.from(q.get('q') ?? '').filter(c => c.charCodeAt(0) >= 32).join('').slice(0, 100),
+    range: custom ? 'custom' : (['24h', '7d', '30d', '90d'] as const).find(r => r === range) ?? '30d',
+    from: custom ? from : null,
+    to: custom ? to : null,
+  }
+}
+
+export function historyQueryString(h: HistoryRoute): string {
+  if (h.object) return `?object=${h.object.type}:${encodeURIComponent(h.object.id)}${h.version ? `&v=${h.version}` : ''}`
+  const p = new URLSearchParams()
+  if (h.type) p.set('type', h.type)
+  if (h.change) p.set('change', h.change)
+  if (h.q) p.set('q', h.q.slice(0, 100))
+  if (h.range !== '30d') p.set('range', h.range)
+  if (h.range === 'custom' && h.from && h.to) { p.set('from', h.from); p.set('to', h.to) }
+  const s = p.toString()
+  return s ? `?${s}` : ''
 }
 
 export interface MapRoute { start: string | null; dir: 'out' | 'in'; asOf: string | null }
@@ -143,6 +193,7 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     // unknown sub-tab must not let its trailing segment through as a key.
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
     if (route.reportKey) { const q = queryOf(hash); const from = q.get('from'); const to = q.get('to'); if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to } }
+    if (route.reportsSubTab === 'change_history') route.history = pickHistoryRoute(queryOf(hash))
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
@@ -170,6 +221,7 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
       if (rr && isRealDay(rr.from) && isRealDay(rr.to)) return `${path}?from=${rr.from}&to=${rr.to}`
       return route.criterion && (CRITERIA as readonly string[]).includes(route.criterion) ? `${path}?criterion=${route.criterion}` : path
     }
+    if (route.reportsSubTab === 'change_history') return `${base}${historyQueryString(route.history ?? EMPTY_HISTORY_ROUTE)}`
     return base
   }
   if (route.tab === 'access') {
@@ -195,6 +247,7 @@ export function sameRoute(a: AppRoute, b: AppRoute): boolean {
     && a.reportRange?.from === b.reportRange?.from && a.reportRange?.to === b.reportRange?.to
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
     && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
+    && JSON.stringify(a.history ?? null) === JSON.stringify(b.history ?? null)
     && a.map.start === b.map.start && a.map.dir === b.map.dir && a.map.asOf === b.map.asOf
     && JSON.stringify(a.obsQuery) === JSON.stringify(b.obsQuery)
 }

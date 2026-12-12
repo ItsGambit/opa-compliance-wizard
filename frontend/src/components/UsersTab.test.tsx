@@ -1,16 +1,18 @@
 /** Users view: the reference Access Explorer layout (rail + sections + rows). */
 import { fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { useAddons, useUserResourceAccess } from '../api/hooks'
+import { useAddons, useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
 import { exampleModel, exampleUser } from '../test/accessFixtures'
 import { renderWithClient } from '../test/renderWithClient'
+import { formatDateOnly } from '../utils/format'
 import type { AccessModel } from '../types'
 import { UsersTab } from './UsersTab'
 
-vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn() }))
+vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
 
-const lookupResult = (data: unknown) => ({ data, isError: false, error: null, refetch: vi.fn(), isFetching: false })
+// The hook answers with the server's whole response (5.66.0): the per-resource results, and whether it was a live check.
+const lookupResult = (results: unknown) => ({ data: results === undefined ? undefined : { results, live: false }, isError: false, error: null, refetch: vi.fn(), isFetching: false, dataUpdatedAt: 0 })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -38,7 +40,7 @@ describe('UsersTab', () => {
     const detail = screen.getByRole('region', { name: 'Selected user' })  // beside the rail, as in the approved design
     expect(within(detail).getAllByText('Example Admin').length).toBeGreaterThan(0)
     expect(within(detail).getByText(/admin@example\.test · human · \d+ groups? → \d+ polic/)).toBeTruthy()
-    expect(within(detail).getByRole('link', { name: 'Resource evidence (live + archive)' })).toBeTruthy()
+    expect(within(detail).getByRole('link', { name: 'Resource evidence' })).toBeTruthy()
     expect(within(detail).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Grants', 'Conditions'])  // no "Last accessed" column: no per-policy source
     expect(within(detail).getByText(/→ 2 servers, 3 SaaS accounts/)).toBeTruthy()  // the counts are in the summary line
     expect(within(rail).getByRole('button', { name: /3\s*groups/ })).toBeTruthy()
@@ -109,7 +111,7 @@ describe('UsersTab', () => {
     }) as never)
     open()
     expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
-    expect(screen.getByTestId('evidence-note').textContent).toContain('covers 2026-06-20 to now')
+    expect(screen.getByTestId('evidence-note').textContent).toContain(`covers ${formatDateOnly('2026-06-20T00:00:00.000Z')} to now`)
     const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
     expect(row.textContent).toContain('12 uses · 120d')
     fireEvent.click(row)
@@ -144,5 +146,116 @@ describe('UsersTab', () => {
       ] } as unknown as AccessModel
     renderWithClient(<UsersTab model={model} onUserGroupRemoved={vi.fn()} />)
     expect(screen.getByRole('button', { name: /^Privileged/ }).textContent).toBe('Privileged 2')
+  })
+})
+
+describe('UsersTab: stored answer and the Check since last sync button (5.66.0)', () => {
+  const archiveOnly = {
+    s1: {
+      resource_kind: 'individual_server_account', supported: true, complete: true, source: 'archive', live_checked: false, uses: 3, window_days: 120,
+      coverage_from: '2026-06-20T00:00:00.000Z', coverage_to: '2026-12-10T08:00:00.000Z', last_synced_at: '2026-12-10T08:00:00.000Z', event_types: ['pam.gateway_creds.issue'],
+      events: [{ published: '2026-12-09T00:00:00Z', request_id: 'req-1', outcome: 'SUCCESS', event_type: 'pam.gateway_creds.issue', matched_by: 'server' }],
+    },
+  }
+  const mutate = vi.fn()
+
+  beforeEach(() => {
+    mutate.mockReset()
+    vi.mocked(useLiveAccessCheck).mockReturnValue({ mutate, isPending: false } as never)
+  })
+
+  it('says the answer includes activity up to the last sync, and offers the explicit button', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
+    open()
+    const note = screen.getByTestId('evidence-note').textContent ?? ''
+    expect(note).toContain(`Last used comes from the archive, ${formatDateOnly('2026-06-20T00:00:00.000Z')} to the last sync (events read up to`)
+    expect(note).toContain("Newer activity isn't included.")
+    expect(within(screen.getByTestId('evidence-note')).getByRole('button', { name: 'Check since last sync' })).toBeTruthy()
+    expect(screen.getByText(/Reads the Okta System Log once for this person, from the last sync onward/)).toBeTruthy()
+    // opening the row says the same, and where newer activity is
+    fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
+    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
+    expect(within(detail).getByText(/^Includes activity up to the last sync \(events read up to/)).toBeTruthy()
+    expect(within(detail).getByText(/^Source: archive · covers /)).toBeTruthy()
+  })
+
+  it('opening and switching make no live request: only the button does, once per click, with this person and these resources', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
+    open()
+    expect(mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
+    expect(mutate).toHaveBeenCalledTimes(1)
+    const [vars] = mutate.mock.calls[0]
+    expect(vars.userId).toBe('u1')
+    expect(vars.resources.length).toBeGreaterThan(0)
+  })
+
+  it('shows the live answer after a check and says when it was checked', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
+    mutate.mockImplementation((_vars, handlers) => handlers.onSuccess({ live: true, results: { s1: { ...archiveOnly.s1, source: 'archive+live', live_checked: true, newer_than_sync: true, uses: 4, coverage_to: '2026-12-10T10:00:00.000Z' } } }))
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
+    expect(screen.getByText(/Checked live .*: includes activity since the last sync/)).toBeTruthy()
+    expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
+    expect(screen.getByTestId('evidence-note').textContent).not.toContain("Newer activity isn't included")
+    expect(screen.getByTestId('evidence-note').textContent).toContain('(checked live)')
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
+  })
+
+  it('a failed check says why and keeps the stored answer', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
+    mutate.mockImplementation((_vars, handlers) => handlers.onError(new Error('This environment has no Okta connection.')))
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Check since last sync' }))
+    expect(screen.getByRole('alert').textContent).toContain('Could not check the live System Log: This environment has no Okta connection. The stored answer above still applies. Try again in a minute.')
+    expect(screen.getByTestId('evidence-note').textContent).toContain("Newer activity isn't included")
+  })
+
+  it('while the check runs the button says so and does not send a second request', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult(archiveOnly) as never)
+    vi.mocked(useLiveAccessCheck).mockReturnValue({ mutate, isPending: true } as never)
+    open()
+    const button = screen.getByRole('button', { name: 'Checking…' })
+    fireEvent.click(button)
+    expect(mutate).not.toHaveBeenCalled()
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it.each([
+    ['no_snapshot', /^No Okta lookup is stored yet, so this person's activity can't be matched in the archive\. Select Sync now in the footer \(it reads OPA and Okta\), or check the live System Log once with the button below\./],
+    ['not_in_snapshot', /^The stored Okta lookup has no account for this person\. They may have been added since it ran, or have no Okta account\. Select Sync now in the footer, or check the live System Log once with the button below\./],
+    ['no_archive', /no synced archive yet, so nothing was read\. Select Sync now in the footer, or check the live 90-day System Log once with the button below/],
+    ['not_permitted', /You don't have permission to read the archive here, so nothing was read\. The button below reads the live 90-day System Log once\./],
+  ])('when nothing could be read (%s) it says what is missing, never "never used", and offers the full live check', (note, text) => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult({
+      s1: { resource_kind: 'individual_server_account', supported: true, complete: false, source: 'none', live_checked: false, archive_note: note, events: [], uses: 0, coverage_from: null, coverage_to: null, window_days: null },
+    }) as never)
+    open()
+    expect(screen.getByTestId('evidence-note').textContent).toMatch(text)
+    // nothing was read, so there is no "last sync" to check from: the button reads the last 90 days
+    expect(screen.getByRole('button', { name: 'Check the live System Log' })).toBeTruthy()
+    expect(screen.getByText('Reads the last 90 days of the Okta System Log once for this person.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Check since last sync' })).toBeNull()
+    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
+    expect(row.textContent).toContain('Unknown')
+    expect(row.textContent).not.toContain('Never used')
+    fireEvent.click(row)
+    expect(within(screen.getByRole('region', { name: 'Details for lab-linux-example-01' })).getByText(/^Unknown: not read\./)).toBeTruthy()
+  })
+
+  it('an archive-only answer with nothing found says "Not used up to last sync", not "Never used"', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult({
+      s1: { ...archiveOnly.s1, events: [], uses: 0 },
+    }) as never)
+    open()
+    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
+    expect(row.textContent).toContain('Not used up to last sync (120 days)')
+    expect(row.textContent).not.toContain('Never used')
+  })
+
+  it('a service account makes no lookup and shows no button', () => {
+    const model = { ...exampleModel, users: [{ ...exampleUser, user_type: 'service' as const }] } as AccessModel
+    open(model)
+    expect(screen.queryByRole('button', { name: /Check since last sync/ })).toBeNull()
   })
 })

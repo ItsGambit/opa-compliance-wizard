@@ -3,7 +3,7 @@
 Every release is signed. An upgrade checks the signature against keys your install already trusts, **before** it unpacks
 anything, and refuses a file that is unsigned, altered, older than what you run, or built for another version. Your data is
 backed up first, the archive is checked again after the old version stops, and a server rolls back by itself if the new version does
-not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked.
+not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked. From the next release the upgrade declines on an operating system or Python that is no longer supported. Until then, see [Supported platforms](supported-platforms.md) and move a server before its cutoff.
 
 Find your case:
 
@@ -195,6 +195,23 @@ archive** (the fault, who is affected and what to do are in the [changelog](../C
 [Upgrading from 5.59.0 or 5.59.1](#upgrading-from-5590-or-5591)). New in the upgrade itself: the report, the archive check after the
 old version stops, the automatic restore, and the maintenance page from the start of the backup. The ones that matter are described
 in the sections that follow. The **update check, the signature check and rollback work as before**.
+
+### Upgrading from 5.64.0 or older to 5.65.1: refresh the updater first
+
+5.65.0 marks older change-history events as kept and seals them the first time it starts, which moves each environment's evidence
+chain head without a sync. The updater that shipped with 5.65.0 and earlier did not accept that, so the upgrade could stop with
+"chain head(s) changed although no sync ran", roll back, fail the same check again and ask for an operator. Your data is intact
+when that happens. 5.65.1 fixes it, but the fix lives in the root-owned updater, and an upgrade is checked by the updater that is
+already installed. So, before upgrading a server that is on 5.64.0 or older, run once:
+
+```bash On the server
+sudo bash get-ocw.sh --refresh-updater --version 5.65.1
+```
+
+(From a checkout: unpack the 5.65.1 release and run `sudo bash server/install.sh --refresh-updater`.) It refreshes the updater and
+touches no data. The Updates page of a 5.64.0 server does not show this step (it still runs the 5.64.0 code), so do it by hand
+before you upgrade. If you did not refresh and the upgrade stopped, run `sudo ocw-updater clear-failure` and apply again: the retry
+passes because the events are then already sealed. A server that is already on 5.65.0 or newer does not need this step.
 
 ### If an upgrade says it needs a newer installer
 

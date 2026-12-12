@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lab archive generator: builds a production-sized, fully synthetic archive database through the application's own code.
 
-    python tools/lab_archive.py [--root DIR] [--db FILE] [--target-gb 3.2] [--seed 1] [--envs 4]
+    python tools/lab_archive.py [--root DIR] [--db FILE] [--target-gb 3.2] [--seed 1] [--envs 4] [--reflag-events N]
 
 Why: a fault that only shows on a large archive (a long write-ahead log, sorts that spill to temporary files, a checkpoint of
 thousands of pages at a stop) is invisible on the empty archives the lab used before 2026-12-03. The lab archive must be over
@@ -17,6 +17,11 @@ How it is built (nothing here writes SQL of its own):
 Deterministic: batch N depends only on --seed and N. Resumable and appendable: progress is kept in FILE.lab.json; run it again
 with a larger --target-gb to grow the same archive (the seed and the environment count must match). --root lets the same script
 build an archive with any release (the extracted tarball), so an upgrade test starts from the schema of the older version.
+
+--reflag-events N (5.65.1) seeds the case that stopped a real 5.64.0 to 5.65.0 upgrade: N events per environment of the change-history
+types that 5.65.0 started to curate, stored unsealed and uncurated as 5.64.0 stores them, and one sealed manifest per environment so the
+chain has a recorded head. Build with --root set to the PREVIOUS release (5.64.0 or older); the upgrade's first start then seals them at
+once, the chain heads move without a sync, and the updater's chain_heads check has to accept that. Not repeated when run again.
 
 No real data: the names, addresses (documentation ranges) and ids are all made up from the seed. Standard library only.
 Exit code 0 = at or over the target, 1 = failed, 2 = could not run.
@@ -69,9 +74,13 @@ class Shape(object):
         self.type_weights = [heavy.get(t, 0.4) for t in curated] + [9, 6, 5, 0.2, 2, 6]
 
 
-def make_event(rng, shape, when):
+REFLAG_TYPES = ("policy.lifecycle.update", "policy.rule.delete", "application.lifecycle.update", "group.application_assignment.add",
+                "policy.lifecycle.delete")     # the change-history types 5.65.0 re-flags as curated
+
+
+def make_event(rng, shape, when, etype=None):
     """One System-Log-shaped event (the fields the application reads, plus the bulk a real event carries)."""
-    etype = rng.choices(shape.types, shape.type_weights)[0]
+    etype = etype or rng.choices(shape.types, shape.type_weights)[0]
     actor = shape.users[min(int(rng.paretovariate(1.2)) - 1, len(shape.users) - 1)]     # a few very busy accounts, a long tail
     city = rng.choice(CITIES)
     ip = "%s.%d" % (rng.choice(("198.51.100", "203.0.113", "192.0.2")), rng.randrange(1, 255))
@@ -136,7 +145,20 @@ def _size(db):
     return os.path.getsize(db) if os.path.exists(db) else 0      # the archive file alone: the write-ahead log is folded in at the end
 
 
-def build(root, db, target_bytes, seed, envs, out=print):
+def seed_reflag(audit_store, conn, shape, seed, per_env, out=print):
+    """Per environment: one sealed manifest (the recorded chain head), then `per_env` events of REFLAG_TYPES, stored as they were
+    before the release that curates them: uncurated, in no manifest."""
+    rng = random.Random("%s:reflag" % seed)
+    when = EPOCH + timedelta(days=500)       # after the generated stretch, so the rows are the newest
+    for env in shape.envs:
+        if not conn.execute("SELECT 1 FROM chain_heads WHERE environment_id = ?", (env,)).fetchone():
+            audit_store._record_ingestion_manifest(conn, env, "sync", None, None, [])
+        events = [make_event(rng, shape, when + timedelta(seconds=i), REFLAG_TYPES[i % len(REFLAG_TYPES)]) for i in range(per_env)]
+        audit_store._insert_rows(conn, env, [audit_store._normalize_live_event(e) for e in events], "all")
+    out("lab_archive: seeded %d re-flag events in each of %d environments" % (per_env, len(shape.envs)))
+
+
+def build(root, db, target_bytes, seed, envs, out=print, reflag_events=0):
     root, db = str(Path(root).resolve()), os.path.abspath(os.path.expanduser(db))
     os.makedirs(os.path.dirname(db), mode=0o700, exist_ok=True)
     state_path = db + ".lab.json"
@@ -175,6 +197,11 @@ def build(root, db, target_bytes, seed, envs, out=print):
             if time.time() - last >= 30:
                 last = time.time()
                 out("lab_archive: %6.2f GB, %9d events, %5d batches, %4.0f s" % (_size(db) / 2**30, state["events"], state["batches"], time.time() - t0))
+        if reflag_events and state.get("reflag_events") != reflag_events:
+            seed_reflag(audit_store, conn, shape, seed, reflag_events, out)
+            state["reflag_events"] = reflag_events
+            with open(state_path, "w", encoding="utf-8") as fh:
+                json.dump(state, fh)
         if hasattr(audit_store, "init_db"):
             audit_store.init_db()       # the release's own start-time work (one-time backfills and their markers), as after a first start
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -197,9 +224,10 @@ def main():
     parser.add_argument("--target-gb", type=float, default=3.2)
     parser.add_argument("--seed", default="1")
     parser.add_argument("--envs", type=int, default=4)
+    parser.add_argument("--reflag-events", type=int, default=0, help="seed N unsealed change-history events per environment (see above)")
     args = parser.parse_args()
     try:
-        sys.exit(build(args.root, args.db, int(args.target_gb * 2**30), args.seed, args.envs))
+        sys.exit(build(args.root, args.db, int(args.target_gb * 2**30), args.seed, args.envs, reflag_events=args.reflag_events))
     except KeyboardInterrupt:
         sys.exit(1)
 

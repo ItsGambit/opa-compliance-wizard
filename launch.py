@@ -53,7 +53,7 @@ VENV_DIR = PROJECT_ROOT / ".venv"
 IS_WINDOWS = sys.platform == "win32"
 _REEXEC_MARKER = "OPA_LAUNCHER_IN_VENV"
 
-MIN_PYTHON = (3, 9)  # driven by the `keyring` dependency's own requires-python
+MIN_PYTHON = (3, 9, 2)  # 3.9 from 3.9.2: the `keyring` dependency needs 3.9, and the pinned cryptography no longer supports 3.9.0 and 3.9.1
 MIN_SQLITE = (3, 35, 0)  # ALTER TABLE ... DROP COLUMN (audit_store.py migration 4); see audit_store.MIN_SQLITE_VERSION
 
 # Everything the Vite build reads; the build is skipped while dist/index.html
@@ -182,7 +182,7 @@ def check_python():
     successful install here still requires the user to relaunch -- there's
     no safe, portable way to re-exec into a not-yet-verified interpreter
     path across Windows/Mac/Linux package managers."""
-    if sys.version_info[:2] >= MIN_PYTHON:
+    if sys.version_info[:3] >= MIN_PYTHON:
         # DATA-08 (external review, 2026-10-05): the interpreter's bundled
         # SQLite matters as much as the interpreter -- the schema
         # migrations need DROP COLUMN (SQLite 3.35+), and an older build
@@ -198,8 +198,9 @@ def check_python():
         return True
     current = ".".join(map(str, sys.version_info[:3]))
     needed = ".".join(map(str, MIN_PYTHON))
-    print(f"Python {current} is below the minimum this dashboard needs ({needed}+, for the "
-          f"`keyring` encrypted-credential-storage dependency).")
+    print(f"Python {current} is below the minimum this dashboard needs ({needed} or newer). "
+          f"Python 3.9.0 and 3.9.1 are early releases that the security-critical libraries no longer support; "
+          f"install Python 3.9.2 or newer (the latest 3.9, or a newer version).")
     if _offer_install_or_upgrade("Python", "python"):
         print(f"Python {needed}+ may now be installed, but this session is still running under the "
               f"old interpreter (Python {current}). Close this window/terminal and run the launcher "

@@ -1,0 +1,4 @@
+{
+  "_comment": "Findings tolerated by the dependency audit jobs (tools/audit_gate.py) while no fix exists. Every entry needs an id (advisory id or CVE), a reason, and an expires date (YYYY-MM-DD). An expired entry fails CI so it is looked at again.",
+  "entries": []
+}

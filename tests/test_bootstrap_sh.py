@@ -446,7 +446,7 @@ def test_a_missing_os_release_python_too_old_sqlite_too_old_and_no_systemd_are_r
     bw.os_release.unlink()
     refused(bw, "--yes", "--server-name", "a.example.com", "--self-signed", fragment="cannot be identified")
     bw.os_release.write_text(OS_RELEASES["debian13"])
-    refused(bw, "--yes", "--server-name", "a.example.com", "--self-signed", fragment="needs Python 3.9 or newer",
+    refused(bw, "--yes", "--server-name", "a.example.com", "--self-signed", fragment="needs Python 3.9.2 or newer",
             extra_env={"FAKE_PY_FACTS": "py=3.8.10 sqlite=3.37.2 venv=yes sqlok=yes pyok=no"})
     refused(bw, "--yes", "--server-name", "a.example.com", "--self-signed", fragment="needs SQLite 3.35 or newer",
             extra_env={"FAKE_PY_FACTS": "py=3.9.2 sqlite=3.34.1 venv=yes sqlok=no pyok=yes"})

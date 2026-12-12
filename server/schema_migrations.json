@@ -76,6 +76,11 @@
       "since": "5.58.0",
       "rollback_safe": true,
       "description": "Adds the hour-by-hour event counts behind the Overview heat map (built in the background after the upgrade)"
+    },
+    "16": {
+      "since": "5.65.0",
+      "rollback_safe": true,
+      "description": "Adds the change history index (which Okta policies and apps changed, and when), built in the background from the sealed snapshots"
     }
   }
 }

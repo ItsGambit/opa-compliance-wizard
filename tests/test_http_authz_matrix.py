@@ -68,6 +68,15 @@ ORPHAN = "aaaaaaaa-0000-4000-8000-0000000000ff"
 #   _environment_change(...) call exactly (and every such call needs one).
 Route = namedtuple("Route", "method sample kind body a_status caps stepup", defaults=(None, None))
 
+@pytest.fixture(autouse=True)
+def _no_rebuild_rate_limit(monkeypatch):
+    """The matrix calls each route more than once; the ten-minute rule of "Rebuild history" is tested in test_change_history_engine_p1.py."""
+    import change_history
+    monkeypatch.setattr(change_history, "REBUILD_MIN_INTERVAL_SECS", 0)
+    from server import serve
+    monkeypatch.setattr(serve, "_start_history_derive", lambda *a, **k: False)   # the rebuild's background run would hold the lock for the next call
+
+
 ROUTES = {
     ("GET", "path == '/api/version'"): Route("GET", "/api/version", "public", None, 200),
     ("GET", "path == '/healthz'"): Route("GET", "/healthz", "public", None, 200),
@@ -118,6 +127,19 @@ ROUTES = {
         Route("GET", "/api/environments/dev/okta_apps_policies/policy?id=00pNOSUCH", "env", None, 404, caps=('view_archive', 'live_read')),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/ad_account_changes')"):
         Route("GET", "/api/environments/dev/ad_account_changes", "env", None, 200, caps=('view_archive',)),
+    # 5.65.0: Change history (stored data only). The feed and the exports need view_archive + live_read (they name policies, apps and event actors).
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history/status')"):
+        Route("GET", "/api/environments/dev/change_history/status", "env", None, 200, caps=('view_archive',)),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history/object')"):
+        Route("GET", "/api/environments/dev/change_history/object?type=okta_policy&id=rstNOSUCH0000000001", "env", None, 404, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history/diff')"):
+        Route("GET", "/api/environments/dev/change_history/diff?type=okta_policy&id=rstNOSUCH0000000001&version=1", "env", None, 404, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history/export.json')"):
+        Route("GET", "/api/environments/dev/change_history/export.json?type=okta_policy&id=rstNOSUCH0000000001", "env", None, 404, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history/feed.csv')"):
+        Route("GET", "/api/environments/dev/change_history/feed.csv", "env", None, 200, caps=('view_archive', 'live_read')),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/change_history')"):
+        Route("GET", "/api/environments/dev/change_history", "env", None, 200, caps=('view_archive', 'live_read')),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/cross_checks')"):
         Route("GET", "/api/environments/dev/cross_checks", "env", None, 200, caps=('view_archive', 'live_read')),
     # Past the visibility and capability checks the route's own 400 (no snapshot ids) answers the owner.
@@ -139,7 +161,7 @@ ROUTES = {
     ("GET", "path.startswith('/api/resources/') and path.endswith('/history')"):
         Route("GET", f"/api/resources/{FOLDER}/history?environment=dev", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/active_directory_connections/') and path.endswith('/discovery_config')"):
-        Route("GET", f"/api/active_directory_connections/{RG}/discovery_config", "session", None, 502, caps=('live_read',)),
+        Route("GET", f"/api/active_directory_connections/{RG}/discovery_config", "session", None, 404, caps=('live_read',)),  # 5.66.0: stored scan only; this scan has no such connection
     ("GET", "path == '/api/resource_groups'"): Route("GET", "/api/resource_groups", "session", None, 502, caps=('live_read',)),
     ("GET", "path.startswith('/api/resource_groups/') and path.endswith('/projects')"):
         Route("GET", f"/api/resource_groups/{RG}/projects", "session", None, 502, caps=('live_read',)),
@@ -249,6 +271,8 @@ ROUTES = {
         Route("POST", "/api/environments/dev/sync/start", "env", {}, 200, caps=('sync_now',)),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/sync/import_csv')"):
         Route("POST", "/api/environments/dev/sync/import_csv", "env", {"csv_path": "syslog_export.csv"}, 200, caps=('import_csv',), stepup='sync.import_csv'),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/change_history/rebuild')"):
+        Route("POST", "/api/environments/dev/change_history/rebuild", "env", {}, 200, caps=('view_archive', 'sync_settings')),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/okta_snapshots/capture')"):
         Route("POST", "/api/environments/dev/okta_snapshots/capture", "env", {"kind": "okta_admins"}, 200, caps=('live_read', 'sync_now')),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/access_map/export_log')"):
@@ -263,7 +287,7 @@ ROUTES = {
     ("POST", "path == '/api/addons/unlock'"): Route("POST", "/api/addons/unlock", "open", {"name": "folder-builder"}, 404, stepup="folder_builder.unlock"),
     ("POST", "path.startswith('/api/access/users/') and path.endswith('/resource_access')"):
         Route("POST", f"/api/access/users/{OPA_USER}/resource_access", "session",
-              {"resources": [{"resource_kind": "secret", "resource_id": FOLDER}]}, 502, caps=('live_read',)),
+              {"resources": [{"resource_kind": "secret", "resource_id": FOLDER}]}, 200, caps=('live_read',)),  # 5.66.0: archive-only by default (no Okta call)
     # Past the admin gate: no archive rows for that id -> the route's own 404.
     ("DELETE", "path.startswith('/api/archives/')"): Route("DELETE", f"/api/archives/{ORPHAN}", "admin", None, 404, stepup='archive.purge'),
     ("DELETE", "path.startswith('/api/environments/')"): Route("DELETE", "/api/environments/dev", "env", None, 200, caps=(), stepup='environment.delete'),
@@ -2086,7 +2110,8 @@ def test_the_full_unlock_loop_over_http(matrix_server, monkeypatch, tmp_audit_lo
     assert replay.status_code == 409 and replay.json()["reason"] == "already_consumed"
     status = requests.get(base_url + "/api/settings/status", headers=me, timeout=10).json()
     assert status["mode"] == "hosted" and status["mfa"] is True and status["unlocked"] is True
-    assert 590 <= status["seconds_left"] <= 600 and status["local_notice"] is None
+    # the window is 600 s; the countdown only has to be inside it and not nearly spent. A tight lower bound (590) failed on a loaded box.
+    assert 300 <= status["seconds_left"] <= 600 and status["local_notice"] is None
 
 
 def test_an_unlock_works_for_a_non_admin_user_without_granting_any_right(matrix_server, monkeypatch):

@@ -1,4 +1,5 @@
 import type { AccessPolicy, NamedRef, PolicyRule, PolicyRuleResolution, ResourceAccessInfo } from '../types'
+import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
 
@@ -435,7 +436,8 @@ export type LastUsed =
       /** A live event newer than the archive's last synced event is included. */
       newerThanSync?: boolean
     }
-  | { state: 'never'; windowDays?: number; eventTypes?: string[]; anyAccount?: boolean }
+  /** `upToSync`: an archive-only answer (5.66.0): nothing found up to the last sync, not "never" -- activity since then is not in it. */
+  | { state: 'never'; windowDays?: number; eventTypes?: string[]; anyAccount?: boolean; upToSync?: { from?: string; at?: string } }
   | { state: 'unknown'; reason?: string }
   /** No event matched by id, but another account shares this account's name and has events: cannot tell which was used. */
   | { state: 'ambiguous' }
@@ -488,7 +490,15 @@ export function lastUsedFor(resource: AccessResource, lookup: AccessLookup | und
       }),
     }
   }
-  if (infos.some(i => i.supported && i.complete === false)) return { state: 'unknown' }
+  if (infos.some(i => i.supported && i.complete === false)) {
+    // 5.66.0: when nothing could be read, say what is missing instead of the generic "not a complete answer".
+    const unread = infos.find(i => i.supported && i.source === 'none')
+    return unread ? { state: 'unknown', reason: archiveNote(unread) } : { state: 'unknown' }
+  }
   if (infos.some(i => i.ambiguous)) return { state: 'ambiguous' }
-  return { state: 'never', ...defined({ windowDays, anyAccount, eventTypes: eventTypes.length > 0 ? eventTypes : undefined }) }
+  const archiveOnly = supported.length > 0 && supported.every(i => i.live_checked === false)
+  const upToSync = archiveOnly
+    ? defined({ from: supported.map(i => i.coverage_from).filter((f): f is string => !!f).sort().at(-1), at: supported.find(i => i.last_synced_at)?.last_synced_at ?? undefined })
+    : undefined
+  return { state: 'never', ...defined({ windowDays, anyAccount, eventTypes: eventTypes.length > 0 ? eventTypes : undefined, upToSync }) }
 }

@@ -494,3 +494,162 @@ def test_chain_heads_that_move_without_a_sync_or_vanish_fail_the_check(m):
     assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0006")) == "failed_needs_operator"
     st = m.read_state()
     assert st["failure"]["reason_code"] == "health_chain" and "chain head" in st["operator_reason"] and st["bundle"]
+
+
+# --- 5.65.1: a new version that seals older events at its first start moves the heads without a sync -------------------
+
+def _add_recovery_rows(db, env, prev, count, created, source="sync_recovery", link_prev=None, uuids=()):
+    """Appends `count` manifest rows to `env` the way the application's recovery seal does (real link hashes), moves chain_heads to the
+    last, returns the new rows' hashes. `uuids` are sealed in the first new row."""
+    conn = sqlite3.connect(db)
+    head, hashes = prev, []
+    for i in range(count):
+        batch, content = "b-%s-%d" % (env, i), "c-%s-%d" % (env, i)
+        wrote_prev = link_prev if (link_prev and i == 0) else head
+        entry = uf.ocw_host.manifest_entry_hash(wrote_prev, env, source, None, None, 1, created, batch, content)
+        cur = conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, prev_manifest_hash, created_at, content_hash, entry_hash)"
+                           " VALUES (?, ?, 1, ?, ?, ?, ?, ?)", (env, source, batch, wrote_prev, created, content, entry))
+        if i == 0:
+            for u in uuids:
+                conn.execute("INSERT INTO manifest_entries VALUES (?, ?, ?, 'x')", (env, cur.lastrowid, u))
+        head = entry
+        hashes.append(entry)
+    conn.execute("UPDATE chain_heads SET head_hash = ? WHERE environment_id = ?", (head, env))
+    conn.commit()
+    conn.close()
+    return hashes
+
+
+def _seal_on_start(m, version, **kw):
+    real_start = m.host._start_unit
+
+    def start_and_seal(unit):
+        ok = real_start(unit)
+        if unit == "opa-compliance-wizard" and m.host.serving.get(unit) == version and not getattr(m, "_sealed", False):
+            m._sealed = True
+            created = kw.get("created") or act.iso(m.host.now()).replace("Z", ".000Z")
+            for env, prev in (("env-a", "hash-a"), ("env-b", "hash-b")):
+                _add_recovery_rows(m.db, env, prev, 2, created, **{k: v for k, v in kw.items() if k in ("source", "link_prev")})
+        return ok
+    m.host._start_unit = start_and_seal
+
+
+def _prepare(m, version="5.47.0"):
+    m.build_release(version)
+    m.put_artifacts(version)
+    m.host.schema_on_start[version] = 10
+
+
+def test_heads_advanced_only_by_recovery_rows_after_the_start_pass_the_check(m):
+    _prepare(m)
+    _seal_on_start(m, "5.47.0")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0010")) == "completed"
+    chain = [h for h in m.read_state()["health"] if h["id"] == "chain_heads"][0]
+    assert chain["ok"] and "sealed older events" in chain["detail"] and "not lost" in chain["detail"]
+
+
+def test_a_recovery_seal_also_passes_the_rollback_check(m):
+    # the new version seals, then fails another check: the code rollback leaves the heads moved, and that must not stop the updater
+    m.env["OCW_UPDATER_FAULT"] = "health_fail"
+    _prepare(m)
+    _seal_on_start(m, "5.47.0")
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0011")) == "rolled_back"
+    st = m.read_state()
+    assert st["result"] == "rolled_back" and st["reason_code"] == "health_healthz"
+    rb = [h for h in st["rollback_health"] if h["id"] == "chain_heads"][0]
+    assert rb["ok"], rb
+
+
+@pytest.mark.parametrize("what,kw", [
+    ("a broken link", {"link_prev": "somewhere-else"}),
+    ("a source that is not a recovery", {"source": "sync"}),
+    ("a row created before the upgrade began", {"created": "2000-01-01T00:00:00.000Z"}),
+])
+def test_other_head_moves_still_fail_the_check(m, what, kw):
+    _prepare(m)
+    _seal_on_start(m, "5.47.0", **kw)
+    assert m.updater().apply(m.request("5.47.0", correlation_id="upg-ccdd0012")) == "failed_needs_operator", what
+    assert m.read_state()["failure"]["reason_code"] == "health_chain"
+
+
+SINCE = "2026-12-11T16:57:00Z"
+OK_TS = "2026-12-11T16:57:03.000Z"
+BEFORE = {"env-a": "hash-a", "env-b": "hash-b"}
+
+
+def _explained(tmp_path, name, since=SINCE, mutate=None, **kw):
+    """A fresh fake archive, env-a moved by two recovery rows built with `kw`, `mutate(conn)` applied, then the root-side verdict."""
+    m = uf.Machine(tmp_path / name)
+    _add_recovery_rows(m.db, "env-a", "hash-a", 2, kw.pop("created", OK_TS), **kw)
+    conn = sqlite3.connect(m.db)
+    try:
+        if mutate:
+            mutate(conn)
+            conn.commit()
+        return uf.ocw_host.recovery_explained(conn, BEFORE, since)
+    finally:
+        conn.close()
+
+
+def test_the_recovery_check_accepts_an_unbroken_recovery_chain_and_leaves_unmoved_heads_out(tmp_path):
+    assert _explained(tmp_path, "ok") == {"env-a": True}
+    assert _explained(tmp_path, "same-second", created="2026-12-11T16:57:00.000Z") == {"env-a": True}
+
+
+@pytest.mark.parametrize("name,kw", [
+    ("before-start", {"created": "2026-12-11T16:56:59.000Z"}),
+    ("broken-link", {"link_prev": "elsewhere"}),
+    ("wrong-source", {"source": "sync"}),
+])
+def test_the_recovery_check_refuses_rows_that_do_not_qualify(tmp_path, name, kw):
+    assert _explained(tmp_path, name, **kw) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_a_head_that_is_not_the_last_row(tmp_path):
+    def mutate(conn):
+        first = conn.execute("SELECT entry_hash FROM ingestion_manifests WHERE source = 'sync_recovery' ORDER BY id LIMIT 1").fetchone()[0]
+        conn.execute("UPDATE chain_heads SET head_hash = ? WHERE environment_id = 'env-a'", (first,))
+    assert _explained(tmp_path, "head-mid", mutate=mutate) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_a_head_that_moved_with_no_row_behind_it_and_ignores_a_lost_one(tmp_path):
+    m = uf.Machine(tmp_path / "x")
+    conn = sqlite3.connect(m.db)
+    conn.execute("UPDATE chain_heads SET head_hash = 'unrelated' WHERE environment_id = 'env-b'")
+    conn.execute("DELETE FROM chain_heads WHERE environment_id = 'env-a'")
+    conn.commit()
+    assert uf.ocw_host.recovery_explained(conn, BEFORE, SINCE) == {"env-b": False}
+    conn.close()
+
+
+def test_the_recovery_check_refuses_a_row_whose_fields_were_edited_after_it_was_hashed(tmp_path):
+    def mutate(conn):
+        conn.execute("UPDATE ingestion_manifests SET row_count = 99 WHERE source = 'sync_recovery' AND id = (SELECT MIN(id) FROM ingestion_manifests WHERE source = 'sync_recovery')")
+    assert _explained(tmp_path, "edited", mutate=mutate) == {"env-a": False}
+
+
+def test_the_recovery_check_refuses_rows_that_seal_events_already_sealed_before_the_recorded_head(tmp_path):
+    def old_seal(conn):
+        old = conn.execute("SELECT id FROM ingestion_manifests WHERE environment_id = 'env-a' AND entry_hash = 'hash-a'").fetchone()[0]
+        conn.execute("INSERT INTO manifest_entries VALUES ('env-a', ?, 'uuid-1', 'x')", (old,))
+    assert _explained(tmp_path, "dup", mutate=old_seal, uuids=("uuid-1",)) == {"env-a": False}
+    assert _explained(tmp_path, "fresh", mutate=old_seal, uuids=("uuid-2",)) == {"env-a": True}
+
+
+def test_the_recovery_check_refuses_a_recorded_head_that_more_than_one_row_carries(tmp_path):
+    def twin(conn):
+        conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, created_at, entry_hash) "
+                     "VALUES ('env-a', 'sync', 0, 'x', '2020-01-01T00:00:00.000Z', 'hash-a')")
+    assert _explained(tmp_path, "twin", mutate=twin) == {"env-a": False}
+
+
+@pytest.mark.parametrize("since", ["", "2026-12-11T16:57:00.000Z", "2026-12-11 16:57:00", "yesterday", None])
+def test_the_recovery_check_explains_nothing_unless_the_start_time_is_an_exact_utc_time(tmp_path, since):
+    assert _explained(tmp_path, "since", since=since) == {}
+
+
+def test_the_roots_copy_of_the_link_hash_is_the_applications(tmp_path):
+    import audit_store
+    args = ("prev", "env-x", "sync_recovery", "2026-01-01T00:00:00.000Z", None, 7, "2026-01-02T03:04:05.000Z", "batch", "content")
+    assert uf.ocw_host.manifest_entry_hash(*args) == audit_store._manifest_entry_hash(*args)
+    assert uf.ocw_host.manifest_entry_hash(None, *args[1:]) == audit_store._manifest_entry_hash(None, *args[1:])

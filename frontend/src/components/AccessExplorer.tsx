@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
+import { Loader2, RefreshCw } from 'lucide-react'
 import { useEnvironments, useSyncStatus } from '../api/hooks'
 import { useAccessModel } from '../hooks/useAccessModel'
 import { BootstrapProgressPanel } from './BootstrapProgressPanel'
@@ -17,6 +17,7 @@ import { ExportButtons } from './ExportButtons'
 import { accessModelExportSections } from '../utils/exportSections'
 import { formatDateTimeZone } from '../utils/format'
 import { ageText, formatDayYear, scanFreshness, staleBadgeText } from '../utils/refresh'
+import { ScanStaleBanner } from './ScanStaleBanner'
 import { StatusBadge } from './StatusBadge'
 import { AccessMap } from './accessMap/AccessMap'
 import type { MapRoute } from '../utils/route'
@@ -131,21 +132,11 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   const scheduledAt = syncStatus?.sync_state?.last_refresh?.scheduled?.finished_at
   const scheduledNote = scheduledOpa && scheduledOpa.state !== 'ok'
     ? ` The scheduled refresh on ${formatDayYear(scheduledAt)} did not finish its OPA part (${(scheduledOpa.message ?? 'it did not complete').split('. ')[0].replace(/\.$/, '')}).` : ''
-  const ageDays = builtAt ? Math.floor((now - new Date(builtAt).getTime()) / 86_400_000) : 0
-  const ageHours = builtAt ? Math.floor((now - new Date(builtAt).getTime()) / 3_600_000) : 0
 
   return (
     <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip">
       {stale && builtAt && !isRefreshing && (
-        <div className="card p-3 border-warn/40 bg-warn/10 text-xs text-text flex items-start gap-2" role="status">
-          <AlertTriangle size={14} aria-hidden="true" className="text-warn shrink-0 mt-0.5" />
-          <span>
-            <strong>This OPA scan is {ageDays >= 1 ? `${ageDays} day${ageDays === 1 ? '' : 's'}` : `${ageHours} hours`} old.</strong>{scheduledNote}{' '}
-            Policies, groups and memberships may have changed since {formatDateTimeZone(builtAt)}.{' '}
-            <button type="button" className="text-accent-text underline underline-offset-2" onClick={refresh}>Refresh OPA scan</button>
-            {canAdmin && <> · <a className="text-accent-text underline underline-offset-2" href="#/audit_log">Open the Audit Log entry</a></>}
-          </span>
-        </div>
+        <ScanStaleBanner builtAt={builtAt} now={now} extra={scheduledNote} subject="Policies, groups and memberships" onRefresh={refresh} auditLink={canAdmin} />
       )}
       <PageHeader
         group={meta_.group}
@@ -209,7 +200,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
 
       {builtAt && subTab !== 'users' && (  // the Users view says it in its detail card
         <p className="text-xs text-muted m-0">
-          Policy grants come from the stored OPA scan ({formatDateTimeZone(builtAt)}). "Last accessed" and "Resource evidence" read the archive and the live System Log when you ask; they are not part of the scan.
+          Policy grants come from the stored OPA scan ({formatDateTimeZone(builtAt)}). "Last accessed" and "Resource evidence" come from the synced System Log archive, and from the live System Log only when you use the check button; they are not part of the scan.
         </p>
       )}
 

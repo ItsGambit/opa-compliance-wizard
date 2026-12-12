@@ -39,7 +39,7 @@
 #               metadata + OS keychain secrets via `keyring`). No secrets are
 #               ever written to disk in plaintext by this script.
 #
-# Version     : 5.64.0
+# Version     : 5.67.0
 # =============================================================================
 
 import contextlib
@@ -67,7 +67,7 @@ import okta_oidc
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
-SCRIPT_VERSION = "5.64.0"
+SCRIPT_VERSION = "5.67.0"
 
 
 
@@ -5263,7 +5263,7 @@ def _entry_key(entry):
 
 
 def find_access_evidence(okta_client, actor_user_id, resources, environment_id=None, use_archive=True,
-                         limit_per_resource=ACCESS_RECENT_EVENTS, now=None):
+                         limit_per_resource=ACCESS_RECENT_EVENTS, now=None, live=True):
     """Access evidence for one user over the requested resources. See the
     section comment above for the archive-first design. `resources` is the
     output of validate_access_requests. Returns
@@ -5277,7 +5277,16 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
     window_days, newer_than_sync (a live event newer than the archive's last
     synced event), archive_note (None | 'no_archive' | 'type_not_stored' |
     'not_permitted' | 'stale_gap') and live_error (the live top-up failed, so
-    the newest events could not be checked)."""
+    the newest events could not be checked).
+
+    live=False (5.66.0, what the Users view asks for by default): no Okta call
+    at all -- the answer is the archive as of its last sync (`live_checked`
+    False in each result, `coverage_to` = that sync, `newer_than_sync` False
+    because nothing newer was looked for). Without a usable archive nothing
+    is read: the result has no events, source 'none', complete False and
+    the archive_note saying why, never a silent live walk. live=True is the
+    top-up from the archive's watermark (a full 90 days only when there is no
+    usable archive), run once per explicit request."""
     import audit_store
     actor_id = validate_resource_id(actor_user_id, "actor id")
     requests_by_kind = {}
@@ -5301,7 +5310,7 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             return "not_permitted"
         if not archive_info or not archive_info.get("has_archive") or watermark_dt is None:
             return "no_archive"
-        if stored_scope != "all" and any(t not in audit_store.COMPLIANCE_EVENT_TYPES for t in types):
+        if stored_scope != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
             return "type_not_stored"
         return "ok"
 
@@ -5330,7 +5339,9 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             record["gap"] = watermark_dt < live_from
         type_filter = " or ".join(f'eventType eq "{t}"' for t in key)
         filter_expr = f'actor.id eq "{actor_id}" and ({type_filter})'
-        if okta_client is None:
+        if not live:
+            pass  # archive only: no Okta call, nothing is "newer" because nothing newer was looked for
+        elif okta_client is None:
             record["live_error"] = "no live connection"
             record["live_complete"] = False
         else:
@@ -5371,7 +5382,7 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             for entry in from_archive.get(rid, {}).get("entries", []):
                 merged[_entry_key(entry)] = dict(entry, source="archive")
             newer = False
-            for entry in from_live[rid]["entries"]:
+            for entry in from_live[rid]["entries"]:  # empty when live is False
                 k = _entry_key(entry)
                 if k in merged:
                     merged[k]["source"] = "both"
@@ -5394,9 +5405,9 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
             ambiguous = (from_live[rid]["ambiguous"] or from_archive.get(rid, {}).get("ambiguous", False)) and not ordered
             complete = record["live_complete"] and (record["archive_complete"] if archive_ok else True) and not gap
             if archive_ok:
-                source = "archive" if record["live_error"] else "archive+live"
+                source = "archive" if (record["live_error"] or not live) else "archive+live"
             else:
-                source = "live"
+                source = "live" if live else "none"
             entry = {
                 "resource_kind": kind, "supported": True, "events": kept, "uses": len(ordered),
                 "event_types": list(mapping["event_types"]), "complete": bool(complete), "source": source,
@@ -5404,7 +5415,13 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
                 "window_days": max(1, int((now - coverage_from).total_seconds() // 86400)),
                 "newer_than_sync": newer,
                 "archive_note": ("stale_gap" if gap else None) if archive_ok else record["status"],
+                "live_checked": bool(live),
             }
+            if not live:
+                if archive_ok:
+                    entry["coverage_to"] = _iso_ms_z(watermark_dt)  # what the archive holds ends at its last sync
+                else:  # nothing was read: no window to claim, and "no events" must not read as "no access"
+                    entry.update({"coverage_from": None, "coverage_to": None, "window_days": None, "complete": False})
             if archive_ok:
                 entry["last_synced_at"] = (archive_info or {}).get("last_synced_at")
                 entry["archive_oldest"] = (archive_info or {}).get("oldest")
@@ -5422,6 +5439,23 @@ def find_access_evidence(okta_client, actor_user_id, resources, environment_id=N
         },
     }
     return {"results": results, "coverage": coverage}
+
+
+def access_evidence_unread(resources, reason):
+    """The per-resource answer when nothing could be read (5.66.0, archive-only mode): `reason` is "no_snapshot" (no Okta lookup has
+    been stored, so the person's Okta id is not known), "not_in_snapshot" (the lookup holds no Okta id for this person) or
+    "not_permitted" (no `view_archive`). No events, `complete` False and source "none": the caller says what is missing, and "no events"
+    is never read as "no access"."""
+    out = {}
+    for r in resources:
+        supported = r["resource_kind"] in RESOURCE_ACCESS_EVENT_TYPES
+        entry = {"resource_kind": r["resource_kind"], "supported": supported, "events": [], "uses": 0}
+        if supported:
+            entry.update({"event_types": list(RESOURCE_ACCESS_EVENT_TYPES[r["resource_kind"]]["event_types"]), "complete": False, "source": "none",
+                          "coverage_from": None, "coverage_to": None, "window_days": None, "newer_than_sync": False, "live_checked": False,
+                          "archive_note": reason})
+        out[r["resource_id"]] = entry
+    return out
 
 
 def find_last_access_for_user(okta_client, actor_user_id, resources, limit_per_resource=5, since_days=90,
@@ -5456,6 +5490,8 @@ SYNC_SCHEDULE_DEFAULTS = {
     # 5.61.0: "Okta apps & policies capture: on/off" (default on). Kept in a small file beside the archive, NOT a column of sync_schedules
     # (no database change in 5.61.0, so a rollback to 5.60.0 stays safe); see get_apps_policies_capture.
     "okta_apps_policies_capture": True,
+    # 5.65.0: "Versions kept" for Change history (2 to 100). Stored in history_settings (its own table), read and written beside the schedule.
+    "change_history_versions_kept": 5,
 }
 
 APPS_POLICIES_SETTING_FILE = "okta-apps-policies-capture.json"
@@ -5605,6 +5641,11 @@ def _merged_sync_schedule(meta):
     merged = {**SYNC_SCHEDULE_DEFAULTS, **stored}
     if meta.get("environment_id"):
         merged["okta_apps_policies_capture"] = get_apps_policies_capture(meta["environment_id"])
+        try:
+            import change_history
+            merged["change_history_versions_kept"] = change_history.get_settings(meta["environment_id"])["versions_kept"]
+        except Exception:
+            merged["change_history_versions_kept"] = 5
     # ENG2-04: a retention value saved before validation existed (0, a
     # negative number, a string) used to reach prune_events, where 0
     # means "cutoff = now" -- every non-curated event deleted on each
@@ -5665,6 +5706,9 @@ def validate_sync_schedule_config(config):
         if not isinstance(config["okta_apps_policies_capture"], bool):
             raise ValueError("okta_apps_policies_capture must be true or false")
         clean["okta_apps_policies_capture"] = config["okta_apps_policies_capture"]
+    if "change_history_versions_kept" in config:
+        import change_history
+        clean["change_history_versions_kept"] = change_history.validate_versions_kept(config["change_history_versions_kept"])   # 2 to 100 (5.65.0)
     for field in ("retention_days", "retention_max_size_mb"):
         if field in config:
             value = config[field]
@@ -5711,6 +5755,9 @@ def _write_sync_schedule(conn, target_id, meta, config):
     if "okta_apps_policies_capture" in config:
         # Written BEFORE the database row: a failed file write fails the whole save (and nothing is audited as saved).
         set_apps_policies_capture(target_id, config["okta_apps_policies_capture"])
+    if "change_history_versions_kept" in config:
+        import change_history
+        change_history.set_versions_kept(target_id, config["change_history_versions_kept"])   # its own table; lowering N prunes in the background
     with audit_store._db_lock:
         conn.execute(
             """INSERT INTO sync_schedules
@@ -5725,6 +5772,8 @@ def _write_sync_schedule(conn, target_id, meta, config):
         )
         conn.commit()
     merged["okta_apps_policies_capture"] = get_apps_policies_capture(target_id)
+    import change_history
+    merged["change_history_versions_kept"] = change_history.get_settings(target_id)["versions_kept"]
     return merged
 
 
@@ -6270,40 +6319,62 @@ def build_project_secrets_report_from_archive(client, environment_id, resource_g
     }
 
 
-def walk_service_account_rosters(client):
+def service_account_roster_from_model(model):
     """Every SaaS app account ("saas") and Okta Universal Directory account
-    ("okta") across every resource group and project the client can see,
-    as a list of (kind, account, project_ref) tuples, plus a count of what
-    was walked. These are the same two per-project list calls
-    build_access_model's index_resources step makes (and the same
-    project_ref shape ResourcesTab renders), pulled out so the
-    service-accounts report can refresh rosters without the rest of that
-    much heavier bootstrap. build_access_model keeps its own loop because
-    it walks folders/servers/AD/DB accounts in the same pass.
+    ("okta") in the stored OPA scan, as a list of (kind, account, project_ref)
+    tuples, plus a count of what the scan holds (5.66.0). Reads the scan
+    only: no OPA call. Before 5.66.0 this was a live walk of every resource
+    group and project (1 + R + 2P calls) on each page open, refresh and
+    sync; the scan's build_access_model step already keeps the same two
+    account lists with their project and resource group names, so the
+    report now reads those.
 
-    Tenant-wide on purpose: service-account events carry no project
-    co-target (confirmed, see SERVICE_ACCOUNT_REPORT_EVENT_TYPES), so a
-    per-project walk could never say which project a since-deleted
-    account belonged to -- "deleted" is only honest against the whole
-    tenant's live roster. Cost is 1 + R + 2P calls; the caller surfaces
-    the walked counts so a large tenant can see what it paid for."""
-    accounts = []
-    walked = {"resource_groups": 0, "projects": 0}
-    for rg in client.list_resource_groups():
-        walked["resource_groups"] += 1
-        for project in client.list_projects(rg["id"]):
-            walked["projects"] += 1
-            ref = {
-                "project_id": project.get("id"),
-                "project_name": project.get("name"),
-                "resource_group_id": rg.get("id"),
-                "resource_group_name": rg.get("name"),
-            }
-            for acct in client.list_project_saas_app_accounts(rg["id"], project["id"]):
-                accounts.append(("saas", acct, ref))
-            for acct in client.list_project_okta_ud_accounts(rg["id"], project["id"]):
-                accounts.append(("okta", acct, ref))
+    Order is the live walk's: resource group, then project, SaaS accounts
+    before Okta accounts within a project. project_ref has the same shape
+    ResourcesTab renders. Tenant-wide on purpose: service-account events
+    carry no project co-target (confirmed, see
+    SERVICE_ACCOUNT_REPORT_EVENT_TYPES), so a per-project view could never
+    say which project a since-deleted account belonged to -- "deleted" is
+    only honest against the whole tenant's roster."""
+    model = model if isinstance(model, dict) else {}
+    saas = [a for a in (model.get("saas_accounts") or []) if isinstance(a, dict)]
+    okta = [a for a in (model.get("okta_accounts") or []) if isinstance(a, dict)]
+    projects = [p for p in (model.get("projects") or []) if isinstance(p, dict)]
+    resource_groups = [g for g in (model.get("resource_groups") or []) if isinstance(g, dict)]
+    rg_order = {g.get("id"): i for i, g in enumerate(resource_groups)}
+    project_order = {}
+    for i, project in enumerate(sorted(projects, key=lambda p: rg_order.get(p.get("resource_group_id"), len(rg_order)))):
+        project_order.setdefault(project.get("id"), i)
+
+    def _ref(acct):
+        return {
+            "project_id": acct.get("project_id"),
+            "project_name": acct.get("project_name"),
+            "resource_group_id": acct.get("resource_group_id"),
+            "resource_group_name": acct.get("resource_group_name"),
+        }
+
+    tagged = [("saas", a, 0) for a in saas] + [("okta", a, 1) for a in okta]
+    tagged.sort(key=lambda t: (project_order.get(t[1].get("project_id"), len(project_order)), t[2]))  # stable: scan order inside a project
+    accounts = [(kind, acct, _ref(acct)) for kind, acct, _ in tagged]
+    walked = {"resource_groups": len(resource_groups), "projects": len(projects)}
     return accounts, walked
+
+
+def incomplete_roster_sections(model):
+    """The scan's own warnings that say a project's SaaS or Okta account list could not be read (5.66.0): those accounts are missing from
+    the Service Accounts roster, so the report says so instead of showing a complete-looking list. Returns the DISTINCT project names, in
+    scan order (one project whose two lists both failed is one project), parsed from the warning sections."""
+    prefixes = ("SaaS app accounts in project ", "Okta Universal Directory accounts in project ")
+    names = []
+    for w in (model.get("warnings") or []) if isinstance(model, dict) else []:
+        section = str(w.get("section", "")) if isinstance(w, dict) else ""
+        for prefix in prefixes:
+            if section.startswith(prefix):
+                name = section[len(prefix):]
+                if name not in names:
+                    names.append(name)
+    return names
 
 
 def _audit_entry(event):
@@ -6373,24 +6444,27 @@ def _empty_rotation_summary():
     return {"total": 0, "by_outcome": {}, "first_at": None, "last_at": None, "recent": []}
 
 
-def build_service_accounts_report_from_archive(client, environment_id, rotation_limit=SERVICE_ACCOUNT_ROTATION_LIMIT_DEFAULT):
+def build_service_accounts_report_from_archive(model, environment_id, rotation_limit=SERVICE_ACCOUNT_ROTATION_LIMIT_DEFAULT):
     """The SaaS / Okta service-account counterpart of
     build_project_secrets_report_from_archive: every SaaS app account and
     Okta Universal Directory account in the tenant -- including ones since
     deleted -- with who created / updated / assigned / deleted it, who
     revealed its password or checked it out, and its rotation history,
     sourced from the audit_store archive (never a live System Log call).
+    `model` is the stored OPA scan (5.66.0: no OPA call is made here; before
+    that the roster was walked live on every read).
 
     Two sources merged, same as the Secrets report:
-      1. The live roster walk (walk_service_account_rosters) -- "what
-         exists right now", keyed by the account's own OPA-internal id.
+      1. The roster in the stored OPA scan
+         (service_account_roster_from_model) -- "what existed at the last
+         scan", keyed by the account's own OPA-internal id.
       2. The archive -- "what happened", keyed by the SAME id (confirmed,
          see SERVICE_ACCOUNT_REPORT_EVENT_TYPES), including accounts that
          no longer exist and so aren't in source 1 at all.
 
     Status honesty rules are the Secrets report's, verbatim in spirit:
-    present in the live walk => "active" (even with zero history);
-    absent live => "deleted" ONLY when a SUCCESS delete event exists,
+    present in the scan's roster => "active" (even with zero history);
+    absent from it => "deleted" ONLY when a SUCCESS delete event exists,
     otherwise "unknown". Never inferred.
 
     Two things the Secrets builder never had to do:
@@ -6419,9 +6493,9 @@ def build_service_accounts_report_from_archive(client, environment_id, rotation_
     True, "oldest_captured_at": ...}. Each row: id, kind ("saas"|"okta"),
     name, username, app_name, okta_user_id, privileged_resource_id,
     resource_group_id/_name, project_id/_name (all None for an account no
-    longer in the live walk -- its project is not knowable, see
-    walk_service_account_rosters), status, sync_status and
-    last_password_change_at (live-only, INFORMATIONAL: a freshly
+    longer in the scan's roster -- its project is not knowable, see
+    service_account_roster_from_model), status, sync_status and
+    last_password_change_at (from the scan, INFORMATIONAL: a freshly
     registered SaaS account can legitimately sit NOT_SYNCED, see
     docs/api-notes.md), created, updated[], assigned[], deleted,
     reveals[], checkouts[] (most-recent-first; checkouts carry expires_at)
@@ -6436,7 +6510,7 @@ def build_service_accounts_report_from_archive(client, environment_id, rotation_
             f"rotation_limit must be an integer between 1 and {SERVICE_ACCOUNT_ROTATION_LIMIT_MAX}, got {rotation_limit!r}"
         )
 
-    roster, walked = walk_service_account_rosters(client)
+    roster, walked = service_account_roster_from_model(model)
     live = {}  # account id -> (kind, account, project_ref), walk order preserved
     for kind, acct, ref in roster:
         aid = acct.get("id")
@@ -6706,6 +6780,34 @@ def _report(on_progress, key, status, detail=None):
         pass
 
 
+def _named_ref(value):
+    return {"id": value.get("id"), "name": value.get("name")} if isinstance(value, dict) else None
+
+
+def _ad_rule_for_storage(rule):
+    """Only what the Resources tab's rules panel renders (5.66.0): the rest of OPA's payload is not kept, so nothing the panel does not
+    show can reach the stored scan or its redaction deny-list."""
+    out = {key: rule.get(key) for key in ("id", "name", "rule_type", "priority", "enable_initial_password_rotation", "enable_import_okta_users")}
+    out["organizational_units"] = [u for u in rule.get("organizational_units") or [] if isinstance(u, str)]
+    for key in ("resource_group", "project"):
+        ref = _named_ref(rule.get(key))
+        if ref:
+            out[key] = ref
+    return out
+
+
+def _ad_rule_settings_for_storage(settings):
+    settings = settings if isinstance(settings, dict) else {}
+    criteria = settings.get("matching_criteria") if isinstance(settings.get("matching_criteria"), dict) else {}
+    return {
+        "is_configured": bool(settings.get("is_configured")),
+        "matching_criteria": {str(k): bool(v) for k, v in criteria.items()},
+        "partial_matching_criteria": [{"operator": p.get("operator"), "match_value": p.get("match_value")}
+                                      for p in settings.get("partial_matching_criteria") or [] if isinstance(p, dict)],
+        "allow_partial_matches": bool(settings.get("allow_partial_matches")),
+    }
+
+
 def build_access_model(client, okta_client=None, on_progress=None):
     """Fetches resource groups, projects, groups, users (+ their groups),
     and every security policy, then resolves each policy rule's selectors
@@ -6830,6 +6932,28 @@ def build_access_model(client, okta_client=None, on_progress=None):
             rel_id = (ra.get("relationship") or {}).get("id")
             if rel_id:
                 assignments_by_relationship_id.setdefault(rel_id, []).append((assignment, ra))
+    # 5.66.0: every AD connection's discovery rules and rule settings (2 calls per connection per scan) are kept in the scan, so the
+    # Resources tab's rules panel reads the stored copy instead of calling OPA on each click. A connection the key cannot read is
+    # recorded as unavailable (and named in the warnings), never as "no rules"; any other failure fails the scan like the other parts.
+    ad_connection_configs = {}
+    for ad_connection in active_directory_connections:
+        checkpoint()
+        connection_id = ad_connection.get("id") if isinstance(ad_connection, dict) else None
+        if not connection_id:
+            continue
+        label = f"Active Directory connection rules ({ad_connection.get('domain') or ad_connection.get('name') or connection_id})"
+        try:
+            ad_connection_configs[connection_id] = {
+                "rules": [_ad_rule_for_storage(r) for r in client.get_ad_connection_rules(connection_id) if isinstance(r, dict)],
+                "rule_settings": _ad_rule_settings_for_storage(client.get_ad_connection_rule_settings(connection_id)),
+            }
+        except OpaApiError as exc:
+            if exc.status not in (401, 403, 404):
+                raise
+            warnings.append({"section": label, "status": exc.status,
+                             "message": f"{label}: not available to this service key (HTTP {exc.status}); shown as not available."})
+            log_event("WARN", "scan", "op.warning", "Access model: Active Directory connection rules unavailable; continuing without them.", err=type(exc).__name__)
+            ad_connection_configs[connection_id] = {"unavailable": True, "status": exc.status}
     _report(on_progress, "workload_roles", "done",
             f"{len(workload_roles)} workload role(s), {len(workload_connections)} workload connection(s), "
             f"{len(gateways)} gateway(s), {len(database_connections)} database connection(s), "
@@ -7118,6 +7242,7 @@ def build_access_model(client, okta_client=None, on_progress=None):
         "database_connections": database_connections,
         "saas_app_connections": saas_app_connections,
         "active_directory_connections": active_directory_connections,
+        "ad_connection_configs": ad_connection_configs,  # 5.66.0: {connection id: {rules, rule_settings} | {unavailable, status}}
         "assignments": assignments,
         "relationships": relationships,
         "clients": clients,
@@ -7333,24 +7458,27 @@ def canonical_model_json(model):
     return json.dumps(model, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
-def get_ad_connection_discovery_config(client, ad_connection_id):
-    """On-demand fetch (NOT part of build_access_model's bootstrap -- see
-    module notes above for the same reasoning find_last_access_for_user
-    already uses for per-user resource access: not worth fetching this for
-    every AD connection up front when only one is being looked at at a
-    time) of one AD connection's discovery configuration -- explains WHY
-    an individual AD account got discovered/matched at all. See
-    AD_CONNECTION_RULES_PATH's docstring."""
-    return {
-        "rules": client.get_ad_connection_rules(ad_connection_id),
-        "rule_settings": client.get_ad_connection_rule_settings(ad_connection_id),
-    }
-
-
-
-
-
-
+def stored_ad_connection_discovery_config(model, ad_connection_id):
+    """One AD connection's discovery configuration from the stored OPA scan (5.66.0): no OPA call. It explains WHY an individual AD
+    account got discovered/matched at all (see AD_CONNECTION_RULES_PATH's docstring). Returns
+      {"state": "captured", "rules": [...], "rule_settings": {...}}  -- read during the scan,
+      {"state": "unavailable", "status": 403}                       -- the scan's key could not read it,
+      {"state": "not_captured"}                                     -- a scan made before 5.66.0 (it kept no rules),
+      {"state": "unknown_connection"}                               -- the scan has no such connection.
+    The scan reads the rules; they are the answer as of that scan's time."""
+    model = model if isinstance(model, dict) else {}
+    known = any(isinstance(c, dict) and c.get("id") == ad_connection_id for c in model.get("active_directory_connections") or [])
+    if not known:
+        return {"state": "unknown_connection"}
+    configs = model.get("ad_connection_configs")
+    if not isinstance(configs, dict):
+        return {"state": "not_captured"}
+    entry = configs.get(ad_connection_id)
+    if not isinstance(entry, dict):
+        return {"state": "not_captured"}
+    if entry.get("unavailable"):
+        return {"state": "unavailable", "status": entry.get("status")}
+    return {"state": "captured", "rules": entry.get("rules") or [], "rule_settings": entry.get("rule_settings") or {}}
 
 
 NOT_ATTEMPTED_AFTER_NETWORK_FAILURE = "Not attempted: an earlier network failure stopped the run (re-run to continue)."

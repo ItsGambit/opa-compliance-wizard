@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { examplePolicies, policy, resolved, rule } from '../test/accessFixtures'
 import type { AccessPolicy, ResourceAccessInfo } from '../types'
 import { coverageNote, describeEventTypes, evidenceFooter, usesChip } from './accessEvidence'
+import { lastUsedText } from '../components/explorer/lastUsedText'
+import { formatDateOnly, formatDateTimeZone } from './format'
 import {
   aggregateResources, EMPTY_FOLDER_REASON, fnvHex, lastUsedFor, NO_TRACKING_ID_REASON, trackedRequests, trackingFor, UNRESOLVED_FOLDER_REASON,
   type AccessLookup,
@@ -177,8 +179,8 @@ describe('evidence text', () => {
   const now = Date.parse('2026-10-18T09:00:00Z')
 
   it('footer names source, coverage and last sync', () => {
-    expect(evidenceFooter(info(), now)).toBe('Source: archive + live · covers 2026-07-20 to now · last synced 3 hours ago')
-    expect(evidenceFooter(info({ source: 'live', last_synced_at: null }), now)).toBe('Source: live · covers 2026-07-20 to now')
+    expect(evidenceFooter(info(), now)).toBe(`Source: archive + live · covers ${formatDateOnly('2026-07-20T00:00:00.000Z')} to now · last synced 3 hours ago`)
+    expect(evidenceFooter(info({ source: 'live', last_synced_at: null }), now)).toBe(`Source: live · covers ${formatDateOnly('2026-07-20T00:00:00.000Z')} to now`)
   })
 
   it('chip appears only with a count', () => {
@@ -191,10 +193,44 @@ describe('evidence text', () => {
   it('coverage note uses the narrowest window and reports a mixed source', () => {
     const note = coverageNote([info(), info({ source: 'live', coverage_from: '2026-07-22T00:00:00.000Z', archive_note: 'type_not_stored' })], now)!
     expect(note).toContain('a mix of archive + live and live')
-    expect(note).toContain('covers 2026-07-22 to now')
+    expect(note).toContain(`covers ${formatDateOnly('2026-07-22T00:00:00.000Z')} to now`)
     expect(note).toContain('does not hold this event type')
     expect(coverageNote([], now)).toBeUndefined()
     expect(coverageNote([info({ supported: false })], now)).toBeUndefined()
+  })
+
+  it('5.66.0: an archive-only answer says it ends at the last sync (the watermark), and the footer says so', () => {
+    const stored = info({ source: 'archive', live_checked: false, coverage_to: '2026-10-18T06:00:00.000Z' })
+    expect(evidenceFooter(stored, now)).toBe(`Source: archive · covers ${formatDateOnly('2026-07-20T00:00:00.000Z')} to ${formatDateOnly('2026-10-18T06:00:00.000Z')} · events read up to 3 hours ago`)
+    const note = coverageNote([stored], now)!
+    expect(note).toBe(`Last used comes from the archive, ${formatDateOnly('2026-07-20T00:00:00.000Z')} to the last sync (events read up to ${formatDateTimeZone('2026-10-18T06:00:00.000Z')}, 3 hours ago). Newer activity isn't included. It counts reveals, checkouts and credentials issued.`)
+  })
+
+  it('5.66.0: after a live check the note says it covers up to the check time, not "now"', () => {
+    const checked = info({ source: 'archive+live', live_checked: true, coverage_to: '2026-10-18T08:30:00.000Z' })
+    const note = coverageNote([checked], now)!
+    expect(note).toContain(`to ${formatDateTimeZone('2026-10-18T08:30:00.000Z')} (checked live)`)
+    expect(note).not.toContain('to now')
+    expect(evidenceFooter(checked, now)).toContain('(checked live)')
+  })
+
+  it('5.66.0: nothing found up to the last sync is "Not used up to last sync", not "Never used"', () => {
+    const stored = info({ source: 'archive', live_checked: false, coverage_to: '2026-10-18T06:00:00.000Z', window_days: 120 })
+    const lu = lastUsedFor(one(resolved('sec-1', 's', 'secret')), ready({ 'sec-1': stored }))
+    expect(lu).toMatchObject({ state: 'never', upToSync: { at: '2026-10-18T06:00:00.000Z' } })
+    const text = lastUsedText(lu as never, now)
+    expect(text.text).toBe('Not used up to last sync (120 days)')
+    expect(text.title).toContain('to the last sync (events read up to')
+    const live = lastUsedFor(one(resolved('sec-1', 's', 'secret')), ready({ 'sec-1': { ...stored, live_checked: true } }))
+    expect(lastUsedText(live as never, now).text).toBe('Never used in 120 days')
+  })
+
+  it('5.66.0: when nothing was read the note says what is missing, and the lookup is Unknown with that reason, never Never used', () => {
+    const none = info({ source: 'none', live_checked: false, complete: false, archive_note: 'no_snapshot', coverage_from: null, coverage_to: null, window_days: null, events: [], last_synced_at: undefined })
+    expect(coverageNote([none], now)).toMatch(/No Okta lookup is stored yet/)
+    const used = lastUsedFor(one(resolved('sec1', 'a secret', 'secret')), ready({ sec1: none }))
+    expect(used).toMatchObject({ state: 'unknown' })
+    expect((used as { reason?: string }).reason).toMatch(/No Okta lookup is stored yet/)
   })
 
   it('a used answer carries the newer-than-sync flag and the union of event types', () => {

@@ -106,6 +106,17 @@ describe('Footer', () => {
     expect(bar.getAttribute('aria-valuenow')).toBe('33')  // one of three parts has ended
   })
 
+  it('says Refreshing… (not Syncing…) when only the OPA scan runs (5.66.0)', async () => {
+    vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [env({ is_own: true, shared: false })], active: 'team', active_id: 'e1' })
+    vi.mocked(fetchRefreshStatus).mockResolvedValue({
+      ...IDLE, status: 'running', job_id: 'j8', trigger: 'explorer', started_at: new Date().toISOString(), parts_requested: ['opa'],
+      parts: { opa: { state: 'running' }, okta: { state: 'not_requested' }, log: { state: 'not_requested' } },
+    })
+    renderWithClient(<Footer />)
+    expect(await screen.findByRole('button', { name: /Refreshing…/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Syncing…/ })).toBeNull()
+  })
+
   it('shows the last refresh and its outcome, not only the last System Log sync', async () => {
     vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [env({ is_own: true, shared: false })], active: 'team', active_id: 'e1' })
     vi.mocked(fetchSyncStatus).mockResolvedValue({

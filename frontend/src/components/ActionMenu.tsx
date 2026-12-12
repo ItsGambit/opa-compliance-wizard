@@ -30,11 +30,13 @@ interface Props {
   /** Plain text shown above the items (the account menu names who is signed in). Not an item. */
   menuHeader?: ReactNode
   hideChevron?: boolean
+  /** Gives the caller the menu's button (to return focus to it from something the menu opened, such as a dialog). */
+  triggerRef?: React.MutableRefObject<HTMLButtonElement | null>
 }
 
 /** A menu button (the Overview's "Export…"): a real menu for a keyboard and a screen reader. Opening focuses the first item; Up, Down,
  * Home and End move; Escape closes and returns focus to the button; Tab and a click outside close; choosing returns focus to the button. */
-export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel, buttonClassName, align = 'right', menuHeader, hideChevron }: Props) {
+export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel, buttonClassName, align = 'right', menuHeader, hideChevron, triggerRef }: Props) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -76,7 +78,7 @@ export function ActionMenu({ label, items, menuLabel, buttonContent, buttonLabel
 
   return (
     <div className="relative inline-flex" ref={wrapRef}>
-      <button ref={buttonRef} type="button" className={buttonClassName ?? 'btn-secondary'} aria-label={buttonLabel} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+      <button ref={el => { buttonRef.current = el; if (triggerRef) triggerRef.current = el }} type="button" className={buttonClassName ?? 'btn-secondary'} aria-label={buttonLabel} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(o => !o)} onKeyDown={e => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); setOpen(true) } }}>
         {buttonContent ?? label}{!hideChevron && <ChevronDown size={14} aria-hidden="true" />}
       </button>

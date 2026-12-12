@@ -95,6 +95,16 @@ describe('OktaAppsPoliciesReport', () => {
     expect(screen.getByText('Groups: Everyone')).toBeTruthy()  // a global session policy applies to the groups it includes
   })
 
+  it('5.65.0: each policy and app row links to its Change history, named for assistive technology', async () => {
+    renderWithClient(<OktaAppsPoliciesReport />)
+    const link = await screen.findByRole('link', { name: 'History of CRM sign-in' })
+    expect(link.getAttribute('href')).toBe('#/reports/change_history?object=okta_policy:p1')
+    // the name is an aria-label like the Links button's, not hidden text: an sr-only span inside a scrolling table escapes it and widens the page (390 px regression)
+    expect(link.querySelector('.sr-only')).toBeNull()
+    expect(link.textContent).toBe('History')
+    expect(document.querySelector('[role="region"][aria-label$="scrolls sideways"]')!.className).toContain('relative')
+  })
+
   it('shows the figures and the notes the capture left', async () => {
     renderWithClient(<OktaAppsPoliciesReport />)
     expect(await screen.findByText(/Not offered by this org: device signal collection/)).toBeTruthy()

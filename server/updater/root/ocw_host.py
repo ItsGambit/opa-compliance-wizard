@@ -304,12 +304,18 @@ class SystemHost:
 
 
 def dbtool_main(argv):
-    """_dbtool snapshot <db> | backup <db> <dst> | quick <db> | restore <src> <db>.
+    """_dbtool snapshot <db> [since [heads-json]] | backup <db> <dst> | quick <db> | restore <src> <db>.
     Prints one JSON line. Runs as the application user."""
     cmd = argv[0]
     try:
         if cmd == "snapshot":
-            print(json.dumps(snapshot(argv[1], argv[2] if len(argv) > 2 else None)))
+            heads = None
+            if len(argv) > 3 and argv[3]:
+                try:
+                    heads = json.loads(argv[3])
+                except ValueError:
+                    heads = None
+            print(json.dumps(snapshot(argv[1], argv[2] if len(argv) > 2 else None, heads)))
         elif cmd == "backup":
             print(json.dumps(backup(argv[1], argv[2], argv[3] if len(argv) > 3 and argv[3] else None)))
         elif cmd == "archive_check":
@@ -444,10 +450,76 @@ def archive_check_full(db):
         conn.close()
 
 
-def snapshot(db, since=None):
+def _second(stamp):
+    """A timestamp cut to whole seconds ("2026-12-11T16:57:03.000Z" and "2026-12-11T16:57:03Z" both give "2026-12-11T16:57:03"),
+    so the two formats compare as the same moment."""
+    return str(stamp or "").strip().rstrip("Z").split(".")[0]
+
+
+_SINCE_OK = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+
+def manifest_entry_hash(prev_hash, environment_id, source, since, until, row_count, created_at, batch_hash, content_hash):
+    """The chain link the application computes (audit_store._manifest_entry_hash), copied here because root code never imports the
+    application. tests/test_updater_state_machine.py proves the two give the same hash; change both together or that test fails."""
+    parts = [prev_hash or "", environment_id, source, since or "", until or "", str(row_count), created_at, batch_hash, content_hash]
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def recovery_explained(conn, recorded_heads, since):
+    """For each environment whose chain head moved since `recorded_heads` (the heads before the upgrade): True when the move is
+    only the new version sealing older events at its first start, else False. That is the case when every manifest added after
+    the recorded head is a "sync_recovery" row created at or after `since`, the rows link in an unbroken line starting at the
+    recorded head, each row's stored link hash is what its own fields hash to (so a row whose fields were edited is refused), no
+    event it seals was already sealed before the recorded head, and the current head is the last of them. Anything else (a lost
+    head, a broken link, another source, a row older than `since`, a head not at the end, a recorded head that more than one row
+    carries) is False. `since` must be an exact UTC time (YYYY-MM-DDTHH:MM:SSZ), else nothing is explained. Read-only.
+    Environments whose head did not move are left out."""
+    out = {}
+    if not isinstance(recorded_heads, dict) or not isinstance(since, str) or not _SINCE_OK.match(since):
+        return out
+    start = _second(since)
+    try:
+        current = {str(r[0]): str(r[1]) for r in conn.execute("SELECT environment_id, head_hash FROM chain_heads")}
+    except sqlite3.OperationalError:
+        return out
+    for env, recorded in recorded_heads.items():
+        env, recorded = str(env), str(recorded)
+        if env not in current or current[env] == recorded:
+            continue
+        ok = False
+        try:
+            found = conn.execute("SELECT id FROM ingestion_manifests WHERE environment_id = ? AND COALESCE(entry_hash, batch_hash) = ? LIMIT 2",
+                                 (env, recorded)).fetchall()
+            if len(found) == 1:         # the recorded head must name exactly one row, or the walk could start in the wrong place
+                first = found[0][0]
+                rows = conn.execute("SELECT source, since, until, row_count, batch_hash, prev_manifest_hash, created_at, content_hash, entry_hash "
+                                    "FROM ingestion_manifests WHERE environment_id = ? AND id > ? ORDER BY id LIMIT 10000", (env, first)).fetchall()
+                link = recorded
+                ok = bool(rows) and len(rows) < 10000
+                for source, since_, until, count, batch, prev, created, content, entry in rows:
+                    if (source != "sync_recovery" or not entry or not content or prev != link or _second(created) < start
+                            or manifest_entry_hash(prev, env, source, since_, until, count, created, batch, content) != entry):
+                        ok = False
+                        break
+                    link = entry
+                ok = ok and link == current[env]
+                if ok:                  # a recovery seals events no manifest names yet: none may already be sealed at or before the recorded head
+                    again = conn.execute("SELECT 1 FROM manifest_entries n JOIN manifest_entries o ON o.environment_id = n.environment_id "
+                                         "AND o.uuid = n.uuid AND o.manifest_id <= ? WHERE n.environment_id = ? AND n.manifest_id > ? LIMIT 1",
+                                         (first, env, first)).fetchone()
+                    ok = again is None
+        except sqlite3.Error:
+            ok = False
+        out[env] = ok
+    return out
+
+
+def snapshot(db, since=None, recorded_heads=None):
     """Read-only facts about the archive: schema version, quick_check, audit
     chain heads, whether a sync is running. A missing database is not an error
-    (a fresh install): schema 0 and no heads."""
+    (a fresh install): schema 0 and no heads. With `since` and the heads recorded
+    before the upgrade it also reports `recovery_only` (see recovery_explained)."""
     if not os.path.exists(db):
         return {"ok": True, "exists": False, "schema_version": 0, "quick_check": "ok", "chain_heads": {}, "sync_running": False,
                 "size": 0}
@@ -482,6 +554,7 @@ def snapshot(db, since=None):
                                                  (since.replace("Z", ""),)).fetchone()[0] > 0
             except sqlite3.OperationalError:
                 pass
+        out["recovery_only"] = recovery_explained(conn, recorded_heads, since)
         return out
     finally:
         conn.close()

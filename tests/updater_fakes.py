@@ -362,12 +362,19 @@ class Machine:
         conn.executescript(
             "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT);"
             "CREATE TABLE chain_heads (environment_id TEXT PRIMARY KEY, manifest_id TEXT, head_hash TEXT, updated_at TEXT);"
+            "CREATE TABLE ingestion_manifests (id INTEGER PRIMARY KEY AUTOINCREMENT, environment_id TEXT, source TEXT, since TEXT, until TEXT,"
+            " row_count INTEGER, batch_hash TEXT, prev_manifest_hash TEXT, created_at TEXT, content_hash TEXT, entry_hash TEXT);"
+            "CREATE TABLE manifest_entries (environment_id TEXT NOT NULL, manifest_id INTEGER NOT NULL, uuid TEXT NOT NULL, sha TEXT NOT NULL,"
+            " PRIMARY KEY (manifest_id, uuid));"
             "CREATE TABLE sync_state (environment_id TEXT PRIMARY KEY, last_synced_at TEXT, last_sync_status TEXT, last_sync_attempt_at TEXT);"
             "CREATE TABLE events (id INTEGER PRIMARY KEY, who TEXT, what TEXT);")
         for v in range(1, 10):
             conn.execute("INSERT INTO schema_migrations VALUES (?, 'then')", (v,))
         conn.execute("INSERT INTO chain_heads VALUES ('env-a', 'm1', 'hash-a', 'then')")
         conn.execute("INSERT INTO chain_heads VALUES ('env-b', 'm2', 'hash-b', 'then')")
+        for env, h in (("env-a", "hash-a"), ("env-b", "hash-b")):
+            conn.execute("INSERT INTO ingestion_manifests (environment_id, source, row_count, batch_hash, prev_manifest_hash, created_at, entry_hash)"
+                         " VALUES (?, 'sync', 0, ?, NULL, '2020-01-01T00:00:00.000Z', ?)", (env, h, h))
         conn.execute("INSERT INTO sync_state VALUES ('env-a', '2020-01-01T00:00:00', 'success', '2020-01-01T00:00:00')")
         for i in range(50):
             conn.execute("INSERT INTO events (who, what) VALUES (?, ?)", (f"user{i}@example.com", f"event {i}"))

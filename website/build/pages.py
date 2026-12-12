@@ -156,7 +156,7 @@ def page(path, title, desc, body, scripts=(), noindex=False):
       </div>
       <nav aria-label="Site">
         <h2>This site</h2>
-        <ul><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Send feedback</a></li></ul>
+        <ul><li><a href="/features/">Features</a></li><li><a href="/install/">Install</a></li><li><a href="/install/supported-platforms/">Supported platforms</a></li><li><a href="/security/">Security</a></li><li><a href="/feedback/">Send feedback</a></li></ul>
       </nav>
       <nav aria-label="Project">
         <h2>The project</h2>
@@ -270,7 +270,7 @@ LIMITS = f"""<dl class="limits">
   <div><dt>It cannot recover what Okta has already dropped</dt><dd>Days from before the first backfill cannot be recovered. If the tool stops running for longer than Okta's 90 days, the days Okta has since dropped are gaps.</dd></div>
   <div><dt>The archive and evidence packages are not encrypted</dt><dd>They hold names, email addresses and activity. Keep the data folder on an encrypted disk. A package is also not signed, so send it over a channel you trust.</dd></div>
   <div><dt>No third-party security audit</dt><dd>The code has had internal review and several AI-assisted security passes. No independent third-party audit has been performed. Start with a preview or disposable org.</dd></div>
-  <div><dt>Community project, no support commitment</dt><dd>It is not an Okta product. It is provided as is under the MIT license, by one maintainer, with no guaranteed response time.</dd></div>
+  <div><dt>Community project, no support commitment</dt><dd>It is not an Okta product. It is provided as is under the MIT license, by one maintainer, with no promised response time.</dd></div>
 </dl>"""
 
 WAYS = f"""<div class="ways">
@@ -278,7 +278,7 @@ WAYS = f"""<div class="ways">
     <h3 id="way-c">On your computer</h3>
     <p>For one person who wants to try it, build reports, or prepare evidence for an audit.</p>
     <dl>
-      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
+      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9.2 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
       <div><dt>Daily sync</dt><dd>Runs only while the tool is open and the computer is awake. It catches up the next time you open it.</dd></div>
       <div><dt>Sign-in</dt><dd>None. It listens on your computer only.</dd></div>
       <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
@@ -632,6 +632,100 @@ def guide_body(g, prev, nxt):
 """
 
 
+# ───────────────────────────────────────────────────────────────── Supported platforms (not a guide: written here, so it does not wait for a release's docs)
+
+def _plat_rows():
+    rows = [
+        ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "OCW drops Python 3.9 in the next release. If <code>python3 --version</code> shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04."),
+        ("Debian 11", "31 August 2026", "End of Debian LTS.", 'Not supported. Move to Debian 12 or newer.'),
+        ("Python 3.10, on Ubuntu 22.04 only", "May 2027", "Standard support ends.", "Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026. Install Python 3.11 or newer. On Ubuntu 22.04 the warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12."),
+        ("Debian 12", "30 June 2028", "End of Debian LTS.", ""),
+        ("Ubuntu 24.04", "May 2029", "Standard support ends.", ""),
+        ("Debian 13", "30 June 2030", "End of Debian LTS.", ""),
+        ("Ubuntu 26.04", "May 2031", "Standard support ends.", ""),
+        ("Windows 10", "14 October 2025", "Microsoft's free support ended.", "Not supported. Paid Extended Security Updates don't count. Move to Windows 11."),
+        ("Windows 11", "In support", "Microsoft Lifecycle.", "Use a version Microsoft still patches."),
+        ("macOS", "Releases Apple still patches", "Intel Macs included.", "Apple publishes no end dates, so we count a release while Apple's security releases page shows fixes for it. On 9 November 2026 that was macOS 27, 26 and 15; macOS 14 and older are not supported. Intel Macs stay supported while Apple patches a release they can run."),
+        ("Desktop Linux", "Same rule as servers", "Your distribution's vendor.", "Your distribution must be in its vendor's security support that needs no subscription, and the Python minimum applies."),
+    ]
+    return "".join(f'<tr><th scope="row">{a}</th><td data-l="Vendor support ends"><strong>{b}</strong><br>{c}</td><td data-l="What to know">{d or "No action needed."}</td></tr>' for a, b, c, d in rows)
+
+
+C_CHECK_OS = "cat /etc/os-release\npython3 --version"
+SUPPORT_RULE = "We count support that every user gets without a subscription. That is Debian's security support followed by Debian LTS, and Ubuntu's standard support. Ubuntu's paid Expanded Security Maintenance doesn't count."
+SUPPORT_POLICY = 'OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. From the next release, the app warns about 3 months before a cutoff, and at a cutoff the upgrade declines before it changes anything; existing servers keep running.'
+SUPPORT_INSTALLS = "Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer. The installer refuses other distributions. You can still install by hand on another Linux distribution, but that is not tested, and the same rule applies to it: its distribution must be in its vendor's security support that needs no subscription, and the Python minimum applies. Desktop installs run on Windows 11, macOS and Linux."
+SUPPORT_CUT = 'From the next release, OCW warns in the app about 3 months before a cutoff and the upgrade declines with a clear message naming the release. Until then, check this page.'
+SUPPORT_MOVE_WHY = "Do not upgrade the operating system in place: the app's Python environment is tied to the system Python, and a release upgrade replaces that Python, so the app can fail to start."
+SUPPORT_FIX = 'On Debian, <code>check-support-status</code> (from the debian-security-support package) lists installed packages that security support does not cover.'
+SUPPORT_EVENTS = "Events written to the old server after the backup are not copied. The new server's first sync fetches them again from Okta (up to 90 days back). Stop the old server's sync, or take the backup last, if you need them exactly."
+HOSTING_BACKUP = f"{REPO}/blob/{_guides.LINK_REF}/docs/hosting.md#backups-and-restore"
+
+
+def supported_platforms():
+    return f"""
+<section class="page-head guide-head">
+  <div class="wrap">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/install/">Install</a><span aria-hidden="true">/</span><span aria-current="page">Supported platforms</span></nav>
+    <h1>Supported platforms</h1>
+    <p class="lede">{SUPPORT_POLICY}</p>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="sp-what">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-what">What is supported</h2><p>{SUPPORT_INSTALLS}</p></div>
+    <div class="callout mb-20 narrow">{I_OK}<div><h3>Which support counts</h3><p>{SUPPORT_RULE}</p></div></div>
+    <div class="table-wrap"><table class="table-stack">
+      <caption class="vh">Operating systems and Python versions, and when the vendor's support ends</caption>
+      <thead><tr><th scope="col">Platform</th><th scope="col">Vendor support ends</th><th scope="col">What to know</th></tr></thead>
+      <tbody>{_plat_rows()}</tbody>
+    </table></div>
+    <p class="dim narrow mt-20">The dates are the vendors' own. Python 3.10 stays supported only on Ubuntu 22.04, which keeps fixing its own copy until then. Last checked against the vendors on 10 December 2026:</p>
+    <ul class="dim narrow list-tight">
+      <li>Python: <code class="addr">devguide.python.org/versions</code></li>
+      <li>Ubuntu: <code class="addr">ubuntu.com/about/release-cycle</code></li>
+      <li>Debian: <code class="addr">wiki.debian.org/LTS</code></li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="sp-cutoff">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-cutoff">What happens at a cutoff</h2><p>{SUPPORT_CUT}</p></div>
+    <ul class="narrow list-tight">
+      <li><strong>Existing servers keep running.</strong> Nothing is switched off and no data is touched.</li>
+      <li><strong>Security fixes go only to supported platforms.</strong> A server on an unsupported release stays on the version it has until it is moved.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" aria-labelledby="sp-move">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-move">Move a server to a supported release</h2><p>Move to a new server. Keep the old one until the new one works.</p></div>
+    <ol class="narrow">
+      <li>Take the full backup set, as <a href="{HOSTING_BACKUP}">Backups and restore</a> describes. It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file <code>/etc/opa-compliance-wizard.env</code>, which holds the password that opens them, plus the session key, the nginx site, the certificate and any additional login gates.</li>
+      <li>Prepare a new server on a supported release, for example Ubuntu 24.04 or Debian 12 or 13.</li>
+      <li>Install OCW on it with <a href="/install/server/">the server guide</a>, using the same <code>--server-name</code>.</li>
+      <li>Restore the backup onto it with the restore drill in <a href="{HOSTING_BACKUP}">Backups and restore</a>.</li>
+      <li>Test the new server before you switch, for example with <code>curl --resolve opa.example.com:443:203.0.113.10 https://opa.example.com/healthz</code>, using your own server name and the new server's address.</li>
+      <li>Point the DNS name at the new server, and use the same certificate: Okta's redirect addresses and the certificate are tied to that name.</li>
+      <li>Keep the old server until the new one passes the restore checks. Then retire it.</li>
+    </ol>
+    <p class="narrow mt-20">{SUPPORT_EVENTS}</p>
+    <p class="narrow mt-12">{SUPPORT_MOVE_WHY}</p>
+  </div>
+</section>
+
+<section class="sec sec-alt" aria-labelledby="sp-check">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="sp-check">Check your versions</h2><p>On a server, run these two commands. The first shows <code>PRETTY_NAME</code>, for example <code>Ubuntu 24.04 LTS</code>. {SUPPORT_FIX}</p></div>
+    {code("On the server", C_CHECK_OS)}
+    <p class="narrow mt-20">On a computer, run <code>python3 --version</code> in a terminal (on Windows, <code>py -3 --version</code>). <a href="/install/computer/#check-that-you-have-python">Install on your computer</a> shows what to do if the command is not found.</p>
+  </div>
+</section>
+"""
+
 # ───────────────────────────────────────────────────────────────── Install
 
 # The docs write ocw-X.Y.Z.tar.gz and tell the reader to use the real file name; the site fills in the version it links to.
@@ -725,13 +819,14 @@ install = f"""
       <div class="callout warn">{I_WARN}<div><h3>Create the Okta token from a read-only admin</h3><p>An Okta API token cannot be limited by itself: it has the permissions of the admin who creates it. Create it from a dedicated admin account that holds the Read-only Administrator role. The token stops working if it is unused for 30 days or if that admin is deactivated.</p></div></div>
     </div>
     <p class="mt-20"><a href="/install/what-you-need/"><strong>Who to ask, and two messages you can copy</strong></a></p>
+    <p class="mt-12">Also check your system: <a href="/install/supported-platforms/">which operating systems and Python versions are supported, and until when</a>.</p>
   </div>
 </section>
 
 <section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
   <div class="wrap">
     <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 15 minutes of your work, plus the first sync.</p></div>
-    <p class="dim narrow mb-36">You need Windows 10 or newer, macOS or Linux, Python 3.9 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
+    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.9.2 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
     <ol class="steps narrow measure-wide">
       <li><h3>Download the release file and unpack it</h3>
         <p>Download the release file. Do not use GitHub's green Code button or the "Source code" files: they have no finished web pages and would need Node.js to build them.</p>
@@ -819,7 +914,7 @@ install = f"""
       <h3 class="mt-36">The release file on a computer</h3>
       <p class="dim mt-8">Download <a href="{DOWNLOAD_URL}.minisig">the signature file</a> (<code>{ASSET}.minisig</code>) into the same folder as the release file, then run this there.</p>
       {code("With minisign", C_VERIFY_TAR)}
-      <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only proves the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
+      <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only shows the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
       <p class="mt-18"><a href="/install/verify/"><strong>The full guide: Check a download</strong></a></p>
     </div>
   </div>
@@ -942,7 +1037,7 @@ security = f"""
       <h2 id="s-report">Report a vulnerability</h2>
       <div class="prose mt-16">
         <p>Do not open a public issue, and do not use the feedback form on this site. Report it privately through GitHub Security Advisories for the repository.</p>
-        <p>A genuine effort will be made to acknowledge a report promptly and fix a confirmed issue, but there is no guaranteed response time.</p>
+        <p>A genuine effort will be made to acknowledge a report promptly and fix a confirmed issue, but there is no promised response time.</p>
       </div>
       <div class="btn-row mt-22"><a class="btn btn-primary" href="{ADVISORY}">Open a private advisory on GitHub</a><a class="btn btn-ghost" href="{REPO}/blob/main/SECURITY.md">Read the security policy</a></div>
     </div>
@@ -1128,6 +1223,7 @@ PAGES = [
     ("install/index.html", "/install/", "Install: OPA Compliance Wizard", "Install OPA Compliance Wizard on your computer or on a server, check a download against the release signing key, and upgrade.", install, (), False),
     *[(f"install/{g.slug}/index.html", g.path, f"{g.name}: OPA Compliance Wizard", g.desc,
        guide_body(g, GUIDES[i - 1] if i else None, GUIDES[i + 1] if i + 1 < len(GUIDES) else None), (), False) for i, g in enumerate(GUIDES)],
+    ("install/supported-platforms/index.html", "/install/supported-platforms/", "Supported platforms: OPA Compliance Wizard", "Which operating systems and Python versions OPA Compliance Wizard supports, until when, and what happens at a cutoff.", supported_platforms(), (), False),
     ("security/index.html", "/security/", "Security: OPA Compliance Wizard", "What OPA Compliance Wizard reads and writes, where credentials and data are stored, how releases are signed and how to report a vulnerability.", security, (), False),
     ("feedback/index.html", "/feedback/", "Send feedback: OPA Compliance Wizard", "Send a bug, an idea, a question or praise to the maintainer of OPA Compliance Wizard.",
      feedback_live if FEEDBACK_LIVE else feedback_closed, ("feedback.js",) if FEEDBACK_LIVE else (), False),

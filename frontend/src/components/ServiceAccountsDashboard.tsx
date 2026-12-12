@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
-import { RefreshCw, Search } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Loader2, RefreshCw, Search } from 'lucide-react'
 import { useEnvironments, useServiceAccountsReport } from '../api/hooks'
 import type { ApiErrorBody, SecretsAccessStatus, ServiceAccountCheckoutEntry, ServiceAccountKind, ServiceAccountReportRow, ServiceAccountRotationEntry } from '../types'
-import { formatDateTime } from '../utils/format'
+import { useRefreshActions, useRefreshStatus } from '../hooks/useRefresh'
+import { ageText, scanFreshness, staleBadgeText } from '../utils/refresh'
+import { formatDateTime, formatDateTimeZone } from '../utils/format'
 import { serviceAccountsReportExportSections } from '../utils/exportSections'
 import { HighlightedText, useFuzzyFilter } from '../utils/fuzzySearch'
 import {
@@ -23,6 +25,7 @@ import { AuditCell, AuditHistoryCell } from './AuditCells'
 import { ExportButtons } from './ExportButtons'
 import { ResourceHistoryPanel } from './ResourceHistoryPanel'
 import { Select } from './Select'
+import { ScanStaleBanner } from './ScanStaleBanner'
 import { StatusBadge } from './StatusBadge'
 
 // The SaaS / Okta service-account counterpart of SecretsAccessDashboard
@@ -51,7 +54,7 @@ const STATUS_OPTIONS = [
 // array identity (see that hook's own comment).
 const FUZZY_KEYS = ['name', 'username', 'app_name', 'okta_user_id', 'project_name', 'resource_group_name']
 
-const UNKNOWN_HINT = 'not in live roster, no delete event'
+const UNKNOWN_HINT = 'not in the scan, no delete event'
 
 function SummaryTile({ label, value }: { label: string; value: number }) {
   return (
@@ -133,13 +136,13 @@ function AccountsTable({
                   <div className="text-text-dim"><HighlightedText text={row.name || row.id} indices={nameMatch?.indices} /></div>
                   {serviceAccountIdentityLine(row) && <div className="text-xs text-text-faint">{serviceAccountIdentityLine(row)}</div>}
                   <div className="text-xs text-text-faint">
-                    {serviceAccountScopeLine(row) || <span title="No longer in the live roster -- its project is not knowable from the archive">— (not in live roster)</span>}
+                    {serviceAccountScopeLine(row) || <span title="Not in the stored OPA scan -- its project is not knowable from the archive">— (not in the scan)</span>}
                   </div>
                   {/* Informational only: a freshly registered SaaS account can
                       legitimately sit NOT_SYNCED (see docs/api-notes.md), so
                       sync state is shown as context, never as a finding. */}
                   {(row.sync_status || row.last_password_change_at) && (
-                    <div className="text-xs text-text-faint" title="Informational: OPA's live sync state for this account, not a compliance finding">
+                    <div className="text-xs text-text-faint" title="Informational: OPA's sync state for this account as of the stored scan, not a compliance finding">
                       {row.sync_status && <>sync {row.sync_status.toLowerCase()}</>}
                       {row.sync_status && row.last_password_change_at && ' · '}
                       {row.last_password_change_at && <>password changed {formatDateTime(row.last_password_change_at)}</>}
@@ -172,7 +175,7 @@ function AccountsTable({
 export function ServiceAccountsDashboard() {
   const { data: environments } = useEnvironments()
   const activeEnv = environments?.active ?? undefined
-  const { data: report, isLoading, isError, error, refetch, isFetching } = useServiceAccountsReport(activeEnv)
+  const { data: report, isLoading, isError, error } = useServiceAccountsReport(activeEnv)
   const [filters, setFilters] = useState<ServiceAccountFilters>(DEFAULT_SERVICE_ACCOUNT_FILTERS)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<{ id: string; label: string } | null>(null)
@@ -185,7 +188,10 @@ export function ServiceAccountsDashboard() {
   const results = useFuzzyFilter(structuredRows, query, FUZZY_KEYS)
   const visibleRows = useMemo(() => results.map(r => r.item), [results])
   const summary = useMemo(() => summarizeServiceAccounts(visibleRows), [visibleRows])
-  const exportSections = useMemo(() => serviceAccountsReportExportSections(visibleRows), [visibleRows])
+  const exportSections = useMemo(
+    () => serviceAccountsReportExportSections(visibleRows, report?.roster ? { builtAt: report.roster.built_at, edited: !!report.roster.modified_at } : undefined),
+    [visibleRows, report?.roster],
+  )
   const options = useMemo(() => serviceAccountFilterOptions(allRows, filters.resourceGroupId), [allRows, filters.resourceGroupId])
   const resourceGroupOptions = useMemo(() => [{ value: ALL, label: 'All resource groups' }, ...options.resourceGroups], [options.resourceGroups])
   const projectOptions = useMemo(() => [{ value: ALL, label: 'All projects' }, ...options.projects], [options.projects])
@@ -193,6 +199,35 @@ export function ServiceAccountsDashboard() {
 
   const errorBody = (error as (Error & { body?: ApiErrorBody & { reason?: string } }) | undefined)?.body
   const notSynced = isError && errorBody?.reason === 'not_synced'
+  const noScan = isError && errorBody?.reason === 'no_scan'
+
+  // 5.66.0: the roster is the stored OPA scan, so Refresh starts the OPA part of the refresh job (the same job as "Refresh OPA scan") and
+  // shows its progress here; the report reloads when the job ends (the footer's watcher reloads every archive-backed view).
+  const { start: startRefresh } = useRefreshActions(activeEnv)
+  const { data: refreshStatus } = useRefreshStatus(activeEnv)
+  const opaPart = refreshStatus?.parts?.opa
+  const scanRunning = refreshStatus?.status === 'running' && !!opaPart && (opaPart.state === 'running' || opaPart.state === 'pending')
+  const [starting, setStarting] = useState(false)
+  useEffect(() => { if (scanRunning) setStarting(false) }, [scanRunning])
+  const refreshing = starting || scanRunning
+  const startScan = () => {
+    setStarting(true)
+    void startRefresh(['opa'], 'Refresh').then(out => { if (!out) setStarting(false) })
+  }
+  // The end of the scan is announced once (the visible card below is aria-hidden: its steps change every few seconds).
+  const [announce, setAnnounce] = useState('')
+  const wasRefreshing = useRef(false)
+  useEffect(() => {
+    // Only the end is announced here: the start already is (the "Refresh started" toast is a live region).
+    if (!refreshing && wasRefreshing.current) setAnnounce('The OPA scan finished. The report is reloading.')
+    wasRefreshing.current = refreshing
+  }, [refreshing])
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(id) }, [])
+  const builtAt = report?.roster?.built_at ?? null
+  const staleText = builtAt ? staleBadgeText(builtAt, now) : null
+  const freshness = builtAt ? scanFreshness(builtAt, now) : 'unknown'
+  const scanStep = [...(opaPart?.steps ?? [])].reverse().find(s => s.detail)?.detail
   const noEnvironment = isError && !!errorBody?.error?.includes('No active environment')
 
   const setFilter = <K extends keyof ServiceAccountFilters>(key: K, value: ServiceAccountFilters[K]) => {
@@ -260,24 +295,40 @@ export function ServiceAccountsDashboard() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={isFetching}
-            onClick={() => refetch()}
-            title="Re-walk every resource group/project for the live roster and re-read the archive"
-          >
-            <RefreshCw size={13} className={isFetching ? 'animate-spin' : ''} /> Refresh
-          </button>
+          {!noScan && (
+            <button
+              type="button"
+              className="btn-secondary max-[560px]:min-h-9"
+              aria-disabled={refreshing}
+              aria-describedby="sa-refresh-help"
+              onClick={() => { if (!refreshing) startScan() }}
+              title="Runs a full OPA scan (the same as Refresh OPA scan in the Access Explorer; it can take a while on a large tenant) and reloads this report. It does not read Okta or sync the System Log."
+            >
+              {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Refreshing…' : 'Refresh OPA scan'}
+            </button>
+          )}
+          <span id="sa-refresh-help" className="sr-only">Runs a full OPA scan for the account list. It does not read Okta or sync the System Log.</span>
           <ExportButtons sections={exportSections} filenameBase="opa-service-accounts" />
         </div>
       </div>
 
-      {isLoading && (
-        <span className="text-sm text-text-faint">
-          Walking every resource group and project for SaaS and Okta service accounts, then merging the archive… (a large
-          tenant with many projects can take a while — this is one call per project per account type)
-        </span>
+      {isLoading && <span className="text-sm text-text-faint" role="status">Loading the service accounts from the stored OPA scan and the archive…</span>}
+
+      <span role="status" className="sr-only" data-testid="scan-announce">{announce}</span>
+      {refreshing && (
+        <div className="card p-2.5 text-xs text-text-dim flex items-center gap-2" aria-hidden="true">
+          <Loader2 size={13} className="animate-spin text-accent-text" />
+          <span>Reading OPA for the account list{scanStep ? `: ${scanStep}.` : '…'} This report reloads when it finishes.</span>
+        </div>
+      )}
+
+      {noScan && (
+        <div className="card p-3 text-sm text-text-dim flex flex-col gap-2 items-start">
+          <span>No OPA scan yet. This report lists the service accounts an OPA scan finds, with their history from the archive. Start a scan to fill it in.</span>
+          <button type="button" className="btn-secondary max-[560px]:min-h-9" aria-disabled={refreshing} onClick={() => { if (!refreshing) startScan() }}>
+            {refreshing ? <Loader2 size={13} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={13} aria-hidden="true" />} {refreshing ? 'Refreshing…' : 'Start OPA scan'}
+          </button>
+        </div>
       )}
 
       {notSynced && (
@@ -292,7 +343,7 @@ export function ServiceAccountsDashboard() {
         <div className="card p-3 text-sm text-loss">No active environment configured. Use the Environments control in the sidebar to set one up.</div>
       )}
 
-      {isError && !notSynced && !noEnvironment && (
+      {isError && !notSynced && !noScan && !noEnvironment && (
         <div className="card p-3 text-sm text-loss">Could not load the service accounts report: {(error as Error).message}</div>
       )}
 
@@ -306,6 +357,29 @@ export function ServiceAccountsDashboard() {
             </div>
           )}
 
+          {builtAt && staleText && !refreshing && (
+            <ScanStaleBanner builtAt={builtAt} now={now} subject="The account list" onRefresh={startScan} />
+          )}
+
+          {builtAt && (
+            <span className="inline-flex flex-wrap items-center gap-2 self-start rounded-[var(--radius)] border border-border bg-bg-card px-2.5 py-1.5 text-xs text-text-dim">
+              <span className="text-text-faint">OPA scan as of</span> {formatDateTimeZone(builtAt)}
+              <span className="text-text-faint">·</span> {ageText(builtAt, now)}
+              {refreshing ? <StatusBadge label="Refreshing…" variant="exists" />
+                : staleText ? <StatusBadge label={staleText} variant={freshness === 'very_stale' ? 'error' : 'warn'} />
+                : <StatusBadge label="Current" variant="active" />}
+              {report.roster.modified_at && <StatusBadge label="Edited since the scan" variant="neutral" />}
+            </span>
+          )}
+          {(report.roster.incomplete_projects ?? 0) > 0 && (
+            <div className="card p-2.5 text-xs text-warn">
+              <StatusBadge label="Incomplete roster" variant="warn" /> The scan could not read the account lists of {report.roster.incomplete_projects} project{report.roster.incomplete_projects === 1 ? '' : 's'} (the service key may not be allowed to), so accounts in {report.roster.incomplete_projects === 1 ? 'it' : 'them'} are missing below and may show as deleted or unknown.
+              {(report.roster.incomplete_project_names ?? []).length > 0 && (
+                <> Not read: {(report.roster.incomplete_project_names ?? []).join(', ')}{(report.roster.incomplete_projects ?? 0) > (report.roster.incomplete_project_names ?? []).length ? ` and ${(report.roster.incomplete_projects ?? 0) - (report.roster.incomplete_project_names ?? []).length} more` : ''}.</>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             <SummaryTile label="Accounts" value={summary.total} />
             <SummaryTile label="SaaS app" value={summary.saas} />
@@ -316,12 +390,12 @@ export function ServiceAccountsDashboard() {
           </div>
 
           <p className="text-xs text-text-faint">
-            Live roster from {report.walked.projects} project{report.walked.projects === 1 ? '' : 's'} across{' '}
-            {report.walked.resource_groups} resource group{report.walked.resource_groups === 1 ? '' : 's'}, merged with locally-preserved
+            Accounts from the stored OPA scan ({report.walked.projects} project{report.walked.projects === 1 ? '' : 's'} across{' '}
+            {report.walked.resource_groups} resource group{report.walked.resource_groups === 1 ? '' : 's'}), merged with locally-preserved
             history back to {formatDateTime(report.oldest_captured_at)} — beyond that (or for anything not yet captured before
             compliance sync was turned on), an account with no history shown may simply predate local capture, not necessarily be
-            untouched. "Unknown" means the account is no longer in the live roster and the archive holds no successful delete event
-            for it — never inferred. Tiles and export reflect the filters and search above.
+            untouched. An account created or deleted since the scan shows up after the next refresh. "Unknown" means the account is not in
+            the scan and the archive holds no successful delete event for it — never inferred. Tiles and export reflect the filters and search above.
             {report.excluded.other_account_types > 0 && (
               <> Database, Active Directory and server accounts ({report.excluded.other_account_types}) share the same event types and
               are deliberately left out of this report — see the Resources tab for their live inventory.</>
@@ -336,13 +410,13 @@ export function ServiceAccountsDashboard() {
               live roster's type was used where available; see the server log).</>
             )}
             {hiddenByScope > 0 && (
-              <> {hiddenByScope} account{hiddenByScope === 1 ? '' : 's'} no longer in the live roster {hiddenByScope === 1 ? 'is' : 'are'} hidden
+              <> {hiddenByScope} account{hiddenByScope === 1 ? '' : 's'} not in the scan {hiddenByScope === 1 ? 'is' : 'are'} hidden
               by the resource group / project filter — a deleted account's project is not knowable from the archive.</>
             )}
           </p>
 
           {allRows.length === 0 ? (
-            <span className="text-xs text-text-faint">No SaaS app or Okta service accounts found in the live roster or the archive.</span>
+            <span className="text-xs text-text-faint">No SaaS app or Okta service accounts found in the stored OPA scan or the archive.</span>
           ) : structuredRows.length === 0 ? (
             <span className="text-xs text-text-faint">No service accounts match the current filters.</span>
           ) : results.length === 0 ? (

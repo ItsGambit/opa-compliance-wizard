@@ -13,7 +13,7 @@ import type {
 import { lastUsedText } from '../components/explorer/lastUsedText'
 import { resourceDisplayName, rowQualifier, type AccessResource, type LastUsed } from './accessResources'
 import type { ExportSection } from './export'
-import { cellValue, formatDateTime, labelize } from './format'
+import { cellValue, formatDateTime, formatDateTimeZone, labelize } from './format'
 import type { GrantedRule } from './policy'
 import { describeCondition } from './policy'
 import { resourceTypeLabel } from './resourceTypeLabels'
@@ -304,8 +304,10 @@ function serviceAccountRow(row: ServiceAccountReportRow): Record<string, string>
   }
 }
 
-export function serviceAccountsReportExportSections(rows: ServiceAccountReportRow[]): ExportSection[] {
-  return [{ title: 'Service Accounts', rows: rows.map(serviceAccountRow) }]
+/** `scan` (5.66.0): the roster is the stored OPA scan's, so the file says which scan (and that it was edited since). */
+export function serviceAccountsReportExportSections(rows: ServiceAccountReportRow[], scan?: { builtAt: string; edited?: boolean }): ExportSection[] {
+  const from = scan ? ` (from the OPA scan of ${formatDateTimeZone(scan.builtAt)}${scan.edited ? ', edited since the scan' : ''})` : ''
+  return [{ title: `Service Accounts${from}`, rows: rows.map(serviceAccountRow) }]
 }
 
 // ── Compliance Reports ─────────────────────────────────────────────────────

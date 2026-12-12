@@ -1510,6 +1510,7 @@ def _run_capture_job(env_id, env_name, owner, kind, model, correlation_id, actor
             snaps = okta_apps_policies.capture_and_store(env_id, okta_client)
             with _capture_jobs_lock:
                 _capture_jobs[env_id] = {"status": "done", "kind": kind, "error": None, "finished_at": _utc_now_iso()}
+            _start_history_derive(env_id, env_name)   # 5.65.0: the change history step, after the capture
             for part_kind, part in snaps.items():
                 if part.get("unchanged"):
                     # Proof that the read happened and found the same content: the kind, the time (the entry's own) and the hash.
@@ -1834,6 +1835,7 @@ def _conclude_refresh(job, ctx):
     except Exception as exc:
         engine.log_error("refresh", "op.warning", "The refresh outcome could not be recorded.", exc, level="WARN")
     job.conclude()
+    _start_history_derive(job.environment_id, ctx.get("env_name"))   # 5.65.0: after every part, outside every part's deadline
     outcome = job.outcome()
     ocwlog.job_outcome(_refresh_job_outcome(outcome))
     seconds = round(time.monotonic() - job.started_mono, 1)
@@ -1850,7 +1852,7 @@ def _persist_last_refresh(job, finished_at=None):
     Overview can still say a scheduled run did not read OPA after a restart."""
     import audit_store
     view = job.status_view()
-    record = {"job_id": job.job_id, "trigger": job.trigger, "finished_at": finished_at or view["finished_at"],
+    record = {"job_id": job.job_id, "trigger": job.trigger, "started_at": view.get("started_at"), "finished_at": finished_at or view["finished_at"],
               "parts": {p: {"state": view["parts"][p]["state"], "message": (view["parts"][p].get("message") or "")[:300]} for p in job.parts}}
     state = audit_store.get_sync_state(job.environment_id) or {}
     stored = state.get("last_refresh") if isinstance(state.get("last_refresh"), dict) else {}
@@ -2535,6 +2537,10 @@ def _scheduler_loop():
             _heat_map_tick()
         except Exception as exc:  # never lets the heat map stop the scheduler
             engine.log_error("scheduler", "op.error", "The heat-map build check failed.", exc, level="ERROR")
+        try:
+            _history_tick()
+        except Exception as exc:  # nor the change history catch-up
+            engine.log_error("scheduler", "op.error", "The change history catch-up check failed.", exc, level="ERROR")
         # 5.46.0: the opt-in update check (own thread; a failure here never
         # affects syncs, and update_service.maybe_start never raises).
         update_service.maybe_start(engine.SCRIPT_VERSION)
@@ -2542,6 +2548,73 @@ def _scheduler_loop():
         upgrade_service.tick(engine.SCRIPT_VERSION, _upgrade_context)
         __import__('audit_store').close_thread_connection()  # 5.58.2: the scheduler holds no connection while it sleeps
         _scheduler_stop_event.wait(SCHEDULER_POLL_INTERVAL_SECS)
+
+
+_history_derives_lock = threading.Lock()
+_history_derives = set()  # environment ids whose change history derivation is running in this process
+
+
+@ocwlog.logged_job("change_history_derive", "history", env_arg="env_name")
+def _run_history_derive(env_id, env_name, correlation_id):
+    """5.65.0: the change history step. Its own background job, never inside a capture or the Okta part's deadline; it reads sealed
+    snapshots only and makes no network call. Counts only in the log and the audit entry (no names, ids or values)."""
+    import change_history
+    engine.CORRELATION_ID.set(correlation_id)
+    try:
+        stats = change_history.derive(env_id)
+        if stats.get("busy"):
+            ocwlog.job_outcome("skipped")
+            return
+        if stats.get("failed"):
+            ocwlog.job_outcome("failed")
+        if stats.get("versions") or stats.get("markers") or stats.get("failed"):
+            engine.log_audit_event(None, None, "change_history.derived", {
+                "name": env_name, "snapshots": stats["snapshots"], "versions": stats["versions"], "markers": stats["markers"],
+                "objects": stats["objects"], "pruned": stats["pruned"], "building": stats["building"], "failed": stats["failed"]})
+    except Exception as exc:
+        engine.log_error("history", "op.warning", "The change history step could not run.", exc, level="WARN")
+    finally:
+        with _history_derives_lock:
+            _history_derives.discard(env_id)
+
+
+def _start_history_derive(env_id, env_name=None):
+    """Starts the change history step for one environment unless one is running. Never raises (it is bookkeeping)."""
+    try:
+        with _history_derives_lock:
+            if env_id in _history_derives:
+                return False
+            _history_derives.add(env_id)
+        try:
+            _DbThread(target=_run_history_derive, args=(env_id, env_name, engine.CORRELATION_ID.get()), daemon=True).start()
+        except BaseException:
+            with _history_derives_lock:
+                _history_derives.discard(env_id)
+            raise
+        return True
+    except Exception as exc:
+        engine.log_error("history", "op.warning", "The change history step could not be started.", exc, level="WARN")
+        return False
+
+
+def _history_tick():
+    """5.65.0: catch-up. Starts the change history step for every environment with sealed snapshots above its watermark that is not
+    waiting for a retry and whose refresh or capture is not running."""
+    import change_history
+    todo = change_history.environments_to_derive()
+    if not todo:
+        return
+    names = {k: m.get("name") for k, m in engine.list_all_environments().items()}
+    for env_id in todo:
+        if env_id not in names:
+            continue
+        with _refresh_jobs_lock:
+            job = _refresh_jobs.get(env_id)
+            busy = job is not None and job.status == "running"
+        with _capture_jobs_lock:
+            busy = busy or (_capture_jobs.get(env_id) or {}).get("status") == "running"
+        if not busy:
+            _start_history_derive(env_id, names.get(env_id))
 
 
 _heat_builds_lock = threading.Lock()
@@ -2595,6 +2668,34 @@ def _heat_map_tick():
             busy = busy or (_sync_jobs.get(env_id) or {}).get("status") == "running"
         if not busy:
             _start_heat_build(env_id, names.get(env_id))
+
+
+def _scheduled_run_done_on(state, last_completed, day):
+    """True when today's scheduled daily run has already happened (5.66.0, tracker #183). Only a SCHEDULED refresh whose System Log part
+    completed counts: a manual refresh or a sync started by hand earlier in the UTC day used to satisfy the check and cancel that
+    day's scheduled run (and with it the scheduled-only records and the "scheduled refresh" expectation). A failed or stopped
+    scheduled run does not count either, so the back-off below still retries it. An environment that has never recorded a scheduled
+    refresh (it predates the record, or none has run yet) keeps the earlier rule: a completed sync today."""
+    last_refresh = state.get("last_refresh") if isinstance(state, dict) and isinstance(state.get("last_refresh"), dict) else {}
+    scheduled = last_refresh.get("scheduled")
+    if not isinstance(scheduled, dict):
+        return last_completed[:10] == day
+    finished = scheduled.get("finished_at")
+    # The day a run counts for is the day it STARTED: a run that began before midnight UTC and ended after it is that earlier day's run,
+    # and must not hide the next day's. (Records written before 5.66.0 have no started_at: their finish day is all there is.)
+    started = scheduled.get("started_at") if isinstance(scheduled.get("started_at"), str) else finished
+    log_part = (scheduled.get("parts") or {}).get("log") if isinstance(scheduled.get("parts"), dict) else None
+    log_ok = isinstance(log_part, dict) and log_part.get("state") == "ok"
+    if not (isinstance(started, str) and started[:10] == day):
+        # The newest scheduled record is from an earlier day. If that run never completed its log part (scheduled runs are failing), it cannot
+        # settle a day, so a sync that completed today and after it does (the earlier rule); otherwise today's scheduled run is still due, even
+        # after a manual refresh (tracker #183).
+        return (not log_ok) and isinstance(finished, str) and last_completed[:10] == day and last_completed > finished
+    if log_ok:
+        return True
+    # Today's scheduled run did not complete its log part. A sync that completed AFTER it still settles the day (otherwise every poll would
+    # start another refresh until one scheduled run ends ok); a failed run with nothing after it is retried by the back-off as before.
+    return isinstance(finished, str) and last_completed[:10] == day and last_completed > finished
 
 
 def _scheduler_tick(now_utc):
@@ -2652,8 +2753,7 @@ def _scheduler_tick(now_utc):
             except ValueError:
                 pass  # an unreadable completion time must not stop the schedule
         elif last_completed:
-            last_completed_date = last_completed[:10]  # "YYYY-MM-DD" prefix of the ISO (UTC) timestamp
-            if last_completed_date == now_utc.strftime("%Y-%m-%d"):
+            if _scheduled_run_done_on(state, last_completed, now_utc.strftime("%Y-%m-%d")):
                 continue  # already ran today (UTC)
         # DATA-05: back off after a failed/unfinished attempt instead of
         # retrying on every poll (see SCHEDULER_RETRY_BACKOFF_SECS).
@@ -3428,6 +3528,72 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_core.EvidenceError as exc:
             engine.log_error("http", "op.warning", "Report CSV export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
+
+    def _serve_change_history(self, op, name, meta, qs):
+        """5.65.0: the Change history routes. The client names an object (type and id) and version ids only; snapshot ids, item keys and hashes
+        are resolved here from the server's own rows."""
+        import change_history
+        import change_history_read as rd
+
+        def q(key, default=None):
+            return (qs.get(key) or [default])[0]
+
+        env_id = meta["environment_id"]
+        _o, _e, actor_email, actor_sub = self._caller()
+        try:
+            if op == "status":      # not audit-logged: state and counts only, polled every few seconds while history is being built
+                return self._send_json(200, change_history.status(env_id))
+            if op == "feed":
+                result = rd.feed(env_id, q("type"), q("change"), q("q"), q("from"), q("to"), q("cursor"), q("limit", rd.FEED_PAGE_DEFAULT))
+                self._log_audit_event(actor_email, actor_sub, "change_history.report_read", {
+                    "name": name, "type": q("type"), "change": q("change"), "searched": bool(q("q")), "from": result["range"]["from"], "to": result["range"]["to"],
+                    "rows": len(result["rows"])})
+                return self._send_json(200, result)
+            otype, oid = q("type", ""), q("id", "")
+            if op == "object":
+                result = rd.object_history(env_id, otype, oid)
+                self._log_audit_event(actor_email, actor_sub, "change_history.object_read", {"name": name, "type": otype, "id": oid[:64], "versions": len(result["versions"])})
+                return self._send_json(200, result)
+            if op == "diff":
+                result = rd.diff(env_id, otype, oid, version_id=q("version"), from_id=q("from"), to_id=q("to")) if q("version") is not None else \
+                    rd.diff(env_id, otype, oid, from_id=q("from"), to_id=q("to"))
+                self._log_audit_event(actor_email, actor_sub, "change_history.diff_read", {
+                    "name": name, "type": otype, "id": oid[:64], "mode": "version" if q("version") is not None else "compare", "evidence_mismatch": result["evidence_mismatch"]})
+                return self._send_json(200, result)
+            if op == "json":
+                result = rd.export_object(env_id, otype, oid)
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "json", "type": otype, "id": oid[:64], "versions": len(result["versions"])})
+                body = json.dumps(result, indent=2, default=str).encode("utf-8")
+                return self._send_download(body, "application/json; charset=utf-8", f"change-history-{otype}-{oid[:24]}.json")
+            if op == "csv":
+                import csv
+                import io
+                import evidence_core
+                buf = io.StringIO()
+                writer = csv.writer(buf, lineterminator="\r\n")
+                writer.writerow(rd.CSV_COLUMNS)
+                rows = 0
+                for row in rd.iter_feed_csv_rows(env_id, q("type"), q("change"), q("q"), q("from"), q("to")):
+                    writer.writerow([evidence_core.neutralize_formula(str(c)) for c in row])
+                    rows += 1
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "type": q("type"), "change": q("change")})
+                return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
+        except rd.BadRequest as exc:
+            return self._send_json(400, {"error": str(exc)})
+        except rd.NotFound as exc:
+            return self._send_json(404, {"error": str(exc)})
+        return self._send_json(404, {"error": "Not found."})
+
+    def _send_download(self, body, content_type, filename):
+        safe = "".join(c for c in filename if c.isalnum() or c in "-_.")
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _environment_from_tail(self, path, tail, engine_owner):
         """(name, meta) for /api/environments/<name><tail>, or None after sending
@@ -5422,6 +5588,66 @@ class Handler(SimpleHTTPRequestHandler):
                     "apps": (summary.get("apps") or {}).get("total")})
                 return self._send_json(200, report)
 
+            if path.startswith("/api/environments/") and path.endswith("/change_history/status"):
+                # 5.65.0: Change history (stored data only). The state of the background build.
+                found = self._environment_from_tail(path, "/change_history/status", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_change_history("status", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/object"):
+                # 5.65.0: Change history (stored data only). One object's versions.
+                found = self._environment_from_tail(path, "/change_history/object", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("object", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/diff"):
+                # 5.65.0: Change history (stored data only). A diff computed from re-hashed sealed items.
+                found = self._environment_from_tail(path, "/change_history/diff", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("diff", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/export.json"):
+                # 5.65.0: Change history (stored data only). One object's history with its seals.
+                found = self._environment_from_tail(path, "/change_history/export.json", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("json", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history/feed.csv"):
+                # 5.65.0: Change history (stored data only). The filtered feed as CSV.
+                found = self._environment_from_tail(path, "/change_history/feed.csv", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("csv", name, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/change_history"):
+                # 5.65.0: Change history (stored data only). The feed. view_archive + live_read: it names policies, apps and the people behind events.
+                found = self._environment_from_tail(path, "/change_history", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                return self._serve_change_history("feed", name, meta, qs)
+
             if path.startswith("/api/environments/") and path.endswith("/ad_account_changes"):
                 # 5.55.0: Active Directory accounts OPA dropped, re-created or un-matched, derived from two consecutive stored
                 # snapshots of OPA's list (Okta logs none of it). Stored data only; no live call.
@@ -5638,8 +5864,9 @@ class Handler(SimpleHTTPRequestHandler):
                 })
 
             if path.startswith("/api/active_directory_connections/") and path.endswith("/discovery_config"):
-                if not _require_client(self._send_json, local_client):
-                    return
+                # 5.66.0: the rules are read during the OPA scan and served from it; this route makes no OPA call.
+                if not local_env_id:
+                    return self._send_json(409, {"error": "No active environment."})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 connection_id = unquote(
@@ -5648,7 +5875,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if not connection_id:
                     return self._send_json(400, {"error": "missing connection_id"})
                 engine.validate_resource_id(connection_id, "connection_id")
-                return self._send_json(200, engine.get_ad_connection_discovery_config(local_client, connection_id))
+                view = _access_model_view(local_env_id)
+                if view is None:
+                    return self._send_json(404, {"error": "No stored OPA scan for this environment yet.", "reason": "no_scan"})
+                found = engine.stored_ad_connection_discovery_config(view["model"], connection_id)
+                if found["state"] == "unknown_connection":
+                    return self._send_json(404, {"error": "That Active Directory connection is not in the stored OPA scan.", "reason": "unknown_connection"})
+                return self._send_json(200, {**found, "scan_built_at": view["built_at"]})
 
             if path == "/api/resource_groups":
                 if not _require_client(self._send_json, local_client):
@@ -5750,8 +5983,12 @@ class Handler(SimpleHTTPRequestHandler):
                 # inside the nginx/owner-session gate, scoped to THIS
                 # owner's active environment and client, not admin-only).
                 # Tenant-wide rather than per-project -- see
-                # engine.walk_service_account_rosters for why a project
+                # engine.service_account_roster_from_model for why a project
                 # scope could never report a deleted account honestly.
+                # 5.66.0: makes NO Okta or OPA call. The roster is the stored
+                # OPA scan's (before this it was walked live on every open,
+                # refresh and sync) and the history is the archive's; the
+                # answer says which scan it used (`roster.built_at`).
                 # Archive-only by design: unlike the Secrets report there
                 # is no live System Log fallback for an environment that
                 # has never synced -- the archive is this tool's system of
@@ -5759,8 +5996,6 @@ class Handler(SimpleHTTPRequestHandler):
                 # alone were 83k rows on a real tenant) don't fit a
                 # bounded live query anyway; the 409 tells the user what
                 # to do instead of silently returning a thinner report.
-                if not _require_client(self._send_json, local_client):
-                    return
                 if self._capability_refused(engine_owner, local_env_id, ("live_read", "view_archive")):
                     return
                 if not local_env_id:
@@ -5780,6 +6015,10 @@ class Handler(SimpleHTTPRequestHandler):
                     rotation_limit = int((qs.get("rotation_limit") or [engine.SERVICE_ACCOUNT_ROTATION_LIMIT_DEFAULT])[0])
                 except ValueError:
                     return self._send_json(400, {"error": "rotation_limit must be an integer"})
+                scan = _access_model_view(local_env_id)
+                if scan is None:
+                    return self._send_json(404, {"error": "No stored OPA scan for this environment yet. Run an OPA scan first: the Service Accounts report lists the accounts the scan found.",
+                                                 "reason": "no_scan"})
                 # An out-of-range rotation_limit raises ValueError inside
                 # the builder -> 400 via the shared handler below. A
                 # corrupt stored raw_json row would ALSO surface as a
@@ -5788,17 +6027,20 @@ class Handler(SimpleHTTPRequestHandler):
                 # it is caught first and reported as what it is.
                 try:
                     report = engine.build_service_accounts_report_from_archive(
-                        local_client, local_env_id, rotation_limit=rotation_limit
+                        scan["model"], local_env_id, rotation_limit=rotation_limit
                     )
                 except json.JSONDecodeError as exc:
                     engine.log_error("http", "op.error", "The service-accounts report found a corrupt stored row.", exc, level="ERROR")
                     return self._send_json(500, {"error": "A stored event in the compliance archive could not be parsed."})
+                incomplete = engine.incomplete_roster_sections(scan["model"])
+                report["roster"] = {"source": "opa_scan", "built_at": scan["built_at"], "modified_at": scan.get("modified_at"),
+                                    "incomplete_projects": len(incomplete), "incomplete_project_names": incomplete[:5]}
                 summary = report["summary"]
                 engine.log("INFO", (
                     f"service_accounts_report: {summary['total']} account(s) "
                     f"({summary['saas']} saas, {summary['okta']} okta; "
                     f"{summary['active']} active, {summary['deleted']} deleted, {summary['unknown']} unknown) "
-                    f"across {report['walked']['projects']} project(s); excluded {report['excluded']}; "
+                    f"across {report['walked']['projects']} project(s) in the stored scan; excluded {report['excluded']}; "
                     f"warnings {report['warnings']}; truncated={report['truncated']}"
                 ))
                 return self._send_json(200, report)
@@ -6737,6 +6979,26 @@ class Handler(SimpleHTTPRequestHandler):
                 name = unquote(path[len("/api/environments/"):-len("/sync/import_csv")])
                 return self._environment_change("sync.import_csv", {"name": name, "body": payload})
 
+            if path.startswith("/api/environments/") and path.endswith("/change_history/rebuild"):
+                # 5.65.0: "Rebuild history": deletes the derived index of this environment and builds it again from the sealed snapshots.
+                # Needs sync_settings (the permission that sets Versions kept), audited, one at a time and not twice within ten minutes. No MFA step: it changes only the rebuildable index,
+                # keeps the erasure list and the settings, and does not touch any sealed evidence.
+                found = self._environment_from_tail(path, "/change_history/rebuild", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive", "sync_settings")):
+                    return
+                import change_history
+                try:
+                    change_history.rebuild(meta["environment_id"])
+                except ValueError as exc:
+                    self._log_audit_event(actor_email, actor_sub, "change_history.rebuild_refused", {"name": name})
+                    return self._send_json(409, {"error": str(exc)})
+                self._log_audit_event(actor_email, actor_sub, "change_history.rebuild_start", {"name": name})
+                started = _start_history_derive(meta["environment_id"], name)
+                return self._send_json(200, {"started": True, "derive_started": started})
+
             if path.startswith("/api/environments/") and path.endswith("/okta_snapshots/capture"):
                 # 5.50.0: read Okta now (background) and store a chained snapshot: the Okta admin list, or the Okta
                 # status of every OPA principal. Uses the owner's stored Okta token, so a shared user needs both
@@ -6826,8 +7088,11 @@ class Handler(SimpleHTTPRequestHandler):
                                              "job_id": outcome["job_id"], "steps": engine.ACCESS_MODEL_STEPS})
 
             if path.startswith("/api/access/users/") and path.endswith("/resource_access"):
-                if not _require_okta_client(self._send_json, local_okta_client):
-                    return
+                # 5.66.0: opening, switching and refreshing the Users view make NO Okta call. By default this answers from the
+                # archive as of its last sync (the person's Okta id comes from the newest Okta lookup snapshot, not a live user
+                # lookup). `{"live": true}` is the explicit "Check since last sync" button: one live top-up from the archive's
+                # watermark (never a full 90 days when an archive exists), audited, and it may do the single user lookup when
+                # the snapshot has no Okta id for the person. Same `live_read` permission for both.
                 if self._capability_refused(engine_owner, _local_env_id, ("live_read",)):
                     return
                 user_id = path[len("/api/access/users/"):-len("/resource_access")]
@@ -6835,29 +7100,60 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": "missing user_id"})
                 # 5.45.0: every id and kind is validated (ValueError -> 400).
                 resources = engine.validate_access_requests(payload.get("resources") or [])
+                live = payload.get("live", False)
+                if not isinstance(live, bool):
+                    return self._send_json(400, {"error": "live must be true or false"})
                 if not resources:
                     return self._send_json(200, {"results": {}})
-                with _access_jobs_lock:
-                    job = _access_jobs.get(_local_env_id)
-                if job is None or job.get("result") is None:
-                    return self._send_json(409, {"error": "Access model not loaded yet -- run the Access Explorer bootstrap first."})
-                opa_user = next((u for u in job["result"]["users"] if u.get("id") == user_id), None)
+                view = _access_model_view(_local_env_id) if _local_env_id else None
+                if view is None:
+                    return self._send_json(409, {"error": "No stored OPA scan for this environment yet -- run an OPA scan first.", "reason": "no_scan"})
+                opa_user = next((u for u in view["model"].get("users") or [] if isinstance(u, dict) and u.get("id") == user_id), None)
                 if not opa_user:
                     return self._send_json(404, {"error": f"Unknown user id '{user_id}'"})
-                # System Log's actor.id is the Okta identity id, not this PAM
-                # user's own (OPA-internal) id -- see resolve_okta_actor_id.
-                actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
-                # 5.45.0: the answer is archive-first (the app's synced System
-                # Log, this environment only) topped up from the live log.
-                # Reading the archive needs the same `view_archive` permission
-                # as the reports; without it the lookup is live-only (what it
-                # was before) and says so. Live access still needs `live_read`
-                # (checked above), so nobody sees more than they could.
+                import audit_store
+                # Reading the archive (and the lookup snapshot, which is part of it) needs the same `view_archive` permission as
+                # the reports; without it the answer says so (stored-only) or, for the live button, is the live 90 days.
                 use_archive = bool(_local_env_id) and engine.shared_capability_allowed(
                     _local_env_id, engine_owner, "view_archive", caller_issuer=_issuer_from_headers(self.headers))
-                evidence = engine.find_access_evidence(
-                    local_okta_client, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive)
-                return self._send_json(200, evidence)
+                actor_id, actor_state, lookup_at = None, "not_permitted", None
+                if use_archive:
+                    item = audit_store.latest_config_snapshot_item(_local_env_id, "opa_principal_status", f"opa_user:{user_id}")
+                    if item is None:
+                        actor_state = "no_snapshot"
+                    else:
+                        lookup_at = item["captured_at"]
+                        okta_id = (item["object"] or {}).get("okta_id") if item["found"] and isinstance(item["object"], dict) else None
+                        if isinstance(okta_id, str) and okta_id:
+                            try:
+                                actor_id, actor_state = engine.validate_resource_id(okta_id, "actor id"), "snapshot"
+                            except ValueError:
+                                actor_state = "not_in_snapshot"
+                        else:
+                            actor_state = "not_in_snapshot"
+                actor = {"state": actor_state, "lookup_at": lookup_at}
+                if not live:
+                    if actor_id is None:
+                        evidence = {"results": engine.access_evidence_unread(resources, actor_state), "coverage": {"archive": None}}
+                    else:
+                        evidence = engine.find_access_evidence(None, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive, live=False)
+                    return self._send_json(200, {**evidence, "live": False, "actor": actor})
+                if not _require_okta_client(self._send_json, local_okta_client):
+                    return
+                lookup, outcome = "snapshot", "error"
+                try:
+                    if actor_id is None:
+                        # The one live lookup: System Log's actor.id is the Okta identity id, not this PAM user's own -- see resolve_okta_actor_id.
+                        lookup = "okta_user_lookup"
+                        actor_id = engine.resolve_okta_actor_id(local_okta_client, (opa_user.get("details") or {}).get("email"))
+                    evidence = engine.find_access_evidence(
+                        local_okta_client, actor_id, resources, environment_id=_local_env_id, use_archive=use_archive)
+                    outcome = "ok"
+                finally:
+                    # Every press that reached Okta is audited, also one that failed (a failed lookup still cost an Okta call).
+                    self._log_audit_event(actor_email, actor_sub, "access.live_check", {
+                        "name": _local_env_name, "resources": len(resources), "archive_used": bool(use_archive), "actor_lookup": lookup, "outcome": outcome})
+                return self._send_json(200, {**evidence, "live": True, "actor": {**actor, "state": "snapshot" if lookup == "snapshot" else "okta_lookup"}})
 
             return self._send_json(404, {"error": "not found"})
         except _RequestAborted:

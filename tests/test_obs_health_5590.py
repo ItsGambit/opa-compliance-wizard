@@ -937,6 +937,10 @@ def test_python_version_notes(mon, monkeypatch):
     monkeypatch.setattr(obs_health.sys, "version_info", (3, 8, 0, "final", 0))
     mon._eval_runtime(mon.clock_obj.t)
     assert _item(mon, "runtime.python")["state"] == "critical"
+    monkeypatch.setattr(obs_health.sys, "version_info", (3, 9, 1, "final", 0))     # 5.65.1: 3.9.0 and 3.9.1 are refused
+    mon._eval_runtime(mon.clock_obj.t)
+    it = _item(mon, "runtime.python")
+    assert it["state"] == "critical" and "3.9.2" in it["reading"]
 
 
 def test_check_now_runs_once_a_minute_and_one_at_a_time(mon):

@@ -1,0 +1,565 @@
+"""Change history, the read side (5.65.0): the feed, one object's history, a diff and the exports.
+
+Rules (ADR-001 section 10 and 11):
+  * Stored data only. No Okta or OPA call; no whole snapshot, whole chain or whole event table is read.
+  * The client never supplies a snapshot id, an item key or a hash. It names an object (type and id) and version ids; the server
+    resolves the pointers from its own rows and checks that every row belongs to this environment and this object.
+  * A value shown or exported is computed from a sealed item that is re-hashed first. An item that does not match its sealed hash gives
+    EVIDENCE_MISMATCH and no values.
+  * Attribution is event-first: the config-change event types in the page's widest window (capped), then their targets.
+  * The feed's "what changed" text is built from the stored summary alone.
+"""
+import base64
+import json
+from datetime import datetime, timedelta, timezone
+
+import audit_store
+import change_history as ch
+import change_history_diff as dd
+
+EVIDENCE_MISMATCH = "This evidence does not match its sealed hash."
+FEED_DEFAULT_DAYS = 30
+FEED_PAGE_DEFAULT, FEED_PAGE_MAX = 50, 200
+FEED_TOTAL_CAP = 1000
+EXPORT_MAX_VERSIONS = 5000
+MAX_ITEM_BYTES = 512 * 1024
+EVENT_CAP = 5000
+EVENT_MARGIN = timedelta(minutes=5)
+EVENTS_PER_ROW = 5
+CHANGE_DETAILS_CHARS = 2048
+EXPORT_HEADER = "This file is an index into sealed snapshots. The snapshots are the evidence. Values below are computed from the sealed items at export time."
+
+TYPE_FILTERS = {"policy": ("okta_policy", "okta_device_assurance"), "app": ("okta_app",)}
+EVENT_TYPES = {
+    "okta_policy": ("policy.lifecycle.create", "policy.lifecycle.update", "policy.lifecycle.delete", "policy.lifecycle.activate", "policy.lifecycle.deactivate",
+                    "policy.lifecycle.overwrite", "policy.rule.add", "policy.rule.update", "policy.rule.delete", "policy.rule.activate", "policy.rule.deactivate",
+                    "policy.mapping.create"),
+    "okta_device_assurance": ("device.assurance.policy.add", "device.assurance.policy.update", "device.assurance.policy.delete"),
+    "okta_app": ("application.lifecycle.create", "application.lifecycle.update", "application.lifecycle.delete", "application.lifecycle.activate",
+                 "application.lifecycle.deactivate", "group.application_assignment.add", "group.application_assignment.update",
+                 "group.application_assignment.remove", "application.user_membership.add", "application.user_membership.remove",
+                 "application.user_membership.update"),
+}
+OBJECT_LABELS = {"okta_policy": "Okta policy", "okta_device_assurance": "Okta device assurance policy", "okta_app": "Okta app"}
+
+
+class NotFound(Exception):
+    pass
+
+
+class BadRequest(ValueError):
+    pass
+
+
+def _conn():
+    return audit_store._get_connection()
+
+
+def _json(text, default=None):
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return default
+
+
+# ---------------------------------------------------------------------------
+# Sealed items, re-hashed on every read
+# ---------------------------------------------------------------------------
+def _sealed_item(environment_id, snapshot_id, item_key, expect_sha):
+    """(object, None) for an item whose stored JSON re-hashes to its sealed sha and to the sha the version cites, else (None, reason). The
+    snapshot is matched to the environment in the query itself."""
+    row = _conn().execute("SELECT sha, json FROM config_snapshot_items WHERE snapshot_id = ? AND environment_id = ? AND item_key = ?",
+                          (snapshot_id, environment_id, item_key)).fetchone()
+    if row is None:
+        return None, "missing"
+    if len(row["json"]) > MAX_ITEM_BYTES:
+        return None, "too_large"
+    if audit_store._content_sha256(row["json"]) != row["sha"] or (expect_sha is not None and row["sha"] != expect_sha):
+        return None, "mismatch"
+    return _json(row["json"]), None
+
+
+def _snapshot_evidence(environment_id, snapshot_id, cache):
+    """Snapshot id, time, kind, sha256 and its sealed manifest row (the export_config_snapshot shape without the other items)."""
+    if snapshot_id in cache:
+        return cache[snapshot_id]
+    conn = _conn()
+    snap = conn.execute("SELECT snapshot_id, kind, status, captured_at, item_count, sha256, manifest_id FROM config_snapshots WHERE environment_id = ? AND snapshot_id = ?",
+                        (environment_id, snapshot_id)).fetchone()
+    out = None
+    if snap is not None:
+        manifest = conn.execute("SELECT id, source, since, until, row_count, batch_hash, prev_manifest_hash, created_at, content_hash, entry_hash "
+                                "FROM ingestion_manifests WHERE id = ? AND environment_id = ?", (snap["manifest_id"], environment_id)).fetchone()
+        out = {"snapshot_id": snap["snapshot_id"], "kind": snap["kind"], "captured_at": snap["captured_at"], "item_count": snap["item_count"],
+               "snapshot_sha256": snap["sha256"], "manifest": dict(manifest) if manifest else None}
+    cache[snapshot_id] = out
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Attribution: event-first
+# ---------------------------------------------------------------------------
+# Config-change events of some types in a window. PINNED to (environment_id, event_type, published): the ORDER BY otherwise makes SQLite walk the whole
+# environment's events by time and test each row's type (reviewed 2026-12-10). The test asserts the plan from this string.
+EVENTS_SQL = ("SELECT uuid, event_type, published, actor_display_name, actor_alternate_id, outcome_result FROM events INDEXED BY idx_events_env_type_published "
+              "WHERE environment_id = ? AND event_type IN ({ph}) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT ?")
+
+
+def _events_in(environment_id, types, start, end):
+    """Config-change events of these types published in [start, end], newest first, at most EVENT_CAP, with their target ids."""
+    if not types or not start or not end:
+        return [], False
+    conn = _conn()
+    ph = ",".join("?" for _ in types)
+    rows = conn.execute(EVENTS_SQL.format(ph=ph), (environment_id, *types, start, end, EVENT_CAP + 1)).fetchall()
+    capped = len(rows) > EVENT_CAP
+    rows = rows[:EVENT_CAP]
+    targets = {}
+    uuids = [r["uuid"] for r in rows]
+    for i in range(0, len(uuids), 500):
+        chunk = uuids[i:i + 500]
+        for t in conn.execute(f"SELECT uuid, target_id FROM event_targets WHERE environment_id = ? AND uuid IN ({','.join('?' for _ in chunk)})", (environment_id, *chunk)):
+            targets.setdefault(t["uuid"], set()).add(t["target_id"])
+    return [{"uuid": r["uuid"], "event_type": r["event_type"], "published": r["published"], "actor": r["actor_display_name"], "actor_login": r["actor_alternate_id"],
+             "outcome": r["outcome_result"], "targets": targets.get(r["uuid"], set())} for r in rows], capped
+
+
+def _shift(iso, delta):
+    try:
+        dt = datetime.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc) + delta
+    except (TypeError, ValueError):
+        return iso
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _attribute(environment_id, rows):
+    """Adds "events" (up to EVENTS_PER_ROW), "events_total", "events_reason" and "events_capped" to each row dict (needs object_type, object_id,
+    window_from, seen_at). One event query per object type for the page's widest window, then matched in memory."""
+    by_type = {}
+    for r in rows:
+        by_type.setdefault(r["object_type"], []).append(r)
+    capped_any = False
+    reasons = _reason_context(environment_id)
+    for otype, group in by_type.items():
+        start = _shift(min(r["window_from"] for r in group), -EVENT_MARGIN)
+        end = _shift(max(r["seen_at"] for r in group), EVENT_MARGIN)
+        events, capped = _events_in(environment_id, EVENT_TYPES.get(otype, ()), start, end)
+        capped_any = capped_any or capped
+        for r in group:
+            lo, hi = _shift(r["window_from"], -EVENT_MARGIN), _shift(r["seen_at"], EVENT_MARGIN)
+            found = [e for e in events if r["object_id"] in e["targets"] and lo <= e["published"] <= hi]
+            r["events_total"] = len(found)
+            r["events"] = [{k: v for k, v in e.items() if k != "targets"} for e in found[:EVENTS_PER_ROW]]
+            r["events_capped"] = capped
+            r["events_reason"] = None if found else _no_event_reason(reasons, otype, r)
+    return capped_any
+
+
+def _reason_context(environment_id):
+    conn = _conn()
+    scope = conn.execute("SELECT ingestion_scope FROM sync_schedules WHERE environment_id = ?", (environment_id,)).fetchone()
+    oldest = conn.execute("SELECT MIN(published) FROM events WHERE environment_id = ?", (environment_id,)).fetchone()[0]
+    settings = ch.get_settings(environment_id)
+    return {"env": environment_id, "scope": (scope[0] if scope else "curated") or "curated", "oldest": oldest, "curated_since": settings.get("curated_since")}
+
+
+def _no_event_reason(ctx, object_type, row):
+    """Why no archived event matches, when OCW knows. Returns {"code", "text"}; the text is the sentence the page shows."""
+    conn = _conn()
+    # lower bound on started_at (a run lasts hours, not days): without it the index walks every older run of a busy schedule for each row
+    gap = conn.execute("SELECT 1 FROM sync_runs WHERE environment_id = ? AND started_at >= ? AND started_at <= ? AND (finished_at IS NULL OR finished_at >= ?) "
+                       "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], _shift(row["window_from"], -timedelta(days=2)), row["seen_at"], row["window_from"])).fetchone()
+    if gap:
+        return {"code": "sync_gap", "text": "No event found in OCW's archive. A System Log sync did not finish in this window, so events may be missing."}
+    types = EVENT_TYPES.get(object_type, ())
+    if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
+        types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
+    if object_type == "okta_device_assurance" and ctx["scope"] != "all":
+        return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and device assurance policy events are not among them (Sync settings, What to ingest)."}
+    if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
+        return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and events about directly assigned users are not among them (Sync settings, What to ingest)."}
+    if ctx["curated_since"] and ctx["scope"] != "all" and row["window_from"] < ctx["curated_since"]:
+        return {"code": "before_curation", "text": "No event found in OCW's archive. OCW did not keep these events before Change history was added (5.65.0)."}
+    if ctx["oldest"] and row["window_from"] < ctx["oldest"]:
+        return {"code": "before_archive", "text": "No event found in OCW's archive. The archive starts after the start of this window."}
+    return {"code": "none", "text": "No event found in OCW's archive for this window."}
+
+
+def _change_details(environment_id, uuid):
+    """Okta's own change details for one event (policy.lifecycle.update only, per the live check of 2026-12-10), as clipped raw text read from the
+    archived event at view time. Never stored, never parsed further."""
+    row = _conn().execute("SELECT raw_json FROM events WHERE environment_id = ? AND uuid = ?", (environment_id, uuid)).fetchone()
+    raw = _json(row["raw_json"], {}) if row else {}
+    out = []
+    for t in raw.get("target") or []:
+        cd = t.get("changeDetails") if isinstance(t, dict) else None
+        if isinstance(cd, dict) and ("from" in cd or "to" in cd):
+            text = lambda v: json.dumps(v, sort_keys=True, ensure_ascii=False)[:CHANGE_DETAILS_CHARS]   # noqa: E731
+            out.append({"from": text(cd.get("from")), "to": text(cd.get("to"))})
+    return out[:3]
+
+
+# ---------------------------------------------------------------------------
+# The feed
+# ---------------------------------------------------------------------------
+def _cursor_encode(seen_at, version_id):
+    return base64.urlsafe_b64encode(f"{seen_at}|{version_id}".encode()).decode()
+
+
+def _cursor_decode(cursor):
+    try:
+        seen_at, vid = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
+        audit_store._canonical_published(seen_at) or (_ for _ in ()).throw(ValueError())
+        return seen_at, int(vid)
+    except Exception:
+        raise BadRequest("The page cursor is not valid.")
+
+
+def _like(text):
+    return "%" + text.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _feed_filter(environment_id, type_, change, q, frm, to):
+    where, params = ["v.environment_id = ?", "v.is_marker = 0"], [environment_id]
+    if type_:
+        types = TYPE_FILTERS.get(type_) or ((type_,) if type_ in ch.OBJECT_TYPES else None)
+        if not types:
+            raise BadRequest("type must be policy, app or one of the object types")
+        where.append(f"v.object_type IN ({','.join('?' for _ in types)})")
+        params += list(types)
+    if change:
+        if change not in ("added", "changed", "removed"):
+            raise BadRequest("change must be added, changed or removed")
+        where.append("v.change = ?")
+        params.append(change)
+    if q:
+        if len(q) > 100:
+            raise BadRequest("q is too long")
+        where.append("(v.object_type, v.object_id) IN (SELECT object_type, object_id FROM history_objects WHERE environment_id = ? AND name_fold LIKE ? ESCAPE '\\')")
+        params += [environment_id, _like(q)]
+    try:
+        lo, hi = audit_store.normalize_window(frm, to) if (frm or to) else (None, None)
+    except ValueError as exc:
+        raise BadRequest(str(exc))
+    if lo is None:
+        lo = _shift(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"), -timedelta(days=FEED_DEFAULT_DAYS))
+    where.append("v.seen_at >= ?")
+    params.append(lo)
+    if hi:
+        where.append("v.seen_at <= ?")
+        params.append(hi)
+    return where, params, lo, hi
+
+
+def _row_dict(r):
+    summary = _json(r["summary_json"], {})
+    return {"version_id": r["version_id"], "object_type": r["object_type"], "object_label": OBJECT_LABELS.get(r["object_type"], r["object_type"]),
+            "object_id": r["object_id"], "name": r["name"], "change": r["change"], "seen_at": r["seen_at"], "window_from": r["window_from"],
+            "window_basis": r["window_basis"], "sealed_window_from": r["sealed_window_from"], "summary": summary,
+            "what_changed": dd.summary_text(summary), "partial": bool(summary.get("unknown"))}
+
+
+def feed(environment_id, type_=None, change=None, q=None, frm=None, to=None, cursor=None, limit=FEED_PAGE_DEFAULT, with_strip=True):
+    conn = _conn()
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        raise BadRequest("limit must be a number")
+    limit = max(1, min(limit, FEED_PAGE_MAX))
+    where, params, lo, hi = _feed_filter(environment_id, type_, change, q, frm, to)
+    page_where, page_params = list(where), list(params)
+    if cursor:
+        seen_at, vid = _cursor_decode(cursor)
+        page_where.append("(v.seen_at < ? OR (v.seen_at = ? AND v.version_id < ?))")
+        page_params += [seen_at, seen_at, vid]
+    rows = conn.execute("SELECT v.*, o.name FROM history_versions v LEFT JOIN history_objects o ON o.environment_id = v.environment_id AND o.object_type = v.object_type "
+                        "AND o.object_id = v.object_id WHERE " + " AND ".join(page_where) + " ORDER BY v.seen_at DESC, v.version_id DESC LIMIT ?",
+                        (*page_params, limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    total = conn.execute("SELECT COUNT(*) FROM (SELECT 1 FROM history_versions v WHERE " + " AND ".join(where) + " LIMIT ?)", (*params, FEED_TOTAL_CAP + 1)).fetchone()[0]
+    items = [_row_dict(r) for r in rows]
+    _attribute(environment_id, items)
+    return {"rows": items, "next_cursor": _cursor_encode(rows[-1]["seen_at"], rows[-1]["version_id"]) if more and rows else None,
+            "total": min(total, FEED_TOTAL_CAP), "total_capped": total > FEED_TOTAL_CAP, "range": {"from": lo, "to": hi},
+            "strip": strip(environment_id, lo, hi) if with_strip else None}
+
+
+def strip(environment_id, lo=None, hi=None):
+    """The evidence strip and the gap notes: when each kind was last read, the history state, failed reads in the range and the longest gap
+    between reads. Indexed reads of the small tracked kinds only."""
+    conn = _conn()
+    kinds = {}
+    for kind in ch.TRACKED_KINDS:
+        last = conn.execute("SELECT captured_at, status FROM config_snapshots WHERE environment_id = ? AND kind = ? ORDER BY snapshot_id DESC LIMIT 1", (environment_id, kind)).fetchone()
+        read = conn.execute("SELECT MAX(read_at) FROM history_reads WHERE environment_id = ? AND kind = ?", (environment_id, kind)).fetchone()[0]
+        kinds[kind] = {"last_snapshot_at": last["captured_at"] if last else None, "last_status": last["status"] if last else None, "last_read_at": max(filter(None, [read, last["captured_at"] if last else None]), default=None)}
+    gaps = []
+    if lo:
+        for r in conn.execute("SELECT kind, status, captured_at, meta_json FROM config_snapshots WHERE environment_id = ? AND kind IN (?, ?) AND status != 'ok' "
+                              "AND captured_at >= ? AND captured_at <= ? ORDER BY captured_at DESC LIMIT 50", (environment_id, *ch.TRACKED_KINDS, lo, hi or "9999")):
+            gaps.append({"kind": r["kind"], "at": r["captured_at"], "status": r["status"], "error_code": (_json(r["meta_json"], {}) or {}).get("error_code")})
+    longest = None
+    if lo:
+        times = sorted({r[0] for r in conn.execute("SELECT captured_at FROM config_snapshots WHERE environment_id = ? AND kind = ? AND status = 'ok' AND captured_at >= ? "
+                                                  "AND captured_at <= ? LIMIT 1000", (environment_id, ch.KIND_POLICIES, lo, hi or "9999"))}
+                       | {r[0] for r in conn.execute("SELECT read_at FROM history_reads WHERE environment_id = ? AND kind = ? AND read_at >= ? AND read_at <= ? LIMIT 1000",
+                                                    (environment_id, ch.KIND_POLICIES, lo, hi or "9999"))})
+        best = None
+        for a, b in zip(times, times[1:]):
+            try:
+                span = (datetime.strptime(b[:19], "%Y-%m-%dT%H:%M:%S") - datetime.strptime(a[:19], "%Y-%m-%dT%H:%M:%S")).total_seconds() / 3600
+            except ValueError:
+                continue
+            if best is None or span > best[0]:
+                best = (span, a, b)
+        longest = {"hours": round(best[0], 1), "from": best[1], "to": best[2]} if best else None
+    st = ch.status(environment_id, with_counts=False)      # no counts here: they scan the whole index and belong to the Settings card (GET status)
+    return {"kinds": kinds, "gaps": gaps, "longest_gap": longest, "history": {"state": st["state"], "updated_at": st["updated_at"],
+                                                                                   "kinds": {k: {"status": v["status"], "last_snapshot_id": v["last_snapshot_id"], "newest_snapshot_id": v["newest_snapshot_id"],
+                                                                                                 "last_error_code": v["last_error_code"]} for k, v in st["kinds"].items()}},
+            "versions_kept": st["settings"]["versions_kept"]}
+
+
+# ---------------------------------------------------------------------------
+# One object
+# ---------------------------------------------------------------------------
+def _object(environment_id, object_type, object_id):
+    if object_type not in ch.OBJECT_TYPES or not isinstance(object_id, str) or not object_id or len(object_id) > 128:
+        raise BadRequest("type and id are required")
+    row = _conn().execute("SELECT * FROM history_objects WHERE environment_id = ? AND object_type = ? AND object_id = ?", (environment_id, object_type, object_id)).fetchone()
+    if row is None:
+        raise NotFound("That object is not in the change history.")
+    return row
+
+
+def _version_rows(environment_id, object_type, object_id):
+    rows = _conn().execute(ch.VERSIONS_OF_OBJECT_SQL, (environment_id, object_type, object_id)).fetchall()
+    return sorted(rows, key=lambda r: (r["seen_at"], r["snapshot_id"], r["version_id"]))
+
+
+def _numbers(obj, changes):
+    """version number of each kept change row: the baseline is v1 (an object first seen later is v1 at its "added" row)."""
+    offset = 2 if obj["first_is_baseline"] else 1
+    return {r["version_id"]: obj["versions_pruned"] + i + offset for i, r in enumerate(changes)}
+
+
+def object_history(environment_id, object_type, object_id):
+    obj = _object(environment_id, object_type, object_id)
+    rows = _version_rows(environment_id, object_type, object_id)
+    changes = [r for r in rows if not r["is_marker"]]
+    numbers = _numbers(obj, changes)
+    cache = {}
+    out = []
+    for r in reversed(rows):
+        d = _row_dict({**dict(r), "name": obj["name"]})
+        d["marker"] = bool(r["is_marker"])
+        d["number"] = numbers.get(r["version_id"])
+        d["parts"] = []
+        for p in _json(r["parts_json"], []):
+            part = {"part": p.get("part"), "sections": p.get("sections"), "item_key": p.get("item_key"), "after_sha": p.get("after_sha"), "before_sha": p.get("before_sha"),
+                    "before_full": p.get("before_full")}
+            part["after"] = _snapshot_evidence(environment_id, r["snapshot_id"], cache)
+            part["before"] = _snapshot_evidence(environment_id, p["before_snapshot_id"], cache) if p.get("before_snapshot_id") else None
+            d["parts"].append(part)
+        out.append(d)
+    items = [r for r in out if not r["marker"]]
+    _attribute(environment_id, items)
+    for d in items:
+        if d["events"]:
+            for e in d["events"]:
+                if e["event_type"] == "policy.lifecycle.update":
+                    e["change_details"] = _change_details(environment_id, e["uuid"])
+    first = changes[0] if changes else None
+    return {"object": {"object_type": object_type, "object_label": OBJECT_LABELS[object_type], "object_id": object_id, "name": obj["name"], "state": obj["state"],
+                       "first_seen_at": obj["first_seen_at"], "first_is_baseline": bool(obj["first_is_baseline"]), "versions_pruned": obj["versions_pruned"],
+                       "last_change_at": obj["last_change_at"], "versions_kept": ch.get_settings(environment_id)["versions_kept"],
+                       "oldest_state_number": (numbers[first["version_id"]] - 1) if first and obj["first_is_baseline"] else None},
+            "versions": out, "strip": strip(environment_id)}
+
+
+# ---------------------------------------------------------------------------
+# Diffs from sealed items
+# ---------------------------------------------------------------------------
+def _part_pointers_after(versions, upto, parts):
+    """For each part, the sealed item that holds the object's state right after versions[upto]: the newest version at or before it that changed
+    the part; if none did, the "before" of the oldest kept version that did."""
+    out = {}
+    for part in parts:
+        found = None
+        for v in reversed(versions[:upto + 1]):
+            for p in _json(v["parts_json"], []):
+                if p.get("part") == part and p.get("after_sha"):
+                    found = (v["snapshot_id"], p["item_key"], p["after_sha"])
+                    break
+                if p.get("part") == part and v["change"] == "removed":
+                    found = "removed"          # the object was no longer listed at this point: say so, never show the state before the removal as "after"
+                    break
+            if found:
+                break
+        if found is None:
+            for v in versions:
+                for p in _json(v["parts_json"], []):
+                    if p.get("part") == part and p.get("before_snapshot_id"):
+                        found = (p["before_snapshot_id"], p["item_key"], p["before_sha"])
+                        break
+                if found:
+                    break
+        out[part] = found
+    return out
+
+
+def _part_pointers_before_first(versions, parts):
+    out = {}
+    for part in parts:
+        out[part] = None
+        for v in versions:
+            for p in _json(v["parts_json"], []):
+                if p.get("part") == part and p.get("before_snapshot_id"):
+                    out[part] = (p["before_snapshot_id"], p["item_key"], p["before_sha"])
+                    break
+            if out[part]:
+                break
+    return out
+
+
+def diff(environment_id, object_type, object_id, version_id=None, from_id=None, to_id=None, _shared=None):
+    """The diff of one version (its before and its after), or between the states after two versions of the same object. Ids are version ids
+    of THIS object; anything else is not found."""
+    if _shared is None:       # (the JSON export reads the object and its rows once and shares them across the versions it diffs)
+        _shared = {"obj": _object(environment_id, object_type, object_id),
+                   "rows": [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]], "cache": {}}
+    obj, rows, cache = _shared["obj"], _shared["rows"], _shared["cache"]
+    index = {r["version_id"]: i for i, r in enumerate(rows)}
+    parts_all = sorted({p.get("part") for r in rows for p in _json(r["parts_json"], []) if p.get("part")})
+
+    def need(vid):
+        try:
+            vid = int(vid)
+        except (TypeError, ValueError):
+            raise BadRequest("version ids must be numbers")
+        if vid not in index:
+            raise NotFound("That version is not in this object's history.")
+        return index[vid]
+
+    if version_id is not None:
+        i = need(version_id)
+        v = rows[i]
+        before = {}
+        after = {}
+        for p in _json(v["parts_json"], []):
+            name = p.get("part")
+            before[name] = (p["before_snapshot_id"], p["item_key"], p["before_sha"]) if p.get("before_snapshot_id") else None
+            after[name] = (v["snapshot_id"], p["item_key"], p["after_sha"]) if p.get("after_sha") else ("removed" if v["change"] == "removed" else None)
+        sections_by_part = {p.get("part"): p.get("sections") for p in _json(v["parts_json"], [])}
+        before_full = {p.get("part"): p.get("before_full") for p in _json(v["parts_json"], [])}
+        label = {"from": {"version_id": v["version_id"], "side": "before"}, "to": {"version_id": v["version_id"], "side": "after"}}
+        title = {"change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"]}
+    else:
+        k = need(to_id)
+        if str(from_id) == "base":
+            # the state before the oldest kept change: the oldest state that can be shown
+            if not rows or not any(q.get("before_snapshot_id") for q in _json(rows[0]["parts_json"], [])):
+                raise BadRequest("There is no earlier state to compare with.")
+            before, after = _part_pointers_before_first(rows, parts_all), _part_pointers_after(rows, k, parts_all)
+            label = {"from": {"version_id": None, "side": "base"}, "to": {"version_id": rows[k]["version_id"], "side": "after"}}
+            title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[0]["window_from"], "window_basis": rows[0]["window_basis"]}
+        else:
+            j = need(from_id)
+            if j >= k:
+                raise BadRequest("from must be an older version than to")
+            before, after = _part_pointers_after(rows, j, parts_all), _part_pointers_after(rows, k, parts_all)
+            label = {"from": {"version_id": rows[j]["version_id"], "side": "after"}, "to": {"version_id": rows[k]["version_id"], "side": "after"}}
+            title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[j]["seen_at"], "window_basis": "snapshot"}
+        sections_by_part, before_full = {}, {}
+    results, mismatch = [], False
+    for name in sorted(set(before) | set(after)):
+        b, a = before.get(name), after.get(name)
+        entry = {"part": name, "before": None, "after": None, "ops": [], "unknown": [], "truncated": False, "error": None, "removed": None}
+        objs = {}
+        for side, ptr in (("before", b), ("after", a)):
+            if ptr == "removed":
+                entry["removed"] = side
+                objs[side] = None
+                continue
+            if ptr is None:
+                objs[side] = None
+                continue
+            entry[side] = _snapshot_evidence(environment_id, ptr[0], cache)
+            item, reason = _sealed_item(environment_id, ptr[0], ptr[1], ptr[2])
+            if reason:
+                entry["error"] = {"code": reason, "message": EVIDENCE_MISMATCH if reason == "mismatch" else
+                                  "The sealed item could not be read." if reason == "missing" else "The sealed item is too large to show here."}
+                mismatch = mismatch or reason == "mismatch"
+                break
+            objs[side] = item
+        if entry["error"] is None:
+            carried = None
+            bf = (before_full.get(name) or {})
+            if bf:
+                carried = {}
+                for sec, ptr in bf.items():
+                    old, why = _sealed_item(environment_id, ptr["snapshot_id"], (b or a)[1], ptr["sha"])
+                    if why:
+                        entry["error"] = {"code": why, "message": EVIDENCE_MISMATCH if why == "mismatch" else "The sealed item could not be read."}
+                        mismatch = mismatch or why == "mismatch"
+                        break
+                    secs, _u, _n = dd.project(object_type, name, old)
+                    if sec in secs:
+                        carried[sec] = secs[sec]
+            if entry["error"] is None:
+                if objs.get("before") is None and objs.get("after") is None and not entry["removed"]:
+                    continue
+                res = dd.diff_sections(object_type, name, objs.get("before") or {}, objs.get("after") or {}, sections=sections_by_part.get(name) or None,
+                                       before_sections=carried)
+                entry.update({"ops": [] if entry["removed"] else res["ops"], "unknown": res["unknown"], "truncated": res["truncated"]})   # a removed object has no fields to list
+                entry["net_change"] = sorted(bf) if bf else []
+        results.append(entry)
+    ids = sorted({o["id"] for part in results for o in part["ops"] if o.get("section") == "app_ids" and isinstance(o.get("id"), str)})[:200]
+    names = {}
+    if ids:
+        names = {r["object_id"]: r["name"] for r in _conn().execute(
+            f"SELECT object_id, name FROM history_objects WHERE environment_id = ? AND object_type = 'okta_app' AND object_id IN ({','.join('?' for _ in ids)})", (environment_id, *ids))}
+    return {"object": {"object_type": object_type, "object_id": object_id, "name": obj["name"]}, "title": title, **label, "parts": results, "names": names,
+            "evidence_mismatch": mismatch, "message": EVIDENCE_MISMATCH if mismatch else None}
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+def export_object(environment_id, object_type, object_id):
+    """JSON with, per version, the pointers and seals an auditor needs to re-check it offline, plus the values computed now."""
+    hist = object_history(environment_id, object_type, object_id)
+    versions = [v for v in hist["versions"] if not v["marker"]][:EXPORT_MAX_VERSIONS]
+    out = []
+    shared = {"obj": _object(environment_id, object_type, object_id), "rows": [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]], "cache": {}}
+    for v in versions:
+        d = diff(environment_id, object_type, object_id, version_id=v["version_id"], _shared=shared)
+        out.append({"number": v["number"], "change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"],
+                    "sealed_window_from": v["sealed_window_from"], "summary": v["summary"], "deriver_version": ch.DERIVER_VERSION,
+                    "parts": v["parts"], "diff": d["parts"], "evidence_mismatch": d["evidence_mismatch"],
+                    "events": v["events"], "events_total": v["events_total"], "events_reason": v["events_reason"]})
+    return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
+            "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions),
+            "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
+                    "Who made a change is not recorded here: the events listed are System Log events for this object in the window."}
+
+
+CSV_COLUMNS = ("Seen after (UTC)", "Seen by (UTC)", "Window basis", "Kind of object", "Name", "Object id", "Change", "What changed", "System Log events", "Not fully read")
+
+
+def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None, to=None):
+    """Up to EXPORT_MAX_VERSIONS rows of the filtered feed, a page at a time, as lists of strings."""
+    cursor, sent = None, 0
+    while sent < EXPORT_MAX_VERSIONS:
+        page = feed(environment_id, type_, change, q, frm, to, cursor, FEED_PAGE_MAX, with_strip=False)   # the strip is for a screen, not for every page of a file
+        for r in page["rows"]:
+            events = r["events"]
+            names = sorted({e["actor_login"] for e in events if e.get("actor_login")})
+            text = f"{names[0]} · {r['events_total']} event(s)" if names and len(names) == 1 else (f"{names[0]} and {len(names) - 1} others · {r['events_total']} events" if names else (r["events_reason"] or {}).get("text", ""))
+            yield [r["window_from"], r["seen_at"], r["window_basis"], r["object_label"], r["name"] or "", r["object_id"], r["change"], r["what_changed"], text,
+                   "yes" if r["partial"] else ""]
+            sent += 1
+        cursor = page["next_cursor"]
+        if not cursor:
+            return

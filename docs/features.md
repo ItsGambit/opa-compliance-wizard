@@ -99,6 +99,22 @@ been reviewed by an auditor, and the report's detail view says so next to the
 criteria it lists. The three groups above come from the first criterion
 listed for each report.
 
+Two reports are easy to misread, so they are spelled out here (5.66.1):
+
+- **Session Activity** lists Okta sign-in session starts (`user.session.start`) with **every outcome**: failed sign-ins are rows too,
+  and the Outcome column tells them apart. The outcome is that of the session-start event as Okta logs it; Okta says it reflects the
+  first authenticator verification attempt, so it does not show that the whole sign-in or a later MFA step succeeded, and not every
+  failed attempt necessarily produces one. The report also lists OPA web-session token issuance. It does not list sign-ins to
+  individual apps (single sign-on events). The Overview's sign-in figures count successful sign-ins only, so they are lower than or
+  equal to this report's row count. Evidence packages and exports built before 5.66.1 described this report as "successful sign-ins
+  only" and "across all apps"; the rows were the same as now, so read the Outcome column.
+- **Policy Modifications** lists Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite,
+  and rule add, update, delete, activate and deactivate, plus policy mapping create. Before 5.66.1 it listed only creations, rule adds
+  and updates, and mapping creations. The update, delete, activate, deactivate and overwrite events and the rule delete, activate and
+  deactivate events have been kept since this server was upgraded to 5.65.0 or later (earlier only where the archive kept all event types and retention had not removed
+  them), so for a period before that upgrade, having no rows of these types does not show that none happened. Only policy update has been seen
+  in a real org so far; a type that has not happened yet has no rows.
+
 Click any report card to open its detail view: a date-range filter and
 a results table in the **four-field audit standard** — **User**,
 **Action**, **Timestamp**, **Affected Resource** — plus a color-coded
@@ -432,7 +448,13 @@ evidence stay live reads and say so.
   principals, resolved resources and the policies using it.
 - **Resources** — the tenant's servers, accounts, clients, devices and
   connections, one kind at a time; open a row for every column and its
-  access history.
+  access history. An Active Directory connection opens to its discovery
+  rules and matching settings. Since 5.66.0 the OPA scan reads those
+  (two calls per connection per scan) and the panel shows the stored copy
+  with "From the OPA scan of \<time\>": opening it makes no OPA call. A scan
+  made before 5.66.0 says "Not captured yet" until the next scan, and a
+  connection the scan's key could not read says "Not available", never
+  "no rules".
 
 **Layout (all seven views, since 5.44.0).** At 1100 px of page content or
 wider the view is two columns: a sticky left rail (the selector or
@@ -463,18 +485,28 @@ some. The codes are listed in the 5.45.1 changelog entry.
 **Last used and its evidence (Users view, since 5.45.0).** "Last used"
 means the newest time the user revealed a password or secret, checked an
 account out, or was issued gateway or server credentials for it (the
-System Log event types it counts are listed in the row's tooltip). The
-answer reads the app's synced System Log archive first (sorted, indexed,
-and able to look further back than Okta's own 90 days) and asks the live
-System Log only for the time since the archive's last synced event, so a
-fresh answer never misses recent events. Without a usable archive (never
-synced, no permission to read it, or an ingestion scope that does not
-hold a needed event type) it falls back to the live 90-day answer and
-says so. A row shows "Last used 3 days ago" with a count chip
+System Log event types it counts are listed in the row's tooltip). Since
+5.66.0 the answer is the app's synced System Log archive as of its last
+sync (sorted, indexed, and able to look further back than Okta's own 90
+days), and opening, switching or refreshing the Users view makes **no
+Okta call**: the person's Okta id comes from the stored Okta lookup (the
+newest "Okta status of every OPA principal" snapshot), not a live user
+lookup. The answer says it includes events read up to the sync's
+watermark (the newest event time the sync has read; the footer's "Last
+sync" is when it ran); anything newer is not in it. The **Check since last sync**
+button next to that sentence reads the live System Log once for that
+person, from the last sync onward (never a full 90 days when an archive
+exists), once per click, needs the same live-read permission, and is
+written to the audit log as `access.live_check` (counts only). Without a
+usable archive (never synced, no permission to read it, an ingestion
+scope that does not hold a needed event type) or without a stored Okta
+lookup for the person (a user added since the last refresh), the rows
+say "Unknown: not read" with what is missing; the button then looks the
+person up once, or reads the live 90 days, if the connection allows it. A row shows "Last used 3 days ago" with a count chip
 ("12 uses · 90d"); the opened row adds the latest events in plain words
 ("Revealed password", "Checked out", "Issued gateway credentials") with
 outcome and a copyable request id, and a footer such as "Source: archive
-+ live · covers 2026-07-20 to now · last synced 3 hours ago". "Never used"
++ live · covers 2026-07-20 to now · last synced 3 hours ago" (a stored answer reads "Source: archive · covers 2026-07-20 to 2026-12-10 · last synced 3 hours ago"). "Never used"
 always names the window it is based on; an answer that may be incomplete
 reads "Unknown" with the reason. An event is matched to a resource only by
 id, or by an exact account name that is unique; a shared name is reported
@@ -562,15 +594,16 @@ revealed its password or checked it out, and its password-rotation
 history (totals by outcome, first/last, and the most recent rotations),
 all from the compliance archive.
 
-Two sources merged, same as Secrets: the live roster (the same
-per-project SaaS / Okta account lists the Access Explorer's Resources
-tab shows, walked across every resource group and project) for what
-exists right now, plus the archive's `pam.service_account.create /
+Two sources merged, same as Secrets: the roster in the **stored OPA
+scan** (the same per-project SaaS / Okta account lists the Access
+Explorer's Resources tab shows; since 5.66.0 the report makes no OPA or
+Okta call and says "From the OPA scan of \<time\>") for what existed at
+the last scan, plus the archive's `pam.service_account.create /
 .update / .delete / .assign / .password.reveal /
 .password_rotation.end` and `pam.resource.checkout` history — see
 [confirmed tenant behavior #17](api-notes.md#confirmed-tenant-behavior-found-via-live-testing-not-docs)
 for what was actually verified. The same honesty rule applies: an
-account absent from the live roster is only ever **deleted** when the
+account absent from the scan's roster is only ever **deleted** when the
 archive holds a successful delete event for it; otherwise it's
 **unknown**, never guessed. Every history entry carries the event's real
 outcome, because a service-account create or rotation genuinely ends
@@ -602,13 +635,19 @@ Resources tab uses — every archived event where that account is a
 target, with the date range, fuzzy filters, truncation notice and
 export the generic reports have. **Export CSV / MD** covers the
 currently filtered rows (with a Type column, so a SaaS-only or Okta-only
-file is one filter away), and **Refresh** re-walks the live roster.
+file is one filter away), and **Refresh OPA scan** runs a full OPA
+scan (the same as in the Access Explorer; it can take a while on a large
+tenant, and it reads OPA, not Okta or the System Log) and shows its
+progress here. A scan that could not read some projects' account lists
+is flagged "Incomplete roster"; exports say which scan they come from. An account created or deleted since the last scan appears after
+the next refresh; the data is as old as the scan and the last sync, and
+the page says how old.
 
 Requires a completed compliance sync for the active environment — this
-report is sourced from the archive only (no live, 90-day Okta fallback
-like the Secrets report's pre-sync path); until then the tab says so
-and points at **Sync now**. It needs the OPA credentials for the roster
-walk, not an Okta API token.
+report is sourced from the archive (no live, 90-day Okta fallback like
+the Secrets report's pre-sync path) — and a stored OPA scan; until then
+the tab says so and points at **Sync now** or **Start OPA scan**. It
+needs neither the OPA credentials nor an Okta API token to open.
 
 **Cost and freshness.** Loading the tab walks every resource group and
 project (one call per project per account type) and then reads the
@@ -658,6 +697,28 @@ is marked partial and the person-to-rule match then says "unknown" rather than "
 verified: it must be able to view policies, applications, groups, users and devices (a read-only administrator can; a custom role with just those permissions
 may). The token needs to read policies, apps, groups, users and devices (OAuth scopes `okta.policies.read`, `okta.apps.read`, `okta.groups.read`, `okta.users.read`,
 `okta.devices.read`, `okta.deviceAssurance.read`); a refusal is recorded and shown instead of an empty list.
+
+### Change history (5.65.0, policies and apps)
+
+What an Okta policy or app looked like before, what changed and when. It is read from the **sealed daily snapshots** the tool already keeps, so it adds no Okta calls and no new Okta permissions.
+
+**What it is, and what it is not.** A version is what the tool saw at a read. A change made and undone between two reads leaves no version (the System Log events for the window are listed instead). Each change says "seen between A and B": B is the sealed time of the snapshot that first showed it, and A is the last read that still showed the old state. A comes from the tool's own log of reads when there is one (not sealed) and otherwise from the previous sealed snapshot; the evidence block of a version names which. The page never says who changed a field. It lists the System Log events found for that object in the window and says "No event found in OCW's archive" with the reason when there are none.
+
+**It is an index, not a second copy.** The history store holds which object changed, in which sealed snapshot, and a summary of field names and counts. It stores no values. When you open a diff or export one, the values are read from the two sealed items after each is checked against its sealed hash; an item that does not match shows "This evidence does not match its sealed hash" and no values. The sealed snapshots are the evidence. The index can be deleted and rebuilt at any time (**Rebuild history**).
+
+**What counts as a change.** Policies (with their rules and the apps they apply to), device assurance policies, and apps (with their group and direct-user assignments). Not a change: Okta's own "last updated" time, the order of an id list, the numbering of rule priorities (a rule inserted at position 2 is one change, not a change to every later rule), a direct user's name. A read that failed, was refused, timed out, was cut short or capped never marks anything as removed. A part that could not be read (rules, app mappings, an app's assignment lists when Okta's list for the app was cut short) is "not fully read", never "removed"; when it is read in full again the change shown is the net change since the last full read. An app whose assignment lists are cut short (a very large app) shows its group and direct-user changes as "not fully read" until a full read.
+
+**Page views and counts.** A page view reads only what it shows; the counts of objects and versions are on the Settings card (the status route), not on every page. The status route is not written to the audit log (it returns counts and state only and is polled while history is being built); every feed, object and diff read and every export is.
+
+**Versions kept.** Sync settings, Change history: the number of states kept per object, 2 to 100, default 5. The first-recorded state counts, so at 5 an object lists its last 4 changes and says "older versions pruned: n". Pruning removes index rows only; the sealed snapshots and the evidence chain are untouched. Lowering the number prunes in the background; raising it brings older states back only after **Rebuild history** (the page says so).
+
+**When it runs.** As its own step after a refresh or a manual read, and from the scheduler as a catch-up, never inside the Okta read. A run is limited to two minutes, checked between batches, so one very large batch can run a little past it; it continues next time; a failure is recorded with a retry time and never fails a refresh. After an upgrade the history is built from the snapshots already stored (the page says "History is being built" until it has caught up).
+
+**Events.** The System Log events for changes to policies, rules, apps and the groups assigned to apps are kept in full (sealed, never pruned) even when the archive keeps only the compliance event types. Per-user app assignment events are not (one per assigned user). Events from before an upgrade are marked as kept and sealed at once.
+
+**Exports.** CSV of the filtered feed (up to 5,000 rows; times in UTC, ISO 8601) and JSON for one object: for every version the sealed snapshot, item, hashes, snapshot hash, sealed record, both window bounds and the diff computed at export time, with a header line saying the file is an index into the sealed snapshots. Exports and every page read are written to the audit log.
+
+**Rolling back.** Safe: an older version ignores the tables and the next run of this one catches up. Events of the new types that arrive while the older version runs are not archived in "curated" scope, so a change in that period may show "No event found in OCW's archive" without a reason that names the rollback.
 
 ### Okta Admins report and cross-checks
 

@@ -7,6 +7,7 @@ import { policy, resolved, rule } from '../../test/accessFixtures'
 import type { ResourceAccessInfo } from '../../types'
 import { aggregateResources, lastUsedFor, type AccessLookup } from '../../utils/accessResources'
 import { visibleAccessSections } from '../../utils/exportSections'
+import { formatDateOnly } from '../../utils/format'
 import { rulesGrantedToGroupIds } from '../../utils/policy'
 import { LastAccessed, NoTracking } from './LastAccessed'
 import { lastUsedText } from './lastUsedText'
@@ -16,6 +17,7 @@ import { FILTER_IN_EFFECT, useGrantsExplorer } from './useGrantsExplorer'
 afterEach(cleanup)
 
 const NOW = Date.parse('2026-10-18T09:00:00Z')
+const FROM = formatDateOnly('2026-06-20T00:00:00.000Z')   // the viewer's zone, as the screen shows it
 const info = (over: Partial<ResourceAccessInfo> = {}): ResourceAccessInfo => ({
   resource_kind: 'secret', supported: true, complete: true, source: 'archive+live', uses: 3, window_days: 120,
   coverage_from: '2026-06-20T00:00:00.000Z', last_synced_at: '2026-10-18T06:00:00.000Z',
@@ -37,7 +39,7 @@ describe('the evidence block', () => {
     expect(within(table).getByText('FAILURE')).toBeTruthy()
     expect(within(table).getByRole('button', { name: 'Copy request id 2b7e1c40-5a9d' })).toBeTruthy()
     expect(screen.getByText('3 uses · 120d')).toBeTruthy()
-    expect(screen.getByText('Source: archive + live · covers 2026-06-20 to now · last synced 3 hours ago')).toBeTruthy()
+    expect(screen.getByText(`Source: archive + live · covers ${FROM} to now · last synced 3 hours ago`)).toBeTruthy()
   })
 
   it('says when activity is newer than the last sync and when the live top-up failed', () => {
@@ -49,7 +51,7 @@ describe('the evidence block', () => {
   it('never used always states its window and what was counted', () => {
     render(<LastAccessed lookup={lookup(info({ events: [], uses: 0 }))} targets={targets} now={NOW} />)
     expect(screen.getByText(/Never used in the last 120 days \(counts: revealed secret\)/)).toBeTruthy()
-    expect(screen.getByText(/covers 2026-06-20 to now/)).toBeTruthy()
+    expect(screen.getByText(new RegExp(`covers ${FROM} to now`))).toBeTruthy()
   })
 
   it('an incomplete empty answer is Unknown, not Never used', () => {
@@ -62,7 +64,7 @@ describe('the evidence block', () => {
   it('names the reason when the archive could not be used', () => {
     render(<LastAccessed lookup={lookup(info({ source: 'live', archive_note: 'type_not_stored', window_days: 90 }))} targets={targets} now={NOW} />)
     expect(screen.getByText(/does not hold this event type: showing live 90-day data/)).toBeTruthy()
-    expect(screen.getByText(/Source: live · covers 2026-06-20 to now/)).toBeTruthy()
+    expect(screen.getByText(new RegExp(`Source: live · covers ${FROM} to now`))).toBeTruthy()
   })
 
   it('an ambiguous name is reported as ambiguity', () => {

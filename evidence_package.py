@@ -549,6 +549,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "chain_head": summary["chain_head"],
                 "catalogue_version": ascii_text(catalogue.get("version"), 40, "unknown"),
                 "curated_event_types": list(snap.curated_event_types),
+                "change_history_event_types": list(snap.change_history_event_types),   # 5.65.0, additive: older verifiers ignore it
                 "period_manifest_ids": snap.period_manifest_ids(),
             }
             writer.add_bytes("package-manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))

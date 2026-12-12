@@ -1,0 +1,3 @@
+# Installed only by the one CI job that runs the suite in a random order (a seed is printed so a failure can be repeated).
+-r requirements-dev.txt
+pytest-randomly==3.16.0

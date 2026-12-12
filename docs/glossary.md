@@ -12,6 +12,7 @@
   administrator creates it. The tool signs in to OPA as this user, so what the tool can see is limited by what the user may do.
 - **Okta API token.** A secret that lets the tool call Okta's API with the permissions of the admin who created it. It stops working
   if it is not used for 30 days.
+- **Change history.** A per-object list of what changed in an Okta policy or app, built from the sealed daily snapshots. It is an index that points at the sealed snapshots and stores no values; the snapshots are the evidence. A "version" is a state the tool saw at a read.
 - **System Log.** Okta's record of what happened (sign-ins, changes, OPA activity). Okta keeps it for only 90 days.
 - **Archive.** The tool's own long-term copy of the System Log and of what it reads from OPA, kept in a local database
   (`audit_store.db`). Reports and evidence packages are built from it.

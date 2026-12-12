@@ -38,7 +38,7 @@ describe('UserDetail', () => {
       okta={{ state: 'ACTIVE', flag: null, capturedAt: '2026-10-21T02:31:00.000Z' }} />)
     const card = screen.getByRole('region', { name: 'Selected user' })
     expect(within(card).getByText(/→ .*polic.* → 2 servers/)).toBeTruthy()
-    expect(within(card).getByRole('link', { name: 'Resource evidence (live + archive)' })).toBeTruthy()
+    expect(within(card).getByRole('link', { name: 'Resource evidence' })).toBeTruthy()
     expect(within(card).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Grants', 'Conditions'])
     expect(within(card).getByText(/^Okta: active, read /)).toBeTruthy()
     expect(within(card).getAllByRole('row').length).toBeGreaterThan(1)

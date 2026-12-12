@@ -222,7 +222,7 @@ print("py=%d.%d.%d" % sys.version_info[:3])
 print("sqlite=" + sq)
 print("venv=" + ve)
 print("sqlok=" + ("yes" if sq != "none" and tuple(int(p) for p in sq.split(".")[:3]) >= (3, 35, 0) else "no"))
-print("pyok=" + ("yes" if sys.version_info >= (3, 9) else "no"))
+print("pyok=" + ("yes" if sys.version_info >= (3, 9, 2) else "no"))
 ' 2>/dev/null)" || refuse "python3 ($PY3) could not be run. Nothing was changed."
   PY_OK="" SQL_OK=""
   while IFS= read -r _line; do
@@ -237,7 +237,7 @@ print("pyok=" + ("yes" if sys.version_info >= (3, 9) else "no"))
   done <<EOF
 $_facts
 EOF
-  [ -n "$PY_OK" ] || refuse "this system is $OS_NAME (Python $PY_VERSION). This installer needs Python 3.9 or newer and SQLite 3.35 or newer, which Ubuntu 22.04 and Debian 12 and newer have. Nothing was changed. See docs/hosting.md for a manual install on another system."
+  [ -n "$PY_OK" ] || refuse "this system is $OS_NAME (Python $PY_VERSION). This installer needs Python 3.9.2 or newer (3.9.0 and 3.9.1 are not supported) and SQLite 3.35 or newer, which Ubuntu 22.04 and Debian 12 and newer have. Nothing was changed. See docs/hosting.md for a manual install on another system."
   [ -n "$SQL_OK" ] || refuse "this system is $OS_NAME (SQLite $SQLITE_VERSION). The application needs SQLite 3.35 or newer, which is the distribution's libsqlite3 and cannot be upgraded safely by this installer. Nothing was changed. Use Debian 12+ or Ubuntu 22.04+, or see docs/hosting.md."
   NEED_VENV_PACKAGE=""
   [ -n "$VENV_OK" ] || NEED_VENV_PACKAGE=1

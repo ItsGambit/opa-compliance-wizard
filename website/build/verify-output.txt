@@ -11,7 +11,7 @@ Checks:
 Not verified (stated, never counted as verified):
   Exported events with no seal in this package: 18137
   ...
-It does not prove who produced the events, that the archive was
+It does not show who produced the events, that the archive was
 never altered by someone who could rewrite it, or that
 events.ndjson holds every event of the period.
 

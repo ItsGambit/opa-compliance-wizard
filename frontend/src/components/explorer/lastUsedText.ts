@@ -1,6 +1,6 @@
 import type { LastUsed } from '../../utils/accessResources'
 import { describeEventTypes, usesChip, windowLabel } from '../../utils/accessEvidence'
-import { formatDateTime } from '../../utils/format'
+import { formatDateOnly, formatDateTime, formatDateTimeZone } from '../../utils/format'
 import { relativeTime } from '../../utils/relativeTime'
 
 /** "Last used 3 days ago" / "Never used in 90 days" ... for the row's last
@@ -22,6 +22,15 @@ export function lastUsedText(lu: LastUsed, now: number): { text: string; title?:
     }
     case 'never': {
       const covered = describeEventTypes(lu.eventTypes)
+      if (lu.upToSync) {
+        // An archive-only answer: nothing was found up to the last sync, which is not the same as never (newer activity is not in it).
+        const range = lu.upToSync.from ? `from ${formatDateOnly(lu.upToSync.from)} ` : ''
+        const at = lu.upToSync.at ? ` (events read up to ${formatDateTimeZone(lu.upToSync.at)})` : ''
+        return {
+          text: lu.windowDays == null ? 'Not used up to last sync' : `Not used up to last sync (${lu.windowDays} days)`,
+          title: `No use found ${range}to the last sync${at}${covered ? ` (counts: ${covered})` : ''}${lu.anyAccount ? ', for any account of this kind' : ''}`,
+        }
+      }
       return {
         text: lu.windowDays === undefined ? 'Never used' : `Never used in ${lu.windowDays} days`,
         title: `No use found in ${windowLabel(lu.windowDays)}${covered ? ` (counts: ${covered})` : ''}${lu.anyAccount ? ', for any account of this kind' : ''}`,
