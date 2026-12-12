@@ -418,7 +418,7 @@ features = f"""
     <h1>What each part does</h1>
     <p class="lede">The pages of the dashboard, in the order most people meet them. Every screenshot comes from a lab with synthetic data.</p>
     <ul class="toc" aria-label="On this page">
-      <li><a href="#archive">Archive</a></li><li><a href="#reports">Reports</a></li><li><a href="#evidence">Evidence package</a></li><li><a href="#overview">Overview</a></li><li><a href="#access">Access and admins</a></li><li><a href="#server">On a server</a></li>
+      <li><a href="#archive">Archive</a></li><li><a href="#reports">Reports</a></li><li><a href="#evidence">Evidence package</a></li><li><a href="#overview">Overview</a></li><li><a href="#history">Change history</a></li><li><a href="#access">Access and admins</a></li><li><a href="#server">On a server</a></li>
     </ul>
   </div>
 </section>
@@ -516,7 +516,38 @@ features = f"""
   </div>
 </section>
 
-<section class="sec" id="access" aria-labelledby="f-access">
+<section class="sec" id="history" aria-labelledby="f-history">
+  <div class="wrap">
+    <div class="sec-head"><h2 id="f-history">Change history</h2><p>What each Okta policy and app looked like before, what changed, and when.</p></div>
+    <div class="feature top">
+      <div class="copy">
+        <h3>A feed of changes</h3>
+        <p>Policies with their rules, device assurance policies and apps with their group and direct-user assignments are compared across OCW's sealed daily reads. The feed lists each change, newest first, with the two reads it was seen between and, when the archive holds them, the System Log events for that object in that window.</p>
+        <ul>
+          <li>Filter by name, by policy or app, by added, changed or removed, and by the last 24 hours, 7, 30 or 90 days, or a range you pick.</li>
+          <li>Each row says what changed in words and counts, such as "Rules: 1 changed". Old and new values appear only when you open the change.</li>
+        </ul>
+        <p class="note"><b>Between two reads, not a moment.</b> A change made and undone between two reads is not seen. The page lists the System Log events for the object in the window; it does not say which event changed which field. Turn on the capture of Okta apps and policies first, or there is nothing to compare.</p>
+      </div>
+      {shot("change-history-feed", "The Change history page: a summary bar with 2 changes in range, filters for a name search, object type, kind of change and 24 hours, 7, 30, 90 days or Custom, and a table of two changes to the Okta policy Sign-on policy: Contractors. Each row is marked Changed with the text Rules: 1 changed, the two reads it was seen between, one System Log event and a View changes link.", "The feed: each change, the two reads it was seen between, and the System Log events found for it. " + LAB)}
+    </div>
+    <div class="feature flip top">
+      <div class="copy">
+        <h3>Before and after, with the evidence</h3>
+        <p>View changes opens one object: its versions (5 kept by default, 2 to 100), a before and after you can read side by side or inline, the System Log events for the window and the evidence behind the version. A word and a glyph mark every row as added, removed or changed, so color is never the only cue.</p>
+        <ul>
+          <li>Each comparison is worked out when you open it, from two sealed snapshot items. Each is checked against its sealed hash first; if it does not match, the page says so and shows no values.</li>
+          <li>Each version names its sealed snapshot, item and hashes, with Copy buttons. A JSON file of one object and a CSV of the list can be exported.</li>
+        </ul>
+        <p class="note"><b>Evidence, not a verdict.</b> OCW shows what the sealed reads contain. Whether a change was approved or acceptable is your call.</p>
+      </div>
+      <div class="stack">{shot("change-history-side", "One object's history in the side by side view: the policy Sign-on policy: Contractors with a Versions list, v3 current, v2 and v1 first recorded. For the rule Contractor MFA rule, the before column shows a knowledge constraint on password and factor mode 1FA struck through, and the after column shows a possession constraint that is required with user verification REQUIRED, and factor mode 2FA. Below are a System Log events card with one Rule updated event and an Evidence for v3 card with the sealed snapshot, item and hashes.", "One object, side by side: the rule's constraints and factor mode before and after, the event for the window and the evidence for the version. " + LAB)}
+      {shot("change-history-inline", "The same object's history in the inline view, comparing v1 and v2: for the rule Contractor MFA rule, Status ACTIVE is struck through and Status INACTIVE follows. Below are a System Log events card with one Rule deactivated event and an Evidence for v2 card with the sealed snapshot, item and hashes.", "Inline view: the rule's status went from ACTIVE to INACTIVE. " + LAB)}</div>
+    </div>
+  </div>
+</section>
+
+<section class="sec sec-alt" id="access" aria-labelledby="f-access">
   <div class="wrap">
     <div class="sec-head"><h2 id="f-access">Access and admins</h2><p>Questions that need both Okta and OPA to answer.</p></div>
     <div class="feature top" id="access-map">
