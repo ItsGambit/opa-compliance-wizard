@@ -515,7 +515,7 @@ describe('09 success and 10 failure', () => {
       reason_text: '5.48.0 needs installer version 5.48.0 or newer; this server\'s installer is 5.47.0.', next_step: step }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect(await screen.findByText(/needs installer version 5.48.0 or newer; this server's installer is 5.47.0/)).toBeTruthy()
-    expect(screen.getByText(/sudo bash get-ocw.sh --refresh-updater --version 5.48.0/)).toBeTruthy()
+    expect(screen.getByText((_, el) => el?.tagName === 'CODE' && /sudo bash get-ocw.sh --refresh-updater --version 5.48.0/.test(el.textContent ?? ''))).toBeTruthy()
     expect(screen.queryByText(/Run `sudo server\/install.sh`/)).toBeNull()
   })
 

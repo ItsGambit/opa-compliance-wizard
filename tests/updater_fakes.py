@@ -84,6 +84,11 @@ class FakeHost(ocw_host.SystemHost):
         self.restart_in_window = set() # versions whose healthy start is followed by one restart by systemd, during the health window
         self._bump = None
         self.kill_on = None  # a callable(argv) that may raise act.Killed
+        self.fail_reload = False
+        self.broken_units = set()
+        self.stopped_units = set()          # units that are enabled but not running (until started)
+        self.analyze_output = (0, "")
+        self.refresh_start_hook = None
 
     def _next_pid(self):
         self.pid += 1
@@ -172,6 +177,9 @@ class FakeHost(ocw_host.SystemHost):
             return super().run(argv, timeout)
         if prog == "systemctl":
             return self._systemctl(args)
+        if prog == "systemd-analyze":
+            self.calls.append(("systemd-analyze", tuple(args)))
+            return self.analyze_output
         if prog == "journalctl":
             unit = args[args.index("-u") + 1] if "-u" in args else "?"
             return 0, self.fake_journal.get(unit, f"log line for {unit}\n")
@@ -189,6 +197,23 @@ class FakeHost(ocw_host.SystemHost):
         cmd, rest = words[0], words[1:]
         name = (rest[0] if rest else "")
         name = name[:-len(".service")] if name.endswith(".service") else name
+        if cmd == "try-restart":
+            self.calls.append(("try-restart", rest[0] if rest else ""))
+            return (1, "") if (rest[0] if rest else "") in getattr(self, "restart_fails", ()) else (0, "")
+        if cmd == "daemon-reload" and self.fail_reload:
+            self.reload_calls = getattr(self, "reload_calls", 0) + 1
+            return 1, "Failed to reload"
+        if cmd == "show" and "@." in (rest[0] if rest else ""):          # what systemd really does: a template name is not a unit name
+            return 1, f"Failed to get properties: Unit name {rest[0]} is neither a valid invocation ID nor unit name.\n"
+        if cmd == "show" and (rest[0] if rest else "").startswith("ocw-") and props and props[0] in ("LoadState", "LoadError", "ActiveState"):
+            unit = rest[0]
+            if unit in self.broken_units:
+                return 0, {"LoadState": "bad-setting", "LoadError": "Unit has a bad setting", "ActiveState": "inactive"}[props[0]] + "\n"
+            return 0, {"LoadState": "loaded", "LoadError": "", "ActiveState": "active"}[props[0]] + "\n"
+        if cmd in ("is-enabled", "is-active") and (rest[0] if rest else "").startswith("ocw-"):
+            if cmd == "is-active" and rest[0] in self.stopped_units:
+                return 3, ""
+            return (1, "") if rest[0] in self.broken_units else (0, "")
         if cmd == "cat":
             return (0, "") if name in self.units else (1, "")
         if cmd == "is-enabled":
@@ -215,6 +240,16 @@ class FakeHost(ocw_host.SystemHost):
                 ver = name.split("@", 1)[1]
                 self.stage_calls.append(ver)
                 return self.m.stage_impl(ver)
+            if name == "ocw-refresh":      # the helper unit: the same command it runs, in this process
+                import ocw_cli
+                self.calls.append(("start", "ocw-refresh.service"))
+                if self.refresh_start_hook:
+                    self.refresh_start_hook()
+                return (0, "") if ocw_cli.main(["refresh-apply"], self.m.cfg(), self) == 0 else (1, "refresh failed")
+            if (rest[0] if rest else "").startswith("ocw-") and (rest[0].endswith((".path", ".timer"))):   # starting a path or timer unit
+                self.calls.append(("start", rest[0]))
+                self.stopped_units.discard(rest[0])
+                return 0, ""
             if name == "ocw-upgrade":  # what the path unit / due timer would start
                 act.run(self.m.cfg(), self)
                 return 0, ""
@@ -309,7 +344,7 @@ class Machine:
         self.env = {"OCW_OPT_DIR": str(self.opt), "OCW_DATA_DIR": str(self.data), "OCW_ENV_FILE": str(self.etc / "app.env"),
                     "OCW_TEST_MODE": "1", "OCW_FAST": "1",
                     "OCW_ARTIFACTS_DIR": str(self.data / "upgrade" / "artifacts"),
-                    "OCW_SYSTEMD_DIR": str(self.root / "systemd")}
+                    "OCW_SYSTEMD_DIR": str(self.root / "systemd"), "OCW_BIN_DIR": str(self.root / "bin")}
         self.host = FakeHost(self)
         self.releases_dir = self.root / "dist"
         self.releases_dir.mkdir()

@@ -9,6 +9,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+
+import leakdump
 import requests
 
 import addons
@@ -276,8 +278,8 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
         tracemalloc.stop()
         gc.enable()
     assert 500 not in codes
-    assert files <= base_files + 8, (files, base_files)
-    assert threads <= base_threads + 3, (threads, base_threads)
+    assert files <= base_files + 8, (files, base_files, leakdump.state())
+    assert threads <= base_threads + 3, (threads, base_threads, leakdump.state())
     assert grown < 20 * 1024 * 1024, grown
 
 

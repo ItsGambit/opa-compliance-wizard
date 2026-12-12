@@ -71,7 +71,7 @@ def test_the_wrapper_is_not_changed_for_the_report_command():
     # command is documented in docs/upgrading.md and printed by `ocw-updater status` instead.
     sh = (ROOT / "server" / "ocw-updater.sh").read_text()
     assert "status --report" not in sh
-    assert re.search(r"^\s*status \|", sh, re.M), "the wrapper must still forward `status`"
+    assert 'cli "$@"' in sh, "the wrapper must forward every argument (5.65.0: it is a fixed trampoline; the commands live in ocw_cli)"
 
 
 # --- the report of an operator's restore, an interrupted restore, a refused run, an operator's rollback ---------------------------

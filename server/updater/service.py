@@ -37,7 +37,9 @@ file) without a schema change.
 """
 
 import hashlib
+import json
 import os
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -96,6 +98,40 @@ _RUN_FIELDS = ("correlation_id", "action", "version_from", "version_to", "step",
 def upgrade_dir():
     override = os.environ.get("OPA_UPGRADE_DIR")
     return Path(override) if override else Path(os.environ.get("OPA_DATA_DIR") or keylib.REPO_ROOT) / "upgrade"
+
+
+REFRESH_REASON_TEXT = {
+    # a refresh that did not finish cleanly: the files may be half-replaced and a record waits (the repair is --recover)
+    "undo_failed": "the undo did not finish", "helper_failed": "the helper that applies it was stopped part-way", "no_result": "the helper left no answer",
+    "internal_error": "the helper hit an unexpected error", "corrupt": "its record could not be read",
+    # a refresh that was refused or undone cleanly: every file is as it was
+    "verify_failed": "systemd said a new unit file is not valid", "unit_not_loaded": "a unit did not load after the change",
+    "reload_failed": "systemd could not reload its units", "restart_failed": "a path or timer unit could not be restarted",
+    "path_not_active": "a path or timer unit was not running after the change", "smoke_failed": "the new ocw-updater command did not run",
+    "units_down": "a unit could not be started again after the undo", "stale_plan": "the files changed after it was prepared",
+    "bad_plan": "the prepared change was not usable", "no_plan": "no prepared change was found", "unsafe_target": "one of the files or folders was not as expected",
+    "skipped": "this upgrade did not refresh them",
+    "undone_after_interrupt": "the refresh was interrupted, and its changes were put back",
+    "record_cleared": "the record of an interrupted refresh was cleared without checking the files",
+}
+REFRESH_UNFINISHED = {"undo_failed", "helper_failed", "no_result", "internal_error", "corrupt"}   # = ocw_refresh.UNFINISHED_CODES
+
+
+def refresh_state():
+    """What the root updater recorded about refreshing its own units and command (upgrade/refresh-state.json: root-written, world-readable):
+    {state: ok|failed|skipped, code, reason (a fixed sentence, never the raw text), unfinished (files may be half-replaced), version (N.N.N or None), at}, or
+    None. The raw message and any command in the file are never used here."""
+    try:
+        with open(upgrade_dir() / "refresh-state.json", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("state") not in ("ok", "failed", "skipped"):
+        return None
+    code = doc.get("code") if isinstance(doc.get("code"), str) else ""
+    ver = doc.get("version") if isinstance(doc.get("version"), str) and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", doc.get("version")) else None
+    return {"state": doc["state"], "code": code[:40], "reason": REFRESH_REASON_TEXT.get(code, "it did not finish"), "unfinished": code in REFRESH_UNFINISHED,
+            "version": ver, "at": doc.get("at") if isinstance(doc.get("at"), int) and not isinstance(doc.get("at"), bool) else None}
 
 
 def upgrade_run():

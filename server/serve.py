@@ -3576,7 +3576,12 @@ class Handler(SimpleHTTPRequestHandler):
                 for row in rd.iter_feed_csv_rows(env_id, q("type"), q("change"), q("q"), q("from"), q("to")):
                     writer.writerow([evidence_core.neutralize_formula(str(c)) for c in row])
                     rows += 1
-                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "type": q("type"), "change": q("change")})
+                note = None      # the total is counted only when the file stopped at the cap
+                if rows >= rd.EXPORT_MAX_VERSIONS:
+                    note = rd.csv_cap_note(rd.feed_total(env_id, q("type"), q("change"), q("q"), q("from"), q("to")), rows)
+                if note:
+                    writer.writerow([evidence_core.neutralize_formula(note)] + [""] * (len(rd.CSV_COLUMNS) - 1))
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "truncated": bool(note), "type": q("type"), "change": q("change")})
                 return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
         except rd.BadRequest as exc:
             return self._send_json(400, {"error": str(exc)})
@@ -4778,6 +4783,7 @@ class Handler(SimpleHTTPRequestHandler):
             "rejection": rej,
             "rollback": upgrade_service.rollback_view(run, now),
             "failures": upgrade_service.failures_view(),
+            "updater_files": upgrade_service.updater_files_view(),
             "history": hist,
             "backups": upgrade_service.backups_view(),
             "zone": {"iana": upgrade_service.server_zone()},

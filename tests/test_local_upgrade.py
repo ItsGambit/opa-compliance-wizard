@@ -956,3 +956,26 @@ def test_a_swap_plan_writable_by_others_is_not_followed(world):
     os.chmod(path, 0o666)
     lines = []
     assert localswap.run_pending_plan(world.root, lines.append) == 3 and "writable by other users" in "\n".join(lines)
+
+
+# --- 5.67.0: the Python floor in the manifest --------------------------------------------------------------
+
+
+def test_a_release_that_needs_a_newer_python_is_declined_before_anything_changes(world, monkeypatch):
+    monkeypatch.setattr(localupgrade.sys, "version_info", (3, 9, 6, "final", 0))
+    tar = make_release_tar(world.rel.dir / "ocw-5.50.0.tar.gz", "5.50.0", world.rel.kl, manifest_over={"min_python": "3.10.0"})
+    sig = sign_release(tar, world.rel.key, "5.50.0")
+    out = refused(world, 2, "--from-file", str(tar), str(sig), "--confirm", "5.50.0")
+    assert "OCW 5.50.0 needs Python 3.10.0 or newer. This computer runs Python 3.9.6." in out
+    assert f"Nothing was changed, and this computer keeps running {OLD}." in out and "python.org" in out
+
+
+def test_the_python_floor_check_passes_on_a_new_enough_python_and_on_no_floor():
+    check = localupgrade._python_floor_check
+    check({"min_python": "3.9.2"}, "5.67.0", OLD, have=(3, 9, 2))
+    check({"min_python": "3.10"}, "5.68.0", OLD, have=(3, 12, 1))
+    check({}, "5.67.0", OLD, have=(3, 8, 0))                 # an older manifest says nothing
+    check({"min_python": "garbage"}, "5.67.0", OLD, have=(3, 8, 0))
+    with pytest.raises(localupgrade.Refused) as e:
+        check({"min_python": "3.9.2"}, "5.67.0", OLD, have=(3, 9, 1))
+    assert e.value.code == "python_too_old"

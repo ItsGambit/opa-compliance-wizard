@@ -13,7 +13,7 @@ import { README_ROLLBACK_URL } from '../../utils/links'
 import { useEnvironments } from '../../api/hooks'
 import { formatBytes } from '../../utils/upgrade'
 import type { ScheduleChoice } from './ScheduleDialog'
-import { Badge, CARD_TITLE, Excerpt, KeyId, KV, Row, SEC_LABEL } from './parts'
+import { Badge, CARD_TITLE, CodeText, Excerpt, KeyId, KV, Row, SEC_LABEL } from './parts'
 
 export type ConfirmMode = 'apply' | 'schedule' | 'reschedule' | 'second'
 
@@ -152,6 +152,9 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
             {' '}({preview.key_role === 'release' ? 'primary' : preview.key_role}, {preview.key_status}{preview.key_since ? ` since ${preview.key_since}` : ''}).
             The updater verifies it again, independently, before anything is installed.
           </Row>
+          {preview.preflight.some(i => i.id === 'installer' && i.ok) && (
+            <Row label="Updater files">Also replaces the updater's systemd units and the ocw-updater command after health checks pass; puts the old ones back if that fails.</Row>
+          )}
           <Row label="Approver">
             {adminEmail ?? 'you'} · {isLocal ? 'no identity provider in local mode' : 'fresh MFA required'} · two-person rule: {status.check.second_approval ? 'on for this install' : 'off for this install'}
           </Row>
@@ -225,7 +228,7 @@ export function ConfirmUpgrade({ status, preview, mode, choice, isLocal, adminEm
             </p>
           ) : (
             <ul role="alert" className="m-0 p-0 list-none text-xs text-warn flex flex-col gap-1">
-              {failed.map(i => <li key={i.id} className="flex gap-2"><AlertTriangle size={14} className="shrink-0 mt-px" aria-hidden="true" />{i.text}</li>)}
+              {failed.map(i => <li key={i.id} className="flex gap-2"><AlertTriangle size={14} className="shrink-0 mt-px" aria-hidden="true" /><CodeText text={i.text} /></li>)}
             </ul>
           )}
         </div>

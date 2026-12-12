@@ -113,7 +113,7 @@ describe('Updates page', () => {
     expect(screen.getByText('Signed download attached')).toBeTruthy()
     expect(screen.getAllByText(RELEASE_KEY.key_id).length).toBeGreaterThan(0)
     expect(screen.getByText(/14\.8 MB/)).toBeTruthy()
-    expect(screen.getByText('server/deploy.sh --release 5.48.0')).toBeTruthy()
+    expect(screen.getByLabelText('Manual install command').textContent).toBe('server/deploy.sh --release 5.48.0')
     expect(screen.getByText('5.48.0 — Example release')).toBeTruthy()
     expect((screen.getByRole('button', { name: /Upgrade now/ }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: /Schedule/ }) as HTMLButtonElement).disabled).toBe(true)

@@ -208,7 +208,7 @@ def _nginx_template_changed(repo, files, version):
 
 
 UNIT_FILES = ("server/ocw-stage@.service", "server/ocw-upgrade.service", "server/ocw-upgrade.path", "server/ocw-upgrade-due.service",
-              "server/ocw-upgrade-due.timer")
+              "server/ocw-upgrade-due.timer", "server/ocw-refresh.service")
 UPDATER_FILES = UNIT_FILES + ("server/ocw-updater.sh",)   # what makes a stale install break an upgrade; install.sh uses a marker instead
 INSTALL_SH_FILES = UPDATER_FILES + ("server/install.sh",)
 
@@ -236,7 +236,7 @@ def _requires_install_sh(repo, files, version):
     It is also true when the install.sh marker names this very release (5.53.0): an existing install must re-run install.sh,
     and a 5.47.0 updater, which ignores `install_sh_min_version`, then refuses with its own needs_install_sh message."""
     try:
-        if _install_sh_marker(files, version) == version:
+        if _install_sh_marker(files, version) == version or _install_sh_operator_marker(files, version) == version:
             return True
     except ReleaseError:
         pass   # a missing, malformed or too-new marker stops the build in _install_sh_min_version, with its own message
@@ -266,6 +266,188 @@ def _install_sh_marker(files, version):
     return marker
 
 
+# --- (updater self-refresh, ADR revision 2): what an updater may do for an existing install, and what only a person can -------------
+# `install_sh_min_version` says when the units, the wrapper or install.sh last changed. `install_sh_operator_version` says the newest release whose
+# install.sh change ONLY a real `install.sh --refresh-updater` run can apply (a new directory, owner, account, sudoers line, anything beyond the
+# refreshable files); an updater that can refresh its own files refuses a release only while the version install.sh itself last recorded is older
+# than this. The classification is fail closed: a release whose install.sh differs from the previous tag must say which it is.
+_OPERATOR_RE = re.compile(rb'^OCW_INSTALL_SH_OPERATOR_SINCE="([^"]*)"$', re.M)
+_NO_OPERATOR_RE = re.compile(rb'^OCW_INSTALL_SH_NO_OPERATOR_ACTION="([^"]*)"$', re.M)
+_UNIT_NAME_RE = re.compile(r"^server/ocw-[A-Za-z0-9@._-]+\.(service|path|timer)$")
+UPDATER_REFRESH_SCHEMA = 1
+
+
+def _version_tuple(v):
+    return tuple(map(int, v.split(".")))
+
+
+def _install_sh_operator_marker(files, version):
+    """The release whose install.sh needs an operator, from `OCW_INSTALL_SH_OPERATOR_SINCE="X.Y.Z"`. None when the tree has no install.sh
+    (a test fixture). A missing or malformed marker, or one newer than the release being built, stops the build (fail closed)."""
+    entry = files.get("server/install.sh")
+    if entry is None:
+        return None
+    m = _OPERATOR_RE.search(entry[1] if isinstance(entry, tuple) else entry)
+    if not m or not VERSION_RE.match(m.group(1).decode()):
+        raise ReleaseError('server/install.sh must carry a line OCW_INSTALL_SH_OPERATOR_SINCE="X.Y.Z" (the newest release whose install.sh change '
+                           "only an operator can apply); it is missing or malformed")
+    marker = m.group(1).decode()
+    if _version_tuple(marker) > _version_tuple(version):
+        raise ReleaseError(f"OCW_INSTALL_SH_OPERATOR_SINCE is {marker}, newer than the release being built ({version})")
+    return marker
+
+
+# The files that make up what the INSTALLER does on an existing server (one list; tests/test_release_self_refresh_gate.py checks that every
+# $SOURCE_DIR/... name install.sh uses is here or in INSTALLER_NOT_BEHAVIOUR). A change to any of them is an installer change even when
+# install.sh's own bytes are the same. The launcher is replaced only by the installer and is not one of the refreshable files: a change to it
+# always needs an operator.
+INSTALL_SH = "server/install.sh"
+LAUNCHER = "server/updater/root/ocw_launcher.py"
+INSTALLER_FILES = (INSTALL_SH, "server/install_helpers.py", LAUNCHER, "server/nginx_second_site.py")
+# names install.sh reads from the source tree that are NOT installer behaviour, with the reason
+INSTALLER_NOT_BEHAVIOUR = {
+    "create_secret_folders.py": "release content", "folders_template.csv": "release content", "frontend/dist/index.html": "release content",
+    "requirements.lock": "release content (checked by hash)", "server/nginx_bake.py": "copied into the updater's lib, which self_update refreshes",
+    "server/nginx-opa-secrets-wizard.conf": "the nginx template: nginx_template_changed", "server/release_keys.json": "the trust list: the key rules",
+    "server/ocw-updater.sh": "the command: UPDATER_FILES", "server/updater/root": "the updater's lib: self_update", "server": "a directory",
+}
+
+
+def installer_classification_hash(files):
+    """sha256 over the installer files (install.sh without its own OCW_INSTALL_SH_NO_OPERATOR_ACTION line, a line cannot hash itself, and
+    the others as they are), each with its name. A statement "an updater can apply this as it is" is for exactly these bytes."""
+    h = hashlib.sha256()
+    for name in INSTALLER_FILES:
+        entry = files.get(name)
+        data = entry[1] if isinstance(entry, tuple) else (entry or b"")
+        if name == INSTALL_SH:
+            data = re.sub(rb'^OCW_INSTALL_SH_NO_OPERATOR_ACTION="[^"]*"\n?', b"", data, flags=re.M)
+        h.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return h.hexdigest()
+
+
+def install_sh_classification_hash(data):
+    """The hash of install.sh alone (kept for callers that have only that file)."""
+    return installer_classification_hash({INSTALL_SH: (0, data)})
+
+
+def _unit_names_at_tag(repo, tag):
+    """The unit-like file names at `tag`. A failed read raises: the gate must not guess at history."""
+    try:
+        out = _git(repo, "ls-tree", "-r", "--name-only", tag, "server/")
+    except ReleaseError as exc:
+        raise ReleaseError(f"cannot read the files of {tag} to compare units ({exc}); the build stops rather than guess") from None
+    return {n for n in out.splitlines() if _UNIT_NAME_RE.match(n)}
+
+
+def _unit_names_soft(repo, tag):
+    """The same, for the minimum walk, which falls back to the fixed five when history cannot be read (the gate itself is strict)."""
+    try:
+        return _unit_names_at_tag(repo, tag)
+    except ReleaseError:
+        return set(UNIT_FILES)
+
+
+def _install_section(text):
+    """The [Install] section of a unit, comments and blank lines dropped (None when there is none)."""
+    out, inside = [], False
+    for raw in text.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            inside = line == "[Install]"
+            if inside:
+                out.append(line)
+            continue
+        if inside and line and not line.startswith(("#", ";")):
+            out.append(line)
+    return "\n".join(out) if out else None
+
+
+def _units_structure_changed(repo, files, prev):
+    """True when a systemd unit was added, removed or renamed since `prev`, or any unit's [Install] section changed: the refresh never runs
+    `systemctl enable`, so these are always the operator's."""
+    before = _unit_names_at_tag(repo, prev)
+    now = {n for n in files if _UNIT_NAME_RE.match(n)}
+    if before != now:
+        return True
+    for name in sorted(now):
+        old = _file_at_tag(repo, prev, name)
+        if _install_section(old or b"") != _install_section(files[name][1]):
+            return True
+    return False
+
+
+def _installer_files_changed(repo, files, prev):
+    """The installer files whose bytes differ from `prev`'s. A file that cannot be read at `prev` while it exists now counts as changed; install.sh
+    itself must be readable at `prev` or the build stops."""
+    if _file_at_tag(repo, prev, INSTALL_SH) is None:
+        raise ReleaseError(f"cannot read server/install.sh at {prev}; the build stops rather than skip the classification")
+    return [n for n in INSTALLER_FILES if (files[n][1] if n in files else None) != _file_at_tag(repo, prev, n)]
+
+
+def _check_install_sh_classified(repo, files, version, first_release=False):
+    """The fail-closed gate. When anything the installer does differs from the previous tag's (install.sh, its helpers, the launcher, a unit added,
+    removed or renamed, an [Install] section), the release must say so:
+      * a changed launcher or a changed unit structure needs the operator marker raised to THIS release (the marker is what persists);
+      * any other installer change needs that, or `OCW_INSTALL_SH_NO_OPERATOR_ACTION` with the hash of exactly these bytes.
+    Without a visible previous release tag the build stops, unless `first_release` says there is none on purpose."""
+    if INSTALL_SH not in files:
+        return
+    prev = _previous_tag(repo, version)
+    if prev is None:
+        if first_release:
+            return
+        raise ReleaseError("no earlier release tag (vX.Y.Z) is visible, so what changed in the installer cannot be classified. Fetch the tags "
+                           "(git fetch --tags), or pass --first-release if this really is the first release.")
+    data = files[INSTALL_SH][1]
+    digest = installer_classification_hash(files)
+    stated = _NO_OPERATOR_RE.search(data)
+    if stated and stated.group(1).decode() != digest:
+        raise ReleaseError("server/install.sh: OCW_INSTALL_SH_NO_OPERATOR_ACTION does not match the installer files as they are now (one was edited "
+                           f"after the statement was made). Review the change again, then set it to {digest}")
+    changed = _installer_files_changed(repo, files, prev)
+    structure = _units_structure_changed(repo, files, prev)
+    if not changed and not structure:
+        return
+    operator_now = _install_sh_operator_marker(files, version) == version
+    if operator_now:
+        return
+    if LAUNCHER in changed:
+        raise ReleaseError(f"{LAUNCHER} changed since {prev}: it is replaced only by the installer, so set OCW_INSTALL_SH_OPERATOR_SINCE=\"{version}\".")
+    if structure:
+        raise ReleaseError(f"a systemd unit was added, removed or renamed, or an [Install] section changed, since {prev}: the updater never enables units, "
+                           f'so set OCW_INSTALL_SH_OPERATOR_SINCE="{version}".')
+    if stated:
+        return
+    raise ReleaseError(f"{', '.join(changed)} changed since {prev} and have no classification. Decide whether an existing install needs a person to "
+                       f'run the installer (set OCW_INSTALL_SH_OPERATOR_SINCE="{version}") or the updater can carry on without one (set '
+                       f'OCW_INSTALL_SH_NO_OPERATOR_ACTION="{digest}"). See docs/releasing.md.')
+
+
+def _install_sh_operator_version(repo, files, version, first_release=False):
+    """The manifest's install_sh_operator_version: the marker in install.sh, after the gate has passed. None for a tree with no install.sh (a
+    fixture); an updater reads a missing field as "an operator is needed"."""
+    _check_install_sh_classified(repo, files, version, first_release)
+    return _install_sh_operator_marker(files, version)
+
+
+def _updater_refresh_block(files):
+    """What the updater's own refresh may replace, as the signed manifest names it (the updater has a fixed table and uses this only to know the
+    release was built for it)."""
+    if "server/ocw-updater.sh" not in files:
+        return None
+    return {"version": UPDATER_REFRESH_SCHEMA,
+            "units": sorted(n.rsplit("/", 1)[-1] for n in files if _UNIT_NAME_RE.match(n)),
+            "command": "server/ocw-updater.sh"}
+
+
+def _min_with_operator(minimum, operator):
+    """An operator version above the minimum raises it (an updater with nothing to refresh must still see that a person has to run the installer)."""
+    if operator is None:
+        return minimum
+    return max(minimum, operator, key=lambda v: tuple(map(int, v.split("."))))
+
+
 def _install_sh_min_version(repo, files, version):
     """The newest of: the marker in install.sh (the release whose install.sh changes existing installs need), and the newest
     release (this one or an earlier tag) in which a unit or the ocw-updater wrapper changed, found by walking the tags back.
@@ -279,19 +461,38 @@ def _install_sh_min_version(repo, files, version):
     return max(marker, walked, key=lambda v: tuple(map(int, v.split("."))))
 
 
+def _updater_names(repo, tags, files=None):
+    """The unit files and the command to compare: the fixed ones plus every unit-like file present in `files` or at any of `tags` (a unit
+    added or removed is a difference too, whatever its name)."""
+    names = set(UPDATER_FILES)
+    names |= {n for n in (files or {}) if _UNIT_NAME_RE.match(n)}
+    for tag in tags:
+        names |= _unit_names_soft(repo, tag)
+    return sorted(names)
+
+
 def _walk_install_sh_version(repo, files, version):
     prev = _previous_tag(repo, version)
-    if prev is None or _differs_from_tag(repo, files, prev, UPDATER_FILES):
+    if prev is None or _differs_from_tag(repo, files, prev, _updater_names(repo, [prev], files)):
         return version
     cur = prev
     while True:
         before = _previous_tag(repo, cur[1:])
         if before is None:
             return cur[1:]
-        mine = {n: (0, d) for n in UPDATER_FILES if (d := _file_at_tag(repo, cur, n)) is not None}
-        if _differs_from_tag(repo, mine, before, UPDATER_FILES):
+        names = _updater_names(repo, [cur, before])
+        mine = {n: (0, d) for n in names if (d := _file_at_tag(repo, cur, n)) is not None}
+        if _differs_from_tag(repo, mine, before, names):
             return cur[1:]
         cur = before
+
+
+def _min_python(files):
+    """The Python floor of the release itself ("3.9.2"), read from the updater's own `_PY_MIN` in the tagged tree, so the manifest says what
+    THIS release needs and an older updater can decline an upgrade before it changes anything. None when the tree has no such line."""
+    m = files.get("server/updater/upgrade.py")
+    found = re.search(rb"^_PY_MIN = \((\d+), (\d+), (\d+)\)", m[1], re.M) if m else None
+    return ".".join(g.decode() for g in found.groups()) if found else None
 
 
 def _activator_version(files):
@@ -424,7 +625,7 @@ def sign_addon_file(tar_path, signer, keys_path, mini=None, require_minisign=Fal
 
 
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
-                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None):
+                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None, first_release=False):
     if not VERSION_RE.match(version):
         raise ReleaseError("version must look like 5.46.0")
     tag = f"v{version}"
@@ -478,12 +679,17 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
     for aname, src in addon_sources.items():
         atar, amanifest = build_addon(version, aname, src, addon_dist[aname], None, commit, built_at, commit_time, out_dir)
         addon_info[aname] = {"file": atar.name, "sha256": hashlib.sha256(atar.read_bytes()).hexdigest(), "files": len(amanifest["files"])}
+    # the gate runs first: an unclassified installer change stops the build here (fail closed)
+    operator_version = _install_sh_operator_version(repo, files, version, first_release)
     manifest = {
         "schema": 1,
         "version": version,
         "commit": commit,
         "built_at": built_at,
         "min_upgrade_from": min_upgrade_from,
+        # 5.67.0: the oldest Python this release runs on. Without it an updater falls back to its OWN floor and an upgrade that needs a
+        # newer Python would fail late, while building the new environment. Omitted only when the tree has no `_PY_MIN` (test trees).
+        **({"min_python": _min_python(files)} if _min_python(files) else {}),
         "downtime_estimate_seconds": downtime_seconds,
         # Every schema migration this release's code knows (audit_store.MIGRATIONS), with the rollback_safe flag the
         # maintainers record in server/schema_migrations.json; the updater shows the ones above the installed schema.
@@ -504,8 +710,12 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         # recorded is older (the fix is `sudo server/install.sh --refresh-updater` from the new release). The older boolean
         # is kept for 5.47.0 updaters, which refuse whenever it is true and cannot be satisfied: it is true only when a
         # systemd unit file itself changed.
-        "install_sh_min_version": _install_sh_min_version(repo, files, version),
+        "install_sh_min_version": _min_with_operator(_install_sh_min_version(repo, files, version), operator_version),
         "requires_install_sh": _requires_install_sh(repo, files, version),
+        # Self-refresh release: the newest release whose install.sh change only an operator can apply, and what the updater's own refresh may replace. Updaters
+        # that cannot refresh themselves ignore both and keep asking for `install.sh --refresh-updater` by install_sh_min_version.
+        "install_sh_operator_version": operator_version,
+        "updater_refresh": _updater_refresh_block(files),
         "requires_reboot": False,
         "activator_version": activator_version,
         "frontend_lock_sha256": hashlib.sha256(lock[1]).hexdigest() if lock else None,
@@ -564,7 +774,8 @@ def sign_hint(tar_path):
 
 def cmd_build(a):
     tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds,
-                                       start_allowance_seconds=getattr(a, "start_allowance_seconds", None))
+                                       start_allowance_seconds=getattr(a, "start_allowance_seconds", None),
+                                       first_release=bool(getattr(a, "first_release", False)))
     print(f"Built {tar_path} ({len(manifest['files'])} files, commit {manifest['commit'][:12]})")
     for aname, info in (manifest.get("addons") or {}).items():
         print(f"Built {tar_path.parent / info['file']} ({info['files']} files; the {aname} add-on, signed separately)")
@@ -1075,6 +1286,8 @@ def build_parser():
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
     s.add_argument("--start-allowance-seconds", type=int, default=DEFAULT_START_ALLOWANCE_SECONDS,
                    help="seconds the new version may take to start and answer, beyond the updater's own 60 (manifest: migration_time_estimate_seconds)")
+    s.add_argument("--first-release", action="store_true",
+                   help="there is no earlier release tag on purpose (the installer files cannot be classified against one); without it a build with no visible tag stops")
     s.set_defaults(fn=cmd_build)
     s = sub.add_parser("soak", help="10-minute load check of the built release (files, threads, memory); run before signing")
     s.add_argument("tarball")

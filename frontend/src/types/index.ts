@@ -585,7 +585,8 @@ export interface UpgradeRun {
 
 export interface UpgradeMigration { version: number; since: string | null; rollback_safe: boolean; description?: string | null }
 
-export interface UpgradePreflightItem { id: string; ok: boolean; text: string }
+/** `kind: 'advice'` is a line that is optional to act on (shown with an information icon, never a pass or a failure). */
+export interface UpgradePreflightItem { id: string; ok: boolean; text: string; kind?: 'advice' }
 
 /** The signed release information the admin reviews before approving (server/updater/upgrade.py build_preview). */
 export interface UpgradePreview {
@@ -681,6 +682,8 @@ export interface UpgradeView {
   /** The updater's published list of pre-upgrade copies (names, sizes, dates, integrity; no paths). */
   backups?: { backups: UpgradeBackup[]; updated_at: string; total_bytes: number | null } | null
   failures: Record<string, { count: number; last_code: string | null }>
+  /** Updater self-refresh: set only while a refresh of the updater's own units and command failed or was skipped. */
+  updater_files?: UpdaterFiles | null
   history: UpgradeHistoryRow[]
   zone: { iana: string | null }
   sync_hint: { last_sync_completed_at: string | null; daily_run_times_utc: string[]; interval_hours_utc?: number[] }
@@ -2138,4 +2141,25 @@ export interface OktaTestReport {
   grants: { result: 'ok' | 'unchecked' | 'blocked'; message: string } | null
   features: OktaTestFeature[]
   warnings: string[]
+}
+
+/** The state of the updater's own units and the ocw-updater command, shown while a refresh failed or was skipped (null otherwise). */
+export interface UpdaterFiles {
+  state: 'failed' | 'skipped'
+  /** A fixed sentence for the reason (never the raw text the root side wrote). */
+  reason: string
+  /** The refresh did not finish: some files may be half-replaced and a record waits; the repair is `--recover`. */
+  unfinished: boolean
+  /** The refresh result code (a fixed code, not raw text). */
+  code?: string
+  /** The record of an interrupted refresh was cleared without checking the files (they may be a mix of old and new). */
+  unchecked?: boolean
+  version: string | null
+  at: number | null
+  /** The one command that repairs it (`--recover` when it did not finish). */
+  command: string
+  /** The installer command for how this server was installed (what to run if the repair is refused). */
+  installer_command: string
+  /** The installer command(s) for how this server was installed, as plain commands for copyable boxes. */
+  installer_options?: { when: string; command: string; where: string }[]
 }

@@ -177,6 +177,18 @@ notifications before you publish. Then:
    **A change to the `ocw-updater` command or a unit asks existing installs to run `install.sh --refresh-updater` first**: raise
    `OCW_INSTALL_SH_REQUIRED_SINCE` (5.62.0 did, for the `addon` command), say so in the changelog and in Upgrading, and update the pin
    in `tests/test_updater_files_pinned_5600.py`.
+7b. **Classify every `install.sh` change (updater self-refresh, steps 1 and 2).** `server/install.sh` also carries
+   `OCW_INSTALL_SH_OPERATOR_SINCE="X.Y.Z"`: the newest release whose `install.sh` change only a person running `install.sh --refresh-updater` can apply
+   (a new directory, owner, account or sudoers line, a unit added, removed or renamed, a changed `[Install]` section, anything beyond replacing the
+   units and the command). The manifest carries it as `install_sh_operator_version` (raised to the release itself automatically when a unit was added,
+   removed or renamed or an `[Install]` section changed) and, beside `install_sh_min_version`, an `updater_refresh` block. The build is **fail closed**: when
+   `install.sh` differs from the previous tag it stops unless the release says which it is, either by raising the operator marker to its own version, or
+   with `OCW_INSTALL_SH_NO_OPERATOR_ACTION="<sha256>"`, the hash of exactly these bytes without that line (the error prints the value; any later edit makes it
+   stale and stops the build). An updater that can refresh its own files reads the two records in its `config.json` (`install_sh_version`, written only by
+   `install.sh`; `updater_files_version`, also by the refresh) and refuses a release only while `max(both)` is below `install_sh_min_version` and the
+   `install_sh_operator_version` is not reached; an updater that cannot (every one before the helper unit exists) behaves as it always did.
+   **`server/ocw-updater.sh` is a fixed trampoline** (five assignments and one `exec`); the commands, the usage text and the update-check account live in
+   `server/updater/root/ocw_cli.py`, and `ocw_wrapper.py` renders, checks and runs it. A new command no longer needs the file replaced; keep it a trampoline.
 8. **Prereleases.** Mark a release as a *pre-release* on GitHub to offer it only to installs on the prerelease channel (they use `GET /releases`; stable installs
    keep using `/releases/latest`, which never returns a prerelease). It is built and signed exactly like any release; the tag is still `vX.Y.Z`.
 

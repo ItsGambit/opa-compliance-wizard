@@ -21,6 +21,7 @@ EVIDENCE_MISMATCH = "This evidence does not match its sealed hash."
 FEED_DEFAULT_DAYS = 30
 FEED_PAGE_DEFAULT, FEED_PAGE_MAX = 50, 200
 FEED_TOTAL_CAP = 1000
+FEED_TOTAL_EXPORT_CAP = 1_000_000   # the count behind the CSV's "newest N of M" note stops here (it says "more than" past it)
 EXPORT_MAX_VERSIONS = 5000
 MAX_ITEM_BYTES = 512 * 1024
 EVENT_CAP = 5000
@@ -132,27 +133,110 @@ def _shift(iso, delta):
     return dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+def _in_core(window_from, seen_at, published):
+    """The window proper: from the previous read up to, not including, this one (so an event at the instant of a read belongs to exactly one
+    change). A window of no length (an object first seen) holds only an event at that very instant."""
+    if window_from == seen_at:
+        return published == window_from
+    return window_from <= published < seen_at
+
+
+def _position(row, published):
+    """"in_window", "margin_before", "margin_after" or None (outside the margin too)."""
+    wf, sa = row["window_from"], row["seen_at"]
+    if _in_core(wf, sa, published):
+        return "in_window"
+    if _shift(wf, -EVENT_MARGIN) <= published < wf:
+        return "margin_before"
+    if sa <= published <= _shift(sa, EVENT_MARGIN):
+        return "margin_after"
+    return None
+
+
+def _neighbours(environment_id, object_type, object_id, cache):
+    """[(version number, version_id, window_from, seen_at)] of the kept changes of one object, for telling which change an event in a margin belongs to."""
+    key = (object_type, object_id)
+    if key not in cache:
+        try:
+            obj = _object(environment_id, object_type, object_id)
+            changes = [r for r in _version_rows(environment_id, object_type, object_id) if not r["is_marker"]]
+            numbers = _numbers(obj, changes)
+            cache[key] = [(numbers[r["version_id"]], r["version_id"], r["window_from"], r["seen_at"]) for r in changes]
+        except NotFound:
+            cache[key] = []
+    return cache[key]
+
+
 def _attribute(environment_id, rows):
-    """Adds "events" (up to EVENTS_PER_ROW), "events_total", "events_reason" and "events_capped" to each row dict (needs object_type, object_id,
-    window_from, seen_at). One event query per object type for the page's widest window, then matched in memory."""
+    """Adds "events" (core and margin events, up to EVENTS_PER_ROW, then the ones that belong to a neighbouring change), "events_total" (events inside the
+    window only), "events_margin_total", "events_elsewhere_total", "events_reason", "events_capped" and "coverage" to each row dict (needs object_type,
+    object_id, version_id, window_from, seen_at). One event query per object type for the page's widest window, then matched in memory.
+    Each event carries "position": in_window, margin_before or margin_after (5 minutes either side: Okta's event time and OCW's read time can differ).
+    A margin event that lies inside another change's window of the same object carries "belongs_to" and is counted for that change only."""
     by_type = {}
     for r in rows:
         by_type.setdefault(r["object_type"], []).append(r)
     capped_any = False
     reasons = _reason_context(environment_id)
+    neighbours = {}
     for otype, group in by_type.items():
         start = _shift(min(r["window_from"] for r in group), -EVENT_MARGIN)
         end = _shift(max(r["seen_at"] for r in group), EVENT_MARGIN)
         events, capped = _events_in(environment_id, EVENT_TYPES.get(otype, ()), start, end)
         capped_any = capped_any or capped
         for r in group:
-            lo, hi = _shift(r["window_from"], -EVENT_MARGIN), _shift(r["seen_at"], EVENT_MARGIN)
-            found = [e for e in events if r["object_id"] in e["targets"] and lo <= e["published"] <= hi]
-            r["events_total"] = len(found)
-            r["events"] = [{k: v for k, v in e.items() if k != "targets"} for e in found[:EVENTS_PER_ROW]]
+            core, margin, elsewhere = [], [], []
+            for e in events:
+                if r["object_id"] not in e["targets"]:
+                    continue
+                pos = _position(r, e["published"])
+                if pos is None:
+                    continue
+                item = {k: v for k, v in e.items() if k != "targets"}
+                item["position"] = pos
+                if pos == "in_window":
+                    core.append(item)
+                    continue
+                other = next((n for n in _neighbours(environment_id, otype, r["object_id"], neighbours)
+                              if n[1] != r.get("version_id") and _in_core(n[2], n[3], e["published"])), None)
+                if other is not None:
+                    item["belongs_to"] = {"number": other[0], "version_id": other[1]}
+                    elsewhere.append(item)
+                else:
+                    margin.append(item)
+            shown = (core + margin)[:EVENTS_PER_ROW]
+            r["events_total"] = len(core)
+            r["events_margin_total"] = len(margin)
+            r["events_elsewhere_total"] = len(elsewhere)
+            r["events"] = shown + elsewhere[:EVENTS_PER_ROW]
             r["events_capped"] = capped
-            r["events_reason"] = None if found else _no_event_reason(reasons, otype, r)
+            r["coverage"] = _coverage(reasons, r)
+            r["events_reason"] = None if core else _no_event_reason(reasons, otype, r)
     return capped_any
+
+
+def _coverage(ctx, row):
+    """Has OCW read the System Log for this window? {"state": "read" | "partial" | "not_read" | "unknown", "read_until"}. The log is read up to a
+    watermark; a window that ends after it was not looked at yet, so an empty list there says nothing about what happened."""
+    wm = ctx.get("watermark")
+    if not wm:
+        return {"state": "unknown", "read_until": None}
+    if row["seen_at"] <= wm:
+        state = "read"
+    elif row["window_from"] > wm:
+        state = "not_read"
+    else:
+        state = "partial"
+    # a pass that stopped early, a reset followed by a re-read or a CSV import can leave events inside a window the watermark has not reached: the
+    # events are real, but the window is not fully read, so it counts as partly read and its counts are hedged
+    if state == "not_read" and (row.get("events_total") or 0) > 0:
+        state = "partial"
+    return {"state": state, "read_until": wm}
+
+
+def _now_iso():
+    """The current time in the archive's timestamp form (a function so tests can fix it)."""
+    return audit_store._canonical_published(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z")
 
 
 def _reason_context(environment_id):
@@ -160,17 +244,26 @@ def _reason_context(environment_id):
     scope = conn.execute("SELECT ingestion_scope FROM sync_schedules WHERE environment_id = ?", (environment_id,)).fetchone()
     oldest = conn.execute("SELECT MIN(published) FROM events WHERE environment_id = ?", (environment_id,)).fetchone()[0]
     settings = ch.get_settings(environment_id)
-    return {"env": environment_id, "scope": (scope[0] if scope else "curated") or "curated", "oldest": oldest, "curated_since": settings.get("curated_since")}
+    state = audit_store.get_sync_state(environment_id) or {}
+    # the newest event seen stays behind in a quiet org: the time a completed pass had read up to (5.67.0) counts too. A server that has not synced on
+    # 5.67.0 yet has no such time and falls back to the watermark alone.
+    now_iso = _now_iso()
+    marks = [audit_store._canonical_published(state.get(k)) for k in ("last_synced_at", "read_through") if state.get(k)]
+    # a read_through later than now cannot be true (a wrong clock, a bad import): it is ignored rather than trusted
+    watermark = max([x for x in marks if x and not (now_iso and x > now_iso)], default=None)
+    return {"env": environment_id, "scope": (scope[0] if scope else "curated") or "curated", "oldest": oldest, "curated_since": settings.get("curated_since"),
+            "watermark": watermark}
 
 
 def _no_event_reason(ctx, object_type, row):
     """Why no archived event matches, when OCW knows. Returns {"code", "text"}; the text is the sentence the page shows."""
-    conn = _conn()
-    # lower bound on started_at (a run lasts hours, not days): without it the index walks every older run of a busy schedule for each row
-    gap = conn.execute("SELECT 1 FROM sync_runs WHERE environment_id = ? AND started_at >= ? AND started_at <= ? AND (finished_at IS NULL OR finished_at >= ?) "
-                       "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], _shift(row["window_from"], -timedelta(days=2)), row["seen_at"], row["window_from"])).fetchone()
-    if gap:
-        return {"code": "sync_gap", "text": "No event found in OCW's archive. A System Log sync did not finish in this window, so events may be missing."}
+    cov = row.get("coverage") or _coverage(ctx, row)
+    if cov["state"] == "not_read":
+        return {"code": "not_read", "text": f"Not read yet: the System Log has been read up to {_utc_minute(cov['read_until'])}, before this window starts. "
+                                            "Sync the System Log to look for events in it."}
+    if cov["state"] == "partial":
+        return {"code": "partly_read", "text": f"Partly read: the System Log has been read up to {_utc_minute(cov['read_until'])}; this window ends at "
+                                               f"{_utc_minute(row['seen_at'])}. Sync the System Log to look for the rest."}
     types = EVENT_TYPES.get(object_type, ())
     if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
         types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
@@ -178,11 +271,24 @@ def _no_event_reason(ctx, object_type, row):
         return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and device assurance policy events are not among them (Sync settings, What to ingest)."}
     if ctx["scope"] != "all" and any(not audit_store.is_curated_event_type(t) for t in types):
         return {"code": "scope", "text": "No event found in OCW's archive. The archive keeps only compliance events, and events about directly assigned users are not among them (Sync settings, What to ingest)."}
+    if cov["state"] == "unknown":
+        return {"code": "unknown_coverage", "text": "OCW has no record of reading the System Log for this window."}
     if ctx["curated_since"] and ctx["scope"] != "all" and row["window_from"] < ctx["curated_since"]:
         return {"code": "before_curation", "text": "No event found in OCW's archive. OCW did not keep these events before Change history was added (5.65.0)."}
+    conn = _conn()
+    # lower bound on started_at (a run lasts hours, not days): without it the index walks every older run of a busy schedule for each row
+    gap = conn.execute("SELECT 1 FROM sync_runs WHERE environment_id = ? AND started_at >= ? AND started_at <= ? AND (finished_at IS NULL OR finished_at >= ?) "
+                       "AND COALESCE(outcome, 'failed') NOT IN ('ok') LIMIT 1", (ctx["env"], _shift(row["window_from"], -timedelta(days=2)), row["seen_at"], row["window_from"])).fetchone()
+    if gap:
+        return {"code": "sync_gap", "text": "No event found in OCW's archive. A System Log sync did not finish in this window, so events may be missing."}
     if ctx["oldest"] and row["window_from"] < ctx["oldest"]:
         return {"code": "before_archive", "text": "No event found in OCW's archive. The archive starts after the start of this window."}
     return {"code": "none", "text": "No event found in OCW's archive for this window."}
+
+
+def _utc_minute(iso):
+    """"2026-12-11 10:44 UTC" from a stored ISO time."""
+    return (iso or "")[:16].replace("T", " ") + " UTC" if iso else "an unknown time"
 
 
 def _change_details(environment_id, uuid):
@@ -538,14 +644,51 @@ def export_object(environment_id, object_type, object_id):
         out.append({"number": v["number"], "change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"],
                     "sealed_window_from": v["sealed_window_from"], "summary": v["summary"], "deriver_version": ch.DERIVER_VERSION,
                     "parts": v["parts"], "diff": d["parts"], "evidence_mismatch": d["evidence_mismatch"],
-                    "events": v["events"], "events_total": v["events_total"], "events_reason": v["events_reason"]})
+                    "events": [e for e in v["events"] if e.get("position") == "in_window"],
+                    "events_nearby": [e for e in v["events"] if e.get("position") != "in_window"], "events_total": v["events_total"], "events_margin_total": v["events_margin_total"],
+                    "events_elsewhere_total": v["events_elsewhere_total"], "events_reason": v["events_reason"], "system_log_coverage": v["coverage"]})
     return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
-            "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions),
+            "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions), "versions_total": len(hist["versions"]), "versions_exported": len(versions),
             "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
-                    "Who made a change is not recorded here: the events listed are System Log events for this object in the window."}
+                    "Who made a change is not recorded here: the events are System Log events for this object. `events` lists the events inside the window (position in_window) and "
+                    "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
+                    "differ); one that lies inside another change's window has belongs_to and is counted there, not here. "
+                    "system_log_coverage says whether OCW had read the System Log for the window: read, partial or not_read (then an empty list says nothing about what "
+                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read. When system_log_coverage is not read, events_total is a count so far, not a total."
+                    + (f" Only the newest {len(versions):,} of {len(hist['versions']):,} versions are in this file." if len(hist["versions"]) > len(versions) else "")}
+
+
+def feed_total(environment_id, type_=None, change=None, q=None, frm=None, to=None):
+    """How many rows the filtered feed holds, uncapped (a count over the indexed rows; the CSV says so when its file holds fewer)."""
+    where, params, _lo, _hi = _feed_filter(environment_id, type_, change, q, frm, to)
+    return _conn().execute("SELECT COUNT(*) FROM (SELECT 1 FROM history_versions v WHERE " + " AND ".join(where) + " LIMIT ?)",
+                           (*params, FEED_TOTAL_EXPORT_CAP + 1)).fetchone()[0]
+
+
+def csv_cap_note(total, sent):
+    """The last row of a CSV that stops at the cap (None when the file holds every row)."""
+    if total <= sent:
+        return None
+    of = f"more than {FEED_TOTAL_EXPORT_CAP:,}" if total > FEED_TOTAL_EXPORT_CAP else f"{total:,}"
+    return (f"Note: this file holds the newest {sent:,} of {of} rows (the export stops at {EXPORT_MAX_VERSIONS:,}). "
+            "Narrow the date range or the filters and export again to get the rest.")
 
 
 CSV_COLUMNS = ("Seen after (UTC)", "Seen by (UTC)", "Window basis", "Kind of object", "Name", "Object id", "Change", "What changed", "System Log events", "Not fully read")
+
+
+def _csv_events_text(r):
+    """The "System Log events" cell: who, from the events inside the window only (never a margin or neighbour event), or why there are none."""
+    if not r["events_total"]:
+        return (r["events_reason"] or {}).get("text", "")
+    names = sorted({e["actor_login"] for e in r["events"] if e.get("position") == "in_window" and e.get("actor_login")})
+    n = r["events_total"]
+    so_far = " so far" if (r.get("coverage") or {}).get("state", "read") != "read" else ""      # the log was not fully read for this window: a floor, not a total
+    if len(names) == 1:
+        return f"{names[0]} · {n} event(s){so_far}"
+    if names:
+        return f"{names[0]} and {len(names) - 1} others · {n} events{so_far}"
+    return f"{n} event(s){so_far}"
 
 
 def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None, to=None):
@@ -554,9 +697,9 @@ def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None
     while sent < EXPORT_MAX_VERSIONS:
         page = feed(environment_id, type_, change, q, frm, to, cursor, FEED_PAGE_MAX, with_strip=False)   # the strip is for a screen, not for every page of a file
         for r in page["rows"]:
-            events = r["events"]
-            names = sorted({e["actor_login"] for e in events if e.get("actor_login")})
-            text = f"{names[0]} · {r['events_total']} event(s)" if names and len(names) == 1 else (f"{names[0]} and {len(names) - 1} others · {r['events_total']} events" if names else (r["events_reason"] or {}).get("text", ""))
+            if sent >= EXPORT_MAX_VERSIONS:
+                return
+            text = _csv_events_text(r)
             yield [r["window_from"], r["seen_at"], r["window_basis"], r["object_label"], r["name"] or "", r["object_id"], r["change"], r["what_changed"], text,
                    "yes" if r["partial"] else ""]
             sent += 1

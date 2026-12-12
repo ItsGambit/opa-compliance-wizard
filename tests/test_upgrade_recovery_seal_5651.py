@@ -2,7 +2,7 @@
 
 The new version seals them at its first start (one "sync_recovery" manifest per environment), which moves the chain heads without a
 sync. The updater must call that "not lost" on the way up and on the way back, and must still stop for an operator when the move is
-anything else. Real archive code on both sides: the previous release's audit_store.py (tests/fixtures/previous_release/) builds the
+anything else. Real archive code on both sides: the audit_store.py of v5.64.0, a release from before those events were curated (tests/fixtures/release_5640/), builds the
 archive, this release's audit_store.py seals it; only systemd and the network are faked (tests/updater_fakes.py).
 """
 
@@ -21,7 +21,7 @@ import audit_store
 import updater_fakes as uf
 
 ENV = "99999999-9999-9999-9999-999999999999"
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "previous_release" / "audit_store.py"
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "release_5640" / "audit_store.py"   # a release from before change-history events were curated (v5.64.0)
 
 
 class _Client:

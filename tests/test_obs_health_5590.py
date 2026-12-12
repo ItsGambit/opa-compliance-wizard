@@ -1137,3 +1137,28 @@ def test_service_settings_item_is_absent_on_a_server_that_has_not_used_the_updat
     _run_minutes(mon, 1)
     keys = {i["key"] for s in mon.system_health()["sections"] for i in s["items"]}
     assert "updater.service_settings" not in keys
+
+
+# ---- updater self-refresh: the updater's own files ---------------------------------------------------------------------------
+def test_updater_files_item_warns_with_the_command_until_a_refresh_succeeds_and_is_absent_before_any(mon):
+    mon.updater_run_fn = lambda: {"result": "completed", "version_to": "5.65.0"}
+    mon.refresh_state_fn = lambda: None
+    mon.start_up()
+    _run_minutes(mon, 1)
+    assert "updater.files" not in {i["key"] for s in mon.system_health()["sections"] for i in s["items"]}
+    mon.refresh_state_fn = lambda: {"state": "failed", "code": "unit_not_loaded", "reason": "a unit did not load after the change", "unfinished": False, "version": "5.65.0"}
+    mon.tick(mon.clock_obj.advance(900))
+    it = _item(mon, "updater.files")
+    assert it["state"] == "warning" and "older than this release needs (a unit did not load after the change)" in it["reading"]
+    assert "sudo ocw-updater refresh-updater" in it["what_to_do"] and "get-ocw.sh --refresh-updater --version" in it["what_to_do"]
+    mon.refresh_state_fn = lambda: {"state": "skipped", "code": "skipped", "reason": "this upgrade did not refresh them", "unfinished": False, "version": "5.65.0"}
+    mon.tick(mon.clock_obj.advance(900))
+    assert _item(mon, "updater.files")["state"] == "warning"
+    mon.refresh_state_fn = lambda: {"state": "failed", "code": "undo_failed", "reason": "the undo did not finish", "unfinished": True, "version": "5.65.0"}
+    mon.tick(mon.clock_obj.advance(900))
+    it = _item(mon, "updater.files")
+    assert it["state"] == "warning" and "did not finish" in it["reading"] and "half-replaced" in it["reading"] and "--recover" in it["what_to_do"]
+    assert "older than this release needs" not in it["reading"]
+    mon.refresh_state_fn = lambda: {"state": "ok", "code": "refreshed", "reason": "", "unfinished": False, "version": "5.65.0"}
+    mon.tick(mon.clock_obj.advance(900))
+    assert _item(mon, "updater.files")["state"] == "ok"

@@ -325,7 +325,16 @@ def updater_dir(tmp_path, monkeypatch):
 def test_preflight_advises_refreshing_an_updater_that_lacks_the_recovery_seal_rule(updater_dir):
     (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
     item = _recovery_preflight("5.64.0", "5.65.1")["updater_recovery_rule"]
-    assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "data stays intact" in item["text"]
+    assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "your data is not affected" in item["text"] and item["kind"] == "advice"
+
+
+def test_the_refresh_advice_names_the_release_being_installed_and_the_install_method(updater_dir, monkeypatch):
+    (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
+    item = _recovery_preflight("5.64.0", "5.67.0")["updater_recovery_rule"]
+    assert "--refresh-updater --version 5.67.0" in item["text"] and "5.65.1`" not in item["text"]
+    monkeypatch.setattr(upgrade, "updater_records", lambda: {"install_method": "release-folder"})
+    folder = _recovery_preflight("5.64.0", "5.67.0")["updater_recovery_rule"]["text"]
+    assert "`sudo server/install.sh --refresh-updater` from the unpacked release folder" in folder and "get-ocw.sh" not in folder
 
 
 @pytest.mark.parametrize("installed,target", [("5.65.0", "5.65.1"), ("5.64.0", "5.64.1"), ("5.60.0", "5.64.0")])
@@ -355,3 +364,19 @@ def test_the_preflight_marker_names_a_function_the_shipped_updater_has():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "server" / "updater" / "root" / "ocw_host.py").read_text()
     assert "def recovery_explained(" in src
+
+
+def test_preflight_declines_a_release_that_needs_a_newer_python_with_a_plain_message(monkeypatch):
+    monkeypatch.setattr(upgrade.sys, "version_info", (3, 9, 6, "final", 0))
+    items = {i["id"]: i for i in upgrade.preflight({"min_python": "3.10.0"}, 1000, {"installed_version": "5.67.0", "target_version": "5.68.0"},
+                                                    datetime.now(timezone.utc))}
+    text = items["python"]["text"]
+    assert items["python"]["ok"] is False
+    assert text.startswith("OCW 5.68.0 needs Python 3.10 or newer. This server has Python 3.9.6. Nothing was changed, and this server keeps running 5.67.0.")
+    assert "Ubuntu 24.04" in text and "Supported platforms" in text
+    assert "Too old" not in text
+
+
+def test_preflight_python_item_passes_on_a_new_enough_python():
+    item = {i["id"]: i for i in upgrade.preflight({"min_python": "3.9.2"}, 1000, {}, datetime.now(timezone.utc))}["python"]
+    assert item["ok"] is True and item["text"].endswith("≥ 3.9.2.")

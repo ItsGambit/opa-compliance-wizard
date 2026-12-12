@@ -10,7 +10,9 @@ from test_change_history_engine_p1 import ENV, OTHER, P1, P2, A1, app, assignmen
 
 
 @pytest.fixture
-def db(tmp_audit_store, tmp_environments_file):
+def db(tmp_audit_store, tmp_environments_file, monkeypatch):
+    import change_history_read
+    monkeypatch.setattr(change_history_read, "_now_iso", lambda: "2027-06-01T00:00:00.000Z")     # the fixtures' dates sit around "now": fix it
     audit_store.run_migrations()
 
 
@@ -65,6 +67,7 @@ def test_events_are_matched_event_first_and_a_row_without_one_says_why(db):
     _history()
     _event("ev1", "policy.rule.add", "2026-12-03T05:00:00.000Z", P1)
     _event("ev2", "policy.rule.add", "2026-12-03T05:00:00.000Z", "rstSOMETHINGELSE0001")
+    audit_store._upsert_sync_state(audit_store._get_connection(), ENV, read_through="2026-12-20T00:00:00.000Z")     # the log was read past every window
     page = rd.feed(ENV, frm="2026-12-01")
     by = {r["object_id"] + r["seen_at"]: r for r in page["rows"]}
     row = by[P1 + day(3)]

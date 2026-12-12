@@ -18,9 +18,10 @@ import { BackupsCard } from './upgrade/BackupsCard'
 import { RunReportCard, UpgradeFinishedCard } from './upgrade/FinishedCard'
 import { RunDetails } from './upgrade/RunDetails'
 import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
-import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
+import { Badge, CARD_TITLE, CodeText, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
 import { ProgressCard, WhileRestarting } from './upgrade/ProgressCard'
 import { ClosedFailureLine, FailureCards, SuccessCards } from './upgrade/ResultCards'
+import { UpdaterFilesNotice } from './upgrade/UpdaterFilesNotice'
 import { EventsCard, ScheduledCard } from './upgrade/ScheduledCard'
 import { ScheduleDialog, type ScheduleChoice } from './upgrade/ScheduleDialog'
 import { ApprovalTravels, StartingCard } from './upgrade/StartingCard'
@@ -168,7 +169,7 @@ function FirstRunCard({ status, onNotNow }: { status: UpgradeStatus; onNotNow: (
         OPA Compliance Wizard does not contact anything until you choose. This is a one-time decision; you can change it here later.
       </p>
       <div className="grid gap-5 md:grid-cols-2">
-        <div>
+        <div className="min-w-0">
           <div className="text-xs font-semibold text-muted mb-1.5">What the check sends</div>
           <ul className="m-0 pl-[18px] list-disc flex flex-col gap-1.5 text-xs text-text-dim">
             <li>One HTTPS <code className="font-mono">GET</code> to <code className="font-mono break-all">{status.check.url ?? 'the release API'}</code>, once a day (or only when an admin clicks Check now).</li>
@@ -262,11 +263,11 @@ function HistoryEntry({ r, open, onToggle }: { r: HistoryRow; open: boolean; onT
   const cli = cliLine(r)
   return (
     <section className="card p-4" aria-label={`${r.reason_code ?? r.result ?? 'upgrade'}: ${title}`}>
-      <div className="grid gap-3 grid-cols-[1fr_auto] items-start">
-        <div>
+      <div className="grid gap-3 grid-cols-[minmax(0,1fr)_auto] items-start">
+        <div className="min-w-0">
           <h3 className="text-[0.8125rem] font-semibold text-text m-0 mb-1 flex items-center gap-2 flex-wrap">{r.reason_code && failed ? `${r.reason_code} · ` : ''}{title} · {when} {badge}{r.seconds != null && <span className="text-xs font-normal text-muted">in {Math.round(r.seconds)} s</span>}</h3>
-          {failed && r.reason_code && <p className="text-xs text-text-dim m-0">{r.reason_text ?? `${describeReason(r.reason_code)}.`}</p>}
-          {failed && (r.changed || r.next_step) && <p className="text-xs m-0 mt-1.5 text-text">{r.changed && <strong>{r.changed}</strong>}{r.next_step && <> Next: {r.next_step}</>}</p>}
+          {failed && r.reason_code && <p className="text-xs text-text-dim m-0"><CodeText text={r.reason_text ?? `${describeReason(r.reason_code)}.`} /></p>}
+          {failed && (r.changed || r.next_step) && <p className="text-xs m-0 mt-1.5 text-text">{r.changed && <strong><CodeText text={r.changed} /></strong>}{r.next_step && <> Next: <CodeText text={r.next_step} /></>}</p>}
           {!failed && <p className="text-xs text-text-dim m-0">Completed{r.seconds != null ? ` in ${Math.round(r.seconds)} s` : ''}. Correlation <code className="font-mono">{r.correlation_id}</code>.</p>}
         </div>
         {r.reason_code && failed && <div className="text-xs text-muted text-right">reason code<br /><code className="font-mono">{r.reason_code}</code></div>}
@@ -313,7 +314,7 @@ function LocalModeCard({ status }: { status: UpgradeStatus }) {
         Upgrade from a terminal in the install folder instead:
       </p>
       <div className="grid gap-3 md:grid-cols-2">
-        <div>
+        <div className="min-w-0">
           <div className="section-label mb-1">Upgrade</div>
           <CommandBlock label="Upgrade command">python launch.py upgrade</CommandBlock>
         </div>
@@ -571,6 +572,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
 
       {/* Inside the 24 h rollback window the success cards stay above; the installed-version card (Check now) and any newer release follow. */}
       {/* Mockup 03: when an update is available, its card leads the page and replaces the installed-version card (owner, 2026-10-20). */}
+      {!isLocal && <UpdaterFilesNotice status={status} />}
       {sched?.status !== 'scheduled' && state === 'update_available' && status.latest
         ? (isLocal
           ? <LocalModeCard status={status} />

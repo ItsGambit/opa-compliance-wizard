@@ -30,15 +30,18 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import time
 import uuid
 
 import ocw_activate as act
 import ocw_addon
+import ocw_refresh
 import ocw_report
 import ocw_surface
 import ocw_trust
+import ocw_wrapper
 
 EXIT_OK, EXIT_REFUSED, EXIT_ROLLED_BACK, EXIT_OPERATOR = 0, 2, 3, 4
 
@@ -142,6 +145,8 @@ def collect_status(cfg):
             "latest": uc.get("latest_version"), "latest_checked": uc.get("last_check_at"), "staged": staged, "schedule": sched,
             "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "installer": cfg.install_sh_version or None,
                         "install_method": cfg.install_method or None, "inbox_exists": os.path.isdir(cfg.requests),
+                        "files_version": cfg.updater_files_version or None, "self_refresh": cfg.self_refresh,
+                        "refresh": {"journal": ocw_refresh.journal_state(cfg), "state": ocw_refresh.read_state(cfg)},
                         "stage_unit": os.path.exists("/etc/systemd/system/ocw-stage@.service")},
             "keys": [{"key_id": k["key_id"], "role": k["role"], "status": k["status"], "since": k["since"]} for k in trust["keys"]],
             "keys_error": trust.get("error"), "backups": {"count": len(backups), "bytes": bsize},
@@ -257,6 +262,21 @@ def cmd_status(a, cfg, host):
     print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    {installer}, "
           + (f"code release {u['release']}, " if u.get("release") else "") +
           f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] else 'MISSING'}")
+    rf = u.get("refresh") or {}
+    rs = rf.get("state") or {}
+    refresh_line = (f"installer {u.get('installer') or 'not recorded'}, updater files {u.get('files_version') or 'not recorded'}, "
+                    f"self-refresh {u.get('self_refresh')}")
+    if rf.get("journal") == "corrupt":
+        # --recover cannot use an unreadable record or a refresh folder that is not as it should be (it changes nothing and says to run the installer), so the status names the same step as the refusal
+        refresh_line += ("; REFRESH RECORD UNUSABLE (the refresh folder or its record is damaged), so upgrades are paused: "
+                         + ocw_refresh.INSTALLER_MESSAGE)
+    elif rf.get("journal") not in (None, "none"):
+        refresh_line += f"; INTERRUPTED REFRESH ({rf['journal']}): run `sudo ocw-updater refresh-updater --recover`"
+    elif rs.get("state") in ("failed", "skipped"):
+        refresh_line += (f"; THE LAST REFRESH WAS {rs['state'].upper()}: {rs.get('message')}. Nothing is broken, but the next upgrade that changes these files will "
+                         f"ask for the installer. Fix: `sudo ocw-updater refresh-updater`; if that is refused: "
+                         + ocw_refresh.installer_hint(getattr(cfg, "install_method", ""), rs.get("version") or "X.Y.Z"))
+    print(f"updater files  {refresh_line}")
     if s["keys_error"]:
         print(f"keys           PROBLEM: {s['keys_error']}")
     else:
@@ -362,8 +382,18 @@ def _clear_addon_handoff(cfg, version):
                 pass
 
 
+def _refresh_blocks(cfg):
+    """apply and stage stop while an interrupted or unreadable refresh is not dealt with; everything else keeps working."""
+    why = ocw_refresh.blocks_apply(cfg)
+    if why:
+        print(why, file=sys.stderr)
+    return bool(why)
+
+
 def cmd_stage(a, cfg, host):
     if not _need_root(cfg):
+        return EXIT_REFUSED
+    if _refresh_blocks(cfg):
         return EXIT_REFUSED
     cid = "upg-" + uuid.uuid4().hex[:8]
     act._cid[0] = cid
@@ -581,8 +611,157 @@ def _confirm(a, prompt, expected):
     return typed.strip() == expected
 
 
+def cmd_refresh_apply(a, cfg, host):
+    """What ocw-refresh.service runs (no arguments): recover an interrupted refresh, or apply the plan the upgrade run left. Writes its outcome to
+    result.json for the caller, whatever happens. It writes only inside the refresh folder, the unit directory and the bin directory."""
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    try:
+        fd = ocw_refresh.take_refresh_lock(cfg)
+    except (ocw_refresh.RefreshError, OSError) as exc:
+        print(f"the refresh folder is not usable: {getattr(exc, 'message', None) or getattr(exc, 'strerror', None) or exc}", file=sys.stderr)
+        return EXIT_REFUSED
+    if fd is None:
+        print("another refresh is running", file=sys.stderr)
+        return 75
+    ok, code, msg, run_id, plan = False, "internal_error", "the refresh did not finish", None, None
+    try:
+        try:
+            state = ocw_refresh.journal_state(cfg)
+            if state == "corrupt":
+                msg = "The record of an interrupted refresh cannot be used; nothing was changed. " + ocw_refresh.INSTALLER_MESSAGE.capitalize() + "."
+                ocw_refresh.write_result(cfg, False, "corrupt", msg)
+                print(msg, file=sys.stderr)
+                return EXIT_REFUSED
+            if state in ("applying", "committed"):
+                what = ocw_refresh.recover(cfg, host)
+                print(f"interrupted refresh: {what}")
+                return EXIT_OK if what != "undo_failed" else EXIT_REFUSED
+            try:
+                plan = ocw_refresh.read_json_file(ocw_refresh.plan_path(cfg))
+            except ocw_refresh.RefreshError:
+                plan = None
+            run_id = (plan or {}).get("run_id")
+            ok, code, msg = ocw_refresh.apply_plan(cfg, host)
+        except ocw_refresh.RefreshError as exc:
+            ok, code, msg = False, exc.code, exc.message
+        except Exception as exc:  # noqa: BLE001 - always leave a result the caller can read
+            ok, code, msg = False, "internal_error", f"{type(exc).__name__}"
+        try:
+            ocw_refresh.write_result(cfg, ok, code, msg, run_id=run_id, version=(plan or {}).get("version"), verify=ocw_refresh.LAST.get("verify"))
+        except Exception:  # noqa: BLE001
+            pass
+        print(msg, file=sys.stdout if ok else sys.stderr)
+        return EXIT_OK if ok else EXIT_REFUSED
+    finally:
+        os.close(fd)
+
+
+def cmd_refresh_updater(a, cfg, host):
+    """The one-command repair: --recover puts everything back after an interrupted refresh; without it, refresh the updater's own units and command
+    from the INSTALLED release (its signed file is verified again, every file checked against its signed list, then the same checks and the same
+    apply as at the end of an upgrade). Runs outside the upgrade sandbox, so it applies directly; needs no helper unit."""
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    ufd = act.take_lock(cfg)
+    if ufd is None:
+        print("An upgrade is running; run this again when it has finished.", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        try:
+            rfd = ocw_refresh.take_refresh_lock(cfg)
+        except (ocw_refresh.RefreshError, OSError):
+            print(ocw_refresh.blocks_apply(cfg) or "The updater's refresh folder is not usable.", file=sys.stderr)
+            return EXIT_OPERATOR
+        if rfd is None:
+            print("Another refresh is running.", file=sys.stderr)
+            return EXIT_REFUSED
+        try:
+            if a.recover:
+                state = ocw_refresh.journal_state(cfg)
+                if state == "none":
+                    if ocw_refresh.clear_orphan_state(cfg):
+                        _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_record_cleared", "detail": "no record of the interrupted refresh was found; the state note was replaced and the files were not checked", "via": "cli"})
+                        print("Nothing to recover: no record of an interrupted refresh was found (the installer may have removed it). The page still said "
+                              "the refresh did not finish, so that note was replaced; the updater's files were not checked. Run "
+                              "`sudo ocw-updater refresh-updater` to check and refresh them.")
+                        return EXIT_OK
+                    print("Nothing to recover: no refresh was interrupted.")
+                    return EXIT_OK
+                what = ocw_refresh.recover(cfg, host)
+                if what == "corrupt":
+                    print("The record of the interrupted refresh cannot be used, so this command changed nothing. Some of the updater's own files may be "
+                          "partly replaced. One step: " + ocw_refresh.INSTALLER_MESSAGE + ".", file=sys.stderr)
+                    return EXIT_OPERATOR
+                ocw_refresh.note_recovery(cfg, what)
+                result = ocw_refresh.read_json_file(ocw_refresh.result_path(cfg)) or {}
+                _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_recovered", "result": what, "detail": str(result.get("message") or "")[:300], "via": "cli"})
+                if what == "undo_failed":
+                    print(result.get("message") or "The undo did not finish; the record was kept.", file=sys.stderr)
+                    return EXIT_OPERATOR
+                print(result.get("message") if what == "undone" else "The refresh had finished; leftovers were removed.")
+                return EXIT_OK
+            why = ocw_refresh.blocks_apply(cfg)
+            if why:
+                print(why, file=sys.stderr)
+                return EXIT_REFUSED
+            if cfg.self_refresh != "on":
+                print("The updater's own refresh is switched off here (`self_refresh` in config.json); run the installer instead, or `sudo server/install.sh "
+                      "--self-refresh` to switch it on.", file=sys.stderr)
+                return EXIT_REFUSED
+            ver = act.installed_version(cfg)
+            if not ver:
+                print("No release is installed.", file=sys.stderr)
+                return EXIT_REFUSED
+            tar = os.path.join(cfg.artifacts, f"ocw-{ver}.tar.gz")
+            if not (os.path.isfile(tar) and os.path.isfile(tar + ".minisig")):
+                print(f"The signed release file for {ver} is no longer on this server, so its files cannot be checked. Run `sudo server/install.sh "
+                      "--refresh-updater` from the unpacked release folder (or `sudo bash get-ocw.sh --refresh-updater --version " + ver + "`).", file=sys.stderr)
+                return EXIT_REFUSED
+            try:   # the staging account can write that folder: verify a private copy that is read once, as the upgrade does
+                priv_tar, priv_sig = act.Updater(cfg, host).snapshot_artifact(tar)
+                info = ocw_trust.verify_release(priv_tar, priv_sig, ocw_trust.load_trust(cfg.trust_path), None, expect_version=ver)
+            except ocw_trust.TrustError as exc:
+                print(f"The signed release file did not verify: {exc}", file=sys.stderr)
+                return EXIT_REFUSED
+            files = info["manifest"].get("files") or {}
+            sources = {}
+            root = os.path.join(cfg.releases, ver)
+            try:
+                for src in [ocw_refresh.WRAPPER_SOURCE] + ["server/" + n for n in ocw_refresh.UNIT_NAMES]:
+                    data = ocw_refresh.read_plain(os.path.join(root, src), ocw_refresh.MAX_UNIT_BYTES)
+                    if data is None or files.get(src) != ocw_refresh.sha(data):
+                        raise ocw_refresh.RefreshError("hash_mismatch", f"{src} does not match the signed file list")
+                    sources[src] = data
+                plan = ocw_refresh.build_plan(cfg, sources, ver, key_id=info.get("key_id"), run_id="cli")
+                ocw_refresh.remove_quietly(ocw_refresh.plan_path(cfg))
+                ocw_refresh.write_plan(cfg, plan)
+                ok, code, msg = ocw_refresh.apply_plan(cfg, host, expect_run_id="cli")
+                if ok:
+                    ocw_refresh.set_files_version(cfg, ver)      # the helper unit cannot write config.json: the caller records it
+            except ocw_refresh.RefreshError as exc:
+                ok, code, msg = False, exc.code, exc.message
+                ocw_refresh.remove_plan(cfg)
+            ocw_refresh.write_result(cfg, ok, code, msg, version=ver)
+            if ok:
+                ocw_refresh.write_state(cfg, "ok", "refreshed", msg, ver)
+                _audit(cfg, host, "upgrade.step", {"step": "updater_refresh", "detail": msg, "version_to": ver, "via": "cli"})
+                print(f"Refreshed the updater's own files from release {ver}: {msg}.")
+                return EXIT_OK
+            ocw_refresh.write_state(cfg, "failed", code, msg, ver, command="sudo server/install.sh --refresh-updater")
+            _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_skipped", "detail": f"{code}: {msg}", "version_to": ver, "via": "cli"})
+            print(f"Not refreshed: {msg}. Nothing was changed. Run `sudo server/install.sh --refresh-updater` from the release folder.", file=sys.stderr)
+            return EXIT_REFUSED
+        finally:
+            os.close(rfd)
+    finally:
+        os.close(ufd)
+
+
 def cmd_apply(a, cfg, host):
     if not _need_root(cfg):
+        return EXIT_REFUSED
+    if _refresh_blocks(cfg):
         return EXIT_REFUSED
     version = a.version
     installed = act.installed_version(cfg)
@@ -660,11 +839,57 @@ def _write_request(cfg, cid, req):
         os.close(fd)
 
 
+def history_entry(cfg, cid):
+    """This run's record in history.jsonl (written when a run ends), or None. Never raises."""
+    try:
+        data = act.read_tail(cfg.history_path, 2 * 1024 * 1024)
+    except (OSError, ValueError):
+        return None
+    for line in reversed(data.decode("utf-8", "replace").splitlines()):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("correlation_id") == cid:
+            return rec
+    return None
+
+
+def _request_consumed(cfg, cid):
+    """True once the updater has taken this request's file out of the inbox (it moves it to requests-done/)."""
+    try:
+        return any(n.startswith(cid + ".") for n in os.listdir(cfg.done))
+    except OSError:
+        return False
+
+
+def finish_from_history(a, cfg, rec):
+    """The live state moved on to another request before this command saw its own result: report the result recorded in the history."""
+    res = rec.get("result")
+    what = f"{rec.get('version_from')} to {rec.get('version_to')}"
+    print()
+    if getattr(a, "json", False):
+        print(json.dumps(rec, indent=2, default=str))
+    elif res == "completed":
+        print(f"✓ completed in {float(rec.get('seconds') or 0):.0f} s ({what}). Another request started before this command saw the end, so this is from the history.")
+    elif res == "rolled_back":
+        print(f"Rolled back ({what}): {rec.get('reason_text') or rec.get('reason_code')}. Another request started before this command saw the end, so this is from the history. "
+              f"Details: `sudo ocw-updater status --report {rec.get('correlation_id')}`")
+    elif res == "failed":
+        print(f"Refused or failed before anything was switched ({what}): {rec.get('reason_text') or rec.get('reason_code')} (reason code {rec.get('reason_code')}). "
+              f"Another request started before this command saw the end, so this is from the history.")
+    else:
+        print(f"This run ended as {res} ({what}). An operator must act: run `sudo ocw-updater status --report {rec.get('correlation_id')}`.")
+    return {"completed": EXIT_OK, "rolled_back": EXIT_ROLLED_BACK, "failed": EXIT_REFUSED}.get(res, EXIT_OPERATOR)
+
+
 def follow(a, cfg, host, cid):
     """Print state.json steps until this correlation id reaches a result. If the updater stops without one (killed, power
-    loss) say so instead of waiting for hours: it resumes by itself at boot, or by starting ocw-upgrade.service."""
+    loss) say so instead of waiting for hours: it resumes by itself at boot, or by starting ocw-upgrade.service. If the live state
+    has moved on to another request (a second request started first), the result is read from history.jsonl; if it is recorded
+    nowhere and the updater is idle, say the request was superseded."""
     printed = set()
-    waited = idle = 0
+    other = waited = idle = 0
     limit = 3 * 3600
     last_seen = None
     while waited < limit:
@@ -692,6 +917,19 @@ def follow(a, cfg, host, cid):
                 print("The updater stopped before finishing (this upgrade is mid-way). It resumes by itself when the server boots, or now with:\n"
                       "  sudo systemctl start ocw-upgrade.service\nThen check `ocw-updater status`.", file=sys.stderr)
                 return EXIT_OPERATOR
+        else:
+            # not this request's state: it has ended and another request replaced the live state, or it has not started yet
+            rec = history_entry(cfg, cid)
+            if rec and rec.get("result"):
+                return finish_from_history(a, cfg, rec)
+            if _request_consumed(cfg, cid) and host.unit_prop("ocw-upgrade.service", "ActiveState") not in ("active", "activating", "reloading"):
+                other += 1
+                if other >= 10:
+                    print("superseded by another request: this request was taken by the updater, but no result for it was recorded and the updater is idle. "
+                          "Check `sudo ocw-updater status` and `sudo ocw-updater status --report`.", file=sys.stderr)
+                    return EXIT_OPERATOR
+            else:
+                other = 0
         host.sleep(1)
         waited += 1
         if cfg.fast:
@@ -1157,6 +1395,11 @@ def build_parser():
     au.add_argument("name")
     au.add_argument("--confirm-text", dest="confirm_text")
     ad.set_defaults(fn=cmd_addon)
+    s = sub.add_parser("refresh-apply")
+    s.set_defaults(fn=cmd_refresh_apply)
+    s = sub.add_parser("refresh-updater")
+    s.add_argument("--recover", action="store_true")
+    s.set_defaults(fn=cmd_refresh_updater)
     s = sub.add_parser("clear-failure")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_clear_failure)
@@ -1187,10 +1430,118 @@ def build_parser():
     return p
 
 
+USAGE = """\
+ocw-updater status [--json]                         what is installed, staged, scheduled; last run; keys; backups
+ocw-updater stage <ocw-X.Y.Z.tar.gz | X.Y.Z>        verify + stage a signed release (air-gapped: from a file)   [root]
+ocw-updater apply <X.Y.Z> [--at "YYYY-MM-DD HH:MM" [--tz ZONE]]   install a staged release (typed confirmation) [root]
+ocw-updater cancel                                  cancel a scheduled upgrade                               [root]
+ocw-updater rollback                                put the previous CODE back (typed ROLLBACK)              [root]
+ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE copy back (loses newer data) [root]
+ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted support bundle                    [root]
+ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
+ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
+ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
+ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
+ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
+ocw-updater refresh-updater [--recover]             refresh the updater's own units and command from the installed release; --recover puts them back after an interrupted refresh [root]
+ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | audit | keys list | keys apply-revocation FILE
+                                                    the update check and key tools (run as the application account)
+"""
+
+# The update check, `verify`, `audit` and `keys` are the application's own `python -m server.updater`, run as the APPLICATION account (as root
+# this drops to it with runuser, so files are never created root-owned). Before the trampoline the shell wrapper did this; the wrapper is now a fixed
+# trampoline and this is where the choice lives.
+APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "keys")
+
+
+# What the update check reads from the application's own settings file (the service's EnvironmentFile): the names that decide where it looks
+# and how it reaches the network. Nothing else in that file (it holds secrets) is passed on. The trampoline carries only the proxy names from
+# the caller; these come from the file, so the command line behaves like the service does.
+APP_SETTING_NAMES = ("OPA_UPDATE_CHECK", "OPA_UPDATE_CHANNEL", "OPA_RELEASE_API_URL", "OPA_RELEASE_LIST_URL", "OPA_REVOCATION_URL_BASE",
+                     "OPA_REVOCATION_URL", "OPA_RELEASE_BASE_URL", "SSL_CERT_FILE", "SSL_CERT_DIR") + ocw_wrapper.PROXY_VARS
+_SETTING_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def read_app_settings(path, max_bytes=64 * 1024):
+    """{name: value} for the allow-listed names in the settings file: a plain file (a link is refused), at most 64 KiB, `NAME=value` lines with
+    optional single or double quotes, values without control characters. Anything unreadable gives {}."""
+    out = {}
+    if not path:
+        return out
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return out
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return out
+        raw = os.read(fd, max_bytes + 1)
+    except OSError:
+        return out
+    finally:
+        os.close(fd)
+    if len(raw) > max_bytes:
+        return out
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        m = _SETTING_LINE.match(line)
+        if not m or m.group(1) not in APP_SETTING_NAMES:
+            continue
+        value = m.group(2)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if value and len(value) <= 2048 and all(" " <= c <= "~" for c in value):
+            out[m.group(1)] = value
+    return out
+
+
+def _caller_name():
+    try:
+        import pwd
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (ImportError, KeyError):
+        return "root" if os.geteuid() == 0 else "unknown"
+
+
+def run_app_command(argv, cfg, run=None):
+    """Run `python -m server.updater <argv>` from the current release as the application account. The child gets a fixed small environment, the
+    allow-listed settings of the application's own settings file, and the caller's proxy settings (which win); nothing else of the caller's."""
+    py = os.path.join(cfg.opt, "current", ".venv", "bin", "python")
+    name = _caller_name()
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1",
+           "LOGNAME": name, "USER": name}   # the update check's audit entries name the person who ran it (under sudo, root), as before
+    env.update(read_app_settings(cfg.env_file))
+    env.update({k: os.environ[k] for k in ocw_wrapper.PROXY_VARS if os.environ.get(k)})
+    cmd = [py, "-m", "server.updater"] + list(argv)
+    run = run or subprocess.run
+    if os.geteuid() == 0:
+        if not cfg.app_user:
+            print("The updater's config.json has no application account: re-run server/install.sh --refresh-updater.", file=sys.stderr)
+            return EXIT_REFUSED
+        cmd = ["runuser", "-u", cfg.app_user, "--"] + cmd
+    try:
+        rc = run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+    except KeyboardInterrupt:
+        return 130
+    except OSError as exc:
+        print(f"ocw-updater: could not run {argv[0]}: {exc.strerror or type(exc).__name__}", file=sys.stderr)
+        return EXIT_REFUSED
+    return 128 - rc if rc < 0 else rc    # a child killed by a signal exits like a shell would (128 + n)
+
+
 JSON_SELF = ("status", "log", "addon")
 
 
 def main(argv, cfg, host):
+    argv = list(argv) or ["status"]
+    if argv[0] in ("help", "-h", "--help"):
+        print(USAGE, end="")
+        return EXIT_OK
+    if argv[0] in APP_COMMANDS:
+        return run_app_command(argv, cfg)
+    for name in ocw_wrapper.PROXY_VARS:      # proxy settings are for the update check only: no command that changes the installation sees them
+        os.environ.pop(name, None)
     try:
         a = build_parser().parse_args(argv)
     except SystemExit as e:

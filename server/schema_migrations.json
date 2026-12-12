@@ -81,6 +81,11 @@
       "since": "5.65.0",
       "rollback_safe": true,
       "description": "Adds the change history index (which Okta policies and apps changed, and when), built in the background from the sealed snapshots"
+    },
+    "17": {
+      "since": "5.67.0",
+      "rollback_safe": true,
+      "description": "Adds the time up to which the System Log was last read, so Change history can tell a quiet period from one not yet read"
     }
   }
 }

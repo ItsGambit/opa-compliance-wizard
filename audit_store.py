@@ -1404,6 +1404,14 @@ def _migration_016_change_history(conn):
     """)
 
 
+def _migration_017_system_log_read_through(conn):
+    """5.67.0: sync_state.read_through, the time up to which the last completed System Log pass had read (the pass's completion time minus the safety lag;
+    for the bounded walk, its safe_now). The sync watermark is the newest event seen, which stays behind in a quiet org; Change history uses the later
+    of the two to tell "no event happened" from "OCW had not looked yet". One nullable column: the previous release ignores it, so a code rollback is safe."""
+    if "read_through" not in _table_columns(conn, "sync_state"):
+        conn.execute("ALTER TABLE sync_state ADD COLUMN read_through TEXT")
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1421,6 +1429,7 @@ MIGRATIONS = {
     14: _migration_014_sync_schedule_interval_hours,
     15: _migration_015_heat_map_rollup,
     16: _migration_016_change_history,
+    17: _migration_017_system_log_read_through,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -3075,7 +3084,7 @@ def get_sync_state(environment_id):
 _SYNC_STATE_FIELDS = (
     "last_synced_at", "last_sync_completed_at", "last_sync_status", "last_sync_error",
     "total_events_ingested", "ingestion_scope", "last_sync_attempt_at", "last_import_at",
-    "poll_cursor", "sync_mode", "last_refresh_json",
+    "poll_cursor", "sync_mode", "last_refresh_json", "read_through",
 )
 
 
@@ -3114,7 +3123,7 @@ def reset_sync_watermark(environment_id):
     state = get_sync_state(environment_id)
     previous = (state or {}).get("last_synced_at")
     _upsert_sync_state(conn, environment_id, last_synced_at=None, last_sync_status=None, last_sync_error=None,
-                       poll_cursor=None, sync_mode=None)
+                       poll_cursor=None, sync_mode=None, read_through=None)
     return previous
 
 
@@ -3604,8 +3613,16 @@ def _sync_okta_events_impl(okta_client, environment_id, ingestion_scope, since=N
         # Still inside the try: a failure sealing the manifest or writing
         # the final state must also end as "error", never a silent "running".
         chain_head = _seal(_iso_ms(safe_now_dt))
+        # 5.67.0: a pass that ran to its end has read the System Log up to here (an explicit `since` re-reads one window and says nothing about the rest)
+        read_through = None
+        if not explicit_since:
+            read_through = _iso_ms(datetime.now(timezone.utc) - timedelta(seconds=SAFETY_LAG_SECONDS)) if poll_after else _iso_ms(safe_now_dt)
+            current_rt = _canonical_published((get_sync_state(environment_id) or {}).get("read_through"))
+            if current_rt and current_rt >= read_through:
+                read_through = None
         _upsert_sync_state(
             conn, environment_id,
+            **({"read_through": read_through} if read_through else {}),
             last_sync_completed_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
             last_sync_status="success", last_sync_error=None,
         )

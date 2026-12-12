@@ -1,7 +1,43 @@
 import { describe, expect, it } from 'vitest'
-import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, noEventParts, plural, windowText, zoneLabel } from './changeHistory'
+import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, marginText, noEventHead, noEventLines, noEventParts, plural, unreadLogNote, windowText, zoneLabel } from './changeHistory'
 import { row } from '../test/changeHistoryFixtures'
 import { pickHistoryRoute, historyQueryString, parseRoute, routeToHash, EMPTY_HISTORY_ROUTE } from './route'
+
+describe('System Log coverage and the margin (5.67.0)', () => {
+  it('says what a window with no event means', () => {
+    expect(noEventHead(row({ coverage: { state: 'not_read', read_until: 'x' } }))).toBe('Not read yet')
+    expect(noEventHead(row({ coverage: { state: 'partial', read_until: 'x' } }))).toBe('Partly read')
+    expect(noEventHead(row({ coverage: { state: 'read', read_until: 'x' } }))).toBe('No event found in OCW’s archive')
+    expect(noEventHead(row())).toBe('No event found in OCW’s archive')
+  })
+  it('says no event inside the window when events sit just outside it, and has a head for an unknown coverage', () => {
+    expect(noEventHead(row({ events_margin_total: 1 }))).toBe('No event inside this window')
+    expect(noEventHead(row({ coverage: { state: 'unknown', read_until: null } }))).toBe('No record of reading the System Log')
+    const reason = { code: 'before_archive' as const, text: 'No event found in OCW’s archive. The archive starts after the start of this window.' }
+    expect(noEventLines(row({ events_margin_total: 1, events_reason: reason }))).toEqual({ head: 'No event inside this window', reason: '' })
+    expect(noEventLines(row({ events_reason: reason }))).toEqual({ head: "No event found in OCW’s archive", reason: 'The archive starts after the start of this window.' })
+  })
+  it('hedges a count as "so far" in a partly read window and names only the in-window people', () => {
+    const e = (uuid: string, login: string, position: 'in_window' | 'margin_after') => ({ uuid, event_type: 'x', published: 'p', actor: null, actor_login: login, outcome: 'SUCCESS', position })
+    const r = row({ events_total: 1, events: [e('a', 'a@example.com', 'in_window'), e('b', 'b@example.com', 'margin_after')], coverage: { state: 'partial', read_until: 'x' } })
+    expect(eventsText(r)).toBe('a@example.com · 1 event so far')
+  })
+  it('hedges a count in every window that was not fully read, and keeps the "none" sentence for windows with no events', () => {
+    for (const state of ['not_read', 'unknown'] as const) expect(eventsText(row({ events_total: 2, events: [], coverage: { state, read_until: null } }))).toBe('2 events so far')
+    expect(eventsText(row({ events_total: 2, events: [], coverage: { state: 'read', read_until: 'x' } }))).toBe('2 events')
+    expect(unreadLogNote([row({ events_total: 2, coverage: { state: 'not_read', read_until: 'r' } })])?.none).toBe(false)
+  })
+  it('notes unread windows only when there are some', () => {
+    expect(unreadLogNote([row({ coverage: { state: 'read', read_until: 'x' } }), row({ coverage: { state: 'unknown', read_until: null } })])).toBeNull()
+    expect(unreadLogNote([row({ events_total: 0, coverage: { state: 'not_read', read_until: 'r' } })])).toEqual({ readUntil: 'r', none: true })
+    expect(unreadLogNote([row({ events_total: 0, coverage: { state: 'not_read', read_until: 'r' } }), row({ coverage: { state: 'partial', read_until: 'r' } })])?.none).toBe(false)
+  })
+  it('counts margin events apart', () => {
+    expect(marginText(row())).toBeNull()
+    expect(marginText(row({ events_margin_total: 1, events_elsewhere_total: 2 }))).toBe('1 event just outside this window; 2 events that probably belong to a neighbouring change')
+    expect(marginText(row({ events_elsewhere_total: 1 }))).toBe('1 event that probably belongs to a neighbouring change')
+  })
+})
 
 describe('words', () => {
   it('names the actor and counts the events, never claims a field', () => {

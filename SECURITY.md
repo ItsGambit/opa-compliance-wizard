@@ -114,6 +114,40 @@ the same server process: this is separation by design and by review, not a sandb
 The least OPA role and Okta role that are enough have **not been documented yet**; give each credential the narrowest access you can.
 See [The Folder Builder add-on](docs/folder-builder-addon.md).
 
+## The updater refreshes its own units and command
+
+After an upgrade, the root-owned updater can replace seven files outside the install folder by itself: its six systemd units (`ocw-stage@.service`,
+`ocw-upgrade.service`, `ocw-upgrade.path`, `ocw-upgrade-due.service`, `ocw-upgrade-due.timer`, `ocw-refresh.service`) and the `ocw-updater` command. It is
+on by default and can be switched off (`install.sh --no-self-refresh`, `self_refresh` in the updater's `config.json`, root-owned; a request file can never
+carry it). What this does and does not mean:
+
+* **It adds no power for someone who steals the release signing key.** A signed release already gets root on the server: at the end of an upgrade the
+  updater runs the new release's own updater code, and that code is the root updater from then on. This feature moves some of that earlier and removes the
+  last step a person had to perform (running `install.sh --refresh-updater` as root). A server that installed a release from a revoked key must be treated as
+  compromised and rebuilt: rolling back or revoking the key does not remove the updater files such a release left.
+* **The rules are not a security control.** The updater runs no script from the release. It reads the seven files from the root-owned, hash-checked release
+  tree (hashes from the signed manifest, never from the tree), renders them with values from its own configuration, and refuses anything that is not
+  "keep or tighten": each unit's command must be exactly the expected one, every sandbox setting of the installed unit must stay as strict or stricter, no
+  path, capability, address family or environment setting may be added, the account, the folders a unit uses and its file mode mask stay identical (and a
+  deny list must be exactly as installed), and the command must be the fixed trampoline. The rules do not judge other settings: the description, `After=`,
+  timeouts, start limits and trigger intervals can change. These checks catch mistakes in a release. They are not a barrier against a signed hostile
+  release; the signing key is the root of trust. Anything the rules refuse is the operator's: `install.sh --refresh-updater`.
+* **Where it writes.** The long-running `ocw-upgrade.service` (which parses requests and packages as root and runs at every boot) cannot write the unit
+  directory or the bin directory. A separate unit, `ocw-refresh.service`, started only by root, with no arguments, writes exactly the plan the upgrade run
+  left (final bytes, root-only), to a fixed table of seven files, and nowhere else (its sandbox allows its own refresh folder, the unit directory and the bin
+  directory, not the updater's code, trust list or configuration). The sandbox of the upgrade unit itself is a guard against mistakes and path bugs, not against its own code: `/run` and the install
+  folder remain writable to it.
+* **Undo.** Every refresh keeps a journal of the old bytes; a failure puts every file back at once, and a crash is undone at the next upgrade run or boot
+  (or with `sudo ocw-updater refresh-updater --recover`). The undo puts a file back only where it is still what the refresh wrote: a file the installer or
+  an operator replaced since is left alone and reported. If the undo itself cannot finish, the record is kept and upgrades stay paused until it does.
+  The installer clears a waiting plan or journal when it writes the units. A refresh that fails or is skipped never fails the upgrade and is shown, with the one command that fixes it,
+  until a refresh succeeds. An unreadable journal pauses `apply` and `stage` only.
+* **The update-check settings.** `ocw-updater check` and the key tools run as the application's account and read their settings (channel, mirror,
+  revocation address, certificate file) from that account's own settings file; the application account controls the settings of its own update check, as it
+  always has. No root-run command reads them.
+* **For sites with change control.** The seven files are named above; file-integrity monitors will see them change during an upgrade. Turn the feature off
+  with `install.sh --no-self-refresh` and every change to them is yours to make with the installer.
+
 ## The Okta OIDC app (5.64.0)
 
 An environment may sign in to Okta with an OIDC API Services app instead of an API token (the token stays the default). The tool signs a short assertion

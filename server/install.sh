@@ -46,6 +46,8 @@
 #                              checkout's, and record this checkout's version in the updater's config.json (install_sh_version):
 #                              the updater refuses a release whose newest change to those files is newer than that version.
 #                              Touches no data. This is the command a refused upgrade asks for ("needs_install_sh").
+#   --self-refresh | --no-self-refresh   let (the default) or stop the updater from refreshing its own units and command during an upgrade;
+#                              recorded as `self_refresh` in the updater's config.json and kept across re-runs (a value that is not exactly on or off is kept as off)
 #   --install-method M         get-ocw or release-folder: how this server is installed, recorded in the updater's config.json so a refused
 #                              upgrade names the right command (5.63.0). Default: get-ocw when --release-info is given (get-ocw.sh always
 #                              gives it), else release-folder.
@@ -95,11 +97,19 @@ umask 022
 # install needs the new install.sh (docs/releasing.md).
 # 5.59.0 changed no updater unit, so the marker stays: install.sh now writes the managed service drop-in (open-file limit,
 # unbuffered logs) on a fresh install and --refresh-updater, which an existing install runs once when System health asks.
+# 5.67.0: a new unit (ocw-refresh.service) and the updater's own refresh; an existing install runs --refresh-updater once before it upgrades to 5.67.0.
 # 5.62.0: the `ocw-updater` command gains `addon` (install and remove the Folder Builder add-on, root only). The command line wrapper
 # is rendered by this script and is not self-updated, so an existing install runs --refresh-updater once before it upgrades to 5.62.0.
 # (The release tool would raise the minimum by itself, because the wrapper changed; the marker says so out loud.)
-OCW_INSTALL_SH_REQUIRED_SINCE="5.62.0"
+OCW_INSTALL_SH_REQUIRED_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
+# Self-refresh classification (tools/release.py reads these two lines; docs/releasing.md). OPERATOR_SINCE: the newest release whose install.sh
+# change ONLY a real `install.sh --refresh-updater` run can apply (a new directory, owner, account, sudoers line, a unit added or removed, anything
+# beyond replacing the units and the command). An updater that can refresh its own files refuses a release only while the version this script
+# last recorded is older than that. A release whose install.sh differs from the previous tag must either raise this marker to its own version or
+# state, with the hash of exactly these bytes, that no operator is needed (NO_OPERATOR_ACTION); the build stops otherwise.
+OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
+: "$OCW_INSTALL_SH_OPERATOR_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -126,6 +136,7 @@ WHEELHOUSE=""
 REMOVE_SUDOERS=""
 APPLY_NGINX=""
 REFRESH_UPDATER=""
+SELF_REFRESH_ARG=""
 INSTALL_METHOD=""
 REGEN_SECOND=""
 CREATE_APP_USER=""
@@ -165,6 +176,8 @@ while [ $# -gt 0 ]; do
     --remove-legacy-sudoers) REMOVE_SUDOERS=1; shift ;;
     --apply-nginx) APPLY_NGINX=1; shift ;;
     --refresh-updater) REFRESH_UPDATER=1; shift ;;
+    --self-refresh) SELF_REFRESH_ARG="on"; shift ;;
+    --no-self-refresh) SELF_REFRESH_ARG="off"; shift ;;
     --install-method) [ $# -ge 2 ] || die "--install-method needs get-ocw or release-folder"; INSTALL_METHOD="$2"; shift 2 ;;
     --regenerate-second-sites) REGEN_SECOND=1; shift ;;
     --create-app-user) CREATE_APP_USER=1; shift ;;
@@ -188,6 +201,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+[ -z "$SELF_REFRESH_ARG" ] || [ -z "$UNINSTALL" ] || die "--self-refresh and --no-self-refresh set a value in the updater's config.json, which an uninstall does not write; nothing was changed"
 case "$INSTALL_METHOD" in
   get-ocw | release-folder) ;;
   "") if [ -n "$RELEASE_INFO" ]; then INSTALL_METHOD="get-ocw"; else INSTALL_METHOD="release-folder"; fi ;;
@@ -285,7 +299,7 @@ updater_cache_is_ours() { # the staging unit's pip cache: a real directory named
 
 uninstall_keep_data() {
   [ -n "$KEEP_DATA" ] || die "--uninstall needs --keep-data: this release removes the software only; removing the data is a manual step (docs/hosting.md, Uninstalling)"
-  local _plain_units="ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.timer ocw-upgrade-due.service ocw-stage@.service"
+  local _plain_units="ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.timer ocw-upgrade-due.service ocw-stage@.service ocw-refresh.service"
   local _ours="" _u _f _wd _gates _site _enabled _kept_site="" _upd_home _app_acct _removed_link="" _cache_ours=""
   for _u in opa-compliance-wizard opa-secrets-wizard opa-auth-gate; do
     _f="$UNIT_DIR/$_u.service"
@@ -344,7 +358,7 @@ uninstall_keep_data() {
   fi
   DIE_CODE=4
   note "==> Stopping and removing the services"
-  for _u in $_ours ocw-upgrade-due.timer ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service; do
+  for _u in $_ours ocw-upgrade-due.timer ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-refresh.service; do
     systemctl stop "$_u" >/dev/null 2>&1 || true
     systemctl disable "$_u" >/dev/null 2>&1 || true
   done
@@ -661,7 +675,7 @@ if [ "$MODE" != "reinstall" ]; then
   plan "copy this checkout to $OPT_DIR/releases/$VERSION and build its virtualenv with 'pip install --require-hashes' as $UPDATER_USER${WHEELHOUSE:+ from $WHEELHOUSE only}; then make the tree root-owned"
   plan "point $OPT_DIR/current at releases/$VERSION"
 fi
-plan "install the units ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer in $UNIT_DIR"
+plan "install the units ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer ocw-refresh.service in $UNIT_DIR"
 plan "install $BIN_DIR/ocw-updater"
 if [ "$MODE" = "migrate" ]; then
   plan "stop: $ALL_UNITS"
@@ -751,7 +765,6 @@ PLAN_QUIET=""
 # --- doing it ---------------------------------------------------------------------------------------------------
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-STAMP0="$STAMP"
 BACKUP_DIR="$OPT_DIR/install-backup-$STAMP"
 own() { # own <owner:group> <mode> <path>
   if [ -z "$TESTING" ] || command -v chown >/dev/null 2>&1; then chown "$1" "$3" 2>/dev/null || { [ -n "$TESTING" ] || die "chown $1 $3 failed"; }; fi
@@ -761,7 +774,7 @@ own() { # own <owner:group> <mode> <path>
 # shellcheck disable=SC2174
 mkd() { mkdir -p -m "$2" "$3"; own "$1" "$2" "$3"; }
 render() { # render <template> <output>: fill in the __NAME__ words
-  sed -e "s|__OPT_DIR__|$OPT_DIR|g" -e "s|__DATA_DIR__|$DATA_DIR|g" -e "s|__APP_USER__|$APP_USER|g" -e "s|__PYTHON3__|$PY3|g" -e "s|__ARTIFACTS_DIR__|$ARTIFACTS_DIR|g" -e "s|__ENV_FILE__|$ENV_FILE|g" \
+  sed -e "s|__OPT_DIR__|$OPT_DIR|g" -e "s|__DATA_DIR__|$DATA_DIR|g" -e "s|__APP_USER__|$APP_USER|g" -e "s|__UNIT_DIR__|$UNIT_DIR|g" -e "s|__BIN_DIR__|$BIN_DIR|g" -e "s|__BACKEND_SERVICE__|${SERVICE_NAME:-opa-compliance-wizard}|g" -e "s|__PYTHON3__|$PY3|g" -e "s|__ARTIFACTS_DIR__|$ARTIFACTS_DIR|g" -e "s|__ENV_FILE__|$ENV_FILE|g" \
       -e "s|__APP_DIR__|$OPT_DIR/current|g" -e "s|__APP_UID__|${APP_UID:-0}|g" -e "s|__APP_USER_HOME__|${APP_HOME:-}|g" \
       -e "s|^EnvironmentFile=/etc/opa-compliance-wizard.env\$|EnvironmentFile=$ENV_FILE|" "$1" > "$2"
 }
@@ -1050,6 +1063,7 @@ mkd "$UPD_OWNER" 0755 "$OPT_DIR/staging"
 # where `ocw-updater stage <file>` hands an operator's file to the staging account: root writes, the account only reads
 if id "$UPDATER_USER" >/dev/null 2>&1; then mkd "root:$UPDATER_USER" 0750 "$OPT_DIR/handoff"; else mkd root:root 0750 "$OPT_DIR/handoff"; fi
 mkd root:root 0755 "$OPT_DIR/updater"
+mkd root:root 0700 "$OPT_DIR/updater/refresh"
 mkd root:root 0755 "$OPT_DIR/maintenance"
 # root-owned with the sticky bit and group write for the application's account: it can create and replace ITS files
 # here (the archive, the audit log) but cannot rename or remove the root-owned upgrade/ directory, so root never
@@ -1080,7 +1094,11 @@ note "==> The root-owned updater"
 if [ -z "$LAYOUT_PRESENT" ] || [ -n "$REFRESH_UPDATER" ]; then
   # The code goes into a new versioned directory and <updater>/current is flipped to it (the same way a self-update works);
   # <updater>/ocw_activate.py is the fixed launcher that follows that link.
-  _lib="$OPT_DIR/updater/lib/install-$STAMP0"
+  # named for the release it comes from (v<version>), so the updater knows which release its own code is and never puts an older one over it
+  _libid="v$VERSION"
+  _libn=1
+  while [ -e "$OPT_DIR/updater/lib/$_libid" ]; do _libn=$((_libn + 1)); _libid="v$VERSION-$_libn"; done
+  _lib="$OPT_DIR/updater/lib/$_libid"
   mkdir -p "$_lib"
   for _f in "$SOURCE_DIR"/server/updater/root/*.py; do
     _name="$(basename -- "$_f")"
@@ -1092,7 +1110,7 @@ if [ -z "$LAYOUT_PRESENT" ] || [ -n "$REFRESH_UPDATER" ]; then
   own root:root 0644 "$_lib/nginx_bake.py"
   own root:root 0755 "$_lib/ocw_activate.py"
   own root:root 0755 "$_lib"
-  ln -sfn "lib/install-$STAMP0" "$OPT_DIR/updater/current"
+  ln -sfn "lib/$_libid" "$OPT_DIR/updater/current"
   cp "$SOURCE_DIR/server/updater/root/ocw_launcher.py" "$OPT_DIR/updater/ocw_activate.py.new"
   own root:root 0755 "$OPT_DIR/updater/ocw_activate.py.new"
   mv "$OPT_DIR/updater/ocw_activate.py.new" "$OPT_DIR/updater/ocw_activate.py"
@@ -1101,21 +1119,40 @@ fi
 _cfg_tmp="$OPT_DIR/updater/config.json.tmp"
 # keep the version install.sh recorded earlier until this run has finished replacing the units and the command
 _prev_isv=""
+_prev_ufv=""
+_prev_sr=""
 if [ -f "$OPT_DIR/updater/config.json" ]; then
-  _prev_isv="$("$PY3" -I -c 'import json, re, sys
+  # the version records and the self-refresh switch are kept across a re-run: only a recorded value of the right shape is carried over
+  _prev="$("$PY3" -I -c 'import json, re, sys
 try:
-    v = json.load(open(sys.argv[1])).get("install_sh_version", "")
+    c = json.load(open(sys.argv[1]))
 except Exception:
-    v = ""
-print(v if isinstance(v, str) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v) else "")' "$OPT_DIR/updater/config.json")"
+    c = {}
+def ver(k):
+    v = c.get(k, "")
+    return v if isinstance(v, str) and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", v) else "-"
+sr = c.get("self_refresh") if "self_refresh" in c else "-"
+# present and not exactly "on" or "off": kept as "off" (fails closed), and the shell says so
+print(ver("install_sh_version"), ver("updater_files_version"), sr if sr in ("on", "off", "-") else "bad")' "$OPT_DIR/updater/config.json")"
+  read -r _prev_isv _prev_ufv _prev_sr <<<"$_prev"
+  [ "$_prev_isv" != "-" ] || _prev_isv=""
+  [ "$_prev_ufv" != "-" ] || _prev_ufv=""
+  [ "$_prev_sr" != "-" ] || _prev_sr=""
+  if [ "$_prev_sr" = "bad" ]; then
+    _prev_sr="off"
+    note "    NOTE: self_refresh in $OPT_DIR/updater/config.json was not 'on' or 'off'; it is kept as 'off' (the updater will not refresh its own files). Run with --self-refresh to turn it on."
+  fi
 fi
+[ -z "$SELF_REFRESH_ARG" ] || _prev_sr="$SELF_REFRESH_ARG"
 _isv_json=""
 [ -z "$_prev_isv" ] || _isv_json=", \"install_sh_version\": \"$_prev_isv\""
+[ -z "$_prev_ufv" ] || _isv_json="$_isv_json, \"updater_files_version\": \"$_prev_ufv\""
+[ -z "$_prev_sr" ] || _isv_json="$_isv_json, \"self_refresh\": \"$_prev_sr\""
 cat > "$_cfg_tmp" <<EOF
 {"app_user": "$APP_USER", "app_group": "$APP_GROUP", "stage_user": "$UPDATER_USER",
  "backend_service": "${SERVICE_NAME:-opa-compliance-wizard}", "gate_service": "opa-auth-gate",
  "nginx_site": "$CONF_NGINX_SITE", "backend_port": $CONF_PORT, "second_gate_sites_dir": "$NGINX_SITES_DIR",
- "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "install_method": "$INSTALL_METHOD"$_isv_json}
+ "artifacts_dir": "$ARTIFACTS_DIR", "env_file": "$ENV_FILE", "bin_dir": "$BIN_DIR", "install_method": "$INSTALL_METHOD"$_isv_json}
 EOF
 own root:root 0644 "$_cfg_tmp"
 mv "$_cfg_tmp" "$OPT_DIR/updater/config.json"
@@ -1161,12 +1198,16 @@ if [ "$MODE" != "reinstall" ]; then
     note "    $REL is already installed"
   fi
 fi
-for _f in ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer; do
+for _f in ocw-stage@.service ocw-upgrade.path ocw-upgrade.service ocw-upgrade-due.service ocw-upgrade-due.timer ocw-refresh.service; do
   render "$SOURCE_DIR/server/$_f" "$UNIT_DIR/$_f"
   own root:root 0644 "$UNIT_DIR/$_f"
 done
 render "$SOURCE_DIR/server/ocw-updater.sh" "$BIN_DIR/ocw-updater"
 own root:root 0755 "$BIN_DIR/ocw-updater"
+# the installer is authoritative: a plan or a journal left by an interrupted refresh described the files as they were before this run, so it goes
+rm -f "$OPT_DIR/updater/refresh/plan.json" "$OPT_DIR/updater/refresh/journal.json"
+# and the record of how that refresh ended: the installer just replaced the files itself, so a failed or unfinished record no longer describes them
+rm -f "$DATA_DIR/upgrade/refresh-state.json"
 if [ ! -f "$UPDATER_ENV" ]; then
   {
     echo "# Optional settings for the unprivileged staging step (ocw-stage@.service). No secrets here."
@@ -1361,6 +1402,7 @@ path, version = sys.argv[1], sys.argv[2]
 with open(path, encoding="utf-8") as fh:
     cfg = json.load(fh)
 cfg["install_sh_version"] = version
+cfg["updater_files_version"] = version   # install.sh replaced the units and the command: both records say so
 tmp = path + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
     json.dump(cfg, fh)

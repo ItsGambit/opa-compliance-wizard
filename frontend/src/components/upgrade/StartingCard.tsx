@@ -3,7 +3,7 @@ import type { UpgradeStatus } from '../../types'
 import { formatDateTime } from '../../utils/format'
 import { describeReason } from '../../utils/upgradeFlow'
 import type { RequestedUpgrade } from '../../utils/upgradeRequested'
-import { Badge, CARD_TITLE, KV, Row, Spinner } from './parts'
+import { Badge, CARD_TITLE, CodeText, KV, Row, Spinner } from './parts'
 
 const WHAT: Record<string, { ing: string; noun: string }> = {
   apply: { ing: 'Starting the upgrade', noun: 'the upgrade' },
@@ -62,8 +62,8 @@ export function StartingCard({ requested, status, ageMs, received, onFollow }: P
     return (
       <section className="card p-4 border-loss/50" aria-labelledby="t-start" role="alert">
         <h2 className={CARD_TITLE} id="t-start"><AlertTriangle size={14} className="text-loss" aria-hidden="true" />{title2} <Badge tone="err">Refused</Badge></h2>
-        <p className="text-xs text-text-dim m-0">{rejection.reason_text ?? `${describeReason(rejection.code)}.`} <span className="text-muted">({rejection.message})</span></p>
-        {rejection.next_step && <p className="text-xs text-text m-0 mt-1">Next: {rejection.next_step}</p>}
+        <p className="text-xs text-text-dim m-0"><CodeText text={rejection.reason_text ?? `${describeReason(rejection.code)}.`} /> <span className="text-muted">({rejection.message})</span></p>
+        {rejection.next_step && <p className="text-xs text-text m-0 mt-1">Next: <CodeText text={rejection.next_step} /></p>}
         <p className="text-xs text-muted mt-2 mb-0">{rejection.changed ?? 'Nothing was changed on the server.'} Correlation <code className="font-mono">{requested.correlationId}</code>; details are in the Audit Log.</p>
       </section>
     )

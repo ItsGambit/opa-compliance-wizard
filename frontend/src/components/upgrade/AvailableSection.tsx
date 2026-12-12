@@ -1,10 +1,10 @@
-import { AlertTriangle, CalendarClock, CheckCircle2, Download, RefreshCw, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, CalendarClock, CheckCircle2, Download, Info, RefreshCw, ShieldCheck } from 'lucide-react'
 import { downtimeDetail, downtimeEstimate, downtimeShort } from '../../utils/upgradeDowntime'
 import type { UpgradeStatus } from '../../types'
 import { formatDateTime } from '../../utils/format'
 import { activeReleaseKey, formatBytes } from '../../utils/upgrade'
 import { agoText, blockReason, shortSha } from '../../utils/upgradeFlow'
-import { Badge, CARD_TITLE, CommandBlock, Excerpt, KV, Row } from './parts'
+import { Badge, CARD_TITLE, CodeText, CommandBlock, Excerpt, KV, Row } from './parts'
 
 interface Props {
   status: UpgradeStatus
@@ -86,7 +86,7 @@ export function AvailableSection({ status, isLocal, reviewing, reviewError, onRe
           </div>
         )}
         {hosted && reason && (
-          <p id="upgrade-block" className="text-xs text-muted mt-3 mb-0" role="status">{reason}</p>
+          <p id="upgrade-block" className="text-xs text-muted mt-3 mb-0" role="status"><CodeText text={reason} /></p>
         )}
         {hosted && rollbackEnds && (
           <p className="text-xs text-text-dim mt-3 mb-0" role="status">Upgrading now replaces the rollback to {rollbackEnds} from the last upgrade: afterwards you can roll back to {status.installed_version} instead.</p>
@@ -206,8 +206,9 @@ export function AvailableSection({ status, isLocal, reviewing, reviewError, onRe
               <ul className="m-0 p-0 list-none flex flex-col gap-1.5 text-xs text-text-dim">
                 {preview.preflight.map(i => (
                   <li key={i.id} className="flex gap-2 items-start">
-                    {i.ok ? <CheckCircle2 size={14} className="text-win shrink-0 mt-px" aria-label="passed" /> : <AlertTriangle size={14} className="text-warn shrink-0 mt-px" aria-label="needs attention" />}
-                    <span>{i.text}</span>
+                    {i.kind === 'advice' ? <Info size={14} className="text-accent-text shrink-0 mt-px" aria-label="advice" />
+                      : i.ok ? <CheckCircle2 size={14} className="text-win shrink-0 mt-px" aria-label="passed" /> : <AlertTriangle size={14} className="text-warn shrink-0 mt-px" aria-label="needs attention" />}
+                    <span><CodeText text={i.text} /></span>
                   </li>
                 ))}
               </ul>

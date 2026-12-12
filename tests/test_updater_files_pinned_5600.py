@@ -18,11 +18,13 @@ PINNED = {
     "server/ocw-stage@.service": "22b2868abe12e61947ec71420d74bee390815f320c4d47a0991c2ca7f61d604f",
     # 5.62.0: the `addon` command was added on purpose (existing installs run `install.sh --refresh-updater` once before upgrading to 5.62.0;
     # install.sh OCW_INSTALL_SH_REQUIRED_SINCE, the changelog and docs/upgrading.md say so)
-    "server/ocw-updater.sh": "d6f865815233925017784299d5c495009779919e64b21a9f23c292a19dde4bab",
+    # 5.65.0: the command became a fixed trampoline on purpose (dispatch moved into ocw_cli); the release that ships it needs the installer once
+    "server/ocw-updater.sh": "6d1b02729edbe6f621f1d932d216fee3a1fed9b9b317e21ff0b8adec8469c04b",
     "server/ocw-upgrade-due.service": "73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198",
     "server/ocw-upgrade-due.timer": "48403a8e03b106725354a229ec923e0d8e6fe7ed1994c3f911f0ef930760f168",
     "server/ocw-upgrade.path": "efc7c6c83ea8be112a7925bc5de5ce677ae1dcd0a48ce27448b8989213567f42",
-    "server/ocw-upgrade.service": "99e1d8b5cd7b251c44ba918367552dcb5a9d679b3f79ee302955dff036b76c23",
+    "server/ocw-upgrade.service": "d9d689668900fc18742cd5ce3be571445f22d4a8e6fb601ffbfa233a60b893d9",   # updater self-refresh: the backend drop-in folder in ReadWritePaths (tracker 114)
+    "server/ocw-refresh.service": "c5028235f4f52d98fd27181585f08b3582b2cee78c20e89b7060b6acce407e24",   # updater self-refresh: the helper unit (new)
 }
 
 

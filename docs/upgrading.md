@@ -208,7 +208,7 @@ already installed. So, before upgrading a server that is on 5.64.0 or older, run
 sudo bash get-ocw.sh --refresh-updater --version 5.65.1
 ```
 
-(From a checkout: unpack the 5.65.1 release and run `sudo bash server/install.sh --refresh-updater`.) It refreshes the updater and
+(Since 5.67.0 the Updates page of a server whose updater is older than 5.65.1 gives this command with the version you are about to install, for example `--version 5.67.0`, and the installer form for how the server was installed. Any release from 5.65.1 on carries the fix, so use the version the page names. From a checkout: unpack the 5.65.1 release and run `sudo bash server/install.sh --refresh-updater`.) It refreshes the updater and
 touches no data. The Updates page of a 5.64.0 server does not show this step (it still runs the 5.64.0 code), so do it by hand
 before you upgrade. If you did not refresh and the upgrade stopped, run `sudo ocw-updater clear-failure` and apply again: the retry
 passes because the events are then already sealed. A server that is already on 5.65.0 or newer does not need this step.
@@ -229,6 +229,21 @@ If you run `sudo server/install.sh --refresh-updater` by hand from the cached re
 Then `sudo ocw-updater clear-failure` and upgrade again. Do not run `sudo server/install.sh` without `--refresh-updater`: that is a full reinstall.
 The refresh touches no data. A server installed before 5.63.0 did not record how it was installed, so its report names both commands; the next
 refresh records it. `sudo ocw-updater status` shows "installer X (method)" on its updater line.
+
+### The updater refreshes its own units and command
+
+After a manual refresh (the commands above),  the units, the `ocw-updater` command and the updater's own code are the new release's, and later releases that only
+change those files (and keep every sandbox setting as strict or stricter) need no manual step: the updater refreshes them itself, records it in
+the audit log and the upgrade report, and undoes it if anything fails. A release that adds a unit, loosens a sandbox or changes anything else the
+installer does will still ask for the command above. To keep the updater from ever changing these files by itself, run the installer with
+`--no-self-refresh`; `ocw-updater status` shows the switch.
+
+**Where you see it.** The approval screen's preflight list has a line when the release changes the updater's own files: either "the updater does it itself after the upgrade has passed its health checks", or "needs installer version X or newer" with the exact command for how the server was installed (and the Upgrade button stays off until you have run it). If a refresh fails or is skipped, the upgrade still finishes; the Updates page shows "The updater's own files are older than this release needs" with `sudo ocw-updater refresh-updater` (and the installer command if that is refused), System health shows an Updater files warning, and `ocw-updater status` says so, until a refresh succeeds.
+
+**What changes for the command line.** `ocw-updater` starts the updater in a clean environment. The update check and the key tools
+(`check`, `enable-check`, `disable-check`, `verify`, `audit`, `keys`) run as the application's account and read their settings (the update
+channel, the mirror, the revocation address, the certificate file) from the application's own settings file, as the service does, not from the
+environment you run them in; only the proxy settings (`https_proxy`, `http_proxy`, `no_proxy` and their upper-case forms) still pass through.
 
 ### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 
@@ -497,6 +512,12 @@ anyone asks. From 5.60.0 its first file is the [upgrade report](#read-the-upgrad
 
 The installer adds `ocw-stage@.service` (downloads and unpacks as an unprivileged account; optional proxy settings in
 `/etc/ocw-updater.env`), `ocw-upgrade.path` and `ocw-upgrade.service` (root: activate, roll back, resume after a crash).
+
+**Start limits on older systemd.** The path unit sets `TriggerLimitIntervalSec=` and `TriggerLimitBurst=`, and `ocw-upgrade.service` sets
+`StartLimitIntervalSec=120` and `StartLimitBurst=30`, so a burst of requests can never trip systemd's default limit and leave the service failed.
+systemd 249 (Ubuntu 22.04) does not know the two `[Path]` keys and logs "Unknown key name 'TriggerLimitIntervalSec' in section 'Path', ignoring" at every
+`daemon-reload`. That is harmless: the limit that matters is the one on the service, which every supported systemd honours, and the path unit then
+uses systemd's own default trigger limit. Newer systemd versions apply both.
 
 ## Upgrade a computer install
 

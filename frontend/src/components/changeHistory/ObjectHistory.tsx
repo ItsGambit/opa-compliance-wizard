@@ -16,8 +16,9 @@ import { CopyButton } from './CopyButton'
 import { DiffGrid, DiffLegend } from './DiffGrid'
 import { EvidenceBlock } from './EvidenceBlock'
 import { ExportInfoDialog } from './ExportInfoDialog'
+import { ReadUntil, UnreadLogNote } from './UnreadLogNote'
 import { VersionRail, type RailState } from './VersionRail'
-import { describeOps, eventWords, exactTime, plural, sectionLabel, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
+import { describeOps, eventWords, exactTime, noEventLines, plural, sectionLabel, shortTime, soFar, utcText, windowText, zoneLabel } from '../../utils/changeHistory'
 
 /** One object's history: versions on the left, what changed between two of them on the right. On a phone the changes come first and the versions after. */
 export function ObjectHistory({ environment, object, version, onBack }: { environment: string; object: { type: string; id: string }; version?: number | null; onBack: () => void }) {
@@ -132,6 +133,8 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
         <ExportInfoDialog open={infoOpen} onOpenChange={setInfoOpen} returnFocusRef={exportRef} />
       </header>
 
+      <UnreadLogNote rows={rows} running={running} onSync={() => void start(['log'])} />
+
       {unknownNow.length > 0 && (
         <Note tone="warn" role="status">
           <strong>{unknownNow.map(sectionLabel).join(', ').replace(/^./, c => c.toUpperCase())} were not fully read in at least one read.</strong> A change to a part that was not read is shown as one net change since the last full read, and OCW says it cannot tell when in that time it happened. A partial read is never shown as a removal.
@@ -202,33 +205,70 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
 }
 
 function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }) {
-  const people = Array.from(new Set(version.events.map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
+  const own = version.events.filter(e => !e.belongs_to)
+  const people = Array.from(new Set(version.events.filter(e => (e.position ?? 'in_window') === 'in_window').map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
   const heading = `System Log events for this ${noun}, ${windowText(version.window_from, version.seen_at)}, ${zoneLabel()}`
+  const inWindowShown = version.events.filter(e => (e.position ?? 'in_window') === 'in_window').length
+  const outside = own.some(e => e.position === 'margin_before' || e.position === 'margin_after')
+  const elsewhere = version.events.some(e => e.belongs_to)
+  const partial = soFar(version)
   return (
     <section className="card p-4" aria-labelledby="ch-events">
       <h2 id="ch-events" className="text-sm font-semibold text-text">{heading}</h2>
       {version.events_total ? (
+        <p className="mt-1 text-[0.8125rem] text-text"><strong>{partial ? 'So far, ' : ''}{plural(version.events_total, 'event')} name{version.events_total === 1 ? 's' : ''} this {noun} in this window{people.length === 1 ? ', by one person' : people.length > 1 ? `, by ${people.length} people` : ''}.</strong> Okta does not say which field each event changed.{version.events_capped ? ' There are more events than OCW lists here.' : ''}</p>
+      ) : (
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{noEventCard(version)}</p>
+      )}
+      {partial && version.events_total > 0 && (
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{version.coverage?.state === 'unknown' ? 'OCW has no record of reading the System Log for this window.' : partlyRead(version)}</p>
+      )}
+      {version.events.length > 0 && (
         <>
-          <p className="mt-1 text-[0.8125rem] text-text"><strong>{plural(version.events_total, 'event')} name{version.events_total === 1 ? 's' : ''} this {noun}{people.length === 1 ? ', by one person' : people.length > 1 ? `, by ${people.length} people` : ''}.</strong> Okta does not say which field each event changed.{version.events_capped ? ' There are more events than OCW lists here.' : ''}</p>
+          {(outside || elsewhere) && (
+            <p className="mt-1 text-xs text-text-faint">Events up to 5 minutes outside the window are listed too, marked as before or after it, because Okta’s event time and OCW’s read time can differ. They are not in the count above.{elsewhere ? ' An event that falls inside another change’s window is marked as probably belonging to that change and is counted there.' : ''}</p>
+          )}
           <div className="mt-3 overflow-x-auto" role="region" aria-label="System Log events, scrolls sideways" tabIndex={0}>
             <table className="w-full min-w-[34rem] text-left text-sm">
               <thead><tr className="border-b border-border bg-bg-subtle text-[0.8125rem] text-text-dim"><th scope="col" className="px-3 py-2 font-semibold">Time</th><th scope="col" className="px-3 py-2 font-semibold">Event</th><th scope="col" className="px-3 py-2 font-semibold">Actor</th><th scope="col" className="px-3 py-2 font-semibold">Result</th></tr></thead>
               <tbody>{version.events.map(e => <EventRow key={e.uuid} e={e} />)}</tbody>
             </table>
           </div>
-          {version.events_total > version.events.length && <p className="mt-2 text-xs text-text-faint">Showing the {version.events.length} newest of {version.events_total}.</p>}
+          {version.events_total > inWindowShown && <p className="mt-2 text-xs text-text-faint">Showing the {inWindowShown} newest of {version.events_total} in this window.</p>}
         </>
-      ) : (
-        <p className="mt-1 text-[0.8125rem] text-text-dim">{version.events_reason?.text ?? "No event found in OCW's archive for this window."}</p>
       )}
     </section>
   )
 }
 
+function partlyRead(v: HistoryVersion) {
+  const ru = v.coverage?.read_until, wf = v.window_from
+  // a finished read that stopped before this window starts, while OCW still holds events from it (a pass that stopped early)
+  if (ru && wf && Date.parse(ru) < Date.parse(wf)) return <>OCW holds some events from this window, but a finished read of the System Log reached only <ReadUntil iso={ru} />. Sync the System Log to look for the rest.</>
+  return <>Partly read: the System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />; this window ends at <time dateTime={v.seen_at} title={utcText(v.seen_at)}>{shortTime(v.seen_at)}</time>. Sync the System Log to look for the rest.</>
+}
+
+/** The line for a window with no event inside it. A window the System Log was not read for says so first, in the viewer's own time. */
+function noEventCard(v: HistoryVersion) {
+  const state = v.coverage?.state
+  if (state === 'not_read') return <>Not read yet. The System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />, before this window starts. Sync the System Log to look for events in it.</>
+  if (state === 'partial') return partlyRead(v)
+  if (state === 'unknown') return 'OCW has no record of reading the System Log for this window. Sync the System Log to look for events in it.'
+  const lines = noEventLines(v)
+  return lines.reason ? `${lines.head}. ${lines.reason}` : `${lines.head}.`
+}
+
+function positionNote(e: HistoryEvent): string | null {
+  if (e.belongs_to) return `Probably belongs to v${e.belongs_to.number}`
+  if (e.position === 'margin_before') return 'Just before this window'
+  if (e.position === 'margin_after') return 'Just after this window'
+  return null
+}
+
 function EventRow({ e }: { e: HistoryEvent }) {
   return (
     <tr className="border-b border-border-sub align-top">
-      <td className="px-3 py-2 whitespace-nowrap" title={exactTime(e.published)}>{shortTime(e.published)}</td>
+      <td className="px-3 py-2 whitespace-nowrap" title={exactTime(e.published)}>{shortTime(e.published)}{positionNote(e) && <div className="text-xs text-text-dim">{positionNote(e)}</div>}</td>
       <td className="px-3 py-2"><div>{eventWords(e)}</div><code className="font-mono text-xs text-text-dim">{e.event_type}</code>
         {e.change_details && e.change_details.length > 0 && (
           <details className="mt-1 text-xs text-text-dim"><summary className="cursor-pointer font-medium text-accent-text">Okta’s change details</summary>

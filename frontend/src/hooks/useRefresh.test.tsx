@@ -34,6 +34,14 @@ describe('refresh watcher and actions', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 
+  it('a System Log only sync says it reads only the System Log', async () => {
+    const spy = vi.spyOn(toasts, 'toast')
+    vi.mocked(startRefresh).mockResolvedValue({ started: true, already_running: false, job_id: 'j2' })
+    const { result } = renderHookWithClient(() => useRefreshActions('dev'))
+    await act(async () => { await result.current.start(['log']) })
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ title: 'Refresh started', description: 'It syncs the System Log only. You can keep working.' }))
+  })
+
   it('an already running refresh is attached to and the toast says so (never a second job)', async () => {
     const spy = vi.spyOn(toasts, 'toast')
     vi.mocked(startRefresh).mockResolvedValue({ started: false, already_running: true, job_id: 'j0' })
