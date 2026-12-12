@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadChangeHistory, fetchChangeHistory, fetchChangeHistoryDiff, fetchChangeHistoryObject, fetchChangeHistoryStatus, fetchEnvironments, rebuildChangeHistory } from '../../api/client'
+import { useRefreshActions } from '../../hooks/useRefresh'
 import { renderWithClient } from '../../test/renderWithClient'
 import { diff, feed, objectResponse, row, strip, version } from '../../test/changeHistoryFixtures'
 import { EMPTY_HISTORY_ROUTE } from '../../utils/route'
@@ -13,7 +14,7 @@ vi.mock('../../api/client', () => ({
   fetchEnvironments: vi.fn(), fetchChangeHistory: vi.fn(), fetchChangeHistoryObject: vi.fn(), fetchChangeHistoryDiff: vi.fn(), fetchChangeHistoryStatus: vi.fn(),
   downloadChangeHistory: vi.fn(), rebuildChangeHistory: vi.fn(),
 }))
-vi.mock('../../hooks/useRefresh', () => ({ useRefreshActions: () => ({ start: vi.fn().mockResolvedValue(null), stop: vi.fn() }), useRefreshStatus: () => ({ data: { status: 'idle' } }) }))
+vi.mock('../../hooks/useRefresh', () => ({ useRefreshActions: vi.fn(() => ({ start: vi.fn().mockResolvedValue(null), stop: vi.fn() })), useRefreshStatus: () => ({ data: { status: 'idle' } }) }))
 vi.mock('../Select', async () => ({ Select: (await import('../../test/MockSelect')).MockSelect }))
 
 const mocked = <T extends (...a: never[]) => unknown>(f: T) => f as unknown as ReturnType<typeof vi.fn>
@@ -23,6 +24,42 @@ beforeEach(() => {
   mocked(fetchEnvironments).mockResolvedValue({ active: 'dev', environments: {} })
   mocked(fetchChangeHistory).mockResolvedValue(feed([row(), row({ version_id: 2, object_type: 'okta_app', object_label: 'Okta app', object_id: '0oaWIKI000000001', name: 'Wiki', change: 'removed', what_changed: 'No longer in Okta’s list', events: [], events_total: 0, events_reason: { code: 'none', text: "No event found in OCW's archive. The System Log sync had a gap." } })], { strip: strip({ gaps: [{ kind: 'okta_policies', at: '2026-12-09T14:02:00.000Z', status: 'error', error_code: 'rate_limited' }] }) }))
   mocked(fetchChangeHistoryStatus).mockResolvedValue({ state: 'ready', kinds: {}, counts: { objects: 12, versions: 9, pruned: 0, items: 14 }, updated_at: '2026-12-10T14:03:00.000Z', settings: { versions_kept: 5, user_history: 1, user_floor_snapshot_id: 0, curated_since: null, prune_pending: 0 } })
+})
+
+describe('the System Log coverage and the event margin (5.67.0)', () => {
+  const READ_UNTIL = '2026-12-10T10:44:00.000Z'
+  it('says not read yet instead of no event found, and offers to sync the System Log only', async () => {
+    const start = vi.fn().mockResolvedValue(null)
+    vi.mocked(useRefreshActions).mockReturnValue({ start, stop: vi.fn() })
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events: [], events_total: 0, coverage: { state: 'not_read', read_until: READ_UNTIL },
+      events_reason: { code: 'not_read', text: 'Not read yet: the System Log has been read up to 2026-12-10 10:44 UTC. Sync now to look for events in this window.' } })]))
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    expect(await screen.findByText(/Not read yet: the System Log has been read up to 2026-12-10 10:44 UTC/)).toBeTruthy()
+    expect(screen.queryByText("No event found in OCW's archive")).toBeNull()
+    expect(screen.getByText(/The changes after that time show/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sync the System Log now' }))
+    expect(start).toHaveBeenCalledWith(['log'])
+  })
+
+  it('shows no note when every window was read', async () => {
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ coverage: { state: 'read', read_until: READ_UNTIL } })]))
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    await screen.findByText('Rules: 1 added, 1 changed')
+    expect(screen.queryByRole('button', { name: 'Sync the System Log now' })).toBeNull()
+  })
+
+  it('labels margin events and the one that probably belongs to another change, and counts only the window', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 3, number: 3, events_total: 1, events_margin_total: 1, events_elsewhere_total: 1, events: [
+      { uuid: 'in', event_type: 'policy.rule.add', published: '2026-12-09T17:14:00.000Z', actor: 'Morgan Lee', actor_login: 'morgan.lee@example.com', outcome: 'SUCCESS', position: 'in_window' },
+      { uuid: 'after', event_type: 'policy.rule.update', published: '2026-12-10T14:04:00.000Z', actor: null, actor_login: 'a@example.com', outcome: 'SUCCESS', position: 'margin_after' },
+      { uuid: 'prev', event_type: 'policy.rule.deactivate', published: '2026-12-08T14:00:00.000Z', actor: null, actor_login: 'b@example.com', outcome: 'SUCCESS', position: 'margin_before', belongs_to: { number: 2, version_id: 2 } },
+    ] })] }))
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    expect(await screen.findByText('1 event names this policy in this window, by one person.')).toBeTruthy()
+    expect(screen.getByText('Just after this window')).toBeTruthy()
+    expect(screen.getByText('Probably belongs to v2')).toBeTruthy()
+    expect(screen.getByText(/Events up to 5 minutes outside the window are listed too/)).toBeTruthy()
+  })
 })
 
 describe('the feed', () => {
@@ -121,7 +158,7 @@ describe('one object', () => {
     expect(screen.getByText('Added at position 2')).toBeTruthy()
     expect(screen.getByRole('button', { name: /1 rule moved, not counted/ }).getAttribute('aria-expanded')).toBe('false')
     expect(mocked(fetchChangeHistoryDiff)).toHaveBeenCalledWith('dev', 'okta_policy', 'rstVPN0000000000001', { version: 3 })
-    expect(screen.getByText('2 events name this policy, by one person.')).toBeTruthy()
+    expect(screen.getByText('2 events name this policy in this window, by one person.')).toBeTruthy()
     expect(screen.getAllByText('Evidence for v3').length).toBeGreaterThan(0)
     expect(screen.getAllByRole('button', { name: 'Copy item hash' }).length).toBeGreaterThan(0)
     expect(screen.queryByText(/Verify/)).toBeNull()                                           // Verify is not part of this release

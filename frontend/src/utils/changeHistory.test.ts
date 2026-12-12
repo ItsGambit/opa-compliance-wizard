@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, noEventParts, plural, windowText, zoneLabel } from './changeHistory'
+import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, marginText, noEventHead, noEventParts, plural, unreadLogNote, windowText, zoneLabel } from './changeHistory'
 import { row } from '../test/changeHistoryFixtures'
 import { pickHistoryRoute, historyQueryString, parseRoute, routeToHash, EMPTY_HISTORY_ROUTE } from './route'
+
+describe('System Log coverage and the margin (5.67.0)', () => {
+  it('says what a window with no event means', () => {
+    expect(noEventHead(row({ coverage: { state: 'not_read', read_until: 'x' } }))).toBe('Not read yet')
+    expect(noEventHead(row({ coverage: { state: 'partial', read_until: 'x' } }))).toBe('Partly read')
+    expect(noEventHead(row({ coverage: { state: 'read', read_until: 'x' } }))).toBe('No event found in OCW’s archive')
+    expect(noEventHead(row())).toBe('No event found in OCW’s archive')
+  })
+  it('notes unread windows only when there are some', () => {
+    expect(unreadLogNote([row({ coverage: { state: 'read', read_until: 'x' } }), row({ coverage: { state: 'unknown', read_until: null } })])).toBeNull()
+    expect(unreadLogNote([row({ coverage: { state: 'not_read', read_until: 'r' } })])).toEqual({ readUntil: 'r', none: true })
+    expect(unreadLogNote([row({ coverage: { state: 'not_read', read_until: 'r' } }), row({ coverage: { state: 'partial', read_until: 'r' } })])?.none).toBe(false)
+  })
+  it('counts margin events apart', () => {
+    expect(marginText(row())).toBeNull()
+    expect(marginText(row({ events_margin_total: 1, events_elsewhere_total: 2 }))).toBe('1 event just outside this window; 2 events that probably belong to a neighbouring change')
+  })
+})
 
 describe('words', () => {
   it('names the actor and counts the events, never claims a field', () => {

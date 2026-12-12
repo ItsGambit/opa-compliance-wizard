@@ -206,10 +206,10 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
 
 function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }) {
   const own = version.events.filter(e => !e.belongs_to)
-  const people = Array.from(new Set(version.events.filter(e => e.position === 'in_window').map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
+  const people = Array.from(new Set(version.events.filter(e => (e.position ?? 'in_window') === 'in_window').map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
   const heading = `System Log events for this ${noun}, ${windowText(version.window_from, version.seen_at)}, ${zoneLabel()}`
-  const inWindowShown = version.events.filter(e => e.position === 'in_window').length
-  const outside = own.some(e => e.position !== 'in_window')
+  const inWindowShown = version.events.filter(e => (e.position ?? 'in_window') === 'in_window').length
+  const outside = own.some(e => e.position === 'margin_before' || e.position === 'margin_after')
   const elsewhere = version.events.some(e => e.belongs_to)
   const coverage = version.coverage
   return (
