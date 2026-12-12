@@ -31,7 +31,7 @@ export function UpdaterFilesNotice({ status }: { status: UpgradeStatus }) {
           ? options.map(o => (
             <div key={o.command} className="flex flex-col gap-1">
               {options.length > 1 && <span className="text-xs text-text-dim">If it was {o.when}{o.where ? `, ${o.where}` : ''}:</span>}
-              <CommandBlock label="Run the installer instead">{o.command}</CommandBlock>
+              <CommandBlock label={`Installer command, use it if the server was ${o.when}`}>{o.command}</CommandBlock>
               {options.length === 1 && o.where && <span className="text-xs text-text-dim">Run it {o.where}.</span>}
             </div>))
           : null}

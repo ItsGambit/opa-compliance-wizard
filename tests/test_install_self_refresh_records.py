@@ -54,3 +54,19 @@ def test_the_flags_are_refused_where_nothing_is_written(world):
     assert world.run().returncode == 0
     p = world.run("--uninstall", "--no-self-refresh", "--yes")
     assert p.returncode == 2 and "uninstall does not write" in (p.stdout + p.stderr)
+
+
+def test_the_installer_clears_an_unfinished_refresh_record_so_the_page_is_not_blocked(world, monkeypatch):
+    """--refresh-updater replaces the files itself, so the state a stopped refresh left must go with the journal (it paused page upgrades)."""
+    import os
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1]))
+    from server.updater import service, upgrade
+    Backend.version = "5.47.0"
+    assert world.run().returncode == 0
+    up = world.w / "var-lib" / "upgrade"
+    (up / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "helper_failed", "message": "x", "version": "5.47.0", "at": 1}))
+    monkeypatch.setenv("OPA_UPGRADE_DIR", str(up))
+    assert service.refresh_state()["unfinished"] is True
+    assert world.run("--refresh-updater").returncode == 0
+    assert not (up / "refresh-state.json").exists() and service.refresh_state() is None and upgrade.updater_files_view() is None

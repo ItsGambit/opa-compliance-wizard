@@ -11,7 +11,7 @@ export function ReadUntil({ iso }: { iso: string | null | undefined }) {
 
 /** Shown when the System Log has not been read up to the end of some window on the page: an empty events list there is not an answer. The button
  * reads the System Log only (the Okta policy and app read has its own button). */
-export function UnreadLogNote({ rows, running, onSync }: { rows: Pick<HistoryRow, 'coverage'>[]; running: boolean; onSync: () => void }) {
+export function UnreadLogNote({ rows, running, onSync }: { rows: Pick<HistoryRow, 'coverage' | 'events_total'>[]; running: boolean; onSync: () => void }) {
   const note = unreadLogNote(rows)
   if (!note) return null
   return (

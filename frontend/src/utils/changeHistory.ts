@@ -72,13 +72,14 @@ export function plural(n: number, one: string, many: string = `${one}s`): string
 /** The System Log events cell: "morgan.lee@example.com · 2 events", "a@example.com and 2 others · 15 events". */
 export function marginText(row: Pick<HistoryRow, 'events_margin_total' | 'events_elsewhere_total'>): string | null {
   const m = row.events_margin_total ?? 0, e = row.events_elsewhere_total ?? 0
-  const parts = [m ? `${plural(m, 'event')} just outside this window` : '', e ? `${plural(e, 'event')} that probably belong to a neighbouring change` : ''].filter(Boolean)
+  const parts = [m ? `${plural(m, 'event')} just outside this window` : '', e ? `${plural(e, 'event')} that probably belong${e === 1 ? 's' : ''} to a neighbouring change` : ''].filter(Boolean)
   return parts.length ? parts.join('; ') : null
 }
 
-/** The System Log was read only part of the way through this window: a count of events in it is a floor, not a total. */
+/** The System Log was not fully read for this window (partly read, not read yet, or no record of a read): a count of events in it is a floor, not a total. */
 export function soFar(row: Pick<HistoryRow, 'coverage'>): boolean {
-  return row.coverage?.state === 'partial'
+  const state = row.coverage?.state
+  return !!state && state !== 'read'
 }
 
 export function eventsText(row: Pick<HistoryRow, 'events' | 'events_total' | 'coverage'>): string | null {
@@ -112,10 +113,10 @@ export function noEventLines(row: Pick<HistoryRow, 'coverage' | 'events_margin_t
 }
 
 /** A note for a page that lists rows whose window the System Log was not read for (null when every window was read or the state is unknown). */
-export function unreadLogNote(rows: Pick<HistoryRow, 'coverage'>[]): { readUntil: string | null; none: boolean } | null {
+export function unreadLogNote(rows: Pick<HistoryRow, 'coverage' | 'events_total'>[]): { readUntil: string | null; none: boolean } | null {
   const bad = rows.filter(r => r.coverage?.state === 'not_read' || r.coverage?.state === 'partial')
   if (!bad.length) return null
-  return { readUntil: bad[0].coverage?.read_until ?? null, none: bad.every(r => r.coverage?.state === 'not_read') }
+  return { readUntil: bad[0].coverage?.read_until ?? null, none: bad.every(r => r.coverage?.state === 'not_read' && !r.events_total) }
 }
 
 /** "No event found in OCW's archive" and, on its own line, the reason the server gave. */

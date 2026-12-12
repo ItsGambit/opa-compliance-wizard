@@ -1206,6 +1206,8 @@ render "$SOURCE_DIR/server/ocw-updater.sh" "$BIN_DIR/ocw-updater"
 own root:root 0755 "$BIN_DIR/ocw-updater"
 # the installer is authoritative: a plan or a journal left by an interrupted refresh described the files as they were before this run, so it goes
 rm -f "$OPT_DIR/updater/refresh/plan.json" "$OPT_DIR/updater/refresh/journal.json"
+# and the record of how that refresh ended: the installer just replaced the files itself, so a failed or unfinished record no longer describes them
+rm -f "$DATA_DIR/upgrade/refresh-state.json"
 if [ ! -f "$UPDATER_ENV" ]; then
   {
     echo "# Optional settings for the unprivileged staging step (ocw-stage@.service). No secrets here."

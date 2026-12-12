@@ -22,14 +22,20 @@ describe('System Log coverage and the margin (5.67.0)', () => {
     const r = row({ events_total: 1, events: [e('a', 'a@example.com', 'in_window'), e('b', 'b@example.com', 'margin_after')], coverage: { state: 'partial', read_until: 'x' } })
     expect(eventsText(r)).toBe('a@example.com · 1 event so far')
   })
+  it('hedges a count in every window that was not fully read, and keeps the "none" sentence for windows with no events', () => {
+    for (const state of ['not_read', 'unknown'] as const) expect(eventsText(row({ events_total: 2, events: [], coverage: { state, read_until: null } }))).toBe('2 events so far')
+    expect(eventsText(row({ events_total: 2, events: [], coverage: { state: 'read', read_until: 'x' } }))).toBe('2 events')
+    expect(unreadLogNote([row({ events_total: 2, coverage: { state: 'not_read', read_until: 'r' } })])?.none).toBe(false)
+  })
   it('notes unread windows only when there are some', () => {
     expect(unreadLogNote([row({ coverage: { state: 'read', read_until: 'x' } }), row({ coverage: { state: 'unknown', read_until: null } })])).toBeNull()
-    expect(unreadLogNote([row({ coverage: { state: 'not_read', read_until: 'r' } })])).toEqual({ readUntil: 'r', none: true })
-    expect(unreadLogNote([row({ coverage: { state: 'not_read', read_until: 'r' } }), row({ coverage: { state: 'partial', read_until: 'r' } })])?.none).toBe(false)
+    expect(unreadLogNote([row({ events_total: 0, coverage: { state: 'not_read', read_until: 'r' } })])).toEqual({ readUntil: 'r', none: true })
+    expect(unreadLogNote([row({ events_total: 0, coverage: { state: 'not_read', read_until: 'r' } }), row({ coverage: { state: 'partial', read_until: 'r' } })])?.none).toBe(false)
   })
   it('counts margin events apart', () => {
     expect(marginText(row())).toBeNull()
     expect(marginText(row({ events_margin_total: 1, events_elsewhere_total: 2 }))).toBe('1 event just outside this window; 2 events that probably belong to a neighbouring change')
+    expect(marginText(row({ events_elsewhere_total: 1 }))).toBe('1 event that probably belongs to a neighbouring change')
   })
 })
 

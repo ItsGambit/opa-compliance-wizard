@@ -884,6 +884,22 @@ def write_state(cfg, state, code, message, version, command=None):
 # The result codes that mean "files may be half-replaced and a record waits". The same list is on the application side (service.REFRESH_UNFINISHED).
 UNFINISHED_CODES = ("undo_failed", "helper_failed", "no_result", "internal_error", "corrupt")
 UNDONE_AFTER_INTERRUPT = "undone_after_interrupt"
+RECORD_CLEARED = "record_cleared"
+
+
+def clear_orphan_state(cfg):
+    """No journal exists but the state file still says a refresh did not finish (the installer removed the journal, or it was lost): rewrite it as a
+    plain, repairable note so the page stops blocking upgrades. Returns True when it rewrote one. Never raises."""
+    try:
+        with open(state_path(cfg), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        if not isinstance(doc, dict) or doc.get("code") not in UNFINISHED_CODES:
+            return False
+        write_state(cfg, "failed", RECORD_CLEARED, "The record of an interrupted refresh was gone, so it was cleared; the files were not checked.",
+                    doc.get("version") if isinstance(doc.get("version"), str) else None, command="sudo ocw-updater refresh-updater")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def note_recovery(cfg, what):

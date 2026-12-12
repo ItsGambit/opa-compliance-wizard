@@ -227,7 +227,16 @@ def _coverage(ctx, row):
         state = "not_read"
     else:
         state = "partial"
+    # a pass that stopped early, a reset followed by a re-read or a CSV import can leave events inside a window the watermark has not reached: the
+    # events are real, but the window is not fully read, so it counts as partly read and its counts are hedged
+    if state == "not_read" and (row.get("events_total") or 0) > 0:
+        state = "partial"
     return {"state": state, "read_until": wm}
+
+
+def _now_iso():
+    """The current time in the archive's timestamp form (a function so tests can fix it)."""
+    return audit_store._canonical_published(datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z")
 
 
 def _reason_context(environment_id):
@@ -238,8 +247,10 @@ def _reason_context(environment_id):
     state = audit_store.get_sync_state(environment_id) or {}
     # the newest event seen stays behind in a quiet org: the time a completed pass had read up to (5.67.0) counts too. A server that has not synced on
     # 5.67.0 yet has no such time and falls back to the watermark alone.
+    now_iso = _now_iso()
     marks = [audit_store._canonical_published(state.get(k)) for k in ("last_synced_at", "read_through") if state.get(k)]
-    watermark = max([x for x in marks if x], default=None)
+    # a read_through later than now cannot be true (a wrong clock, a bad import): it is ignored rather than trusted
+    watermark = max([x for x in marks if x and not (now_iso and x > now_iso)], default=None)
     return {"env": environment_id, "scope": (scope[0] if scope else "curated") or "curated", "oldest": oldest, "curated_since": settings.get("curated_since"),
             "watermark": watermark}
 
@@ -643,7 +654,7 @@ def export_object(environment_id, object_type, object_id):
                     "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
                     "differ); one that lies inside another change's window has belongs_to and is counted there, not here. "
                     "system_log_coverage says whether OCW had read the System Log for the window: read, partial or not_read (then an empty list says nothing about what "
-                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read."
+                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read. When system_log_coverage is not read, events_total is a count so far, not a total."
                     + (f" Only the newest {len(versions):,} of {len(hist['versions']):,} versions are in this file." if len(hist["versions"]) > len(versions) else "")}
 
 
@@ -672,11 +683,12 @@ def _csv_events_text(r):
         return (r["events_reason"] or {}).get("text", "")
     names = sorted({e["actor_login"] for e in r["events"] if e.get("position") == "in_window" and e.get("actor_login")})
     n = r["events_total"]
+    so_far = " so far" if (r.get("coverage") or {}).get("state", "read") != "read" else ""      # the log was not fully read for this window: a floor, not a total
     if len(names) == 1:
-        return f"{names[0]} · {n} event(s)"
+        return f"{names[0]} · {n} event(s){so_far}"
     if names:
-        return f"{names[0]} and {len(names) - 1} others · {n} events"
-    return f"{n} event(s)"
+        return f"{names[0]} and {len(names) - 1} others · {n} events{so_far}"
+    return f"{n} event(s){so_far}"
 
 
 def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None, to=None):

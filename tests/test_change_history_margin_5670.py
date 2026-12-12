@@ -219,3 +219,39 @@ def test_the_margin_lower_edge_is_exactly_five_minutes_before(db):
 def test_the_cap_note_counts_past_a_million_as_more_than():
     note = rd.csv_cap_note(rd.FEED_TOTAL_EXPORT_CAP + 1, 5)
     assert "of more than 1,000,000 rows" in note
+
+
+# ---- N2: a window the watermark has not reached can still hold stored events (a stopped pass, a re-read, an import) -----------------------------------
+def _stopped_pass(db):
+    _history()
+    _watermark("2026-12-02T05:00:00.000Z")                                     # before the v3 window
+    _event("ev1", "policy.rule.add", "2026-12-03T05:00:00.000Z", P1)
+    _event("ev2", "policy.rule.add", "2026-12-03T05:30:00.000Z", P1)
+
+
+def test_a_not_read_window_with_stored_events_is_partly_read_and_its_count_is_hedged(db):
+    _stopped_pass(db)
+    hist = rd.object_history(ENV, "okta_policy", P1)
+    v3 = _version(hist, 3)
+    assert v3["coverage"]["state"] == "partial" and v3["events_total"] == 2
+    csv_rows = list(rd.iter_feed_csv_rows(ENV, frm="2026-11-01T00:00:00.000Z", to="2026-12-31T00:00:00.000Z"))
+    assert any("2 events so far" in r[8] or "2 event(s) so far" in r[8] for r in csv_rows)
+    exported = rd.export_object(ENV, "okta_policy", P1)
+    assert next(v for v in exported["versions"] if v["number"] == 3)["system_log_coverage"]["state"] == "partial"
+    assert "a count so far" in exported["note"]
+
+
+def test_a_not_read_window_with_no_events_stays_not_read_and_an_unknown_one_keeps_its_state(db):
+    _history()
+    _watermark("2026-12-02T05:00:00.000Z")
+    assert _version(rd.object_history(ENV, "okta_policy", P1), 3)["coverage"]["state"] == "not_read"
+
+
+def test_a_read_through_later_than_now_is_ignored(db, monkeypatch):
+    _history()
+    monkeypatch.setattr(rd, "_now_iso", lambda: "2026-12-12T00:00:00.000Z")
+    _watermark(day(1))
+    _read_through("2026-12-20T00:00:00.000Z")                                  # in the future: a wrong clock or a bad import
+    assert _version(rd.object_history(ENV, "okta_policy", P1), 3)["coverage"]["state"] == "not_read"
+    _read_through("2026-12-11T00:00:00.000Z")
+    assert _version(rd.object_history(ENV, "okta_policy", P1), 3)["coverage"]["state"] == "read"

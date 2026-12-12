@@ -57,6 +57,14 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     expect(screen.getByText('2 System Log events so far')).toBeTruthy()          // in the version list
   })
 
+  it('hedges a window with no record of a read but with events', async () => {
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events_total: 1, coverage: { state: 'unknown', read_until: null },
+      events: [{ uuid: 'a', event_type: 'policy.rule.add', published: '2026-12-10T10:00:00.000Z', actor: null, actor_login: 'a@example.com', outcome: 'SUCCESS', position: 'in_window' }] })]))
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    expect(await screen.findByText('a@example.com · 1 event so far')).toBeTruthy()
+    expect(screen.getByText('No record of reading the System Log for this window.')).toBeTruthy()
+  })
+
   it('names no one from a margin event and says there is no event inside the window, without the "before Change history" reason', async () => {
     mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events_total: 0, events_margin_total: 1, coverage: { state: 'read', read_until: READ_UNTIL },
       events: [{ uuid: 'm', event_type: 'policy.rule.add', published: '2026-12-10T14:04:00.000Z', actor: null, actor_login: 'margin.person@example.com', outcome: 'SUCCESS', position: 'margin_after' }],

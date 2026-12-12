@@ -18,7 +18,7 @@ import { EvidenceBlock } from './EvidenceBlock'
 import { ExportInfoDialog } from './ExportInfoDialog'
 import { ReadUntil, UnreadLogNote } from './UnreadLogNote'
 import { VersionRail, type RailState } from './VersionRail'
-import { describeOps, eventWords, exactTime, noEventLines, plural, sectionLabel, shortTime, utcText, windowText, zoneLabel } from '../../utils/changeHistory'
+import { describeOps, eventWords, exactTime, noEventLines, plural, sectionLabel, shortTime, soFar, utcText, windowText, zoneLabel } from '../../utils/changeHistory'
 
 /** One object's history: versions on the left, what changed between two of them on the right. On a phone the changes come first and the versions after. */
 export function ObjectHistory({ environment, object, version, onBack }: { environment: string; object: { type: string; id: string }; version?: number | null; onBack: () => void }) {
@@ -211,7 +211,7 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
   const inWindowShown = version.events.filter(e => (e.position ?? 'in_window') === 'in_window').length
   const outside = own.some(e => e.position === 'margin_before' || e.position === 'margin_after')
   const elsewhere = version.events.some(e => e.belongs_to)
-  const partial = version.coverage?.state === 'partial'
+  const partial = soFar(version)
   return (
     <section className="card p-4" aria-labelledby="ch-events">
       <h2 id="ch-events" className="text-sm font-semibold text-text">{heading}</h2>
@@ -221,7 +221,7 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
         <p className="mt-1 text-[0.8125rem] text-text-dim">{noEventCard(version)}</p>
       )}
       {partial && version.events_total > 0 && (
-        <p className="mt-1 text-[0.8125rem] text-text-dim">{partlyRead(version)}</p>
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{version.coverage?.state === 'unknown' ? 'OCW has no record of reading the System Log for this window.' : partlyRead(version)}</p>
       )}
       {version.events.length > 0 && (
         <>
@@ -250,6 +250,7 @@ function noEventCard(v: HistoryVersion) {
   const state = v.coverage?.state
   if (state === 'not_read') return <>Not read yet. The System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />, before this window starts. Sync the System Log to look for events in it.</>
   if (state === 'partial') return partlyRead(v)
+  if (state === 'unknown') return 'OCW has no record of reading the System Log for this window. Sync the System Log to look for events in it.'
   const lines = noEventLines(v)
   return lines.reason ? `${lines.head}. ${lines.reason}` : `${lines.head}.`
 }

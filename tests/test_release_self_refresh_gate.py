@@ -337,7 +337,7 @@ def test_the_real_tree_passes_the_install_sh_classification_gate():
             pytest.fail("no release tags are visible in CI: check out with fetch-depth 0")
         pytest.skip("no release tags in this checkout")
     names = set(tool.INSTALLER_FILES) | set(tool.UPDATER_FILES) | {
-        p.relative_to(REPO).as_posix() for p in (REPO / "server").glob("*.service")}
+        p.relative_to(REPO).as_posix() for pat in ("ocw-*.service", "ocw-*.path", "ocw-*.timer") for p in (REPO / "server").glob(pat)}
     files = {n: (0o644, (REPO / n).read_bytes()) for n in names if (REPO / n).is_file()}
     operator = tool._install_sh_operator_version(REPO, files, version)       # raises ReleaseError when the build would stop
     assert operator is not None and tuple(map(int, operator.split("."))) <= tuple(map(int, version.split(".")))

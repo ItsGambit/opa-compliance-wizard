@@ -45,8 +45,10 @@ def test_a_helper_killed_part_way_then_undone_by_the_retry_is_not_unfinished(m, 
     st = rf.read_state(m.cfg())
     assert st["state"] == "failed" and st["code"] == rf.UNDONE_AFTER_INTERRUPT
     assert rf.journal_state(m.cfg()) == "none" and snapshot(m) == before and rf.blocks_apply(m.cfg()) is None
+    skipped = [e for e in m.audit_actions() if e["action"] == "upgrade.step" and e["details"].get("step") == "updater_refresh_skipped"][-1]["details"]["detail"]
+    assert "undone_after_interrupt" in skipped and "first run ended as" in skipped      # the audit trail keeps the original failure code
     v = view(m, monkeypatch)
-    assert v["unfinished"] is False and "interrupted" in v["reason"] and "undone" in v["reason"]
+    assert v["unfinished"] is False and "interrupted" in v["reason"] and "put back" in v["reason"]
 
 
 def test_recover_that_undoes_rewrites_the_state_and_cleaned_marks_it_ok(m, monkeypatch, capsys):
@@ -88,3 +90,21 @@ def test_boot_recovery_rewrites_the_state_when_it_undoes(m, monkeypatch):
     assert act.run(m.cfg(), m.host) == 0
     assert rf.journal_state(m.cfg()) == "none"
     assert rf.read_state(m.cfg())["code"] == rf.UNDONE_AFTER_INTERRUPT and view(m, monkeypatch)["unfinished"] is False
+
+
+def test_recover_with_no_journal_clears_a_state_the_installer_left_unfinished(m, monkeypatch, capsys):
+    """The installer removes the journal and plan; a failed/unfinished state used to stay and block page upgrades."""
+    set_cfg(m, install_sh_version="5.46.0")
+    rf.write_state(m.cfg(), "failed", "helper_failed", "x", "5.47.0", command="c")
+    rf.remove_quietly(rf.plan_path(m.cfg())); rf.remove_quietly(rf.journal_path(m.cfg()))
+    assert view(m, monkeypatch)["unfinished"] is True
+    assert ocw_cli.main(["refresh-updater", "--recover"], m.cfg(), m.host) == 0
+    out = capsys.readouterr().out
+    assert "no record of an interrupted refresh" in out and "files were not checked" in out
+    v = view(m, monkeypatch)
+    assert v["unfinished"] is False and v["state"] == "failed" and "cleared" in v["reason"]
+    assert ocw_cli.main(["refresh-updater", "--recover"], m.cfg(), m.host) == 0           # nothing left to clear: the plain answer
+    assert "Nothing to recover: no refresh was interrupted." in capsys.readouterr().out
+    rf.write_state(m.cfg(), "failed", "smoke_failed", "x", "5.47.0", command="c")         # a clean failure is left alone
+    assert ocw_cli.main(["refresh-updater", "--recover"], m.cfg(), m.host) == 0
+    assert view(m, monkeypatch)["reason"] == "the new ocw-updater command did not run"

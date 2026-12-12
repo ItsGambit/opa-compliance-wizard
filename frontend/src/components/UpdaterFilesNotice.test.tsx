@@ -56,7 +56,7 @@ describe('the Updates page and a refresh of the updater\'s own files', () => {
     expect(card.textContent).toMatch(/could not refresh its own files \(a unit did not load after the change\)\. Everything it tried was put back, so its files are as they were before the upgrade/)
     expect(screen.getByLabelText("Repair the updater's own files").textContent).toBe('sudo ocw-updater refresh-updater')
     expect(card.textContent).toMatch(/If that is refused, or says its record cannot be used, run the installer instead\. It touches no data/)
-    expect(screen.getByLabelText('Run the installer instead').textContent).toBe('sudo bash get-ocw.sh --refresh-updater --version 5.48.0')   // a copyable box
+    expect(screen.getByLabelText('Installer command, use it if the server was installed with get-ocw.sh').textContent).toBe('sudo bash get-ocw.sh --refresh-updater --version 5.48.0')   // a copyable box
     expect(card.textContent).not.toContain('`')                                          // no literal backticks
     expect(card.textContent).not.toMatch(/sudo server\/install\.sh\b(?! --refresh)/)    // never the bare, full reinstall
   })

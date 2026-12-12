@@ -44,12 +44,15 @@ export function Spinner({ size = 14 }: { size?: number }) {
 /** Text with `command` spans (the server's fixed sentences use backticks) shown as code, never as literal backticks. */
 export function CodeText({ text }: { text: string }) {
   const parts = text.split(/`([^`]+)`/)
-  return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="font-mono text-[0.95em] text-text">{p}</code> : p))}</>
+  return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="inline-block max-w-full overflow-x-auto whitespace-nowrap align-bottom font-mono text-[0.95em] text-text">{p}</code> : p))}</>
 }
 
 export function CommandBlock({ children, label }: { children: string; label: string }) {
   return (
-    <code aria-label={label} className="block p-2 rounded bg-bg-elevated text-text break-all select-all font-mono text-xs">{children}</code>
+    <code aria-label={label} className="block p-2 rounded bg-bg-elevated text-text select-all font-mono text-xs">
+      {/* a line may break between words, never inside one: "--version" stays whole (a browser would otherwise break after the hyphens) */}
+      {children.split(' ').map((w, i) => <span key={i}>{i > 0 ? ' ' : ''}<span className="whitespace-nowrap">{w}</span></span>)}
+    </code>
   )
 }
 

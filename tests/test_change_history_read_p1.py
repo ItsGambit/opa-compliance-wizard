@@ -10,7 +10,9 @@ from test_change_history_engine_p1 import ENV, OTHER, P1, P2, A1, app, assignmen
 
 
 @pytest.fixture
-def db(tmp_audit_store, tmp_environments_file):
+def db(tmp_audit_store, tmp_environments_file, monkeypatch):
+    import change_history_read
+    monkeypatch.setattr(change_history_read, "_now_iso", lambda: "2027-06-01T00:00:00.000Z")     # the fixtures' dates sit around "now": fix it
     audit_store.run_migrations()
 
 
