@@ -40,8 +40,8 @@ from datetime import datetime, timedelta, timezone
 # ---------------------------------------------------------------------------
 # Compliance event-type mapping (Phase 1 of the plan). Entries were confirmed to exist via live probing against
 # real tenants (dev + a real production tenant), not assumed from the audit-requirements
-# guide, EXCEPT the 5.66.1 policy and rule types below, which come from Okta's published event-type list and are marked as such; which got many exact event names wrong (see plan for the full
-# guide-vs-reality comparison). Curated/allow-listed events are the ones
+# guide (which got many exact event names wrong; see the plan for the guide-vs-reality comparison), EXCEPT the 5.66.1 policy and
+# rule types below, which come from Okta's published event-type list and are marked as such. Curated/allow-listed events are the ones
 # that (a) never get pruned regardless of retention settings, and (b)
 # are what an "ingestion_scope=curated" sync actually writes.
 # ---------------------------------------------------------------------------

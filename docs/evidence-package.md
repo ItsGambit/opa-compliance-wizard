@@ -85,9 +85,9 @@ less, build a package for a shorter period; there is no redaction.
   the methodology note says so. The same applies to the old MFA Enforcement ("success and abandoned"), API Token Lifecycle
   ("service-account") and Policy Modifications ("global") text.
 - *Why does Policy Modifications show more rows for the same period than an older package?* From 5.66.1 it also lists policy update,
-  delete, activate, deactivate and overwrite and rule delete, activate and deactivate events. These have been kept since 5.65.0 (earlier
-  only where the archive kept all event types and retention had not removed them), so a package for a period from 5.65.0 on shows them
-  and an older package does not. For a period before 5.65.0, having no rows of these types does not show that none happened.
+  delete, activate, deactivate and overwrite and rule delete, activate and deactivate events. These have been kept since this server was upgraded to 5.65.0 or later (earlier
+  only where the archive kept all event types and retention had not removed them), so a package for a period after that upgrade shows them
+  and an older package does not. For a period before that upgrade, having no rows of these types does not show that none happened.
 - *Why do some cells start with an apostrophe?* They began with `=`, `+`, `-` or `@`; the apostrophe stops a spreadsheet program
   from running them as formulas. `events.ndjson` is the authoritative copy and has no apostrophe.
 - *Can we see a sample or the raw events?* `events.ndjson` has every event of the period exactly as stored, one per line.

@@ -223,7 +223,7 @@
       ],
       "known_limits": [
         "Shows that a change happened and who made it; it does not show that the change was approved or tested.",
-        "The update, delete, activate, deactivate and overwrite events and the rule delete, activate and deactivate events have been kept since 5.65.0 (earlier only where the archive kept all event types and retention had not removed them). For a period before that, having no rows of these types does not show that none happened. Only policy update has been seen in a real org; the others come from Okta's published event list and may have no rows until one occurs.",
+        "The update, delete, activate, deactivate and overwrite events and the rule delete, activate and deactivate events have been kept since this server was upgraded to 5.65.0 or later (earlier only where the archive kept all event types and retention had not removed them). For a period before that upgrade, having no rows of these types does not show that none happened. Only policy update has been seen in a real org; the others come from Okta's published event list and may have no rows until one occurs.",
         "Policy and rule events are listed for every policy type Okta logs under these event types, not only sign-on policies.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],

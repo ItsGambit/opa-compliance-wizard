@@ -111,8 +111,8 @@ Two reports are easy to misread, so they are spelled out here (5.66.1):
 - **Policy Modifications** lists Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite,
   and rule add, update, delete, activate and deactivate, plus policy mapping create. Before 5.66.1 it listed only creations, rule adds
   and updates, and mapping creations. The update, delete, activate, deactivate and overwrite events and the rule delete, activate and
-  deactivate events have been kept since 5.65.0 (earlier only where the archive kept all event types and retention had not removed
-  them), so for a period before that, having no rows of these types does not show that none happened. Only policy update has been seen
+  deactivate events have been kept since this server was upgraded to 5.65.0 or later (earlier only where the archive kept all event types and retention had not removed
+  them), so for a period before that upgrade, having no rows of these types does not show that none happened. Only policy update has been seen
   in a real org so far; a type that has not happened yet has no rows.
 
 Click any report card to open its detail view: a date-range filter and
