@@ -97,17 +97,18 @@ umask 022
 # install needs the new install.sh (docs/releasing.md).
 # 5.59.0 changed no updater unit, so the marker stays: install.sh now writes the managed service drop-in (open-file limit,
 # unbuffered logs) on a fresh install and --refresh-updater, which an existing install runs once when System health asks.
+# 5.67.0: a new unit (ocw-refresh.service) and the updater's own refresh; an existing install runs --refresh-updater once before it upgrades to 5.67.0.
 # 5.62.0: the `ocw-updater` command gains `addon` (install and remove the Folder Builder add-on, root only). The command line wrapper
 # is rendered by this script and is not self-updated, so an existing install runs --refresh-updater once before it upgrades to 5.62.0.
 # (The release tool would raise the minimum by itself, because the wrapper changed; the marker says so out loud.)
-OCW_INSTALL_SH_REQUIRED_SINCE="5.62.0"
+OCW_INSTALL_SH_REQUIRED_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_REQUIRED_SINCE"
 # Self-refresh classification (tools/release.py reads these two lines; docs/releasing.md). OPERATOR_SINCE: the newest release whose install.sh
 # change ONLY a real `install.sh --refresh-updater` run can apply (a new directory, owner, account, sudoers line, a unit added or removed, anything
 # beyond replacing the units and the command). An updater that can refresh its own files refuses a release only while the version this script
 # last recorded is older than that. A release whose install.sh differs from the previous tag must either raise this marker to its own version or
 # state, with the hash of exactly these bytes, that no operator is needed (NO_OPERATOR_ACTION); the build stops otherwise.
-OCW_INSTALL_SH_OPERATOR_SINCE="5.62.0"
+OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_OPERATOR_SINCE"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"

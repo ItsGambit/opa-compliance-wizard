@@ -2,6 +2,8 @@
 manifest fields, and the updater's two-record decision table."""
 import hashlib
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -318,3 +320,34 @@ def test_install_sh_keeps_the_switch_and_both_records_and_has_the_flags():
     text = (REPO / "server" / "install.sh").read_text()
     assert "--no-self-refresh" in text and "--self-refresh" in text and '"self_refresh"' in text and "updater_files_version" in text
     assert 'cfg["updater_files_version"] = version' in text
+
+
+# ---- the real tree: the classification gate must pass for the version in the tree, before release day --------------------------
+def _release_tool_real():
+    from test_updater_hardening import _release_tool
+    return _release_tool()
+
+
+def test_the_real_tree_passes_the_install_sh_classification_gate():
+    tool = _release_tool_real()
+    version = re.search(r'^SCRIPT_VERSION = "([^"]+)"', (REPO / "create_secret_folders.py").read_text(), re.M).group(1)
+    tags = subprocess.run(["git", "-C", str(REPO), "tag", "--list", "v*"], capture_output=True, text=True).stdout.split()
+    if not tags:
+        if os.environ.get("CI"):
+            pytest.fail("no release tags are visible in CI: check out with fetch-depth 0")
+        pytest.skip("no release tags in this checkout")
+    names = set(tool.INSTALLER_FILES) | set(tool.UPDATER_FILES) | {
+        p.relative_to(REPO).as_posix() for p in (REPO / "server").glob("*.service")}
+    files = {n: (0o644, (REPO / n).read_bytes()) for n in names if (REPO / n).is_file()}
+    operator = tool._install_sh_operator_version(REPO, files, version)       # raises ReleaseError when the build would stop
+    assert operator is not None and tuple(map(int, operator.split("."))) <= tuple(map(int, version.split(".")))
+
+
+def test_min_python_in_the_manifest_is_a_dotted_string_and_the_real_tree_has_one():
+    tool = _release_tool_real()
+    files = {"server/updater/upgrade.py": (0o644, b"_PY_MIN = (3, 9, 2)\n")}
+    assert tool._min_python(files) == "3.9.2"
+    assert isinstance(tool._min_python(files), str) and re.fullmatch(r"\d+\.\d+\.\d+", tool._min_python(files))
+    assert tool._min_python({}) is None
+    real = {"server/updater/upgrade.py": (0o644, (REPO / "server/updater/upgrade.py").read_bytes())}
+    assert re.fullmatch(r"\d+\.\d+\.\d+", tool._min_python(real))
