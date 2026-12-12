@@ -59,7 +59,7 @@ nothing on the server.
 - The **verifier's sha256**, authoritative in the signed release (`manifest.json`, `verifier_sha256`), its release notes and the
   signing-key page (not the package), so the auditor can check the checking program before running it. The package also holds a
   copy of the program and its sha256 on the cover sheet; those are conveniences that came from the same place as the package and
-  prove nothing about themselves.
+  show nothing about themselves.
 - The package's **sha256** and **chain head**, from the page or the build log, by a different route than the file (for example by
   email, with the file shared another way).
 - Your own statement of the period, the environment and what you want the auditor to see. The package does not make claims for you.
@@ -78,6 +78,13 @@ less, build a package for a shorter period; there is no redaction.
 - *What does "proposed" mean?* The criteria are this project's suggestion, not reviewed by an auditor. Ask them how they map their
   own controls, and use the methodology note of each report (`methodology/`) to explain how rows are chosen and what each report
   cannot show.
+- *An older package says Session Activity is "successful sign-ins only" and "across all apps". Is that right?* No. Packages and exports
+  built before 5.66.1 carried that sentence, but the report has always held every outcome, failed sign-ins included, and only Okta sign-in
+  session starts and OPA web-session token issuance (not sign-ins to individual apps). Use the Outcome column to separate successful and
+  failed rows. From 5.66.1 the methodology note says so.
+- *Why does Policy Modifications show more rows for the same period than an older package?* From 5.66.1 it also lists policy update,
+  delete, activate, deactivate and overwrite and rule delete, activate and deactivate events. They were already archived, so a package
+  built now for an earlier period includes them; an older package does not.
 - *Why do some cells start with an apostrophe?* They began with `=`, `+`, `-` or `@`; the apostrophe stops a spreadsheet program
   from running them as formulas. `events.ndjson` is the authoritative copy and has no apostrophe.
 - *Can we see a sample or the raw events?* `events.ndjson` has every event of the period exactly as stored, one per line.

@@ -527,7 +527,7 @@ def test_report_wording_has_no_forbidden_claims_and_says_what_pass_does_not_prov
     low = out.lower()
     for word in FORBIDDEN + ("tamper",):
         assert word not in low
-    assert "not signed" in low and "does not prove" in low and "build log" in low
+    assert "not signed" in low and "does not show" in low and "build log" in low
     for path in (VERIFIER, os.path.join(ROOT, "docs", "evidence-package-format.md")):
         text = open(path).read().lower()
         for word in FORBIDDEN + ("tamper",):

@@ -99,6 +99,18 @@ been reviewed by an auditor, and the report's detail view says so next to the
 criteria it lists. The three groups above come from the first criterion
 listed for each report.
 
+Two reports are easy to misread, so they are spelled out here (5.66.1):
+
+- **Session Activity** lists Okta sign-in session starts (`user.session.start`) with **every outcome**: failed sign-ins are rows too,
+  and the Outcome column tells them apart. It also lists OPA web-session token issuance. It does not list sign-ins to individual apps
+  (single sign-on events). The Overview's sign-in figures count successful sign-ins only, so they are lower than this report's row count.
+  Evidence packages and exports built before 5.66.1 described this report as "successful sign-ins only" and "across all apps"; the rows
+  were the same as now, so read the Outcome column.
+- **Policy Modifications** lists Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite,
+  and rule add, update, delete, activate and deactivate, plus policy mapping create. Before 5.66.1 it listed only creations, rule adds
+  and updates, and mapping creations; the other types were already archived (for Change history), so earlier periods show them too.
+  Only policy update has been seen in a real org so far; a type that has not happened yet has no rows.
+
 Click any report card to open its detail view: a date-range filter and
 a results table in the **four-field audit standard** — **User**,
 **Action**, **Timestamp**, **Affected Resource** — plus a color-coded

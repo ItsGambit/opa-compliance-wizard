@@ -35,9 +35,10 @@
       ],
       "known_limits": [
         "Revocations are not part of this report.",
+        "Administrator role grants made to groups, and custom role and resource set assignments, are not included; only the privilege grant event for a user account is.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Administrator privilege and role assignment grant events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers restricting privileged access and CC6.3 covers authorizing and modifying access; administrator privilege grants are the highest-risk access changes."
+      "methodology": "What it shows: Administrator privilege grant events for user accounts. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers restricting privileged access and CC6.3 covers authorizing and modifying access; administrator privilege grants are the highest-risk access changes."
     },
     "api_token_lifecycle": {
       "controls": [
@@ -51,7 +52,7 @@
         "Shows creation and revocation only; token use and expiry are not covered.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Service-account API token create and revoke events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security including credentials; API tokens are access credentials, so their creation and revocation are access-control events."
+      "methodology": "What it shows: Okta API token create and revoke events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security including credentials; API tokens are access credentials, so their creation and revocation are access-control events."
     },
     "credential_rotation": {
       "controls": [
@@ -83,7 +84,7 @@
         "Not a roster of current devices (see the live inventory in the Access Explorer).",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Okta-managed device enrollment, activation and user association. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security; the report manages points of access: enrolment and activation are the record of a device being registered."
+      "methodology": "What it shows: Okta-managed device enrollment, activation and user association. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 is the logical access criterion; the evidence this report holds is the record of devices being registered, activated and associated with users."
     },
     "jit_access_requests": {
       "controls": [
@@ -114,10 +115,10 @@
       ],
       "known_limits": [
         "Shows MFA events that happened, not which users were exempt from MFA by policy.",
-        "A sign-in that had no MFA challenge does not appear here; compare with Session Activity.",
+        "A sign-in that had no MFA challenge has no challenge row here. Where one is archived, its sign-on policy evaluation row shows that a policy was evaluated; the report does not show whether that evaluation required MFA. Compare with Session Activity.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Every MFA challenge (success and abandoned) and the sign-on policy evaluation that gates it. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security measures; the events show that MFA challenges occurred and that sign-on policy was evaluated; they do not show that MFA was required for every sign-in."
+      "methodology": "What it shows: Archived MFA challenge events, with every outcome (see the Outcome column), and the sign-on policy evaluation events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security measures; the events show that MFA challenges occurred and that sign-on policy was evaluated; they do not show that MFA was required for every sign-in."
     },
     "pam_client_enrollment": {
       "controls": [
@@ -143,6 +144,7 @@
       ],
       "known_limits": [
         "Shows that a reveal happened, never the password; the resource column names the account family.",
+        "Reveals of vaulted secrets are in PAM Secrets, not here.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: Password reveals for service accounts, shared credentials and vaulted server accounts. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers protecting credentials; a password reveal for a shared or service account is an access to a protected credential."
@@ -176,9 +178,10 @@
       ],
       "known_limits": [
         "Shows that a change happened and who made it; it does not show that the change was approved.",
+        "Deletions of an OPA security policy are not included; only create and update events are archived.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: OPA security policy create and update events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC8.1 covers tracking changes to system configuration; OPA security policy changes alter who may reach privileged resources."
+      "methodology": "What it shows: OPA security policy create and update events (deletions are not included). Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC8.1 covers tracking changes to system configuration; OPA security policy changes alter who may reach privileged resources."
     },
     "pam_secrets": {
       "controls": [
@@ -204,10 +207,11 @@
       ],
       "known_limits": [
         "The SSH login actor is the operating-system username, not the Okta identity; correlate with a nearby credential-issuance row to attribute a session to a person.",
+        "Only SSH logins are listed as logins; no login event for any other connection type is archived.",
         "Session content is not recorded.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Credential issuance and SSH logins to privileged servers. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 covers monitoring of system activity; credential issuance and SSH logins to privileged servers are the activity record for privileged sessions."
+      "methodology": "What it shows: Credential issuance and SSH logins to privileged servers (SSH logins only). Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 covers monitoring of system activity; credential issuance and SSH logins to privileged servers are the activity record for privileged sessions."
     },
     "policy_modifications": {
       "controls": [
@@ -219,9 +223,11 @@
       ],
       "known_limits": [
         "Shows that a change happened and who made it; it does not show that the change was approved or tested.",
+        "Policy update, delete, activate, deactivate and overwrite events and rule delete, activate and deactivate events are included. They were archived before this report listed them, so earlier periods show them too. Only policy update has been seen in a real org; the others come from Okta's published event list and may have no rows until one occurs.",
+        "Policy and rule events are listed for every policy type Okta logs under these event types, not only sign-on policies.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Global Okta sign-on and security policy creation, rule and mapping changes. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC8.1 covers authorizing and tracking changes to system configuration; global sign-on and security policy rule and mapping changes are configuration changes."
+      "methodology": "What it shows: Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite; rule add, update, delete, activate and deactivate; and policy mapping create. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC8.1 covers authorizing and tracking changes to system configuration; Okta policy and rule changes are configuration changes."
     },
     "provisioning": {
       "controls": [
@@ -238,6 +244,7 @@
       ],
       "known_limits": [
         "Shows that an account was created, changed, suspended or removed; it does not show that the request was approved or that the right access was given. A profile-change row names the user and who made the change; the changed attribute names are in the raw event.",
+        "Covers Okta user accounts only; assigning a user to an application is not included.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: User lifecycle events (create, activate, suspend, unsuspend, deactivate, delete) user profile changes such as a name edit, password expiry, MFA factor reset, realm change, session clear, and the per-user create, update and profile-source events of an Active Directory or app import. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.2 covers registering and authorizing new users before access is issued and CC6.3 covers removing access when it is no longer needed; user lifecycle and profile-change events are the record of who had an account and how it changed."
@@ -265,10 +272,12 @@
         }
       ],
       "known_limits": [
-        "Successful sign-ins only; failed sign-ins are not part of this report.",
+        "Every outcome is included, failed sign-ins as well as successful ones; read the Outcome column to tell them apart.",
+        "Sign-ins to individual apps (single sign-on events) are not in this report; it covers Okta sign-in session starts and OPA web-session token issuance only.",
+        "The Overview's sign-in figures leave failed sign-ins out, so they are lower than this report's row count.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Successful sign-ins to Okta across all apps, plus PAM web-session token issuance. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 covers monitoring of system components for anomalies; successful sign-in history is the baseline that monitoring reads."
+      "methodology": "What it shows: Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session token issuance. The Outcome column says which succeeded and which failed. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 is the monitoring criterion; the evidence this report holds is the Okta sign-in history, successful and failed, and OPA web-session token issuance."
     },
     "threat_detection": {
       "controls": [
@@ -285,10 +294,11 @@
       ],
       "known_limits": [
         "Shows only what Okta chose to flag; it is not a complete record of attacks or of incident response.",
+        "ThreatInsight detections and account lockouts are not included; only blocked requests and protected-action attempts are.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: Blocked requests and protected-action attempts flagged by Okta's own security controls. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 covers monitoring for anomalies and security events and CC6.6 covers protection against threats from outside the system boundary; the events are blocks and protected-action attempts raised by Okta's own security controls."
     }
   },
-  "version": "5.53.0-1"
+  "version": "5.66.1-1"
 }

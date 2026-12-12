@@ -90,7 +90,7 @@ check.
 The release key's id is `88DFB54FC6C0E819`, and the `-P` value above is its minisign public key. The `-H` flag is needed because the
 project signs a prehashed form.
 
-That key line is published in the same repository as the script, so by itself it only proves the file matches what GitHub holds.
+That key line is published in the same repository as the script, so by itself it only shows the file matches what GitHub holds.
 To check it independently, compare the key id with the one published on a page the project controls outside GitHub:
 <https://apps.ruchir.pw/keys/opa-compliance-wizard> (plain text: `/keys/opa-compliance-wizard.txt`). If they differ, **stop** and
 report it privately ([SECURITY.md](../SECURITY.md)). Reach that page by a route that does not start in this repository (a link here came
@@ -151,7 +151,7 @@ It prints one `OK` line per fact (signature, version, hashes), or `ERROR:` and w
 
 minisign checks the signature and the signed comment. The project's verifier additionally checks the version, the file name, the
 manifest of every file inside, and that the key is a current release key. Prefer the project's verifier when you have a trusted
-install to run it from. A verifier that came out of the very download you are checking proves nothing, which is why a first download
+install to run it from. A verifier that came out of the very download you are checking shows nothing, which is why a first download
 is checked with minisign.
 (In the repository, the minisign form of any key in `server/release_keys.json` is printed by `tools/release.py pubkey`.)
 

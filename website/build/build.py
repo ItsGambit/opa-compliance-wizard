@@ -15,7 +15,10 @@ import addon_wording, guides, pages
 
 PUBLIC = os.path.join(WEBSITE, "public")
 # Words the site never uses about the product (owner rule), and characters body copy never contains.
-BANNED = re.compile(r"audit[- ]ready|\bcompliant\b|\bcertified\b|meets SOC 2", re.I)
+# 5.66.1: widened to claim verbs and phrases ("meets", "ensures", "compliance score", "pass the audit"); word boundaries keep "password" and "passes" (as in "a request passes through") clear.
+BANNED = re.compile(
+    r"audit[- ]ready|\bcompliant\b|\bcertified\b|\bmeets\b|\bsatisf(?:y|ies|ied)\b|\bensures?\b|\bachieve[sd]?\b|\bguarantee[sd]?\b"
+    r"|\bproves?\b|compliance score|\bpass(?:es|ed)?\s+(?:an?\s+|the\s+|your\s+)?(?:audit|SOC|control|review)", re.I)
 # The only outside addresses a page may link to: the project's repository. Nothing is ever loaded from another host.
 ALLOWED_LINK = re.compile(r"^(/(?!/)|#|" + re.escape(BASE_URL) + r"/|" + re.escape(REPO) + r"(/|$))")
 # Example addresses inside commands and prose, which are not links.

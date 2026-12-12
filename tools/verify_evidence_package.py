@@ -52,7 +52,7 @@ EVENT_UUID_COLUMN = "event_uuid"
 NOT_PROVED = (
     "A PASS means the files in this package are the files its manifest lists, the exported events match the hashes sealed in\n"
     "the archive's chain as it stood when the package was built, and that chain links from its first record to its recorded head.\n"
-    "It does not prove who produced the events, that the archive was never altered by someone who could rewrite it, or that\n"
+    "It does not show who produced the events, that the archive was never altered by someone who could rewrite it, or that\n"
     "events.ndjson holds every event of the period. The hashes are unkeyed and the package is not signed. The operator's\n"
     "server-side build log is the independent record. The seal dates in chain/seals.ndjson are outside every hash."
 )

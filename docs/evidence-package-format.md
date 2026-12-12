@@ -17,9 +17,9 @@ In short: the verifier detects accidental or partial change to the package, and 
 
 ## What a successful check does not show
 
-- **Not signed, unkeyed hashes.** Anyone who can rewrite the whole package, or the archive it was built from, and recompute every hash can produce a package that verifies. Nothing in the package proves who built it.
-- It does not prove who produced the events, or that the archive was never altered by someone who could rewrite it.
-- It does not prove that `events.ndjson` holds every event of the period. The `published` dates in `chain/seals.ndjson` and the list `period_manifest_ids` in `package-manifest.json` are outside every hash, so a builder could misstate them and hide a missing event. The completeness statement (`completeness.json`) is the builder's own statement.
+- **Not signed, unkeyed hashes.** Anyone who can rewrite the whole package, or the archive it was built from, and recompute every hash can produce a package that verifies. Nothing in the package shows who built it.
+- It does not show who produced the events, or that the archive was never altered by someone who could rewrite it.
+- It does not show that `events.ndjson` holds every event of the period. The `published` dates in `chain/seals.ndjson` and the list `period_manifest_ids` in `package-manifest.json` are outside every hash, so a builder could misstate them and hide a missing event. The completeness statement (`completeness.json`) is the builder's own statement.
 - Only events the archive sealed are checked against a seal. These are not verified, and the verifier lists their counts by name every time:
   - events with no seal in the package (rows the archive does not content-seal, for example events outside the curated set, and rows removed by retention);
   - **legacy v1 manifests**: written before content sealing began, they record identifiers only;
