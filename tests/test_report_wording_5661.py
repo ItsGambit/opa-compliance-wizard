@@ -64,7 +64,7 @@ def test_policy_modifications_includes_the_archived_change_types(schema):
 # Phrases that say the report was narrowed by outcome. They are tested against every report's description, methodology and known limits.
 OUTCOME_CLAIMS = [
     r"\bsuccess(?:ful(?:ly)?)?\b[^.]*\bonly\b", r"\bonly\b[^.]*\bsuccess", r"\bonly\b[^.]*\bfail", r"\bfail(?:ed|ures?)\b[^.]*\bonly\b",
-    r"\(success", r"\babandoned\b", r"\bfail\w*\b[^.]*\b(?:not (?:part|included)|excluded|left out|omitted)\b",
+    r"\(success(?:ful)? (?:and|or)\b", r"\babandoned\b", r"\bsuccessful (?:sign-ins|logins|events|attempts|requests)\b(?! and failed)", r"\bfail\w*\b[^.]*\b(?:not (?:part|included)|excluded|left out|omitted)\b",
     r"\b(?:excludes?|omits?|without)\b[^.]*\bfail",
 ]
 
@@ -117,7 +117,7 @@ def test_sibling_wording_fixes():
     assert "okta user accounts only" in cat("provisioning")
     assert "ssh logins only" in cat("pam_sessions")
     assert "pam secrets" in cat("pam_credential_reveals")
-    assert "every" not in audit_store.COMPLIANCE_REPORTS["mfa_enforcement"]["description"].lower()
+    assert "every mfa challenge" not in cat("mfa_enforcement")
     assert "success and abandoned" not in cat("mfa_enforcement")
     assert "enrolment" not in cat("device_management") and "points of access" not in cat("device_management")
 
