@@ -69,8 +69,14 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
     try:
         for i in range(300):
             requests.get(base + PATHS[i % len(PATHS)], headers=HEADERS, timeout=10)
-        time.sleep(0.3)  # the last request thread finishes just after its response is sent
+        # a request thread closes its connection just after its response is sent; on a starved machine that takes longer than a fixed 0.3 s
+        # (CI, 6 > 5 on Python 3.12). Wait for the handles to settle, at most 5 s: a real leak never settles, and the bound is unchanged.
+        end = time.monotonic() + 5
+        time.sleep(0.3)
         handles = _handles_on(db_path)
+        while handles > 5 and time.monotonic() < end:
+            time.sleep(0.1)
+            handles = _handles_on(db_path)
         assert handles <= 5, f"{handles} open handles on the archive database after 300 requests (leak): {leakdump.state(os.path.dirname(db_path))}"
         if hasattr(audit_store, "open_connection_count"):
             assert audit_store.open_connection_count() <= base_conns + 3   # relative: other tests in this process may hold connections

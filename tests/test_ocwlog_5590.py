@@ -558,9 +558,13 @@ def _request_lines(logger, until=None, wait=3.0):
         time.sleep(0.02)
 
 
-def test_v02_every_route_writes_exactly_one_request_line_with_its_template(matrix_server, live_log):
-    base, serve = matrix_server
+def test_v02_every_route_writes_exactly_one_request_line_with_its_template(live_log, matrix_server):
+    # live_log comes first: the server fixture's readiness probe (GET /api/version) then logs into THIS log. The handler writes its line after
+    # it has sent the response, so on a starved machine that line can arrive after the test's first `before` count and be taken for a second
+    # line of the first route (CI failure 2026-12-12, Python 3.9, "2 == 1" on /api/version). Wait for the probe's line, then count.
     logger, tmp = live_log
+    base, serve = matrix_server
+    _request_lines(logger, until=lambda lines: any(r.get("event") == "request.completed" and r.get("route") == "/api/version" for r in lines), wait=10)
     checked = 0
     for route in ROUTES.values():
         path = route.sample.split("?")[0]
