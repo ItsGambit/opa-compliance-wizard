@@ -63,9 +63,12 @@ def test_policy_modifications_includes_the_archived_change_types(schema):
 # --- no outcome claim without an outcome filter ---------------------------------------------------------------------------
 # Phrases that say the report was narrowed by outcome. They are tested against every report's description, methodology and known limits.
 OUTCOME_CLAIMS = [
-    r"\bsuccess(?:ful(?:ly)?)?\b[^.]*\bonly\b", r"\bonly\b[^.]*\bsuccess", r"\bonly\b[^.]*\bfail", r"\bfail(?:ed|ures?)\b[^.]*\bonly\b",
+    r"\bsuccess(?:ful(?:ly)?)?\b[^.]*\bonly\b", r"\bonly (?:the )?(?:successful|success|succeeded)\b", r"\bonly (?:the )?(?:failed|failures?)\b", r"\bfail(?:ed|ures?)\b[^.]*\bonly\b",
     r"\(success(?:ful)? (?:and|or)\b", r"\babandoned\b", r"\bsuccessful (?:sign-ins|logins|events|attempts|requests)\b(?! and failed)", r"\bfail\w*\b[^.]*\b(?:not (?:part|included)|excluded|left out|omitted)\b",
     r"\b(?:excludes?|omits?|without)\b[^.]*\bfail",
+    r"\bfailed (?:sign-ins|logins|attempts|events) (?:are|is) not shown\b", r"\bdoes not include (?:the )?failed\b",
+    r"\b(?:sign-ins|logins|attempts) that succeeded\b", r"\bsuccessful (?:mfa|multi-factor) (?:challenges|events)\b",
+    r"\bsuccessful user\.session\.start\b", r"\bwith outcome success\b",
 ]
 
 
@@ -99,11 +102,13 @@ def test_no_report_text_claims_an_outcome_filter_the_selection_code_does_not_app
 
 
 def test_the_outcome_claim_patterns_catch_the_old_wording():
-    for old in ("Successful sign-ins only; failed sign-ins are not part of this report.", "Every MFA challenge (success and abandoned)",
+    for old in ("Failed sign-ins are not shown.", "Does not include failed sign-ins.", "Sign-ins that succeeded.", "Successful MFA challenges.",
+                "Successful user.session.start events.", "Sign-ins with outcome SUCCESS.", "Successful sign-ins only; failed sign-ins are not part of this report.", "Every MFA challenge (success and abandoned)",
                 "Successful sign-ins to Okta across all apps.", "success only", "failed only"):
         assert any(re.search(p, old, re.I) for p in OUTCOME_CLAIMS), old
     for good in ("Every outcome is included, failed sign-ins as well as successful ones.", "failures are shown, not filtered out.",
-                 "the outcome column is the real result (SUCCESS, FAILURE or DEFERRED)"):
+                 "the outcome column is the real result (SUCCESS, FAILURE or DEFERRED)",
+                 "the only log record of WHERE a rotation failed", "failed sign-ins are rows too"):
         assert not any(re.search(p, good, re.I) for p in OUTCOME_CLAIMS), good
 
 
@@ -124,3 +129,39 @@ def test_sibling_wording_fixes():
 
 def test_catalogue_version_is_bumped():
     assert audit_store.load_control_catalogue()["version"] == "5.66.1-1"
+
+
+def test_policy_modifications_limit_names_5_65_0_and_no_false_earlier_claim():
+    limits = " ".join(audit_store.report_catalogue_entry("policy_modifications")["known_limits"])
+    assert "5.65.0" in limits and "does not show that none happened" in limits
+    assert "so earlier periods show them" not in limits and "already archived" not in limits
+    root = __import__("os").path.dirname(__import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+    for rel in ("docs/features.md", "docs/evidence-package.md", "CHANGELOG.md"):
+        text = open(__import__("os").path.join(root, rel), encoding="utf-8").read()
+        assert "earlier periods show them too" not in text and "already archived, so a package" not in text, rel
+
+
+def test_session_activity_limit_names_the_first_attempt_outcome():
+    limits = " ".join(audit_store.report_catalogue_entry("session_activity")["known_limits"])
+    assert "first authenticator verification attempt" in limits and "lower than or equal to" in limits
+
+
+def test_device_description_does_not_point_at_a_code_comment():
+    assert "COMPLIANCE_EVENT_TYPES" not in " ".join(m["description"] for m in audit_store.COMPLIANCE_REPORTS.values())
+
+
+def test_every_report_type_returns_a_failure_row_through_run_report_and_the_evidence_core(schema):
+    import evidence_core as core
+    now = datetime.now(timezone.utc)
+    types = sorted(audit_store.COMPLIANCE_EVENT_TYPES)
+    events = [_event(f"f{i}", t, "FAILURE", minutes=60 + i) for i, t in enumerate(types)]
+    audit_store.sync_okta_events(FakeClient(events), ENV, "curated", since=min(e["published"] for e in events))
+    period = core.parse_period((now - timedelta(days=2)).date().isoformat(), now.date().isoformat(), today=now.date())
+    with core.open_snapshot(ENV, period) as snap:
+        for key in audit_store.COMPLIANCE_REPORTS:
+            want = {f"f{i}" for i, t in enumerate(types) if audit_store.COMPLIANCE_EVENT_TYPES[t] == key}
+            assert want, key
+            via_report = {r["uuid"] for r in audit_store.run_report(key, ENV)["rows"]}
+            via_core = {r["uuid"] for r in snap.report_rows(key)}
+            assert want <= via_report and want <= via_core, (key, want - via_report, want - via_core)
+            assert {r["outcome"] for r in audit_store.run_report(key, ENV)["rows"]} == {"FAILURE"}

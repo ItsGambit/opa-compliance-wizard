@@ -95,7 +95,7 @@ Entries are ASCII names built from fixed keys. Order in the zip is as listed; th
  "period_manifest_ids": [<id of every manifest that holds an event of the period>, ...]}
 ```
 
-`files` lists every entry except `package-manifest.json` itself, exactly once each. `curated_event_types` is the sorted list of event types the archive content-seals for the compliance reports. `change_history_event_types` (added in 5.65.0, optional for a reader) is the sorted list of further event types, about changes to policies, rules, apps and app group assignments, that the archive also seals and never prunes; the verifier checks only `curated_event_types` and ignores this key, so a package that carries it verifies as before. `period_manifest_ids` lists, in ascending order, every manifest in the chain that holds an event of the period, including legacy and older-format ones.
+`files` lists every entry except `package-manifest.json` itself, exactly once each. `curated_event_types` is the sorted list of event types the archive content-seals for the compliance reports. `change_history_event_types` (added in 5.65.0, optional for a reader) is the sorted list of further event types, about changes to apps and app group assignments (from 5.66.1; in 5.65.0 it also held the policy and rule types, which from 5.66.1 are listed in `curated_event_types` because the Policy Modifications report uses them), that the archive also seals and never prunes; the verifier checks only `curated_event_types` and ignores this key, so a package that carries it verifies as before. `period_manifest_ids` lists, in ascending order, every manifest in the chain that holds an event of the period, including legacy and older-format ones.
 
 ### events.ndjson
 

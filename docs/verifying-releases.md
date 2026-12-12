@@ -151,7 +151,7 @@ It prints one `OK` line per fact (signature, version, hashes), or `ERROR:` and w
 
 minisign checks the signature and the signed comment. The project's verifier additionally checks the version, the file name, the
 manifest of every file inside, and that the key is a current release key. Prefer the project's verifier when you have a trusted
-install to run it from. A verifier that came out of the very download you are checking shows nothing, which is why a first download
+install to run it from. A verifier that came out of the very download you are checking tells you nothing, which is why a first download
 is checked with minisign.
 (In the repository, the minisign form of any key in `server/release_keys.json` is printed by `tools/release.py pubkey`.)
 

@@ -15,7 +15,8 @@ new runtime dependency (stdlib sqlite3).
 
 Two independent settings, confirmed with the user before building this:
 - `ingestion_scope` ("curated" or "all") controls what gets WRITTEN on
-  ingest. "curated" only inserts rows matching COMPLIANCE_EVENT_TYPES;
+  ingest. "curated" only inserts rows matching COMPLIANCE_EVENT_TYPES or
+  CHANGE_HISTORY_EVENT_TYPES (see is_curated_event_type);
   "all" inserts everything Okta returns. This is chosen at ingest time,
   not applied as a later filter -- a customer who picks "curated" should
   see a correspondingly smaller table, not "everything, mostly hidden."
@@ -37,10 +38,9 @@ import zlib
 from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------------------
-# Verified compliance event-type mapping (Phase 1 of the plan -- every
-# entry here was confirmed to actually exist via live probing against
+# Compliance event-type mapping (Phase 1 of the plan). Entries were confirmed to exist via live probing against
 # real tenants (dev + a real production tenant), not assumed from the audit-requirements
-# guide, which got many exact event names wrong (see plan for the full
+# guide, EXCEPT the 5.66.1 policy and rule types below, which come from Okta's published event-type list and are marked as such; which got many exact event names wrong (see plan for the full
 # guide-vs-reality comparison). Curated/allow-listed events are the ones
 # that (a) never get pruned regardless of retention settings, and (b)
 # are what an "ingestion_scope=curated" sync actually writes.
@@ -153,15 +153,15 @@ COMPLIANCE_EVENT_TYPES = {
     # (an OPA client is the PAM connection agent; an Okta Device is the
     # underlying managed/unmanaged hardware MFA'd against) -- a CC6
     # device-trust signal, not previously covered by any report. ONLY
-    # these three are live-confirmed with a real example this session --
+    # these three were live-confirmed with a real example --
     # Okta's own device-lifecycle docs describe five states (Created,
     # Active, Suspended, Deactivated, Deleted) and five transitions
     # (activate, suspend, unsuspend, deactivate, delete), so
     # device.lifecycle.suspend/.unsuspend/.deactivate/.delete almost
     # certainly also exist, but none fired in this tenant's real activity
-    # within the probe window -- deliberately NOT guessed into this dict
-    # per this project's standing rule (every entry here must be
-    # live-confirmed, not inferred). Add them once a real example exists.
+    # within the probe window -- deliberately NOT added for the device lifecycle
+    # (the rule for device types: add them once a real example exists; the 5.66.1
+    # policy and rule types are the one exception, from the published list).
     "device.enrollment.create": "device_management",
     "device.lifecycle.activate": "device_management",
     "device.user.add": "device_management",
@@ -223,7 +223,7 @@ COMPLIANCE_REPORTS = {
     },
     "admin_privilege_grants": {
         "label": "Admin Privilege Grants",
-        "description": "Administrator privilege grants to user accounts (user.account.privilege.grant). Revocations are not included.",
+        "description": "Administrator privilege grants to user accounts, as Okta logs them under user.account.privilege.grant. Revocations are not included.",
     },
     "jit_access_requests": {
         "label": "JIT Access Requests",
@@ -274,7 +274,7 @@ COMPLIANCE_REPORTS = {
     },
     "device_management": {
         "label": "Device Management",
-        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet (see COMPLIANCE_EVENT_TYPES comment). See also the Access Explorer's Resources tab for the current live device inventory.",
+        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet. See also the Access Explorer's Resources tab for the current live device inventory.",
     },
     "ad_sync_activity": {
         "label": "Active Directory Sync Activity",

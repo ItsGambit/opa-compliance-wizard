@@ -357,7 +357,7 @@ class Snapshot:
         ).fetchone()
         self.chain_head = {"manifest_id": head["manifest_id"], "head_hash": head["head_hash"]} if head else None
         self.curated_event_types = sorted(audit_store.COMPLIANCE_EVENT_TYPES)
-        # 5.65.0: the extra System Log types kept sealed and never pruned for Change history (not report types); stated additively beside the list above
+        # 5.65.0: the extra System Log types kept sealed and never pruned for Change history that are NOT report types (from 5.66.1 the app and app-group types only; the policy and rule types are report types and sit in curated_event_types above); stated additively
         self.change_history_event_types = sorted(audit_store.CHANGE_HISTORY_EVENT_TYPES - set(audit_store.COMPLIANCE_EVENT_TYPES))
 
     # -- helpers ----------------------------------------------------------

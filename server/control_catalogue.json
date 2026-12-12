@@ -38,7 +38,7 @@
         "Administrator role grants made to groups, and custom role and resource set assignments, are not included; only the privilege grant event for a user account is.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Administrator privilege grant events for user accounts. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers restricting privileged access and CC6.3 covers authorizing and modifying access; administrator privilege grants are the highest-risk access changes."
+      "methodology": "What it shows: Administrator privilege grant events for user accounts, as Okta logs them under user.account.privilege.grant. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers restricting privileged access and CC6.3 covers authorizing and modifying access; administrator privilege grants are the highest-risk access changes."
     },
     "api_token_lifecycle": {
       "controls": [
@@ -115,7 +115,7 @@
       ],
       "known_limits": [
         "Shows MFA events that happened, not which users were exempt from MFA by policy.",
-        "A sign-in that had no MFA challenge has no challenge row here. Where one is archived, its sign-on policy evaluation row shows that a policy was evaluated; the report does not show whether that evaluation required MFA. Compare with Session Activity.",
+        "A sign-in that had no MFA challenge has no challenge row here. The Outcome of a sign-on policy evaluation row is Okta's own value (Okta documents Allow, Deny and Challenge). The report does not match an evaluation with a sign-in, does not say whether MFA was required, and does not say which users a policy exempts.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: Archived MFA challenge events, with every outcome (see the Outcome column), and the sign-on policy evaluation events. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC6.1 covers logical access security measures; the events show that MFA challenges occurred and that sign-on policy was evaluated; they do not show that MFA was required for every sign-in."
@@ -178,7 +178,7 @@
       ],
       "known_limits": [
         "Shows that a change happened and who made it; it does not show that the change was approved.",
-        "Deletions of an OPA security policy are not included; only create and update events are archived.",
+        "Deletions of an OPA security policy are not included; only create and update events are listed in this report.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
       "methodology": "What it shows: OPA security policy create and update events (deletions are not included). Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC8.1 covers tracking changes to system configuration; OPA security policy changes alter who may reach privileged resources."
@@ -207,7 +207,7 @@
       ],
       "known_limits": [
         "The SSH login actor is the operating-system username, not the Okta identity; correlate with a nearby credential-issuance row to attribute a session to a person.",
-        "Only SSH logins are listed as logins; no login event for any other connection type is archived.",
+        "Only SSH logins are listed as logins; no login event for any other connection type is listed in this report.",
         "Session content is not recorded.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
@@ -223,7 +223,7 @@
       ],
       "known_limits": [
         "Shows that a change happened and who made it; it does not show that the change was approved or tested.",
-        "Policy update, delete, activate, deactivate and overwrite events and rule delete, activate and deactivate events are included. They were archived before this report listed them, so earlier periods show them too. Only policy update has been seen in a real org; the others come from Okta's published event list and may have no rows until one occurs.",
+        "The update, delete, activate, deactivate and overwrite events and the rule delete, activate and deactivate events have been kept since 5.65.0 (earlier only where the archive kept all event types and retention had not removed them). For a period before that, having no rows of these types does not show that none happened. Only policy update has been seen in a real org; the others come from Okta's published event list and may have no rows until one occurs.",
         "Policy and rule events are listed for every policy type Okta logs under these event types, not only sign-on policies.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
@@ -273,11 +273,12 @@
       ],
       "known_limits": [
         "Every outcome is included, failed sign-ins as well as successful ones; read the Outcome column to tell them apart.",
+        "The Outcome is that of the session-start event as Okta logs it. Okta says it reflects the first authenticator verification attempt, after the primary challenge, so it does not show that the whole sign-in or a later MFA step succeeded; not every failed attempt necessarily produces one.",
         "Sign-ins to individual apps (single sign-on events) are not in this report; it covers Okta sign-in session starts and OPA web-session token issuance only.",
-        "The Overview's sign-in figures leave failed sign-ins out, so they are lower than this report's row count.",
+        "The Overview's sign-in figures leave failed sign-ins out, so they are lower than or equal to this report's row count.",
         "Only events the tool has synced into the archive appear; events after the last sync, or outside the archive's coverage, are absent."
       ],
-      "methodology": "What it shows: Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session token issuance. The Outcome column says which succeeded and which failed. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 is the monitoring criterion; the evidence this report holds is the Okta sign-in history, successful and failed, and OPA web-session token issuance."
+      "methodology": "What it shows: Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session token issuance. The Outcome column says which succeeded and which failed. Rows are chosen by event type: the report lists every archived System Log event whose type is on its list, within the date range, newest first. It shows that the events were recorded by the source system and archived here; it does not show that a control operated effectively, that every event was captured, or who reviewed it. Proposed mapping, suggested by this project and not reviewed by an auditor. Rationale: CC7.2 is the monitoring criterion; the evidence this report holds is Okta sign-in session start events, successful and failed, and OPA web-session token issuance."
     },
     "threat_detection": {
       "controls": [

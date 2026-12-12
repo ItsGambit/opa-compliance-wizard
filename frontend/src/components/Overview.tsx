@@ -411,7 +411,7 @@ function SignIns({ o, environment, onOpen }: { o: OverviewData; environment: str
         <Tile label="MFA failure rate, this week" value={approx(thisWeek?.mfa_failure_rate)} sub={`${privThis ? `privileged people ${approx(privThis.mfa_failure_rate)} · ` : ''}rate only, no reasons`} />
       </ul>
       <div className="grid gap-3 md:grid-cols-2">
-        <ChartCard title="Successful sign-ins per week" subtitle="Everyone · user.session.start with outcome SUCCESS" how="Successful user.session.start events in the archive by the week published: the same rows as the Session Activity report.">
+        <ChartCard title="Successful sign-ins per week" subtitle="Everyone · user.session.start with outcome SUCCESS" how="Successful user.session.start events in the archive by the week published: the successful `user.session.start` rows of the Session Activity report.">
           <TimeChart title="Successful sign-ins per week" kind="bar" labels={labels} axisLabel={dayLabel} readoutLabel={weekReadout} series={[{ name: 'Sign-ins', color: 'var(--color-s1)', values: every.map(w => w.signins) }]} />
         </ChartCard>
         <ChartCard title="Phishing-resistant share of MFA sign-ins per week" subtitle="FastPass, passkey or security key, smart card ÷ all successful MFA sign-ins that named a factor" how="For each week, successful multi-factor sign-ins (user.authentication.auth_via_mfa) whose factor was FastPass, a passkey or security key, or a smart card, divided by all successful multi-factor sign-ins that named a factor. Sign-ins with no factor named are left out of both numbers.">
