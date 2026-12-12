@@ -585,7 +585,8 @@ export interface UpgradeRun {
 
 export interface UpgradeMigration { version: number; since: string | null; rollback_safe: boolean; description?: string | null }
 
-export interface UpgradePreflightItem { id: string; ok: boolean; text: string }
+/** `kind: 'advice'` is a line that is optional to act on (shown with an information icon, never a pass or a failure). */
+export interface UpgradePreflightItem { id: string; ok: boolean; text: string; kind?: 'advice' }
 
 /** The signed release information the admin reviews before approving (server/updater/upgrade.py build_preview). */
 export interface UpgradePreview {
@@ -2155,4 +2156,6 @@ export interface UpdaterFiles {
   command: string
   /** The installer command for how this server was installed (what to run if the repair is refused). */
   installer_command: string
+  /** The installer command(s) for how this server was installed, as plain commands for copyable boxes. */
+  installer_options?: { when: string; command: string; where: string }[]
 }

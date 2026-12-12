@@ -11,7 +11,7 @@ import {
 } from '../../utils/upgradeFlow'
 import { bundleCoolingDown, openAuditLogFor } from '../../utils/upgradeRequested'
 import { RunReportCard, StepSummary } from './FinishedCard'
-import { Badge, CARD_TITLE, CommandBlock, KV, Row, SEC_LABEL } from './parts'
+import { Badge, CARD_TITLE, CodeText, CommandBlock, KV, Row, SEC_LABEL } from './parts'
 import { TypedConfirmDialog } from './TypedConfirmDialog'
 import { useOperationsBlock, useUpgradeRequest } from './useUpgradeRequest'
 
@@ -193,9 +193,9 @@ export function FailureCards({ run, status }: { run: UpgradeRun; status: Upgrade
                 {failedAt ? <> at {clockIn(failedAt, zone)}</> : null}{afterSwitch != null ? <>, {afterSwitch} s after the switch</> : null}.{' '}
                 {failedCheck?.detail && <>{failedCheck.detail} </>}</>
                 : <>{failure?.step || run.failed_step ? <>At step <strong className="text-text">{failure?.step ?? run.failed_step}</strong>: </> : null}
-                  {run.reason_text ? run.reason_text : <>{describeReason(run.reason_code)}.</>} {failure?.detail ?? ''} </>}
-              {run.changed && <> <strong className="text-text">{run.changed}</strong></>}
-              {run.next_step && <> <span className="text-text">Next: {run.next_step}</span></>}
+                  {run.reason_text ? <CodeText text={run.reason_text} /> : <>{describeReason(run.reason_code)}.</>} {failure?.detail ?? ''} </>}
+              {run.changed && <> <strong className="text-text"><CodeText text={run.changed} /></strong></>}
+              {run.next_step && <> <span className="text-text">Next: <CodeText text={run.next_step} /></span></>}
               {!run.next_step && run.reason_code === 'needs_install_sh' && <> <span className="text-text">Next: run <code className="font-mono">{UPDATER_REFRESH_COMMAND}</code> from the unpacked release folder (or <code className="font-mono">sudo bash get-ocw.sh --refresh-updater --version {run.version_to}</code> if this server was installed with get-ocw.sh), then clear the failure and upgrade again.</span></>}
               {' '}(Reason code <code className="font-mono">{run.reason_code}</code>.)
               {rolled && <> The updater put {run.rolled_back_to ?? run.version_from} back.{rollbackOk && finished ? <> Rollback health checks passed at {clockIn(finished, zone)}.</> : null}</>}

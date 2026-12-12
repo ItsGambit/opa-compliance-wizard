@@ -18,7 +18,7 @@ import { BackupsCard } from './upgrade/BackupsCard'
 import { RunReportCard, UpgradeFinishedCard } from './upgrade/FinishedCard'
 import { RunDetails } from './upgrade/RunDetails'
 import { ConfirmUpgrade, type ConfirmMode } from './upgrade/ConfirmUpgrade'
-import { Badge, CARD_TITLE, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
+import { Badge, CARD_TITLE, CodeText, CommandBlock, KeyId, KV, Row } from './upgrade/parts'
 import { ProgressCard, WhileRestarting } from './upgrade/ProgressCard'
 import { ClosedFailureLine, FailureCards, SuccessCards } from './upgrade/ResultCards'
 import { UpdaterFilesNotice } from './upgrade/UpdaterFilesNotice'
@@ -266,8 +266,8 @@ function HistoryEntry({ r, open, onToggle }: { r: HistoryRow; open: boolean; onT
       <div className="grid gap-3 grid-cols-[1fr_auto] items-start">
         <div>
           <h3 className="text-[0.8125rem] font-semibold text-text m-0 mb-1 flex items-center gap-2 flex-wrap">{r.reason_code && failed ? `${r.reason_code} · ` : ''}{title} · {when} {badge}{r.seconds != null && <span className="text-xs font-normal text-muted">in {Math.round(r.seconds)} s</span>}</h3>
-          {failed && r.reason_code && <p className="text-xs text-text-dim m-0">{r.reason_text ?? `${describeReason(r.reason_code)}.`}</p>}
-          {failed && (r.changed || r.next_step) && <p className="text-xs m-0 mt-1.5 text-text">{r.changed && <strong>{r.changed}</strong>}{r.next_step && <> Next: {r.next_step}</>}</p>}
+          {failed && r.reason_code && <p className="text-xs text-text-dim m-0"><CodeText text={r.reason_text ?? `${describeReason(r.reason_code)}.`} /></p>}
+          {failed && (r.changed || r.next_step) && <p className="text-xs m-0 mt-1.5 text-text">{r.changed && <strong><CodeText text={r.changed} /></strong>}{r.next_step && <> Next: <CodeText text={r.next_step} /></>}</p>}
           {!failed && <p className="text-xs text-text-dim m-0">Completed{r.seconds != null ? ` in ${Math.round(r.seconds)} s` : ''}. Correlation <code className="font-mono">{r.correlation_id}</code>.</p>}
         </div>
         {r.reason_code && failed && <div className="text-xs text-muted text-right">reason code<br /><code className="font-mono">{r.reason_code}</code></div>}
@@ -572,6 +572,7 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
 
       {/* Inside the 24 h rollback window the success cards stay above; the installed-version card (Check now) and any newer release follow. */}
       {/* Mockup 03: when an update is available, its card leads the page and replaces the installed-version card (owner, 2026-10-20). */}
+      {!isLocal && <UpdaterFilesNotice status={status} />}
       {sched?.status !== 'scheduled' && state === 'update_available' && status.latest
         ? (isLocal
           ? <LocalModeCard status={status} />
@@ -583,7 +584,6 @@ export function UpdatesPage({ onOpenKeys, onHeader, reloadAfterSeconds = 10 }: {
               onSecondApproval={() => { setMode('second'); setView('confirm') }} />)
         : sched?.status !== 'scheduled' && <StatusCard status={status} onCheckNow={() => checkNow.mutate()} checking={checkNow.isPending} disabled={busy} />}
       {failureClosed && run && <ClosedFailureLine run={run} status={status} />}
-      {!isLocal && <UpdaterFilesNotice status={status} />}
       {isLocal && state !== 'update_available' && <LocalModeCard status={status} />}
       {pending && !pending.mine && state !== 'update_available' && (
         <section className="card p-4 border-accent/50">

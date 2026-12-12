@@ -9,6 +9,7 @@ export function UpdaterFilesNotice({ status }: { status: UpgradeStatus }) {
   const f = status.upgrade?.updater_files
   if (!f) return null
   const to = f.version ? <> to {f.version}</> : null
+  const options = f.installer_options ?? []
   return (
     <section className="card p-4 border-warn/50" aria-labelledby="t-updater-files">
       <h2 className={CARD_TITLE} id="t-updater-files">
@@ -17,15 +18,23 @@ export function UpdaterFilesNotice({ status }: { status: UpgradeStatus }) {
       </h2>
       <p className="text-xs text-text-dim m-0 max-w-[80ch]">
         {f.unfinished
-          ? <>The upgrade{to} finished, but the refresh of the updater's own files stopped part-way ({f.reason}). Some of them may be half-replaced. The updater keeps a record so it can put them back, and upgrades are paused until it does.</>
+          ? <>The upgrade{to} finished, but the refresh of the updater's own files stopped part-way. Some of them may be half-replaced. The updater kept a record so it can put them back. Upgrades are paused until you run the command below.</>
           : f.state === 'failed'
-            ? <>The upgrade{to} finished, but the updater could not refresh its own files ({f.reason}). Everything it tried was put back, so nothing has changed. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>
-            : <>The upgrade{to} finished, but the updater did not refresh its own files ({f.reason}). Nothing has changed. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>}
+            ? <>The upgrade{to} finished, but the updater could not refresh its own files ({f.reason}). Everything it tried was put back, so its files are as they were before the upgrade. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>
+            : <>The upgrade{to} finished, but the updater did not refresh its own files ({f.reason}). Its files were not changed. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>}
       </p>
       <div className="mt-2 flex flex-col gap-1.5">
         <span className="text-xs text-text">Run this on the server:</span>
         <CommandBlock label="Repair the updater's own files">{f.command}</CommandBlock>
-        <span className="text-xs text-text-dim">If that is refused, or says its record cannot be used, run {f.installer_command}. It touches no data.</span>
+        <span className="mt-1 text-xs text-text">If that is refused, or says its record cannot be used, run the installer instead. It touches no data.</span>
+        {options.length > 0
+          ? options.map(o => (
+            <div key={o.command} className="flex flex-col gap-1">
+              {options.length > 1 && <span className="text-xs text-text-dim">If it was {o.when}{o.where ? `, ${o.where}` : ''}:</span>}
+              <CommandBlock label="Run the installer instead">{o.command}</CommandBlock>
+              {options.length === 1 && o.where && <span className="text-xs text-text-dim">Run it {o.where}.</span>}
+            </div>))
+          : null}
       </div>
     </section>
   )
