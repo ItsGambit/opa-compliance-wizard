@@ -1,5 +1,6 @@
 /** Updater self-refresh: the Updates page shows a failed or skipped refresh of the updater's own files with the one command; the approval screen says
  * whether the updater will refresh them itself or the installer is needed (the exact command for the install method). */
+import { CodeText } from './upgrade/parts'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import { fetchAuditLog, fetchUpgradeNotice, fetchUpgradeStatus, fetchVersion, fetchWhoami } from '../api/client'
@@ -59,6 +60,28 @@ describe('the Updates page and a refresh of the updater\'s own files', () => {
     expect(screen.getByLabelText('Installer command, use it if the server was installed with get-ocw.sh').textContent).toBe('sudo bash get-ocw.sh --refresh-updater --version 5.48.0')   // a copyable box
     expect(card.textContent).not.toContain('`')                                          // no literal backticks
     expect(card.textContent).not.toMatch(/sudo server\/install\.sh\b(?! --refresh)/)    // never the bare, full reinstall
+  })
+
+  it('a cleared record says the files were not checked; an undone refresh does not repeat itself', async () => {
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: makePreview(), updater_files: files({ code: 'record_cleared', unchecked: true, reason: 'x' }) }) }))
+    const r = renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const card = (await screen.findByText("The updater's own files are older than this release needs")).closest('section') as HTMLElement
+    expect(card.textContent).toMatch(/cleared without checking the updater's own files, so some may be a mix of old and new\. Run the command below to check and refresh them/)
+    expect(card.textContent).not.toMatch(/Everything it tried was put back/)
+    r.unmount()
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: makePreview(), updater_files: files({ code: 'undone_after_interrupt', reason: 'the refresh was interrupted, and its changes were put back' }) }) }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const c2 = (await screen.findByText("The updater's own files are older than this release needs")).closest('section') as HTMLElement
+    expect(c2.textContent).toMatch(/was interrupted\. Its changes were put back, so its files are as they were/)
+    expect(c2.textContent).not.toMatch(/Everything it tried was put back/)
+  })
+
+  it('inline code wraps between words only and never scrolls sideways', () => {
+    const { container } = renderWithClient(<CodeText text="Run `sudo ocw-updater refresh-updater --recover` now" />)
+    const code = container.querySelector('code') as HTMLElement
+    expect(code.className).not.toMatch(/inline-block|overflow-x-auto|whitespace-nowrap/)
+    expect(code.querySelectorAll('span.whitespace-nowrap').length).toBe(3)
+    expect(code.textContent).toBe('sudo ocw-updater refresh-updater --recover')
   })
 
   it('a skipped refresh says it did not refresh, not that it failed', async () => {

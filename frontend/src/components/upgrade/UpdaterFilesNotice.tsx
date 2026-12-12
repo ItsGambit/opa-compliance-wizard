@@ -19,6 +19,10 @@ export function UpdaterFilesNotice({ status }: { status: UpgradeStatus }) {
       <p className="text-xs text-text-dim m-0 max-w-[80ch]">
         {f.unfinished
           ? <>The upgrade{to} finished, but the refresh of the updater's own files stopped part-way. Some of them may be half-replaced. The updater kept a record so it can put them back. Upgrades are paused until you run the command below.</>
+          : f.unchecked
+            ? <>The upgrade{to} finished. The record of an interrupted refresh was cleared without checking the updater's own files, so some may be a mix of old and new. Run the command below to check and refresh them.</>
+          : f.code === 'undone_after_interrupt'
+            ? <>The upgrade{to} finished, but the refresh of the updater's own files was interrupted. Its changes were put back, so its files are as they were before the upgrade. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>
           : f.state === 'failed'
             ? <>The upgrade{to} finished, but the updater could not refresh its own files ({f.reason}). Everything it tried was put back, so its files are as they were before the upgrade. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>
             : <>The upgrade{to} finished, but the updater did not refresh its own files ({f.reason}). Its files were not changed. Until this is fixed, the next upgrade that changes those files will ask you to run the installer.</>}

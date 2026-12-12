@@ -30,7 +30,7 @@ export function Row({ label, children }: { label: string; children: ReactNode })
   )
 }
 
-export const KV = 'grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs items-baseline'
+export const KV = 'grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs items-baseline'
 export const CARD_TITLE = 'm-0 mb-2.5 text-sm font-semibold flex items-center gap-2 flex-wrap text-text'
 export const SEC_LABEL = 'text-xs font-semibold text-muted'
 
@@ -44,7 +44,8 @@ export function Spinner({ size = 14 }: { size?: number }) {
 /** Text with `command` spans (the server's fixed sentences use backticks) shown as code, never as literal backticks. */
 export function CodeText({ text }: { text: string }) {
   const parts = text.split(/`([^`]+)`/)
-  return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="inline-block max-w-full overflow-x-auto whitespace-nowrap align-bottom font-mono text-[0.95em] text-text">{p}</code> : p))}</>
+  // inline code wraps between words only (like CommandBlock), so it never widens the page
+  return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="font-mono text-[0.95em] text-text">{p.split(' ').map((w, j) => <span key={j}>{j > 0 ? ' ' : ''}<span className="whitespace-nowrap">{w}</span></span>)}</code> : p))}</>
 }
 
 export function CommandBlock({ children, label }: { children: string; label: string }) {

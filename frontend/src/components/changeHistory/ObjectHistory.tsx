@@ -242,6 +242,9 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
 }
 
 function partlyRead(v: HistoryVersion) {
+  const ru = v.coverage?.read_until, wf = v.window_from
+  // a finished read that stopped before this window starts, while OCW still holds events from it (a pass that stopped early)
+  if (ru && wf && Date.parse(ru) < Date.parse(wf)) return <>OCW holds some events from this window, but a finished read of the System Log reached only <ReadUntil iso={ru} />. Sync the System Log to look for the rest.</>
   return <>Partly read: the System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />; this window ends at <time dateTime={v.seen_at} title={utcText(v.seen_at)}>{shortTime(v.seen_at)}</time>. Sync the System Log to look for the rest.</>
 }
 

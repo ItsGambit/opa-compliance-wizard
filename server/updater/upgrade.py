@@ -509,7 +509,7 @@ def updater_files_view():
     if not st or st["state"] == "ok":
         return None
     records = updater_records()
-    return {"state": st["state"], "reason": st["reason"], "unfinished": st["unfinished"], "version": st["version"], "at": st["at"],
+    return {"state": st["state"], "reason": st["reason"], "unfinished": st["unfinished"], "code": st["code"], "unchecked": st["code"] == "record_cleared", "version": st["version"], "at": st["at"],
             "command": "sudo ocw-updater refresh-updater --recover" if st["unfinished"] else "sudo ocw-updater refresh-updater",
             "installer_command": installer_command(records.get("install_method"), st["version"] or "X.Y.Z"),
             "installer_options": installer_options(records.get("install_method"), st["version"] or "X.Y.Z")}

@@ -681,6 +681,7 @@ def cmd_refresh_updater(a, cfg, host):
                 state = ocw_refresh.journal_state(cfg)
                 if state == "none":
                     if ocw_refresh.clear_orphan_state(cfg):
+                        _audit(cfg, host, "upgrade.step", {"step": "updater_refresh_record_cleared", "detail": "no record of the interrupted refresh was found; the state note was replaced and the files were not checked", "via": "cli"})
                         print("Nothing to recover: no record of an interrupted refresh was found (the installer may have removed it). The page still said "
                               "the refresh did not finish, so that note was replaced; the updater's files were not checked. Run "
                               "`sudo ocw-updater refresh-updater` to check and refresh them.")

@@ -154,3 +154,8 @@ def test_an_unfinished_refresh_fails_the_preflight_with_the_recover_command(app,
                                                      "`sudo ocw-updater refresh-updater --recover` on the server.")
     (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "undone_after_interrupt", "message": "x", "version": "5.67.0", "at": 1}))
     assert "updater_files_refresh" not in {i["id"] for i in upgrade.preflight({"version": "5.67.0"}, 1000, {"installed_version": "5.66.1"}, None)}
+    # 5.67.0 round 4: the page can tell a cleared record (files not checked) from an undone refresh
+    assert upgrade.updater_files_view()["code"] == "undone_after_interrupt" and upgrade.updater_files_view()["unchecked"] is False
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "record_cleared", "message": "x", "version": "5.67.0", "at": 1}))
+    view = upgrade.updater_files_view()
+    assert view["code"] == "record_cleared" and view["unchecked"] is True and view["unfinished"] is False

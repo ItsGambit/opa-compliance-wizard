@@ -2150,6 +2150,10 @@ export interface UpdaterFiles {
   reason: string
   /** The refresh did not finish: some files may be half-replaced and a record waits; the repair is `--recover`. */
   unfinished: boolean
+  /** The refresh result code (a fixed code, not raw text). */
+  code?: string
+  /** The record of an interrupted refresh was cleared without checking the files (they may be a mix of old and new). */
+  unchecked?: boolean
   version: string | null
   at: number | null
   /** The one command that repairs it (`--recover` when it did not finish). */
