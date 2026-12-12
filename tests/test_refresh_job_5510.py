@@ -73,6 +73,20 @@ class _NoNetwork:
         return call
 
 
+def settle_background(serve, timeout=15):
+    """Waits for the threads a refresh leaves behind after its status reads "done": the job thread (it writes the `refresh.completed` audit entry
+    after the status flips) and the change history step it starts. They use the process-wide archive path, so one still running when the next
+    test patches that path writes into the NEXT test's archive (CI 2026-12-12, Python 3.9: "database is locked" in the next test's fixture
+    setup; and `refresh.completed` missing when a test read the audit log right after "done")."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        live = [t for t in threading.enumerate() if t is not threading.current_thread()
+                and getattr(getattr(t, "_target", None), "__name__", "") in ("_run_refresh_job", "_run_history_derive")]
+        if not live and not serve._history_derives:
+            return
+        time.sleep(0.02)
+
+
 class Rig:
     def __init__(self, serve, env_id, monkeypatch):
         self.serve, self.env, self.monkeypatch = serve, env_id, monkeypatch
@@ -96,6 +110,7 @@ class Rig:
         while job.status == "running" and time.monotonic() < end:
             time.sleep(0.02)
         assert job.status == "done", job.status_view()
+        settle_background(self.serve)
         return job
 
     def run(self, parts=None, trigger="manual", **kw):
@@ -124,6 +139,7 @@ def rig(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audit_log, mon
     end = time.monotonic() + 10
     while any(j.status == "running" for j in serve._refresh_jobs.values()) and time.monotonic() < end:
         time.sleep(0.05)
+    settle_background(serve)
     for d, lock in ((serve._refresh_jobs, serve._refresh_jobs_lock), (serve._access_jobs, serve._access_jobs_lock),
                     (serve._sync_jobs, serve._sync_jobs_lock), (serve._capture_jobs, serve._capture_jobs_lock)):
         with lock:
