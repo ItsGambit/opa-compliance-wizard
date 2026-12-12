@@ -42,6 +42,13 @@ use `engine.OpaClient` and `engine.OktaClient`, which cannot write.
 
 ## Before opening a PR
 
+**Tests must be safe to run in parallel** (each xdist worker is its own process, and the suite runs on all cores by default; a
+serial run is the escape hatch, not the norm). Write tests that touch only their own `tmp_path`: never a fixed port, a path
+outside the temp directory, a real system account or an environment variable you did not restore (`monkeypatch` does).
+The conftest runs every test with umask 022, as root does in production. A test that really needs root (a real `chown` to
+another account) takes `@pytest.mark.needs_root`: it skips with a reason as a normal user and runs wherever the suite runs as root. Tests that
+truly share one resource take `@pytest.mark.xdist_group("name")` with a comment saying what is shared.
+
 **There's a backend `pytest` suite** (`tests/`, run with
 `pip install -r requirements-dev.txt && pytest` from the repo root) and a
 **frontend `vitest` suite** (`frontend/src/**/*.test.{ts,tsx}`, run with
@@ -73,7 +80,11 @@ out):
 ```bash
 # Backend: run the test suite
 pip install -r requirements-dev.txt
-pytest
+pytest                 # parallel: one worker per core (pytest-xdist, set in pyproject.toml)
+pytest -n 0            # serial, one process: use this (or `-p no:xdist`) to debug a failure or read output in order
+pytest -n 4            # a fixed number of workers
+# Hidden order dependence: CI runs one leg in a random order and prints its seed. To reproduce a failure it reports:
+pip install -r requirements-random.txt && pytest -p randomly --randomly-seed=<seed> -n 0
 
 # Backend: confirm every touched Python file still parses
 python -c "import ast; ast.parse(open('path/to/file.py', encoding='utf-8').read())"

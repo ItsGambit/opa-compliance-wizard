@@ -126,6 +126,19 @@ def tmp_audit_store(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def root_like_umask():
+    """Every test runs with umask 022, the umask of root, which is what the root-owned updater and installer run
+    under in production and in CI. The updater's tree check refuses group-writable files, so under a developer's
+    own umask 002 (the Debian default for a user) it would refuse trees the tests build. umask is per process, and
+    each xdist worker is its own process, so this does not leak between workers; it is put back after each test."""
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+@pytest.fixture(autouse=True)
 def never_open_the_real_audit_store(request, monkeypatch):
     """LNCH-07: a test that reaches audit_store without tmp_audit_store
     fails loudly instead of opening the developer's real audit_store.db (or
@@ -244,3 +257,13 @@ def isolate_update_check(tmp_path, monkeypatch):
     for name in ("OPA_UPDATE_CHECK", "OPA_RELEASE_API_URL", "OPA_REVOCATION_URL_BASE", "OPA_RELEASE_BASE_URL", "OCW_OPT_DIR",
                  "OPA_UPDATE_CHANNEL", "OPA_RELEASE_LIST_URL"):
         monkeypatch.delenv(name, raising=False)
+
+
+def pytest_collection_modifyitems(config, items):
+    """@pytest.mark.needs_root: skipped with a reason when the run is not root."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return
+    skip = pytest.mark.skip(reason="needs real root (a real chown to another account, say)")
+    for item in items:
+        if item.get_closest_marker("needs_root"):
+            item.add_marker(skip)

@@ -71,6 +71,9 @@ exit 0
 '''
 STUB_ID = r'''#!/bin/bash
 for last; do :; done
+# the accounts the installer names by default must not be the machine's real ones (a build box that ran a real install has them):
+# unless a test made them through the stubbed useradd they do not exist
+case "$last" in ocw | ocw-updater) [ -f "$STUB/users/$last" ] || exit 1 ;; esac
 if [ -f "$STUB/users/$last" ]; then
   case "$1" in -u) echo 4242 ;; -gn) echo "$last" ;; *) echo "uid=4242($last) gid=4242($last)" ;; esac
   exit 0
@@ -79,6 +82,7 @@ exec /usr/bin/id "$@"
 '''
 STUB_GETENT = r'''#!/bin/bash
 db="$1"; name="$2"
+case "$name" in ocw | ocw-updater) [ -f "$STUB/users/$name" ] || exit 2 ;; esac   # never the machine's real accounts, see the id stub
 if [ "$db" = "passwd" ] && [ -f "$STUB/users/$name" ]; then echo "$name:x:4242:4242::$(cat "$STUB/users/$name"):/usr/sbin/nologin"; exit 0; fi
 if [ "$db" = "group" ] && [ -f "$STUB/users/$name" ]; then echo "$name:x:4242:"; exit 0; fi
 if [ "$db" = "passwd" ]; then exec python3 -c 'import pwd,sys
