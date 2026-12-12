@@ -764,7 +764,6 @@ PLAN_QUIET=""
 # --- doing it ---------------------------------------------------------------------------------------------------
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-STAMP0="$STAMP"
 BACKUP_DIR="$OPT_DIR/install-backup-$STAMP"
 own() { # own <owner:group> <mode> <path>
   if [ -z "$TESTING" ] || command -v chown >/dev/null 2>&1; then chown "$1" "$3" 2>/dev/null || { [ -n "$TESTING" ] || die "chown $1 $3 failed"; }; fi
