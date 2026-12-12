@@ -99,6 +99,22 @@ been reviewed by an auditor, and the report's detail view says so next to the
 criteria it lists. The three groups above come from the first criterion
 listed for each report.
 
+Two reports are easy to misread, so they are spelled out here (5.66.1):
+
+- **Session Activity** lists Okta sign-in session starts (`user.session.start`) with **every outcome**: failed sign-ins are rows too,
+  and the Outcome column tells them apart. The outcome is that of the session-start event as Okta logs it; Okta says it reflects the
+  first authenticator verification attempt, so it does not show that the whole sign-in or a later MFA step succeeded, and not every
+  failed attempt necessarily produces one. The report also lists OPA web-session token issuance. It does not list sign-ins to
+  individual apps (single sign-on events). The Overview's sign-in figures count successful sign-ins only, so they are lower than or
+  equal to this report's row count. Evidence packages and exports built before 5.66.1 described this report as "successful sign-ins
+  only" and "across all apps"; the rows were the same as now, so read the Outcome column.
+- **Policy Modifications** lists Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite,
+  and rule add, update, delete, activate and deactivate, plus policy mapping create. Before 5.66.1 it listed only creations, rule adds
+  and updates, and mapping creations. The update, delete, activate, deactivate and overwrite events and the rule delete, activate and
+  deactivate events have been kept since this server was upgraded to 5.65.0 or later (earlier only where the archive kept all event types and retention had not removed
+  them), so for a period before that upgrade, having no rows of these types does not show that none happened. Only policy update has been seen
+  in a real org so far; a type that has not happened yet has no rows.
+
 Click any report card to open its detail view: a date-range filter and
 a results table in the **four-field audit standard** — **User**,
 **Action**, **Timestamp**, **Affected Resource** — plus a color-coded

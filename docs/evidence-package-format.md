@@ -17,9 +17,9 @@ In short: the verifier detects accidental or partial change to the package, and 
 
 ## What a successful check does not show
 
-- **Not signed, unkeyed hashes.** Anyone who can rewrite the whole package, or the archive it was built from, and recompute every hash can produce a package that verifies. Nothing in the package proves who built it.
-- It does not prove who produced the events, or that the archive was never altered by someone who could rewrite it.
-- It does not prove that `events.ndjson` holds every event of the period. The `published` dates in `chain/seals.ndjson` and the list `period_manifest_ids` in `package-manifest.json` are outside every hash, so a builder could misstate them and hide a missing event. The completeness statement (`completeness.json`) is the builder's own statement.
+- **Not signed, unkeyed hashes.** Anyone who can rewrite the whole package, or the archive it was built from, and recompute every hash can produce a package that verifies. Nothing in the package shows who built it.
+- It does not show who produced the events, or that the archive was never altered by someone who could rewrite it.
+- It does not show that `events.ndjson` holds every event of the period. The `published` dates in `chain/seals.ndjson` and the list `period_manifest_ids` in `package-manifest.json` are outside every hash, so a builder could misstate them and hide a missing event. The completeness statement (`completeness.json`) is the builder's own statement.
 - Only events the archive sealed are checked against a seal. These are not verified, and the verifier lists their counts by name every time:
   - events with no seal in the package (rows the archive does not content-seal, for example events outside the curated set, and rows removed by retention);
   - **legacy v1 manifests**: written before content sealing began, they record identifiers only;
@@ -95,7 +95,7 @@ Entries are ASCII names built from fixed keys. Order in the zip is as listed; th
  "period_manifest_ids": [<id of every manifest that holds an event of the period>, ...]}
 ```
 
-`files` lists every entry except `package-manifest.json` itself, exactly once each. `curated_event_types` is the sorted list of event types the archive content-seals for the compliance reports. `change_history_event_types` (added in 5.65.0, optional for a reader) is the sorted list of further event types, about changes to policies, rules, apps and app group assignments, that the archive also seals and never prunes; the verifier checks only `curated_event_types` and ignores this key, so a package that carries it verifies as before. `period_manifest_ids` lists, in ascending order, every manifest in the chain that holds an event of the period, including legacy and older-format ones.
+`files` lists every entry except `package-manifest.json` itself, exactly once each. `curated_event_types` is the sorted list of event types the archive content-seals for the compliance reports. `change_history_event_types` (added in 5.65.0, optional for a reader) is the sorted list of further event types, about changes to apps and app group assignments (from 5.66.1; in 5.65.0 it also held the policy and rule types, which from 5.66.1 are listed in `curated_event_types` because the Policy Modifications report uses them), that the archive also seals and never prunes; the verifier checks only `curated_event_types` and ignores this key, so a package that carries it verifies as before. `period_manifest_ids` lists, in ascending order, every manifest in the chain that holds an event of the period, including legacy and older-format ones.
 
 ### events.ndjson
 

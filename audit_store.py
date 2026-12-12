@@ -15,7 +15,8 @@ new runtime dependency (stdlib sqlite3).
 
 Two independent settings, confirmed with the user before building this:
 - `ingestion_scope` ("curated" or "all") controls what gets WRITTEN on
-  ingest. "curated" only inserts rows matching COMPLIANCE_EVENT_TYPES;
+  ingest. "curated" only inserts rows matching COMPLIANCE_EVENT_TYPES or
+  CHANGE_HISTORY_EVENT_TYPES (see is_curated_event_type);
   "all" inserts everything Okta returns. This is chosen at ingest time,
   not applied as a later filter -- a customer who picks "curated" should
   see a correspondingly smaller table, not "everything, mostly hidden."
@@ -37,11 +38,10 @@ import zlib
 from datetime import datetime, timedelta, timezone
 
 # ---------------------------------------------------------------------------
-# Verified compliance event-type mapping (Phase 1 of the plan -- every
-# entry here was confirmed to actually exist via live probing against
+# Compliance event-type mapping (Phase 1 of the plan). Entries were confirmed to exist via live probing against
 # real tenants (dev + a real production tenant), not assumed from the audit-requirements
-# guide, which got many exact event names wrong (see plan for the full
-# guide-vs-reality comparison). Curated/allow-listed events are the ones
+# guide (which got many exact event names wrong; see the plan for the guide-vs-reality comparison), EXCEPT the 5.66.1 policy and
+# rule types below, which come from Okta's published event-type list and are marked as such. Curated/allow-listed events are the ones
 # that (a) never get pruned regardless of retention settings, and (b)
 # are what an "ingestion_scope=curated" sync actually writes.
 # ---------------------------------------------------------------------------
@@ -90,6 +90,17 @@ COMPLIANCE_EVENT_TYPES = {
     "policy.rule.update": "policy_modifications",
     "policy.mapping.create": "policy_modifications",
     "policy.lifecycle.create": "policy_modifications",
+    # 5.66.1: the policy and rule change types that were already archived for Change history (CHANGE_HISTORY_EVENT_TYPES below) are now
+    # also this report's rows, so it lists updates, deletions, activations and deactivations, not only creations. Only update has been
+    # seen live (2026-12-10); the others come from Okta's published event-type list and may produce no rows until one happens.
+    "policy.lifecycle.update": "policy_modifications",
+    "policy.lifecycle.delete": "policy_modifications",
+    "policy.lifecycle.activate": "policy_modifications",
+    "policy.lifecycle.deactivate": "policy_modifications",
+    "policy.lifecycle.overwrite": "policy_modifications",
+    "policy.rule.delete": "policy_modifications",
+    "policy.rule.activate": "policy_modifications",
+    "policy.rule.deactivate": "policy_modifications",
     # OPA / PAM
     "pam.secret.create": "pam_secrets",
     "pam.secret.update": "pam_secrets",
@@ -142,15 +153,15 @@ COMPLIANCE_EVENT_TYPES = {
     # (an OPA client is the PAM connection agent; an Okta Device is the
     # underlying managed/unmanaged hardware MFA'd against) -- a CC6
     # device-trust signal, not previously covered by any report. ONLY
-    # these three are live-confirmed with a real example this session --
+    # these three were live-confirmed with a real example --
     # Okta's own device-lifecycle docs describe five states (Created,
     # Active, Suspended, Deactivated, Deleted) and five transitions
     # (activate, suspend, unsuspend, deactivate, delete), so
     # device.lifecycle.suspend/.unsuspend/.deactivate/.delete almost
     # certainly also exist, but none fired in this tenant's real activity
-    # within the probe window -- deliberately NOT guessed into this dict
-    # per this project's standing rule (every entry here must be
-    # live-confirmed, not inferred). Add them once a real example exists.
+    # within the probe window -- deliberately NOT added for the device lifecycle
+    # (the rule for device types: add them once a real example exists; the 5.66.1
+    # policy and rule types are the one exception, from the published list).
     "device.enrollment.create": "device_management",
     "device.lifecycle.activate": "device_management",
     "device.user.add": "device_management",
@@ -158,9 +169,11 @@ COMPLIANCE_EVENT_TYPES = {
 
 # Change history (5.65.0): the System Log events that say who touched a policy, a rule, an app or an app's group assignment. They are
 # curated (sealed and never pruned) so a change seen in the sealed snapshots can be matched with the event behind it even in the
-# "curated" ingestion scope. A separate set, not part of COMPLIANCE_EVENT_TYPES: no report card, evidence-package section or control
-# mapping depends on it (that is a product decision of its own). Every place that asks "is this event type curated" calls
-# is_curated_event_type(). Names are from Okta's published event-type list (checked 2026-12-10);
+# "curated" ingestion scope. A separate set from COMPLIANCE_EVENT_TYPES: a type in this set alone has no report card, evidence-package
+# section or control mapping. 5.66.1 made that product decision for the policy and rule types: they are in BOTH sets (they are the Policy
+# Modifications report's rows and also Change history's events). A type in both is one event type, never counted twice: is_curated_event_type()
+# and curated_event_types() are set unions, and the evidence package lists a type under curated_event_types only (change_history_event_types is
+# this set minus COMPLIANCE_EVENT_TYPES). Every place that asks "is this event type curated" calls is_curated_event_type(). Names are from Okta's published event-type list (checked 2026-12-10);
 # the ones marked "seen live" produced real events in a test org the same day, the others are not yet seen live.
 # NOT curated, on purpose: application.user_membership.* (one event per assigned user, millions on a bulk import).
 CHANGE_HISTORY_EVENT_TYPES = frozenset({
@@ -194,15 +207,15 @@ INGESTION_SCOPES = ("curated", "all")
 COMPLIANCE_REPORTS = {
     "mfa_enforcement": {
         "label": "MFA Enforcement",
-        "description": "Every MFA challenge (success and abandoned) plus the sign-on policy evaluation that gates it.",
+        "description": "Archived MFA challenge events, with every outcome (see the Outcome column), plus the sign-on policy evaluation events.",
     },
     "session_activity": {
         "label": "Session Activity",
-        "description": "Successful sign-ins to Okta across all apps.",
+        "description": "Okta sign-in session starts (user.session.start) with every outcome, failed sign-ins included, plus OPA web-session token issuance. See the Outcome column.",
     },
     "provisioning": {
         "label": "Provisioning & De-provisioning",
-        "description": "User lifecycle events (create, activate, suspend, unsuspend, deactivate, delete), profile/name changes, password expiry, MFA factor reset, realm change, session clear, and the per-user events of an Active Directory or app import.",
+        "description": "Okta user account events (not assignment to apps): user lifecycle events (create, activate, suspend, unsuspend, deactivate, delete), profile/name changes, password expiry, MFA factor reset, realm change, session clear, and the per-user events of an Active Directory or app import.",
     },
     "role_group_changes": {
         "label": "Role/Group Changes",
@@ -210,7 +223,7 @@ COMPLIANCE_REPORTS = {
     },
     "admin_privilege_grants": {
         "label": "Admin Privilege Grants",
-        "description": "Super-admin / role assignment changes.",
+        "description": "Administrator privilege grants to user accounts, as Okta logs them under user.account.privilege.grant. Revocations are not included.",
     },
     "jit_access_requests": {
         "label": "JIT Access Requests",
@@ -225,15 +238,15 @@ COMPLIANCE_REPORTS = {
     },
     "threat_detection": {
         "label": "Threat Detection",
-        "description": "Blocked requests and protected-action attempts flagged by Okta's own security controls.",
+        "description": "Blocked requests and protected-action attempts flagged by Okta's own security controls. ThreatInsight detections and account lockouts are not included.",
     },
     "api_token_lifecycle": {
         "label": "API Token Lifecycle",
-        "description": "Service-account API token create/revoke.",
+        "description": "Okta API token create and revoke.",
     },
     "policy_modifications": {
         "label": "Policy Modifications",
-        "description": "Global Okta sign-on/security policy rule and mapping changes.",
+        "description": "Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite; rule add, update, delete, activate and deactivate; and policy mapping create. Several of these event types have not been seen in a real org yet and may have no rows until one occurs.",
     },
     "pam_secrets": {
         "label": "PAM Secrets",
@@ -245,15 +258,15 @@ COMPLIANCE_REPORTS = {
     },
     "pam_sessions": {
         "label": "PAM Sessions",
-        "description": "Credential issuance and SSH logins to privileged servers. Note: SSH login actor is the OS-level username, not the Okta identity — correlate with a nearby credential-issuance row to attribute a session to a real person.",
+        "description": "Credential issuance and SSH logins to privileged servers (SSH logins only; no other login type is recorded here). Note: SSH login actor is the OS-level username, not the Okta identity — correlate with a nearby credential-issuance row to attribute a session to a real person.",
     },
     "pam_credential_reveals": {
         "label": "PAM Credential Reveals",
-        "description": "Service-account/shared-credential password reveals. The resource column names the account family (SaaS app, Okta, Database, Active Directory, Server). For a per-account roster with status and full history of SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Service-account/shared-credential password reveals. Vaulted secret reveals are in PAM Secrets, not here. The resource column names the account family (SaaS app, Okta, Database, Active Directory, Server). For a per-account roster with status and full history of SaaS/Okta service accounts, see the Service Accounts dashboard.",
     },
     "pam_policy_modifications": {
         "label": "PAM Policy Modifications",
-        "description": "OPA security policy create/update.",
+        "description": "OPA security policy create and update. Deletions are not included.",
     },
     "pam_client_enrollment": {
         "label": "Client Enrollment",
@@ -261,7 +274,7 @@ COMPLIANCE_REPORTS = {
     },
     "device_management": {
         "label": "Device Management",
-        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet (see COMPLIANCE_EVENT_TYPES comment). See also the Access Explorer's Resources tab for the current live device inventory.",
+        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet. See also the Access Explorer's Resources tab for the current live device inventory.",
     },
     "ad_sync_activity": {
         "label": "Active Directory Sync Activity",

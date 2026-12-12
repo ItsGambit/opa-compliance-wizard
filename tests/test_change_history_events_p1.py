@@ -47,10 +47,16 @@ def test_the_new_types_are_curated_and_user_membership_is_not():
     assert not audit_store.is_curated_event_type("application.user_membership.remove")
 
 
-def test_no_report_card_or_catalogue_entry_depends_on_them():
+def test_change_history_only_types_have_no_report_and_overlap_types_are_counted_once():
+    # 5.66.1: the policy and rule types are in both sets (Policy Modifications rows and Change history events). Every other type in the
+    # change history set has no report card; a type in both is one curated type, listed once.
     assert set(audit_store.COMPLIANCE_REPORTS) == set(audit_store.COMPLIANCE_EVENT_TYPES.values())
-    for t in audit_store.CHANGE_HISTORY_EVENT_TYPES - set(audit_store.COMPLIANCE_EVENT_TYPES):
-        assert t not in audit_store.COMPLIANCE_EVENT_TYPES
+    only_change_history = audit_store.CHANGE_HISTORY_EVENT_TYPES - set(audit_store.COMPLIANCE_EVENT_TYPES)
+    assert only_change_history and all(t.startswith(("application.", "group.application_assignment.")) for t in only_change_history)
+    both = audit_store.CHANGE_HISTORY_EVENT_TYPES & set(audit_store.COMPLIANCE_EVENT_TYPES)
+    assert {t for t in both if t.startswith("policy.")} == {t for t in audit_store.CHANGE_HISTORY_EVENT_TYPES if t.startswith("policy.")}
+    curated = audit_store.curated_event_types()
+    assert curated == sorted(set(curated)) and len(curated) == len(set(audit_store.COMPLIANCE_EVENT_TYPES) | audit_store.CHANGE_HISTORY_EVENT_TYPES)
 
 
 def test_only_one_place_tests_the_report_dict_for_curation():

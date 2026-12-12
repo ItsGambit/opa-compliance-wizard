@@ -270,7 +270,7 @@ LIMITS = f"""<dl class="limits">
   <div><dt>It cannot recover what Okta has already dropped</dt><dd>Days from before the first backfill cannot be recovered. If the tool stops running for longer than Okta's 90 days, the days Okta has since dropped are gaps.</dd></div>
   <div><dt>The archive and evidence packages are not encrypted</dt><dd>They hold names, email addresses and activity. Keep the data folder on an encrypted disk. A package is also not signed, so send it over a channel you trust.</dd></div>
   <div><dt>No third-party security audit</dt><dd>The code has had internal review and several AI-assisted security passes. No independent third-party audit has been performed. Start with a preview or disposable org.</dd></div>
-  <div><dt>Community project, no support commitment</dt><dd>It is not an Okta product. It is provided as is under the MIT license, by one maintainer, with no guaranteed response time.</dd></div>
+  <div><dt>Community project, no support commitment</dt><dd>It is not an Okta product. It is provided as is under the MIT license, by one maintainer, with no promised response time.</dd></div>
 </dl>"""
 
 WAYS = f"""<div class="ways">
@@ -914,7 +914,7 @@ install = f"""
       <h3 class="mt-36">The release file on a computer</h3>
       <p class="dim mt-8">Download <a href="{DOWNLOAD_URL}.minisig">the signature file</a> (<code>{ASSET}.minisig</code>) into the same folder as the release file, then run this there.</p>
       {code("With minisign", C_VERIFY_TAR)}
-      <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only proves the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
+      <div class="callout mt-28">{I_OK}<div><h3>Check the key itself</h3><p>The key line on this page comes from the same repository as the script, so by itself it only shows the file matches what GitHub holds. Compare the key id, <code>{KEY_ID}</code>, with the one on the project's signing-key page, and reach that page by a route that does not start in the repository or on this site, such as your own notes.</p></div></div>
       <p class="mt-18"><a href="/install/verify/"><strong>The full guide: Check a download</strong></a></p>
     </div>
   </div>
@@ -1037,7 +1037,7 @@ security = f"""
       <h2 id="s-report">Report a vulnerability</h2>
       <div class="prose mt-16">
         <p>Do not open a public issue, and do not use the feedback form on this site. Report it privately through GitHub Security Advisories for the repository.</p>
-        <p>A genuine effort will be made to acknowledge a report promptly and fix a confirmed issue, but there is no guaranteed response time.</p>
+        <p>A genuine effort will be made to acknowledge a report promptly and fix a confirmed issue, but there is no promised response time.</p>
       </div>
       <div class="btn-row mt-22"><a class="btn btn-primary" href="{ADVISORY}">Open a private advisory on GitHub</a><a class="btn btn-ghost" href="{REPO}/blob/main/SECURITY.md">Read the security policy</a></div>
     </div>

@@ -19,7 +19,7 @@ GUIDES = [
     ("server-manual", "install-server-manual.md", "Install on a server by hand", "For experienced Linux administrators on a system the installer does not support.",
      "For Linux system administrators: what the OPA Compliance Wizard installer does, and how to do the same by hand on another system."),
     ("verify", "verifying-releases.md", "Check a download", "Check a download against the release signing key, and what to do about a key problem.",
-     "Check an OPA Compliance Wizard download against the release signing key with minisign, what a signature proves, and what to do if a key is compromised."),
+     "Check an OPA Compliance Wizard download against the release signing key with minisign, what a signature shows, and what to do if a key is compromised."),
     ("upgrade", "upgrading.md", "Upgrade", "Upgrade a computer or a server, roll back, restore, and install without internet.",
      "Upgrade OPA Compliance Wizard on a computer or a server, read the upgrade report, roll back, restore a backup, and upgrade without internet access."),
     ("troubleshooting", "troubleshooting.md", "Troubleshooting", "Find out what went wrong on a server, restore a backup by hand, and what to send when you ask for help.",
