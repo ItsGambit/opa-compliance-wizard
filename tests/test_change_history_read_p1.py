@@ -65,12 +65,13 @@ def test_events_are_matched_event_first_and_a_row_without_one_says_why(db):
     _history()
     _event("ev1", "policy.rule.add", "2026-12-03T05:00:00.000Z", P1)
     _event("ev2", "policy.rule.add", "2026-12-03T05:00:00.000Z", "rstSOMETHINGELSE0001")
+    audit_store._upsert_sync_state(audit_store._get_connection(), ENV, read_through="2026-12-20T00:00:00.000Z")     # the log was read past every window
     page = rd.feed(ENV, frm="2026-12-01")
     by = {r["object_id"] + r["seen_at"]: r for r in page["rows"]}
     row = by[P1 + day(3)]
     assert row["events_total"] == 1 and row["events"][0]["actor_login"] == "admin@example.com" and row["events_reason"] is None
     other = by[P2 + day(3)]
-    assert other["events_total"] == 0 and other["events_reason"]["code"] in ("scope", "before_curation", "before_archive", "none", "sync_gap", "unknown_coverage")
+    assert other["events_total"] == 0 and other["events_reason"]["code"] in ("scope", "before_curation", "before_archive", "none", "sync_gap")
     assert "No event found in OCW's archive" in other["events_reason"]["text"]
 
 
