@@ -293,6 +293,25 @@ def _build_environment(staged, wheels, say, host):
     return py
 
 
+def _python_floor_check(manifest, version, installed, have=None):
+    """5.67.0: a release whose manifest names `min_python` is declined, before anything is unpacked or changed, on a Python older than that.
+    Without the check the upgrade would fail later at the hash-pinned package install with a message about packages, not about Python."""
+    raw = (manifest or {}).get("min_python")
+    if not raw:
+        return
+    try:
+        want = tuple(int(p) for p in str(raw).split("."))
+    except ValueError:
+        return    # a floor this code cannot read is not a reason to refuse; the later steps still verify everything
+    have = tuple(have or sys.version_info[:3])
+    if have[:len(want)] >= want:
+        return
+    raise Refused("python_too_old",
+                  f"OCW {version} needs Python {'.'.join(map(str, want))} or newer. This computer runs Python {'.'.join(map(str, have))}. "
+                  f"Nothing was changed, and this computer keeps running {installed}. Install a current Python from python.org/downloads "
+                  "(or with your package manager), then run the launcher again.")
+
+
 def _summary(manifest, installed, version, schema_now):
     migs = [m for m in (manifest.get("migrations") or []) if m.get("version", 0) > schema_now]
     lines = [f"This upgrades {installed} -> {version}."]
@@ -356,6 +375,7 @@ def do_upgrade(args, root, host, say):
         # Verification first; the unpack inside this call happens only after the signature, manifest and version passed.
         say(f"Verifying {tarball.name} against the pinned signing keys ...")
         pre = _verify_only(tarball, minisig, installed)
+        _python_floor_check(pre.manifest, version, installed)
         _windows_path_check(staged, pre.manifest)
         argv = [str(tarball), str(minisig), "--installed-version", installed, "--audit", "--extract", str(staged)]
         rc, out, err = _capture(verifylib.main, argv)

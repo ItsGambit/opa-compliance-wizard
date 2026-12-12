@@ -355,3 +355,19 @@ def test_the_preflight_marker_names_a_function_the_shipped_updater_has():
     from pathlib import Path
     src = (Path(__file__).resolve().parent.parent / "server" / "updater" / "root" / "ocw_host.py").read_text()
     assert "def recovery_explained(" in src
+
+
+def test_preflight_declines_a_release_that_needs_a_newer_python_with_a_plain_message(monkeypatch):
+    monkeypatch.setattr(upgrade.sys, "version_info", (3, 9, 6, "final", 0))
+    items = {i["id"]: i for i in upgrade.preflight({"min_python": "3.10.0"}, 1000, {"installed_version": "5.67.0", "target_version": "5.68.0"},
+                                                    datetime.now(timezone.utc))}
+    text = items["python"]["text"]
+    assert items["python"]["ok"] is False
+    assert text.startswith("OCW 5.68.0 needs Python 3.10 or newer. This server has Python 3.9.6. Nothing was changed, and this server keeps running 5.67.0.")
+    assert "Ubuntu 24.04" in text and "Supported platforms" in text
+    assert "Too old" not in text
+
+
+def test_preflight_python_item_passes_on_a_new_enough_python():
+    item = {i["id"]: i for i in upgrade.preflight({"min_python": "3.9.2"}, 1000, {}, datetime.now(timezone.utc))}["python"]
+    assert item["ok"] is True and item["text"].endswith("≥ 3.9.2.")

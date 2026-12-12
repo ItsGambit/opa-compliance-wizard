@@ -3,7 +3,7 @@ import { AppWindow, ChevronRight, Shield } from 'lucide-react'
 import type { HistoryGap, HistoryRow } from '../../types/changeHistory'
 import { Badge, type Tone } from '../ui/Badge'
 import { Note } from '../ui/Note'
-import { CHANGE_LABELS, dayHeading, errorWords, eventsText, exactTime, noEventParts, plural, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
+import { CHANGE_LABELS, dayHeading, errorWords, eventsText, exactTime, marginText, noEventParts, plural, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
 
 const CHANGE_TONE: Record<string, Tone> = { added: 'ok', changed: 'neutral', removed: 'bad', became_unreadable: 'warn' }
 
@@ -49,6 +49,8 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
   const Icon = row.object_type === 'okta_app' ? AppWindow : Shield
   const events = eventsText(row)
   const none = noEventParts(row.events_reason?.text)
+  const margin = marginText(row)
+  const partlyRead = row.coverage?.state === 'partial' && !!events
   const label = `${row.name ?? row.object_id}, ${row.object_label}`
   return (
     <li className="grid grid-cols-1 gap-x-6 gap-y-2 border-b border-border-sub px-4 py-3.5 last:border-b-0 min-[1200px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
@@ -81,6 +83,8 @@ function Row({ row, onOpen }: { row: HistoryRow; onOpen: (row: HistoryRow) => vo
             {none.reason && <span className="mt-0.5 block text-xs text-text-faint">{none.reason}</span>}
           </>
         )}
+        {partlyRead && <span className="mt-0.5 block text-xs text-text-faint">Partly read: the System Log was read only up to {shortTime(row.coverage?.read_until)} ({zoneLabel()}).</span>}
+        {margin && <span className="mt-0.5 block text-xs text-text-faint">Also {margin}. Open the change to see them.</span>}
       </div>
     </li>
   )

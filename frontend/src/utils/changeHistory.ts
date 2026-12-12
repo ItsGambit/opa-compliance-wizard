@@ -65,12 +65,31 @@ export function plural(n: number, one: string, many: string = `${one}s`): string
 }
 
 /** The System Log events cell: "morgan.lee@example.com · 2 events", "a@example.com and 2 others · 15 events". */
+export function marginText(row: Pick<HistoryRow, 'events_margin_total' | 'events_elsewhere_total'>): string | null {
+  const m = row.events_margin_total ?? 0, e = row.events_elsewhere_total ?? 0
+  const parts = [m ? `${plural(m, 'event')} just outside this window` : '', e ? `${plural(e, 'event')} that probably belong to a neighbouring change` : ''].filter(Boolean)
+  return parts.length ? parts.join('; ') : null
+}
+
 export function eventsText(row: Pick<HistoryRow, 'events' | 'events_total'>): string | null {
   if (!row.events_total) return null
   const people = Array.from(new Set(row.events.map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
   const count = plural(row.events_total, 'event')
   if (people.length === 0) return count
   return people.length === 1 ? `${people[0]} · ${count}` : `${people[0]} and ${people.length - 1} ${people.length === 2 ? 'other' : 'others'} · ${count}`
+}
+
+/** The short line for a window with no event inside it: honest about a System Log that was not read for that window. */
+export function noEventHead(row: Pick<HistoryRow, 'coverage'>): string {
+  const state = row.coverage?.state
+  return state === 'not_read' ? 'Not read yet' : state === 'partial' ? 'Partly read' : 'No event found in OCW’s archive'
+}
+
+/** A note for a page that lists rows whose window the System Log was not read for (null when every window was read or the state is unknown). */
+export function unreadLogNote(rows: Pick<HistoryRow, 'coverage'>[]): { readUntil: string | null; none: boolean } | null {
+  const bad = rows.filter(r => r.coverage?.state === 'not_read' || r.coverage?.state === 'partial')
+  if (!bad.length) return null
+  return { readUntil: bad[0].coverage?.read_until ?? null, none: bad.every(r => r.coverage?.state === 'not_read') }
 }
 
 /** "No event found in OCW's archive" and, on its own line, the reason the server gave. */

@@ -487,6 +487,14 @@ def _walk_install_sh_version(repo, files, version):
         cur = before
 
 
+def _min_python(files):
+    """The Python floor of the release itself ("3.9.2"), read from the updater's own `_PY_MIN` in the tagged tree, so the manifest says what
+    THIS release needs and an older updater can decline an upgrade before it changes anything. None when the tree has no such line."""
+    m = files.get("server/updater/upgrade.py")
+    found = re.search(rb"^_PY_MIN = \((\d+), (\d+), (\d+)\)", m[1], re.M) if m else None
+    return ".".join(g.decode() for g in found.groups()) if found else None
+
+
 def _activator_version(files):
     m = files.get("server/updater/root/ocw_activate.py")
     found = re.search(rb'^ACTIVATOR_VERSION = "([^"]+)"', m[1], re.M) if m else None
@@ -679,6 +687,9 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         "commit": commit,
         "built_at": built_at,
         "min_upgrade_from": min_upgrade_from,
+        # 5.67.0: the oldest Python this release runs on. Without it an updater falls back to its OWN floor and an upgrade that needs a
+        # newer Python would fail late, while building the new environment. Omitted only when the tree has no `_PY_MIN` (test trees).
+        **({"min_python": _min_python(files)} if _min_python(files) else {}),
         "downtime_estimate_seconds": downtime_seconds,
         # Every schema migration this release's code knows (audit_store.MIGRATIONS), with the rollback_safe flag the
         # maintainers record in server/schema_migrations.json; the updater shows the ones above the installed schema.

@@ -672,6 +672,20 @@ def test_build_makes_a_deterministic_release(tagged_repo, tmp_path):
     assert (out / "frontend/dist/index.html").read_text() == "built"
 
 
+def test_the_manifest_names_the_python_floor_of_the_release(tagged_repo, tmp_path):
+    tool = load_tool("release")
+    repo, dist = tagged_repo
+    _, plain = tool.build_release("5.50.0", repo, tmp_path / "o0", dist, built_at="2026-05-01T00:00:00Z")
+    assert "min_python" not in plain                      # a tree with no updater says nothing; never a guess
+    (repo / "server" / "updater").mkdir()
+    (repo / "server" / "updater" / "upgrade.py").write_text("_PY_MIN = (3, 9, 2)\n_SQLITE_MIN = (3, 35, 0)\n")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+    for cmd in (["add", "."], ["commit", "-q", "-m", "y"], ["tag", "-f", "v5.50.0"]):
+        subprocess.run(["git", "-C", str(repo), *cmd], check=True, env=env, capture_output=True)
+    _, manifest = tool.build_release("5.50.0", repo, tmp_path / "o1", dist, built_at="2026-05-01T00:00:00Z")
+    assert manifest["min_python"] == "3.9.2"
+
+
 def test_build_refuses_bad_inputs(tagged_repo, tmp_path):
     tool = load_tool("release")
     repo, dist = tagged_repo

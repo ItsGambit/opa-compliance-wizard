@@ -17,6 +17,7 @@ import { FeedFilters } from './FeedFilters'
 import { FeedList } from './FeedList'
 import { HistoryStrip } from './HistoryStrip'
 import { ObjectHistory } from './ObjectHistory'
+import { UnreadLogNote } from './UnreadLogNote'
 import { useState } from 'react'
 
 const SUBTITLE = "How Okta policies and apps changed, worked out from OCW's sealed daily reads. Each change says between which two reads it was seen. The page lists System Log events for the object in that window; it does not say who changed which field."
@@ -114,6 +115,7 @@ function Feed({ environment, h, navigate }: { environment: string; h: HistoryRou
         <>
           {building && <Note tone="info" role="status">History is being built from the earlier reads. The list fills in as it goes; it is complete when this note goes away.</Note>}
           {failed && <Note tone="warn" role="alert">History could not be updated after the last read. The list shows what was derived before; it tries again by itself. The reads themselves are unaffected.</Note>}
+          <UnreadLogNote rows={rows} running={running} onSync={() => void start(['log'])} />
           <HistoryStrip environment={environment} strip={strip} total={first?.total} totalCapped={first?.total_capped} />
           <FeedFilters route={h} onChange={patch} />
           {items.length === 0 ? (

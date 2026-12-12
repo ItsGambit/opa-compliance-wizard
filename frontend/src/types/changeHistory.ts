@@ -27,9 +27,16 @@ export interface HistoryEvent {
   outcome: string | null
   /** policy.lifecycle.update only: Okta's own from/to as clipped text, read from the archived event. */
   change_details?: { from: string; to: string }[]
+  /** Where the event falls: inside the window, or up to 5 minutes before or after it (Okta's event time and OCW's read time can differ). */
+  position?: 'in_window' | 'margin_before' | 'margin_after'
+  /** A margin event that lies inside another change's window: it is counted for that change, not this one. */
+  belongs_to?: { number: number; version_id: number }
 }
 
-export interface HistoryNoEventReason { code: 'sync_gap' | 'scope' | 'before_curation' | 'before_archive' | 'none'; text: string }
+/** Has OCW read the System Log for the window? "not_read" and "partial" mean an empty list says nothing about what happened. */
+export interface HistoryCoverage { state: 'read' | 'partial' | 'not_read' | 'unknown'; read_until: string | null }
+
+export interface HistoryNoEventReason { code: 'not_read' | 'partly_read' | 'sync_gap' | 'scope' | 'before_curation' | 'before_archive' | 'none'; text: string }
 
 export interface HistoryRow {
   version_id: number
@@ -46,7 +53,12 @@ export interface HistoryRow {
   what_changed: string
   partial: boolean
   events: HistoryEvent[]
+  /** Events inside the window only. */
   events_total: number
+  /** Events just outside the window (up to 5 minutes) that no other change claims, and ones another change's window holds. */
+  events_margin_total?: number
+  events_elsewhere_total?: number
+  coverage?: HistoryCoverage
   events_capped: boolean
   events_reason: HistoryNoEventReason | null
 }
