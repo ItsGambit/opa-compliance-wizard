@@ -3,6 +3,12 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.8.1 (2026-12-12)
+
+### Changed
+
+- The Download button and the install and upgrade guides now give release 5.67.0 (the guides are read from its tag).
+
 ## 0.8.0 (2026-12-11)
 
 ### Added
