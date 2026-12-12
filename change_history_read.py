@@ -662,6 +662,8 @@ def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None
     while sent < EXPORT_MAX_VERSIONS:
         page = feed(environment_id, type_, change, q, frm, to, cursor, FEED_PAGE_MAX, with_strip=False)   # the strip is for a screen, not for every page of a file
         for r in page["rows"]:
+            if sent >= EXPORT_MAX_VERSIONS:
+                return
             events = r["events"]
             names = sorted({e["actor_login"] for e in events if e.get("actor_login")})
             text = f"{names[0]} · {r['events_total']} event(s)" if names and len(names) == 1 else (f"{names[0]} and {len(names) - 1} others · {r['events_total']} events" if names else (r["events_reason"] or {}).get("text", ""))
