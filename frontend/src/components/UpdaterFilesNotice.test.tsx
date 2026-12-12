@@ -80,7 +80,7 @@ describe('the Updates page and a refresh of the updater\'s own files', () => {
     const { container } = renderWithClient(<CodeText text="Run `sudo ocw-updater refresh-updater --recover` now" />)
     const code = container.querySelector('code') as HTMLElement
     expect(code.className).not.toMatch(/inline-block|overflow-x-auto|whitespace-nowrap/)
-    expect(code.querySelectorAll('span.whitespace-nowrap').length).toBe(3)
+    expect(code.querySelectorAll('span.whitespace-nowrap').length).toBe(4)
     expect(code.textContent).toBe('sudo ocw-updater refresh-updater --recover')
   })
 
@@ -122,7 +122,7 @@ describe('the approval screen: will the updater refresh its own files, or is the
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: p }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     expect((await screen.findAllByText(/needs installer version 5\.48\.0 or newer; this server's installer is 5\.46\.0/)).length).toBeGreaterThan(0)
-    expect(screen.getAllByText(/sudo bash get-ocw\.sh --refresh-updater --version 5\.48\.0/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText((_, el) => el?.tagName === 'CODE' && /sudo bash get-ocw\.sh --refresh-updater --version 5\.48\.0/.test(el.textContent ?? '')).length).toBeGreaterThan(0)
     expect(screen.getByText('Needs attention')).toBeTruthy()
   })
 })
