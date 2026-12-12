@@ -3576,7 +3576,10 @@ class Handler(SimpleHTTPRequestHandler):
                 for row in rd.iter_feed_csv_rows(env_id, q("type"), q("change"), q("q"), q("from"), q("to")):
                     writer.writerow([evidence_core.neutralize_formula(str(c)) for c in row])
                     rows += 1
-                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "type": q("type"), "change": q("change")})
+                note = rd.csv_cap_note(rd.feed_total(env_id, q("type"), q("change"), q("q"), q("from"), q("to")), rows)
+                if note:
+                    writer.writerow([note])
+                self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "truncated": bool(note), "type": q("type"), "change": q("change")})
                 return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
         except rd.BadRequest as exc:
             return self._send_json(400, {"error": str(exc)})

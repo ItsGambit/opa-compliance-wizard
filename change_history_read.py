@@ -629,13 +629,28 @@ def export_object(environment_id, object_type, object_id):
                     "events": v["events"], "events_total": v["events_total"], "events_margin_total": v["events_margin_total"],
                     "events_elsewhere_total": v["events_elsewhere_total"], "events_reason": v["events_reason"], "system_log_coverage": v["coverage"]})
     return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
-            "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions),
+            "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions), "versions_total": len(hist["versions"]), "versions_exported": len(versions),
             "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
                     "Who made a change is not recorded here: the events listed are System Log events for this object. Each event says where it falls: "
                     "in_window (between the two reads), margin_before or margin_after (up to 5 minutes outside the window, because Okta's event time and OCW's read time can "
                     "differ). events_total counts in_window events only. An event in a margin that lies inside another change's window has belongs_to and is counted there. "
                     "system_log_coverage says whether OCW had read the System Log for the window: read, partial or not_read (then an empty list says nothing about what "
-                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read."}
+                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read."
+                    + (f" Only the newest {len(versions):,} of {len(hist['versions']):,} versions are in this file." if len(hist["versions"]) > len(versions) else "")}
+
+
+def feed_total(environment_id, type_=None, change=None, q=None, frm=None, to=None):
+    """How many rows the filtered feed holds, uncapped (a count over the indexed rows; the CSV says so when its file holds fewer)."""
+    where, params, _lo, _hi = _feed_filter(environment_id, type_, change, q, frm, to)
+    return _conn().execute("SELECT COUNT(*) FROM history_versions v WHERE " + " AND ".join(where), params).fetchone()[0]
+
+
+def csv_cap_note(total, sent):
+    """The last row of a CSV that stops at the cap (None when the file holds every row)."""
+    if total <= sent:
+        return None
+    return (f"Note: this file holds the newest {sent:,} of {total:,} rows (the export stops at {EXPORT_MAX_VERSIONS:,}). "
+            "Narrow the date range or the filters and export again to get the rest.")
 
 
 CSV_COLUMNS = ("Seen after (UTC)", "Seen by (UTC)", "Window basis", "Kind of object", "Name", "Object id", "Change", "What changed", "System Log events", "Not fully read")

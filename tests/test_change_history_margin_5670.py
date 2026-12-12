@@ -110,3 +110,30 @@ def test_the_json_export_carries_position_and_coverage(db):
     assert by[2]["events"][0]["position"] == "in_window" and by[3]["events"][0]["position"] == "margin_before" and by[3]["events"][0]["belongs_to"]["number"] == 2
     assert by[3]["events_total"] == 0 and by[3]["events_elsewhere_total"] == 1
     assert "margin_before" in out["note"] and "not_read" in out["note"]
+
+
+def test_a_csv_that_stops_at_the_cap_says_so_with_the_real_total(db, monkeypatch):
+    _history()
+    monkeypatch.setattr(rd, "EXPORT_MAX_VERSIONS", 2)                           # four rows in the fixture history: more than the cap
+    rows = list(rd.iter_feed_csv_rows(ENV, frm="2026-12-01"))
+    total = rd.feed_total(ENV, frm="2026-12-01")
+    assert len(rows) == 2 and total == 4
+    assert rd.csv_cap_note(total, len(rows)) == ("Note: this file holds the newest 2 of 4 rows (the export stops at 2). "
+                                                  "Narrow the date range or the filters and export again to get the rest.")
+    assert rd.csv_cap_note(4, 4) is None and rd.csv_cap_note(0, 0) is None
+
+
+def test_the_feed_total_is_not_capped_like_the_page_total(db, monkeypatch):
+    _history()
+    monkeypatch.setattr(rd, "FEED_TOTAL_CAP", 1)
+    assert rd.feed(ENV, frm="2026-12-01")["total"] == 1 and rd.feed_total(ENV, frm="2026-12-01") == 4
+
+
+def test_the_json_export_says_when_it_holds_fewer_versions(db, monkeypatch):
+    _history()
+    full = rd.export_object(ENV, "okta_policy", P1)
+    assert full["truncated"] is False and full["versions_total"] == full["versions_exported"] == len(full["versions"]) and "Only the newest" not in full["note"]
+    monkeypatch.setattr(rd, "EXPORT_MAX_VERSIONS", 1)
+    cut = rd.export_object(ENV, "okta_policy", P1)
+    assert cut["truncated"] is True and cut["versions_exported"] == 1 and cut["versions_total"] == full["versions_total"]
+    assert f"Only the newest 1 of {full['versions_total']} versions are in this file." in cut["note"]
