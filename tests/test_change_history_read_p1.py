@@ -70,7 +70,7 @@ def test_events_are_matched_event_first_and_a_row_without_one_says_why(db):
     row = by[P1 + day(3)]
     assert row["events_total"] == 1 and row["events"][0]["actor_login"] == "admin@example.com" and row["events_reason"] is None
     other = by[P2 + day(3)]
-    assert other["events_total"] == 0 and other["events_reason"]["code"] in ("scope", "before_curation", "before_archive", "none", "sync_gap")
+    assert other["events_total"] == 0 and other["events_reason"]["code"] in ("scope", "before_curation", "before_archive", "none", "sync_gap", "unknown_coverage")
     assert "No event found in OCW's archive" in other["events_reason"]["text"]
 
 
