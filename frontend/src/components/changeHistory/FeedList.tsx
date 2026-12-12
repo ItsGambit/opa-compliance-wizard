@@ -3,7 +3,7 @@ import { AppWindow, ChevronRight, Shield } from 'lucide-react'
 import type { HistoryGap, HistoryRow } from '../../types/changeHistory'
 import { Badge, type Tone } from '../ui/Badge'
 import { Note } from '../ui/Note'
-import { CHANGE_LABELS, dayHeading, errorWords, eventsText, exactTime, marginText, noEventLines, plural, windowText, zoneLabel } from '../../utils/changeHistory'
+import { CHANGE_LABELS, dayHeading, errorWords, eventsText, exactTime, marginText, noEventLines, plural, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
 
 const CHANGE_TONE: Record<string, Tone> = { added: 'ok', changed: 'neutral', removed: 'bad', became_unreadable: 'warn' }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, marginText, noEventHead, noEventParts, plural, unreadLogNote, windowText, zoneLabel } from './changeHistory'
+import { describeOps, errorWords, estimateBytes, eventsText, eventWords, exactTime, formatBytes, groupFeed, marginText, noEventHead, noEventLines, noEventParts, plural, unreadLogNote, windowText, zoneLabel } from './changeHistory'
 import { row } from '../test/changeHistoryFixtures'
 import { pickHistoryRoute, historyQueryString, parseRoute, routeToHash, EMPTY_HISTORY_ROUTE } from './route'
 
@@ -9,6 +9,18 @@ describe('System Log coverage and the margin (5.67.0)', () => {
     expect(noEventHead(row({ coverage: { state: 'partial', read_until: 'x' } }))).toBe('Partly read')
     expect(noEventHead(row({ coverage: { state: 'read', read_until: 'x' } }))).toBe('No event found in OCW’s archive')
     expect(noEventHead(row())).toBe('No event found in OCW’s archive')
+  })
+  it('says no event inside the window when events sit just outside it, and has a head for an unknown coverage', () => {
+    expect(noEventHead(row({ events_margin_total: 1 }))).toBe('No event inside this window')
+    expect(noEventHead(row({ coverage: { state: 'unknown', read_until: null } }))).toBe('No record of reading the System Log')
+    const reason = { code: 'before_archive' as const, text: 'No event found in OCW’s archive. The archive starts after the start of this window.' }
+    expect(noEventLines(row({ events_margin_total: 1, events_reason: reason }))).toEqual({ head: 'No event inside this window', reason: '' })
+    expect(noEventLines(row({ events_reason: reason }))).toEqual({ head: "No event found in OCW’s archive", reason: 'The archive starts after the start of this window.' })
+  })
+  it('hedges a count as "so far" in a partly read window and names only the in-window people', () => {
+    const e = (uuid: string, login: string, position: 'in_window' | 'margin_after') => ({ uuid, event_type: 'x', published: 'p', actor: null, actor_login: login, outcome: 'SUCCESS', position })
+    const r = row({ events_total: 1, events: [e('a', 'a@example.com', 'in_window'), e('b', 'b@example.com', 'margin_after')], coverage: { state: 'partial', read_until: 'x' } })
+    expect(eventsText(r)).toBe('a@example.com · 1 event so far')
   })
   it('notes unread windows only when there are some', () => {
     expect(unreadLogNote([row({ coverage: { state: 'read', read_until: 'x' } }), row({ coverage: { state: 'unknown', read_until: null } })])).toBeNull()

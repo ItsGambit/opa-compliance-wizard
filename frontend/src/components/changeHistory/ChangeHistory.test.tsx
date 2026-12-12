@@ -4,6 +4,7 @@ import { downloadChangeHistory, fetchChangeHistory, fetchChangeHistoryDiff, fetc
 import { useRefreshActions } from '../../hooks/useRefresh'
 import { renderWithClient } from '../../test/renderWithClient'
 import { diff, feed, objectResponse, row, strip, version } from '../../test/changeHistoryFixtures'
+import { shortTime } from '../../utils/changeHistory'
 import { EMPTY_HISTORY_ROUTE } from '../../utils/route'
 import { ChangeHistoryPage } from './ChangeHistoryPage'
 import { DiffGrid } from './DiffGrid'
@@ -32,13 +33,45 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     const start = vi.fn().mockResolvedValue(null)
     vi.mocked(useRefreshActions).mockReturnValue({ start, stop: vi.fn() })
     mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events: [], events_total: 0, coverage: { state: 'not_read', read_until: READ_UNTIL },
-      events_reason: { code: 'not_read', text: 'Not read yet: the System Log has been read up to 2026-12-10 10:44 UTC. Sync now to look for events in this window.' } })]))
+      events_reason: { code: 'not_read', text: 'Not read yet: the System Log has been read up to 2026-12-10 10:44 UTC, before this window starts. Sync the System Log to look for events in it.' } })]))
     renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
-    expect(await screen.findByText(/Not read yet: the System Log has been read up to 2026-12-10 10:44 UTC/)).toBeTruthy()
+    // the row says it in the viewer's own time; the UTC value is only in the hover
+    expect(await screen.findByText('Not read yet')).toBeTruthy()
+    expect(screen.getByText(`System Log read up to ${shortTime(READ_UNTIL)}`)).toBeTruthy()
+    expect(screen.queryByText(/2026-12-10 10:44 UTC/)).toBeNull()
+    expect(screen.getByTitle('2026-12-10 10:44 UTC').textContent).toBe(shortTime(READ_UNTIL))
     expect(screen.queryByText("No event found in OCW's archive")).toBeNull()
+    expect(document.body.textContent).not.toMatch(/\([^()]*\([^()]*\)[^()]*\)/)      // no nested "(PST (UTC-8))"
     expect(screen.getByText(/The changes after that time show/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sync the System Log now' }))
     expect(start).toHaveBeenCalledWith(['log'])
+  })
+
+  it('hedges a partly read window: "so far", and says where the log was read to and where the window ends', async () => {
+    mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 3, number: 3, events_total: 2, coverage: { state: 'partial', read_until: READ_UNTIL },
+      events: [{ uuid: 'a', event_type: 'policy.rule.add', published: '2026-12-10T10:00:00.000Z', actor: null, actor_login: 'a@example.com', outcome: 'SUCCESS', position: 'in_window' },
+               { uuid: 'b', event_type: 'policy.rule.add', published: '2026-12-10T10:10:00.000Z', actor: null, actor_login: 'b@example.com', outcome: 'SUCCESS', position: 'in_window' }] })] }))
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
+    expect(await screen.findByText('So far, 2 events name this policy in this window, by 2 people.')).toBeTruthy()
+    expect(screen.getByText(/Partly read: the System Log has been read up to .*; this window ends at .*\. Sync the System Log to look for the rest\./)).toBeTruthy()
+    expect(screen.getByText('2 System Log events so far')).toBeTruthy()          // in the version list
+  })
+
+  it('names no one from a margin event and says there is no event inside the window, without the "before Change history" reason', async () => {
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events_total: 0, events_margin_total: 1, coverage: { state: 'read', read_until: READ_UNTIL },
+      events: [{ uuid: 'm', event_type: 'policy.rule.add', published: '2026-12-10T14:04:00.000Z', actor: null, actor_login: 'margin.person@example.com', outcome: 'SUCCESS', position: 'margin_after' }],
+      events_reason: { code: 'before_curation', text: 'No event found in OCW’s archive. OCW did not keep these events before Change history was added (5.65.0).' } })]))
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    expect(await screen.findByText('No event inside this window')).toBeTruthy()
+    expect(screen.queryByText(/margin\.person/)).toBeNull()
+    expect(screen.queryByText(/before Change history was added/)).toBeNull()
+  })
+
+  it('says OCW has no record of reading the System Log when the coverage is unknown', async () => {
+    mocked(fetchChangeHistory).mockResolvedValue(feed([row({ events_total: 0, events: [], coverage: { state: 'unknown', read_until: null },
+      events_reason: { code: 'unknown_coverage', text: 'OCW has no record of reading the System Log for this window.' } })]))
+    renderWithClient(<ChangeHistoryPage history={EMPTY_HISTORY_ROUTE} navigate={vi.fn()} />)
+    expect(await screen.findByText('OCW has no record of reading the System Log for this window')).toBeTruthy()
   })
 
   it('shows no note when every window was read', async () => {

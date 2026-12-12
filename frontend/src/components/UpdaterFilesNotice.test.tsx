@@ -36,7 +36,8 @@ beforeEach(() => {
 
 const files = (over: Partial<UpdaterFiles> = {}): UpdaterFiles => ({
   state: 'failed', reason: 'a unit did not load after the change', unfinished: false, version: '5.48.0', at: 1_800_000_000,
-  command: 'sudo ocw-updater refresh-updater', installer_command: '`sudo bash get-ocw.sh --refresh-updater --version 5.48.0`', ...over,
+  command: 'sudo ocw-updater refresh-updater', installer_command: '`sudo bash get-ocw.sh --refresh-updater --version 5.48.0`',
+  installer_options: [{ when: 'installed with get-ocw.sh', command: 'sudo bash get-ocw.sh --refresh-updater --version 5.48.0', where: '' }], ...over,
 })
 
 describe('the Updates page and a refresh of the updater\'s own files', () => {
@@ -52,17 +53,19 @@ describe('the Updates page and a refresh of the updater\'s own files', () => {
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     const title = await screen.findByText("The updater's own files are older than this release needs")
     const card = title.closest('section') as HTMLElement
-    expect(card.textContent).toMatch(/could not refresh its own files \(a unit did not load after the change\)\. Everything it tried was put back, so nothing has changed/)
+    expect(card.textContent).toMatch(/could not refresh its own files \(a unit did not load after the change\)\. Everything it tried was put back, so its files are as they were before the upgrade/)
     expect(screen.getByLabelText("Repair the updater's own files").textContent).toBe('sudo ocw-updater refresh-updater')
-    expect(card.textContent).toMatch(/If that is refused, or says its record cannot be used, run `sudo bash get-ocw.sh --refresh-updater --version 5.48.0`\. It touches no data/)
-    expect(card.textContent).not.toMatch(/sudo server\/install\.sh`\./)               // never the bare, full reinstall
+    expect(card.textContent).toMatch(/If that is refused, or says its record cannot be used, run the installer instead\. It touches no data/)
+    expect(screen.getByLabelText('Run the installer instead').textContent).toBe('sudo bash get-ocw.sh --refresh-updater --version 5.48.0')   // a copyable box
+    expect(card.textContent).not.toContain('`')                                          // no literal backticks
+    expect(card.textContent).not.toMatch(/sudo server\/install\.sh\b(?! --refresh)/)    // never the bare, full reinstall
   })
 
   it('a skipped refresh says it did not refresh, not that it failed', async () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: makePreview(), updater_files: files({ state: 'skipped', reason: 'this upgrade did not refresh them' }) }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     const card = (await screen.findByText("The updater's own files are older than this release needs")).closest('section') as HTMLElement
-    expect(card.textContent).toMatch(/did not refresh its own files \(this upgrade did not refresh them\)\. Nothing has changed/)
+    expect(card.textContent).toMatch(/did not refresh its own files \(this upgrade did not refresh them\)\. Its files were not changed/)
     expect(card.textContent).not.toMatch(/could not refresh/)
   })
 })
@@ -72,22 +75,22 @@ describe('a refresh that did not finish', () => {
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: makePreview(), updater_files: files({ unfinished: true, reason: code, command: 'sudo ocw-updater refresh-updater --recover' }) }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
     const card = (await screen.findByText("The refresh of the updater's own files did not finish")).closest('section') as HTMLElement
-    expect(card.textContent).toMatch(/may be half-replaced/)
-    expect(card.textContent).not.toMatch(/nothing has changed|Nothing is broken|put back, so/)
+    expect(card.textContent).toMatch(/stopped part-way\. Some of them may be half-replaced\. The updater kept a record so it can put them back\. Upgrades are paused until you run the command below\./)
+    expect(card.textContent).not.toMatch(/nothing has changed|Nothing is broken|put back, so|helper_failed|undo_failed|no_result/)
     expect(screen.getByLabelText("Repair the updater's own files").textContent).toBe('sudo ocw-updater refresh-updater --recover')
     expect(card.textContent).toMatch(/says its record cannot be used/)
   })
 })
 
 describe('the approval screen: will the updater refresh its own files, or is the installer needed', () => {
-  const will = { id: 'installer', ok: true, text: "This release also updates the updater's own files (the systemd units and the ocw-updater command). The updater does it itself after the upgrade has passed its health checks, and undoes it if anything fails. You do not need to run the installer." }
+  const will = { id: 'installer', ok: true, text: "This release also updates the updater's own files (the systemd units and the ocw-updater command). The updater does this itself after the upgrade passes its health checks. If the refresh fails, it puts the old files back; if it cannot, it says so and pauses upgrades. If it is interrupted, this page says how to finish it. You should not need to run the installer." }
   const needs = { id: 'installer', ok: false, text: '5.48.0 needs installer version 5.48.0 or newer; this server\'s installer is 5.46.0. This release also changes something only the installer does. Run `sudo bash get-ocw.sh --refresh-updater --version 5.48.0` on the server first (it touches no data), then check again.' }
 
   it('says the refresh will happen by itself', async () => {
     const p = makePreview(); p.preflight = [...p.preflight, will]
     vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: p }) }))
     renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
-    expect(await screen.findByText(/The updater does it itself after the upgrade has passed its health checks/)).toBeTruthy()
+    expect(await screen.findByText(/The updater does this itself after the upgrade passes its health checks/)).toBeTruthy()
     expect(screen.getAllByLabelText('passed').length).toBeGreaterThan(0)
   })
 
@@ -98,5 +101,34 @@ describe('the approval screen: will the updater refresh its own files, or is the
     expect((await screen.findAllByText(/needs installer version 5\.48\.0 or newer; this server's installer is 5\.46\.0/)).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/sudo bash get-ocw\.sh --refresh-updater --version 5\.48\.0/).length).toBeGreaterThan(0)
     expect(screen.getByText('Needs attention')).toBeTruthy()
+  })
+})
+
+describe('commands in the preflight and the approval', () => {
+  const paused = { id: 'updater_files_refresh', ok: false, text: "A refresh of the updater's own files did not finish. Upgrades are paused until you run `sudo ocw-updater refresh-updater --recover` on the server." }
+
+  it('puts the notice above the available card, disables Upgrade now and Schedule with that reason, and shows the command as code (no backticks)', async () => {
+    const p = makePreview({ preflight_ok: false }); p.preflight = [...p.preflight, paused]
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: p, updater_files: files({ unfinished: true, command: 'sudo ocw-updater refresh-updater --recover' }) }) }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const notice = await screen.findByText("The refresh of the updater's own files did not finish")
+    const available = document.getElementById('t-avail') as HTMLElement
+    expect(notice.compareDocumentPosition(available) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()      // the notice comes first
+    expect((screen.getByRole('button', { name: /Upgrade now/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: /Schedule/ }) as HTMLButtonElement).disabled).toBe(true)
+    const block = document.getElementById('upgrade-block') as HTMLElement
+    expect(block.textContent).toContain('A refresh of the updater\'s own files did not finish. Upgrades are paused until you run sudo ocw-updater refresh-updater --recover on the server.')
+    expect(block.querySelector('code')?.textContent).toBe('sudo ocw-updater refresh-updater --recover')
+    expect(document.body.textContent).not.toContain('`')
+  })
+
+  it('shows the older-updater advice with an information icon, not a green check', async () => {
+    const p = makePreview(); p.preflight = [...p.preflight, { id: 'updater_recovery_rule', ok: true, kind: 'advice', text: 'Optional: this server\'s updater is older than 5.65.1. To avoid that, run `sudo bash get-ocw.sh --refresh-updater --version 5.67.0` on the server first.' }]
+    vi.mocked(fetchUpgradeStatus).mockResolvedValue(makeStatus({ ...NEWER, upgrade: makeUpgrade({ preview: p }) }))
+    renderWithClient(<UpdatesPage onOpenKeys={() => {}} />)
+    const line = (await screen.findByText(/Optional: this server's updater is older than 5\.65\.1/)).closest('li') as HTMLElement
+    expect(line.querySelector('[aria-label="advice"]')).toBeTruthy()
+    expect(line.querySelector('[aria-label="passed"]')).toBeNull()
+    expect(line.querySelector('code')?.textContent).toBe('sudo bash get-ocw.sh --refresh-updater --version 5.67.0')
   })
 })
