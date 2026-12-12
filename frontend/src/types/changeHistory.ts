@@ -36,7 +36,7 @@ export interface HistoryEvent {
 /** Has OCW read the System Log for the window? "not_read" and "partial" mean an empty list says nothing about what happened. */
 export interface HistoryCoverage { state: 'read' | 'partial' | 'not_read' | 'unknown'; read_until: string | null }
 
-export interface HistoryNoEventReason { code: 'not_read' | 'partly_read' | 'sync_gap' | 'scope' | 'before_curation' | 'before_archive' | 'none'; text: string }
+export interface HistoryNoEventReason { code: 'not_read' | 'partly_read' | 'unknown_coverage' | 'sync_gap' | 'scope' | 'before_curation' | 'before_archive' | 'none'; text: string }
 
 export interface HistoryRow {
   version_id: number

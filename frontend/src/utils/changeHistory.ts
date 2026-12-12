@@ -34,6 +34,11 @@ export function exactTime(iso: string | null | undefined): string {
   return `${local}${sign}${pad(off / 60)}:${pad(off % 60)}`
 }
 
+/** "2026-12-12 03:47 UTC": a stored time in UTC, for a hover (the page itself shows the viewer's own time). */
+export function utcText(iso: string | null | undefined): string {
+  return iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : ''
+}
+
 /** "PT (UTC-8)": the viewer's zone, named once on a page. */
 export function zoneLabel(at: Date = new Date()): string {
   let short = ''
@@ -71,18 +76,39 @@ export function marginText(row: Pick<HistoryRow, 'events_margin_total' | 'events
   return parts.length ? parts.join('; ') : null
 }
 
-export function eventsText(row: Pick<HistoryRow, 'events' | 'events_total'>): string | null {
+/** The System Log was read only part of the way through this window: a count of events in it is a floor, not a total. */
+export function soFar(row: Pick<HistoryRow, 'coverage'>): boolean {
+  return row.coverage?.state === 'partial'
+}
+
+export function eventsText(row: Pick<HistoryRow, 'events' | 'events_total' | 'coverage'>): string | null {
   if (!row.events_total) return null
-  const people = Array.from(new Set(row.events.map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
-  const count = plural(row.events_total, 'event')
+  const people = Array.from(new Set(row.events.filter(e => (e.position ?? 'in_window') === 'in_window').map(e => e.actor_login || e.actor).filter((x): x is string => !!x)))
+  const count = plural(row.events_total, 'event') + (soFar(row) ? ' so far' : '')
   if (people.length === 0) return count
   return people.length === 1 ? `${people[0]} · ${count}` : `${people[0]} and ${people.length - 1} ${people.length === 2 ? 'other' : 'others'} · ${count}`
 }
 
 /** The short line for a window with no event inside it: honest about a System Log that was not read for that window. */
-export function noEventHead(row: Pick<HistoryRow, 'coverage'>): string {
+export function noEventHead(row: Pick<HistoryRow, 'coverage' | 'events_margin_total' | 'events_elsewhere_total'>): string {
   const state = row.coverage?.state
-  return state === 'not_read' ? 'Not read yet' : state === 'partial' ? 'Partly read' : 'No event found in OCW’s archive'
+  if (state === 'not_read') return 'Not read yet'
+  if (state === 'partial') return 'Partly read'
+  if (state === 'unknown') return 'No record of reading the System Log'
+  return (row.events_margin_total ?? 0) + (row.events_elsewhere_total ?? 0) > 0 ? 'No event inside this window' : 'No event found in OCW’s archive'
+}
+
+/** The two lines for a window with no event inside it (a head, and the reason under it). A System Log not read for the window comes first; the time is the
+ * viewer's own. When events sit just outside the window, the head says none is inside it and the "before Change history" reasons are left out (they are not why). */
+export function noEventLines(row: Pick<HistoryRow, 'coverage' | 'events_margin_total' | 'events_elsewhere_total' | 'events_reason'>): { head: string; reason: string } {
+  const state = row.coverage?.state
+  if (state === 'not_read' || state === 'partial') return { head: noEventHead(row), reason: `System Log read up to ${shortTime(row.coverage?.read_until)}` }
+  if (state === 'unknown') return { head: 'OCW has no record of reading the System Log for this window', reason: '' }
+  const parts = noEventParts(row.events_reason?.text)
+  const nearby = (row.events_margin_total ?? 0) + (row.events_elsewhere_total ?? 0) > 0
+  if (!nearby) return parts
+  const code = row.events_reason?.code
+  return { head: 'No event inside this window', reason: code === 'before_curation' || code === 'before_archive' ? '' : parts.reason }
 }
 
 /** A note for a page that lists rows whose window the System Log was not read for (null when every window was read or the state is unknown). */

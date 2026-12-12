@@ -16,9 +16,9 @@ import { CopyButton } from './CopyButton'
 import { DiffGrid, DiffLegend } from './DiffGrid'
 import { EvidenceBlock } from './EvidenceBlock'
 import { ExportInfoDialog } from './ExportInfoDialog'
-import { UnreadLogNote } from './UnreadLogNote'
+import { ReadUntil, UnreadLogNote } from './UnreadLogNote'
 import { VersionRail, type RailState } from './VersionRail'
-import { describeOps, eventWords, exactTime, plural, sectionLabel, shortTime, windowText, zoneLabel } from '../../utils/changeHistory'
+import { describeOps, eventWords, exactTime, noEventLines, plural, sectionLabel, shortTime, utcText, windowText, zoneLabel } from '../../utils/changeHistory'
 
 /** One object's history: versions on the left, what changed between two of them on the right. On a phone the changes come first and the versions after. */
 export function ObjectHistory({ environment, object, version, onBack }: { environment: string; object: { type: string; id: string }; version?: number | null; onBack: () => void }) {
@@ -211,17 +211,17 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
   const inWindowShown = version.events.filter(e => (e.position ?? 'in_window') === 'in_window').length
   const outside = own.some(e => e.position === 'margin_before' || e.position === 'margin_after')
   const elsewhere = version.events.some(e => e.belongs_to)
-  const coverage = version.coverage
+  const partial = version.coverage?.state === 'partial'
   return (
     <section className="card p-4" aria-labelledby="ch-events">
       <h2 id="ch-events" className="text-sm font-semibold text-text">{heading}</h2>
       {version.events_total ? (
-        <p className="mt-1 text-[0.8125rem] text-text"><strong>{plural(version.events_total, 'event')} name{version.events_total === 1 ? 's' : ''} this {noun} in this window{people.length === 1 ? ', by one person' : people.length > 1 ? `, by ${people.length} people` : ''}.</strong> Okta does not say which field each event changed.{version.events_capped ? ' There are more events than OCW lists here.' : ''}</p>
+        <p className="mt-1 text-[0.8125rem] text-text"><strong>{partial ? 'So far, ' : ''}{plural(version.events_total, 'event')} name{version.events_total === 1 ? 's' : ''} this {noun} in this window{people.length === 1 ? ', by one person' : people.length > 1 ? `, by ${people.length} people` : ''}.</strong> Okta does not say which field each event changed.{version.events_capped ? ' There are more events than OCW lists here.' : ''}</p>
       ) : (
-        <p className="mt-1 text-[0.8125rem] text-text-dim">{version.events_reason?.text ?? "No event found in OCW's archive for this window."}</p>
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{noEventCard(version)}</p>
       )}
-      {coverage?.state === 'partial' && version.events_total > 0 && (
-        <p className="mt-1 text-[0.8125rem] text-text-dim">Partly read: the System Log was read only up to {shortTime(coverage.read_until)} ({zoneLabel()}), and this window ends later. Sync now to look for the rest.</p>
+      {partial && version.events_total > 0 && (
+        <p className="mt-1 text-[0.8125rem] text-text-dim">{partlyRead(version)}</p>
       )}
       {version.events.length > 0 && (
         <>
@@ -239,6 +239,19 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
       )}
     </section>
   )
+}
+
+function partlyRead(v: HistoryVersion) {
+  return <>Partly read: the System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />; this window ends at <time dateTime={v.seen_at} title={utcText(v.seen_at)}>{shortTime(v.seen_at)}</time>. Sync the System Log to look for the rest.</>
+}
+
+/** The line for a window with no event inside it. A window the System Log was not read for says so first, in the viewer's own time. */
+function noEventCard(v: HistoryVersion) {
+  const state = v.coverage?.state
+  if (state === 'not_read') return <>Not read yet. The System Log has been read up to <ReadUntil iso={v.coverage?.read_until} />, before this window starts. Sync the System Log to look for events in it.</>
+  if (state === 'partial') return partlyRead(v)
+  const lines = noEventLines(v)
+  return lines.reason ? `${lines.head}. ${lines.reason}` : `${lines.head}.`
 }
 
 function positionNote(e: HistoryEvent): string | null {

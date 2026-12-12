@@ -65,7 +65,9 @@ def test_the_preflight_says_the_updater_will_do_it_itself(app):
     app.helper(True)
     item = upgrade.installer_step({**VIEW_B, "version": "5.65.0"}, "5.65.0")
     assert item["id"] == "installer" and item["ok"] is True
-    assert "The updater does it itself" in item["text"] and "You do not need to run the installer" in item["text"]
+    assert "The updater does this itself after the upgrade passes its health checks." in item["text"]
+    assert "If the refresh fails, it puts the old files back; if it cannot, it says so and pauses upgrades." in item["text"]
+    assert "If it is interrupted, this page says how to finish it. You should not need to run the installer." in item["text"]
 
 
 @pytest.mark.parametrize("method,expect,absent", [
@@ -128,3 +130,27 @@ def test_the_version_in_the_state_file_is_checked_before_it_goes_into_a_command(
                                                                           "version": "5.47.0; rm -rf /", "at": 1}))
     v = upgrade.updater_files_view()
     assert v["version"] is None and "rm -rf" not in json.dumps(v) and "--version X.Y.Z" in v["installer_command"]
+
+
+def test_the_installer_options_are_plain_commands_for_the_copyable_boxes(app):
+    assert upgrade.installer_options("get-ocw", "5.67.0") == [{"when": "installed with get-ocw.sh", "command": "sudo bash get-ocw.sh --refresh-updater --version 5.67.0", "where": ""}]
+    assert [o["command"] for o in upgrade.installer_options("release-folder", "5.67.0")] == ["sudo server/install.sh --refresh-updater"]
+    both = upgrade.installer_options(None, "5.67.0")
+    assert len(both) == 2 and all("`" not in o["command"] and "`" not in o["when"] for o in both)
+    app.records(install_sh_version="5.62.0", install_method="get-ocw")
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "skipped", "code": "skipped", "message": "x", "version": "5.67.0", "at": 1}))
+    assert upgrade.updater_files_view()["installer_options"][0]["command"] == "sudo bash get-ocw.sh --refresh-updater --version 5.67.0"
+
+
+def test_an_unfinished_refresh_fails_the_preflight_with_the_recover_command(app, monkeypatch):
+    """The root updater refuses every apply while a refresh is unfinished (refresh_blocked, after the MFA): the page says so before that."""
+    import shutil
+    monkeypatch.setattr(upgrade, "unset_gate_with_old_activator", lambda: False)
+    monkeypatch.setattr(upgrade, "updater_state", lambda: {"ready": True, "activator": None, "message": ""})
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "helper_failed", "message": "x", "version": "5.67.0", "at": 1}))
+    items = upgrade.preflight({"version": "5.67.0"}, 1000, {"installed_version": "5.66.1", "target_version": "5.67.0"}, None)
+    item = next(i for i in items if i["id"] == "updater_files_refresh")
+    assert item["ok"] is False and item["text"] == ("A refresh of the updater's own files did not finish. Upgrades are paused until you run "
+                                                     "`sudo ocw-updater refresh-updater --recover` on the server.")
+    (app.data / "upgrade" / "refresh-state.json").write_text(json.dumps({"schema": 1, "state": "failed", "code": "undone_after_interrupt", "message": "x", "version": "5.67.0", "at": 1}))
+    assert "updater_files_refresh" not in {i["id"] for i in upgrade.preflight({"version": "5.67.0"}, 1000, {"installed_version": "5.66.1"}, None)}

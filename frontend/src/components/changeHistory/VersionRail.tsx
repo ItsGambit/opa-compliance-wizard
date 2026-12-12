@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import type { HistoryObject, HistoryVersion } from '../../types/changeHistory'
 import { Badge } from '../ui/Badge'
-import { CHANGE_LABELS, exactTime, noEventHead, plural, shortTime, zoneLabel } from '../../utils/changeHistory'
+import { CHANGE_LABELS, exactTime, noEventHead, plural, shortTime, soFar, zoneLabel } from '../../utils/changeHistory'
 
 export interface RailState { key: string; number: number; version: HistoryVersion | null }
 
@@ -81,7 +81,7 @@ function RailItem({ s, current, object, before, after, tabStop, older, onPick, o
           <p className="mt-1 text-[0.8125rem] text-text">{v.change === 'removed' ? 'No longer in the complete read' : v.what_changed}</p>
           <p className="text-xs text-text-dim">Seen <time dateTime={v.seen_at} title={exactTime(v.seen_at)}>{shortTime(v.seen_at)}</time></p>
           <p className="text-xs text-text-dim">First seen after <time dateTime={v.window_from} title={exactTime(v.window_from)}>{shortTime(v.window_from)}</time></p>
-          <p className="text-xs text-text-dim">{v.events_total ? plural(v.events_total, 'System Log event') : noEventHead(v)}</p>
+          <p className="text-xs text-text-dim">{v.events_total ? plural(v.events_total, 'System Log event') + (soFar(v) ? ' so far' : '') : noEventHead(v)}</p>
         </>
       ) : (
         <>

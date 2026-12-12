@@ -325,7 +325,7 @@ def updater_dir(tmp_path, monkeypatch):
 def test_preflight_advises_refreshing_an_updater_that_lacks_the_recovery_seal_rule(updater_dir):
     (updater_dir / "ocw_host.py").write_text("def snapshot(db):\n    pass\n")
     item = _recovery_preflight("5.64.0", "5.65.1")["updater_recovery_rule"]
-    assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "data stays intact" in item["text"]
+    assert item["ok"] is True and "--refresh-updater --version 5.65.1" in item["text"] and "your data is not affected" in item["text"] and item["kind"] == "advice"
 
 
 def test_the_refresh_advice_names_the_release_being_installed_and_the_install_method(updater_dir, monkeypatch):

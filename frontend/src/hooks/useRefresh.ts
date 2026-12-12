@@ -46,7 +46,7 @@ export function useRefreshActions(environment: string | undefined) {
         // Off the Overview nothing else shows the job: say it started (or that it already ran) and where its progress is.
         toast({
           title: out.already_running ? 'A refresh is already running' : 'Refresh started',
-          description: out.already_running ? 'It is not started twice; this one will finish as usual.' : parts?.length === 1 && parts[0] === 'opa' ? 'It reads OPA again. You can keep working.' : 'It reads OPA and Okta and syncs the System Log. You can keep working.',
+          description: out.already_running ? 'It is not started twice; this one will finish as usual.' : parts?.length === 1 && parts[0] === 'opa' ? 'It reads OPA again. You can keep working.' : parts?.length === 1 && parts[0] === 'log' ? 'It syncs the System Log only. You can keep working.' : 'It reads OPA and Okta and syncs the System Log. You can keep working.',
           variant: 'default', duration: REFRESH_TOAST_MS, action: { label: 'View progress', href: OVERVIEW_PATH },
         })
       }

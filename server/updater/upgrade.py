@@ -414,6 +414,18 @@ def refresh_helper_installed():
     return os.path.isfile(os.path.join(os.environ.get("OPA_SYSTEMD_DIR") or "/etc/systemd/system", "ocw-refresh.service"))
 
 
+def installer_options(method, version):
+    """The installer command(s) for how this server was installed, as plain commands (no quoting) with when each applies, for the page's copyable boxes:
+    [{"when": "installed with get-ocw.sh" | "installed from a release folder", "command": "...", "where": "" | "from the unpacked release folder"}]."""
+    oneline = {"when": "installed with get-ocw.sh", "command": f"sudo bash get-ocw.sh --refresh-updater --version {version}", "where": ""}
+    folder = {"when": "installed from a release folder", "command": "sudo server/install.sh --refresh-updater", "where": "from the unpacked release folder"}
+    if method == "get-ocw":
+        return [oneline]
+    if method == "release-folder":
+        return [folder]
+    return [oneline, folder]
+
+
 def installer_command(method, version):
     """The command that runs the installer for how this server was installed (never the bare `sudo server/install.sh`: that is a full reinstall)."""
     folder = "`sudo server/install.sh --refresh-updater` from the unpacked release folder"
@@ -480,8 +492,9 @@ def installer_step(manifest, version):
         return None
     if decision == "refresh":
         return {"id": "installer", "ok": True,
-                "text": "This release also updates the updater's own files (the systemd units and the ocw-updater command). The updater does it itself after "
-                        "the upgrade has passed its health checks, and undoes it if anything fails. You do not need to run the installer."}
+                "text": "This release also updates the updater's own files (the systemd units and the ocw-updater command). The updater does this itself after "
+                        "the upgrade passes its health checks. If the refresh fails, it puts the old files back; if it cannot, it says so and pauses upgrades. "
+                        "If it is interrupted, this page says how to finish it. You should not need to run the installer."}
     need = (manifest or {}).get("install_sh_min_version") or version
     have = records.get("install_sh_version") or ""
     return {"id": "installer", "ok": False,
@@ -498,7 +511,8 @@ def updater_files_view():
     records = updater_records()
     return {"state": st["state"], "reason": st["reason"], "unfinished": st["unfinished"], "version": st["version"], "at": st["at"],
             "command": "sudo ocw-updater refresh-updater --recover" if st["unfinished"] else "sudo ocw-updater refresh-updater",
-            "installer_command": installer_command(records.get("install_method"), st["version"] or "X.Y.Z")}
+            "installer_command": installer_command(records.get("install_method"), st["version"] or "X.Y.Z"),
+            "installer_options": installer_options(records.get("install_method"), st["version"] or "X.Y.Z")}
 
 
 def preflight(manifest, size, ctx, now):
@@ -577,6 +591,11 @@ def preflight(manifest, size, ctx, now):
                               "5.53.0: it would restart the gate, the gate would fail to start, and the upgrade and its automatic rollback would both fail. "
                               f"Run `{GATE_REFRESH_COMMAND}` on the server first (it refreshes the updater and touches no data), or finish the "
                               "gate setup, then upgrade."})
+    refresh = service.refresh_state()
+    if refresh and refresh.get("unfinished"):
+        # A refresh of the updater's own files did not finish: the root updater refuses every apply until it is undone (refresh_blocked, after the MFA).
+        items.append({"id": "updater_files_refresh", "ok": False,
+                      "text": "A refresh of the updater's own files did not finish. Upgrades are paused until you run `sudo ocw-updater refresh-updater --recover` on the server."})
     step = installer_step(manifest or {}, (manifest or {}).get("version") or ctx.get("version") or "X.Y.Z")
     if step:
         items.append(step)
@@ -590,11 +609,11 @@ def preflight(manifest, size, ctx, now):
         # The command names the release being installed (it carries the same updater fix and anything newer, such as the updater that refreshes
         # its own files), and the installer's own wording for how this server was installed.
         target = ctx.get("target_version") or (manifest or {}).get("version") or "X.Y.Z"
-        items.append({"id": "updater_recovery_rule", "ok": True,
-                      "text": "Advice: this server's updater is older than 5.65.1. If this upgrade has to seal older events at its first start, that "
-                              "updater can stop the upgrade for an operator (your data stays intact). To avoid that, run "
-                              f"{installer_command(updater_records().get('install_method'), target)} on the server first (it refreshes the updater and "
-                              "touches no data), then upgrade."})
+        items.append({"id": "updater_recovery_rule", "ok": True, "kind": "advice",
+                      "text": "Optional: this server's updater is older than 5.65.1. If this upgrade has to seal older events when it first starts, the old "
+                              "updater can stop and wait for an operator; your data is not affected. To avoid that, run "
+                              f"{installer_command(updater_records().get('install_method'), target)} on the server first. It refreshes the updater and "
+                              "touches no data. Then upgrade."})
     st = updater_state()
     if st["ready"]:
         act = st["activator"]
