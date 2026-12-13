@@ -295,7 +295,30 @@ def test_bootstrap_result_route_never_leaks_another_owners_tenant_model(live_ser
     # Owner A polls the same route and gets their OWN result.
     resp = requests.get(f"{base_url}/api/access/bootstrap/result", headers=_user_headers("00uOWNERA"), timeout=5)
     assert resp.status_code == 200
-    assert resp.json() == {"tenant": "A's model"}
+    assert resp.json() == {"tenant": "A's model", "environment_id": id_a}      # 5.68.0: the model names its environment
+
+
+def test_every_route_that_returns_the_model_strips_the_server_only_inputs_and_names_the_environment(live_server_with_sessions):
+    """5.68.0 (E10): the cleaned selectors the naming was made from stay on the server. /api/access/model and /api/access/bootstrap/result both go
+    through served_model and both carry the environment the model belongs to."""
+    base_url, serve = live_server_with_sessions
+    env_id = "env-id-owner-a"
+    _register_environment_row(env_id, "00uOWNERA")
+    model = {"policies": [], "naming_inputs": {"rules": {"p": {"0": {"selectors": [{"type": "server_label", "labels": [["env", "prod"]]}], "altered": False}}},
+                                               "missing_servers": [], "touched_server_ids": []}, "server_sets": {}}
+    with serve._sessions_lock:
+        serve._sessions["00uOWNERA"] = {"client": None, "okta_client": None, "env_name": "dev", "env_id": env_id}
+    with serve._access_jobs_lock:
+        serve._access_jobs[env_id] = {"status": "done", "steps": [], "error": None, "result": model, "result_at": "2026-12-12T08:00:00.000Z", "source": "scan"}
+    shown = {}
+    for path in ("/api/access/bootstrap/result", "/api/access/model"):
+        resp = requests.get(f"{base_url}{path}", headers=_user_headers("00uOWNERA"), timeout=5)
+        assert resp.status_code == 200, path
+        body = resp.json()
+        shown[path] = body["model"] if path.endswith("/model") else body
+        assert "naming_inputs" not in shown[path] and shown[path]["environment_id"] == env_id and shown[path]["server_sets"] == {}
+        assert "naming_inputs" not in resp.text and "touched_server_ids" not in resp.text
+    assert "naming_inputs" in model                      # the stored model keeps them
 
 
 def test_bootstrap_status_route_never_leaks_another_owners_steps(live_server_with_sessions):

@@ -1007,6 +1007,10 @@ class ModelClient:
     def list_project_servers(self, rg, proj):
         return self._maybe("servers", [])
 
+    def list_all_servers(self):
+        """The team-wide list (5.68.0): the one project's servers, unless the project list is denied (then this one answers too, so only the project warning shows)."""
+        return [] if "servers" in self.deny else [dict(s) for s in self.list_project_servers("rg1", "p1")]
+
     def list_project_saas_app_accounts(self, rg, proj):
         return []
 
@@ -1636,8 +1640,18 @@ def _names(result):
     return None if result is None else [r["name"] for r in result]
 
 
+def _resolve_db(sel, accounts=DB_ACCOUNTS, rg=SEL_RG):
+    """The naming of a database selector, through the scan's own path (5.68.0). -> (rows, not-named codes)."""
+    import selector_naming
+    namer = selector_naming.Namer([], [], [], accounts, [])
+    rule = {"resource_type": "database_based_resource", "resource_selector": {"selectors": [{"selector_type": "database", "selector": sel}]}}
+    rows, _empty, _inputs = engine._resolve_rule(rule, {"namer": namer}, rg)
+    return [r for r in rows if r["kind"] == "resolved"], [r["reason"]["code"] for r in rows if r["kind"] == "not_named"]
+
+
 def test_database_selector_resolution_per_format():
-    resolve = lambda sel: engine._resolve_account_selector("database", sel, DB_ACCOUNTS, SEL_RG)  # noqa: E731
+    # successor of the 5.44.5 test: every format is named when its readings agree (these values are lower case, so exact and folded agree)
+    resolve = lambda sel: _resolve_db(sel)[0]  # noqa: E731
     assert _names(resolve(_dbsel(["c1"], ("CONTAINS", "svc")))) == ["app_svc", "svc_app"]
     assert _names(resolve(_dbsel(["c1"], ("STARTS_WITH", "svc")))) == ["svc_app"]
     assert _names(resolve(_dbsel(["c1"], ("ENDS_WITH", "svc")))) == ["app_svc"]
@@ -1649,54 +1663,64 @@ def test_database_selector_resolution_per_format():
     assert first["sub_label"] == "example-conn-c1" and "Database accounts in" in first["via_selector"]
 
 
-def test_database_selector_stays_a_selector_when_not_certain():
-    resolve = lambda sel, accts=DB_ACCOUNTS, rg=SEL_RG: engine._resolve_account_selector("database", sel, accts, rg)  # noqa: E731
-    assert resolve(_dbsel(["c1"], ("REGEX", "svc"))) is None            # unknown format
-    assert resolve(_dbsel(["c1"], ("CONTAINS", ""))) is None            # empty value
-    assert resolve(_dbsel(["c1"])) is None                              # no name condition
-    assert resolve(_dbsel([], ("CONTAINS", "svc"))) is None             # no connection
-    assert resolve(_dbsel(["c9"], ("CONTAINS", "svc"))) is None         # connection mismatch -> nothing matched
-    assert resolve(_dbsel(["c1"], ("CONTAINS", "svc")), accts=None) is None   # incomplete account list
-    assert resolve(_dbsel(["c1"], ("CONTAINS", "svc")), rg=None) is None
-    # case-sensitivity is not stated, so an answer that depends on it is refused
-    assert resolve(_dbsel(["c1"], ("CONTAINS", "SVC"))) is None
-    # accounts of another resource group make the policy scope ambiguous
-    assert resolve(_dbsel(["c1"], ("CONTAINS", "svc")), rg="rg-2") is None
-    # two conditions whose AND / OR readings differ are refused; equal ones resolve
-    assert resolve(_dbsel(["c1"], ("CONTAINS", "svc"), ("STARTS_WITH", "svc"))) is None
-    assert _names(resolve(_dbsel(["c1"], ("CONTAINS", "svc"), ("STARTS_WITH", "app")))) is None
-    assert _names(resolve(_dbsel(["c1"], ("EQUALS", "audit"), ("CONTAINS", "udi")))) == ["audit"]
+def test_database_selector_stays_a_not_named_row_when_not_certain():
+    # successor of "stays a selector when not certain": the same cases, each now one Not-named row with its code (or an empty rule)
+    codes = lambda sel, **kw: _resolve_db(sel, **kw)[1]  # noqa: E731
+    assert codes(_dbsel(["c1"], ("REGEX", "svc"))) == ["unsupported_name_format"]
+    assert codes(_dbsel(["c1"], ("CONTAINS", ""))) == ["unsupported_name_format"]
+    assert _resolve_db(_dbsel(["c1"])) == ([], [])                                     # F8: an empty name list matches no account
+    assert codes(_dbsel([], ("CONTAINS", "svc"))) == ["unsupported_selector"]
+    assert _resolve_db(_dbsel(["c9"], ("CONTAINS", "svc"))) == ([], [])                # no account on that connection: matches nothing
+    assert codes(_dbsel(["c1"], ("CONTAINS", "svc")), accounts=None) == ["accounts_unavailable"]
+    assert codes(_dbsel(["c1"], ("CONTAINS", "svc")), rg=None) == ["no_resource_group"]
+    assert codes(_dbsel(["c1"], ("CONTAINS", "SVC"))) == ["database_case_open"]        # case: both readings are kept
+    assert codes(_dbsel(["c1"], ("CONTAINS", "svc")), rg="rg-2") == ["resource_group_scope_open"]    # other resource group: counted, not named
+    assert codes(_dbsel(["c1"], ("CONTAINS", "svc"), ("STARTS_WITH", "svc"))) == ["database_conditions_open"]
+    assert codes(_dbsel(["c1"], ("CONTAINS", "svc"), ("STARTS_WITH", "app"))) == ["database_conditions_open"]
+    assert _names(_resolve_db(_dbsel(["c1"], ("EQUALS", "audit"), ("CONTAINS", "udi")))[0]) == ["audit"]
 
 
 def test_active_directory_selector_resolution():
+    import selector_naming
     accts = [
-        {"id": "d1", "account_name": "svc_one", "sam_account_name": "svc_one", "domain": {"name": "example.test"}, "resource_group_id": SEL_RG},
-        {"id": "d2", "account_name": "jdoe", "sam_account_name": "jdoe", "domain": {"name": "example.test"}, "resource_group_id": SEL_RG},
-        {"id": "d3", "account_name": "svc_two", "sam_account_name": "svc_two", "domain": {"name": "other.test"}, "resource_group_id": SEL_RG},
+        {"id": "d1", "account_name": "svc_one", "sam_account_name": "svc_one", "upn": "svc_one@example.test", "domain": {"name": "example.test"},
+         "resource_group_id": SEL_RG, "account_type": "SHARED", "match_status": "NO MATCH"},
+        {"id": "d2", "account_name": "jdoe", "sam_account_name": "jdoe", "upn": "jdoe@example.test", "domain": {"name": "example.test"},
+         "resource_group_id": SEL_RG, "account_type": "SHARED", "match_status": "NO MATCH"},
+        {"id": "d3", "account_name": "svc_two", "sam_account_name": "svc_two", "upn": "svc_two@other.test", "domain": {"name": "other.test"},
+         "resource_group_id": SEL_RG, "account_type": "SHARED", "match_status": "NO MATCH"},
     ]
+
+    def resolve(selector, accounts=accts):
+        rule = {"resource_type": "active_directory_based_resource", "resource_selector": {"selectors": [{"selector_type": "active_directory", "selector": selector}]}}
+        rows, _e, _i = engine._resolve_rule(rule, {"namer": selector_naming.Namer([], [], accounts, [], [])}, SEL_RG)
+        return rows
+
     cond = {"individual_accounts": {"by_condition": {"account_name_format": "STARTS_WITH", "value": "svc"}}}
-    got = engine._resolve_account_selector("active_directory", cond, accts, SEL_RG)
-    assert _names(got) == ["svc_one", "svc_two"] and got[0]["resource_kind"] == "individual_active_directory_account"
+    # the accounts are SHARED here, so whether an individual-account rule also covers them is the open question O11
+    assert [r["reason"]["code"] for r in resolve(cond)] == ["account_type_open"]
+    individual = [dict(a, account_type="INDIVIDUAL") for a in accts]
+    got = [r for r in resolve(cond, individual) if r["kind"] == "resolved"]
+    assert _names(got) == ["svc_one@example.test", "svc_two@other.test"] and got[0]["resource_kind"] == "individual_active_directory_account"
     assert got[0]["sub_label"] == "example.test"
     dom = {"individual_accounts": {"by_domain": ["example.test"]}}
-    assert _names(engine._resolve_account_selector("active_directory", dom, accts, SEL_RG)) == ["jdoe", "svc_one"]
-    shared = {"shared_accounts": {"by_domain": ["example.test"]}}
-    assert engine._resolve_account_selector("active_directory", shared, accts, SEL_RG) is None
-    # the display name and the SAM name disagree -> which one OPA compares is unknown
-    accts[0]["sam_account_name"] = "legacy_one"
-    assert engine._resolve_account_selector("active_directory", cond, accts, SEL_RG) is None
+    assert _names([r for r in resolve(dom, individual) if r["kind"] == "resolved"]) == ["jdoe@example.test", "svc_one@example.test"]
+    # the display name and the SAM name disagree -> which one OPA compares is the open question O2
+    individual[0]["sam_account_name"] = "legacy_one"
+    assert [r["reason"]["code"] for r in resolve(cond, individual) if r["kind"] == "not_named"] == ["name_field_open"]
 
 
 def test_resolve_rule_replaces_resolved_selectors_and_keeps_the_rest():
+    import selector_naming
     rule = {"resource_type": "database_based_resource", "resource_selector": {"selectors": [
         {"selector_type": "database", "selector": _dbsel(["c1"], ("CONTAINS", "svc"))},
         {"selector_type": "database", "selector": _dbsel(["c1"], ("REGEX", "x"))},
     ]}}
-    out = engine._resolve_rule(rule, {"selector_accounts": {"database": DB_ACCOUNTS}}, SEL_RG)
-    assert [r["kind"] for r in out] == ["resolved", "resolved", "condition"]
-    # without the account lists the selector row stays exactly as before
-    out = engine._resolve_rule(rule, {}, SEL_RG)
-    assert [r["kind"] for r in out] == ["condition", "condition"]
+    out, _empty, inputs = engine._resolve_rule(rule, {"namer": selector_naming.Namer([], [], [], DB_ACCOUNTS, [])}, SEL_RG)
+    assert [r["kind"] for r in out] == ["resolved", "resolved", "not_named"] and len(inputs) == 2
+    # without the account lists the selector is one Not-named row each, with the reason the account list is missing
+    out, _empty, _inputs = engine._resolve_rule(rule, {"namer": selector_naming.Namer([], [], [], None, [])}, SEL_RG)
+    assert [r["reason"]["code"] for r in out] == ["accounts_unavailable", "accounts_unavailable"]
 
 
 def test_per_account_lookup_matches_the_account_id_for_reveal_and_checkout():
