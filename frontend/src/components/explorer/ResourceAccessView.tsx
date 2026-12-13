@@ -104,7 +104,8 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
           </>
         ) : (
           <>
-            <p>{res.rule_text || res.heading}</p>
+            <p>{res.heading}</p>
+            {res.rule_text && res.rule_text !== res.heading && <p className="xp-mute">{res.rule_text}</p>}
             {resource.unresolvedReasons.length > 0 && (
               <p>Not listed: {resource.unresolvedReasons.join(' ')}</p>
             )}
