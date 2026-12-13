@@ -119,6 +119,7 @@ ROUTE_TABLE = (
     R("POST", "/api/environments/:name/okta_snapshots/capture", "env"),
     R("POST", "/api/environments/:name/okta_admins/export_log", "env"),
     R("POST", "/api/environments/:name/access_map/export_log", "env"),
+    R("POST", "/api/environments/:name/access_explorer/export_log", "env"),
     R("POST", "/api/access/bootstrap/start", "session"),
     R("POST", "/api/access/users/:user/resource_access", "session"),
     R("DELETE", "/api/archives/:id", "admin"),

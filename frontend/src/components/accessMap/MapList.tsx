@@ -22,14 +22,16 @@ function reviewReasons(r: MapPathRow): string[] {
 const reviewBadges = (r: MapPathRow) => reviewReasons(r).map(w => <Badge key={w} tone="warn">{w}</Badge>)
 const find = (chain: MapChainNode[], kind: MapKind) => chain.find(n => n.kind === kind)
 
-function cells(r: MapPathRow, dir: MapDir) {
+export const NOT_LISTED_BEFORE_NAMING = 'Not listed for this date: OCW releases before 5.68.0 did not list servers for label rules that reached more than one resource group.'
+
+function cells(r: MapPathRow, dir: MapDir, beforeNaming = false) {
   const og = find(r.chain, 'okta_group')
   const g = find(r.chain, 'group')
   const pol = find(r.chain, 'policy')
   const named = dir === 'out' ? pol?.link : g?.link
   const leafText = r.leaf
     ? `${r.leaf.count.toLocaleString()} ${r.leaf.kind === 'resource' ? (Object.keys(r.leaf.by_kind).length === 1 ? Object.keys(r.leaf.by_kind)[0].toLowerCase() + (r.leaf.count === 1 ? '' : 's') : 'resources') : r.leaf.count === 1 ? 'person' : 'people'}`
-    : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : 'None'
+    : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : beforeNaming && pol?.not_listed_before_naming ? NOT_LISTED_BEFORE_NAMING : 'None'
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
   // a resource group or project start: every link is "contains", so a row is named by its project (5.63.0: the phone List named every row after the resource group)
   const below = r.chain.slice(1)
@@ -44,7 +46,10 @@ function cells(r: MapPathRow, dir: MapDir) {
   }
 }
 
-export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onReviewOnly, hasMore, onMore, loading, compact, onOpenNode }: {
+export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onReviewOnly, hasMore, onMore, loading, compact, onOpenNode, beforeNaming = false }: {
+  /** The date shown was counted before the naming rules of 5.68.0: a policy with nothing listed says why. */
+  beforeNaming?: boolean
+  
   rows: MapPathRow[]
   dir: MapDir
   totals: MapTotals | undefined
@@ -61,7 +66,7 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean } | null>(null)
   const sorted = useMemo(() => {
     if (!sort) return rows
-    const val = (r: MapPathRow, k: SortKey): string | number => { const c = cells(r, dir); return k === 'paths' ? r.paths : k === 'leaf' ? c.leafText : c[k] }
+    const val = (r: MapPathRow, k: SortKey): string | number => { const c = cells(r, dir, beforeNaming); return k === 'paths' ? r.paths : k === 'leaf' ? c.leafText : c[k] }
     return [...rows].sort((a, b) => {
       const x = val(a, sort.key), y = val(b, sort.key)
       const d = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })
@@ -74,10 +79,10 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
       : `${plural(totals.paths, 'path', 'paths')} from ${plural(totals.distinct.user || 0, 'person', 'people')}, in ${plural(totals.rows, 'row', 'rows')}`)
     : 'Loading the paths…'
 
-  const hasGrant = rows.some(r => cells(r, dir).grant)       // a grant is on a row only when its path ends at one resource; the column appears when any row has one
-  const holds = rows.length > 0 && rows.every(r => cells(r, dir).holds)
+  const hasGrant = rows.some(r => cells(r, dir, beforeNaming).grant)       // a grant is on a row only when its path ends at one resource; the column appears when any row has one
+  const holds = rows.length > 0 && rows.every(r => cells(r, dir, beforeNaming).holds)
   const cols: { key: SortKey; label: string; show: boolean; className?: string }[] = holds
-    ? [{ key: 'project', label: 'Project', show: rows.some(r => cells(r, dir).project) }, { key: 'leaf', label: 'Items', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
+    ? [{ key: 'project', label: 'Project', show: rows.some(r => cells(r, dir, beforeNaming).project) }, { key: 'leaf', label: 'Items', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
     : dir === 'out'
     ? [{ key: 'okta', label: 'Okta group', show: hasOkta }, { key: 'rule', label: 'Rule that assigns to the Okta group', show: hasOkta }, { key: 'group', label: 'OPA group', show: true }, { key: 'named', label: 'How the group is named', show: true },
       { key: 'policy', label: 'Policy', show: true }, { key: 'grant', label: 'Grant', show: hasGrant }, { key: 'leaf', label: 'Resources', show: true }, { key: 'paths', label: 'Paths', show: true, className: 'text-right' }]
@@ -103,7 +108,7 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
         {head}
         <ul className="m-0 p-0 list-none px-3">
           {sorted.map((r, i) => {
-            const c = cells(r, dir)
+            const c = cells(r, dir, beforeNaming)
             return (
               <li key={i} className={`py-3 border-t border-border-sub ${r.review ? '-mx-3 px-3 bg-warn-soft/60' : ''}`}>
                 <h3 className="m-0 mb-1.5 text-[0.9375rem] font-semibold">{c.note ? 'No path through this group' : (c.group || c.policy || c.heading || rootLabel)}{r.review && <span className="ml-2 align-middle inline-flex flex-wrap gap-1">{reviewBadges(r)}</span>}</h3>
@@ -147,7 +152,7 @@ export function MapList({ rows, dir, totals, rootLabel, hasOkta, reviewOnly, onR
           </thead>
           <tbody>
             {sorted.map((r, i) => {
-              const c = cells(r, dir)
+              const c = cells(r, dir, beforeNaming)
               const single = r.leaf && r.leaf.count === 1
               const resNode = r.chain[r.chain.length - 1]
               return (

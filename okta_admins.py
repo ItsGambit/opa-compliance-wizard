@@ -689,29 +689,37 @@ def effective_access(model):
     an Okta service account when an active policy resolves to it."""
     if not isinstance(model, dict) or not isinstance(model.get("policies"), list):
         return None
+    import access_rows
     pols = []
     for p in model["policies"]:
         if not isinstance(p, dict) or not p.get("active"):
             continue
         principals = p.get("principals") if isinstance(p.get("principals"), dict) else {}
         gids = {g.get("id") for g in principals.get("user_groups") or [] if isinstance(g, dict) and g.get("id")}
-        resolved = [res for r in (p.get("rules") if isinstance(p.get("rules"), list) else []) if isinstance(r, dict)
-                    for res in (r.get("resolutions") if isinstance(r.get("resolutions"), list) else [])
-                    if isinstance(res, dict) and res.get("kind") == "resolved"]
-        if gids and resolved:
-            pols.append((gids, resolved))
+        common, owned, direct = 0, {}, set()
+        for r in (p.get("rules") if isinstance(p.get("rules"), list) else []):
+            if not isinstance(r, dict):
+                continue
+            summary = access_rows.rule_summary(r, model)
+            common += summary["common"]
+            direct |= summary["direct_ids"]
+            for owner, n in summary["owned"].items():
+                owned[owner] = owned.get(owner, 0) + n
+        if gids and (common or owned):
+            pols.append((gids, common, owned, direct))
     users = {}
     for u in model.get("users") or []:
         if not isinstance(u, dict) or not u.get("id"):
             continue
         mine = {g.get("id") for g in u.get("groups") or [] if isinstance(g, dict)}
-        hit = [(g, res) for g, res in pols if g & mine]
+        # An individual account counts only for the person it belongs to (5.68.0), and only through a policy whose groups hold that person.
+        hit = [(g, common + owned.get(u["id"], 0)) for g, common, owned, _d in pols if g & mine and (common or owned.get(u["id"]))]
         if hit:
-            users[u["id"]] = {"groups": len(mine & set().union(*(g for g, _ in hit))), "policies": len(hit), "resources": sum(len(res) for _, res in hit)}
+            users[u["id"]] = {"groups": len(mine & set().union(*(g for g, _ in hit))), "policies": len(hit), "resources": sum(n for _, n in hit)}
     ud = {}
     for a in model.get("okta_accounts") or []:
         if isinstance(a, dict) and isinstance(a.get("okta_user_id"), str):
-            n = sum(1 for _g, res in pols if any(r.get("id") in (a["okta_user_id"], a.get("id")) for r in res))
+            n = sum(1 for _g, _c, _o, direct in pols if a["okta_user_id"] in direct or a.get("id") in direct)
             if n:
                 ud[a["okta_user_id"]] = {"policies": n}
     return users, ud

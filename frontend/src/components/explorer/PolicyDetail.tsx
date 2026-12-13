@@ -27,12 +27,14 @@ function PolicyLastModified({ policyId }: { policyId: string }) {
 /** The expanded view of one policy: who it is for, its rules, and (where
  * asked) when it last changed and a per-policy export. */
 export function PolicyDetail({
-  policy, showLastModified, exportSections, exportName,
+  policy, showLastModified, exportSections, exportName, onExport,
 }: {
   policy: AccessPolicy
   showLastModified?: boolean
   exportSections?: ExportSection[]
   exportName?: string
+  /** Called after the policy's export was produced (the caller records it in the audit log). */
+  onExport?: (format: 'csv' | 'md') => void
 }) {
   return (
     <DetailGrid>
@@ -51,7 +53,7 @@ export function PolicyDetail({
           </div>
         )}
         {exportSections && exportName && (
-          <div className="mt-2"><ExportButtons sections={exportSections} filenameBase={exportName} /></div>
+          <div className="mt-2"><ExportButtons sections={exportSections} filenameBase={exportName} onExport={onExport} /></div>
         )}
       </DetailSection>
       <DetailSection title={`Rules (${policy.rules.length})`} full>

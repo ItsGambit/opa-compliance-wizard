@@ -5,7 +5,7 @@ Runs on the MAINTAINER's computer (macOS, Linux or Windows with Python 3.9+, git
 and Node 20.19+/22.12+). It is never run on a server and nothing in the app
 calls it.
 
-    release.py build <version> [--out DIR] [--repo DIR]
+    release.py build <version> --deny-list FILE [--out DIR] [--repo DIR]      (FILE: names kept out of the repository, outside it; `sign` refuses a build without the check)
     release.py sign <ocw-version.tar.gz> --signer kms --kms-key K [--aws-profile P]   (also signs get-ocw.sh and the add-on package next to it)
     release.py build-offline <ocw-version.tar.gz> [--out DIR] [--python 3.12 ...] [--platform linux-x86_64 ...]
     release.py verify <ocw-version.tar.gz> <ocw-version.tar.gz.minisig> [--bootstrap get-ocw.sh [--bootstrap-sig get-ocw.sh.minisig]]
@@ -625,7 +625,7 @@ def sign_addon_file(tar_path, signer, keys_path, mini=None, require_minisign=Fal
 
 
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
-                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None, first_release=False):
+                  downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None, first_release=False, deny_list_checked=None):
     if not VERSION_RE.match(version):
         raise ReleaseError("version must look like 5.46.0")
     tag = f"v{version}"
@@ -686,6 +686,8 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         "version": version,
         "commit": commit,
         "built_at": built_at,
+        # 5.68.0: True when the build checked the tag's tracked files (names and contents) against the deny-list; `sign` refuses a build that did not.
+        **({"deny_list_checked": deny_list_checked} if deny_list_checked is not None else {}),
         "min_upgrade_from": min_upgrade_from,
         # 5.67.0: the oldest Python this release runs on. Without it an updater falls back to its OWN floor and an upgrade that needs a
         # newer Python would fail late, while building the new environment. Omitted only when the tree has no `_PY_MIN` (test trees).
@@ -772,10 +774,30 @@ def sign_hint(tar_path):
             "and run release.py with that python)")
 
 
+def check_deny_list(a):
+    """5.68.0: the build always checks the tracked files of the tag against the owner's deny-list (a file kept outside the repository)."""
+    path = getattr(a, "deny_list", None) or os.environ.get("OCW_DENY_LIST")
+    if getattr(a, "no_deny_list", False):
+        print("NOTE: the deny-list check was SKIPPED (--no-deny-list). `sign` will refuse this build.")
+        return False
+    if not path:
+        raise ReleaseError("the build checks the tracked files against the deny-list: pass --deny-list FILE (or set OCW_DENY_LIST). "
+                           "The file is kept outside the repository. --no-deny-list skips the check and says so.")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import deny_list
+    hits = deny_list.scan_repo(a.repo, path, rev=f"v{a.version}")
+    if hits:
+        shown = ", ".join((f"{p}:{n}" if n else p) for p, n in hits[:20])
+        raise ReleaseError(f"{len(hits)} line(s) in the tracked files of v{a.version} hold a name on the deny-list (places only, never the text): {shown}")
+    print("Deny-list check: no tracked file name or line of the tag holds a listed name.")
+    return True
+
+
 def cmd_build(a):
+    checked = check_deny_list(a)
     tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds,
                                        start_allowance_seconds=getattr(a, "start_allowance_seconds", None),
-                                       first_release=bool(getattr(a, "first_release", False)))
+                                       first_release=bool(getattr(a, "first_release", False)), deny_list_checked=checked)
     print(f"Built {tar_path} ({len(manifest['files'])} files, commit {manifest['commit'][:12]})")
     for aname, info in (manifest.get("addons") or {}).items():
         print(f"Built {tar_path.parent / info['file']} ({info['files']} files; the {aname} add-on, signed separately)")
@@ -914,12 +936,14 @@ def sign_bootstrap_file(script_path, tar_path, signer, keys_path, mini=None, req
 
 def cmd_sign(a):
     tar_path = Path(a.tarball)
-    signer = make_signer(a)
-    keys_path = Path(a.keys or REPO / "server" / "release_keys.json")
-    script_path = tar_path.parent / BOOTSTRAP_NAME
     with tarfile.open(tar_path, "r:gz") as tar:
         has_template = render_bootstrap.TEMPLATE_PATH in tar.getnames()
         core_manifest = json.loads(tar.extractfile("manifest.json").read())
+    if core_manifest.get("deny_list_checked") is not True:
+        raise ReleaseError("this build did not pass the deny-list check (the manifest says deny_list_checked is not true): build it again with --deny-list FILE. Nothing was signed.")
+    signer = make_signer(a)
+    keys_path = Path(a.keys or REPO / "server" / "release_keys.json")
+    script_path = tar_path.parent / BOOTSTRAP_NAME
     if has_template and not script_path.is_file():
         raise ReleaseError(f"{script_path} is missing: `release.py build` writes it next to the tarball, and a release publishes it. "
                            "Nothing was signed.")
@@ -1286,6 +1310,8 @@ def build_parser():
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
     s.add_argument("--start-allowance-seconds", type=int, default=DEFAULT_START_ALLOWANCE_SECONDS,
                    help="seconds the new version may take to start and answer, beyond the updater's own 60 (manifest: migration_time_estimate_seconds)")
+    s.add_argument("--deny-list", help="a file outside the repository, one name per line; the build stops if a tracked file of the tag holds one (default: OCW_DENY_LIST)")
+    s.add_argument("--no-deny-list", action="store_true", help="skip the deny-list check (it is said so in the output; do not sign such a build)")
     s.add_argument("--first-release", action="store_true",
                    help="there is no earlier release tag on purpose (the installer files cannot be classified against one); without it a build with no visible tag stops")
     s.set_defaults(fn=cmd_build)

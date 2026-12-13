@@ -1,4 +1,5 @@
 import type { AccessPolicy, PolicyRule, PolicyRuleCondition } from '../types'
+import { ruleRows } from './ruleResources'
 
 /** Human-readable description of a rule-level condition (MFA / gateway /
  * access request) — these shapes are simple and stable, unlike the
@@ -61,7 +62,7 @@ export function rulesGrantedForProject(policies: AccessPolicy[], projectId: stri
   const out: GrantedRule[] = []
   for (const policy of policies) {
     for (const rule of policy.rules) {
-      if (rule.resolutions.some(r => r.kind === 'resolved' && r.project_id === projectId)) {
+      if (ruleRows(rule).some(r => r.project_id === projectId)) {
         out.push({ policy, rule })
       }
     }

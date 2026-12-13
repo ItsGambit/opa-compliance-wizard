@@ -13,6 +13,7 @@ import { withCountEntries } from './explorer/countEntries'
 import { RowSections } from './explorer/RowSections'
 import { useFilterState } from './explorer/useFilterState'
 import { useSectionState } from './explorer/useSectionState'
+import { assignmentRows } from '../utils/ruleResources'
 import { ExportButtons } from './ExportButtons'
 
 interface Props {
@@ -66,7 +67,7 @@ export function RelationshipsTab({ model }: Props) {
       {
         Relationship: e.relationship.name,
         Principals: principalsForRelationship(a, e.relationship.id).map(p => p.name).join(', '),
-        'Resolved Resources': a.resolved_resources.map(r => (r.kind === 'resolved' ? r.name : r.description)).join(', '),
+        'Resolved Resources': assignmentRows(a).map(r => r.name).join(', '),
         'Policies Using This': policiesUsingAssignment(a, model.policies).map(p => p.name).join(', '),
       },
     ],
@@ -98,7 +99,7 @@ export function RelationshipsTab({ model }: Props) {
               <ChipList empty="None">{principals.map(p => <Chip key={p.id}>{p.name}</Chip>)}</ChipList>
               <p className="xp-mute mt-2">Resolved resources granted</p>
               <ChipList empty="None">
-                {a.resolved_resources.map((r, i) => (r.kind === 'resolved' ? <Chip key={i}>{r.name}</Chip> : <span key={i} className="xp-mute italic">{r.description} </span>))}
+                {assignmentRows(a).map((r, i) => <Chip key={i}>{r.name}</Chip>)}
               </ChipList>
               <p className="xp-mute mt-2">Policies using this assignment ({policies.length})</p>
               <ChipList empty="No policy currently references this relationship.">{policies.map(p => <Chip key={p.id}>{p.name}</Chip>)}</ChipList>

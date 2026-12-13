@@ -114,11 +114,11 @@ describe('the opened row', () => {
     policy('p', 'P', G, [rule('R', 'Secrets', [res as never])], { active: opts.active ?? true }),
   ], new Set(['g1'])))[0]
 
-  it('marks an inactive policy and a deleted object', () => {
+  it('marks an inactive policy and an object not found in any project', () => {
     const r = make({ ...resolved('sec-1', 'old', 'secret'), missing: true }, { active: false })
     render(<ResourceAccessView resource={r} now={NOW} />)
     expect(screen.getByText(/inactive policy: gives no access right now/)).toBeTruthy()
-    expect(screen.getByText(/probably been deleted/)).toBeTruthy()
+    expect(screen.getByText('Not found in any project in the last OPA scan. The name is the one the policy stored.')).toBeTruthy()
   })
 
   it('shows server / account details for a server account', () => {

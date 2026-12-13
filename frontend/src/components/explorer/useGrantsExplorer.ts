@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import { useFuzzyFilter } from '../../utils/fuzzySearch'
+import { othersText } from '../../utils/ruleResources'
 import {
-  countLabel, lastUsedFor, sectionsByType,
+  countLabel, lastUsedFor, sectionsByType, tally,
   type AccessLookup, type AccessResource, type LastUsed, type ResourceSection,
 } from '../../utils/accessResources'
 import type { CountItem, FilterItem } from './RailParts'
@@ -15,7 +16,7 @@ export const FILTER_NEVER = 'never'
 export const FILTER_UNTRACKED = 'untracked'
 export const FILTER_IN_EFFECT = 'in_effect'
 
-const SEARCH_KEYS = ['name', 'hint', 'typeLabel', 'actions', 'conditions', 'viaNames', 'policyNames', 'selectors', 'candidates', 'scopes', 'scopeServers', 'unresolvedReasons']
+const SEARCH_KEYS = ['name', 'hint', 'typeLabel', 'actions', 'conditions', 'viaNames', 'policyNames', 'selectors', 'scopes', 'scopeServers', 'unresolvedReasons']
 
 export interface VisibleResource {
   resource: AccessResource
@@ -67,7 +68,11 @@ export function useGrantsExplorer({ resources, lookup, resetKey }: { resources: 
 
   const countItems: CountItem[] = useMemo(
     () => withCountEntries(
-      allSections.map(s => ({ id: s.id, label: countLabel(s.title, s.resources.length), count: s.resources.length })),
+      allSections.map(s => {
+        const t = tally(s.resources)
+        const visibleHere = visibleSections.find(v => v.id === s.id)
+        return { id: s.id, label: countLabel(s.title, t.named), count: t.named, extra: othersText(t.notNamed, t.standing), visibleCount: tally(visibleHere ? visibleHere.visible.map(v => v.resource) : []).named }
+      }),
       visibleSections.map(s => ({ id: s.id, rows: s.visible.map(v => ({ id: `${s.id}:${v.resource.key}`, label: v.resource.name })) }))
     ),
     [allSections, visibleSections]
@@ -95,6 +100,8 @@ export function useGrantsExplorer({ resources, lookup, resetKey }: { resources: 
     query, setQuery, active, toggleFilter, clearFilters, filtering,
     visible, visibleSections, countItems, filterItems, sections,
     total: resources.length,
+    /** Named resources overall, and the Not-named and standing rows beside them. */
+    totals: tally(resources),
     /** Jump target for a count in the rail: only sections that exist. */
     jump: sections.jumpTo,
   }

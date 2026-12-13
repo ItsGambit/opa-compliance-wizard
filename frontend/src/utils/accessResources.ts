@@ -1,7 +1,8 @@
-import type { AccessPolicy, NamedRef, PolicyRule, PolicyRuleResolution, ResourceAccessInfo } from '../types'
+import type { AccessPolicy, NamedRef, NotNamedRow, PolicyRule, ResolvedRow, ResourceAccessInfo, StandingRow } from '../types'
 import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
+import { ruleNotNamed, ruleRows, ruleStanding, setServerNames, visibleToPerson } from './ruleResources'
 
 /** The Access Explorer shows access RESOURCE-first: one row per resource
  * (a server, an account, a secret ...) instead of one card per policy rule.
@@ -38,7 +39,7 @@ export interface AccessResource {
   name: string
   /** Short muted qualifier next to the name (project, "selector" ...). */
   hint?: string
-  resolution: PolicyRuleResolution
+  resolution: ResolvedRow | NotNamedRow | StandingRow
   lines: GrantLine[]
   /** Plain-words actions, de-duplicated across every line. */
   actions: string[]
@@ -55,26 +56,23 @@ export interface AccessResource {
   /** The rule selector text(s) that matched this named account (empty for
    * everything else). Searchable and shown in the opened row. */
   selectors: string[]
-  /** 5.45.1: for a selector row, why it is not listed by name and the
-   * candidate names the resolver found but could not confirm. */
+  /** For a Not-named row: why it is not listed by name (the reason's words, one per distinct reason). */
   unresolvedReasons: string[]
-  candidates: string[]
-  /** Server scopes of a named Active Directory account, and the servers
-   * they name; `scopeNotes` says why the servers could not be named. */
+  /** Server scopes of a named Active Directory account, the servers they name (from the scope's server set), and why they could not be named. */
   scopes: string[]
   scopeServers: string[]
   scopeNotes: string[]
-  /** Notes such as "Matched by OS name (inferred)". */
-  matchNotes: string[]
-}
-
-/** How many candidate names a selector row shows beside its rule text. */
-export const CANDIDATE_PREVIEW = 3
-
-export function candidatePreview(names: string[]): string {
-  if (names.length === 0) return ''
-  const shown = names.slice(0, CANDIDATE_PREVIEW).join(', ')
-  return names.length > CANDIDATE_PREVIEW ? `${shown} +${names.length - CANDIDATE_PREVIEW} more` : shown
+  /** Who an individual Active Directory account belongs to, in words: "<name>", "No matched person", "Matched person not in the latest scan",
+   * "Owner is not in this policy's groups: gives no access", "Owner's groups were not read". */
+  ownerText?: string
+  /** An individual account that gives access to nobody through this rule (no owner, owner not in the policy's groups): shown and marked, never counted. */
+  uncounted: boolean
+  /** Why, in words ("Gives no access: ..."): the muted second line of the row. */
+  noAccess?: string
+  /** The rule reaches this by label across the whole team, not only the policy's resource group. */
+  labelScope: boolean
+  /** The policy's resource group (for the "How they get it" line). */
+  policyResourceGroups: string[]
 }
 
 /** Database and Active Directory access rules are selectors (connections or
@@ -99,7 +97,7 @@ const SELECTOR_FAMILIES = [
 /** The account family a selector row (a condition, not one account) tracks
  * as a whole, or undefined for any other row. */
 export function selectorFamily(resource: AccessResource) {
-  if (resource.resolution.kind !== 'condition') return undefined
+  if (resource.resolution.kind !== 'not_named' && resource.resolution.kind !== 'standing_name') return undefined
   return SELECTOR_FAMILIES.find(f => resource.lines.some(l => l.rule.resource_type === f.ruleType))
 }
 
@@ -176,64 +174,96 @@ function unique<T>(items: T[]): T[] {
 export interface AggregateOptions {
   /** Which of the policy's groups to credit as "how they get it". */
   groupsFor?: (policy: AccessPolicy) => NamedRef[]
-  /** Keep only some of a rule's resolutions (e.g. one project's). A
-   * condition (selector) resolution is always kept. */
-  includeResolution?: (res: PolicyRuleResolution & { kind: 'resolved' }) => boolean
+  /** Keep only some of a rule's named resources (e.g. one project's). A Not-named or standing row is always kept. */
+  includeResolution?: (res: ResolvedRow) => boolean
+  /** A person's view: an individual Active Directory account is kept only when it belongs to this person, the owner is in the scan and is a member
+   * of a group the rule's policy names. Everything else (shared accounts, servers ...) is unchanged. */
+  personId?: string
+  /** A group's view: an individual account whose owner is not one of these people is shown marked ("Gives no access to this group's members") and not counted. */
+  memberIds?: Set<string>
 }
 
-/** A resource's display name: the stored name, else its id; "(deleted)" when
- * the model says the object is in no project any more. A null name used to
- * crash the sort in aggregateResources. */
-export function resourceDisplayName(res: { name?: string | null; id: string; missing?: boolean }): string {
-  const base = res.name || res.id || 'Unnamed'
-  return res.missing ? `${base} (deleted)` : base
+/** A resource's display name: the stored name, else its id. */
+export function resourceDisplayName(res: { name?: string | null; id: string }): string {
+  return res.name || res.id || 'Unnamed'
 }
 
 function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id
 }
 
+export const NOT_FOUND_HINT = 'not found in any project'
+
+/** "Mara Example", "No matched person" ...: the words for who an individual account belongs to. */
+export function ownerTextOf(res: ResolvedRow): string | undefined {
+  if (res.account_type !== 'INDIVIDUAL') return undefined
+  if (res.owner === null || res.owner === undefined) return 'No matched person'
+  if (res.owner_in_scan === false) return 'Matched person not in the latest scan'
+  if (res.owner_is_principal === false) return "Owner is not in this policy's groups: gives no access"
+  if (res.owner_is_principal === null || res.owner_is_principal === undefined) return "Owner's groups were not read"
+  return res.owner_name ?? 'Matched person'
+}
+
+/** Why an individual account gives access to nobody: the second line of its row and the first line of its details. `inGroup` is a group's view: the owner must be one of its members. */
+export function noAccessNote(res: ResolvedRow, inGroup?: boolean): string | undefined {
+  if (res.account_type !== 'INDIVIDUAL') return undefined
+  if (!res.owner) return 'Gives no access: no matched person.'
+  if (res.owner_in_scan === false) return 'Gives no access: the matched person is not in the latest scan.'
+  if (res.owner_is_principal === false) return "Gives no access: the owner is not in this policy's groups."
+  if (inGroup === false) return "Gives no access to this group's members: the owner is not in this group."
+  return undefined
+}
+
+/** True when an individual account gives access to nobody through its rule, so no count includes it. */
+export function isUncounted(res: ResolvedRow): boolean {
+  return res.account_type === 'INDIVIDUAL' && (!res.owner || res.owner_is_principal === false || res.owner_in_scan === false)
+}
+
 export function aggregateResources(grants: GrantedRule[], options: AggregateOptions = {}): AccessResource[] {
   const groupsFor = options.groupsFor ?? ((policy: AccessPolicy) => policy.principals.user_groups)
   const byKey = new Map<string, AccessResource>()
+  const addAll = (list: string[], values: (string | undefined)[]) => {
+    for (const v of values) if (v && !list.includes(v)) list.push(v)
+  }
   for (const { policy, rule } of grants) {
     const typeLabel = rule.resource_type_label || rule.resource_type || 'Other'
     const typeId = slug(typeLabel)
-    const kept = rule.resolutions.filter(r => r.kind !== 'resolved' || !options.includeResolution || options.includeResolution(r))
-    const othersCount = rule.resolutions.length - kept.length
-    for (const res of kept) {
-      const key = res.kind === 'resolved' ? `${typeId}|${res.resource_kind}|${res.id}` : `${typeId}|cond|${res.description}`
+    const rows = ruleRows(rule)
+    const kept = rows.filter(r => !options.includeResolution || options.includeResolution(r))
+    const othersCount = rows.length - kept.length
+    const others: (NotNamedRow | StandingRow)[] = [...ruleNotNamed(rule), ...ruleStanding(rule)]
+    for (const res of [...kept, ...others]) {
+      if (res.kind === 'resolved' && options.personId !== undefined && !visibleToPerson(res, options.personId)) continue
+      const notInGroup = res.kind === 'resolved' && !!options.memberIds && res.account_type === 'INDIVIDUAL' && !(res.owner && options.memberIds.has(res.owner))
+      const key = res.kind === 'resolved' ? `${typeId}|${res.resource_kind}|${res.id}`
+        : res.kind === 'not_named' ? `${typeId}|nn|${res.heading}|${res.reason.code}|${res.count ?? ''}` : `${typeId}|st|${res.name}`
       let item = byKey.get(key)
       if (!item) {
-        const name = res.kind === 'resolved' ? resourceDisplayName(res) : res.description
+        const name = res.kind === 'resolved' ? resourceDisplayName(res) : res.heading
         const hint =
-          res.kind === 'condition'
-            ? 'selector'
-            : [rowQualifier(res), res.resource_kind === 'secret_folder' ? 'folder' : null, res.project_name].filter(Boolean).join(' · ') || undefined
+          res.kind === 'not_named' || res.kind === 'standing_name' ? undefined       // the row carries its own "Not named" / "Standing" label
+              : [rowQualifier(res), res.resource_kind === 'secret_folder' ? 'folder' : null, res.project_name, res.missing ? NOT_FOUND_HINT : null].filter(Boolean).join(' · ') || undefined
         item = {
           key, typeId, typeLabel, name, hint, resolution: res, lines: [], actions: [], conditions: [], risky: false, inactiveOnly: false, viaNames: [], policyNames: [], selectors: [],
-          unresolvedReasons: [], candidates: [], scopes: [], scopeServers: [], scopeNotes: [], matchNotes: [],
+          unresolvedReasons: [], scopes: [], scopeServers: [], scopeNotes: [], uncounted: res.kind === 'resolved' ? isUncounted(res) || notInGroup : true, labelScope: false, policyResourceGroups: [],
+          ownerText: res.kind === 'resolved' ? ownerTextOf(res) : undefined,
+          noAccess: res.kind === 'resolved' ? noAccessNote(res, options.memberIds ? !notInGroup : undefined) : undefined,
         }
         byKey.set(key, item)
       }
+      // The same account through two rules counts when any rule gives access: it is left out of the counts only when none does.
+      if (res.kind === 'resolved' && item.uncounted && !isUncounted(res) && !notInGroup) { item.uncounted = false; item.ownerText = ownerTextOf(res); item.noAccess = undefined }
       if (res.kind === 'resolved' && res.via_selector && !item.selectors.includes(res.via_selector)) item.selectors.push(res.via_selector)
-      const addAll = (list: string[], values: (string | undefined)[]) => {
-        for (const v of values) if (v && !list.includes(v)) list.push(v)
-      }
-      if (res.kind === 'condition') {
-        addAll(item.unresolvedReasons, [res.unresolved_reason?.text])
-        addAll(item.candidates, res.candidates ?? [])
-        addAll(item.scopes, [res.scope_text])
-        addAll(item.scopeServers, res.scope_servers ?? [])
-      } else {
-        addAll(item.scopes, [res.scope_text])
-        addAll(item.scopeServers, res.scope_servers ?? [])
-        addAll(item.scopeNotes, [res.scope_reason?.text])
-        addAll(item.matchNotes, [res.inferred ? 'Matched by OS name (inferred)' : undefined, res.match_note])
-      }
+      if (res.kind === 'resolved' && res.label_scope === 'team') item.labelScope = true
+      addAll(item.scopes, [res.scope_text])
+      if (res.scope_set) addAll(item.scopeServers, setServerNames(res.scope_set))
+      if (res.kind === 'not_named') addAll(item.unresolvedReasons, [res.reason.text])
+      if (res.kind === 'standing_name') addAll(item.unresolvedReasons, [res.note])
+      if (res.kind === 'resolved') addAll(item.scopeNotes, [res.scope_reason?.text])
       if (!item.lines.some(l => l.policy === policy && l.rule === rule)) {
         item.lines.push({ policy, rule, groups: groupsFor(policy), othersCount, inactive: !isPolicyActive(policy) })
       }
+      addAll(item.policyResourceGroups, [policy.resource_group?.name ?? undefined])
     }
   }
   const out = [...byKey.values()]
@@ -244,9 +274,6 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     item.risky = item.lines.some(l => !l.inactive && !ruleHasApprovalOrMfa(l.rule))
     item.viaNames = unique(item.lines.flatMap(l => l.groups.map(g => g.name)))
     item.policyNames = unique(item.lines.map(l => l.policy.name))
-    if (item.resolution.kind === 'condition' && item.candidates.length > 0) {
-      item.hint = [item.hint, `possibly: ${candidatePreview(item.candidates)}`].filter(Boolean).join(' · ')
-    }
     if (item.inactiveOnly) item.hint = [item.hint, 'inactive policy'].filter(Boolean).join(' · ')
   }
   // Two rows with the same name in one section (two secrets, two accounts
@@ -266,7 +293,9 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
   // sort by name inside their type.
   const typeOrder = new Map<string, number>()
   for (const item of out) if (!typeOrder.has(item.typeId)) typeOrder.set(item.typeId, typeOrder.size)
-  out.sort((a, b) => (typeOrder.get(a.typeId)! - typeOrder.get(b.typeId)!) || a.name.localeCompare(b.name))
+  // Inside a type the named resources come first, then standing rows, then the Not-named rows, each by name.
+  const rank = (r: AccessResource) => (r.resolution.kind === 'resolved' ? 0 : r.resolution.kind === 'standing_name' ? 1 : 2)
+  out.sort((a, b) => (typeOrder.get(a.typeId)! - typeOrder.get(b.typeId)!) || (rank(a) - rank(b)) || a.name.localeCompare(b.name) || a.unresolvedReasons.join(' ').localeCompare(b.unresolvedReasons.join(' ')))
   return out
 }
 
@@ -290,11 +319,22 @@ export function sectionsByType(resources: AccessResource[]): ResourceSection[] {
   return [...sections.values()]
 }
 
+/** What a list of resources counts as: named resources (an individual account that gives access to nobody is left out), Not-named rows and standing rows. */
+export function tally(resources: AccessResource[]): { named: number; notNamed: number; standing: number } {
+  let named = 0, notNamed = 0, standing = 0
+  for (const r of resources) {
+    if (r.resolution.kind === 'not_named') notNamed += 1
+    else if (r.resolution.kind === 'standing_name') standing += 1
+    else if (!r.uncounted) named += 1
+  }
+  return { named, notNamed, standing }
+}
+
 /** "4 servers", "1 secret": lower-cased section title, singular at one. */
 export function countLabel(title: string, count: number): string {
   const lower = title.toLowerCase()
-  if (count === 1 && lower.endsWith('s') && !lower.endsWith('ss')) return lower.slice(0, -1)
-  return lower
+  const one = count === 1 && lower.endsWith('s') && !lower.endsWith('ss') ? lower.slice(0, -1) : lower
+  return one.replace(/active directory/g, 'Active Directory').replace(/\bokta\b/g, 'Okta').replace(/\bsaas\b/g, 'SaaS')
 }
 
 // ── Last accessed ───────────────────────────────────────────────────────────

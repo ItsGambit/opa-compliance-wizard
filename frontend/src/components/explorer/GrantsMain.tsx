@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import type { AccessResource } from '../../utils/accessResources'
+import { tally, type AccessResource } from '../../utils/accessResources'
+import { countWithOthers } from '../../utils/ruleResources'
 import { firstPlusMore } from '../../utils/format'
 import { HighlightedText } from '../../utils/fuzzySearch'
 import { lastUsedText } from './lastUsedText'
@@ -39,6 +40,7 @@ export function GrantsMain({ ex, now, searchLabel, viaOf = r => r.viaNames, rend
         sections={ex.visibleSections.map(section => ({
           id: section.id,
           title: section.title,
+          countText: (() => { const t = tally(section.visible.map(v => v.resource)); return t.notNamed || t.standing ? countWithOthers(t.named, '', t.notNamed, t.standing).trim() : String(t.named) })(),
           rows: section.visible.map(({ resource, nameIndices, lastUsed }): ExplorerRowData => {
             const used = lastUsedText(lastUsed, now)
             return {
@@ -46,7 +48,11 @@ export function GrantsMain({ ex, now, searchLabel, viaOf = r => r.viaNames, rend
               label: resource.name,
               name: <HighlightedText text={resource.name} indices={nameIndices} />,
               hint: resource.hint,
-              can: resource.inactiveOnly ? 'Not in effect: the policy is inactive' : resource.actions.join(', '),
+              lead: resource.resolution.kind === 'not_named' ? 'Not named' : resource.resolution.kind === 'standing_name' ? 'Standing' : undefined,
+              wrap: resource.resolution.kind !== 'resolved',
+              note: resource.resolution.kind === 'not_named' ? `Not listed: ${resource.unresolvedReasons.join(' ')}`
+                : resource.resolution.kind === 'standing_name' ? `${resource.unresolvedReasons.join(' ')}` : resource.noAccess,
+              can: resource.inactiveOnly ? 'Not in effect: the policy is inactive' : resource.resolution.kind === 'resolved' ? resource.actions.join(', ') : '',
               via: firstPlusMore(viaOf(resource)),
               used: used.chip ? <>{used.text}<span className="xp-chip">{used.chip}</span></> : used.text,
               usedTitle: used.title,

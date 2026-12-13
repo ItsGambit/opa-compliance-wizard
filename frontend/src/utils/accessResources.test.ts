@@ -2,7 +2,8 @@ import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { useGrantsExplorer } from '../components/explorer/useGrantsExplorer'
 import { grantRows } from './exportSections'
-import { examplePolicies, MFA, policy, resolved, rule } from '../test/accessFixtures'
+import { examplePolicies, MFA, notNamed, policy, resolved, rule } from '../test/accessFixtures'
+import { setRuleModel } from './ruleResources'
 import type { ResourceAccessInfo } from '../types'
 import {
   aggregateResources, countLabel, ACTIVE_DIRECTORY_ACCOUNT_ANY_ID, DATABASE_ACCOUNT_ANY_ID, describeActions, lastUsedFor, sectionsByType, trackedRequests, trackTargets,
@@ -46,11 +47,11 @@ describe('aggregateResources', () => {
 
   it('keeps unresolved selectors as their own rows', () => {
     const p = policy('pol5', 'Selector Policy', [{ id: 'g1', name: 'Example-All-Users' }], [
-      rule('Labelled', 'Servers', [{ kind: 'condition', description: 'Servers labeled role=bastion' }]),
+      rule('Labelled', 'Servers', [notNamed('Servers labeled role=bastion')]),
     ])
     const r = aggregateResources(rulesGrantedToGroupIds([p], new Set(['g1'])))
     expect(r[0].name).toBe('Servers labeled role=bastion')
-    expect(r[0].hint).toBe('selector')
+    expect(r[0].hint).toBeUndefined()
   })
 
   it('can limit a rule to some of its resolutions and says how many it left out', () => {
@@ -79,10 +80,11 @@ describe('describeActions', () => {
 })
 
 describe('countLabel', () => {
-  it('lower-cases and singularises at one', () => {
+  it('lower-cases, singularises at one, and keeps product names as they are written', () => {
     expect(countLabel('Servers', 4)).toBe('servers')
     expect(countLabel('Servers', 1)).toBe('server')
-    expect(countLabel('Active Directory accounts', 1)).toBe('active directory account')
+    expect(countLabel('Active Directory accounts', 1)).toBe('Active Directory account')
+    expect(countLabel('Managed SaaS app accounts', 2)).toBe('managed SaaS app accounts')
   })
 })
 
@@ -129,7 +131,7 @@ describe('last accessed', () => {
 })
 
 describe('last accessed for database selector rules', () => {
-  const dbRule = rule('Db', 'Database accounts', [{ kind: 'condition', description: 'Database accounts in example-conn where name contains app' }], { resource_type: 'database_based_resource' })
+  const dbRule = rule('Db', 'Database accounts', [notNamed('Database accounts in example-conn where name contains app')], { resource_type: 'database_based_resource' })
   const mk = (r = dbRule) => aggregateResources(rulesGrantedToGroupIds([policy('pd', 'Db Policy', [{ id: 'g1', name: 'G' }], [r])], new Set(['g1'])))
   const [db] = mk()
   const ev = (published: string, name = 'example-db-a') => ({ published, request_id: 'r', outcome: 'SUCCESS', account_name: name })
@@ -143,7 +145,7 @@ describe('last accessed for database selector rules', () => {
   })
 
   it('does not track a non-database selector', () => {
-    const [labelled] = mk(rule('S', 'Servers', [{ kind: 'condition', description: 'Servers labeled role=x' }]))
+    const [labelled] = mk(rule('S', 'Servers', [notNamed('Servers labeled role=x')]))
     expect(trackTargets(labelled)).toEqual([])
     expect(lastUsedFor(labelled, { status: 'loading' })).toEqual({ state: 'untracked' })
   })
@@ -158,7 +160,7 @@ describe('last accessed for database selector rules', () => {
 })
 
 describe('last accessed for Active Directory selector rules', () => {
-  const adRule = rule('Ad', 'Active Directory accounts', [{ kind: 'condition', description: 'AD accounts in domain(s): example.test' }], { resource_type: 'active_directory_based_resource' })
+  const adRule = rule('Ad', 'Active Directory accounts', [notNamed('AD accounts in domain(s): example.test')], { resource_type: 'active_directory_based_resource' })
   const mk = (r = adRule) => aggregateResources(rulesGrantedToGroupIds([policy('pa', 'Ad Policy', [{ id: 'g1', name: 'G' }], [r])], new Set(['g1'])))
   const [ad] = mk()
   const ready = (info: Partial<ResourceAccessInfo>): AccessLookup => ({
@@ -274,50 +276,46 @@ describe('last used by account name, Active Directory rows and named servers (5.
     const named = { ...resolved('s1', 'example-web-01', 'individual_server'), via_selector: 'Servers labeled env=prod' }
     const grantsSrv = rulesGrantedToGroupIds([
       policy('p1', 'P1', [{ id: 'g1', name: 'G' }], [rule('By label', 'Servers', [named])]),
-      policy('p2', 'P2', [{ id: 'g1', name: 'G' }], [rule('By id', 'Servers', [resolved('s1', 'example-web-01', 'individual_server'), { kind: 'condition', description: 'Servers labeled system.os_type=linux' }])]),
+      policy('p2', 'P2', [{ id: 'g1', name: 'G' }], [rule('By id', 'Servers', [resolved('s1', 'example-web-01', 'individual_server'), notNamed('Servers labeled system.os_type=linux')])]),
     ], new Set(['g1']))
     const rows = aggregateResources(grantsSrv)
-    expect(rows.map(r => [r.name, r.hint])).toEqual([['example-web-01', 'Example Project'], ['Servers labeled system.os_type=linux', 'selector']])
+    expect(rows.map(r => [r.name, r.hint])).toEqual([['example-web-01', 'Example Project'], ['Servers labeled system.os_type=linux', undefined]])
     expect(rows[0].lines.length).toBe(2)
     expect(rows[0].selectors).toEqual(['Servers labeled env=prod'])
   })
 })
 
-describe('unresolved selector rows and server scopes (5.45.1)', () => {
-  const cond = {
-    kind: 'condition' as const, description: "AD accounts where name starts with 'a1'; AD accounts in domain(s): example.test",
-    unresolved_reason: { code: 'readings_disagree', text: 'The readings of the rule disagree.' },
-    candidates: ['a1_svc', 'b2_svc', 'a1_other', 'c3_svc'],
-  }
+describe('Not-named rows and server scopes (5.68.0)', () => {
+  const cond = notNamed("Accounts named a1* in example.test", { code: 'name_field_open', text: 'the scan cannot yet tell which account name this rule compares.', count: 4 })
   const scoped = {
     ...resolved('d1', 'a1_svc', 'individual_active_directory_account'), sub_label: 'example.test',
-    scope_text: 'Only on servers labeled system.os_type=windows', scope_servers: ['srv-example-2'], inferred: true,
-    match_note: 'Matched by OS name (inferred): example.',
+    scope_text: 'Only on servers labeled system.os_type=windows', scope_set: 'set-win',
   }
   const grants = rulesGrantedToGroupIds([policy('p1', 'Policy One', [{ id: 'g1', name: 'G' }], [
     rule('Rule AD', 'Active Directory accounts', [cond, scoped], { resource_type: 'active_directory_based_resource' }),
   ])], new Set(['g1']))
+  setRuleModel({ servers: [{ id: 'w1', hostname: 'srv-example-2' } as never], server_sets: { 'set-win': ['w1'] } })
   const rows = aggregateResources(grants)
 
-  it('keeps the selector tag and shows the first few candidate names after the rule text', () => {
-    const row = rows.find(r => r.resolution.kind === 'condition')!
-    expect(row.hint).toBe('selector · possibly: a1_svc, b2_svc, a1_other +1 more')
-    expect(row.candidates).toHaveLength(4)
-    expect(row.unresolvedReasons).toEqual(['The readings of the rule disagree.'])
+  it('keeps the Not-named tag, with no guessed names beside the rule text', () => {
+    const row = rows.find(r => r.resolution.kind === 'not_named')!
+    expect(row.hint).toBeUndefined()
+    expect(row.unresolvedReasons).toEqual(['the scan cannot yet tell which account name this rule compares.'])
+    expect(JSON.stringify(rows)).not.toMatch(/possibly|candidate|inferred/i)
   })
 
-  it('collects the scope, its servers and the inferred note on the named row', () => {
+  it('collects the scope and its servers (from the scope set) on the named row', () => {
     const row = rows.find(r => r.name === 'a1_svc')!
     expect(row.scopes).toEqual(['Only on servers labeled system.os_type=windows'])
     expect(row.scopeServers).toEqual(['srv-example-2'])
-    expect(row.matchNotes[0]).toBe('Matched by OS name (inferred)')
   })
 
-  it('exports the reason, the candidates, the scope and the inferred note', () => {
+  it('exports the reason, its category, the owner and the scope', () => {
     const [row] = grantRows(grants)
-    expect(row['Why Not Listed By Name']).toBe('The readings of the rule disagree.')
-    expect(row['Candidate Names']).toBe('a1_svc; b2_svc; a1_other; c3_svc')
+    expect(row['Not-named reason']).toBe('the scan cannot yet tell which account name this rule compares.')
+    expect(row['Not-named category']).toBe('rule_open')
     expect(row['Server Scope']).toBe('Only on servers labeled system.os_type=windows (srv-example-2)')
-    expect(row['Match Note']).toBe('Matched by OS name (inferred)')
+    expect(Object.keys(row)).not.toContain('Candidate Names')
+    expect(Object.keys(row)).not.toContain('Match Note')
   })
 })

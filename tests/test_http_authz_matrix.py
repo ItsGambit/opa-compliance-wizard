@@ -277,6 +277,8 @@ ROUTES = {
         Route("POST", "/api/environments/dev/okta_snapshots/capture", "env", {"kind": "okta_admins"}, 200, caps=('live_read', 'sync_now')),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/access_map/export_log')"):
         Route("POST", "/api/environments/dev/access_map/export_log", "env", {"format": "csv", "root": "user:u1", "drawn": {"resource": 3}, "omitted": {"resource": 9}}, 200, caps=('view_archive', 'live_read')),
+    ("POST", "path.startswith('/api/environments/') and path.endswith('/access_explorer/export_log')"):
+        Route("POST", "/api/environments/dev/access_explorer/export_log", "env", {"view": "users", "format": "csv", "subject_id": "u1", "filtered": False, "rows": 3}, 200, caps=('view_archive', 'live_read')),
     ("POST", "path.startswith('/api/environments/') and path.endswith('/okta_admins/export_log')"):
         Route("POST", "/api/environments/dev/okta_admins/export_log", "env", {"format": "csv"}, 200, caps=('view_archive', 'live_read')),
     ("POST", "path == '/api/access/bootstrap/start'"): Route("POST", "/api/access/bootstrap/start", "session", {}, 200, caps=('live_read',)),

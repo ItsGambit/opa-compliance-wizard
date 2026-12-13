@@ -36,12 +36,12 @@ describe('the note about an older snapshot', () => {
     expect(mapDataNote(undefined, t)).toBeNull()
   })
 
-  it('is shown above the map with a Scan now button, and not for a past date or a current snapshot', async () => {
+  it('is shown above the map with a Refresh OPA scan button, and not for a past date or a current snapshot', async () => {
     vi.mocked(fetchMapExpand).mockResolvedValue(reply(OLD))
     renderWithClient(<AccessMap environment="prod-example" route={{ start: 'resource:pr1', dir: 'out', asOf: null }} onRoute={vi.fn()} onOpenTab={vi.fn()} />)
     const note = await screen.findByTestId('map-data-note')
     expect(note.textContent).toContain('Resource names will show after the next daily snapshot.')
-    expect(screen.getByRole('button', { name: /Scan now/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Refresh OPA scan/ })).toBeTruthy()
   })
 
   it('is absent when the snapshot is current', async () => {
@@ -192,7 +192,7 @@ describe('one notice area (QA M1)', () => {
     fireEvent.click(within(area).getByRole('button', { name: /Show/ }))
     for (const id of ['map-future-note', 'map-data-note', 'map-unmatched-push']) expect(area.contains(screen.getByTestId(id))).toBe(true)
     expect(within(screen.getByTestId('map-future-note')).getByRole('button', { name: 'Show today' })).toBeTruthy()
-    expect(within(screen.getByTestId('map-data-note')).getByRole('button', { name: /Scan now/ })).toBeTruthy()
+    expect(within(screen.getByTestId('map-data-note')).getByRole('button', { name: /Refresh OPA scan/ })).toBeTruthy()
     expect(screen.getByTestId('map-unmatched-push').textContent).toContain('2 pushed Okta groups have no OPA group with exactly the same name')
     expect(screen.getByTestId('map-unmatched-push').textContent).toContain('To see one,')
     expect(area.getAttribute('role')).toBeNull()      // static notes are not live regions

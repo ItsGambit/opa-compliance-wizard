@@ -80,7 +80,7 @@ export function UserDetail({ user, model, grants, groupIds, okta, reach, evidenc
                   <tr key={row.name} className="align-top">
                     <td className="py-1.5 pr-3 border-b border-border-sub text-text-dim">{row.name}{!row.active && <span className="text-muted"> (inactive)</span>}</td>
                     <td className="py-1.5 pr-3 border-b border-border-sub text-text-dim">{row.via.join(', ')}</td>
-                    <td className="py-1.5 pr-3 border-b border-border-sub text-text-dim">{grantsText(row.rules)}</td>
+                    <td className="py-1.5 pr-3 border-b border-border-sub text-text-dim">{grantsText(row.rules, user.id)}</td>
                     <td className="py-1.5 pr-3 border-b border-border-sub text-text-dim">{conditions.length ? conditions.join(' · ') : 'none'}</td>
                   </tr>
                 )

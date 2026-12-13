@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { AccessModel } from '../types'
 import { aggregateResources } from '../utils/accessResources'
 import type { ExportSection } from '../utils/export'
-import { projectFieldRows, visibleAccessSections } from '../utils/exportSections'
+import { accessHeaderSection, projectFieldRows, visibleAccessSections } from '../utils/exportSections'
 import { rulesGrantedForProject } from '../utils/policy'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
 import { GrantsMain } from './explorer/GrantsMain'
@@ -11,6 +11,7 @@ import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { TypeSection } from './explorer/TypeSection'
 import { useGrantsExplorer } from './explorer/useGrantsExplorer'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 import { KeyValueGrid } from './KeyValueGrid'
 import { Select } from './Select'
 
@@ -36,14 +37,15 @@ export function ProjectsTab({ model }: Props) {
     [grants, projectId]
   )
   const ex = useGrantsExplorer({ resources, resetKey: projectId ?? '' })
+  const logExport = useAccessExportLog('projects')
 
   const exportSectionsForProject: ExportSection[] = useMemo(() => {
     if (!project) return []
     return [
       { title: `Project: ${project.name}`, rows: projectFieldRows(project) },
-      ...visibleAccessSections(ex.visible, now, 'Policies Granting Access'),
+      ...visibleAccessSections(ex.visible, now, 'Policies Granting Access', accessHeaderSection(model, model.policies)),
     ]
-  }, [project, ex.visible, now])
+  }, [project, ex.visible, now, model])
 
   const handleRgChange = (id: string) => {
     setRgId(id)
@@ -80,7 +82,7 @@ export function ProjectsTab({ model }: Props) {
           <CountList items={ex.countItems} onSelect={ex.jump} />
           <FilterMenu items={ex.filterItems} active={ex.active} onToggle={ex.toggleFilter} />
           <div className="xp-rail-actions">
-            <ExportButtons sections={exportSectionsForProject} filenameBase={`opa-project-${project.name}`} />
+            <ExportButtons sections={exportSectionsForProject} filenameBase={exportFileBase('project', project.id, ex.filtering)} onExport={format => logExport({ format, subjectId: project.id, filtered: ex.filtering, rows: ex.visible.length })} />
           </div>
         </>
       )}

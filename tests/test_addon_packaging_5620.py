@@ -174,7 +174,7 @@ def test_the_check_names_a_core_python_file_that_names_the_add_ons_package_and_a
 def signed(repo, tmp_path, monkeypatch, capsys):
     t = tool()
     r, dist = repo
-    core, manifest = t.build_release("5.62.0", r, tmp_path / "out", dist, built_at="2026-05-01T00:00:00Z")
+    core, manifest = t.build_release("5.62.0", r, tmp_path / "out", dist, built_at="2026-05-01T00:00:00Z", deny_list_checked=True)
     key = TestKey()
     kms = FakeKms(key)
     backend = t.AwsKmsBackend("alias/example", client=kms, since="5.46.0")

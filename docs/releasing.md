@@ -103,7 +103,7 @@ the same way from PowerShell.
 #    placeholder in the two issue forms under .github/ISSUE_TEMPLATE/,
 #    write the CHANGELOG entry, run the full test suite (pytest, and in frontend/: npx tsc -b, npm run lint, npm test).
 git commit … && git tag v5.47.0              # releases are built from the TAG only
-python tools/release.py build 5.47.0         # -> release-out/ocw-5.47.0.tar.gz + manifest.json
+python tools/release.py build 5.47.0 --deny-list ~/path/outside/the/repo/deny.txt   # -> release-out/ocw-5.47.0.tar.gz + manifest.json; stops if a tracked file of the tag holds a listed name (5.68.0)
 python tools/release.py soak release-out/ocw-5.47.0.tar.gz   # 10 minutes of load on every GET route; MUST pass before signing
 python tools/release.py sign release-out/ocw-5.47.0.tar.gz --signer kms --kms-key <key id or alias> \
        --aws-profile <profile> --require-minisign
@@ -111,7 +111,7 @@ python tools/release.py sign release-out/ocw-5.47.0.tar.gz --signer kms --kms-ke
 
 `soak` (5.58.2) starts the built release's own server, sends it thousands of requests across every GET route from several threads
 for 10 minutes (`--seconds` to change it) and **fails the release** if open files grow by more than 20, threads by more than 5 or memory
-by more than 64 MB after a 20% warm-up, or if at any moment it holds more than 60 files or 40 threads above where it started. It exists because a leak of database connections once ran a server out of file handles after 9
+by more than 64 MB (the median of its last five readings against the reading after a fixed 120-second warm-up, so one short spike does not decide it), or if at any moment it holds more than 60 files or 40 threads above where it started. It exists because a leak of database connections once ran a server out of file handles after 9
 hours. Do not sign a build that fails it. Run it on Python 3.14 (what production runs) as well as the oldest supported version. Its prerequisites are listed under "Running the soak" below. `build` exports the tag (never your working tree), builds the frontend from it (`npm ci --ignore-scripts`, `vite build`), writes
 `manifest.json` (version, commit, build time, `min_upgrade_from`, per-file sha256, changelog excerpt, downtime estimate) and a
 reproducible `.tar.gz`. `sign` makes the six KMS calls (two for the tarball, two for `get-ocw.sh`, two for the add-on package), writes `ocw-5.47.0.tar.gz.minisig`, `get-ocw.sh.minisig` and `ocw-addon-folder-builder-5.47.0.tar.gz.minisig` (trusted comment capped at 4000 bytes),
@@ -210,6 +210,8 @@ restore the comment header, and check it installs on the oldest supported Python
 --require-hashes -r requirements.lock`). Without `uv`, use `pip-compile --generate-hashes` per platform and merge with environment
 markers.
 
+
+**Change the naming rules, bump the number.** Any change to the facts or readings in `selector_naming.py` (`FACTS`, `OPEN`, the readings a rule is judged by) bumps `NAMING_RULES_VERSION`, so a dated figure says which rules counted it. Settling an open question is such a change.
 
 ### Running the soak
 

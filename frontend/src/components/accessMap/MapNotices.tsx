@@ -3,10 +3,12 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 
 // The notice area above the Access map (5.62.2): every note about how to read THIS map in one compact card, one item per note, each item
 // with its own action. On a phone it is one line ("3 notes about this map") with a button that opens the list, so the map starts high.
-export interface Notice { id: string; testId: string; node: ReactNode }
+export interface Notice { id: string; testId: string; node: ReactNode; /** Shown open until the reader closes it (a note that changes how the figures read). */ openByDefault?: boolean }
 
 export function MapNotices({ notices, compact }: { notices: Notice[]; compact: boolean }) {
-  const [open, setOpen] = useState(false)
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const open = chosen ?? notices.some(n => n.openByDefault)
+  const setOpen = (f: (o: boolean) => boolean) => setChosen(f(open))
   if (notices.length === 0) return null
   // two or more notes are one line on every screen ("3 notes about this map", Show): the map starts where the reader's eyes are
   const collapsible = compact || notices.length >= 2

@@ -469,18 +469,32 @@ group behind it (with **Remove from group** in the Users view) and its
 last access. Filters are only offered where the data can answer them
 (e.g. "No approval or MFA"; usage filters for a user).
 
-**Names instead of rule wording (since 5.44.5, widened in 5.45.1).** A
-rule that selects servers by label, or database / Active Directory
-accounts by name or domain, is shown as the named servers or accounts
-whenever that is certain. Servers: custom labels and the built-in
-`system.hostname`, `system.os_type` and `system.os` (read from the
-server's hostname, OS family and OS text; a match by normalised OS name
-is marked "inferred"). Active Directory: by name, by domain, both
-together (only if "and" and "or" agree), shared accounts named in the
-rule, and a server limit shown in plain words with its server names. A
-row that stays rule text says "Why this is not listed by name" in its
-opened view and in the exports, with the candidate names when there are
-some. The codes are listed in the 5.45.1 changelog entry.
+**Names instead of rule wording (since 5.44.5; the rules were rewritten in 5.68.0).** A rule that selects servers by label, or database / Active
+Directory accounts by name or domain, is shown as the named servers or accounts, taken from OPA's own scan data. One rule decides it: **a selector
+is named only when every reading of the open questions gives the same set.** Where the readings differ, the part that differs is one **Not named**
+row with a category, a code and a reason ("Not listed: the scan cannot yet tell how this rule's labels combine."). Nothing is offered as a guess,
+a candidate or a "possible" match, and an unknown is shown as unknown with its reason.
+
+- **Label rules reach the whole team.** OPA applies a server label rule to every enrolled server in the team that carries the label, whatever the
+  policy's resource group (observed with an access report for `system.*` labels; assumed, not yet observed, for custom labels, and every export says
+  so). Labels are read from each server's own labels; nothing is derived from a server's other fields. The servers of one rule are stored once per
+  distinct set, shared between rules, and shown as one chip ("<n> servers by label, across the team") that opens to their names 500 at a time (display
+  only: search, counts and exports use every server). A server that is not active is counted in a Not-named row. A server the scan could not read is
+  counted in one row ("<k> servers could not be read in the latest scan."); the servers that were read are still named.
+- **Active Directory.** An individual account belongs to the person OPA matched it to (a confirmed match, or a manual one), is shown only for that
+  person, and only through a rule whose groups hold them; an account with no matched person is reachable by nobody and is marked, not counted. An
+  account whose match is partial or duplicated is one counted row. A shared-by-name rule whose name matches no account today is a **standing** row: it
+  still matches a shared account of that name added later. The accounts inside the policy's resource group are named; matching accounts in another
+  group are counted in one row until it is settled whether the group limits the rule.
+- **Counts.** Every count of resources counts named resources only and shows the other rows beside it: "7 servers (+2 not-named rows, 1 standing grant)". An
+  individual account that gives access to nobody stays in the list with a line saying why ("Gives no access: ...") and is left out of the counts.
+- **Rules that match nothing** in lists the scan read completely say so ("Matches nothing in the latest scan") instead of showing an empty row.
+- **Resource Groups** has a section "Label rules from other resource groups": the policies of another resource group that reach servers in this one.
+- **Exports** open with four lines: the naming rules version, what is not yet settled, what is assumed, and the rules that match nothing. The rule
+  rows carry "Not-named reason", "Not-named category", "Owner" and "Label scope" columns.
+- **Older figures, both ways.** Figures from before 5.68.0 (the Access map on an earlier date, an earlier export, an evidence package for an earlier period,
+  an Overview trend) can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed) and showed each individual
+  Active Directory account for every member of the granting group, not only its owner. Each of them says so. Re-export access reviews made on 5.67.0 or earlier.
 
 **Last used and its evidence (Users view, since 5.45.0).** "Last used"
 means the newest time the user revealed a password or secret, checked an

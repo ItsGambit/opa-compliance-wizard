@@ -970,82 +970,92 @@ export interface PolicyPrincipals {
   workload_roles: NamedRef[]
 }
 
-export type PolicyRuleResolution =
-  | {
-      kind: 'resolved'
-      id: string
-      name: string | null
-      /** Raw selector_type (e.g. "secret" vs "secret_folder") -- resource_type
-       * alone can't distinguish these, but System Log access-tracking only
-       * works for one of them. See useUserResourceAccess. */
-      resource_kind: string
-      project_id: string | null
-      project_name: string | null
-      resource_group_id: string | null
-      /** Only present for resource_kind "secret_folder" -- every secret
-       * nested anywhere in this folder's subtree (any depth). A folder grant
-       * covers all of these, but System Log access is only attributable per
-       * secret, so the UI expands this list to query/report access. */
-      child_secrets?: { id: string; name: string }[]
-      /** Only present for SaaS/Okta account kinds -- their displayed `id`
-       * is the Okta-side identifier (AppUser id / Okta user id), but System
-       * Log access events reference the account's separate OPA-internal id
-       * instead (that Okta-side id is never logged as a target at all).
-       * Query/look up access info by this id when present, falling back
-       * to `id` otherwise. */
-      access_tracking_id?: string
-      /** Only present on relationship-derived resolutions (resource_kind
-       * starts with "relationship_assignment:") -- WHICH relationship/
-       * assignment produced this grant, so PolicyRuleCard can show it
-       * wherever this resolution renders (Projects/ResourceGroups/
-       * Policies/Users/Groups tabs all reuse that one card). See
-       * create_secret_folders.py's _resolve_relationship_assignment_resources. */
-      relationship_name?: string
-      assignment_name?: string
-      /** Only on accounts a database / Active Directory selector was resolved
-       * to (5.44.5): the rule's own selector text, and the connection or
-       * domain the account is in. See create_secret_folders.py's
-       * _resolve_account_selector. */
-      via_selector?: string
-      sub_label?: string | null
-      /** Database / Active Directory accounts only (5.44.6): the exact account
-       * name and whether it is unique among all accounts of that family. Used
-       * by the last-used lookup when the System Log's account id differs from
-       * the OPA account id. */
-      account_name?: string | null
-      name_unique?: boolean
-      /** The object is in no project listing any more (deleted or out of
-       * reach); `name` is the one the rule stored. */
-      missing?: boolean
-      /** individual_server_account only: the server and (in account_name) the
-       * account's username. `name` then reads "server / account". */
-      server_id?: string
-      server_name?: string | null
-      /** Active Directory accounts limited to some servers (5.45.1): the scope
-       * in plain words, the server names when they could be named with
-       * certainty, and why not when they could not. */
-      scope_text?: string
-      scope_servers?: string[]
-      scope_reason?: UnresolvedReason
-      /** Servers named by an OS label (5.45.1): the server's OS text, and
-       * `inferred` when only a normalised reading of the OS name matched. */
-      server_os?: string | null
-      server_os_type?: string | null
-      inferred?: boolean
-      match_note?: string
-    }
-  | {
-      kind: 'condition'
-      description: string
-      /** 5.45.1: exactly what blocked naming (code + plain sentence). */
-      unresolved_reason?: UnresolvedReason
-      /** Names the resolver found but could not confirm. */
-      candidates?: string[]
-      scope_text?: string
-      scope_servers?: string[]
-    }
+/** One named resource a rule reaches (5.68.0: a label rule's servers are not rows of their own, see ServerSetRef). */
+export interface ResolvedRow {
+  kind: 'resolved'
+  id: string
+  name: string | null
+  /** Raw selector_type (e.g. "secret" vs "secret_folder") -- resource_type
+   * alone can't distinguish these, but System Log access-tracking only
+   * works for one of them. See useUserResourceAccess. */
+  resource_kind: string
+  project_id: string | null
+  project_name: string | null
+  resource_group_id: string | null
+  /** Only present for resource_kind "secret_folder" -- every secret nested anywhere in this folder's subtree (any depth). */
+  child_secrets?: { id: string; name: string }[]
+  /** Only present for SaaS/Okta/AD/database account kinds -- the account's OPA-internal id, which System Log events reference. */
+  access_tracking_id?: string
+  /** Only on relationship-derived resolutions -- which relationship/assignment produced this grant. */
+  relationship_name?: string
+  assignment_name?: string
+  /** Accounts a selector was resolved to: the rule's own selector text, and the connection or domain the account is in. */
+  via_selector?: string
+  sub_label?: string | null
+  /** Database / Active Directory accounts: the exact account name and whether it is unique among all accounts of that family. */
+  account_name?: string | null
+  name_unique?: boolean
+  /** The object is in no project listing in the scan; `name` is the one the rule stored. */
+  missing?: boolean
+  server_id?: string
+  server_name?: string | null
+  /** Active Directory accounts limited to some servers: the scope in plain words, the servers it names (a set id into model.server_sets) and why not when it could not. */
+  scope_text?: string
+  scope_set?: string
+  scope_reason?: UnresolvedReason
+  server_os?: string | null
+  server_os_type?: string | null
+  /** A server reached by a label rule: matched across the team, by label. */
+  label_scope?: 'team'
+  matched_by?: string
+  labels_matched?: string[][]
+  /** Active Directory accounts (5.68.0). `owner` is the person an individual account belongs to (null: nobody). */
+  account_type?: 'INDIVIDUAL' | 'SHARED' | null
+  owner?: string | null
+  owner_name?: string | null
+  owner_in_scan?: boolean | null
+  /** Whether the owner is a member of a group the rule's policy names (null: the owner's groups were not read). */
+  owner_is_principal?: boolean | null
+  match_status?: string | null
+  upn?: string | null
+}
+
+/** A label rule's servers: stored once per distinct set in model.server_sets and shared between rules. */
+export interface ServerSetRef {
+  kind: 'server_set'
+  set_id: string
+  labels_matched: string[][]
+  label_scope: 'team'
+  matched_by: 'label'
+  via_selector?: string
+}
+
+/** The part of a rule the scan could not name, with a category, a code and a reason. Never a list of guesses. */
+export interface NotNamedRow {
+  kind: 'not_named'
+  heading: string
+  rule_text: string
+  reason: UnresolvedReason
+  count?: number
+  scope_text?: string
+  scope_set?: string
+}
+
+/** A shared-by-name rule whose name matches no account today: it still matches one added later. */
+export interface StandingRow {
+  kind: 'standing_name'
+  name: string
+  heading: string
+  note: string
+  rule_text: string
+  scope_text?: string
+  scope_set?: string
+}
+
+export type PolicyRuleResolution = ResolvedRow | ServerSetRef | NotNamedRow | StandingRow
 
 export interface UnresolvedReason {
+  category: 'list_not_read' | 'rule_open' | 'rule_not_understood'
   code: string
   codes?: string[]
   text: string
@@ -1068,6 +1078,8 @@ export interface PolicyRule {
   privileges: PolicyRulePrivilege[]
   conditions: PolicyRuleCondition[]
   resolutions: PolicyRuleResolution[]
+  /** The rule matches nothing in the lists the scan read completely (5.68.0); it then has no rows. */
+  empty?: { text: string }
 }
 
 export interface AccessPolicy {
@@ -1099,6 +1111,7 @@ export interface AccessServer {
   os: string
   services: string[]
   state: string
+  labels?: Record<string, string>
   managed: boolean
   access_address: string | null
   cloud_provider: string | null
@@ -1142,6 +1155,10 @@ export interface AccessActiveDirectoryAccount {
   id: string
   account_name: string
   sam_account_name?: string
+  upn?: string
+  account_type?: 'INDIVIDUAL' | 'SHARED'
+  match_status?: string
+  matched_user?: NamedRef
   distinguished_name?: string
   sid?: string
   domain?: NamedRef
@@ -1312,7 +1329,7 @@ export interface AccessAssignment {
    * resource names/kinds for this assignment's resource_assignments,
    * ready to render directly (e.g. via the same Tag treatment
    * PolicyRuleCard uses) without the frontend re-deriving anything. */
-  resolved_resources: PolicyRuleResolution[]
+  resolved_resources: ResolvedRow[]
 }
 
 export interface AccessModel {
@@ -1336,9 +1353,15 @@ export interface AccessModel {
   relationships: AccessRelationship[]
   clients: AccessClient[]
   devices: AccessDevice[]
-  /** Sections the service key may not read (shown empty, not "none"). */
+  /** Sections the service key could not read (shown empty, not "none"). */
   warnings?: AccessModelWarning[]
   /** 5.66.0: every Active Directory connection's discovery rules, read during the scan (absent in a scan made before 5.66.0). */
+  /** 5.68.0: each distinct set of servers a label rule reaches, keyed by a content hash (the rules hold only the key). */
+  server_sets?: Record<string, string[]>
+  /** 5.68.0: how many servers the team has, how many the project lists showed, how many were missing, and whether the team-wide list was read. */
+  server_completeness?: { team_wide: number | null; in_projects: number; missing: number | null; read: boolean }
+  naming_rules?: { version: number; facts: { id: string; statement: string; evidence: string; scope: string; checked: string }[]; open: { id: string; question: string; code: string }[] }
+  environment_id?: string
   ad_connection_configs?: Record<string, { rules: AdConnectionRule[]; rule_settings: AdConnectionRuleSettings } | { unavailable: true; status: number | string }>
 }
 
@@ -1791,6 +1814,9 @@ export interface ConfigSnapshotDiff {
   removed: { key: string; object: Record<string, unknown> | null }[]
   changed: { key: string; fields: string[]; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[]
   unchanged: number
+  /** 5.68.0: the two access snapshots were counted by different naming rules; the note says what may differ. */
+  counting_rules_changed?: boolean
+  counting_rules_note?: string
 }
 
 export type OverviewBlockState = 'ok' | 'never_captured' | 'refused' | 'error' | 'no_snapshot_for_date' | 'not_loaded' | 'partial' | 'never_run'
@@ -1897,7 +1923,7 @@ export interface Overview {
   snapshot_dates: { snapshot_id: number; captured_at: string; status: string }[]
   /** 5.64.0: Okta users created and deleted per UTC day, from the archive's System Log events (counts only). not_synced: no archive yet, so nothing is shown. Absent on an older server. */
   user_churn?: { state: 'not_synced' } | { state: 'ok'; today: string; created: number; deleted: number; days: { day: string; created: number; deleted: number }[] }
-  inventory: { state: 'ok' | 'never_captured'; series: InventorySeries[]; snapshots: number; latest: string | null; problems: { series: string; state: string }[] }
+  inventory: { state: 'ok' | 'never_captured'; series: InventorySeries[]; snapshots: number; latest: string | null; problems: { series: string; state: string }[]; /** 5.68.0: the first date counted by the new naming rules (null: none yet). */ naming_rules_since?: string | null }
   signins_mfa:
     | { state: 'not_built'; message: string; weeks: [] }
     | {

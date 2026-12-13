@@ -245,6 +245,23 @@ installer does will still ask for the command above. To keep the updater from ev
 channel, the mirror, the revocation address, the certificate file) from the application's own settings file, as the service does, not from the
 environment you run them in; only the proxy settings (`https_proxy`, `http_proxy`, `no_proxy` and their upper-case forms) still pass through.
 
+### After upgrading to 5.68.0 or newer
+
+- **The first OPA scan after the upgrade rebuilds Access Explorer** with the new naming rules (the stored scan of the earlier release is not used). Run
+  **Refresh OPA scan** once, or wait for the next scheduled refresh. **Counts change:** server counts for label rules go up; a person's individual
+  account counts go down; some rows earlier releases named are now Not named with a reason.
+- **Known issue in every release up to 5.67.0.** A label rule that reached servers in more than one resource group showed the rule's wording (from 5.45.1 with
+  unconfirmed possible matches), not a server list. From 5.44.5 to 5.67.0 an individual Active Directory account was shown to every member of the granting
+  group. Re-export access reviews made on those releases.
+- **The first daily snapshot after the upgrade is sealed in map format 3** (a label rule's servers are kept once per distinct set). Snapshots from before
+  are kept as they are; the Access map says, on a date before the upgrade, that its figures can show less access than OPA gave and showed each individual
+  account for every group member, and comparing two snapshots across the upgrade says that the counting rules changed.
+- **Rolling back to 5.67.0 is safe.** It reads a format-3 snapshot without error but does not know the server sets, so its Access map shows label rules
+  reaching no servers on days sealed after the upgrade. The snapshots are intact and read correctly again after you upgrade once more. 5.67.0 does not use
+  the scan 5.68.0 stored, so it runs a new scan of its own.
+- The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
+  named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
+
 ### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 
 On Python 3.9 or 3.10 (Ubuntu 22.04, Debian 11) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the

@@ -2,7 +2,8 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAddons, useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
-import { exampleModel, exampleUser } from '../test/accessFixtures'
+import { exampleModel, exampleUser, notNamed, policy, resolved, rule } from '../test/accessFixtures'
+import { setRuleModel } from '../utils/ruleResources'
 import { renderWithClient } from '../test/renderWithClient'
 import { formatDateOnly } from '../utils/format'
 import type { AccessModel } from '../types'
@@ -257,5 +258,32 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     const model = { ...exampleModel, users: [{ ...exampleUser, user_type: 'service' as const }] } as AccessModel
     open(model)
     expect(screen.queryByRole('button', { name: /Check since last sync/ })).toBeNull()
+  })
+})
+
+describe('UsersTab after the naming rules of 5.68.0', () => {
+  const person = (id: string, name: string, owner: string | null, extra = {}) => ({
+    ...resolved(id, name, 'individual_active_directory_account'), account_type: 'INDIVIDUAL' as const, owner, owner_name: owner ? 'Example Admin' : null,
+    owner_in_scan: owner ? true : null, owner_is_principal: owner ? true : null, ...extra,
+  })
+  const model = () => {
+    const base = exampleModel as unknown as AccessModel
+    const servers = [{ id: 'sv1', hostname: 'lab-label-01', os: 'x', os_type: 'linux', project_id: 'p1', project_name: 'Example Project', resource_group_id: 'rg2' }, { id: 'sv2', hostname: 'lab-label-02', os: 'x', os_type: 'linux', project_id: 'p2', project_name: 'Second Project', resource_group_id: 'rg2' }]
+    const labelRule = rule('By label', 'Servers', [{ kind: 'server_set', set_id: 'one', labels_matched: [['env', 'prod']], label_scope: 'team', matched_by: 'label', via_selector: 'Servers labeled env=prod' }, notNamed('Servers labelled tier = gold', { code: 'server_not_active', count: 1 })])
+    const accounts = rule('Accounts', 'Active Directory accounts', [person('ad1', 'mine', exampleUser.id), person('ad2', 'theirs', 'someone-else'), person('ad3', 'nobody', null)], { resource_type: 'active_directory_based_resource' })
+    const m = { ...base, servers, server_sets: { one: ['sv1', 'sv2'] }, policies: [policy('pl', 'Label policy', [{ id: 'g1', name: 'Example-All-Users' }], [labelRule, accounts])] } as unknown as AccessModel
+    setRuleModel(m)
+    return m
+  }
+
+  it('names the servers a label rule reaches in other resource groups, counts honestly, and shows only the person\'s own individual accounts', () => {
+    open(model())
+    const detail = screen.getByRole('region', { name: 'Selected user' })
+    expect(within(detail).getByText(/→ 1 polic.* → 2 servers \(\+1 not-named row\), 1 Active Directory account/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /lab-label-01/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /lab-label-02/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /theirs/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /nobody/ })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/possibly|probably|candidate|inferred|\(deleted\)/i)
   })
 })

@@ -228,6 +228,22 @@ def _wrap(text, indent=""):
     return textwrap.fill(text, width=78, initial_indent=indent, subsequent_indent=indent)
 
 
+ACCESS_FIGURES_NOTE = ("Figures from before 5.68.0 can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed) "
+                       "and showed each individual Active Directory account for every member of the granting group, not only its owner.")
+
+
+def _access_rules_text(info):
+    """The cover sheet's words on how the access snapshots of the period were counted (5.68.0)."""
+    if not info or not info.get("total"):
+        return "No sealed OPA access snapshot falls in this period."
+    by_version = info["by_version"]
+    parts = [f"{n} counted by naming rules version {v}" if v else f"{n} sealed before naming rules version 2" for v, n in sorted(by_version.items(), reverse=True)]
+    text = f"OPA access snapshots in the period: {info['total']} ({'; '.join(parts)})."
+    if by_version.get(0):
+        text += " " + ACCESS_FIGURES_NOTE + " Re-export access reviews made from them."
+    return text
+
+
 def _coverage_text(summary, gaps_acknowledged):
     c = summary["counts"]
     lines = [
@@ -475,6 +491,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "DAYS_WITH_EVENTS": c[core.DAY_COVERED_EVENTS], "DAYS_ZERO": c[core.DAY_COVERED_ZERO], "DAYS_PRUNED": c[core.DAY_PRUNED],
                 "DAYS_GAP": c[core.DAY_NOT_COVERED], "DAYS_BEFORE": c[core.DAY_BEFORE_ARCHIVE], "DAYS_AFTER": c[core.DAY_AFTER_DATA_AS_OF],
                 "GAP_TEXT": gap_text, "MATRIX_ROWS": matrix_rows, "VERIFIER_SHA256": verifier_sha,
+                "ACCESS_RULES_TEXT": _access_rules_text(snap.access_naming_versions()),
             }, escape=True, trusted=("MATRIX_ROWS",))
             readme = _fill(_template("README-FOR-AUDITORS.txt"), tokens)
             reads = _template("what-this-tool-reads.txt")

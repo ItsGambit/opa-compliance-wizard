@@ -14,6 +14,7 @@ import { Segmented } from './ui/Segmented'
 import { PageHeader } from './ui/PageHeader'
 import { pageMeta } from '../utils/pageMeta'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 import { accessModelExportSections } from '../utils/exportSections'
 import { formatDateTimeZone } from '../utils/format'
 import { ageText, formatDayYear, scanFreshness, staleBadgeText } from '../utils/refresh'
@@ -74,6 +75,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   const { job, model: displayedModel, meta, loading, loadError, ensureLoaded, refresh, stop, updateModel } = useAccessModel()
   const { data: environments } = useEnvironments()
   const { data: syncStatus } = useSyncStatus(environments?.active ?? undefined)
+  const logExport = useAccessExportLog('all')
   const now = useMinuteClock()
 
   // 5.62.0: opening the Access Explorer no longer downloads the whole model; the map reads the archive one node at a time.
@@ -142,7 +144,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
         group={meta_.group}
         title={meta_.title}
         subtitle={meta_.subtitle}
-        actions={<ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase="opa-access-explorer-all" verbose />}
+        actions={<ExportButtons sections={accessModelExportSections(displayedModel)} filenameBase={exportFileBase('access-explorer-all', null, false)} onExport={format => logExport({ format, subjectId: null, filtered: false, rows: displayedModel.policies.length })} verbose />}
         primary={
           <button type="button" className="btn-secondary shrink-0 max-[560px]:w-full max-[560px]:justify-center" aria-disabled={isRefreshing} aria-describedby={ASOF_HELP_ID} onClick={() => { if (!isRefreshing) refresh() }}>
             {isRefreshing ? <Loader2 size={14} aria-hidden="true" className="animate-spin" /> : <RefreshCw size={14} aria-hidden="true" />}
@@ -168,7 +170,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
       </div>
       {unreadable.length > 0 && (
         <div className="card p-3 border-warn/40 text-xs text-warn flex flex-col gap-1" role="status">
-          <div className="font-medium">Some sections are incomplete — the service key may not read them, so they are shown empty:</div>
+          <div className="font-medium">Some sections are incomplete — this service key could not read them, so they are shown empty:</div>
           {unreadable.map((w, i) => (
             <div key={`${i}:${w.section}`}>{w.message}</div>
           ))}

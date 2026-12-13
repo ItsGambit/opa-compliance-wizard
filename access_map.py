@@ -15,6 +15,7 @@ and from a resource ("Who can reach it") the other way round.
   * Nothing is loaded whole by the browser: `expand` returns one node's children a page at a time, sorted by name.
 
 The index is built once per set of snapshot ids, under a lock, and kept least-recently-used under one memory cap for all environments."""
+import functools
 import itertools
 import re
 import os
@@ -136,6 +137,8 @@ class MapIndex:
         self.sealed_format = oas.map_format_of(snap)
         self.scan_res, self.scan_at = {}, None
         self.map_partial = []
+        self.server_sets, self.owner_of = {}, {}      # 5.68.0: set id -> sealed server ids; individual account id -> owner (None: nobody)
+        self.naming_rules_version = 0
         same = {}        # one str object per id and per repeated name: a person's group ids are repeated in every group's members, an e-mail is often the name
         for item in (snap["items"] if snap else []):
             key, o = item["key"], item.get("object")
@@ -154,6 +157,10 @@ class MapIndex:
                 for e in o.get("entries") or []:
                     if isinstance(e, dict) and isinstance(e.get("id"), str):
                         self.res[e["id"]] = (e.get("name"), e.get("kind"), e.get("project_id"), e.get("project_name"), e.get("resource_group_id"))
+                        if e.get("account_type") == "INDIVIDUAL":
+                            self.owner_of[e["id"]] = e.get("owner_user_id") if isinstance(e.get("owner_user_id"), str) else None
+            elif key.startswith("server_set:") and o.get("kind") == "server_set_chunk" and isinstance(o.get("set_id"), str):
+                self.server_sets.setdefault(o["set_id"], []).extend(i for i in o.get("ids") or [] if isinstance(i, str))
             elif o.get("kind") == "relationship_chunk":
                 for e in o.get("entries") or []:
                     if isinstance(e, dict):
@@ -164,6 +171,8 @@ class MapIndex:
                         self.assignments[e["id"]] = e
             elif key == "summary:counts":
                 self.map_partial = list(o.get("map_partial") or [])
+                self.naming_rules_version = o.get("naming_rules_version") if isinstance(o.get("naming_rules_version"), int) else 0
+        self.set_fz = {sid: frozenset(ids) for sid, ids in self.server_sets.items()}
         if snap and self.sealed_format < oas.MAP_FORMAT and self.as_of is None:
             self._load_scan_names()      # only the latest map: a past date is never completed from a later scan (its items, names and hierarchy are its own)
 
@@ -308,6 +317,7 @@ class MapIndex:
         self.p_grp, self.g_pol, self.p_res, self.r_pol, self.p_rule_ids = {}, {}, {}, {}, {}
         self.p_ordinary, self.p_rel = {}, {}
         self.p_inactive_would = {}
+        self.p_label_gap = {}       # policy id -> it has a server rule that lists no servers (a label rule across resource groups, in a snapshot from before 5.68.0)
         self.assign_res_sorted, self.assign_res_set = {}, {}
         for aid, a in self.assignments.items():
             ids = [r for r in a.get("resource_ids") or [] if isinstance(r, str)]
@@ -335,7 +345,11 @@ class MapIndex:
             ids, rule_sets, ordinary, relational = set(), [], set(), set()
             for rule in p.get("rules") or []:
                 rs = frozenset(r for r in rule.get("resolved_resource_ids") or [] if isinstance(r, str))
+                for sid in rule.get("server_set_ids") or []:      # 5.68.0: a label rule's servers are in sealed sets, shared between rules
+                    rs = rs | self.set_fz.get(sid, frozenset()) if rs else self.set_fz.get(sid, frozenset())
                 rule_sets.append(rs)
+                if rule.get("resource_type") == "server_based_resource" and not rs:
+                    self.p_label_gap[pid] = True
                 ids |= rs
                 # A rule whose resolutions come from a relationship's assignments follows the group's assignments; any other rule grants to every principal.
                 (relational if any(isinstance(k, str) and k.startswith("relationship_assignment:") for k in rule.get("resource_kinds") or []) else ordinary).update(rs)
@@ -414,12 +428,31 @@ class MapIndex:
                     if okta_id in inactive and isinstance(login, str):
                         self.login_status[_norm(login)] = inactive[okta_id]
 
+    def individual_ok(self, pid, rid, gid=None, person=None):
+        """5.68.0: an individual Active Directory account is reachable only by its owner (none: by nobody), and only through a policy whose group holds
+        that owner. True for every other resource. `person` is the map's starting person; otherwise the group (or the policy's groups) must hold the owner."""
+        if not self.owner_of or rid not in self.owner_of:
+            return True
+        owner = self.owner_of[rid]
+        if owner is None:
+            return False
+        if person is not None:
+            return owner == person
+        groups = (gid,) if gid else tuple(g for g, _m, _a in self.p_grp.get(pid, ()))
+        mine = self.users.get(owner)
+        return bool(mine) and any(g in mine[3] for g in groups)
+
+    def owner_holds(self, owner, gid):
+        mine = self.users.get(owner)
+        return bool(mine) and gid in mine[3]
+
     def _estimate(self):
         # Calibrated on the lab archive (100,000 users, 60,000 resources, a 25,000-member Okta group): the resident size of the index is about
         # this, measured in a fresh process (docs/features.md has the numbers). A cap that is too small evicts early; one too large is not enforced.
         n = (len(self.users) * 1500 + len(self.groups) * 600 + len(self.policies) * 1200 + (len(self.res) + len(self.scan_res)) * 700
              + sum(len(v) for v in self.g_members.values()) * 16 + sum(len(v) for v in self.p_res.values()) * 40
-             + sum(len(p) for p in self.og_people.values()) * 420 + len(self.login_user) * 160)
+             + sum(len(p) for p in self.og_people.values()) * 420 + len(self.login_user) * 160
+             + sum(len(v) for v in self.server_sets.values()) * 90)
         return int(n)
 
     # -- shared lookups -----------------------------------------------------------------------------
@@ -964,6 +997,8 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
             node["flags"] = list(node.get("flags") or []) + ["unmatched_push"]
     elif kind == "policy":
         node["sub"] = _policy_sub(index, ident)
+        if index.naming_rules_version < 2 and index.p_label_gap.get(ident):
+            node["not_listed_before_naming"] = True      # a server rule with no servers listed on a date counted before the label rules were named (5.68.0)
     elif kind == "resource":
         r = index.rinfo(ident)
         node["sub"] = resource_kind_label(r[1] if r else None) + (f", {r[3]}" if r and r[3] else "")
@@ -1026,6 +1061,40 @@ def flag_person(index, uid, link):
             "reason": f"Okta lists this person as {str(okta).lower()}, so they are shown to review and not counted as able to reach anything. " + (base.get("reason") or "")}
 
 
+_WALK = threading.local()
+
+
+def _with_root(getter):
+    """Runs an entry point with the map's starting node known to _children (thread-local), so an individual account is drawn only for its owner."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            try:
+                root = getter(*args, **kwargs)
+            except Exception:
+                root = None
+            previous = getattr(_WALK, "root", None)
+            _WALK.root = root
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _WALK.root = previous
+        return wrapper
+    return deco
+
+
+def _walk_root():
+    return getattr(_WALK, "root", None)
+
+
+def _owned_target(index):
+    """(owner id or None, True) when a "who can reach it" map starts from one individual account; else (None, False)."""
+    root = _walk_root()
+    if root and root[0] == "resource" and root[1] in index.owner_of:
+        return index.owner_of[root[1]], True
+    return None, False
+
+
 def _children(index, kind, ident, direction, ctx=None):
     """[(kind, id, link, extra)] for a node's children in this direction, in the order they are drawn."""
     out = []
@@ -1079,6 +1148,10 @@ def _children(index, kind, ident, direction, ctx=None):
             gid = ctx[1] if ctx and ctx[0] == "group" else None
             edge = index.edge(ident, gid) if gid else None
             rids = index.resources_for(ident, edge[0], edge[1]) if edge else index.p_res.get(ident, [])
+            if index.owner_of:
+                root = _walk_root()
+                person = root[1] if root and root[0] == "user" else None
+                rids = [r for r in rids if index.individual_ok(ident, r, gid=gid, person=person)]
             for rid in rids:
                 out.append(("resource", rid, None, {"_grant": True}))
         elif kind == "resource":
@@ -1090,8 +1163,11 @@ def _children(index, kind, ident, direction, ctx=None):
                 out.append(("policy", pid, _link("grant", "", ""), {"_grant_of": ident}))
         elif kind == "policy":
             rid = ctx[1] if ctx and ctx[0] == "resource" else None
+            owner, owned = _owned_target(index) if index.owner_of else (None, False)
             for gid, mode, aids in index.p_grp.get(ident, []):
                 if rid and not index.covers(ident, gid, rid):
+                    continue
+                if owned and not (owner and index.owner_holds(owner, gid)):
                     continue
                 link = (_link("assignment", "by assignment", "The policy uses a relationship; an assignment names this group.", assignments=list(aids)) if mode == "assignment"
                         else _link("named", "named in policy", "The policy names this OPA group as a principal."))
@@ -1117,6 +1193,10 @@ def _children(index, kind, ident, direction, ctx=None):
             else:       # the Okta group is the start: the people it holds who match an OPA user (by login, then e-mail)
                 for uid in sorted(index.og_users.get(ident, ()), key=lambda u: _sort_key(index.users[u][0], u)):
                     out.append(("user", uid, _link("member", "member", "This person is a member of the Okta group (matched to an OPA user by login).", matched_by="login"), {}))
+        if kind in ("group", "okta_group") and index.owner_of:
+            owner, owned = _owned_target(index)
+            if owned:
+                out = [c for c in out if c[0] != "user" or c[1] == owner]
     return out
 
 
@@ -1127,6 +1207,8 @@ def _walk_children(index, kind, ident, direction, ctx, end=False):
 
 
 def child_count(index, kind, ident, direction, ctx=None):
+    if index.owner_of and ((direction == "out" and kind == "policy") or (direction == "in" and kind in ("policy", "group", "okta_group"))):
+        return len(_children(index, kind, ident, direction, ctx))      # an individual account changes who is counted: ask the one list
     if direction == "out":
         if kind == "user":
             if index.has_push:
@@ -1225,7 +1307,8 @@ def _map_data(index):
     if index.as_of:
         # A past date: nothing is completed from the scan and nothing is due for it.
         return {"format": index.sealed_format, "current_format": oas.MAP_FORMAT, "older_snapshot": old, "names_sealed": index.sealed_names, "names_from_scan": False,
-                "scan_at": None, "hierarchy_known": index.has_hierarchy, "seal_on_next_scan": False, "next_seal_at": None}
+                "scan_at": None, "hierarchy_known": index.has_hierarchy, "seal_on_next_scan": False, "next_seal_at": None, "naming_rules_version": index.naming_rules_version,
+                "before_naming_rules": index.naming_rules_version < 2, "naming_rules_since": oas.naming_rules_since(index.environment_id)}
     if sealed and isinstance(sealed.get("captured_at"), str):
         try:
             when = audit_store._canonical_published(sealed["captured_at"])
@@ -1234,7 +1317,8 @@ def _map_data(index):
             next_at = None
     return {"format": index.sealed_format, "current_format": oas.MAP_FORMAT, "older_snapshot": old, "names_sealed": index.sealed_names,
             "names_from_scan": old and bool(index.scan_res), "scan_at": index.scan_at, "hierarchy_known": index.has_hierarchy,
-            "seal_on_next_scan": old, "next_seal_at": next_at}
+            "seal_on_next_scan": old, "next_seal_at": next_at, "naming_rules_version": index.naming_rules_version,
+            "before_naming_rules": bool(sealed) and index.naming_rules_version < 2, "naming_rules_since": oas.naming_rules_since(index.environment_id)}
 
 
 def okta_state(index):
@@ -1296,6 +1380,7 @@ def _has_node(index, kind, ident):
         (kind == "resource" and (index.rinfo(ident) is not None or ident in index.r_pol or any(ident in s for s in index.assign_res_set.values())))
 
 
+@_with_root(lambda environment_id, node, direction, as_of=None, after=0, limit=None, ctx=None, via=None: parse_node(via or node))
 def expand(environment_id, node, direction, as_of=None, after=0, limit=None, ctx=None, via=None):
     """One node's children in one direction, a page at a time. Returns the node (with its facts) and `children`, `total`, `next`."""
     if direction not in DIRECTIONS:
@@ -1411,6 +1496,14 @@ def _okta_multiplicity_in(index, uid, gid):
 def _leaf_path_count(index, root, direction, leaf_id):
     """The number of drawn paths from `root` to one leaf, from the index. Agrees with _find_chains (a test compares them) but costs a few lookups."""
     rk, ri = root
+    if direction == "out" and index.owner_of and leaf_id in index.owner_of:
+        owner = index.owner_of[leaf_id]
+        if owner is None or (rk == "user" and owner != ri) or (rk == "group" and not index.owner_holds(owner, ri)):
+            return 0
+        if rk == "okta_group" and not any(index.owner_holds(owner, tg) for tg, _m in index.og_targets.get(ri, ())):
+            return 0
+    if direction == "in" and index.owner_of and rk == "resource" and ri in index.owner_of and index.owner_of[ri] != leaf_id:
+        return 0
     if direction == "out":
         pols = index.r_pol.get(leaf_id, ())
         if rk == "policy":
@@ -1471,6 +1564,8 @@ def _node_sub(index, kind, ident):
 
 def _chain_node(index, kind, ident, link):
     node = {"key": f"{kind}:{ident}", "kind": kind, "id": ident, "label": index.name(kind, ident) or ident, "sub": _node_sub(index, kind, ident), "link": link}
+    if kind == "policy" and index.naming_rules_version < 2 and index.p_label_gap.get(ident):
+        node["not_listed_before_naming"] = True
     if kind == "resource":
         r = index.rinfo(ident)
         if r and r[5] == "scan" and r[0]:
@@ -1547,6 +1642,7 @@ def _iter_rows(index, root, direction, detail, chain=None, ctx=None, end=False):
                               child_ctx(direction, kind, ident, c[0]), bool(c[3].get("end")))
 
 
+@_with_root(lambda environment_id, root, direction, *a, **kw: parse_node(root))
 def paths(environment_id, root, direction, as_of=None, after=0, limit=50, detail=False, review_only=False, review_first=False):
     """Rows of the List view, a page at a time (`detail` gives one row per resource or person, which the CSV pages through)."""
     if direction not in DIRECTIONS:
@@ -1632,6 +1728,7 @@ def drop_cursors(index=None):
             _CURSORS.pop(k)
 
 
+@_with_root(lambda index, kind, ident, direction: (kind, ident))
 def path_totals(index, kind, ident, direction):
     """True counts for the heading and the export: paths, rows, to-review rows and each kind counted once."""
     key = ("totals", kind, ident, direction)
@@ -1772,8 +1869,15 @@ def _contains(index, kind, ident, direction, ctx, target):
     tk, ti = target
     if direction == "out" and kind == "policy" and tk == "resource":
         gid = ctx[1] if ctx and ctx[0] == "group" else None
+        if index.owner_of:
+            root = _walk_root()
+            if not index.individual_ok(ident, ti, gid=gid, person=root[1] if root and root[0] == "user" else None):
+                return False
         return index.covers(ident, gid, ti) if gid else (ti in index.p_ordinary.get(ident, ()) or ti in index.p_rel.get(ident, ()))
     if direction == "in" and tk == "user":
+        owner, owned = _owned_target(index) if index.owner_of else (None, False)
+        if owned and owner != ti:
+            return False
         member_of = index.users.get(ti, (0, 0, 0, ()))[3]
         if kind == "group":
             return ident in member_of
@@ -1817,6 +1921,7 @@ def _ancestor_sets(index, target, direction):
     return want
 
 
+@_with_root(lambda environment_id, root, direction, *a, **kw: parse_node(root))
 def find(environment_id, root, direction, as_of=None, q=None, target=None):
     """"Find in this map": matches under the root (with `q`), or every path from the root to one item (with `target`)."""
     if direction not in DIRECTIONS:

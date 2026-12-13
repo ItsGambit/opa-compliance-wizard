@@ -1428,21 +1428,21 @@ def _scan_staleness(age_seconds):
     return age_seconds >= OPA_SCAN_STALE_HOURS * 3600, age_seconds >= OPA_SCAN_VERY_STALE_DAYS * 86400
 
 
-def _access_model_payload(view):
+def _access_model_payload(view, environment_id=None):
     """GET /api/access/model: the model with when it was read. The browser derives the label from built_at; age_seconds and
     the stale flags are the server's reading at this moment (the thresholds are the same constants the Overview uses)."""
     import audit_store
     model = view["model"]
     age = _scan_age_seconds(view["built_at"])
     stale, very_stale = _scan_staleness(age)
-    return {"model": model, "built_at": view["built_at"], "age_seconds": age, "source": view["source"], "stale": stale,
+    return {"model": engine.served_model(model, environment_id), "built_at": view["built_at"], "age_seconds": age, "source": view["source"], "stale": stale,
             "very_stale": very_stale, "counts": audit_store.opa_model_counts(model), "warnings": _unreadable_sections(model),
             "modified_at": view.get("modified_at")}
 
 
 def _unreadable_sections(model):
-    """How many sections the service key could not read (the model's warnings, without the one that says values were hidden)."""
-    return len([w for w in (model.get("warnings") or []) if not (isinstance(w, dict) and w.get("status") == "redacted")])
+    """How many sections the service key could not read (the model's warnings, without the ones that only note a count: values hidden, owners not listed)."""
+    return len([w for w in (model.get("warnings") or []) if not (isinstance(w, dict) and w.get("status") in engine.NOTE_WARNING_STATUSES)])
 
 
 def _hidden_values(model):
@@ -6102,7 +6102,7 @@ class Handler(SimpleHTTPRequestHandler):
                 view = _access_model_view(local_env_id)
                 if view is None:
                     return self._send_json(404, {"error": "No stored OPA scan for this environment yet.", "reason": "no_scan"})
-                return self._send_json(200, _access_model_payload(view))
+                return self._send_json(200, _access_model_payload(view, local_env_id))
 
             if path == "/api/access/bootstrap/status":
                 if not local_env_id:
@@ -6130,7 +6130,7 @@ class Handler(SimpleHTTPRequestHandler):
                     job = _access_jobs.get(local_env_id)
                     if job is None or job["status"] != "done" or job.get("result") is None:
                         return self._send_json(409, {"error": "Job is not done yet."})
-                    return self._send_json(200, job["result"])
+                    return self._send_json(200, engine.served_model(job["result"], local_env_id))
 
             if path == "/api/csv_files":
                 files = sorted(p.name for p in _csv_dir().glob("*.csv"))
@@ -7065,6 +7065,22 @@ class Handler(SimpleHTTPRequestHandler):
                 if as_of is not None and len(as_of) > 40:  # reaches the audit log: bounded like its other fields
                     return self._send_json(400, {"error": "as_of is too long"})
                 self._log_audit_event(actor_email, actor_sub, "okta_admins.report_exported", {"name": name, "format": fmt, "as_of": as_of})
+                return self._send_json(200, {"logged": True})
+
+            if path.startswith("/api/environments/") and path.endswith("/access_explorer/export_log"):
+                # 5.68.0: an Access Explorer export was taken. Ids and counts only, never a name, a row or a filter's text.
+                found = self._environment_from_tail(path, "/access_explorer/export_log", engine_owner)
+                if found is None:
+                    return
+                name, _meta = found
+                if self._capability_refused(engine_owner, _meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                view, fmt, subject, filtered, rows = (payload.get(k) for k in ("view", "format", "subject_id", "filtered", "rows"))
+                if (view not in ("all", "users", "groups", "projects", "resource_groups", "policies") or fmt not in ("csv", "md")
+                        or not isinstance(filtered, bool) or isinstance(rows, bool) or not isinstance(rows, int) or not 0 <= rows <= 100_000_000
+                        or (subject is not None and not (isinstance(subject, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", subject)))):
+                    return self._send_json(400, {"error": "view, format, subject_id, filtered and rows are not valid"})
+                self._log_audit_event(actor_email, actor_sub, "access_explorer.exported", {"name": name, "view": view, "format": fmt, "subject_id": subject, "filtered": filtered, "rows": rows})
                 return self._send_json(200, {"logged": True})
 
             if path == "/api/access/bootstrap/start":

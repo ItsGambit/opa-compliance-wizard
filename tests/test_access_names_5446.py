@@ -106,19 +106,30 @@ def _dbsel(conns, *conds):
             "database_accounts": [{"account_name_format": f, "value": v} for f, v in conds]}
 
 
+def _namer(servers=(), ad=(), db=(), team="same", users=()):
+    import selector_naming
+    team_servers = [{"id": s["id"], "labels": s.get("labels"), "state": s.get("state")} for s in servers] if team == "same" else team
+    return selector_naming.Namer(list(servers), team_servers, None if ad is None else list(ad), None if db is None else list(db), list(users))
+
+
+def _resolve(rule, namer, rg=SEL_RG):
+    return engine._resolve_rule(rule, {"namer": namer}, rg)[0]
+
+
 def test_resolved_rows_carry_the_name_and_whether_it_is_unique():
     accts = [_dbacct("a1", "svc_app"), _dbacct("a3", "audit"), _dbacct("a5", "svc_app", conn="c2")]
-    rows = engine._resolve_account_selector("database", _dbsel(["c1", "c2"], ("EQUALS", "svc_app")), accts, SEL_RG)
+    rule = {"resource_type": "database_based_resource", "resource_selector": {"selectors": [{"selector_type": "database", "selector": _dbsel(["c1", "c2"], ("EQUALS", "svc_app"))}]}}
+    rows = _resolve(rule, _namer(db=accts))
     assert [(r["id"], r["account_name"], r["name_unique"]) for r in rows] == [("a1", "svc_app", False), ("a5", "svc_app", False)]
-    rows = engine._resolve_account_selector("database", _dbsel(["c1"], ("EQUALS", "audit")), accts, SEL_RG)
-    assert rows[0]["name_unique"] is True
+    rule["resource_selector"]["selectors"][0]["selector"] = _dbsel(["c1"], ("EQUALS", "audit"))
+    assert _resolve(rule, _namer(db=accts))[0]["name_unique"] is True
 
 
 AD_ACCOUNTS = [
-    {"id": "d1", "account_name": "svc_one", "sam_account_name": "svc_one", "domain": {"name": "example.test"},
-     "resource_group_id": SEL_RG, "project_id": "p1", "project_name": "Example Project"},
-    {"id": "d2", "account_name": "shared_admin", "sam_account_name": "shared_admin", "domain": {"name": "example.test"},
-     "resource_group_id": SEL_RG},
+    {"id": "d1", "account_name": "svc_one", "sam_account_name": "svc_one", "upn": "svc_one@example.test", "domain": {"name": "example.test"},
+     "account_type": "INDIVIDUAL", "match_status": "NO MATCH", "resource_group_id": SEL_RG, "project_id": "p1", "project_name": "Example Project"},
+    {"id": "d2", "account_name": "shared_admin", "sam_account_name": "shared_admin", "upn": "shared_admin@example.test", "domain": {"name": "example.test"},
+     "account_type": "SHARED", "match_status": "NO MATCH", "resource_group_id": SEL_RG},
 ]
 
 
@@ -127,32 +138,27 @@ def _ad_rule(selector):
             "resource_selector": {"selectors": [{"selector_type": "active_directory", "selector": selector}]}}
 
 
-def test_ad_shared_accounts_named_in_the_rule_become_named_rows_and_the_rest_stays_a_selector():
-    out = engine._resolve_rule(_ad_rule({"shared_accounts": {
+def test_ad_shared_accounts_named_in_the_rule_become_named_rows_and_the_rest_is_one_not_named_row():
+    out = _resolve(_ad_rule({"shared_accounts": {
         "specific_accounts": [{"account_name": "shared_admin"}, {"shared_account": {"id": "x", "name": "shared_other"}}],
-        "by_domain": ["example.test"]}}), {"selector_accounts": {"active_directory": AD_ACCOUNTS}}, SEL_RG)
+        "by_domain": ["example.test"]}}), _namer(ad=AD_ACCOUNTS))
     assert [(r["kind"], r.get("name")) for r in out[:2]] == [("resolved", "shared_admin"), ("resolved", "shared_other")]
     assert out[0]["id"] == "d2" and out[0]["name_unique"] is True and out[1]["id"] == "shared:shared_other"
-    assert [r["kind"] for r in out] == ["resolved", "resolved", "condition"]
-    # the unnamed remainder is described without repeating the named accounts
-    assert out[2]["description"] == "Shared AD accounts in domain(s): example.test"
+    # the domain rule also matches the individual account in that domain: the open question O10, one Not-named row
+    assert [r["kind"] for r in out] == ["resolved", "resolved", "not_named"] and out[2]["reason"]["code"] == "account_type_open"
 
 
 def test_ad_individual_and_shared_parts_are_both_kept():
-    selectors = {"selector_accounts": {"active_directory": AD_ACCOUNTS}}
     shared = {"specific_accounts": [{"account_name": "shared_admin"}]}
     cond = {"by_condition": {"account_name_format": "STARTS_WITH", "value": "svc"}}
-    out = engine._resolve_rule(_ad_rule({"individual_accounts": cond, "shared_accounts": shared}), selectors, SEL_RG)
-    assert sorted(r["name"] for r in out) == ["shared_admin", "svc_one"] and all(r["kind"] == "resolved" for r in out)
+    ad = [dict(AD_ACCOUNTS[0], match_status="MATCH", matched_user={"id": "u1", "name": "Example Person"}), AD_ACCOUNTS[1]]
+    namer = _namer(ad=ad, users=[{"id": "u1", "groups": []}])
+    out = _resolve(_ad_rule({"individual_accounts": cond, "shared_accounts": shared}), namer)
+    assert sorted(r["name"] for r in out) == ["shared_admin", "svc_one@example.test"] and all(r["kind"] == "resolved" for r in out)
     # an account matched both ways appears once
-    out = engine._resolve_rule(_ad_rule({"individual_accounts": {"by_domain": ["example.test"]}, "shared_accounts": shared}), selectors, SEL_RG)
-    assert sorted(r["name"] for r in out) == ["shared_admin", "svc_one"]
-
-
-def test_ad_selector_with_nothing_certain_stays_exactly_as_before():
-    sel = {"shared_accounts": {"by_domain": ["example.test"]}}
-    out = engine._resolve_rule(_ad_rule(sel), {"selector_accounts": {"active_directory": AD_ACCOUNTS}}, SEL_RG)
-    assert [r["kind"] for r in out] == ["condition"] and out[0]["description"] == "Shared AD accounts in domain(s): example.test"
+    ind = [dict(ad[0]), dict(ad[1], account_type="INDIVIDUAL", match_status="NO MATCH")]
+    out = _resolve(_ad_rule({"individual_accounts": {"by_domain": ["example.test"]}, "shared_accounts": shared}), _namer(ad=ind, users=[{"id": "u1", "groups": []}]))
+    assert sorted(r["name"] for r in out if r["kind"] == "resolved") == ["shared_admin@example.test", "svc_one@example.test"] and len(out) == 2
 
 
 def _server(sid, host, labels, state="ACTIVE", rg=SEL_RG):
@@ -176,33 +182,44 @@ def _server_rule(selector):
             "resource_selector": {"selectors": [{"selector_type": "server_label", "selector": selector}]}}
 
 
-def test_server_label_selector_resolves_to_named_servers():
-    got = engine._resolve_server_selector(_label_sel(env="prod"), SERVERS, SEL_RG)
-    assert [(r["name"], r["id"], r["resource_kind"]) for r in got] == [
-        ("example-db-01", "s2", "individual_server"), ("example-web-01", "s1", "individual_server")]
-    assert got[0]["project_name"] == "Example Project" and "Servers labeled env=prod" in got[0]["via_selector"]
-    out = engine._resolve_rule(_server_rule(_label_sel(env="prod")), {"selector_accounts": {"server_label": SERVERS}}, SEL_RG)
-    assert [r["kind"] for r in out] == ["resolved", "resolved"]
+def _servers_of(rows, namer):
+    ref = next((r for r in rows if r["kind"] == "server_set"), None)
+    return sorted(namer.sets[ref["set_id"]]) if ref else []
 
 
-def test_server_label_selector_stays_a_selector_when_not_certain():
-    def resolve(sel, servers=SERVERS, rg=SEL_RG):
-        return engine._resolve_server_selector(sel, servers, rg)
-    assert resolve(_label_sel(env="prod")) is not None
-    assert resolve(_label_sel(env="staging")) is None                       # nothing matches
-    assert resolve(_label_sel(env="prod"), servers=None) is None            # list incomplete
-    assert resolve(_label_sel(env="prod"), rg=None) is None
-    assert resolve(_label_sel(env="prod"), rg="rg-2") is None               # resource group changes the result
-    assert resolve(_label_sel(**{"system.cloud_provider": "aws"})) is None  # a system label with no source on the server
-    assert resolve({"server_selector": {"labels": {}}}) is None
-    assert resolve({"server_selector": {}}) is None
-    assert resolve(_label_sel(env="Prod")) is None                          # only matches if case is ignored
-    assert resolve(_label_sel(env="prod", tier="web")) is None              # all-labels vs any-label readings differ
+def test_server_label_selector_resolves_to_a_named_server_set():
+    namer = _namer(SERVERS)
+    out = _resolve(_server_rule(_label_sel(env="prod")), namer)
+    assert [r["kind"] for r in out] == ["server_set"] and _servers_of(out, namer) == ["s1", "s2"]
+    assert out[0]["label_scope"] == "team" and "Servers labeled env=prod" in out[0]["via_selector"]
+    model = {"servers": [dict(s) for s in SERVERS], "server_sets": namer.sets}
+    import access_rows
+    rows = list(access_rows.rule_rows({"resolutions": out}, model))
+    assert [(r["name"], r["id"], r["resource_kind"]) for r in rows] == [("example-web-01", "s1", "individual_server"), ("example-db-01", "s2", "individual_server")]
+    assert rows[0]["project_name"] == "Example Project"
+
+
+def test_server_label_selector_reasons_when_not_certain():
+    # successor of "stays a selector when not certain": every case is a named set, an empty rule or one Not-named row with its code
+    def codes(sel, servers=SERVERS, rg=SEL_RG, team="same"):
+        namer = _namer(servers, team=team)
+        rows, empty, _i = engine._resolve_rule(_server_rule(sel), {"namer": namer}, rg)
+        return [r["reason"]["code"] for r in rows if r["kind"] == "not_named"], bool(empty), _servers_of(rows, namer)
+    assert codes(_label_sel(env="prod")) == ([], False, ["s1", "s2"])
+    assert codes(_label_sel(env="staging")) == ([], True, [])                               # nothing matches: the rule is empty
+    assert codes(_label_sel(env="prod"), team=None) == (["servers_unavailable"], False, ["s1", "s2"])    # the full list was not read: named, plus one row
+    assert codes(_label_sel(env="prod"), rg=None) == ([], False, ["s1", "s2"])             # a label rule is team-wide: no resource group is needed
+    assert codes(_label_sel(env="prod"), rg="rg-2") == ([], False, ["s1", "s2"])           # ... and the policy's group does not limit it (F1a)
+    assert codes(_label_sel(**{"system.cloud_provider": "aws"})) == ([], True, [])         # no server carries it: nothing to name
+    assert codes({"server_selector": {"labels": {}}})[0] == ["unsupported_selector"]
+    assert codes({"server_selector": {}})[0] == ["unsupported_selector"]
+    assert codes(_label_sel(env="Prod"))[0] == ["label_case_open"]                          # only matches if case is ignored
+    assert codes(_label_sel(env="prod", tier="web"))[0] == ["label_combination_open"]       # all-labels vs any-label readings differ
     inactive = _server("s4", "example-old-01", {"env": "prod"}, state="INACTIVE")
-    assert resolve(_label_sel(env="prod"), servers=SERVERS + [inactive]) is None   # state changes the result
+    assert codes(_label_sel(env="prod"), servers=SERVERS + [inactive]) == (["server_not_active"], False, ["s1", "s2"])
     unlabeled = {"id": "s5", "hostname": "example-x", "resource_group_id": SEL_RG}
-    assert resolve(_label_sel(env="prod"), servers=SERVERS + [unlabeled]) is None  # a server without readable labels
-    assert [r["id"] for r in resolve(_label_sel(tier="web"))] == ["s1"]
-    # without the server list the selector row stays exactly as before
-    out = engine._resolve_rule(_server_rule(_label_sel(env="prod")), {}, SEL_RG)
-    assert [r["kind"] for r in out] == ["condition"]
+    assert "server_labels_unreadable" in codes(_label_sel(env="prod"), servers=SERVERS + [unlabeled])[0]
+    assert codes(_label_sel(tier="web"))[2] == ["s1"]
+    # without the lists a rule is still understood by kind: no namer means the selector kind is not understood
+    out = engine._resolve_rule(_server_rule(_label_sel(env="prod")), {}, SEL_RG)[0]
+    assert [r["reason"]["code"] for r in out] == ["unsupported_selector_kind"]

@@ -57,7 +57,8 @@ def test_items_are_per_user_group_and_policy_with_ids_only_for_resources(db):
     assert p["active"] is True and p["principal_group_ids"] == ["g-users"] and p["relationship_ids"] == ["rel1"]
     assert p["rules"] == [{"name": "r", "privileges": [{"type": "secret", "flags": ["list", "secret_reveal"]}], "conditions": [],
                            "resource_type": "secret_based_resource", "resource_kinds": ["secret_folder"], "privilege_flags": ["list", "secret_reveal"],
-                           "resolved_project_ids": ["pr1"], "resolved_resource_ids": ["s1"]}]
+                           "resolved_project_ids": ["pr1"], "resolved_resource_ids": ["s1"],
+                           "server_set_ids": [], "server_set_counts": {}, "not_named_count": 0, "standing_count": 0, "empty": False}]
     chunk = items["resources:00000"]  # 5.62.0: names are sealed in chunks so the Access map can label what it draws
     assert chunk["entries"] == [{"id": "s1", "kind": "secret_folder", "name": RESOURCE_NAME, "project_id": "pr1", "project_name": RESOURCE_NAME, "resource_group_id": None}]
     def _keys(node):

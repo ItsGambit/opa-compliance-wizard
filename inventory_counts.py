@@ -91,9 +91,9 @@ def opa_counts(model):
     if isinstance(model.get("policies"), list):
         out["opa.policies"] = len(policies)
         out["opa.policies_active"] = sum(1 for p in policies if p.get("active"))
+        import access_rows
         out["opa.policy_resource_grants"] = sum(
-            1 for p in policies for r in (p.get("rules") if isinstance(p.get("rules"), list) else []) if isinstance(r, dict)
-            for res in (r.get("resolutions") if isinstance(r.get("resolutions"), list) else []) if isinstance(res, dict) and res.get("kind") == "resolved")
+            access_rows.rule_counts(r, model)["named"] for p in policies for r in (p.get("rules") if isinstance(p.get("rules"), list) else []) if isinstance(r, dict))
     if isinstance(model.get("users"), list) and isinstance(model.get("groups"), list) and not any(u.get("groups_error") for u in users):
         import okta_admins
         out["opa.privileged_users"] = sum(1 for u in okta_admins.opa_role_index(model)["users"] if u["powerful_roles"])
@@ -202,8 +202,11 @@ def series_summary(environment_id, as_of=None, now=None):
             "delta_7d": _delta(pts, latest_t, latest_c, 7), "delta_30d": _delta(pts, latest_t, latest_c, 30),
             "points": [{"t": t, "count": c} for t, c in _thin(pts)],
         })
+    import opa_access_state
     return {"state": "ok", "series": out, "snapshots": len(rows["snapshots"]), "latest": latest_at,
-            "problems": (rows["snapshots"][-1].get("meta") or {}).get("problems", [])}
+            "problems": (rows["snapshots"][-1].get("meta") or {}).get("problems", []),
+            # 5.68.0: the date from which access is counted by the new naming rules; figures before it were counted by the earlier ones
+            "naming_rules_since": opa_access_state.naming_rules_since(environment_id)}
 
 
 def _order(key):

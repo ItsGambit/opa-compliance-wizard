@@ -231,6 +231,7 @@ function SnapshotHistory({ environment, active, history = ADMINS_HISTORY }: { en
           {diff && (
             <div className="text-sm flex flex-col gap-1.5" aria-live="polite">
               <div className="text-text-dim">{diffSummary(diff)} (between {formatDateTime(diff.older.captured_at)} and {formatDateTime(diff.newer.captured_at)})</div>
+              {diff.counting_rules_changed && diff.counting_rules_note && <div className="text-warn" role="note">{diff.counting_rules_note}</div>}
               {diff.added.length > 0 && <div><span className="text-win font-medium">Added:</span> {diff.added.map(a => itemLabel(a.key, a.object)).join(', ')}</div>}
               {diff.removed.length > 0 && <div><span className="text-loss font-medium">Removed:</span> {diff.removed.map(a => itemLabel(a.key, a.object)).join(', ')}</div>}
               {diff.changed.length > 0 && (

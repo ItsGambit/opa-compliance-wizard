@@ -959,9 +959,10 @@ def test_build_prints_the_real_kms_signing_command(tagged_repo, tmp_path, capsys
     tool = load_tool("release")
     repo, dist = tagged_repo
     tool.cmd_build(argparse.Namespace(version="5.50.0", repo=str(repo), out=str(tmp_path / "o"), frontend_dist=str(dist),
-                                      min_upgrade_from=tool.DEFAULT_MIN_UPGRADE_FROM, downtime_seconds=tool.DEFAULT_DOWNTIME_SECONDS))
+                                      min_upgrade_from=tool.DEFAULT_MIN_UPGRADE_FROM, downtime_seconds=tool.DEFAULT_DOWNTIME_SECONDS,
+                                      no_deny_list=True))
     out = capsys.readouterr().out
-    assert "--key <primary.key>" not in out
+    assert "--key <primary.key>" not in out and "deny-list check was SKIPPED" in out
     assert (f"release.py sign {tmp_path / 'o' / 'ocw-5.50.0.tar.gz'} --signer kms --kms-key alias/ocw-release-primary "
             "--aws-profile <profile> --require-minisign") in out
     assert "boto3" in out and "separate virtual environment" in out

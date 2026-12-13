@@ -41,6 +41,8 @@ export interface MapNode {
   okta_status?: string
   flags?: string[]
   partial?: string
+  /** 5.68.0: a policy on a date counted before the naming rules that has a server rule listing no servers. */
+  not_listed_before_naming?: boolean
   end?: boolean
   resource_kind?: string | null
   /** 5.62.2: the project and the resource group a resource sits in (names), when the sealed snapshot or the latest scan says. */
@@ -94,6 +96,11 @@ export interface MapData {
   /** The next successful scan seals a new snapshot at once (outside the 20 hour gate). */
   seal_on_next_scan: boolean
   next_seal_at: string | null
+  /** 5.68.0: which naming rules counted the snapshot (0: before version 2), and whether it was counted before them. */
+  naming_rules_version?: number
+  before_naming_rules?: boolean
+  /** The first date counted by the new naming rules (YYYY-MM-DD), or null when no snapshot is yet. */
+  naming_rules_since?: string | null
 }
 
 export interface MapExpandResponse extends MapSnapshots {
@@ -107,7 +114,7 @@ export interface MapExpandResponse extends MapSnapshots {
 
 export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[]; /** More than 25 matched: type more letters. */ more?: boolean }
 
-export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan'; hierarchy_from?: 'latest_scan' }
+export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan'; hierarchy_from?: 'latest_scan'; not_listed_before_naming?: boolean }
 export interface MapPathRow {
   chain: MapChainNode[]
   leaf: { kind: MapKind; count: number; by_kind: Record<string, number>; sample: string[]; review: number; not_counted?: number } | null

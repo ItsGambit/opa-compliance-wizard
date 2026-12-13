@@ -1,6 +1,6 @@
 // The words of the Access map (5.62.0): one place, so the drawing, the tree names, the List and the export say the same thing.
 // No claim words anywhere (tests/test_claims_wording.py watches the repo, and AccessMap.test.tsx the drawn text): the map shows configuration, never a verdict.
-import { formatDateTimeZone } from './format'
+import { formatDateOnly, formatDateTimeZone } from './format'
 import type { MapData, MapDir, MapKind, MapNode, MapTotals } from '../types/accessMap'
 
 export const CONFIG_SENTENCE = 'This map shows how access is configured in the stored OPA scan and Okta snapshots. It does not test whether a sign-in or a connection would succeed: approvals, conditions and session rules are shown, not evaluated.'
@@ -76,14 +76,23 @@ export function resultSub(r: MapNode): string {
 
 export interface MapDataNoteText { headline: string; body: string }
 /** The notice above the map when the saved snapshot was taken by a version before this one's map data (#164, #166). `when` formats a time. Null when nothing needs saying. */
+/** The two-sided older-figures note: what was left out, and what was over-credited. `since` is the first date counted by the new rules (null: none yet). */
+export function beforeNamingRulesBody(since: string | null | undefined): string {
+  const day = since ? formatDateOnly(since) : null        // the timestamp the server sends, shown as a date in the reader's own zone
+  const boundary = day ? `${day} (OCW 5.68.0)` : 'OCW 5.68.0'
+  return `Before ${boundary}, OCW did not list the servers of a label rule that reached servers in more than one resource group, so these figures can show less access than OPA gave. It also showed each individual Active Directory account for every member of the granting group, not only its owner. ${day ? `Choose a date from ${day} on for full counts.` : 'The first scan after the upgrade gives full counts.'}`
+}
+export const BEFORE_NAMING_HEADLINE = 'Counts for this date use the earlier counting rules.'
+
 export function mapDataNote(d: MapData | undefined, when: (iso: string) => string): MapDataNoteText | null {
+  if (d && d.before_naming_rules && !d.older_snapshot) return { headline: BEFORE_NAMING_HEADLINE, body: beforeNamingRulesBody(d.naming_rules_since) }
   if (!d || !d.older_snapshot) return null
   const what = !d.names_sealed ? 'Resource names' : 'Resource groups'
   const read = !d.names_sealed ? 'names and resource groups' : 'resource groups'
   const lead = 'The current snapshot was saved by an older version, so'
   const body = d.names_from_scan ? `${lead} ${read} are read from the latest OPA scan${d.scan_at ? ` (${when(d.scan_at)})` : ''} until then.` : !d.names_sealed ? `${lead} resources show their ids until then.` : `${lead} items show no resource group until then.`
   const due = d.seal_on_next_scan ? 'The next complete scan saves a new snapshot.' : d.next_seal_at ? `The next daily snapshot is due after ${when(d.next_seal_at)}.` : 'The next complete scan saves a new snapshot.'
-  return { headline: `${what} will show after the next daily snapshot.`, body: `${body} ${due}` }
+  return { headline: `${what} will show after the next daily snapshot.`, body: `${body} ${due}${d.before_naming_rules ? ` ${beforeNamingRulesBody(d.naming_rules_since)}` : ''}` }
 }
 export const DIR_LABEL: Record<MapDir, string> = { out: 'What it can reach', in: 'Who can reach it' }
 

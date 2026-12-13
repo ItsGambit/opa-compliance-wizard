@@ -32,8 +32,52 @@ HEADERS = {"X-Nginx-Proxy-Secret": SECRET, "X-Auth-Sub": "00uSOAKADMIN", "X-Auth
 MAX_FD_GROWTH = 20
 MAX_THREAD_GROWTH = 5
 MAX_RSS_GROWTH_MB = 64
+WARMUP_SECONDS = 120    # 5.68.0 (tracker #193): a fixed length, so a longer run measures from the same point, not a later, higher one
+BASELINE_SAMPLES = 3    # the baseline is the median of the first readings after the warm-up
+LAST_SAMPLES = 5        # the memory verdict is the median of this many samples at the end, not one reading that a short spike can hit
 MAX_FD_PEAK = 60        # the most open files at ANY sample above the count before the load (a leak that the garbage collector clears now and then still shows)
 MAX_THREAD_PEAK = 40
+
+
+def warmup_seconds(seconds):
+    """How long to warm up: the fixed length, but never more than half of a short run."""
+    return min(WARMUP_SECONDS, seconds * 0.5)
+
+
+def median_rss(samples, count=LAST_SAMPLES):
+    """The median resident size (MB) of the last `count` samples: a single spike at the end of the run does not decide the verdict."""
+    tail = sorted(s[2] for s in samples[-count:])
+    return tail[len(tail) // 2] if len(tail) % 2 else (tail[len(tail) // 2 - 1] + tail[len(tail) // 2]) / 2
+
+
+def baseline_rss(samples, count=BASELINE_SAMPLES):
+    """The warm-up baseline (MB): the median of the first `count` samples taken after the warm-up, so one odd reading does not set it either."""
+    head = sorted(s[2] for s in samples[:count])
+    return head[len(head) // 2] if len(head) % 2 else (head[len(head) // 2 - 1] + head[len(head) // 2]) / 2
+
+
+def memory_growth(after_warmup, count=LAST_SAMPLES):
+    """MB grown between the baseline and the end of the run: median of the last readings minus median of the first readings after warm-up."""
+    return median_rss(after_warmup, count) - baseline_rss(after_warmup)
+
+
+def judge(samples, after_warmup, end, baseline, start_files, start_threads, requests, routes, out=print):
+    """The verdict of a run: 0 = within budget, 1 = over budget. A run with no reading after the warm-up cannot say anything about growth, so it fails."""
+    if not after_warmup:
+        out("soak: FAIL, no reading was taken after the warm-up, so growth cannot be judged. Run it longer (--seconds).")
+        return 1
+    baseline = baseline or samples[0]
+    grown = (end[0] - baseline[0], end[1] - baseline[1], memory_growth(after_warmup + [end]))
+    out(f"soak: {requests} requests over {routes} routes; growth since warm-up: files {grown[0]:+d} (max {MAX_FD_GROWTH}), "
+        f"threads {grown[1]:+d} (max {MAX_THREAD_GROWTH}), memory {grown[2]:+.0f} MB, median of the last {LAST_SAMPLES} samples (max {MAX_RSS_GROWTH_MB})")
+    peak_files, peak_threads = max(s[0] for s in samples + [end]), max(s[1] for s in samples + [end])
+    out(f"soak: peak open files {peak_files} (started at {start_files}, max +{MAX_FD_PEAK}), peak threads {peak_threads} (started at {start_threads}, max +{MAX_THREAD_PEAK})")
+    if (grown[0] > MAX_FD_GROWTH or grown[1] > MAX_THREAD_GROWTH or grown[2] > MAX_RSS_GROWTH_MB
+            or peak_files > start_files + MAX_FD_PEAK or peak_threads > start_threads + MAX_THREAD_PEAK):
+        out("soak: FAIL, over budget. Do not release.")
+        return 1
+    out("soak: PASS")
+    return 0
 
 
 def route_samples():
@@ -246,9 +290,10 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
         for t in pool:
             t.start()
         start = time.time()
-        warm_end = start + seconds * 0.2
+        warm_end = start + warmup_seconds(seconds)
         baseline = None
         samples = []
+        after_warmup = []
         while time.time() - start < seconds:
             time.sleep(min(10, max(0.5, seconds / 60)))
             if proc.poll() is not None:
@@ -256,24 +301,15 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
                 return 1
             sample = _read_proc(proc.pid)
             samples.append(sample)
-            if baseline is None and time.time() >= warm_end:
-                baseline = sample
+            if time.time() >= warm_end:
+                after_warmup.append(sample)
+                if baseline is None:
+                    baseline = sample
             out(f"soak: {int(time.time() - start):>4}s requests {count[0]:>7} files {sample[0]:>4} threads {sample[1]:>3} rss {sample[2]:.0f} MB")
         stop.set()
         time.sleep(1)
         end = _read_proc(proc.pid)
-        baseline = baseline or samples[0]
-        grown = (end[0] - baseline[0], end[1] - baseline[1], end[2] - baseline[2])
-        out(f"soak: {count[0]} requests over {len(paths)} routes; growth since warm-up: files {grown[0]:+d} (max {MAX_FD_GROWTH}), "
-            f"threads {grown[1]:+d} (max {MAX_THREAD_GROWTH}), memory {grown[2]:+.0f} MB (max {MAX_RSS_GROWTH_MB})")
-        peak_files, peak_threads = max(s[0] for s in samples + [end]), max(s[1] for s in samples + [end])
-        out(f"soak: peak open files {peak_files} (started at {start_files}, max +{MAX_FD_PEAK}), peak threads {peak_threads} (started at {start_threads}, max +{MAX_THREAD_PEAK})")
-        if (grown[0] > MAX_FD_GROWTH or grown[1] > MAX_THREAD_GROWTH or grown[2] > MAX_RSS_GROWTH_MB
-                or peak_files > start_files + MAX_FD_PEAK or peak_threads > start_threads + MAX_THREAD_PEAK):
-            out("soak: FAIL, over budget. Do not release.")
-            return 1
-        out("soak: PASS")
-        return 0
+        return judge(samples, after_warmup, end, baseline, start_files, start_threads, count[0], len(paths), out)
     finally:
         proc.terminate()
         try:

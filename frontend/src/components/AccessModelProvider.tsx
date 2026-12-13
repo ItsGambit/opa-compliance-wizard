@@ -5,6 +5,7 @@ import { useAccessScanJob } from '../hooks/useAccessScanJob'
 import { AccessModelContext, type AccessModelMeta } from '../hooks/useAccessModel'
 import { useRefreshStatus } from '../hooks/useRefresh'
 import type { AccessModel, AccessModelResponse } from '../types'
+import { setRuleModel } from '../utils/ruleResources'
 
 /** UI-10 (external review, 2026-10-05): the Access Explorer's model and its job live above the page switch, so they survive tab
  * changes. App mounts this inside the content keyed by the active environment (UI-05), so a different environment always starts empty.
@@ -32,6 +33,7 @@ export function AccessModelProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const adopt = useCallback((r: AccessModelResponse) => {
+    setRuleModel(r.model)
     setModel(r.model)
     setMeta({ built_at: r.built_at, source: r.source, modified_at: r.modified_at })
   }, [])

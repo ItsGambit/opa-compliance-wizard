@@ -1,0 +1,371 @@
+{
+ "cases": {
+  "accounts_owned": {
+   "expected_counts": {
+    "named": 3,
+    "not_named": 1,
+    "standing": 0
+   },
+   "expected_ids": [
+    "25a78894-c8c2-42b2-a338-c4933bff0d57",
+    "abd22e87-106f-4df6-8e66-ee06f13f4597",
+    "d8ec8933-63aa-4127-bc9c-8b439c401fab"
+   ],
+   "expected_owned": {
+    "u1": 1,
+    "u2": 1
+   },
+   "rule": {
+    "name": "accounts_owned",
+    "resolutions": [
+     {
+      "access_tracking_id": "abd22e87-106f-4df6-8e66-ee06f13f4597",
+      "account_name": "svc-mine",
+      "account_type": "INDIVIDUAL",
+      "id": "abd22e87-106f-4df6-8e66-ee06f13f4597",
+      "kind": "resolved",
+      "match_status": "MATCH",
+      "matched_by": "name",
+      "name": "svc-mine@example.test",
+      "name_unique": true,
+      "owner": "u1",
+      "owner_in_scan": true,
+      "owner_is_principal": true,
+      "owner_name": "Example Person",
+      "project_id": "proj-a",
+      "project_name": "Example Project",
+      "resource_group_id": "rg-a",
+      "resource_kind": "individual_active_directory_account",
+      "sub_label": "example.test",
+      "upn": "svc-mine@example.test",
+      "via_selector": "AD accounts where name starts with 'svc'"
+     },
+     {
+      "access_tracking_id": "25a78894-c8c2-42b2-a338-c4933bff0d57",
+      "account_name": "svc-orphan",
+      "account_type": "INDIVIDUAL",
+      "id": "25a78894-c8c2-42b2-a338-c4933bff0d57",
+      "kind": "resolved",
+      "match_status": "NO MATCH",
+      "matched_by": "name",
+      "name": "svc-orphan@example.test",
+      "name_unique": true,
+      "owner": null,
+      "owner_in_scan": null,
+      "owner_is_principal": null,
+      "owner_name": null,
+      "project_id": "proj-a",
+      "project_name": "Example Project",
+      "resource_group_id": "rg-a",
+      "resource_kind": "individual_active_directory_account",
+      "sub_label": "example.test",
+      "upn": "svc-orphan@example.test",
+      "via_selector": "AD accounts where name starts with 'svc'"
+     },
+     {
+      "access_tracking_id": "d8ec8933-63aa-4127-bc9c-8b439c401fab",
+      "account_name": "svc-theirs",
+      "account_type": "INDIVIDUAL",
+      "id": "d8ec8933-63aa-4127-bc9c-8b439c401fab",
+      "kind": "resolved",
+      "match_status": "MATCH",
+      "matched_by": "name",
+      "name": "svc-theirs@example.test",
+      "name_unique": true,
+      "owner": "u2",
+      "owner_in_scan": true,
+      "owner_is_principal": false,
+      "owner_name": "Example Person",
+      "project_id": "proj-a",
+      "project_name": "Example Project",
+      "resource_group_id": "rg-a",
+      "resource_kind": "individual_active_directory_account",
+      "sub_label": "example.test",
+      "upn": "svc-theirs@example.test",
+      "via_selector": "AD accounts where name starts with 'svc'"
+     },
+     {
+      "count": 1,
+      "heading": "1 account whose match to a person is not confirmed",
+      "kind": "not_named",
+      "reason": {
+       "category": "rule_open",
+       "code": "owner_match_open",
+       "text": "OPA has not confirmed which person these accounts belong to."
+      },
+      "rule_text": "AD accounts where name starts with 'svc'"
+     }
+    ]
+   }
+  },
+  "database_open": {
+   "expected_counts": {
+    "named": 0,
+    "not_named": 1,
+    "standing": 0
+   },
+   "expected_ids": [],
+   "expected_owned": {},
+   "rule": {
+    "name": "database_open",
+    "resolutions": [
+     {
+      "heading": "Accounts named reporting on Example DB",
+      "kind": "not_named",
+      "reason": {
+       "category": "rule_open",
+       "code": "database_case_open",
+       "text": "the scan cannot yet tell whether this rule's name values ignore letter case."
+      },
+      "rule_text": "Database accounts in Example DB where name equals 'reporting'"
+     }
+    ]
+   }
+  },
+  "label_nothing": {
+   "expected_counts": {
+    "named": 0,
+    "not_named": 0,
+    "standing": 0
+   },
+   "expected_ids": [],
+   "expected_owned": {},
+   "rule": {
+    "empty": {
+     "text": "Servers labelled env = staging"
+    },
+    "name": "label_nothing",
+    "resolutions": []
+   }
+  },
+  "label_set_with_rows": {
+   "expected_counts": {
+    "named": 3,
+    "not_named": 1,
+    "standing": 0
+   },
+   "expected_ids": [
+    "02750c40-3c98-42ad-b683-f69ad0a283d5",
+    "a6336d8f-65be-4d74-a9fa-98df34b9f2c6",
+    "fdc9763f-4a09-4155-9fdf-94cac351d720"
+   ],
+   "expected_owned": {},
+   "rule": {
+    "name": "label_set_with_rows",
+    "resolutions": [
+     {
+      "kind": "server_set",
+      "label_scope": "team",
+      "labels_matched": [
+       [
+        "env",
+        "prod"
+       ]
+      ],
+      "matched_by": "label",
+      "set_id": "e07f25720ef91e975549a548bd4d4512",
+      "via_selector": "Servers labeled env=prod"
+     },
+     {
+      "count": 1,
+      "heading": "Servers labelled env = prod",
+      "kind": "not_named",
+      "reason": {
+       "category": "rule_open",
+       "code": "server_not_active",
+       "text": "1 server with these labels is not active, and the scan cannot yet tell whether this rule reaches it."
+      },
+      "rule_text": "Servers labeled env=prod"
+     }
+    ]
+   }
+  },
+  "label_two_open": {
+   "expected_counts": {
+    "named": 0,
+    "not_named": 1,
+    "standing": 0
+   },
+   "expected_ids": [],
+   "expected_owned": {},
+   "rule": {
+    "name": "label_two_open",
+    "resolutions": [
+     {
+      "heading": "Servers matched by 2 labels (env = prod, tier = x)",
+      "kind": "not_named",
+      "reason": {
+       "category": "rule_open",
+       "code": "label_combination_open",
+       "text": "the scan cannot yet tell how this rule's labels combine."
+      },
+      "rule_text": "Servers labeled env=prod, tier=x"
+     }
+    ]
+   }
+  },
+  "mixed": {
+   "expected_counts": {
+    "named": 3,
+    "not_named": 1,
+    "standing": 1
+   },
+   "expected_ids": [
+    "02750c40-3c98-42ad-b683-f69ad0a283d5",
+    "a6336d8f-65be-4d74-a9fa-98df34b9f2c6",
+    "fdc9763f-4a09-4155-9fdf-94cac351d720"
+   ],
+   "expected_owned": {},
+   "rule": {
+    "name": "mixed",
+    "resolutions": [
+     {
+      "kind": "server_set",
+      "label_scope": "team",
+      "labels_matched": [
+       [
+        "env",
+        "prod"
+       ]
+      ],
+      "matched_by": "label",
+      "set_id": "e07f25720ef91e975549a548bd4d4512",
+      "via_selector": "Servers labeled env=prod"
+     },
+     {
+      "count": 1,
+      "heading": "Servers labelled env = prod",
+      "kind": "not_named",
+      "reason": {
+       "category": "rule_open",
+       "code": "server_not_active",
+       "text": "1 server with these labels is not active, and the scan cannot yet tell whether this rule reaches it."
+      },
+      "rule_text": "Servers labeled env=prod"
+     },
+     {
+      "heading": "Shared accounts named future-name",
+      "kind": "standing_name",
+      "name": "future-name",
+      "note": "No account with this name in the latest scan. Matches every shared account with this name, including ones added later.",
+      "rule_text": "Shared AD accounts matching configured name rules"
+     }
+    ]
+   }
+  },
+  "standing": {
+   "expected_counts": {
+    "named": 0,
+    "not_named": 0,
+    "standing": 1
+   },
+   "expected_ids": [],
+   "expected_owned": {},
+   "rule": {
+    "name": "standing",
+    "resolutions": [
+     {
+      "heading": "Shared accounts named future-name",
+      "kind": "standing_name",
+      "name": "future-name",
+      "note": "No account with this name in the latest scan. Matches every shared account with this name, including ones added later.",
+      "rule_text": "Shared AD accounts matching configured name rules"
+     }
+    ]
+   }
+  }
+ },
+ "server_sets": {
+  "e07f25720ef91e975549a548bd4d4512": [
+   "02750c40-3c98-42ad-b683-f69ad0a283d5",
+   "a6336d8f-65be-4d74-a9fa-98df34b9f2c6",
+   "fdc9763f-4a09-4155-9fdf-94cac351d720"
+  ]
+ },
+ "servers": [
+  {
+   "deleted_at": null,
+   "hostname": "host-0",
+   "id": "a6336d8f-65be-4d74-a9fa-98df34b9f2c6",
+   "labels": {
+    "env": "prod"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-0",
+   "state": "ACTIVE"
+  },
+  {
+   "deleted_at": null,
+   "hostname": "host-1",
+   "id": "02750c40-3c98-42ad-b683-f69ad0a283d5",
+   "labels": {
+    "env": "prod"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-1",
+   "state": "ACTIVE"
+  },
+  {
+   "deleted_at": null,
+   "hostname": "host-2",
+   "id": "fdc9763f-4a09-4155-9fdf-94cac351d720",
+   "labels": {
+    "env": "prod"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-0",
+   "state": "ACTIVE"
+  },
+  {
+   "deleted_at": null,
+   "hostname": "host-3",
+   "id": "683a148d-fe18-448a-ac6e-80a860099d0c",
+   "labels": {
+    "env": "prod"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-1",
+   "state": "DISABLED"
+  },
+  {
+   "deleted_at": null,
+   "hostname": "host-4",
+   "id": "76c8d480-3cad-422c-bcea-af84839ff007",
+   "labels": {
+    "env": "dev"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-0",
+   "state": "ACTIVE"
+  },
+  {
+   "deleted_at": null,
+   "hostname": "host-5",
+   "id": "ba1c7420-cd18-4132-ac9b-cb449eb746ef",
+   "labels": {
+    "env": "dev"
+   },
+   "os": "Ubuntu 24.04",
+   "os_type": "linux",
+   "project_id": "proj-a",
+   "project_name": "Example Project",
+   "resource_group_id": "rg-1",
+   "state": "ACTIVE"
+  }
+ ]
+}

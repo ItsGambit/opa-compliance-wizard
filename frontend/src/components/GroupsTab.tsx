@@ -3,7 +3,7 @@ import { peekMapHandoff } from '../utils/mapHandoff'
 import type { AccessModel } from '../types'
 import { aggregateResources } from '../utils/accessResources'
 import type { ExportSection } from '../utils/export'
-import { visibleAccessSections } from '../utils/exportSections'
+import { accessHeaderSection, visibleAccessSections } from '../utils/exportSections'
 import { rulesGrantedToGroupIds } from '../utils/policy'
 import { Chip } from './explorer/DetailBlocks'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
@@ -13,6 +13,7 @@ import { CountList, FilterMenu, RailBlock, RailField } from './explorer/RailPart
 import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { useGrantsExplorer } from './explorer/useGrantsExplorer'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 import { Select } from './Select'
 
 interface Props {
@@ -33,10 +34,11 @@ export function GroupsTab({ model }: Props) {
     [model.policies, groupId]
   )
   const resources = useMemo(
-    () => aggregateResources(grants, { groupsFor: policy => policy.principals.user_groups.filter(g => g.id === groupId) }),
-    [grants, groupId]
+    () => aggregateResources(grants, { groupsFor: policy => policy.principals.user_groups.filter(g => g.id === groupId), memberIds: new Set(members.map(u => u.id)) }),
+    [grants, groupId, members]
   )
   const ex = useGrantsExplorer({ resources, resetKey: groupId ?? '' })
+  const logExport = useAccessExportLog('groups')
 
   const exportSectionsForGroup: ExportSection[] = useMemo(() => {
     if (!group) return []
@@ -45,9 +47,9 @@ export function GroupsTab({ model }: Props) {
         title: `Group: ${group.name}`,
         rows: [{ Roles: group.roles.join(', '), Members: members.map(u => u.details?.full_name || u.name).join(', ') }],
       },
-      ...visibleAccessSections(ex.visible, now),
+      ...visibleAccessSections(ex.visible, now, undefined, accessHeaderSection(model, model.policies)),
     ]
-  }, [group, members, ex.visible, now])
+  }, [group, members, ex.visible, now, model])
 
   const rail = (
     <>
@@ -72,7 +74,7 @@ export function GroupsTab({ model }: Props) {
           />
           <FilterMenu items={ex.filterItems} active={ex.active} onToggle={ex.toggleFilter} />
           <div className="xp-rail-actions">
-            <ExportButtons sections={exportSectionsForGroup} filenameBase={`opa-group-${group.name}`} />
+            <ExportButtons sections={exportSectionsForGroup} filenameBase={exportFileBase('group', group.id, ex.filtering)} onExport={format => logExport({ format, subjectId: group.id, filtered: ex.filtering, rows: ex.visible.length })} />
           </div>
         </>
       )}

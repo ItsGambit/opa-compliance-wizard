@@ -348,12 +348,16 @@ def test_active_directory_description_lists_every_branch():
 
 
 def test_a_server_scoped_active_directory_selector_is_named_with_its_scope_in_words():
-    # 5.45.1: a server scope no longer stops the accounts being named
-    accounts = [{"id": "ad1", "account_name": "svc", "domain": {"name": "example.test"}, "resource_group_id": "rg1"}]
-    selector = {"individual_accounts": {"by_domain": ["example.test"]},
+    # 5.45.1: a server scope does not stop the accounts being named. 5.68.0: the scope's servers are one shared set, not a copy on every row.
+    import selector_naming
+    accounts = [{"id": "ad1", "account_name": "svc", "upn": "svc@example.test", "domain": {"name": "example.test"}, "resource_group_id": "rg1",
+                 "account_type": "SHARED", "match_status": "NO MATCH"}]
+    servers = [{"id": "s1", "hostname": "example-host", "labels": {"env": "prod"}, "state": "ACTIVE", "resource_group_id": "rg1"}]
+    selector = {"shared_accounts": {"by_domain": ["example.test"]},
                 "servers": {"selectors": [{"selector": {"labels": {"env": "prod"}}}]}}
     rule = {"resource_type": "active_directory_based_resource",
             "resource_selector": {"selectors": [{"selector_type": "active_directory", "selector": selector}]}}
-    out = engine._resolve_rule(rule, {"selector_accounts": {"active_directory": accounts}}, "rg1")
-    assert len(out) == 1 and out[0]["kind"] == "resolved" and out[0]["name"] == "svc"
-    assert out[0]["scope_text"] == "Only on servers labeled env=prod"
+    namer = selector_naming.Namer(servers, [{"id": "s1", "labels": {"env": "prod"}}], accounts, [], [])
+    out = engine._resolve_rule(rule, {"namer": namer}, "rg1")[0]
+    assert len(out) == 1 and out[0]["kind"] == "resolved" and out[0]["name"] == "svc@example.test"
+    assert out[0]["scope_text"] == "Only on servers labelled env = prod" and namer.sets[out[0]["scope_set"]] == ["s1"] and "scope_servers" not in out[0]

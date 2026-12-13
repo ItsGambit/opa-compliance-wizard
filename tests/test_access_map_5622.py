@@ -36,7 +36,7 @@ def test_new_entries_carry_the_resource_group_and_the_snapshot_says_which_map_fo
     assert entries["s1"]["resource_group_id"] == "rg1" and entries["pr1"]["resource_group_id"] == "rg1" and entries["f9"]["resource_group_id"] == "rg2"
     assert entries["rg1"]["kind"] == "resource_group" and entries["rg1"]["resource_group_id"] is None
     snap = oas.capture_if_due(ENV, hier_model(), built_at="2026-12-09T10:00:00Z")
-    assert snap["meta"]["map_format"] == oas.MAP_FORMAT == 2
+    assert snap["meta"]["map_format"] == oas.MAP_FORMAT == 3
 
 
 def test_a_snapshot_without_the_map_data_is_sealed_again_once_inside_the_gate_and_the_reason_is_recorded(db):
@@ -54,6 +54,8 @@ def test_a_5_62_0_snapshot_that_has_names_but_no_resource_group_is_also_sealed_a
     seal_as({"map_format": 1}, hier_model(), iso(now - timedelta(hours=1)))
     assert oas.due_reason(ENV, now) == "map_format"
     seal_as({"map_format": 2}, hier_model(), iso(now))
+    assert oas.due_reason(ENV, now + timedelta(minutes=1)) == "map_format"          # 5.68.0: format 2 (sealed before the naming rules) is sealed again once
+    seal_as({"map_format": oas.MAP_FORMAT}, hier_model(), iso(now))
     assert oas.due_reason(ENV, now + timedelta(minutes=1)) is None
 
 
