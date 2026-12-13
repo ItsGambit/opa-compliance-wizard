@@ -59,10 +59,10 @@ class ScaleClient:
         return [{"id": "p" + rg[2:], "name": "Project " + rg[2:]}]
 
     def list_users(self):
-        return [dict(p) for p in self.people]
+        return [{**p, "user_type": "human", "status": "ACTIVE", "details": {"email": p["name"] + "@example.test"}} for p in self.people]
 
     def list_groups(self):
-        return [{"id": "g1", "name": "Everyone"}]
+        return [{"id": "g1", "name": "Everyone", "roles": []}]
 
     def list_user_groups(self, name):
         return [{"id": "g1", "name": "Everyone"}]
