@@ -521,6 +521,7 @@ export const ROUTE_TEMPLATES = [
   "/api/environment_changes/save",
   "/api/environments",
   "/api/environments/:name",
+  "/api/environments/:name/access_explorer/export_log",
   "/api/environments/:name/access_map/expand",
   "/api/environments/:name/access_map/export_log",
   "/api/environments/:name/access_map/find",

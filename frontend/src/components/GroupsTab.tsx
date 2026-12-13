@@ -13,6 +13,7 @@ import { CountList, FilterMenu, RailBlock, RailField } from './explorer/RailPart
 import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { useGrantsExplorer } from './explorer/useGrantsExplorer'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 import { Select } from './Select'
 
 interface Props {
@@ -37,6 +38,7 @@ export function GroupsTab({ model }: Props) {
     [grants, groupId, members]
   )
   const ex = useGrantsExplorer({ resources, resetKey: groupId ?? '' })
+  const logExport = useAccessExportLog('groups')
 
   const exportSectionsForGroup: ExportSection[] = useMemo(() => {
     if (!group) return []
@@ -72,7 +74,7 @@ export function GroupsTab({ model }: Props) {
           />
           <FilterMenu items={ex.filterItems} active={ex.active} onToggle={ex.toggleFilter} />
           <div className="xp-rail-actions">
-            <ExportButtons sections={exportSectionsForGroup} filenameBase={`opa-group-${group.name}`} />
+            <ExportButtons sections={exportSectionsForGroup} filenameBase={exportFileBase('group', group.id, ex.filtering)} onExport={format => logExport({ format, subjectId: group.id, filtered: ex.filtering, rows: ex.visible.length })} />
           </div>
         </>
       )}

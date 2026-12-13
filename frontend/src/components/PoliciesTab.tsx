@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import type { AccessModel, AccessPolicy } from '../types'
 import { ruleHasApprovalOrMfa } from '../utils/accessResources'
 import type { ExportSection } from '../utils/export'
-import { grantRows, policySummaryRows } from '../utils/exportSections'
+import { accessHeaderSection, grantRows, policySummaryRows } from '../utils/exportSections'
 import { firstPlusMore } from '../utils/format'
 import { HighlightedText, useFuzzyFilter } from '../utils/fuzzySearch'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
@@ -16,6 +16,7 @@ import { peekMapHandoff } from '../utils/mapHandoff'
 import { useFilterState } from './explorer/useFilterState'
 import { useSectionState } from './explorer/useSectionState'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 
 interface Props {
   model: AccessModel
@@ -35,8 +36,9 @@ const FILTER_INACTIVE = 'inactive'
 const FILTER_RISK = 'risk'
 const SEARCH_KEYS = ['policy.name', 'policy.description', 'resourceGroupName', 'groupNames', 'types', 'ruleNames']
 
-function policyExport(policy: AccessPolicy): ExportSection[] {
+function policyExport(policy: AccessPolicy, model: AccessModel): ExportSection[] {
   return [
+    accessHeaderSection(model, [policy]),
     {
       title: `Policy: ${policy.name}`,
       rows: [
@@ -79,7 +81,7 @@ export function PoliciesTab({ model }: Props) {
     can: e.policy.description || e.types.join(', '),
     via: firstPlusMore(e.groupNames),
     used: `${e.policy.rules.length} rule${e.policy.rules.length === 1 ? '' : 's'}`,
-    detail: () => <PolicyDetail policy={e.policy} showLastModified exportSections={policyExport(e.policy)} exportName={`opa-policy-${e.policy.name}`} />,
+    detail: () => <PolicyDetail policy={e.policy} showLastModified exportSections={policyExport(e.policy, model)} exportName={exportFileBase('policy', e.policy.id, false)} />,
   })
   const scoped = visible.filter(h => h.item.policy.resource_group)
   const teamWide = visible.filter(h => !h.item.policy.resource_group)
@@ -97,7 +99,8 @@ export function PoliciesTab({ model }: Props) {
     { id: FILTER_RISK, label: 'A rule with no approval or MFA', count: entries.filter(e => e.openRule).length },
   ]
 
-  const exportSectionsForView: ExportSection[] = useMemo(() => [{ title: 'Policies', rows: policySummaryRows(model.policies) }], [model.policies])
+  const exportSectionsForView: ExportSection[] = useMemo(() => [accessHeaderSection(model, model.policies), { title: 'Policies', rows: policySummaryRows(model.policies) }], [model])
+  const logExport = useAccessExportLog('policies')
 
   const rail = (
     <>
@@ -114,7 +117,7 @@ export function PoliciesTab({ model }: Props) {
       />
       <FilterMenu items={filterItems} active={active} onToggle={toggle} />
       <div className="xp-rail-actions">
-        <ExportButtons sections={exportSectionsForView} filenameBase="opa-policies" />
+        <ExportButtons sections={exportSectionsForView} filenameBase={exportFileBase('policies', null, filtering || active.size > 0)} onExport={format => logExport({ format, subjectId: null, filtered: filtering || active.size > 0, rows: model.policies.length })} />
       </div>
     </>
   )

@@ -193,6 +193,19 @@ def test_export_log_validation_and_audit(matrix_server, tmp_audit_log):
     assert entry["action"] == "okta_admins.report_exported" and entry["details"]["format"] == "md"
 
 
+def test_access_explorer_export_log_validates_and_audits_ids_only(matrix_server, tmp_audit_log):
+    base_url, serve = matrix_server
+    _seed_owner_a_with_session(serve)
+    url = "/api/environments/dev/access_explorer/export_log"
+    good = {"view": "groups", "format": "csv", "subject_id": "g-1", "filtered": True, "rows": 12}
+    for bad in ({**good, "view": "secrets"}, {**good, "format": "pdf"}, {**good, "subject_id": "Group One"}, {**good, "filtered": "yes"}, {**good, "rows": -1}, {**good, "rows": True}):
+        assert _call(base_url, "POST", url, bad, _who(OWNER_A)).status_code == 400, bad
+    assert _call(base_url, "POST", url, good, _who(OWNER_A)).json() == {"logged": True}
+    entry = [json.loads(line) for line in open(tmp_audit_log, encoding="utf-8") if line.strip()][-1]
+    assert entry["action"] == "access_explorer.exported"
+    assert entry["details"]["subject_id"] == "g-1" and entry["details"]["filtered"] is True and entry["details"]["rows"] == 12 and set(entry["details"]) >= {"view", "format"}
+
+
 def test_overview_is_admin_only_counts_only_and_audited(matrix_server, tmp_audit_log):
     base_url, serve = matrix_server
     env_id = _seed_owner_a_with_session(serve)

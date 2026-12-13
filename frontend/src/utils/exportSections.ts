@@ -27,6 +27,7 @@ function ownerCell(r: ResolvedRow): string {
   if (!r.owner) return 'No matched person'
   if (r.owner_in_scan === false) return 'Matched person not in the latest scan'
   if (r.owner_is_principal === false) return "Owner is not in this policy's groups"
+  if (r.owner_is_principal === null || r.owner_is_principal === undefined) return "Owner's groups were not read"
   return r.owner_name ?? 'Matched person'
 }
 
@@ -65,7 +66,7 @@ function grantRow(policy: AccessPolicy, rule: PolicyRule): Record<string, string
 /** The lines every access export opens with (5.68.0): which naming rules counted it, what is not settled, what is assumed, and which rules match nothing. */
 export function accessHeaderSection(model: Pick<AccessModel, 'naming_rules'> | null | undefined, policies: AccessPolicy[]): ExportSection {
   const open = (model?.naming_rules?.open ?? []).map(o => o.question)
-  const empty = [...new Set(policies.flatMap(p => p.rules.filter(r => r.empty).map(r => r.name)))]
+  const empty = [...new Set(policies.flatMap(p => p.rules.filter(r => r.empty).map(r => `${r.name} (${p.name})`)))]
   return {
     title: 'About these figures',
     rows: [
@@ -202,6 +203,7 @@ export function relationshipAssignmentRows(model: AccessModel): Record<string, s
  * screen. */
 export function accessModelExportSections(model: AccessModel): ExportSection[] {
   return [
+    accessHeaderSection(model, model.policies),
     {
       title: 'Resource Groups',
       rows: model.resource_groups.map(rg => ({

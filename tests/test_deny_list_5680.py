@@ -10,6 +10,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
 import deny_list  # noqa: E402
+import release  # noqa: E402,F401
 
 
 def test_the_scanner_finds_a_term_ignoring_case_and_reports_places_not_text():
@@ -35,6 +36,9 @@ def test_the_repository_scan_reads_tracked_files_only(tmp_path):
     deny.write_text("secret-name\n")
     assert deny_list.scan_repo(repo, deny) == [("tracked.txt", 1)]
     assert deny_list.scan_repo(repo, deny, rev="HEAD") == [("tracked.txt", 1)]
+    (repo / "secret-name-file.txt").write_text("clean text\n")
+    subprocess.run(["git", "-C", str(repo), "add", "secret-name-file.txt"], check=True)
+    assert ("secret-name-file.txt", 0) in deny_list.scan_repo(repo, deny)           # a file NAME is checked too
     deny.write_text("# only a comment\n")
     assert deny_list.scan_repo(repo, deny) == []
 
@@ -44,3 +48,47 @@ def test_no_tracked_file_holds_a_name_on_the_deny_list():
     if not path:
         pytest.skip("no deny-list was passed (set OCW_DENY_LIST to a file outside the repository); the release build always passes one")
     assert deny_list.scan_repo(REPO, path) == []
+
+
+def _tagged(tmp_path, body):
+    repo = tmp_path / "t"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "create_secret_folders.py").write_text(body)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], check=True)
+    subprocess.run(["git", "-C", str(repo), "tag", "v5.99.0"], check=True)
+    return repo
+
+
+def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_path):
+    import argparse
+    import release
+    deny = tmp_path / "deny.txt"
+    deny.write_text("secret-name\n")
+    clean = _tagged(tmp_path, "x = 1\n")
+    assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=str(deny), no_deny_list=False)) is True
+    (tmp_path / "d").mkdir()
+    dirty = _tagged(tmp_path / "d", "x = 'Secret-Name'\n")
+    with pytest.raises(release.ReleaseError) as err:
+        release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(dirty), deny_list=str(deny), no_deny_list=False))
+    assert "Secret-Name" not in str(err.value) and "create_secret_folders.py:1" in str(err.value)       # places only, never the text
+    with pytest.raises(release.ReleaseError):
+        release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=False))
+    assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=True)) is False
+
+
+def test_sign_refuses_a_build_that_did_not_pass_the_check(tmp_path):
+    import argparse
+    import release
+    import tarfile, io, json
+    tar_path = tmp_path / "ocw-5.99.0.tar.gz"
+    with tarfile.open(tar_path, "w:gz") as tar:
+        data = json.dumps({"version": "5.99.0"}).encode()
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    args = argparse.Namespace(tarball=str(tar_path), signer="kms", kms_key="alias/x", aws_profile=None, keys=None, require_minisign=False, addon=None, addon_sig=None)
+    with pytest.raises(release.ReleaseError) as err:
+        release.cmd_sign(args)
+    assert "deny-list" in str(err.value)

@@ -7067,6 +7067,22 @@ class Handler(SimpleHTTPRequestHandler):
                 self._log_audit_event(actor_email, actor_sub, "okta_admins.report_exported", {"name": name, "format": fmt, "as_of": as_of})
                 return self._send_json(200, {"logged": True})
 
+            if path.startswith("/api/environments/") and path.endswith("/access_explorer/export_log"):
+                # 5.68.0: an Access Explorer export was taken. Ids and counts only, never a name, a row or a filter's text.
+                found = self._environment_from_tail(path, "/access_explorer/export_log", engine_owner)
+                if found is None:
+                    return
+                name, _meta = found
+                if self._capability_refused(engine_owner, _meta["environment_id"], ("view_archive", "live_read")):
+                    return
+                view, fmt, subject, filtered, rows = (payload.get(k) for k in ("view", "format", "subject_id", "filtered", "rows"))
+                if (view not in ("all", "users", "groups", "projects", "resource_groups", "policies") or fmt not in ("csv", "md")
+                        or not isinstance(filtered, bool) or isinstance(rows, bool) or not isinstance(rows, int) or not 0 <= rows <= 100_000_000
+                        or (subject is not None and not (isinstance(subject, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", subject)))):
+                    return self._send_json(400, {"error": "view, format, subject_id, filtered and rows are not valid"})
+                self._log_audit_event(actor_email, actor_sub, "access_explorer.exported", {"name": name, "view": view, "format": fmt, "subject_id": subject, "filtered": filtered, "rows": rows})
+                return self._send_json(200, {"logged": True})
+
             if path == "/api/access/bootstrap/start":
                 if not _require_client(self._send_json, local_client):
                     return

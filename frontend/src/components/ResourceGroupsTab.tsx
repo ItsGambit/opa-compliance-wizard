@@ -17,6 +17,7 @@ import { withCountEntries } from './explorer/countEntries'
 import { RowSections } from './explorer/RowSections'
 import { useSectionState } from './explorer/useSectionState'
 import { ExportButtons } from './ExportButtons'
+import { exportFileBase, useAccessExportLog } from '../hooks/useAccessExportLog'
 import { KeyValueGrid } from './KeyValueGrid'
 import { Select } from './Select'
 
@@ -40,6 +41,7 @@ function projectCounts(p: AccessProject): string {
 export function ResourceGroupsTab({ model }: Props) {
   const [rgId, setRgId] = useState<string | undefined>(undefined)
   const [query, setQuery] = useState('')
+  const logExport = useAccessExportLog('resource_groups')
   const rg = model.resource_groups.find(r => r.id === rgId)
 
   const projects = useMemo(() => model.projects.filter(p => p.resource_group_id === rgId), [model.projects, rgId])
@@ -188,7 +190,7 @@ export function ResourceGroupsTab({ model }: Props) {
             {resourceTypes.length ? <div>{resourceTypes.map(t => <Chip key={t}>{t}</Chip>)}</div> : <span className="xp-note">None</span>}
           </RailBlock>
           <div className="xp-rail-actions">
-            <ExportButtons sections={exportSectionsForRg} filenameBase={`opa-resource-group-${rg.name}`} />
+            <ExportButtons sections={exportSectionsForRg} filenameBase={exportFileBase('resource-group', rg.id, query.trim() !== '')} onExport={format => logExport({ format, subjectId: rg.id, filtered: query.trim() !== '', rows: projects.length + policies.length })} />
           </div>
         </>
       )}
