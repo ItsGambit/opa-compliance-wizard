@@ -279,7 +279,7 @@ describe('UsersTab after the naming rules of 5.68.0', () => {
   it('names the servers a label rule reaches in other resource groups, counts honestly, and shows only the person\'s own individual accounts', () => {
     open(model())
     const detail = screen.getByRole('region', { name: 'Selected user' })
-    expect(within(detail).getByText(/→ 1 Active Directory account, 2 servers \(\+1 not named\)|→ 2 servers \(\+1 not named\), 1 Active Directory account/)).toBeTruthy()
+    expect(within(detail).getByText(/→ 1 polic.* → 2 servers \(\+1 not named\), 1 active directory account/)).toBeTruthy()
     expect(screen.getByText('lab-label-01')).toBeTruthy()
     expect(screen.getByText('lab-label-02')).toBeTruthy()
     expect(screen.getByText('mine')).toBeTruthy()
