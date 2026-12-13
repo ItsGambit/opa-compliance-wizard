@@ -1,7 +1,9 @@
 /** The Groups, Projects, Resource Groups, Policies and Relationships views on the shared Explorer layout. */
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { exampleModel } from '../test/accessFixtures'
+import { exampleModel, policy, rule } from '../test/accessFixtures'
+import type { AccessModel } from '../types'
+import { setRuleModel } from '../utils/ruleResources'
 import { GroupsTab } from './GroupsTab'
 import { PoliciesTab } from './PoliciesTab'
 import { ProjectsTab } from './ProjectsTab'
@@ -75,6 +77,30 @@ describe('ResourceGroupsTab', () => {
     expect(within(screen.getByRole('region', { name: 'Details for Linux Servers Policy' })).getByText('Server access')).toBeTruthy()
   })
 
+  it('lists the label rules of other resource groups that reach servers here, one row per rule, and counts their groups and the Servers type', () => {
+    const base = model as unknown as AccessModel
+    const m = {
+      ...base,
+      resource_groups: [...base.resource_groups, { id: 'rg-label', name: 'Label Group' }],
+      servers: [{ id: 'sv1', hostname: 'host-in-rg2', os: 'x', os_type: 'linux', project_id: 'p9', project_name: 'P9', resource_group_id: 'rg2' }],
+      server_sets: { one: ['sv1'] },
+      policies: [...base.policies, policy('pol-label', 'Label policy', [{ id: 'g7', name: 'Label-Group-People' }], [
+        rule('By label', 'Servers', [{ kind: 'server_set', set_id: 'one', labels_matched: [['env', 'prod']], label_scope: 'team', matched_by: 'label', via_selector: 'x' }]),
+      ], { resource_group: { id: 'rg-label', name: 'Label Group' } })],
+    } as unknown as AccessModel
+    setRuleModel(m)
+    render(<ResourceGroupsTab model={m} />)
+    fireEvent.change(screen.getByLabelText('Resource group'), { target: { value: 'rg2' } })
+    const rail = screen.getByRole('complementary')
+    expect(within(rail).getByRole('button', { name: /1\s*label rule from another resource group/ })).toBeTruthy()
+    expect(within(rail).getByRole('button', { name: /1 group has access \(1 through a label rule from another resource group\)/ })).toBeTruthy()
+    expect(within(rail).getByText('Servers')).toBeTruthy()
+    fireEvent.click(within(rail).getByRole('button', { name: /1\s*label rule from another resource group/ }))
+    const row = screen.getByRole('button', { name: /By label/ })
+    expect(row.textContent).toContain('Reaches host-in-rg2 here by label')
+    expect(row.textContent).toContain('policy Label policy · resource group Label Group')
+  })
+
   it('says so for a resource group with nothing in it', () => {
     render(<ResourceGroupsTab model={model} />)
     fireEvent.change(screen.getByLabelText('Resource group'), { target: { value: 'rg2' } })
@@ -92,7 +118,7 @@ describe('PoliciesTab', () => {
     expect(within(detail).getByText('Example-All-Users')).toBeTruthy()
     expect(within(detail).getByText('Server access')).toBeTruthy()
     expect(within(detail).getByText(/Last modified by Example Admin/)).toBeTruthy()
-    expect(within(detail).getByText('export opa-policy-Linux Servers Policy')).toBeTruthy()
+    expect(within(detail).getByText('export opa-policy-pol1')).toBeTruthy()
   })
 
   it('the team-wide, inactive policy is reachable with the Inactive filter', () => {

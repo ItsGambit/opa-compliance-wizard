@@ -40,7 +40,7 @@ function reachText(resources: ReturnType<typeof aggregateResources>): string {
   return sectionsByType(resources).map(s => {
     const t = tally(s.resources)
     const label = countLabel(s.title, t.named)
-    const named = /^managed saas app account/.test(label) ? label.replace(/^managed saas app account/, 'SaaS account') : label
+    const named = /^managed SaaS app account/.test(label) ? label.replace(/^managed SaaS app account/, 'SaaS account') : label
     return countWithOthers(t.named, named, t.notNamed, t.standing)
   }).join(', ')
 }

@@ -80,10 +80,11 @@ describe('describeActions', () => {
 })
 
 describe('countLabel', () => {
-  it('lower-cases and singularises at one', () => {
+  it('lower-cases, singularises at one, and keeps product names as they are written', () => {
     expect(countLabel('Servers', 4)).toBe('servers')
     expect(countLabel('Servers', 1)).toBe('server')
-    expect(countLabel('Active Directory accounts', 1)).toBe('active directory account')
+    expect(countLabel('Active Directory accounts', 1)).toBe('Active Directory account')
+    expect(countLabel('Managed SaaS app accounts', 2)).toBe('managed SaaS app accounts')
   })
 })
 

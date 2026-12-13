@@ -61,7 +61,9 @@ describe('named counts, the person filter and what is left out', () => {
     expect(all.find(r => r.name === 'nobody')!.ownerText).toBe('No matched person')
     expect(all.find(r => r.name === 'out')!.ownerText).toBe("Owner is not in this policy's groups: gives no access")
     expect(all.find(r => r.name === 'gone')!.ownerText).toBe('Matched person not in the latest scan')
-    expect(all.find(r => r.name === 'out')!.hint).toContain("Owner is not in this policy's groups")
+    expect(all.find(r => r.name === 'out')!.noAccess).toBe("Gives no access: the owner is not in this policy's groups.")
+    expect(all.find(r => r.name === 'nobody')!.noAccess).toBe('Gives no access: no matched person.')
+    expect(all.find(r => r.name === 'gone')!.noAccess).toBe('Gives no access: the matched person is not in the latest scan.')
     expect(isUncounted(rows[0])).toBe(false)
     expect(ownerTextOf(account('a8', 'x', 'u1', { owner_is_principal: null }))).toBe("Owner's groups were not read")
   })
@@ -72,15 +74,18 @@ describe('named counts, the person filter and what is left out', () => {
     expect(grantsText(rs.map(g => g.rule))).toBe('3 Active Directory accounts in Example Project')
   })
 
-  it('a group view keeps an account only when its owner is a member', () => {
+  it('a group view keeps every account, counts the members\' own and says why the others give no access to the group', () => {
     const rows = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2')]
-    expect(aggregateResources(rules(rows), { memberIds: new Set(['u1']) }).map(r => r.name)).toEqual(['mine'])
+    const view = aggregateResources(rules(rows), { memberIds: new Set(['u1']) })
+    expect(view.map(r => [r.name, r.uncounted])).toEqual([['mine', false], ['theirs', true]])
+    expect(view[1].noAccess).toBe("Gives no access to this group's members: the owner is not in this group.")
+    expect(tally(view).named).toBe(1)
   })
 
   it('shows the count chips and the section counts with the rows that are not named beside them', () => {
     const rs = aggregateResources(rules([account('a1', 'mine', 'u1')]).concat(rulesGrantedToGroupIds([policy('q', 'Q', G, [rule('N', 'Active Directory accounts', [notNamed('Accounts named svc*'), { kind: 'standing_name', name: 'later', heading: 'Shared accounts named later', note: 'n', rule_text: 'r' } as StandingRow], { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))))
     const { result } = renderHook(() => useGrantsExplorer({ resources: rs, resetKey: 'x' }))
-    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory account', 1, '(+1 not-named row, 1 standing grant)']])
+    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['Active Directory account', 1, '(+1 not-named row, 1 standing grant)']])
     expect(result.current.totals).toEqual({ named: 1, notNamed: 1, standing: 1 })
   })
 })
@@ -106,7 +111,7 @@ describe('a label rule at scale', () => {
     const header = accessHeaderSection({ naming_rules: { version: 2, facts: [], open: [{ id: 'O1', question: 'a question', code: 'x' }] } }, [policy('p', 'P', G, [rule('Empty rule', 'Servers', [], { empty: { text: 'x' } })])])
     expect(header.rows.map(r => r.Note)).toEqual([
       'Naming rules version 2', 'Not yet settled: a question',
-      'Assumed, not yet observed: custom-label rules reach servers in every resource group', 'Rules that match nothing in the latest scan: Empty rule',
+      'Assumed, not yet observed: custom-label rules reach servers in every resource group', 'Rules that match nothing in the latest scan: Empty rule (P)',
     ])
   })
 })
@@ -130,5 +135,18 @@ describe('one account through two rules, and the formula guard on the new column
     const csv = toCsv([accessHeaderSection(null, []), ...visibleAccessSections(aggregateResources(g).map(resource => ({ resource, lastUsed: { state: 'none' as const } })), 0)])
     expect(csv).toContain("'=HYPERLINK")
     expect(csv).toContain("'@heading")
+  })
+})
+
+describe('the rail says "<visible> of <count>" only while a filter narrows a type', () => {
+  beforeEach(() => setRuleModel({ servers: servers(30), server_sets: { s: servers(30).map(x => x.id) } }))
+  it('shows the plain count with not-named rows beside it, then the narrowed count', () => {
+    const grants = rulesGrantedToGroupIds([policy('p', 'Policy', G, [rule('Labels', 'Servers', [ref('s'), notNamed('Servers labelled env = dev')])])], new Set(['g1']))
+    const resources = aggregateResources(grants)
+    const { result } = renderHook(() => useGrantsExplorer({ resources, resetKey: 'x' }))
+    const item = () => result.current.countItems[0]
+    expect([item().count, item().visibleCount, item().extra]).toEqual([30, 30, '(+1 not-named row)'])      // never "31 of 30"
+    act(() => result.current.setQuery('host-0007'))
+    expect([item().count, item().visibleCount]).toEqual([30, 1])
   })
 })
