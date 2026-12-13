@@ -28,14 +28,10 @@ EXEMPT_LINES = {
     ("frontend/src/components/OktaAdminsReport.tsx", "candidates"): "the Okta admins cross-check lists candidates for review, a different report",
     ("frontend/src/components/CrossChecks.tsx", "candidates"): "the lifecycle cross-check lists candidates for review, a different report",
     ("frontend/src/components/OktaAppsPoliciesReport.tsx", "candidate"): "the Okta apps report names review candidates, a different report",
-    ("frontend/src/components/OktaAppsPoliciesReport.tsx", "(deleted)"): "a deleted Okta group labelled as Okta reports it, a different report",
-    ("frontend/src/utils/reportExports.ts", "candidate"): "report wording outside the Access Explorer",
     ("frontend/src/types/index.ts", "never inferred"): "comments on other reports' fields",
     ("frontend/src/types/index.ts", "possibly meaning"): "a comment on the access evidence field",
-    ("frontend/src/utils/overview.ts", "never inferred"): "the Overview's change-since note",
     ("frontend/src/utils/overview.ts", "candidates for review"): "the leadership export's cross-checks heading",
     ("frontend/src/components/Overview.tsx", "candidate"): "the Overview's wording about Okta data, not the Access Explorer",
-    ("frontend/src/components/Overview.tsx", "never inferred"): "the Overview's wording about Okta data, not the Access Explorer",
 }
 # the Python wording a person reads: the resolver's reasons, the map's notes, the evidence cover, the export notes
 PYTHON_WORDING = ["selector_naming.py", "access_rows.py", "opa_access_state.py", "evidence_package.py", "server/evidence_templates/cover-sheet.html"]
