@@ -458,7 +458,9 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const oktaAt = snapshots?.snapshots.okta_group_push?.captured_at
   const apart = opaAt && oktaAt ? Math.abs(new Date(opaAt).getTime() - new Date(oktaAt).getTime()) > 86_400_000 : false
   const okta = snapshots?.okta
-  const dataNotice = useMapDataNotice(environment, !asOf || snapshots?.as_of_future ? snapshots?.map_data : undefined)
+  // A past date keeps its own snapshot (nothing is completed from the scan), but one counted before the naming rules of 5.68.0 still says it shows less access than OPA gave.
+  const mapData = snapshots?.map_data
+  const dataNotice = useMapDataNotice(environment, !asOf || snapshots?.as_of_future ? mapData : mapData?.before_naming_rules ? { ...mapData, older_snapshot: false } : undefined)
   const unmatchedN = okta?.unmatched_group_count ?? okta?.unmatched_groups?.length ?? 0
   const notices: Notice[] = []
   if (snapshots?.stale) {

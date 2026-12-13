@@ -16,7 +16,7 @@ function ServerSetChip({ set }: { set: ServerSetRef }) {
   const names = open ? setServerNames(set.set_id) : []
   const label = `${count} server${count === 1 ? '' : 's'} by label, across the team`
   return (
-    <span className="flex flex-col gap-1">
+    <span className="flex flex-col items-start gap-1">
       <button type="button" className="xp-linkbtn" aria-expanded={open} onClick={() => setOpen(o => !o)}>{label}</button>
       {open && (
         <span className="flex flex-wrap gap-1.5">

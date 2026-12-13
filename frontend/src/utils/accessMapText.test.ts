@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MapNode, MapTotals } from '../types/accessMap'
-import { reviewChipText, summaryText } from './accessMapText'
+import { mapDataNote, reviewChipText, summaryText } from './accessMapText'
 
 const node = (kind: MapNode['kind'], label: string): MapNode => ({ key: `${kind}:x`, kind, id: 'x', side: 'opa', label, sub: '', link: null, child_count: 1 })
 const totals = (distinct: Partial<MapTotals['distinct']>, extra: Partial<MapTotals> = {}): MapTotals => ({ rows: 3, paths: 9, review_rows: 0, distinct: { user: 0, okta_group: 0, group: 0, policy: 0, resource: 0, ...distinct }, ...extra })
@@ -52,5 +52,18 @@ describe('words from the server, in the page\'s words', () => {
     const r = grantReason({ kind: 'pushed', caption: 'pushed, active', reason: 'The push is active, last push 2026-12-08 18:52 UTC.', review: false })
     expect(r).not.toContain('2026-12-08 18:52 UTC')
     expect(r).toMatch(/Dec 8, 2026/)
+  })
+})
+
+describe('the note for a snapshot counted before the naming rules (5.68.0)', () => {
+  const base = { format: 2, current_format: 3, older_snapshot: false, names_sealed: true, names_from_scan: false, scan_at: null, hierarchy_known: true, seal_on_next_scan: false, next_seal_at: null }
+  it('says the figures show less access than OPA gave, with no guess in it', () => {
+    const note = mapDataNote({ ...base, before_naming_rules: true, naming_rules_version: 0 }, iso => iso)!
+    expect(note.headline).toBe('Counts from this date show less access than OPA gave.')
+    expect(note.body).toContain('did not list the servers a label rule reached when the rule reached servers in more than one resource group')
+    expect(note.body + note.headline).not.toMatch(/possibl|probabl|inferred/i)
+  })
+  it('says nothing for a snapshot counted by the new rules', () => {
+    expect(mapDataNote({ ...base, format: 3, before_naming_rules: false, naming_rules_version: 2 }, iso => iso)).toBeNull()
   })
 })
