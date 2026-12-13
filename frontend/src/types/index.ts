@@ -1115,7 +1115,7 @@ export interface AccessSaasAccount {
   // account_name field on the real API object (a prior version of this
   // type guessed wrong, causing every row to silently show a raw UUID
   // instead of a name). `name` is the human label (e.g. "Salesforce
-  // account with atko"), `username` is the login identity.
+  // account for example"), `username` is the login identity.
   name?: string
   username?: string
   project_id: string
@@ -1275,7 +1275,7 @@ export interface AccessDevice {
   users: string[]
 }
 
-// A relationship is a named grant type (e.g. "TDI_Safe_Owners"); an
+// A relationship is a named grant type (e.g. "Example_Safe_Owners"); an
 // assignment links one or more relationships to a principal (a real
 // user_group, confirmed live) plus the specific resource(s) it grants.
 // NOT a separate access-grant mechanism from security policies -- a

@@ -3392,8 +3392,8 @@ class OpaClient:
         return self._list(ALL_ACTIVE_DIRECTORY_ACCOUNTS_PATH.format(team=self.team_name))
 
     def list_project_active_directory_accounts(self, resource_group_id, project_id):
-        """Confirmed live 2026-09-30 against a real tenant (project
-        Test_User_A_Project) -- real shape includes account_name,
+        """Confirmed live 2026-09-30 against a real tenant (one test
+        project) -- real shape includes account_name,
         sam_account_name, distinguished_name, sid, domain.name, email,
         account_status_detail."""
         path = PROJECT_ACTIVE_DIRECTORY_ACCOUNTS_PATH.format(
@@ -6917,9 +6917,9 @@ def build_access_model(client, okta_client=None, on_progress=None):
     # relationship id -> LIST of (assignment, its matching
     # relationship_assignment) pairs -- built once here, used by the
     # policy-resolution loop below. MUST be one-to-MANY: confirmed live
-    # against the dev tenant that the SAME relationship (e.g.
-    # "TDI_Safe_Owners") is reused across multiple real assignments
-    # (Xactly-Prod, TDI-Root-Admin, AvalaraFloQast-Prod), each with a
+    # against a test tenant that the SAME relationship (e.g.
+    # "Example_Safe_Owners") is reused across multiple real assignments
+    # (three in that tenant), each with a
     # DIFFERENT principal group and a DIFFERENT granted secret/folder --
     # a real policy referencing that one relationship effectively grants
     # ALL of those groups access to ALL of those resources, not just one.
@@ -7148,9 +7148,9 @@ def build_access_model(client, okta_client=None, on_progress=None):
         effective_principals = None
         relationship_resolutions = []
         if policy_relationships:
-            # ONE-TO-MANY: confirmed live against the dev tenant that the
+            # ONE-TO-MANY: confirmed live against a test tenant that the
             # SAME relationship is reused across multiple real assignments
-            # (e.g. "TDI_Safe_Owners" spans 3 assignments, each with a
+            # (e.g. "Example_Safe_Owners" spans 3 assignments, each with a
             # different principal group and a different granted resource)
             # -- collect every matching (assignment, relationship_assignment)
             # pair across every relationship this policy references, not
