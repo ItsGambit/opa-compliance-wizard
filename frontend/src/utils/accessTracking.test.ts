@@ -1,7 +1,7 @@
 /** 5.45.0: what gets looked up for each kind of resource, and what the answer
  * says. Fictional names and ids only. */
 import { describe, expect, it } from 'vitest'
-import { examplePolicies, policy, resolved, rule } from '../test/accessFixtures'
+import { examplePolicies, notNamed, policy, resolved, rule } from '../test/accessFixtures'
 import type { AccessPolicy, ResourceAccessInfo } from '../types'
 import { coverageNote, describeEventTypes, evidenceFooter, usesChip } from './accessEvidence'
 import { lastUsedText } from '../components/explorer/lastUsedText'
@@ -83,9 +83,10 @@ describe('C1 / H7: inactive policies, null names, deleted objects', () => {
     expect(out.map(r => r.name).sort()).toEqual(['alpha', 'sec-1'])
   })
 
-  it('a missing object shows (deleted)', () => {
+  it('a missing object keeps the name the policy stored and says it is not found in any project', () => {
     const r = one({ ...resolved('sec-9', 'old-secret', 'secret'), missing: true })
-    expect(r.name).toBe('old-secret (deleted)')
+    expect(r.name).toBe('old-secret')
+    expect(r.hint).toContain('not found in any project')
   })
 
   it('two same-named resources are told apart by a short id', () => {
@@ -158,7 +159,7 @@ describe('H1 / M1: folders and relationship secrets', () => {
 
 describe('H2 / H4 / H5: selectors and shared accounts', () => {
   it('a selector row says any account, in the answer and its title text', () => {
-    const r = rows([policy('p', 'P', G, [rule('R', 'Database accounts', [{ kind: 'condition', description: 'Database accounts in c' }], { resource_type: 'database_based_resource' })])])[0]
+    const r = rows([policy('p', 'P', G, [rule('R', 'Database accounts', [notNamed('Database accounts in c')], { resource_type: 'database_based_resource' })])])[0]
     expect(lastUsedFor(r, ready({ database_accounts: { events: [ev('2026-10-05T00:00:00Z')] } }))).toMatchObject({ state: 'used', anyAccount: true })
     expect(lastUsedFor(r, ready({ database_accounts: {} }))).toMatchObject({ state: 'never', anyAccount: true })
   })

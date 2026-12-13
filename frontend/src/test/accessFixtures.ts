@@ -8,6 +8,14 @@ export function resolved(id: string, name: string, kind = 'individual_server_acc
   return /saas_app_account|okta_account/.test(kind) ? { ...base, access_tracking_id: id } : base
 }
 
+/** A part of a rule the scan could not name (5.68.0). */
+export function notNamed(heading: string, opts: { code?: string; text?: string; count?: number; scope_text?: string; rule_text?: string } = {}) {
+  return {
+    kind: 'not_named' as const, heading, rule_text: opts.rule_text ?? heading, count: opts.count, scope_text: opts.scope_text,
+    reason: { category: 'rule_open' as const, code: opts.code ?? 'label_combination_open', text: opts.text ?? "the scan cannot yet tell how this rule's labels combine." },
+  }
+}
+
 export function rule(name: string, typeLabel: string, resolutions: PolicyRule['resolutions'], opts: Partial<PolicyRule> = {}): PolicyRule {
   return {
     name,

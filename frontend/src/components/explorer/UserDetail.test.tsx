@@ -16,15 +16,15 @@ describe('the Users view layout (the approved design: a 300 px rail with the det
 })
 
 describe('grantsText', () => {
-  it('counts what a rule resolves to, by kind and project, and says so for a selector', () => {
+  it('counts what a rule resolves to, by kind and project, and shows the rows that are not named beside the count', () => {
     const rule = { resource_type_label: 'Servers', resource_type: 'server', resolutions: [
       { kind: 'resolved', id: 'a', resource_kind: 'individual_server', project_name: 'payments-prod' },
       { kind: 'resolved', id: 'b', resource_kind: 'individual_server', project_name: 'payments-prod' },
       { kind: 'resolved', id: 'c', resource_kind: 'secret_folder', project_name: 'finance' },
-      { kind: 'condition', description: 'label env=prod' },
+      { kind: 'not_named', heading: 'label env=prod', rule_text: 'label env=prod', reason: { category: 'rule_open', code: 'label_case_open', text: 'x' } },
     ] } as never
-    expect(grantsText([rule])).toBe('2 servers in payments-prod; 1 secret folder in finance; Servers (by selector)')
-    expect(grantsText([{ resolutions: [] } as never])).toBe('nothing resolved')
+    expect(grantsText([rule])).toBe('2 servers in payments-prod; 1 secret folder in finance (+1 not named)')
+    expect(grantsText([{ resolutions: [] } as never])).toBe('nothing named')
   })
 })
 

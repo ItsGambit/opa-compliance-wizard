@@ -6,6 +6,7 @@ import { aggregateResources, lastUsedFor, type AccessLookup } from '../../utils/
 import { lastUsedText } from './lastUsedText'
 import { rulesGrantedToGroupIds } from '../../utils/policy'
 import { exampleModel } from '../../test/accessFixtures'
+import { setRuleModel } from '../../utils/ruleResources'
 import { ExplorerLayout } from './ExplorerLayout'
 import { useExplorerLayout } from './explorerContext'
 import { ExplorerRows, type ExplorerRowData } from './ExplorerRows'
@@ -531,7 +532,7 @@ describe('LastAccessed for database selector rules', () => {
     const [res] = aggregateResources(rulesGrantedToGroupIds([{
       id: 'pd', name: 'Db Policy', description: '', active: true, type: 'SECURITY_POLICY', resource_group: { id: 'rg', name: 'RG' },
       principals: { user_groups: [{ id: 'g1', name: 'G' }], workload_roles: [] }, last_updated: null, last_updated_by: null,
-      rules: [{ name: 'Db', resource_type: 'database_based_resource', resource_type_label: 'Database accounts', privileges: [], conditions: [], resolutions: [{ kind: 'condition', description: 'Database accounts in example-conn' }] }],
+      rules: [{ name: 'Db', resource_type: 'database_based_resource', resource_type_label: 'Database accounts', privileges: [], conditions: [], resolutions: [{ kind: 'not_named', heading: 'Database accounts in example-conn', rule_text: 'Database accounts in example-conn', reason: { category: 'rule_open', code: 'no_resource_group', text: 'x' } }] }],
     } as never], new Set(['g1'])))
     render(<ResourceAccessView resource={res} lookup={{ status: 'loading' }} now={0} />)
     expect(screen.queryByText(/Not tracked/)).toBeNull()
@@ -566,7 +567,7 @@ describe('Active Directory rows and ambiguous last used (5.44.6)', () => {
   })
 })
 
-describe('unresolved selector rows explain themselves (5.45.1)', () => {
+describe('Not-named rows explain themselves (5.68.0)', () => {
   const grants = rulesGrantedToGroupIds([{
     id: 'pa', name: 'Ad Policy', description: '', active: true, type: 'SECURITY_POLICY', resource_group: { id: 'rg', name: 'RG' },
     principals: { user_groups: [{ id: 'g1', name: 'G' }], workload_roles: [] }, last_updated: null, last_updated_by: null,
@@ -574,35 +575,36 @@ describe('unresolved selector rows explain themselves (5.45.1)', () => {
       name: 'Ad', resource_type: 'active_directory_based_resource', resource_type_label: 'Active Directory accounts', privileges: [], conditions: [],
       resolutions: [
         {
-          kind: 'condition', description: 'AD accounts in domain(s): example.test', scope_text: 'Only on servers labeled env=prod',
-          unresolved_reason: { code: 'no_account_matched', text: 'No account in the loaded account list matches the rule.' }, candidates: ['svc_one', 'svc_two'],
+          kind: 'not_named', heading: 'Accounts in example.test', rule_text: 'AD accounts in domain(s): example.test', scope_text: 'Only on servers labeled env=prod',
+          reason: { category: 'rule_open', code: 'account_type_open', text: 'the scan cannot yet tell whether this rule also covers shared accounts.' },
         },
         {
           kind: 'resolved', id: 's1', name: 'srv-example-1', resource_kind: 'individual_server', project_id: 'p1', project_name: 'Example Project',
           resource_group_id: 'rg', via_selector: 'Servers labeled system.os=ubuntu_24.04', sub_label: null, server_os: 'Ubuntu 24.04', server_os_type: 'linux',
-          inferred: true, match_note: 'Matched by OS name (inferred): example note.',
+          label_scope: 'team',
         },
         {
           kind: 'resolved', id: 'd1', name: 'svc_one', resource_kind: 'individual_active_directory_account', project_id: 'p1', project_name: 'Example Project',
-          resource_group_id: 'rg', sub_label: 'example.test', scope_text: 'Only on servers labeled env=prod', scope_servers: ['srv-example-1'],
+          resource_group_id: 'rg', sub_label: 'example.test', scope_text: 'Only on servers labeled env=prod', scope_set: 'set-1',
         },
       ],
     }],
   } as never], new Set(['g1']))
+  setRuleModel({ servers: [{ id: 'x1', hostname: 'srv-example-1' } as never], server_sets: { 'set-1': ['x1'] } })
   const rows = aggregateResources(grants)
 
-  it('shows the reason in plain words, the scope and the candidates in the opened selector row', () => {
-    render(<ResourceAccessView resource={rows.find(r => r.resolution.kind === 'condition')!} now={0} />)
-    expect(screen.getByText('Why this is not listed by name: No account in the loaded account list matches the rule.')).toBeTruthy()
+  it('shows the reason in plain words and the scope in the opened Not-named row, with no guessed names', () => {
+    render(<ResourceAccessView resource={rows.find(r => r.resolution.kind === 'not_named')!} now={0} />)
+    expect(screen.getByText('Not listed: the scan cannot yet tell whether this rule also covers shared accounts.')).toBeTruthy()
     expect(screen.getByText('Only on servers labeled env=prod.')).toBeTruthy()
-    expect(screen.getByText('svc_two')).toBeTruthy()
-    expect(screen.queryByText(/no_account_matched/)).toBeNull()
+    expect(screen.queryByText(/possibl|candidate/i)).toBeNull()
+    expect(screen.queryByText(/account_type_open/)).toBeNull()
   })
 
-  it('shows the OS, the inferred note, and the scope with its servers on named rows', () => {
+  it('shows the OS, the team-wide label line, and the scope with its servers on named rows', () => {
     render(<ResourceAccessView resource={rows.find(r => r.name === 'srv-example-1')!} now={0} />)
     expect(screen.getByText(/Operating system: Ubuntu 24\.04 · linux/)).toBeTruthy()
-    expect(screen.getByText(/Matched by OS name \(inferred\)/)).toBeTruthy()
+    expect(screen.getByText("This rule matches by label across every enrolled server in the team, not only this policy's resource group.")).toBeTruthy()
     cleanup()
     render(<ResourceAccessView resource={rows.find(r => r.name === 'svc_one')!} now={0} />)
     expect(screen.getByText('Only on servers labeled env=prod.')).toBeTruthy()

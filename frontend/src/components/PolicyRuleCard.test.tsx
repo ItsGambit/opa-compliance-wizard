@@ -12,7 +12,7 @@ const rule: PolicyRule = {
   conditions: [{ condition_type: 'mfa', condition_value: {} }],
   resolutions: [
     { kind: 'resolved', id: 'sec-1', name: 'db-password', resource_kind: 'secret', project_id: 'p', project_name: 'P', resource_group_id: 'g' },
-    { kind: 'condition', description: 'Servers labeled role=bastion' },
+    { kind: 'not_named', heading: 'Servers labelled role = bastion', rule_text: 'Servers labeled role=bastion', reason: { category: 'rule_open', code: 'label_case_open', text: "the scan cannot yet tell whether this rule's labels ignore letter case." } },
   ],
 } as PolicyRule
 
@@ -20,7 +20,7 @@ describe('PolicyRuleCard', () => {
   it('shows what the rule applies to, its privileges and its conditions', () => {
     render(<PolicyRuleCard rule={rule} policyName="Example Policy" />)
     expect(screen.getByText('db-password — P')).toBeTruthy()
-    expect(screen.getByText('Servers labeled role=bastion')).toBeTruthy()
+    expect(screen.getByText(/Not named: Servers labelled role = bastion\. Not listed: the scan cannot yet tell whether this rule's labels ignore letter case\./)).toBeTruthy()
     expect(screen.getByText('reveal_password: reveal_password')).toBeTruthy()
     expect(screen.getByText(/MFA required/)).toBeTruthy()
     expect(screen.getByText('via Example Policy')).toBeTruthy()
