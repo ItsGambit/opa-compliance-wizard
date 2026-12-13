@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import type { AccessModel, AccessPolicy, AccessProject } from '../types'
 import type { ExportSection } from '../utils/export'
-import { grantRows } from '../utils/exportSections'
+import { accessHeaderSection, grantRows } from '../utils/exportSections'
 import { firstPlusMore } from '../utils/format'
 import { HighlightedText, useFuzzyFilter } from '../utils/fuzzySearch'
 import { policiesForResourceGroup } from '../utils/policy'
+import { ruleServerSets, setIds } from '../utils/ruleResources'
 import { Chip } from './explorer/DetailBlocks'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
 import type { ExplorerRowData } from './explorer/ExplorerRows'
@@ -67,9 +68,24 @@ export function ResourceGroupsTab({ model }: Props) {
     return [...seen]
   }, [policies])
 
+  // 5.68.0: a label rule reaches every enrolled server in the team, so a policy of ANOTHER resource group can reach servers in this one.
+  const otherLabelPolicies = useMemo(() => {
+    if (!rg) return []
+    const inside = new Set(model.servers.filter(s => s.resource_group_id === rg.id).map(s => s.id))
+    const out: { policy: AccessPolicy; servers: number }[] = []
+    for (const policy of model.policies) {
+      if (policy.resource_group?.id === rg.id) continue
+      const reached = new Set<string>()
+      for (const rule of policy.rules) for (const ref of ruleServerSets(rule)) for (const id of setIds(ref.set_id, model)) if (inside.has(id)) reached.add(id)
+      if (reached.size > 0) out.push({ policy, servers: reached.size })
+    }
+    return out
+  }, [rg, model])
+
   const exportSectionsForRg: ExportSection[] = useMemo(() => {
     if (!rg) return []
     return [
+      accessHeaderSection(model, policies),
       {
         title: `Resource Group: ${rg.name}`,
         rows: [
@@ -88,8 +104,12 @@ export function ResourceGroupsTab({ model }: Props) {
         })),
       },
       { title: 'Policies & Rules', rows: grantRows(policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule })))) },
+      {
+        title: 'Label rules from other resource groups',
+        rows: otherLabelPolicies.map(o => ({ Policy: o.policy.name, 'Resource Group': o.policy.resource_group?.name ?? 'Team-wide', 'Servers In This Resource Group': String(o.servers) })),
+      },
     ]
-  }, [rg, projects, policies])
+  }, [rg, projects, policies, model, otherLabelPolicies])
 
   const projectHits = useFuzzyFilter(projects, query, ['name'])
   const policyHits = useFuzzyFilter(policyEntries, query, ['policy.name', 'policy.description', 'groupNames', 'types', 'ruleNames'])
@@ -111,9 +131,19 @@ export function ResourceGroupsTab({ model }: Props) {
     used: `${e.policy.rules.length} rule${e.policy.rules.length === 1 ? '' : 's'}`,
     detail: () => <PolicyDetail policy={e.policy} />,
   }))
+  const otherRows: ExplorerRowData[] = otherLabelPolicies.map(o => ({
+    id: `other:${o.policy.id}`,
+    label: o.policy.name,
+    name: o.policy.name,
+    hint: o.policy.active ? undefined : 'inactive',
+    can: `${o.servers} server${o.servers === 1 ? '' : 's'} in this resource group, by label`,
+    via: o.policy.resource_group ? `resource group ${o.policy.resource_group.name}` : 'no resource group',
+    detail: () => <PolicyDetail policy={o.policy} />,
+  }))
   const sections = [
     { id: 'projects', title: 'Projects', rows: projectRows },
     { id: 'policies', title: 'Policies scoped to this resource group', rows: policyRows },
+    { id: 'other', title: 'Label rules from other resource groups', rows: otherRows },
   ]
   const visibleIds = sections.filter(s => s.rows.length > 0).map(s => s.id)
   const state = useSectionState(visibleIds, { resetKey: rgId ?? '', autoOpenKey: query.trim() })
@@ -139,6 +169,7 @@ export function ResourceGroupsTab({ model }: Props) {
             items={withCountEntries([
               { id: 'projects', label: projects.length === 1 ? 'project' : 'projects', count: projects.length },
               { id: 'policies', label: policies.length === 1 ? 'policy' : 'policies', count: policies.length },
+              { id: 'other', label: otherLabelPolicies.length === 1 ? 'label rule from another resource group' : 'label rules from other resource groups', count: otherLabelPolicies.length },
             ], sections)}
             onSelect={state.jumpTo}
           />

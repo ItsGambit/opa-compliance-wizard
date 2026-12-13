@@ -6,6 +6,7 @@ import type {
   ComplianceReportRow,
   FolderAccessRow,
   PolicyRule,
+  ResolvedRow,
   RevealEntry,
   SecretAccessRow,
   ServiceAccountReportRow,
@@ -16,39 +17,63 @@ import type { ExportSection } from './export'
 import { cellValue, formatDateTime, formatDateTimeZone, labelize } from './format'
 import type { GrantedRule } from './policy'
 import { describeCondition } from './policy'
+import { assignmentRows, ruleNotNamed, ruleRows, ruleStanding, setServerNames } from './ruleResources'
 import { resourceTypeLabel } from './resourceTypeLabels'
 import { SERVICE_ACCOUNT_KIND_LABEL } from './serviceAccounts'
 
+/** Names the Owner column in words: "<name>", "No matched person", "Matched person not in the latest scan", "Owner is not in this policy's groups". */
+function ownerCell(r: ResolvedRow): string {
+  if (r.account_type !== 'INDIVIDUAL') return ''
+  if (!r.owner) return 'No matched person'
+  if (r.owner_in_scan === false) return 'Matched person not in the latest scan'
+  if (r.owner_is_principal === false) return "Owner is not in this policy's groups"
+  return r.owner_name ?? 'Matched person'
+}
+
 function grantRow(policy: AccessPolicy, rule: PolicyRule): Record<string, string> {
+  const rows = ruleRows(rule)
+  const notNamed = ruleNotNamed(rule)
+  const standing = ruleStanding(rule)
+  const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))]
   return {
     Policy: policy.name,
     'Policy Active': policy.active ? 'Yes' : 'No',
     'Resource Group': policy.resource_group?.name ?? 'Team-wide',
     Rule: rule.name,
     'Resource Type': rule.resource_type_label,
-    'Applies To': rule.resolutions
-      .map(r =>
-        r.kind === 'resolved'
-          ? `${resourceDisplayName(r)}${rowQualifier(r) ? ` · ${rowQualifier(r)}` : ''}${r.project_name ? ` — ${r.project_name}` : ' (project unknown)'}`
-          : r.description
-      )
-      .join('; '),
+    'Applies To': [
+      ...rows.map(r => `${resourceDisplayName(r)}${rowQualifier(r) ? ` · ${rowQualifier(r)}` : ''}${r.project_name ? ` — ${r.project_name}` : ' (project unknown)'}`),
+      ...standing.map(r => `${r.name} (no account with this name in the latest scan; matches any shared account with this name, including ones added later)`),
+      ...notNamed.map(r => `${r.heading} (not named)`),
+    ].join('; '),
     // The rule's own selector text where a selector was resolved to the named
     // accounts above, so the export keeps both.
-    'Rule Selector': [...new Set(rule.resolutions.flatMap(r => (r.kind === 'resolved' && r.via_selector ? [r.via_selector] : [])))].join('; '),
-    'Why Not Listed By Name': [...new Set(rule.resolutions.flatMap(r => (r.kind === 'condition' && r.unresolved_reason ? [r.unresolved_reason.text] : [])))].join(' '),
-    'Candidate Names': [...new Set(rule.resolutions.flatMap(r => (r.kind === 'condition' ? r.candidates ?? [] : [])))].join('; '),
-    'Server Scope': [...new Set(rule.resolutions.flatMap(r => {
-      if (r.scope_text === undefined) return []
-      const servers = r.scope_servers?.length ? ` (${r.scope_servers.join(', ')})` : ''
-      return [`${r.scope_text}${servers}`]
-    }))].join('; '),
-    'Match Note': [...new Set(rule.resolutions.flatMap(r => (r.kind === 'resolved' && r.inferred ? ['Matched by OS name (inferred)'] : [])))].join('; '),
-    'Connection or Domain': [...new Set(rule.resolutions.flatMap(r => (r.kind === 'resolved' && r.sub_label ? [r.sub_label] : [])))].join('; '),
+    'Rule Selector': uniq(rows.flatMap(r => (r.via_selector ? [r.via_selector] : []))).join('; '),
+    'Not-named reason': uniq(notNamed.map(r => r.reason.text)).join(' '),
+    'Not-named category': uniq(notNamed.map(r => r.reason.category)).join('; '),
+    Owner: uniq(rows.map(ownerCell)).join('; '),
+    'Label scope': rows.some(r => r.label_scope === 'team') ? 'Across the team' : '',
+    'Server Scope': uniq(rows.flatMap(r => (r.scope_text === undefined ? [] : [r.scope_set ? `${r.scope_text} (${setServerNames(r.scope_set).join(', ')})` : r.scope_text]))).join('; '),
+    'Connection or Domain': uniq(rows.map(r => r.sub_label ?? '')).join('; '),
     Privileges: rule.privileges
       .map(p => (p.flags.length ? `${p.privilege_type}: ${p.flags.join(',')}` : p.privilege_type))
       .join('; '),
     Conditions: rule.conditions.map(c => describeCondition(c)).join('; '),
+  }
+}
+
+/** The lines every access export opens with (5.68.0): which naming rules counted it, what is not settled, what is assumed, and which rules match nothing. */
+export function accessHeaderSection(model: Pick<AccessModel, 'naming_rules'> | null | undefined, policies: AccessPolicy[]): ExportSection {
+  const open = (model?.naming_rules?.open ?? []).map(o => o.question)
+  const empty = [...new Set(policies.flatMap(p => p.rules.filter(r => r.empty).map(r => r.name)))]
+  return {
+    title: 'About these figures',
+    rows: [
+      { Note: `Naming rules version ${model?.naming_rules?.version ?? 2}` },
+      { Note: `Not yet settled: ${open.length ? open.join('; ') : 'none listed'}` },
+      { Note: 'Assumed, not yet observed: custom-label rules reach servers in every resource group' },
+      { Note: `Rules that match nothing in the latest scan: ${empty.length ? empty.join(', ') : 'none'}` },
+    ],
   }
 }
 
@@ -64,7 +89,8 @@ export function grantRows(grants: GrantedRule[]): Record<string, string>[] {
 export function visibleAccessSections(
   visible: { resource: AccessResource; lastUsed: LastUsed }[],
   now: number,
-  rulesTitle = 'Rules Behind This Access'
+  rulesTitle = 'Rules Behind This Access',
+  header?: ExportSection
 ): ExportSection[] {
   const hasUsage = visible.some(v => v.lastUsed.state !== 'none')
   const resourceRows = visible.map(({ resource, lastUsed }) => {
@@ -79,7 +105,12 @@ export function visibleAccessSections(
       Policies: resource.policyNames.join(', '),
       'Policy Active': resource.inactiveOnly ? 'No' : resource.lines.some(l => l.inactive) ? 'Partly' : 'Yes',
       'No Approval Or MFA': resource.risky ? 'Yes' : 'No',
+      Owner: resource.ownerText ?? '',
+      'Not-named reason': resource.resolution.kind === 'not_named' ? resource.unresolvedReasons.join(' ') : '',
+      'Label scope': resource.labelScope ? 'Across the team' : '',
     }
+    if (resource.resolution.kind === 'standing_name') row.Type = 'Shared Active Directory account (standing grant)'
+    row.Status = resource.resolution.kind === 'standing_name' ? 'Standing grant' : resource.resolution.kind === 'not_named' ? 'Not named' : ''
     if (hasUsage) {
       row['Last Used'] = used.text
       row['Uses'] = lastUsed.state === 'used' && lastUsed.uses !== undefined ? String(lastUsed.uses) : ''
@@ -98,6 +129,7 @@ export function visibleAccessSections(
     }
   }
   return [
+    ...(header ? [header] : []),
     { title: 'Access Granted', rows: resourceRows },
     { title: rulesTitle, rows: grantRows(grants) },
   ]
@@ -157,7 +189,7 @@ export function relationshipAssignmentRows(model: AccessModel): Record<string, s
         Relationship: relationship.name,
         Assignment: assignment.name,
         Principals: [...new Set(principals)].join(', '),
-        'Resolved Resources': assignment.resolved_resources.map(r => (r.kind === 'resolved' ? resourceDisplayName(r) : r.description)).join(', '),
+        'Resolved Resources': assignmentRows(assignment).map(r => resourceDisplayName(r)).join(', '),
         'Policies Using This': policiesUsing.map(p => p.name).join(', '),
       })
     }

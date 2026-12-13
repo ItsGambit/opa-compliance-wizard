@@ -543,7 +543,7 @@ function Inventory({ o, onOpenUserLifecycle }: { o: OverviewData; onOpenUserLife
         {sideTable('okta', 'Okta', 'Read-only; apps and policies are new reads in 5.50.0')}
       </div>
       {o.inventory.problems.length > 0 && <p className="text-xs text-warn" role="status">{o.inventory.problems.some(p => p.state !== 'capped') && <>Some series could not be read in the latest snapshot: {o.inventory.problems.filter(p => p.state !== 'capped').map(p => `${p.series} (${p.state})`).join(', ')}. </>}{capped.size > 0 && <>{[...capped].map(k => series.find(s => s.key === k)?.label ?? k).join(', ')}: a lower bound, counting stopped at 50,000.</>}</p>}
-      <p className="text-xs text-muted">Definitions: group memberships are user-to-group links across all OPA groups; policy grants are security-policy rules resolved to a specific resource (the Access Explorer's resolutions); assignments are OPA relationship assignments. Okta users and devices are informational. Kubernetes and cloud-infrastructure resources are not part of the product's model.</p>
+      <p className="text-xs text-muted">Definitions: group memberships are user-to-group links across all OPA groups; policy grants are the named resources that security-policy rules reach (a label rule counts the servers it reaches across the team; a part of a rule the scan could not name is not counted); assignments are OPA relationship assignments. Okta users and devices are informational. Kubernetes and cloud-infrastructure resources are not part of the product's model.</p>
     </section>
   )
 }

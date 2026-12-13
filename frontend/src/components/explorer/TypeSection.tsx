@@ -4,7 +4,7 @@ import { sectionDomId, sectionHeaderId } from './useSectionState'
 interface Props {
   id: string
   title: string
-  count: number
+  count: number | string
   open: boolean
   onToggle: () => void
   children: ReactNode

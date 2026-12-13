@@ -14,6 +14,8 @@ export interface CountItem {
   label: string
   /** The total in this type. */
   count: number
+  /** "(+2 not named, 1 standing)": the rows that are not named resources, shown beside the count. */
+  extra?: string
   /** The resources of this type that are currently visible (after search and
    * filters). When given, the entry is a dropdown listing them; without it
    * the entry only jumps to its section. */
@@ -76,7 +78,7 @@ export function CountList({ items, onSelect }: { items: CountItem[]; onSelect: (
                 onClick={() => (dropdown ? toggle(item.id) : onSelect(item.id))}
               >
                 <span className="xp-count-v">{shown}</span>{' '}
-                <span className="xp-count-l">{item.label}{dropdown && <> <span aria-hidden="true">{isOpen ? '▴' : '▾'}</span></>}</span>
+                <span className="xp-count-l">{item.label}{item.extra ? ` ${item.extra}` : ''}{dropdown && <> <span aria-hidden="true">{isOpen ? '▴' : '▾'}</span></>}</span>
               </button>
               {wide && isOpen && body(item)}
             </li>

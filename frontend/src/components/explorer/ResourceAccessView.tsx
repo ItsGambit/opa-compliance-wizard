@@ -58,24 +58,31 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             {res.sub_label && (
               <p className="xp-mute">{res.resource_kind === 'individual_active_directory_account' ? 'Domain' : 'Connection'}: {res.sub_label}.</p>
             )}
+            {resource.ownerText && (
+              <p className={resource.uncounted ? 'text-warn' : 'xp-mute'}>
+                {resource.uncounted ? resource.ownerText : `Individual account of ${resource.ownerText}`}
+              </p>
+            )}
             {resource.selectors.length > 0 && (
               <p className="xp-mute">Matched by the rule selector: {resource.selectors.join('; ')}.</p>
+            )}
+            {resource.labelScope && (
+              <p className="xp-mute">This rule matches by label across every enrolled server in the team, not only this policy's resource group.</p>
             )}
             {(res.server_os || res.server_os_type) && (
               <p className="xp-mute">Operating system: {[res.server_os, res.server_os_type].filter(Boolean).join(' · ')}.</p>
             )}
-            {resource.matchNotes.length > 0 && <p className="xp-mute">{resource.matchNotes.join(' ')}</p>}
             {resource.scopes.map(scope => (
               <p key={scope} className="xp-mute">{scope}.</p>
             ))}
             {resource.scopeServers.length > 0 && (
-              <p className="xp-mute">Those servers: {resource.scopeServers.join(', ')}.</p>
+              <p className="xp-mute">Those servers: {resource.scopeServers.slice(0, 20).join(', ')}{resource.scopeServers.length > 20 ? ` and ${resource.scopeServers.length - 20} more` : ''}.</p>
             )}
             {resource.scopeNotes.length > 0 && (
-              <p className="xp-mute">The servers in that scope are not named: {resource.scopeNotes.join(' ')}</p>
+              <p className="xp-mute">The servers in that scope are not listed: {resource.scopeNotes.join(' ')}</p>
             )}
-            {res.kind === 'resolved' && res.missing && (
-              <p className="text-warn">This object was not found in any project, so it has probably been deleted. The name shown is the one the policy stored.</p>
+            {res.missing && (
+              <p className="text-warn">Not found in any project in the last OPA scan. The name is the one the policy stored.</p>
             )}
             {res.resource_kind === 'individual_server_account' && res.account_name && (
               <p className="xp-mute">Account {res.account_name} on server {res.server_name ?? res.server_id}.</p>
@@ -84,22 +91,22 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
               <p className="xp-mute">Granted through the relationship {res.relationship_name} → {res.assignment_name}.</p>
             )}
           </>
+        ) : res.kind === 'standing_name' ? (
+          <>
+            <p>{res.name}</p>
+            <p className="xp-mute">No account with this name in the latest scan.</p>
+            <p className="xp-mute">Matches every shared account with this name, including ones added later.</p>
+          </>
         ) : (
           <>
-            <p>{res.description}</p>
-            <p className="xp-mute">A selector (a pattern), not a list of resources, so the individual resources it matches are not named here.</p>
+            <p>{res.rule_text || res.heading}</p>
+            <p className="xp-mute">Not named{res.count ? ` (${res.count})` : ''}: this part of the rule is not listed by name.</p>
             {resource.unresolvedReasons.length > 0 && (
-              <p>Why this is not listed by name: {resource.unresolvedReasons.join(' ')}</p>
+              <p>Not listed: {resource.unresolvedReasons.join(' ')}</p>
             )}
             {resource.scopes.map(scope => (
               <p key={scope} className="xp-mute">{scope}.</p>
             ))}
-            {resource.candidates.length > 0 && (
-              <>
-                <p className="xp-mute">Possible matches, not confirmed ({resource.candidates.length}):</p>
-                <ul>{resource.candidates.map(c => <li key={c}>{c}</li>)}</ul>
-              </>
-            )}
           </>
         )}
       </DetailSection>
@@ -127,7 +134,7 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
         {resource.lines.map((line, i) => (
           <div key={`${line.policy.id}-${i}`} className="xp-grant">
             <div>
-              Rule “{line.rule.name}” · policy {line.policy.name}
+              Rule “{line.rule.name}” · policy {line.policy.name} ({line.policy.resource_group ? `resource group ${line.policy.resource_group.name}` : 'no resource group'})
               {line.inactive && <strong className="text-warn"> (inactive policy: gives no access right now)</strong>}
               {line.groups.length > 0 && (
                 <>

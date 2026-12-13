@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import type { AccessResource } from '../../utils/accessResources'
+import { tally, type AccessResource } from '../../utils/accessResources'
+import { countWithOthers } from '../../utils/ruleResources'
 import { firstPlusMore } from '../../utils/format'
 import { HighlightedText } from '../../utils/fuzzySearch'
 import { lastUsedText } from './lastUsedText'
@@ -39,6 +40,7 @@ export function GrantsMain({ ex, now, searchLabel, viaOf = r => r.viaNames, rend
         sections={ex.visibleSections.map(section => ({
           id: section.id,
           title: section.title,
+          countText: (() => { const t = tally(section.visible.map(v => v.resource)); return t.notNamed || t.standing ? countWithOthers(t.named, '', t.notNamed, t.standing).trim() : String(t.named) })(),
           rows: section.visible.map(({ resource, nameIndices, lastUsed }): ExplorerRowData => {
             const used = lastUsedText(lastUsed, now)
             return {

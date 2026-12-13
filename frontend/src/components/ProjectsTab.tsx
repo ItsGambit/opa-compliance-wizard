@@ -41,9 +41,9 @@ export function ProjectsTab({ model }: Props) {
     if (!project) return []
     return [
       { title: `Project: ${project.name}`, rows: projectFieldRows(project) },
-      ...visibleAccessSections(ex.visible, now, 'Policies Granting Access'),
+      ...visibleAccessSections(ex.visible, now, 'Policies Granting Access', accessHeaderSection(model, model.policies)),
     ]
-  }, [project, ex.visible, now])
+  }, [project, ex.visible, now, model])
 
   const handleRgChange = (id: string) => {
     setRgId(id)

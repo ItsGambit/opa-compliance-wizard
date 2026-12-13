@@ -1,4 +1,5 @@
 import type { GrantedRule } from './policy'
+import { othersText, ruleCounts, ruleRows } from './ruleResources'
 
 const KIND_LABEL: Record<string, [string, string]> = {
   individual_server: ['server', 'servers'], server: ['server', 'servers'], secret_folder: ['secret folder', 'secret folders'], secret: ['secret', 'secrets'],
@@ -13,18 +14,20 @@ const label = (kind: string | undefined, n: number) => {
 /** "22 servers in payments-prod; 2 secret folders in finance": what a policy's rules resolve to, from the stored scan. */
 export function grantsText(rules: GrantedRule['rule'][]): string {
   const groups = new Map<string, { kind: string | undefined; project: string | null | undefined; n: number }>()
-  const unresolved = new Set<string>()
+  let notNamed = 0, standing = 0
   for (const rule of rules) {
-    for (const res of rule.resolutions) {
-      if (res.kind === 'resolved') {
-        const key = `${res.resource_kind}|${res.project_name ?? ''}`
-        const g = groups.get(key) ?? { kind: res.resource_kind, project: res.project_name, n: 0 }
-        g.n += 1
-        groups.set(key, g)
-      } else unresolved.add(rule.resource_type_label || rule.resource_type || 'resources')
+    for (const res of ruleRows(rule)) {
+      const key = `${res.resource_kind}|${res.project_name ?? ''}`
+      const g = groups.get(key) ?? { kind: res.resource_kind, project: res.project_name, n: 0 }
+      g.n += 1
+      groups.set(key, g)
     }
+    const c = ruleCounts(rule)
+    notNamed += c.notNamed
+    standing += c.standing
   }
   const parts = [...groups.values()].map(g => `${g.n} ${label(g.kind, g.n)}${g.project ? ` in ${g.project}` : ''}`)
-  for (const u of unresolved) parts.push(`${u} (by selector)`)
-  return parts.join('; ') || 'nothing resolved'
+  const extra = othersText(notNamed, standing)
+  const text = parts.join('; ') || 'nothing named'
+  return extra ? `${text} ${extra}` : text
 }

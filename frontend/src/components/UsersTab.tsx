@@ -3,7 +3,8 @@ import { peekMapHandoff } from '../utils/mapHandoff'
 import { useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
 import type { AccessModel, ResourceAccessInfo, ResourceAccessResponse } from '../types'
 import { coverageNote } from '../utils/accessEvidence'
-import { aggregateResources, countLabel, sectionsByType, trackedRequests, type AccessLookup } from '../utils/accessResources'
+import { aggregateResources, countLabel, sectionsByType, tally, trackedRequests, type AccessLookup } from '../utils/accessResources'
+import { countWithOthers } from '../utils/ruleResources'
 import { policiesUsingGroup, rulesGrantedToGroupIds } from '../utils/policy'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
 import { GrantsMain } from './explorer/GrantsMain'
@@ -37,9 +38,10 @@ interface Props {
 /** "38 servers, 2 secret folders, 1 SaaS account": what the user's policies reach, with counts, in the detail summary line. */
 function reachText(resources: ReturnType<typeof aggregateResources>): string {
   return sectionsByType(resources).map(s => {
-    const label = countLabel(s.title, s.resources.length)
+    const t = tally(s.resources)
+    const label = countLabel(s.title, t.named)
     const named = /^managed saas app account/.test(label) ? label.replace(/^managed saas app account/, 'SaaS account') : label
-    return `${s.resources.length} ${named}`
+    return countWithOthers(t.named, named, t.notNamed, t.standing)
   }).join(', ')
 }
 
@@ -68,8 +70,8 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   const groupIds = useMemo(() => new Set(user?.groups.map(g => g.id) ?? []), [user])
   const grants = useMemo(() => (user ? rulesGrantedToGroupIds(model.policies, groupIds) : []), [model.policies, groupIds, user])
   const resources = useMemo(
-    () => aggregateResources(grants, { groupsFor: policy => policy.principals.user_groups.filter(g => groupIds.has(g.id)) }),
-    [grants, groupIds]
+    () => aggregateResources(grants, { groupsFor: policy => policy.principals.user_groups.filter(g => groupIds.has(g.id)), personId: user?.id }),
+    [grants, groupIds, user?.id]
   )
 
   // Only resource_kinds with a verified, working System Log mapping (see

@@ -1,7 +1,32 @@
-import type { PolicyRule } from '../types'
+import { useState } from 'react'
+import type { PolicyRule, ServerSetRef } from '../types'
 import { rowQualifier } from '../utils/accessResources'
 import { describeCondition } from '../utils/policy'
+import { ownerTextOf } from '../utils/accessResources'
+import { setServerNames, setIds } from '../utils/ruleResources'
 import { Chip } from './explorer/DetailBlocks'
+
+const PAGE = 500
+
+/** A label rule's servers as one chip that opens to their names, 500 at a time (display only: counts and exports hold every server). */
+function ServerSetChip({ set }: { set: ServerSetRef }) {
+  const [open, setOpen] = useState(false)
+  const [shown, setShown] = useState(PAGE)
+  const count = setIds(set.set_id).length
+  const names = open ? setServerNames(set.set_id) : []
+  const label = `${count} server${count === 1 ? '' : 's'} by label, across the team`
+  return (
+    <span className="flex flex-col gap-1">
+      <button type="button" className="xp-linkbtn" aria-expanded={open} onClick={() => setOpen(o => !o)}>{label}</button>
+      {open && (
+        <span className="flex flex-wrap gap-1.5">
+          {names.slice(0, shown).map((n, i) => <Tag key={`${n}-${i}`}>{n}</Tag>)}
+          {names.length > shown && <button type="button" className="xp-linkbtn" onClick={() => setShown(v => v + PAGE)}>Show {Math.min(PAGE, names.length - shown)} more</button>}
+        </span>
+      )}
+    </span>
+  )
+}
 
 interface Props {
   rule: PolicyRule
@@ -29,7 +54,7 @@ export function PolicyRuleCard({ rule, policyName }: Props) {
         <span className="section-label">Applies to</span>
         <div className="flex flex-wrap gap-1.5">
           {rule.resolutions.map((res, i) =>
-            res.kind === 'resolved' ? (
+            res.kind === 'server_set' ? <ServerSetChip key={i} set={res} /> : res.kind === 'resolved' ? (
               <Tag key={i}>
                 {res.name}
                 {rowQualifier(res) ? ` · ${rowQualifier(res)}` : ''}
@@ -43,16 +68,20 @@ export function PolicyRuleCard({ rule, policyName }: Props) {
                   : res.resource_kind.startsWith('relationship_assignment:')
                     ? ''
                     : ' (project unknown)'}
+                {ownerTextOf(res) && res.account_type === 'INDIVIDUAL' && <span className="text-text-faint"> · {ownerTextOf(res)}</span>}
                 {res.relationship_name && res.assignment_name && (
                   <span className="text-text-faint"> · via {res.relationship_name} → {res.assignment_name}</span>
                 )}
               </Tag>
+            ) : res.kind === 'standing_name' ? (
+              <span key={i} className="text-xs text-text-faint">{res.name}: {res.note}</span>
             ) : (
-              <span key={i} className="text-xs text-text-faint italic">
-                {res.description}
+              <span key={i} className="text-xs text-text-faint">
+                Not named: {res.heading}. Not listed: {res.reason.text}
               </span>
             )
           )}
+          {rule.empty && <span className="text-xs text-text-faint">Matches nothing in the latest scan: {rule.empty.text}.</span>}
         </div>
       </div>
 

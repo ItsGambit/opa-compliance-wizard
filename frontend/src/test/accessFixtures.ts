@@ -75,7 +75,7 @@ export const exampleModel = {
     {
       id: 'as1', name: 'Example Assignment', description: 'Assignment one', resource_assignments: null,
       relationship_assignments: [{ relationship: { id: 'rel1', name: 'Example Safe Owners' }, principal: { id: 'g1', name: 'Example-All-Users' } }],
-      resolved_resources: [resolved('s1', 'lab-linux-example-01'), { kind: 'condition', description: 'Servers labeled role=bastion' }],
+      resolved_resources: [resolved('s1', 'lab-linux-example-01')],
     },
   ],
 } as unknown as AccessModel
