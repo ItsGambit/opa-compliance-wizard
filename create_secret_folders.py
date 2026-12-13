@@ -6764,7 +6764,7 @@ def build_access_model(client, okta_client=None, on_progress=None):
         "server_completeness": namer.completeness(),
         "naming_rules": {"version": selector_naming.NAMING_RULES_VERSION, "facts": selector_naming.FACTS, "open": selector_naming.OPEN},
         # Server-side only (never served, sealed or exported, see served_model): the cleaned selectors, for recomputing the naming in tests and gates.
-        "naming_inputs": {"rules": naming_rule_inputs, "missing_servers": namer.missing_servers_input(), "touched_server_ids": []},
+        "naming_inputs": {"rules": naming_rule_inputs, "missing_servers": namer.missing_servers_input(), "touched_server_ids": sorted(namer.altered_missing_ids)},
     }
 
 
@@ -6986,7 +6986,7 @@ def _record_touched_servers(model, out, paths):
         if isinstance(holder, list) and i < len(holder) and isinstance(holder[i], dict) and isinstance(holder[i].get("id"), str):
             ids.add(holder[i]["id"])
     if ids and isinstance(out.get("naming_inputs"), dict):
-        out["naming_inputs"]["touched_server_ids"] = sorted(ids)
+        out["naming_inputs"]["touched_server_ids"] = sorted(ids | set(out["naming_inputs"].get("touched_server_ids") or []))
 
 
 # Warnings that only note a count and are not a section the key could not read.

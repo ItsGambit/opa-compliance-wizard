@@ -42,7 +42,7 @@ FACTS = [
     {"id": "F6", "statement": "A server marked deleted is not enrolled and is matched by no rule.",
      "evidence": "documented", "scope": "applied on both sides of the completeness check", "checked": CHECKED},
     {"id": "F7", "statement": "An individual account with no match to a person is reachable by nobody.",
-     "evidence": "documented", "scope": "'A user can only view their own individual account'", "checked": CHECKED},
+     "evidence": "documented", "scope": "'A user can only view their own individual account'; a NO MATCH account that still names a person is counted as unconfirmed (owner_match_open)", "checked": CHECKED},
     {"id": "F8", "statement": "A database rule with an empty name list matches no account.",
      "evidence": "documented", "scope": "'If you leave this field empty, the rule matches no accounts from that integration'", "checked": CHECKED},
     {"id": "F9", "statement": "A shared-by-name rule matches every shared account with that name, now or added later.",
@@ -282,6 +282,30 @@ class _Clean:
 
 
 _AD_KEYS = {"individual_accounts", "shared_accounts", "servers", "ssh_servers"}
+_SCOPE_SCHEMA = {"selectors": ("list", {"selector_type": None, "selector": {"server": None, "labels": None, "server_selector": {"labels": None}}})}
+# The keys a selector may carry (None: anything below is read as a value). A key outside it, at any level, marks the rule altered and it is not named.
+_SCHEMAS = {
+    "server_label": {"server_selector": {"labels": None}, "account_selector_type": None, "account_selector": None},
+    "active_directory": {
+        "individual_accounts": {"by_condition": {"account_name_format": None, "value": None}, "by_domain": None},
+        "shared_accounts": {"by_matching_names": None, "by_domain": None, "specific_accounts": None},
+        "servers": _SCOPE_SCHEMA, "ssh_servers": _SCOPE_SCHEMA,
+    },
+    "database": {"database_connections": ("list", {"id": None, "name": None}), "database_accounts": ("list", {"account_name_format": None, "value": None})},
+}
+
+
+def unknown_keys(value, schema):
+    """True when `value` (a selector) holds a key the schema does not know, at any level."""
+    if schema is None or not isinstance(value, (dict, list)):
+        return False
+    if isinstance(schema, tuple):
+        if not isinstance(value, list):
+            return True
+        return any(isinstance(v, dict) and unknown_keys(v, schema[1]) or not isinstance(v, dict) for v in value)
+    if not isinstance(value, dict):
+        return True
+    return any(k not in schema or unknown_keys(v, schema[k]) for k, v in value.items())
 
 
 def _scope_entries(block, clean):
@@ -324,9 +348,9 @@ def build_input(selector_type, selector, rule_text, check=None):
             labels = (sel.get("server_selector") or {}).get("labels") if isinstance(sel.get("server_selector"), dict) else None
             pairs = [[clean.text(k), clean.text(v)] for k, v in labels.items()] if isinstance(labels, dict) else []
             out["labels"] = pairs
-            clean.keys(sel, {"server_selector"})
+            clean.altered = clean.altered or unknown_keys(sel, _SCHEMAS["server_label"])
         elif selector_type == "active_directory":
-            clean.keys(sel, _AD_KEYS)
+            clean.altered = clean.altered or unknown_keys(sel, _SCHEMAS["active_directory"])
             ind = sel.get("individual_accounts") if isinstance(sel.get("individual_accounts"), dict) else {}
             cond = ind.get("by_condition") if isinstance(ind.get("by_condition"), dict) else None
             out["individual"] = {
@@ -363,12 +387,15 @@ def build_input(selector_type, selector, rule_text, check=None):
             out["servers"] = _scope_entries(sel.get("servers"), clean)
             out["ssh_servers"] = _scope_entries(sel.get("ssh_servers"), clean)
         elif selector_type == "database":
-            clean.keys(sel, {"database_connections", "database_accounts"})
+            clean.altered = clean.altered or unknown_keys(sel, _SCHEMAS["database"])
             conns = [c for c in sel.get("database_connections") or [] if isinstance(c, dict)]
             out["connection_ids"] = [clean.text(c.get("id")) for c in conns if isinstance(c.get("id"), str)]
             out["connection_names"] = [clean.text(c.get("name")) for c in conns if isinstance(c.get("name"), str)]
+            raw_conditions = sel.get("database_accounts")
+            if raw_conditions is not None and (not isinstance(raw_conditions, list) or any(not isinstance(c, dict) for c in raw_conditions)):
+                clean.altered = True           # F8 covers an absent or empty list only; any other shape is not understood
             out["conditions"] = [{"format": clean.text(c.get("account_name_format")), "match_value": clean.text(c.get("value"))}
-                                 for c in sel.get("database_accounts") or [] if isinstance(c, dict)]
+                                 for c in raw_conditions or [] if isinstance(c, dict)] if isinstance(raw_conditions, list) else []
         else:
             return None
     except (AttributeError, TypeError, KeyError):
@@ -395,6 +422,7 @@ class Namer:
         self.servers_all = [s for s in servers or [] if isinstance(s, dict) and isinstance(s.get("id"), str)]
         self.read = [s for s in self.servers_all if not s.get("deleted_at")]          # F6
         self.read_ids = {s["id"] for s in self.read}
+        self.deleted_ids = {s["id"] for s in self.servers_all if s.get("deleted_at")}
         self.by_id = {s["id"]: s for s in self.read}
         self.team_ok = team_servers is not None
         self.team_servers = [s for s in team_servers or [] if isinstance(s, dict) and isinstance(s.get("id"), str) and not s.get("deleted_at")]
@@ -402,10 +430,12 @@ class Namer:
             self.missing = missing_override
         else:
             self.missing = [s for s in self.team_servers if s["id"] not in self.read_ids] if self.team_ok else []
+        self.missing_ids = {s["id"] for s in self.missing}
         self.ad, self.db = ad_accounts, db_accounts
         self.users = {u["id"]: u for u in users or [] if isinstance(u, dict) and isinstance(u.get("id"), str)}
         self.users_complete = users_complete
         self.sets = {}
+        self.altered_missing_ids = set()
         self.absent_owners = set()      # owner ids named by an account that the scan's user list does not hold (B2)
         self._labels = {}            # server id -> (exact dict, folded dict) or None when unreadable
         self._ad_cache = {}
@@ -418,7 +448,10 @@ class Namer:
     def _label_dicts(labels):
         if not isinstance(labels, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in labels.items()):
             return None
-        return labels, {k.lower(): v.lower() for k, v in labels.items()}
+        folded = {}
+        for k, v in labels.items():                   # two labels that differ only in case both count: a folded key holds every value it has
+            folded.setdefault(k.lower(), set()).add(v.lower())
+        return labels, folded
 
     def register(self, ids):
         ids = sorted(ids)
@@ -432,8 +465,22 @@ class Namer:
                 "missing": len(self.missing) if self.team_ok else None, "read": self.team_ok}
 
     def missing_servers_input(self):
-        return [{"id": s["id"], "state": s.get("state") if isinstance(s.get("state"), str) else None,
-                 "labels": s.get("labels") if isinstance(s.get("labels"), dict) else None} for s in self.missing]
+        """The servers the project lists did not show, with their labels cleaned: a credential-shaped label key or value becomes "[redacted]" and the
+        server is listed in `altered_missing_ids` (a recompute then refuses the rules that read labels)."""
+        out = []
+        for s in self.missing:
+            labels = s.get("labels") if isinstance(s.get("labels"), dict) else None
+            if labels is not None and self.check:
+                cleaned = {}
+                for k, v in labels.items():
+                    kk = "[redacted]" if isinstance(k, str) and self.check(k) else k
+                    vv = "[redacted]" if isinstance(v, str) and self.check(v) else v
+                    if (kk, vv) != (k, v):
+                        self.altered_missing_ids.add(s["id"])
+                    cleaned[kk] = vv
+                labels = cleaned
+            out.append({"id": s["id"], "state": s.get("state") if isinstance(s.get("state"), str) else None, "labels": labels})
+        return out
 
     # -- server labels (5.2) -------------------------------------------------------------------------------------------
     def _label_sets(self, pairs):
@@ -449,7 +496,7 @@ class Namer:
                         continue
                     exact, folded = d
                     if fold:
-                        ok = combine[1]((k.lower() in folded and folded[k.lower()] == v.lower()) for k, v in pairs)
+                        ok = combine[1]((v.lower() in folded.get(k.lower(), ())) for k, v in pairs)
                     else:
                         ok = combine[1]((k in exact and exact[k] == v) for k, v in pairs)
                     if ok:
@@ -466,7 +513,7 @@ class Namer:
                 found = False
                 for combine in (all, any) if multi else (all,):
                     if fold:
-                        found = combine((k.lower() in folded and folded[k.lower()] == v.lower()) for k, v in pairs)
+                        found = combine((v.lower() in folded.get(k.lower(), ())) for k, v in pairs)
                     else:
                         found = combine((k in exact and exact[k] == v) for k, v in pairs)
                     if found:
@@ -490,12 +537,19 @@ class Namer:
             if len(names) > 1:
                 rows[0]["reason"] = _join_reasons([(c, reason_text(c)) for c in names])
             codes = names
-        active, inactive = set(), 0
+        active, inactive, unknown_state = set(), 0, 0
         if agreed is not None:
-            active = {i for i in agreed if self.by_id[i].get("state") == ACTIVE}
-            inactive = len(agreed) - len(active)
+            for i in agreed:
+                state = self.by_id[i].get("state")
+                if state == ACTIVE:
+                    active.add(i)
+                elif isinstance(state, str) and state:
+                    inactive += 1
+                else:
+                    unknown_state += 1             # no state in the scan: not "not active", not named
             if inactive:
                 rows.append(not_named("server_not_active", heading, rule_text, count=inactive))
+            may_match += unknown_state
         if unreadable:
             rows.append(not_named("server_labels_unreadable", heading, rule_text, count=len(unreadable)))
         if not self.team_ok:
@@ -510,7 +564,7 @@ class Namer:
     def _scope(self, inp, policy_rg_id):
         """The server scope of an Active Directory input, in plain words, with the servers it names once as a set.
         -> {"text", "set_id", "reason"} or None when the rule has no scope."""
-        texts, ids, reasons, any_scope, blocked = [], set(), [], False, False
+        texts, ids, reasons, any_scope, blocked = [], set(), [], False, False   # blocked: a reading differs, so the scope's servers are not listed
         for key, word in (("servers", "servers"), ("ssh_servers", "SSH servers")):
             for e in inp.get(key) or []:
                 any_scope = True
@@ -521,11 +575,14 @@ class Namer:
                     if hit is not None:
                         if hit.get("state") == ACTIVE:
                             ids.add(hit["id"])
-                        else:
+                        elif isinstance(hit.get("state"), str) and hit.get("state"):
                             reasons.append(("server_not_active", reason_text("server_not_active", 1)))
-                    else:
-                        blocked = False
-                        reasons.append(("servers_unavailable", reason_text("servers_unavailable", 1)))
+                        else:
+                            reasons.append(("servers_unavailable", reason_text("servers_unavailable", 1)))
+                    elif e["server_id"] in self.deleted_ids:
+                        pass                       # F6: a deleted server is not enrolled; the rule reaches nothing there
+                    elif not self.team_ok or e["server_id"] in self.missing_ids:
+                        reasons.append(("servers_unavailable", reason_text("servers_unavailable", 1 if self.team_ok else None)))
                 elif "labels" in e:
                     pairs = [tuple(p) for p in e["labels"]]
                     texts.append(f"{word} labeled " + ", ".join(f"{k}={v}" for k, v in pairs))
@@ -631,8 +688,8 @@ class Namer:
                 vals = _domain_values(a)
                 if vals:
                     domain_known[a["id"]] = vals
-                elif any(h.lower() in wanted_domains_f for h in _domain_hints(a)):
-                    no_domain.add(a["id"])
+                elif isinstance(a.get("id"), str):
+                    no_domain.add(a["id"])           # no domain field: the scan cannot tell whether it is in the wanted domain
         name_cases = (True,) if (cond and fmt == "STARTS_WITH") else (False, True)
 
         def name_match(text, fold):
@@ -667,6 +724,7 @@ class Namer:
                             s = c if c is not None else d
                         readings[(field, ncase, dcase, combo)] = s
         union_all = frozenset().union(*readings.values())
+        union_cond = frozenset().union(*cond_sets.values()) if cond_sets else frozenset()
         bad_type = {i for i in union_all if by_id[i].get("account_type") not in (INDIVIDUAL, SHARED)}
         if bad_type:
             extra_rows.append(not_named("account_type_unreadable", heading, rule_text, count=len(bad_type)))
@@ -676,6 +734,8 @@ class Namer:
             typed[key + ("individual",)] = frozenset(i for i in s if by_id[i].get("account_type") == INDIVIDUAL)
             typed[key + ("any",)] = s
         agreed, differing = agreement(typed, ("field", "name_case", "domain_case", "combo", "type"))
+        if cond:
+            no_domain &= union_cond                  # with a name condition too, only an account that matches by name could be in doubt
         if no_domain:
             extra_rows.append(not_named("domain_unreadable", heading, rule_text, count=len(no_domain), n=len(no_domain)))
         if agreed is None:
@@ -695,8 +755,11 @@ class Namer:
         accounts = list(by_id.values())
         name_counts = self._name_counts(accounts)
         inside = [by_id[i] for i in matched if by_id[i].get("resource_group_id") == policy_rg_id]
-        outside = len(matched) - len(inside)
+        no_group = sum(1 for i in matched if not isinstance(by_id[i].get("resource_group_id"), str) or not by_id[i].get("resource_group_id"))
+        outside = len(matched) - len(inside) - no_group
         rows, notes = [], list(extra_rows)
+        if no_group:
+            notes.append(not_named("accounts_unavailable", heading, rule_text, count=no_group, kind=None, text="the scan could not read which resource group these accounts are in."))
         unconfirmed, unread_owner = 0, 0
         for a in sorted(inside, key=lambda a: ((a.get("account_name") or "").lower(), a["id"])):
             if owner_split and a.get("account_type") == INDIVIDUAL:
@@ -705,7 +768,10 @@ class Namer:
                 if mu and status not in OWNED_STATUSES:
                     unconfirmed += 1
                     continue
-                if mu and status in OWNED_STATUSES and isinstance(mu.get("id"), str) and mu["id"] not in self.users and not self.users_complete:
+                if mu and status in OWNED_STATUSES and not isinstance(mu.get("id"), str):
+                    unread_owner += 1             # a confirmed match with no person id: the scan cannot say who
+                    continue
+                if mu and status in OWNED_STATUSES and mu["id"] not in self.users and not self.users_complete:
                     unread_owner += 1
                     continue
             row = self._ad_row(a, rule_text, matched_by(a), sub_label(a), name_counts, policy_groups)
@@ -746,7 +812,8 @@ class Namer:
         if names is not None and not sh.get("names_ok", True):
             notes.append(not_named("unsupported_selector", h, rule_text))
             names = None
-        no_domain_total = set()
+        if names and domains:
+            return self._shared_both(by_id, names, domains, policy_rg_id, policy_groups, rule_text, scope, rows, notes, standing)
         if names:
             fields_by_id = {i: self._match_fields(a) for i, a in by_id.items()}
             differ_names, differ_codes = [], []
@@ -792,7 +859,7 @@ class Namer:
                 vals = _domain_values(a)
                 if vals:
                     dom_vals[i] = vals
-                elif any(x.lower() in wanted_f for x in _domain_hints(a)):
+                else:
                     no_domain.add(i)
             for fold in (False, True):
                 w = wanted_f if fold else wanted
@@ -818,6 +885,58 @@ class Namer:
                                               lambda a: (_domain_values(a) or [None])[0], owner_split=False)
                 rows.extend(r)
                 notes.extend(n)
+        return rows, notes, standing
+
+    def _shared_both(self, by_id, names, domains, policy_rg_id, policy_groups, rule_text, scope, rows, notes, standing):
+        """A shared rule with names AND domains: read as both together and as either, and named only when every reading agrees (O1 for shared rules)."""
+        fields_by_id = {i: self._match_fields(a) for i, a in by_id.items()}
+        heading = f"Shared accounts named {', '.join(names)} in {', '.join(domains)}"
+        any_match = set()
+        by_name = {}                                 # (field, fold) -> every account any of the names matches
+        for name in names:
+            union = set()
+            for field in ("account_name", "sam_account_name", "upn_local"):
+                for fold in (False, True):
+                    n = name.lower() if fold else name
+                    hit = {i for i, f in fields_by_id.items() if f[field] is not None and (f[field].lower() if fold else f[field]) == n}
+                    by_name.setdefault((field, fold), set()).update(hit)
+                    union |= hit
+            if not union:
+                standing.append({"kind": "standing_name", "name": name, "heading": f"Shared accounts named {name}", "rule_text": rule_text,
+                                 "note": "No account with this name in the latest scan. Matches every shared account with this name, including ones added later.",
+                                 **({"scope_text": scope["text"]} if scope else {}), **({"scope_set": scope["set_id"]} if scope and scope["set_id"] else {})})
+            any_match |= union
+        dom_vals = {i: _domain_values(a) for i, a in by_id.items()}
+        no_domain = {i for i, v in dom_vals.items() if not v} & any_match
+        wanted, wanted_f = set(domains), {d.lower() for d in domains}
+        by_dom = {fold: {i for i, v in dom_vals.items() if v and any((x.lower() if fold else x) in (wanted_f if fold else wanted) for x in v)} for fold in (False, True)}
+        bad = {i for i in any_match | by_dom[False] | by_dom[True] if by_id[i].get("account_type") not in (INDIVIDUAL, SHARED)}
+        if bad:
+            notes.append(not_named("account_type_unreadable", heading, rule_text, count=len(bad)))
+        readings = {}
+        for (field, nfold), n_ids in by_name.items():
+            for dfold, d_ids in by_dom.items():
+                for combo in ("and", "or"):
+                    base = (n_ids & d_ids) if combo == "and" else (n_ids | d_ids)
+                    base = base - bad
+                    readings[(field, nfold, dfold, combo, "shared")] = frozenset(i for i in base if by_id[i].get("account_type") == SHARED)
+                    readings[(field, nfold, dfold, combo, "any")] = frozenset(base)
+        if no_domain:
+            notes.append(not_named("domain_unreadable", heading, rule_text, count=len(no_domain), n=len(no_domain)))
+        if not readings:
+            return rows, notes, standing
+        agreed, differing = agreement(readings, ("field", "name_case", "domain_case", "combo", "type"))
+        if agreed is None:
+            codes = [{"field": "name_field_open", "name_case": "name_case_open", "domain_case": "domain_case_open",
+                      "combo": "name_domain_combination_open", "type": "account_type_open"}[d] for d in differing]
+            row = not_named(codes[0], heading, rule_text)
+            row["reason"] = _join_reasons([(c, reason_text(c, kind="individual" if c == "account_type_open" else None)) for c in codes])
+            notes.append(row)
+        else:
+            r, n, _e = self._account_rows(agreed, by_id, policy_rg_id, policy_groups, heading, rule_text, scope, "shared", [], lambda a: "name",
+                                          lambda a: (_domain_values(a) or [None])[0], owner_split=False)
+            rows.extend(r)
+            notes.extend(n)
         return rows, notes, standing
 
     def _listed(self, names, accounts, rule_text, scope):
@@ -933,7 +1052,8 @@ class Namer:
         rule_text = inp.get("rule_text") or ""
         heading = self.heading_for(inp)
         t = inp.get("type")
-        if inp.get("broken"):
+        if inp.get("broken") or inp.get("altered"):
+            # a selector that was changed on its way in (a credential-shaped value, an unknown key) is never named, never empty, never a standing row
             return [not_named("unsupported_selector", heading, rule_text)], None
         if t == "server_label":
             pairs = [tuple(p) for p in inp.get("labels") or []]

@@ -621,3 +621,101 @@ def test_a_model_from_the_scan_is_stored_and_every_stored_value_survives():
     import audit_store
     assert json.dumps(stored["server_sets"], sort_keys=True) == json.dumps(model["server_sets"], sort_keys=True)
     assert len(engine.canonical_model_json(stored)) > 0 and audit_store.opa_model_counts(stored)["servers"] == 2
+
+
+# ---- round 1 of the reviews -----------------------------------------------------------------------------------------------------------------
+def test_an_altered_or_unknown_selector_is_never_named_empty_or_standing():
+    ids = Ids()
+    nm = namer([server(ids, "srv-a", {"env": "prod"})], ad=[ad_account(ids, "x", account_type="SHARED", status="NO MATCH")], db=[db_account(ids, "dbuser")])
+    # an unknown key, at the top and deep inside
+    for sel in ({"server_selector": {"labels": {"env": "dev"}}, "surprise": 1}, {"server_selector": {"labels": {"env": "dev"}, "extra": 1}}):
+        rows, empty = resolve(nm, "server_label", sel)
+        assert codes(rows) == ["unsupported_selector"] and not empty
+    # a credential-shaped name in a shared-by-name rule: not a standing row for "[redacted]"
+    rows, empty = resolve(nm, "active_directory", ad_selector(names=[JWT]))
+    assert codes(rows) == ["unsupported_selector"] and "standing_name" not in kinds(rows) and not empty
+    # a database rule whose conditions are not a list: not "matches nothing"
+    rows, empty = resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": {"unexpected": True}})
+    assert codes(rows) == ["unsupported_selector"] and not empty
+    rows, empty = resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": ["text"]})
+    assert codes(rows) == ["unsupported_selector"] and not empty
+    # an absent or empty list is F8
+    assert resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}]})[1]
+    # the keys real selectors carry are known
+    rows, _ = resolve(nm, "server_label", {"server_selector": {"labels": {"env": "prod"}}, "account_selector_type": "none", "account_selector": {"_type": "none"}})
+    assert codes(rows) == []
+
+
+def test_shared_names_and_domains_are_read_as_both_and_as_either():
+    ids = Ids()
+    accts = [ad_account(ids, "ops", domain="a.test", account_type="SHARED", status="NO MATCH"), ad_account(ids, "tools", domain="a.test", account_type="SHARED", status="NO MATCH")]
+    nm = namer(ad=accts)
+    rows, _ = resolve(nm, "active_directory", ad_selector(names=["ops"], shared_domains=["a.test"]))
+    assert "name_domain_combination_open" in codes(rows) and [r for r in rows if r["kind"] == "resolved"] == []
+    same = namer(ad=[ad_account(ids, "ops", domain="a.test", account_type="SHARED", status="NO MATCH")])
+    rows, _ = resolve(same, "active_directory", ad_selector(names=["ops"], shared_domains=["a.test"]))
+    assert codes(rows) == [] and [r["account_name"] for r in rows if r["kind"] == "resolved"] == ["ops"]
+
+
+def test_a_deleted_scope_server_is_ignored_and_an_unread_one_is_counted():
+    ids = Ids()
+    live, gone = server(ids, "win-live", rg="rg-a"), server(ids, "win-gone", rg="rg-a", deleted="2026-11-01T00:00:00Z")
+    accts = [ad_account(ids, "shared-x", account_type="SHARED", status="NO MATCH")]
+    nm = namer([live, gone], ad=accts)
+    scope = [{"selector_type": "individual_server", "selector": {"server": {"id": gone["id"], "name": "win-gone"}}}, {"selector_type": "individual_server", "selector": {"server": {"id": live["id"], "name": "win-live"}}}]
+    rows, _ = resolve(nm, "active_directory", ad_selector(specific=["shared-x"], servers=scope))
+    row = next(r for r in rows if r["kind"] == "resolved")
+    assert nm.sets[row["scope_set"]] == [live["id"]] and "scope_reason" not in row          # F6: nothing to say about the deleted one
+    hidden = {"id": ids(), "labels": {}, "state": "ACTIVE"}
+    nm2 = namer([live], ad=accts, team=[{"id": live["id"], "labels": {}, "state": "ACTIVE"}, hidden])
+    scope2 = [{"selector_type": "individual_server", "selector": {"server": {"id": hidden["id"], "name": "x"}}}]
+    row = next(r for r in resolve(nm2, "active_directory", ad_selector(specific=["shared-x"], servers=scope2))[0] if r["kind"] == "resolved")
+    assert row["scope_reason"]["code"] == "servers_unavailable"
+
+
+def test_two_labels_that_differ_only_in_case_both_count_and_a_missing_state_is_not_not_active():
+    ids = Ids()
+    a = server(ids, "srv-a", {"Env": "prod", "env": "dev"})
+    nm = namer([a])
+    rows, _ = resolve(nm, "server_label", label_rule(env="prod"))
+    assert codes(rows) == ["label_case_open"]                   # the folded reading finds it; it is not "matches nothing"
+    rows, empty = resolve(namer([server(ids, "srv-b", {"Env": "dev", "env": "prod"})]), "server_label", label_rule(env="dev"))
+    assert not empty
+    nostate = server(ids, "srv-c", {"env": "prod"}, state=None)
+    rows, _ = resolve(namer([nostate]), "server_label", label_rule(env="prod"))
+    assert codes(rows) == ["servers_unavailable"] and "not active" not in json.dumps(rows)
+
+
+def test_accounts_without_a_domain_or_a_group_or_an_owner_id_are_counted_not_dropped():
+    ids = Ids()
+    no_domain = ad_account(ids, "svc-a", domain=None, owner="u1", upn=None)
+    rows, _ = resolve(namer(ad=[no_domain], users=[user("u1")]), "active_directory", ad_selector(domains=["a.test"]))
+    assert codes(rows) == ["domain_unreadable"]
+    no_group = ad_account(ids, "svc-b", owner="u1")
+    no_group["resource_group_id"] = None
+    rows, _ = resolve(namer(ad=[no_group], users=[user("u1")]), "active_directory", ad_selector(condition=("STARTS_WITH", "svc")))
+    assert codes(rows) == ["accounts_unavailable"] and "resource_group_scope_open" not in codes(rows)
+    no_id = ad_account(ids, "svc-c")
+    no_id["matched_user"] = {"name": "Someone"}
+    rows, _ = resolve(namer(ad=[no_id]), "active_directory", ad_selector(condition=("STARTS_WITH", "svc")))
+    assert codes(rows) == ["owner_unreadable"]
+
+
+def test_no_match_with_a_named_person_is_unconfirmed_and_a_plain_no_match_has_no_owner():
+    ids = Ids()
+    odd = ad_account(ids, "svc-a", status="NO MATCH", owner="u1")
+    rows, _ = resolve(namer(ad=[odd], users=[user("u1")]), "active_directory", ad_selector(condition=("STARTS_WITH", "svc")))
+    assert codes(rows) == ["owner_match_open"] and [r for r in rows if r["kind"] == "resolved"] == []
+    assert "owner_match_open" in _fact("F7")["scope"]
+
+
+def test_a_credential_shaped_label_on_an_unread_server_is_cleaned_in_the_naming_inputs():
+    ids = Ids()
+    read = server(ids, "srv-a", {"env": "prod"})
+    secret_server = {"id": ids(), "labels": {"note": JWT}, "state": "ACTIVE"}
+    nm = namer([read], team=[{"id": read["id"], "labels": {"env": "prod"}, "state": "ACTIVE"}, secret_server])
+    kept = nm.missing_servers_input()
+    assert kept[0]["labels"] == {"note": "[redacted]"} and nm.altered_missing_ids == {secret_server["id"]}
+    model = {"naming_inputs": {"missing_servers": kept, "touched_server_ids": sorted(nm.altered_missing_ids), "rules": {}}}
+    stored, _hits = engine.redact_model_for_storage_report(model)
+    assert JWT not in json.dumps(stored)

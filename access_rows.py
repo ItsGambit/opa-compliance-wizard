@@ -5,17 +5,21 @@ A rule's `resolutions` hold five kinds of row (selector_naming.py): resolved, se
 looks at `resolutions` directly would miss every server a label rule reaches. Every reader goes through `rule_rows` / `rule_counts` here
 (Python) or `utils/ruleResources.ts` (the browser). tests/test_access_rows_guard_5680.py fails on a direct read anywhere else."""
 
-_INDEX_CACHE = {"key": None, "by_id": None}
+_CACHE = None          # (key, servers list, {id: server}): replaced as one tuple, so a reader on another thread never sees half of it
 
 
 def _server_index(model):
+    """{server id: server} for the model's servers. One entry is cached (keyed by the list itself and its length, the list kept alive so its id cannot be
+    reused); a thread that finds another model's entry builds its own and never mutates a shared one."""
+    global _CACHE
     servers = model.get("servers") if isinstance(model, dict) else None
     key = (id(servers), len(servers) if isinstance(servers, list) else 0)
-    if _INDEX_CACHE["key"] != key or _INDEX_CACHE["by_id"] is None:
-        _INDEX_CACHE["by_id"] = {s["id"]: s for s in servers or [] if isinstance(s, dict) and isinstance(s.get("id"), str)}
-        _INDEX_CACHE["key"] = key
-        _INDEX_CACHE["servers"] = servers          # keeps the list alive, so its id cannot be reused by another list while cached
-    return _INDEX_CACHE["by_id"]
+    cached = _CACHE
+    if cached is not None and cached[0] == key and cached[1] is servers:
+        return cached[2]
+    by_id = {s["id"]: s for s in servers or [] if isinstance(s, dict) and isinstance(s.get("id"), str)}
+    _CACHE = (key, servers, by_id)
+    return by_id
 
 
 def server_index(model):

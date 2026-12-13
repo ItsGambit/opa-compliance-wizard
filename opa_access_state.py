@@ -108,15 +108,14 @@ def _resource_entries(model):
     scan gives the same chunks."""
     seen = {}
 
-    def put(rid, kind, name, project_id=None, project_name=None, resource_group_id=None, account_type=None, owner=None, owner_is_principal=None):
+    def put(rid, kind, name, project_id=None, project_name=None, resource_group_id=None, account_type=None, owner=None):
         if isinstance(rid, str) and rid and rid not in seen:
             seen[rid] = {"id": rid, "kind": kind if isinstance(kind, str) else None, "name": name if isinstance(name, str) else None,
                          "project_id": project_id if isinstance(project_id, str) else None,
                          "project_name": project_name if isinstance(project_name, str) else None,
                          "resource_group_id": resource_group_id if isinstance(resource_group_id, str) else None}
             if account_type in ("INDIVIDUAL", "SHARED"):       # 5.68.0: an individual account is reachable only by its owner (none: by nobody)
-                seen[rid].update({"account_type": account_type, "owner_user_id": owner if isinstance(owner, str) else None,
-                                  "owner_is_principal": owner_is_principal if isinstance(owner_is_principal, bool) else None})
+                seen[rid].update({"account_type": account_type, "owner_user_id": owner if isinstance(owner, str) else None})
 
     for rg in _dicts(model.get("resource_groups")):
         put(rg.get("id"), "resource_group", rg.get("name"))
@@ -127,7 +126,7 @@ def _resource_entries(model):
     for r in resolved:
         label = r.get("name") or r.get("account_name") or r.get("server_name")
         put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"), r.get("resource_group_id"),
-            account_type=r.get("account_type"), owner=r.get("owner"), owner_is_principal=r.get("owner_is_principal"))
+            account_type=r.get("account_type"), owner=r.get("owner"))
     for sv in _dicts(model.get("servers")):      # 5.62.2: a server no policy reaches is sealed too, so the map can find it and say "no configured path"
         put(sv.get("id"), "individual_server", sv.get("hostname"), sv.get("project_id"), sv.get("project_name"), sv.get("resource_group_id"))
     return [seen[k] for k in sorted(seen)]

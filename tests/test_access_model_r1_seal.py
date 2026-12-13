@@ -83,7 +83,7 @@ def test_a_resource_entry_carries_the_owner_of_an_individual_account(db):
     model, _s, accounts = world()
     entries = {e["id"]: e for e in oas._resource_entries(model)}
     mine, orphan = entries[accounts[0]["id"]], entries[accounts[1]["id"]]
-    assert mine["account_type"] == "INDIVIDUAL" and mine["owner_user_id"] == "u1" and mine["owner_is_principal"] is True
+    assert mine["account_type"] == "INDIVIDUAL" and mine["owner_user_id"] == "u1" and "owner_is_principal" not in mine
     assert orphan["owner_user_id"] is None and orphan["account_type"] == "INDIVIDUAL"
 
 
