@@ -5,7 +5,7 @@ accounts). This module turns each selector into the resources it reaches, from d
 or Okta.
 
 The one rule: a selector is named only when every reading the open questions allow gives the same set. Where they differ the part
-that differs is one "Not named" row with a code and a reason; nothing is ever offered as a candidate. Two parts are named
+that differs is one "Not named" row with a code and a reason; nothing is ever guessed. Two parts are named
 partially because the scan holds the data to do it exactly: an account selector whose policy has a resource group (the accounts
 inside the group are named, the others are counted), and a label rule when some servers could not be read (the servers that were
 read are named, the others are counted).

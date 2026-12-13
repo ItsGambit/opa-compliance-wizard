@@ -448,3 +448,27 @@ def test_a_bad_max_bytes_setting_is_logged_once_and_ignored(monkeypatch, capsys,
     assert ep.configured_max_bytes() == 12345
     monkeypatch.delenv("OPA_EVIDENCE_MAX_BYTES")
     assert ep.configured_max_bytes() == ep.DEFAULT_MAX_BYTES
+
+
+def test_a_package_built_with_format_3_snapshots_in_the_period_verifies_and_says_how_they_were_counted(store, tmp_path):
+    """5.68.0: sealed OPA access snapshots of map format 3 (server sets, owners) and one from before the naming rules sit in the archive; the real builder
+    makes a package, the real verifier passes it, and the cover sheet names the naming-rules version of each."""
+    import opa_access_state as oas
+    from test_access_model_r1_seal import world
+    build_archive(ENV)
+    model, _servers, _accounts = world()
+    items, meta = oas.build_items(model)
+    when = day(-5, 8).strftime("%Y-%m-%dT%H:%M:%SZ")
+    audit_store.record_config_snapshot(ENV, oas.KIND, items, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=dict(meta, map_format=oas.MAP_FORMAT), captured_at=when)
+    old_items = [(k, ({kk: vv for kk, vv in o.items() if kk not in ("naming_rules_version", "map_format")} if k == "summary:counts" else o)) for k, o in items if not k.startswith("server_set:")]
+    audit_store.record_config_snapshot(ENV, oas.KIND, old_items, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=dict(meta, map_format=2),
+                                       captured_at=day(-8, 8).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    dest, _result = build(tmp_path)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    code, out = run_verifier(dest, empty)
+    assert code == 0 and out.rstrip().splitlines()[-1].startswith("RESULT: PASS"), out
+    files, _names = read_zip(dest)
+    cover = files["cover-sheet.html"].decode("utf-8")
+    assert "counted by naming rules version 2" in cover and "sealed before naming rules version 2" in cover
+    assert "can show less access than OPA gave" in cover

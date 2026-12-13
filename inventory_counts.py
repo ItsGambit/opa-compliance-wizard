@@ -202,8 +202,11 @@ def series_summary(environment_id, as_of=None, now=None):
             "delta_7d": _delta(pts, latest_t, latest_c, 7), "delta_30d": _delta(pts, latest_t, latest_c, 30),
             "points": [{"t": t, "count": c} for t, c in _thin(pts)],
         })
+    import opa_access_state
     return {"state": "ok", "series": out, "snapshots": len(rows["snapshots"]), "latest": latest_at,
-            "problems": (rows["snapshots"][-1].get("meta") or {}).get("problems", [])}
+            "problems": (rows["snapshots"][-1].get("meta") or {}).get("problems", []),
+            # 5.68.0: the date from which access is counted by the new naming rules; figures before it were counted by the earlier ones
+            "naming_rules_since": opa_access_state.naming_rules_since(environment_id)}
 
 
 def _order(key):

@@ -7,9 +7,9 @@ import opa_access_state as oas
 def test_the_cover_text_names_the_naming_rules_version_and_the_pre_upgrade_note():
     assert "No sealed OPA access snapshot" in evidence_package._access_rules_text({"total": 0, "by_version": {}})
     text = evidence_package._access_rules_text({"total": 3, "by_version": {2: 1, 0: 2}})
-    assert "counted by naming rules version 2" in text and "2 sealed before naming rules version 2" in text and "show less access than OPA gave" in text
+    assert "counted by naming rules version 2" in text and "2 sealed before naming rules version 2" in text and "can show less access than OPA gave" in text and "every member of the granting group" in text
     only_new = evidence_package._access_rules_text({"total": 1, "by_version": {2: 1}})
-    assert "show less access" not in only_new
+    assert "less access" not in only_new
 
 
 def test_the_period_reader_counts_snapshots_by_version(tmp_audit_store):

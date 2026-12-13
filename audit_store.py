@@ -2709,8 +2709,8 @@ def diff_config_snapshots(environment_id, older_id, newer_id):
             return (version if isinstance(version, int) else 0, fmt if isinstance(fmt, int) else 0)
         if counting(a, before) != counting(b, after):
             out["counting_rules_changed"] = True
-            out["counting_rules_note"] = ("Counting rules changed between these snapshots (label rules across resource groups, individual account owners); "
-                                          "differences in reached servers may come from that change.")
+            out["counting_rules_note"] = ("Counting rules changed between these snapshots: server counts for label rules in other resource groups, and individual Active Directory "
+                                          "accounts (now counted for their owner only). Differences in reached servers and accounts can come from that change.")
     return out
 
 

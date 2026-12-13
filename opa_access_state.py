@@ -274,6 +274,18 @@ def build_items(model):
     return items, meta
 
 
+def naming_rules_since(environment_id):
+    """The date (YYYY-MM-DD, UTC) of the first sealed access snapshot counted by the 5.68.0 naming rules (naming_rules_version 2 or more), or None when
+    there is none yet. Figures dated before it were counted by the earlier rules."""
+    conn = audit_store._get_connection()
+    row = conn.execute(
+        "SELECT MIN(s.captured_at) AS first FROM config_snapshots s JOIN config_snapshot_items i ON i.snapshot_id = s.snapshot_id AND i.environment_id = s.environment_id "
+        "WHERE s.environment_id = ? AND s.kind = ? AND s.status = 'ok' AND i.item_key = 'summary:counts' AND json_extract(i.json, '$.naming_rules_version') >= 2",
+        (environment_id, KIND)).fetchone()
+    first = row["first"] if row else None
+    return first[:10] if isinstance(first, str) and len(first) >= 10 else None
+
+
 def map_format_of(snapshot):
     """The map format a sealed snapshot carries (0 when it predates the number)."""
     meta = snapshot.get("meta") if isinstance(snapshot, dict) else None

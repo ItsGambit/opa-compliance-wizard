@@ -1303,7 +1303,7 @@ def _map_data(index):
         # A past date: nothing is completed from the scan and nothing is due for it.
         return {"format": index.sealed_format, "current_format": oas.MAP_FORMAT, "older_snapshot": old, "names_sealed": index.sealed_names, "names_from_scan": False,
                 "scan_at": None, "hierarchy_known": index.has_hierarchy, "seal_on_next_scan": False, "next_seal_at": None, "naming_rules_version": index.naming_rules_version,
-                "before_naming_rules": index.naming_rules_version < 2}
+                "before_naming_rules": index.naming_rules_version < 2, "naming_rules_since": oas.naming_rules_since(index.environment_id)}
     if sealed and isinstance(sealed.get("captured_at"), str):
         try:
             when = audit_store._canonical_published(sealed["captured_at"])
@@ -1313,7 +1313,7 @@ def _map_data(index):
     return {"format": index.sealed_format, "current_format": oas.MAP_FORMAT, "older_snapshot": old, "names_sealed": index.sealed_names,
             "names_from_scan": old and bool(index.scan_res), "scan_at": index.scan_at, "hierarchy_known": index.has_hierarchy,
             "seal_on_next_scan": old, "next_seal_at": next_at, "naming_rules_version": index.naming_rules_version,
-            "before_naming_rules": bool(sealed) and index.naming_rules_version < 2}
+            "before_naming_rules": bool(sealed) and index.naming_rules_version < 2, "naming_rules_since": oas.naming_rules_since(index.environment_id)}
 
 
 def okta_state(index):

@@ -228,6 +228,10 @@ def _wrap(text, indent=""):
     return textwrap.fill(text, width=78, initial_indent=indent, subsequent_indent=indent)
 
 
+ACCESS_FIGURES_NOTE = ("Figures from before 5.68.0 can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed) "
+                       "and showed each individual Active Directory account for every member of the granting group, not only its owner.")
+
+
 def _access_rules_text(info):
     """The cover sheet's words on how the access snapshots of the period were counted (5.68.0)."""
     if not info or not info.get("total"):
@@ -236,8 +240,7 @@ def _access_rules_text(info):
     parts = [f"{n} counted by naming rules version {v}" if v else f"{n} sealed before naming rules version 2" for v, n in sorted(by_version.items(), reverse=True)]
     text = f"OPA access snapshots in the period: {info['total']} ({'; '.join(parts)})."
     if by_version.get(0):
-        text += (" Before version 2, the product did not list the servers a label rule reached when the rule reached servers in more than one resource group, "
-                 "so snapshots sealed before it show less access than OPA gave.")
+        text += " " + ACCESS_FIGURES_NOTE + " Re-export access reviews made from them."
     return text
 
 

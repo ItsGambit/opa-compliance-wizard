@@ -9,29 +9,40 @@ REPO = Path(__file__).resolve().parent.parent
 WORDS = re.compile(r"possibly|possible match|candidate names|inferred|match_note|probably|\(deleted\)|may have been", re.IGNORECASE)
 CANDIDATES = re.compile(r"\bcandidates?\b", re.IGNORECASE)
 
-# file -> (reason). A comment or a different feature, not the Access Explorer's naming.
-EXEMPT = {
-    "frontend/src/utils/accessStatus.ts": "a comment: a status is never inferred",
-    "frontend/src/components/ServiceAccountsDashboard.tsx": "service accounts: a delete is never inferred, said in the page's own words",
-    "frontend/src/utils/oktaAdmins.ts": "the Okta admins cross-check lists candidates for review, a different report",
-    "frontend/src/components/OktaAdminsReport.tsx": "the Okta admins cross-check lists candidates for review, a different report",
-    "frontend/src/components/CrossChecks.tsx": "the lifecycle cross-check lists candidates for review, a different report",
-    "frontend/src/components/OktaAppsPoliciesReport.tsx": "the Okta apps report names review candidates and a deleted group, a different report",
-    "frontend/src/utils/reportExports.ts": "report wording outside the Access Explorer",
-    "frontend/src/types/index.ts": "comments on other reports' fields (never inferred ...)",
-    "frontend/src/api/client.ts": "a comment: an environment name that is possibly null (a type note)",
-    "frontend/src/components/UpdateCheckForm.tsx": "the update channel: release candidates are builds, not guesses",
-    "frontend/src/components/UpdatesPage.tsx": "the update channel: release candidates are builds, not guesses",
-    "frontend/src/components/changeHistory/ExportInfoDialog.tsx": "Change history: events just outside a window are labelled as such, a different feature",
-    "frontend/src/components/changeHistory/ObjectHistory.tsx": "Change history: the event-margin labelling, a different feature",
-    "frontend/src/utils/changeHistory.ts": "Change history: the event-margin labelling, a different feature",
-    "frontend/src/components/explorer/UserDetail.tsx": "the Okta lifecycle flag on a person: a candidate for review, the cross-check's own wording",
-    "frontend/src/utils/accessEvidence.ts": "the stored Okta lookup has no account for a person added since it ran: a statement about the lookup, not a resource name",
-    "frontend/src/utils/pageMeta.ts": "the cross-checks page subtitle",
-    "frontend/src/utils/refresh.ts": "a variable name in the refresh status logic",
-    "frontend/src/utils/overview.ts": "the Overview's change-since note: never inferred",
-    "frontend/src/components/Overview.tsx": "the Overview's own wording about Okta data, not the Access Explorer",
+# (file, a piece of the line) -> reason. A different feature, a comment, or a statement about a lookup, never a resource name: each use is listed, so a new one fails.
+EXEMPT_LINES = {
+    ("frontend/src/api/client.ts", "possibly null"): "a type note: an environment name that is possibly null",
+    ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
+    ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
+    ("frontend/src/components/changeHistory/ExportInfoDialog.tsx", "System Log events"): "Change history: events just outside a window, a different feature",
+    ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Events up to 5 minutes"): "Change history: the event-margin labelling, a different feature",
+    ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Probably belongs to"): "Change history: the event-margin labelling, a different feature",
+    ("frontend/src/utils/changeHistory.ts", "probably belong"): "Change history: the event-margin labelling, a different feature",
+    ("frontend/src/components/explorer/UserDetail.tsx", "candidate for review"): "the Okta lifecycle flag on a person: the cross-check's own wording",
+    ("frontend/src/utils/accessEvidence.ts", "may have been added since it ran"): "a statement about the stored Okta lookup, not a resource name",
+    ("frontend/src/utils/pageMeta.ts", "Candidates for review"): "the cross-checks page subtitle",
+    ("frontend/src/utils/refresh.ts", "candidates"): "a variable name in the refresh status logic",
+    ("frontend/src/utils/accessStatus.ts", "inferred"): "a comment: a status is never inferred",
+    ("frontend/src/components/ServiceAccountsDashboard.tsx", "never inferred"): "service accounts: a delete is never inferred, said in the page's own words",
+    ("frontend/src/utils/oktaAdmins.ts", "candidates"): "the Okta admins cross-check lists candidates for review, a different report",
+    ("frontend/src/components/OktaAdminsReport.tsx", "candidates"): "the Okta admins cross-check lists candidates for review, a different report",
+    ("frontend/src/components/CrossChecks.tsx", "candidates"): "the lifecycle cross-check lists candidates for review, a different report",
+    ("frontend/src/components/OktaAppsPoliciesReport.tsx", "candidate"): "the Okta apps report names review candidates, a different report",
+    ("frontend/src/components/OktaAppsPoliciesReport.tsx", "(deleted)"): "a deleted Okta group labelled as Okta reports it, a different report",
+    ("frontend/src/utils/reportExports.ts", "candidate"): "report wording outside the Access Explorer",
+    ("frontend/src/types/index.ts", "never inferred"): "comments on other reports' fields",
+    ("frontend/src/types/index.ts", "possibly meaning"): "a comment on the access evidence field",
+    ("frontend/src/utils/overview.ts", "never inferred"): "the Overview's change-since note",
+    ("frontend/src/utils/overview.ts", "candidates for review"): "the leadership export's cross-checks heading",
+    ("frontend/src/components/Overview.tsx", "candidate"): "the Overview's wording about Okta data, not the Access Explorer",
+    ("frontend/src/components/Overview.tsx", "never inferred"): "the Overview's wording about Okta data, not the Access Explorer",
 }
+# the Python wording a person reads: the resolver's reasons, the map's notes, the evidence cover, the export notes
+PYTHON_WORDING = ["selector_naming.py", "access_rows.py", "opa_access_state.py", "evidence_package.py", "server/evidence_templates/cover-sheet.html"]
+
+
+def _exempt(rel, line):
+    return any(rel == f and piece.lower() in line.lower() for (f, piece) in EXEMPT_LINES)
 
 
 def _sources():
@@ -42,20 +53,26 @@ def _sources():
 
 
 def test_no_screen_source_carries_a_guess_word_outside_the_listed_exemptions():
-    bad = []
+    bad, used = [], set()
     for rel, text in _sources():
-        if rel in EXEMPT:
-            continue
         for number, line in enumerate(text.splitlines(), 1):
-            if WORDS.search(line) or (CANDIDATES.search(line) and "candidates for review" not in line):
+            if WORDS.search(line) or CANDIDATES.search(line):
+                if _exempt(rel, line):
+                    used |= {k for k in EXEMPT_LINES if k[0] == rel and k[1].lower() in line.lower()}
+                else:
+                    bad.append(f"{rel}:{number}")
+    assert bad == []
+    assert used == set(EXEMPT_LINES), set(EXEMPT_LINES) - used       # an exemption nothing needs any more is removed
+
+
+def test_the_exemptions_have_a_reason_and_the_python_wording_is_clean():
+    assert all(reason for reason in EXEMPT_LINES.values())
+    bad = []
+    for rel in PYTHON_WORDING:
+        for number, line in enumerate((REPO / rel).read_text(encoding="utf-8").splitlines(), 1):
+            if WORDS.search(line) or CANDIDATES.search(line):
                 bad.append(f"{rel}:{number}")
     assert bad == []
-
-
-def test_the_exemptions_are_real_and_have_a_reason():
-    assert all(reason for reason in EXEMPT.values())
-    for rel in EXEMPT:
-        assert (REPO / rel).exists(), rel
 
 
 def test_the_resolver_never_words_a_reason_as_a_guess():
