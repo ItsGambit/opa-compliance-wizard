@@ -201,3 +201,37 @@ def test_a_snapshot_from_before_the_upgrade_carries_the_pre_upgrade_note(db):
     am.clear_cache()
     index = am.get_index(ENV)
     assert index.naming_rules_version == 0 and am._map_data(index)["before_naming_rules"] is True
+
+
+# ---- the consistency rule (§9 / §10.5) ----------------------------------------------------------------------------------------------
+def test_one_person_one_resource_the_map_effective_access_and_who_can_reach_agree_through_a_pushed_group(db):
+    """An individual account owned by Alex, reached through the Engineering group that an Okta group is pushed to: Alex reaches it, no other member does,
+    and "who can reach it" lists Alex and nobody else, through the direct members of the group and through the pushed Okta group alike."""
+    from access_map_fixture import ENV as MAP_ENV, model as map_model, seal as seal_map, seal_okta
+    scan = map_model()
+    account = {"kind": "resolved", "id": "ad-own", "name": "svc-alex@example.test", "resource_kind": "individual_active_directory_account", "project_id": "pr1",
+               "project_name": "data-platform", "account_type": "INDIVIDUAL", "owner": "ou-alex", "owner_in_scan": True, "owner_is_principal": True}
+    orphan = dict(account, id="ad-none", name="svc-none@example.test", owner=None, owner_in_scan=None, owner_is_principal=None)
+    scan["policies"][0]["rules"][0]["resolutions"] = scan["policies"][0]["rules"][0]["resolutions"] + [account, orphan]
+    seal_map(env=MAP_ENV, scan=scan)
+    seal_okta(env=MAP_ENV)
+    am.clear_cache()
+    members = ["ou-alex", "ou-sam", "ou-lee"]                      # the people of g-eng in the fixture
+    reach = {}
+    for person in members:
+        rows = am.paths(MAP_ENV, f"user:{person}", "out", detail=True, limit=500)["rows"]
+        reach[person] = {r["chain"][-1]["id"] for r in rows if r["paths"] > 0}
+    assert "ad-own" in reach["ou-alex"] and "ad-own" not in reach["ou-sam"] and "ad-own" not in reach["ou-lee"]
+    assert all("ad-none" not in v for v in reach.values())
+    # effective access counts the account for its owner only, the same answer as the map's counted paths
+    base = map_model()
+    base_users, _ = okta_admins.effective_access(base)
+    users, _ud = okta_admins.effective_access(scan)
+    assert users["ou-alex"]["resources"] == base_users["ou-alex"]["resources"] + 1          # the account, for Alex only
+    assert users["ou-sam"]["resources"] == base_users["ou-sam"]["resources"] and users["ou-lee"]["resources"] == base_users["ou-lee"]["resources"]
+    # who can reach it: the owner only, through the direct members and through the pushed Okta group
+    who = am.paths(MAP_ENV, "resource:ad-own", "in", detail=True, limit=500)
+    assert {r["chain"][-1]["id"] for r in who["rows"] if r["paths"] > 0} == {"ou-alex"}
+    assert am.path_totals(am.get_index(MAP_ENV), "resource", "ad-own", "in")["distinct"]["user"] == 1
+    nobody = am.path_totals(am.get_index(MAP_ENV), "resource", "ad-none", "in")
+    assert nobody["paths"] == 0 and nobody["distinct"]["user"] == 0

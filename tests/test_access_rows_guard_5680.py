@@ -46,3 +46,14 @@ def test_the_server_only_inputs_are_named_only_where_they_are_built_and_stripped
         if "naming_inputs" in path.read_text(encoding="utf-8", errors="replace"):
             users.append(str(rel))
     assert users == ["create_secret_folders.py", "selector_naming.py"]
+
+
+def test_every_route_that_sends_the_model_goes_through_served_model():
+    """The stored model keeps the server-only inputs; nothing may send it raw. Every place serve.py puts an access job's result or a view's model into a
+    response goes through engine.served_model (the two routes are also driven in tests/test_two_owner_collision.py)."""
+    source = (REPO / "server" / "serve.py").read_text(encoding="utf-8")
+    sends = [line.strip() for line in source.splitlines() if "_send_json" in line and ("job[\"result\"]" in line or "view[\"model\"]" in line or "[\"model\"]" in line)]
+    assert all("served_model" in line for line in sends), sends
+    payload = source[source.index("def _access_model_payload"):source.index("def _unreadable_sections")]
+    assert "engine.served_model(model, environment_id)" in payload
+    assert 'engine.served_model(job["result"], local_env_id)' in source

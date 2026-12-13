@@ -579,7 +579,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
         </div>
       )}
       {state === 'no_snapshot' && <div className="card p-4 text-sm" role="status"><strong>No OPA access state is stored for this date.</strong> The Access map reads the daily snapshot of the OPA scan. Refresh the data from the footer or the Overview, or choose a later date.</div>}
-      {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date. It may have been created later, or removed.</div>}
+      {state === 'not_found' && <div className="card p-4 text-sm" role="status">That item is not in the stored snapshots for this date.</div>}
       {state === 'error' && (
         <div className="card p-4 text-sm text-loss flex flex-wrap items-center gap-3" role="alert">
           <span>{errorText ?? 'The map could not be loaded.'}{!errorText?.includes('System health') && <> If it keeps failing, open <a className="text-accent-text underline underline-offset-2" href="#/health">System health</a>.</>}</span>
