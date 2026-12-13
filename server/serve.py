@@ -1428,21 +1428,21 @@ def _scan_staleness(age_seconds):
     return age_seconds >= OPA_SCAN_STALE_HOURS * 3600, age_seconds >= OPA_SCAN_VERY_STALE_DAYS * 86400
 
 
-def _access_model_payload(view):
+def _access_model_payload(view, environment_id=None):
     """GET /api/access/model: the model with when it was read. The browser derives the label from built_at; age_seconds and
     the stale flags are the server's reading at this moment (the thresholds are the same constants the Overview uses)."""
     import audit_store
     model = view["model"]
     age = _scan_age_seconds(view["built_at"])
     stale, very_stale = _scan_staleness(age)
-    return {"model": model, "built_at": view["built_at"], "age_seconds": age, "source": view["source"], "stale": stale,
+    return {"model": engine.served_model(model, environment_id), "built_at": view["built_at"], "age_seconds": age, "source": view["source"], "stale": stale,
             "very_stale": very_stale, "counts": audit_store.opa_model_counts(model), "warnings": _unreadable_sections(model),
             "modified_at": view.get("modified_at")}
 
 
 def _unreadable_sections(model):
-    """How many sections the service key could not read (the model's warnings, without the one that says values were hidden)."""
-    return len([w for w in (model.get("warnings") or []) if not (isinstance(w, dict) and w.get("status") == "redacted")])
+    """How many sections the service key could not read (the model's warnings, without the ones that only note a count: values hidden, owners not listed)."""
+    return len([w for w in (model.get("warnings") or []) if not (isinstance(w, dict) and w.get("status") in engine.NOTE_WARNING_STATUSES)])
 
 
 def _hidden_values(model):
@@ -6102,7 +6102,7 @@ class Handler(SimpleHTTPRequestHandler):
                 view = _access_model_view(local_env_id)
                 if view is None:
                     return self._send_json(404, {"error": "No stored OPA scan for this environment yet.", "reason": "no_scan"})
-                return self._send_json(200, _access_model_payload(view))
+                return self._send_json(200, _access_model_payload(view, local_env_id))
 
             if path == "/api/access/bootstrap/status":
                 if not local_env_id:
@@ -6130,7 +6130,7 @@ class Handler(SimpleHTTPRequestHandler):
                     job = _access_jobs.get(local_env_id)
                     if job is None or job["status"] != "done" or job.get("result") is None:
                         return self._send_json(409, {"error": "Job is not done yet."})
-                    return self._send_json(200, job["result"])
+                    return self._send_json(200, engine.served_model(job["result"], local_env_id))
 
             if path == "/api/csv_files":
                 files = sorted(p.name for p in _csv_dir().glob("*.csv"))

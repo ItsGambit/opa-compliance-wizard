@@ -2691,7 +2691,7 @@ def diff_config_snapshots(environment_id, older_id, newer_id):
             x, y = before[key]["object"] or {}, after[key]["object"] or {}
             fields = sorted(f for f in set(x) | set(y) if x.get(f) != y.get(f)) if isinstance(x, dict) and isinstance(y, dict) else []
             changed.append({"key": key, "fields": fields, "before": before[key]["object"], "after": after[key]["object"]})
-    return {
+    out = {
         "kind": a["kind"], "older": {k: a[k] for k in ("snapshot_id", "captured_at", "status", "item_count")},
         "newer": {k: b[k] for k in ("snapshot_id", "captured_at", "status", "item_count")},
         "added": [{"key": k, "object": after[k]["object"]} for k in added],
@@ -2699,6 +2699,19 @@ def diff_config_snapshots(environment_id, older_id, newer_id):
         "changed": changed,
         "unchanged": len(set(before) & set(after)) - len(changed),
     }
+    if a["kind"] == "opa_access_state":
+        # 5.68.0: the way access is counted changed between map format 2 and 3 (label rules across resource groups, individual account owners).
+        def counting(snap, items):
+            summary = (items.get("summary:counts") or {}).get("object")
+            summary = summary if isinstance(summary, dict) else {}
+            version = summary.get("naming_rules_version")
+            fmt = (snap.get("meta") or {}).get("map_format") if isinstance(snap.get("meta"), dict) else None
+            return (version if isinstance(version, int) else 0, fmt if isinstance(fmt, int) else 0)
+        if counting(a, before) != counting(b, after):
+            out["counting_rules_changed"] = True
+            out["counting_rules_note"] = ("Counting rules changed between these snapshots (label rules across resource groups, individual account owners); "
+                                          "differences in reached servers may come from that change.")
+    return out
 
 
 def export_config_snapshot(environment_id, snapshot_id):
@@ -3968,7 +3981,7 @@ def store_opa_model_cache(environment_id, model, built_at=None, duration_seconds
     built_at = built_at or _iso_ms(datetime.now(timezone.utc))
     digest = hashlib.sha256(raw).hexdigest()
     blob = zlib.compress(raw, 6)
-    warnings = [w for w in (redacted.get("warnings") if isinstance(redacted.get("warnings"), list) else []) if not (isinstance(w, dict) and w.get("status") == "redacted")]  # sections the key cannot read; hidden values are counted apart
+    warnings = [w for w in (redacted.get("warnings") if isinstance(redacted.get("warnings"), list) else []) if not (isinstance(w, dict) and w.get("status") in ("redacted", "not_in_scan"))]  # sections the key cannot read; hidden values and unlisted owners are counted apart
     conn = _get_connection()
     with _db_lock:
         conn.execute(

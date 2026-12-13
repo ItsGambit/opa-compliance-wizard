@@ -91,9 +91,9 @@ def opa_counts(model):
     if isinstance(model.get("policies"), list):
         out["opa.policies"] = len(policies)
         out["opa.policies_active"] = sum(1 for p in policies if p.get("active"))
+        import access_rows
         out["opa.policy_resource_grants"] = sum(
-            1 for p in policies for r in (p.get("rules") if isinstance(p.get("rules"), list) else []) if isinstance(r, dict)
-            for res in (r.get("resolutions") if isinstance(r.get("resolutions"), list) else []) if isinstance(res, dict) and res.get("kind") == "resolved")
+            access_rows.rule_counts(r, model)["named"] for p in policies for r in (p.get("rules") if isinstance(p.get("rules"), list) else []) if isinstance(r, dict))
     if isinstance(model.get("users"), list) and isinstance(model.get("groups"), list) and not any(u.get("groups_error") for u in users):
         import okta_admins
         out["opa.privileged_users"] = sum(1 for u in okta_admins.opa_role_index(model)["users"] if u["powerful_roles"])

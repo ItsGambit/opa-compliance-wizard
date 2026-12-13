@@ -150,6 +150,7 @@ RELATIONSHIPS_PATH = "/v1/teams/{team}/relationships"
 # real 404 on the analogous path) -- this is AD-only.
 AD_CONNECTION_RULES_PATH = "/v1/teams/{team}/resource_assignment/active_directory/{ad_connection_id}/rules"
 AD_CONNECTION_RULE_SETTINGS_PATH = "/v1/teams/{team}/resource_assignment/active_directory/{ad_connection_id}/rule_settings"
+ALL_SERVERS_PATH = "/v1/teams/{team}/all_servers"  # every enrolled server of the team (5.68.0): the completeness check of label rules; items carry id, labels, state, deleted_at
 ALL_ACTIVE_DIRECTORY_ACCOUNTS_PATH = "/v1/teams/{team}/all_active_directory_accounts"  # confirmed live 2026-11-24 (test tenant): every AD account OPA manages, with match_status / matched_user
 
 FIELD_TYPE = "type"
@@ -3370,6 +3371,11 @@ class OpaClient:
         )
         return self._list(path)
 
+    def list_all_servers(self):
+        """Every enrolled server of the team, across all projects (5.68.0). Used only to check that the project walk saw every server, so
+        a label rule (which OPA applies team-wide) can say how many servers it could not read. Items carry id, labels, state and deleted_at."""
+        return self._list(ALL_SERVERS_PATH.format(team=self.team_name))
+
     def list_project_saas_app_accounts(self, resource_group_id, project_id):
         path = PROJECT_SAAS_APP_ACCOUNTS_PATH.format(
             team=self.team_name, resource_group_id=_path_id(resource_group_id), project_id=_path_id(project_id)
@@ -4480,564 +4486,35 @@ def _resolve_relationship_assignment_resources(resource_assignments, relationshi
     return out
 
 
-# Name-condition formats whose meaning is certain. Anything else (or a missing
-# value) makes a selector "cannot resolve" and it stays a selector row.
-_NAME_FORMATS = {
-    "CONTAINS": lambda name, value: value in name,
-    "STARTS_WITH": lambda name, value: name.startswith(value),
-    "ENDS_WITH": lambda name, value: name.endswith(value),
-    "EQUALS": lambda name, value: name == value,
-}
-
-_SELECTOR_ACCOUNT_KINDS = {
-    "database": "individual_database_account",
-    "active_directory": "individual_active_directory_account",
-}
+# Naming what a rule selects lives in selector_naming.py (5.68.0). This only decides, per selector entry, whether the rule names an individual
+# resource (a folder, a secret, one server ...), is one of the three selector kinds the Namer resolves, or is not understood.
+_NAMER_SELECTORS = ("server_label", "active_directory", "database")
 
 
-# Why a selector row was not turned into named rows (5.45.1). Every selector
-# row that stays a selector carries `unresolved_reason` = {"code", "text"}
-# (several reasons: "codes" lists them all and "text" joins the sentences).
-UNRESOLVED_CODES = (
-    "accounts_unavailable", "servers_unavailable", "no_resource_group", "unsupported_selector",
-    "unsupported_name_format", "name_field_unreadable", "domain_unreadable", "server_field_unreadable",
-    "system_label_unsupported", "no_account_matched", "no_server_matched", "readings_disagree",
-    "resource_group_scope", "shared_selection_unsupported", "unsupported_selector_kind", "no_selector",
-)
-_CANDIDATE_CAP = 200
-
-
-def _reason(code, text):
-    return {"code": code, "text": text}
-
-
-def _join_reasons(reasons):
-    reasons = [r for r in reasons if r]
-    if not reasons:
-        return None
-    if len(reasons) == 1:
-        return dict(reasons[0])
-    seen, texts, codes = set(), [], []
-    for r in reasons:
-        if r["code"] not in codes:
-            codes.append(r["code"])
-        if r["text"] not in seen:
-            seen.add(r["text"])
-            texts.append(r["text"])
-    return {"code": codes[0], "codes": codes, "text": " ".join(texts)}
-
-
-def _agree(variants):
-    """variants: {label: set of ids} (insertion ordered). -> ("ok", ids),
-    ("none", set()) when every reading finds nothing, or ("differ", union,
-    sentence) when the readings give different sets."""
-    items = list(variants.items())
-    first_label, first = items[0]
-    if all(s == first for _l, s in items):
-        return ("ok", first) if first else ("none", set())
-    union = set().union(*[s for _l, s in items])
-    others = [f"'{lab}' finds {len(s)}" for lab, s in items[1:] if s != first][:3]
-    return ("differ", union, f"The readings of the rule disagree: '{first_label}' finds {len(first)} but " + "; ".join(others) + ".")
-
-
-def _cap_names(names):
-    return sorted({n for n in names if isinstance(n, str) and n}, key=str.lower)[:_CANDIDATE_CAP]
-
-
-def _norm_os(text):
-    return re.sub(r"[\W_]+", "_", text.strip().lower()).strip("_") if isinstance(text, str) else ""
-
-
-def _ad_domain_values(account):
-    """Every spelling of the account's domain name that holds a non-empty
-    string, as [(spelling, value)]. The spec gives `domain` as a named object
-    ({id, name}); a plain string `domain`, `domain.domain`, `domain_name` and
-    `dns_name` are read too so a differently shaped listing is still understood."""
-    dom = account.get("domain")
-    candidates = [
-        ("domain.name", dom.get("name") if isinstance(dom, dict) else None),
-        ("domain", dom if isinstance(dom, str) else None),
-        ("domain.domain", dom.get("domain") if isinstance(dom, dict) else None),
-        ("domain_name", account.get("domain_name")),
-        ("dns_name", account.get("dns_name")),
-    ]
-    return [(label, value) for label, value in candidates if isinstance(value, str) and value]
-
-
-def _first_domain(account):
-    vals = _ad_domain_values(account)
-    return vals[0][1] if vals else None
-
-
-def _ad_domain_hints(account):
-    """Domain names hidden in the account's UPN suffix / distinguished name;
-    used only to notice accounts whose domain field is empty but that might
-    belong to a wanted domain."""
-    hints = []
-    upn = account.get("upn")
-    if isinstance(upn, str) and "@" in upn:
-        hints.append(upn.rsplit("@", 1)[1])
-    dn = account.get("distinguished_name")
-    if isinstance(dn, str):
-        parts = re.findall(r"DC=([^,]+)", dn, flags=re.IGNORECASE)
-        if parts:
-            hints.append(".".join(parts))
-    return hints
-
-
-def _count_text(n, noun):
-    return f"{n} {noun}{'' if n == 1 else 's'}"
-
-
-def _account_selector_outcome(selector_type, selector, accounts, policy_rg_id):
-    """The full outcome of resolving a database / Active Directory (individual
-    accounts) selector: {"rows": [...] or None, "candidates": [names],
-    "reason": {...} or None}. Certainty rules are those of the 5.44.5 resolver
-    (complete list, known name formats, every plausible reading must agree,
-    resource-group scope must not change the result, something must match),
-    extended in 5.45.1: an AD `by_domain` reads every spelling of the domain
-    (see _ad_domain_values) and an account with no readable domain no longer
-    blocks the others; `by_condition` AND `by_domain` together are evaluated
-    both as AND and as OR and named only when both give the same accounts, else
-    the union is returned as candidates."""
-    def fail(code, text, ids=None):
-        names = _cap_names([a.get("account_name") for a in accounts or [] if ids and a.get("id") in ids])
-        return {"rows": None, "candidates": names, "reason": _reason(code, text)}
-
-    try:
-        if accounts is None:
-            return fail("accounts_unavailable", "The list of accounts could not be read completely, so the accounts this rule covers cannot be named.")
-        if not policy_rg_id:
-            return fail("no_resource_group", "The policy has no resource group, so the accounts it covers cannot be told apart.")
-        by_domain = None
-        if selector_type == "database":
-            conn_ids = {c.get("id") for c in selector.get("database_connections") or [] if isinstance(c, dict)}
-            conds = [(c.get("account_name_format"), c.get("value")) for c in selector.get("database_accounts") or [] if isinstance(c, dict)]
-            if not conn_ids or None in conn_ids or not conds:
-                return fail("unsupported_selector", "The rule does not name both a database connection and a name condition.")
-            scope = [a for a in accounts if (a.get("database_connection") or {}).get("id") in conn_ids]
-            sub_label = lambda a: (a.get("database_connection") or {}).get("name")  # noqa: E731
-            part_cond, part_domain = True, False
-            name_fields = ["account_name"]
-        elif selector_type == "active_directory":
-            individual = selector.get("individual_accounts") or {}
-            by_condition, by_domain = individual.get("by_condition"), individual.get("by_domain")
-            if not by_condition and not by_domain:
-                return fail("unsupported_selector", "The rule has no individual-account name or domain condition.")
-            scope = list(accounts)
-            sub_label = _first_domain
-            part_cond, part_domain = bool(by_condition), bool(by_domain)
-            conds = [(by_condition.get("account_name_format"), by_condition.get("value"))] if part_cond else []
-            name_fields = [f for f in ("account_name", "sam_account_name") if all(isinstance(a.get(f), str) for a in scope)]
-            if part_cond and "account_name" not in name_fields:
-                return fail("name_field_unreadable", "Some accounts have no readable account name, so a name condition cannot be applied reliably.")
-            if part_domain and (not isinstance(by_domain, list) or not by_domain or not all(isinstance(d, str) and d for d in by_domain)):
-                return fail("unsupported_selector", "The domain list in the rule is empty or not in a form the model understands.")
-        else:
-            return fail("unsupported_selector_kind", "The model does not name the accounts of this kind of selector.")
-
-        for fmt, value in conds:
-            if fmt not in _NAME_FORMATS:
-                return fail("unsupported_name_format", f"The name condition uses a format the model does not know ({fmt or 'none given'}).")
-            if not isinstance(value, str) or not value:
-                return fail("unsupported_name_format", "The name condition has no value to compare with.")
-
-        # Accounts whose domain cannot be read at all must not stop the
-        # others being named, but are flagged when they might belong to a
-        # wanted domain (UPN suffix / distinguished name).
-        if part_domain:
-            wanted_l = {d.lower() for d in by_domain}
-            unreadable = [a for a in scope if not _ad_domain_values(a) and any(h.lower() in wanted_l for h in _ad_domain_hints(a))]
-            if unreadable:
-                return fail("domain_unreadable",
-                            f"{_count_text(len(unreadable), 'account')} may belong to the domain but their domain field is empty, so the list cannot be named with certainty.",
-                            {a["id"] for a in unreadable})
-
-        def case_tag(fold):
-            return ", ignoring case" if fold else ", exact case"
-
-        cond_sets, domain_sets, variants = {}, {}, {}
-        if selector_type == "database":
-            for fold in (False, True):
-                norm = (lambda t: t.lower()) if fold else (lambda t: t)
-                tests = [(lambda a, f=_NAME_FORMATS[fmt], v=norm(value): isinstance(a.get("account_name"), str) and f(norm(a["account_name"]), v)) for fmt, value in conds]
-                for name, combine in (("all conditions", all), ("any condition", any)) if len(tests) > 1 else (("the condition", all),):
-                    variants[name + case_tag(fold)] = {a["id"] for a in scope if combine(t(a) for t in tests)}
-        else:
-            if part_cond:
-                (fmt, value), = conds
-                for fold in (False, True):
-                    norm = (lambda t: t.lower()) if fold else (lambda t: t)
-                    for field in name_fields:
-                        cond_sets[f"{field}{case_tag(fold)}"] = {a["id"] for a in scope if _NAME_FORMATS[fmt](norm(a[field]), norm(value))}
-            if part_domain:
-                for fold in (False, True):
-                    norm = (lambda t: t.lower()) if fold else (lambda t: t)
-                    wanted = {norm(d) for d in by_domain}
-                    for mode in ("first spelling", "any spelling"):
-                        ids = set()
-                        for a in scope:
-                            vals = _ad_domain_values(a)
-                            if any(norm(v) in wanted for _l, v in (vals[:1] if mode == "first spelling" else vals)):
-                                ids.add(a["id"])
-                        domain_sets[f"domain ({mode}{case_tag(fold)})"] = ids
-            if part_cond and part_domain:
-                for cl, cs in cond_sets.items():
-                    for dl, ds in domain_sets.items():
-                        variants[f"{cl} AND {dl}"] = cs & ds
-                        variants[f"{cl} OR {dl}"] = cs | ds
-            else:
-                variants = cond_sets or domain_sets
-
-        verdict = _agree(variants)
-        if verdict[0] == "none":
-            return fail("no_account_matched", "No account in the loaded account list matches the rule.")
-        if verdict[0] == "differ":
-            extra = " The accounts found by any reading are listed as candidates, not as certain."
-            return fail("readings_disagree", verdict[2] + extra, verdict[1])
-        matched_ids = verdict[1]
-        outside = {a["id"] for a in scope if a["id"] in matched_ids and a.get("resource_group_id") != policy_rg_id}
-        if outside:
-            return fail("resource_group_scope",
-                        f"{_count_text(len(outside), 'account')} matching the rule sit in another resource group than the policy, so which accounts it covers depends on how the policy's resource group limits it.",
-                        matched_ids)
-        description = describe_dynamic_selector(None, selector_type, selector)
-        name_counts = {}
-        for a in accounts:
-            if isinstance(a.get("account_name"), str):
-                name_counts[a["account_name"]] = name_counts.get(a["account_name"], 0) + 1
-        rows = []
-        for a in sorted((a for a in scope if a["id"] in matched_ids), key=lambda a: (a.get("account_name") or "").lower()):
-            rows.append({
-                "kind": "resolved", "id": a["id"], "name": a.get("account_name") or a["id"],
-                "resource_kind": _SELECTOR_ACCOUNT_KINDS[selector_type],
-                "project_id": a.get("project_id"), "project_name": a.get("project_name"),
-                "resource_group_id": a.get("resource_group_id"),
-                "access_tracking_id": a["id"], "via_selector": description, "sub_label": sub_label(a),
-                # Last-used fallback (5.44.6), see RESOURCE_ACCESS_EVENT_TYPES:
-                # the exact account name, and whether it is unique among ALL
-                # accounts of this family (the complete list `accounts`).
-                "account_name": a.get("account_name") if isinstance(a.get("account_name"), str) and a.get("account_name") else None,
-                "name_unique": name_counts.get(a.get("account_name")) == 1,
-            })
-        return {"rows": rows, "candidates": [], "reason": None}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return {"rows": None, "candidates": [], "reason": _reason("unsupported_selector", "The rule is not in a shape the model understands.")}
-
-
-def _resolve_account_selector(selector_type, selector, accounts, policy_rg_id):
-    """Rows for the accounts the selector covers, or None when that cannot be
-    done with certainty (see _account_selector_outcome for the reason)."""
-    return _account_selector_outcome(selector_type, selector, accounts, policy_rg_id)["rows"]
-
-
-def _shared_ad_account_rows(selector, accounts, policy_rg_id):
-    """Named rows for the Active Directory SHARED accounts a selector lists
-    explicitly (`shared_accounts.specific_accounts`): their names are in the
-    selector itself, so they are certain. The rule's name may be a plain
-    account name or `name@domain`; the listed account is found by exact
-    account name, UPN, or name plus domain (5.45.1), so the same account gets
-    the same id however a rule spells it. Returns [] when there are none."""
-    out = []
-    try:
-        specific = (selector.get("shared_accounts") or {}).get("specific_accounts") or []
-        name_counts = {}
-        for a in accounts or []:
-            if isinstance(a.get("account_name"), str):
-                name_counts[a["account_name"]] = name_counts.get(a["account_name"], 0) + 1
-        for entry in specific:
-            if not isinstance(entry, dict):
-                continue
-            # The documented shape nests the account under `shared_account`;
-            # the one confirmed live carries `account_name` directly.
-            ref = entry.get("shared_account") if isinstance(entry.get("shared_account"), dict) else entry
-            name = ref.get("account_name") or ref.get("name")
-            if not isinstance(name, str) or not name:
-                continue
-            hit = next((a for a in accounts or [] if a.get("account_name") == name and name_counts.get(name) == 1), None)
-            if hit is None and "@" in name:
-                local, dom = name.rsplit("@", 1)
-                cands = [a for a in accounts or [] if a.get("upn") == name or (
-                    a.get("account_name") == local and any(v.lower() == dom.lower() for _l, v in _ad_domain_values(a)))]
-                hit = cands[0] if len(cands) == 1 else None
-            shown = hit["account_name"] if hit and isinstance(hit.get("account_name"), str) and hit["account_name"] else name
-            domain = _first_domain(hit) if hit else (name.rsplit("@", 1)[1] if "@" in name else None)
-            out.append({
-                "kind": "resolved", "id": (hit or {}).get("id") or f"shared:{name}", "name": shown,
-                "resource_kind": "individual_active_directory_account",
-                "project_id": (hit or {}).get("project_id"), "project_name": (hit or {}).get("project_name"),
-                "resource_group_id": (hit or {}).get("resource_group_id"),
-                "via_selector": "Shared AD account(s) named in the rule",
-                "sub_label": domain,
-                "account_name": shown, "name_unique": accounts is not None and name_counts.get(shown, 0) == 1,
-            })
-            if hit:
-                out[-1]["access_tracking_id"] = hit["id"]
-    except (KeyError, TypeError, AttributeError):
-        return []
-    return out
-
-
-def _label_text(labels):
-    return ", ".join(f"{k}={v}" for k, v in labels.items())
-
-
-_SYSTEM_SERVER_FIELDS = {"system.hostname": "hostname", "system.os_type": "os_type", "system.os": "os"}
-
-
-def _system_candidates(server, key):
-    """Values of the server a system label may be compared with:
-    (exact readings, alternative readings)."""
-    if key == "system.hostname":
-        extra = [server.get("canonical_name")] + (server.get("alt_names") if isinstance(server.get("alt_names"), list) else [])
-        return [server.get("hostname")], [server.get("hostname")] + extra
-    field = _SYSTEM_SERVER_FIELDS[key]
-    return [server.get(field)], [server.get(field)]
-
-
-def _server_outcome(selector, servers, policy_rg_id):
-    """Outcome of resolving a `server_label` selector: {"rows", "candidates",
-    "reason", "inferred"}. Same certainty rules as the account resolver. System
-    labels (5.45.1) are derived from the server's own fields because they are
-    not in its `labels` map: system.hostname = hostname, system.os_type =
-    os_type, system.os = os (raw equality; if no server matches raw but the
-    value matches a server's OS text after lower-casing and turning runs of
-    spaces/punctuation into one underscore, the match is used and marked
-    inferred). Several labels are read both as AND and as OR and used only
-    when they agree."""
-    def fail(code, text, ids=None):
-        names = _cap_names([s.get("hostname") for s in servers or [] if ids and s.get("id") in ids])
-        return {"rows": None, "candidates": names, "reason": _reason(code, text), "inferred": False}
-    try:
-        if servers is None:
-            return fail("servers_unavailable", "The list of servers could not be read completely, so the servers this rule covers cannot be named.")
-        if not policy_rg_id:
-            return fail("no_resource_group", "The policy has no resource group, so the servers it covers cannot be told apart.")
-        wanted = (selector.get("server_selector") or {}).get("labels")
-        if not isinstance(wanted, dict) or not wanted:
-            return fail("unsupported_selector", "The rule has no server labels to match.")
-        if not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in wanted.items()):
-            return fail("unsupported_selector", "A server label in the rule is empty or not plain text.")
-        for s in servers:
-            if not isinstance(s.get("id"), str) or not isinstance(s.get("hostname"), str) or not s["hostname"]:
-                return fail("server_field_unreadable", "Some servers have no readable id or hostname.")
-        keys = list(wanted.items())
-        matchers, inferred_labels, needs_labels = [], [], False
-        for k, v in keys:
-            kl = k.lower()
-            if kl in _SYSTEM_SERVER_FIELDS:
-                field = _SYSTEM_SERVER_FIELDS[kl]
-                if not any(isinstance(s.get(field), str) and s[field] for s in servers):
-                    return fail("server_field_unreadable", f"No server carries a readable '{field}', which the label {k} is derived from.")
-                if kl == "system.os":
-                    raw = lambda s, v=v: isinstance(s.get("os"), str) and s["os"] == v  # noqa: E731
-                    norm = lambda s, v=v: _norm_os(s.get("os")) != "" and _norm_os(s.get("os")) == _norm_os(v)  # noqa: E731
-                    if any(raw(s) for s in servers):
-                        matchers.append((raw, norm))
-                    else:
-                        matchers.append((norm, norm))
-                        if any(norm(s) for s in servers):
-                            inferred_labels.append(k)
-                else:
-                    matchers.append((
-                        lambda s, v=v, kl=kl: v in [x for x in _system_candidates(s, kl)[0] if isinstance(x, str)],
-                        lambda s, v=v, kl=kl: v.lower() in [x.lower() for x in _system_candidates(s, kl)[1] if isinstance(x, str)],
-                    ))
-            elif kl.startswith("system."):
-                if not any(isinstance(s.get("labels"), dict) and k in s["labels"] for s in servers):
-                    return fail("system_label_unsupported", f"The label {k} is not one the model can read from a server's own fields or labels.")
-                matchers.append(None)
-                needs_labels = True
-            else:
-                matchers.append(None)
-                needs_labels = True
-        if needs_labels:
-            for s in servers:
-                if not isinstance(s.get("labels"), dict) or not all(isinstance(a, str) and isinstance(b, str) for a, b in s["labels"].items()):
-                    return fail("server_field_unreadable", "Some servers have no readable labels, which a custom label in the rule needs.")
-
-        def label_match(i, s, reading):
-            m = matchers[i]
-            if m is not None:
-                return m[0 if reading == "exact" else 1](s)
-            k, v = keys[i]
-            if reading == "exact":
-                return s["labels"].get(k) == v
-            return {a.lower(): b.lower() for a, b in s["labels"].items()}.get(k.lower()) == v.lower()
-
-        variants = {}
-        for reading in ("exact", "loose"):
-            for cname, combine in ((("all labels", all), ("any label", any)) if len(keys) > 1 else (("the label", all),)):
-                hits = [s for s in servers if combine(label_match(i, s, reading) for i in range(len(keys)))]
-                tag = f"{cname}, {'exact match' if reading == 'exact' else 'ignoring case / alternative names'}"
-                variants[tag] = {s["id"] for s in hits}
-                variants[tag + ", active servers only"] = {s["id"] for s in hits if s.get("state") == "ACTIVE" and not s.get("deleted_at")}
-        verdict = _agree(variants)
-        if verdict[0] == "none":
-            return fail("no_server_matched", "No server in the loaded server list matches the rule.")
-        if verdict[0] == "differ":
-            return fail("readings_disagree", verdict[2] + " The servers found by any reading are listed as candidates, not as certain.", verdict[1])
-        matched_ids = verdict[1]
-        matched = [s for s in servers if s["id"] in matched_ids]
-        if any(s.get("resource_group_id") != policy_rg_id for s in matched):
-            return fail("resource_group_scope", "Some servers matching the rule sit in another resource group than the policy, so which servers it covers depends on how the policy's resource group limits it.", matched_ids)
-        description = describe_dynamic_selector(None, "server_label", selector)
-        rows = []
-        for s in sorted(matched, key=lambda s: s["hostname"].lower()):
-            row = {
-                "kind": "resolved", "id": s["id"], "name": s["hostname"], "resource_kind": "individual_server",
-                "project_id": s.get("project_id"), "project_name": s.get("project_name"),
-                "resource_group_id": s.get("resource_group_id"), "via_selector": description, "sub_label": None,
-                "server_os": s.get("os") if isinstance(s.get("os"), str) else None,
-                "server_os_type": s.get("os_type") if isinstance(s.get("os_type"), str) else None,
-            }
-            if inferred_labels:
-                row["inferred"] = True
-                row["match_note"] = "Matched by OS name (inferred): the label value is the OS name written in lower case with underscores, and no server's OS text equals it exactly."
-            rows.append(row)
-        return {"rows": rows, "candidates": [], "reason": None, "inferred": bool(inferred_labels)}
-    except (KeyError, TypeError, AttributeError):
-        return {"rows": None, "candidates": [], "reason": _reason("unsupported_selector", "The rule is not in a shape the model understands."), "inferred": False}
-
-
-def _resolve_server_selector(selector, servers, policy_rg_id):
-    """Rows for the servers the selector covers, or None (see _server_outcome)."""
-    return _server_outcome(selector, servers, policy_rg_id)["rows"]
-
-
-def _scope_labels(sel):
-    """Labels of a server scope entry; live scope entries carry them directly
-    (`selector.labels`), the documented shape under `server_selector`."""
-    inner = sel.get("server_selector") if isinstance(sel.get("server_selector"), dict) else {}
-    for holder in (sel, inner):
-        labels = holder.get("labels")
-        if isinstance(labels, dict) and labels:
-            return labels
-    return None
-
-
-def _ad_scope(selector, servers, policy_rg_id):
-    """The server scope of an Active Directory selector (`servers` and
-    `ssh_servers`) in plain words, and the server names when they can be
-    named with certainty: {"text", "servers": [names] or None, "reason"} or
-    None when there is no scope. Several entries are read as alternatives."""
-    texts, names, reasons, any_scope = [], [], [], False
-    for key, word in (("servers", "servers"), ("ssh_servers", "SSH servers")):
-        block = selector.get(key)
-        for e in (block.get("selectors") if isinstance(block, dict) else None) or []:
-            if not isinstance(e, dict):
-                continue
-            any_scope = True
-            sel = e.get("selector") if isinstance(e.get("selector"), dict) else {}
-            labels = _scope_labels(sel)
-            if e.get("selector_type") == "individual_server" or isinstance(sel.get("server"), dict):
-                ref = sel.get("server") or {}
-                hit = next((s for s in servers or [] if s.get("id") == ref.get("id")), None)
-                shown = (hit or {}).get("hostname") or ref.get("name") or ref.get("id") or "(unnamed)"
-                texts.append(f"{word} {shown}")
-                if hit and isinstance(hit.get("hostname"), str):
-                    names.append(hit["hostname"])
-                else:
-                    reasons.append(_reason("servers_unavailable", f"A server named in the scope ({shown}) is not in the loaded server list."))
-            elif labels:
-                texts.append(f"{word} labeled {_label_text(labels)}")
-                out = _server_outcome({"server_selector": {"labels": labels}}, servers, policy_rg_id)
-                if out["rows"]:
-                    names.extend(r["name"] for r in out["rows"])
-                else:
-                    reasons.append(out["reason"])
-            else:
-                texts.append(f"{word} (a scope the model cannot read)")
-                reasons.append(_reason("unsupported_selector", "The server scope is in a shape the model does not understand."))
-    if not any_scope:
-        return None
-    return {"text": "Only on " + "; or ".join(texts), "servers": None if reasons else _cap_names(names),
-            "reason": _join_reasons(reasons)}
-
-
-def _has_unresolved_ad_part(selector):
-    individual = selector.get("individual_accounts") or {}
-    shared = selector.get("shared_accounts") or {}
-    return bool(individual.get("by_condition") or individual.get("by_domain") or shared.get("by_domain") or shared.get("by_matching_names"))
-
-
-def _resolve_ad_selector(selector, accounts, servers, policy_rg_id):
-    """Active Directory selector -> (named rows, [selector rows left over]).
-    Each part is named on its own: individual accounts by name / domain,
-    shared accounts listed in the rule. A server scope no longer stops
-    naming: it is shown in plain words on every named row (and the scope's
-    servers are listed when they can be named with certainty)."""
-    scope = _ad_scope(selector, servers, policy_rg_id)
-    rows, reasons, candidates = [], [], []
-    remainder = dict(selector)
-    individual = selector.get("individual_accounts") or {}
-    if individual.get("by_condition") or individual.get("by_domain"):
-        out = _account_selector_outcome("active_directory", selector, accounts, policy_rg_id)
-        if out["rows"]:
-            rows.extend(out["rows"])
-            remainder.pop("individual_accounts", None)
-        else:
-            reasons.append(out["reason"])
-            candidates.extend(out["candidates"])
-    shared_rows = _shared_ad_account_rows(selector, accounts, policy_rg_id)
-    if shared_rows:
-        have = {r["id"] for r in rows}
-        rows.extend(r for r in shared_rows if r["id"] not in have)
-        remainder["shared_accounts"] = {k: v for k, v in (selector.get("shared_accounts") or {}).items() if k != "specific_accounts"}
-    shared = selector.get("shared_accounts") or {}
-    if shared.get("by_domain") or shared.get("by_matching_names"):
-        reasons.append(_reason("shared_selection_unsupported",
-                               "Shared accounts selected by domain or by name rules cannot be listed by name: the model cannot tell which accounts the rule treats as shared."))
-    left = []
-    if _has_unresolved_ad_part(remainder) or not rows:
-        cond = {"kind": "condition", "description": describe_dynamic_selector(None, "active_directory", remainder),
-                "unresolved_reason": _join_reasons(reasons) or _reason("unsupported_selector", "Nothing in the rule is a part the model can name.")}
-        if candidates:
-            cond["candidates"] = _cap_names(candidates)
-        if scope:
-            cond["scope_text"] = scope["text"]
-            if scope["servers"]:
-                cond["scope_servers"] = scope["servers"]
-        left.append(cond)
-    for r in rows:
-        if scope:
-            r["scope_text"] = scope["text"]
-            if scope["servers"] is not None:
-                r["scope_servers"] = scope["servers"]
-            if scope["reason"]:
-                r["scope_reason"] = scope["reason"]
-    return rows, left
-
-
-def _resolve_rule(rule, indexes, policy_rg_id=None):
+def _resolve_rule(rule, indexes, policy_rg_id=None, policy_groups=frozenset()):
+    """-> (resolutions, empty text or None, [naming inputs]) for one policy rule."""
+    import selector_naming as naming
     resource_type = rule.get("resource_type")
     entries = (rule.get("resource_selector") or {}).get("selectors") or []
-    resolutions, seen = [], set()
-    selector_lists = indexes.get("selector_accounts") or {}
+    namer = indexes.get("namer")
+    resolutions, seen, empties, inputs = [], set(), [], []
     for entry in entries:
         selector_type, selector = entry.get("selector_type"), entry.get("selector") or {}
-        accounts = selector_lists.get(selector_type)
-        out = None
-        if selector_type == "server_label":
-            out = _server_outcome(selector, accounts, policy_rg_id)
-        elif selector_type == "database":
-            out = _account_selector_outcome(selector_type, selector, accounts, policy_rg_id)
-        if out is not None:
-            if out["rows"]:
-                new = out["rows"]
-            else:
-                cond = _resolve_selector_entry(resource_type, selector_type, selector, indexes)
-                cond["unresolved_reason"] = out["reason"]
-                if out["candidates"]:
-                    cond["candidates"] = out["candidates"]
-                new = [cond]
-        elif selector_type == "active_directory":
-            rows, left = _resolve_ad_selector(selector, accounts, selector_lists.get("server_label"), policy_rg_id)
-            new = rows + left
+        if selector_type in _NAMER_SELECTORS and namer is not None:
+            selector, changed = _clean_selector_tree(selector)
+            text = describe_dynamic_selector(resource_type, selector_type, selector)
+            inp = naming.build_input(selector_type, selector, text, check=_credential_shaped)
+            if changed:
+                inp["altered"] = True
+            inputs.append(inp)
+            new, empty = namer.resolve_input(inp, policy_rg_id, policy_groups)
+            if empty:
+                empties.append(empty)
         else:
             res = _resolve_selector_entry(resource_type, selector_type, selector, indexes)
             if res.get("kind") == "condition":
-                res["unresolved_reason"] = _reason("unsupported_selector_kind", "The model does not name the individual resources of this kind of selector.")
+                res = naming.not_named("unsupported_selector_kind", res.get("description") or RESOURCE_TYPE_LABELS.get(resource_type, resource_type),
+                                       res.get("description") or "")
             new = [res]
         for r in new:
             if r.get("kind") == "resolved":
@@ -5046,8 +4523,11 @@ def _resolve_rule(rule, indexes, policy_rg_id=None):
                     continue
                 seen.add(key)
             resolutions.append(r)
-    return resolutions or [{"kind": "condition", "description": RESOURCE_TYPE_LABELS.get(resource_type, resource_type),
-                             "unresolved_reason": _reason("no_selector", "The rule lists no resources.")}]
+    if not resolutions and not empties:
+        label = RESOURCE_TYPE_LABELS.get(resource_type, resource_type) or "Resources"
+        resolutions = [naming.not_named("no_selector", label, label)]
+    return resolutions, ("; ".join(empties) if empties and not resolutions else None), inputs
+
 
 
 def _finalize_resolutions(policies_out, assignments, indexes):
@@ -7078,13 +6558,17 @@ def build_access_model(client, okta_client=None, on_progress=None):
         w["section"].startswith(("servers in project", "SaaS app accounts in project", "Okta Universal Directory accounts in project"))
         for w in warnings
     )
-    indexes["selector_accounts"] = {
-        "database": None if any(w["section"].startswith("database accounts in project") for w in warnings) else all_database_accounts,
-        "active_directory": None if any(w["section"].startswith("Active Directory accounts in project") for w in warnings) else all_active_directory_accounts,
-        # 5.44.6: the complete server list (with each server's labels) for
-        # resolving server_label selectors; None when any project's list failed.
-        "server_label": None if any(w["section"].startswith("servers in project") for w in warnings) else all_servers,
-    }
+    # 5.68.0: the team-wide server list, read once, is compared with the servers the project walk found (a label rule reaches every enrolled
+    # server in the team). A server in it that no project list showed is "missing"; the rule names the servers that were read and counts the others.
+    team_servers = None
+    try:
+        team_servers = client.list_all_servers()
+    except OpaApiError as exc:
+        if exc.status not in (401, 403, 404):
+            raise
+        warnings.append({"section": "team-wide servers", "status": exc.status,
+                         "message": f"team-wide servers: not available to this service key (HTTP {exc.status}); label rules say the full server list could not be read."})
+        log_event("WARN", "scan", "op.warning", "Access model: the team-wide server list is unavailable; continuing without it.", err=type(exc).__name__)
 
     _report(on_progress, "user_groups", "start")
     users_with_groups = []
@@ -7131,6 +6615,15 @@ def build_access_model(client, okta_client=None, on_progress=None):
     _report(on_progress, "policies", "done", f"{len(all_policies)} polic(ies)")
 
     _report(on_progress, "resolve", "start")
+    import selector_naming
+    ad_ok = not any(w["section"].startswith("Active Directory accounts in project") for w in warnings)
+    db_ok = not any(w["section"].startswith("database accounts in project") for w in warnings)
+    namer = selector_naming.Namer(
+        all_servers, team_servers, all_active_directory_accounts if ad_ok else None, all_database_accounts if db_ok else None,
+        users_with_groups, users_complete=not any(str(w["section"]).startswith("users") for w in warnings),
+        check=_credential_shaped)
+    indexes["namer"] = namer
+    naming_rule_inputs = {}
     policies_out = []
     for policy in all_policies:
         checkpoint()  # between policies in the resolve loop
@@ -7183,10 +6676,13 @@ def build_access_model(client, okta_client=None, on_progress=None):
                 effective_principals = {"user_groups": effective_principals_list, "workload_roles": []}
 
         rules_out = []
-        for rule in policy.get("rules") or []:  # ENG2-11: "rules": null (a relationship-only policy) is not a crash
+        principal_groups = frozenset(
+            g.get("id") for g in ((effective_principals if effective_principals is not None else (policy.get("principals") or {})).get("user_groups") or [])
+            if isinstance(g, dict) and isinstance(g.get("id"), str))
+        for rule_index, rule in enumerate(policy.get("rules") or []):  # ENG2-11: "rules": null (a relationship-only policy) is not a crash
             if not isinstance(rule, dict):
                 continue
-            resolutions = _resolve_rule(rule, indexes, (policy.get("resource_group") or {}).get("id"))
+            resolutions, empty_text, rule_inputs = _resolve_rule(rule, indexes, (policy.get("resource_group") or {}).get("id"), principal_groups)
             # A relationship-based policy's rule has an EMPTY
             # resource_selector (confirmed live -- the real grant comes
             # from the assignment instead), so _resolve_rule's own
@@ -7195,8 +6691,10 @@ def build_access_model(client, okta_client=None, on_progress=None):
             # resource(s) from the matching assignment(s) instead, when
             # any were found.
             if relationship_resolutions:
-                resolutions = relationship_resolutions
-            rules_out.append({
+                resolutions, empty_text = relationship_resolutions, None
+            elif rule_inputs and isinstance(policy.get("id"), str):
+                naming_rule_inputs.setdefault(policy["id"], {})[str(rule_index)] = {"selectors": rule_inputs, "altered": any(i.get("altered") for i in rule_inputs)}
+            rule_out = {
                 "name": rule.get("name"),
                 "resource_type": rule.get("resource_type"),
                 "resource_type_label": RESOURCE_TYPE_LABELS.get(rule.get("resource_type"), rule.get("resource_type")),
@@ -7206,7 +6704,10 @@ def build_access_model(client, okta_client=None, on_progress=None):
                 ],
                 "conditions": rule.get("conditions") or [],
                 "resolutions": resolutions,
-            })
+            }
+            if empty_text:
+                rule_out["empty"] = {"text": empty_text}
+            rules_out.append(rule_out)
         policies_out.append({
             "id": policy.get("id"),
             "name": policy.get("name"),
@@ -7223,6 +6724,12 @@ def build_access_model(client, okta_client=None, on_progress=None):
             "relationship_ids": [r["id"] for r in policy_relationships if isinstance(r, dict) and r.get("id")],
         })
     _finalize_resolutions(policies_out, assignments, indexes)
+    # 5.68.0: owners that are not in the scan's user list (an account matched to a person OPA reports but the scan did not read).
+    absent = namer.absent_owners
+    if absent:
+        counted = sum(1 for a in all_active_directory_accounts if isinstance(a.get("matched_user"), dict) and a["matched_user"].get("id") in absent)
+        warnings.append({"section": "Active Directory account owners", "status": "not_in_scan", "count": counted,
+                         "message": f"{counted} Active Directory account(s) belong to people the scan did not list; they are marked, not counted for anyone."})
     _report(on_progress, "resolve", "done", f"{len(policies_out)} polic(ies) resolved")
 
     return {
@@ -7252,6 +6759,12 @@ def build_access_model(client, okta_client=None, on_progress=None):
         # ENG2-07: sections that came back empty because the service key
         # may not read them -- the UI shows these instead of implying "none".
         "warnings": warnings,
+        # 5.68.0: the label rules' servers, stored once per distinct set; how complete the server list was; the rules the naming used.
+        "server_sets": namer.sets,
+        "server_completeness": namer.completeness(),
+        "naming_rules": {"version": selector_naming.NAMING_RULES_VERSION, "facts": selector_naming.FACTS, "open": selector_naming.OPEN},
+        # Server-side only (never served, sealed or exported, see served_model): the cleaned selectors, for recomputing the naming in tests and gates.
+        "naming_inputs": {"rules": naming_rule_inputs, "missing_servers": namer.missing_servers_input(), "touched_server_ids": []},
     }
 
 
@@ -7291,6 +6804,7 @@ NAME_LIKE_KEYS = frozenset((
     "name", "displayname", "display_name", "hostname", "canonical_name", "description", "label", "title", "message", "path", "email",
     "login", "serialnumber", "osversion", "model", "manufacturer",
     "labels", "alt_names", "candidates", "tags", "aliases",  # operator-chosen label values, alternative names, a rule's candidate hostnames and accounts
+    "match_value", "domains", "labels_matched", "names", "rule_text", "heading",  # 5.68.0: a rule's own values and wording (naming inputs, not-named rows)
 ))
 NAME_LIKE_SUFFIXES = ("name", "names", "label", "title", "description", "path", "email", "login", "hostname")  # project_name, resourceGroupName ...
 REDACTED_PLACEHOLDER = "[redacted]"
@@ -7362,7 +6876,7 @@ def _path_segment(key):
     return text if len(text) <= 40 else text[:40] + "..."
 
 
-def _redact_value(value, path, depth, name_key=False, hits=None):
+def _redact_value(value, path, depth, name_key=False, hits=None, drops=None):
     if depth > _MODEL_MAX_DEPTH:
         raise ModelRedactionError(path, kind="unstorable")
     if isinstance(value, dict):
@@ -7375,13 +6889,15 @@ def _redact_value(value, path, depth, name_key=False, hits=None):
                 # `value` is also the name of a policy condition's operand ({"account_name_format": ..., "value": ...}):
                 # kept there (the canary below still reads it); dropped everywhere else.
                 if not (lowered == "value" and "account_name_format" in value):
+                    if drops is not None:
+                        drops.append(f"{path}.{_path_segment(key)}" if path else _path_segment(key))
                     continue
             # Name status is inherited by a string (or a list of strings) under a name-like key, never by a nested object (5.52.0).
             out[key] = _redact_value(item, f"{path}.{_path_segment(key)}" if path else _path_segment(key), depth + 1,
-                                     (name_key and not isinstance(item, dict)) or lowered in NAME_LIKE_KEYS or lowered.endswith(NAME_LIKE_SUFFIXES), hits)
+                                     (name_key and not isinstance(item, dict)) or lowered in NAME_LIKE_KEYS or lowered.endswith(NAME_LIKE_SUFFIXES), hits, drops)
         return out
     if isinstance(value, (list, tuple)):
-        return [_redact_value(item, f"{path}[{i}]", depth + 1, name_key and not isinstance(item, dict), hits)
+        return [_redact_value(item, f"{path}[{i}]", depth + 1, name_key and not isinstance(item, dict), hits, drops)
                 for i, item in enumerate(value)]
     if isinstance(value, str):
         if _exact_credential_shape(value):
@@ -7443,14 +6959,71 @@ def redact_model_for_storage_report(model):
     prepared = dict(model)
     if isinstance(prepared.get("devices"), list):
         prepared["devices"] = [_allowed_device(d, f"devices[{i}]") for i, d in enumerate(prepared["devices"])]
-    hits = []
-    out = _redact_value(prepared, "", 0, False, hits)
+    hits, drops = [], []
+    out = _redact_value(prepared, "", 0, False, hits, drops)
+    _record_touched_servers(model, out, hits + drops)
     if hits:
         out["warnings"] = list(out.get("warnings") or []) + [{
             "section": "redacted values", "status": "redacted",
             "message": f"{len(hits)} value{'s' if len(hits) != 1 else ''} under name fields looked like credentials and {'were' if len(hits) != 1 else 'was'} removed from the stored scan.",
         }]
     return out, hits
+
+
+_TOUCHED_SERVER_PATH = re.compile(r"^(servers|naming_inputs\.missing_servers)\[(\d+)\]\.labels")
+
+
+def _record_touched_servers(model, out, paths):
+    """5.68.0: a label rule's match depends on each server's labels. The ids of the servers whose labels the pass changed or dropped are kept in
+    the (server-only) naming inputs, so a recompute can refuse a rule it can no longer reproduce."""
+    ids = set()
+    for path in paths:
+        m = _TOUCHED_SERVER_PATH.match(path)
+        if not m:
+            continue
+        holder = model.get("servers") if m.group(1) == "servers" else (model.get("naming_inputs") or {}).get("missing_servers")
+        i = int(m.group(2))
+        if isinstance(holder, list) and i < len(holder) and isinstance(holder[i], dict) and isinstance(holder[i].get("id"), str):
+            ids.add(holder[i]["id"])
+    if ids and isinstance(out.get("naming_inputs"), dict):
+        out["naming_inputs"]["touched_server_ids"] = sorted(ids)
+
+
+# Warnings that only note a count and are not a section the key could not read.
+NOTE_WARNING_STATUSES = ("redacted", "not_in_scan")
+
+# Keys of the model that stay on the server: never sent to the browser, sealed, exported or put in a support bundle (5.68.0).
+SERVER_ONLY_MODEL_KEYS = ("naming_inputs",)
+
+
+def served_model(model, environment_id=None):
+    """The model as every route that returns it must send it: without the server-only keys, and (when given) with the environment it belongs to.
+    A shallow copy; the stored model is not changed."""
+    out = {k: v for k, v in model.items() if k not in SERVER_ONLY_MODEL_KEYS}
+    if environment_id is not None:
+        out["environment_id"] = environment_id
+    return out
+
+
+def _clean_selector_tree(value):
+    """(a copy of a selector with every credential-shaped string replaced by "[redacted]", whether anything was replaced)."""
+    changed = False
+
+    def walk(v, depth=0):
+        nonlocal changed
+        if depth > 12:
+            changed = True
+            return None
+        if isinstance(v, dict):
+            return {k: walk(x, depth + 1) for k, x in v.items() if isinstance(k, str)}
+        if isinstance(v, list):
+            return [walk(x, depth + 1) for x in v]
+        if isinstance(v, str) and _credential_shaped(v):
+            changed = True
+            return REDACTED_PLACEHOLDER
+        return v
+
+    return walk(value), changed
 
 
 def canonical_model_json(model):
