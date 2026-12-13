@@ -1353,7 +1353,7 @@ export interface AccessModel {
   relationships: AccessRelationship[]
   clients: AccessClient[]
   devices: AccessDevice[]
-  /** Sections the service key may not read (shown empty, not "none"). */
+  /** Sections the service key could not read (shown empty, not "none"). */
   warnings?: AccessModelWarning[]
   /** 5.66.0: every Active Directory connection's discovery rules, read during the scan (absent in a scan made before 5.66.0). */
   /** 5.68.0: each distinct set of servers a label rule reaches, keyed by a content hash (the rules hold only the key). */

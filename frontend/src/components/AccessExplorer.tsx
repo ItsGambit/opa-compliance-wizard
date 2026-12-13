@@ -170,7 +170,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
       </div>
       {unreadable.length > 0 && (
         <div className="card p-3 border-warn/40 text-xs text-warn flex flex-col gap-1" role="status">
-          <div className="font-medium">Some sections are incomplete — the service key may not read them, so they are shown empty:</div>
+          <div className="font-medium">Some sections are incomplete — this service key could not read them, so they are shown empty:</div>
           {unreadable.map((w, i) => (
             <div key={`${i}:${w.section}`}>{w.message}</div>
           ))}

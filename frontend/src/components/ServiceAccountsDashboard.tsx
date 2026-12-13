@@ -373,7 +373,7 @@ export function ServiceAccountsDashboard() {
           )}
           {(report.roster.incomplete_projects ?? 0) > 0 && (
             <div className="card p-2.5 text-xs text-warn">
-              <StatusBadge label="Incomplete roster" variant="warn" /> The scan could not read the account lists of {report.roster.incomplete_projects} project{report.roster.incomplete_projects === 1 ? '' : 's'} (the service key may not be allowed to), so accounts in {report.roster.incomplete_projects === 1 ? 'it' : 'them'} are missing below and may show as deleted or unknown.
+              <StatusBadge label="Incomplete roster" variant="warn" /> The scan could not read the account lists of {report.roster.incomplete_projects} project{report.roster.incomplete_projects === 1 ? '' : 's'} (the service key could not), so accounts in {report.roster.incomplete_projects === 1 ? 'it' : 'them'} are missing below and may show as deleted or unknown.
               {(report.roster.incomplete_project_names ?? []).length > 0 && (
                 <> Not read: {(report.roster.incomplete_project_names ?? []).join(', ')}{(report.roster.incomplete_projects ?? 0) > (report.roster.incomplete_project_names ?? []).length ? ` and ${(report.roster.incomplete_projects ?? 0) - (report.roster.incomplete_project_names ?? []).length} more` : ''}.</>
               )}

@@ -81,7 +81,7 @@ export function PoliciesTab({ model }: Props) {
     can: e.policy.description || e.types.join(', '),
     via: firstPlusMore(e.groupNames),
     used: `${e.policy.rules.length} rule${e.policy.rules.length === 1 ? '' : 's'}`,
-    detail: () => <PolicyDetail policy={e.policy} showLastModified exportSections={policyExport(e.policy, model)} exportName={exportFileBase('policy', e.policy.id, false)} />,
+    detail: () => <PolicyDetail policy={e.policy} showLastModified exportSections={policyExport(e.policy, model)} exportName={exportFileBase('policy', e.policy.id, false)} onExport={format => logExport({ format, subjectId: e.policy.id, filtered: false, rows: e.policy.rules.length })} />,
   })
   const scoped = visible.filter(h => h.item.policy.resource_group)
   const teamWide = visible.filter(h => !h.item.policy.resource_group)

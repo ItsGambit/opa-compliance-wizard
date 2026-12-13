@@ -59,6 +59,7 @@ def world():
 def seal(model, captured_at=None):
     items, meta = oas.build_items(model)
     meta["map_format"] = oas.MAP_FORMAT
+    meta["naming_rules_version"] = naming.NAMING_RULES_VERSION
     return audit_store.record_config_snapshot(ENV, oas.KIND, items, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=meta, captured_at=captured_at), items
 
 
@@ -245,11 +246,36 @@ def test_naming_rules_since_is_the_first_snapshot_counted_by_the_new_rules_and_r
     old = [(k, o) for k, o in items if not k.startswith("server_set:")]
     audit_store.record_config_snapshot(ENV, oas.KIND, old, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=dict(meta, map_format=2), captured_at="2026-11-01T08:00:00Z")
     assert oas.naming_rules_since(ENV) is None                       # a format-2 snapshot is not counted by the new rules
+    assert oas.naming_rules_since(ENV) is None                       # "none yet" is kept for a minute
     seal(model, captured_at="2026-12-05T08:00:00Z")
+    assert oas.naming_rules_since(ENV) is None                       # still the kept answer inside the minute
+    oas._SINCE.clear()
     seal(model, captured_at="2026-12-06T08:00:00Z")
-    assert oas.naming_rules_since(ENV) == "2026-12-05"
+    assert oas.naming_rules_since(ENV) == "2026-12-05T08:00:00.000Z"     # a timestamp, so the screen can show it in the reader's own zone
+    # a partial seal (no map format) from a new scan counts as the new rules too
+    oas._SINCE.clear()
+    audit_store.record_config_snapshot("other-env", oas.KIND, [("summary:counts", {"counts": {}})], status="ok", source_endpoint=oas.SOURCE_ENDPOINT,
+                                       meta={"map_partial": True, "naming_rules_version": 2}, captured_at="2026-12-02T08:00:00Z")
+    assert oas.naming_rules_since("other-env") == "2026-12-02T08:00:00.000Z"
     am.clear_cache()
-    assert am._map_data(am.get_index(ENV))["naming_rules_since"] == "2026-12-05"
+    assert am._map_data(am.get_index(ENV))["naming_rules_since"] == "2026-12-05T08:00:00.000Z"
     audit_store.record_config_snapshot(ENV, inventory_counts.KIND_INVENTORY, [("opa.policies", {"series": "opa.policies", "side": "opa", "label": "x", "count": 1})],
                                        status="ok", source_endpoint="inventory", meta={}, captured_at="2026-12-06T09:00:00Z")
-    assert inventory_counts.series_summary(ENV)["naming_rules_since"] == "2026-12-05"
+    assert inventory_counts.series_summary(ENV)["naming_rules_since"] == "2026-12-05T08:00:00.000Z"
+
+
+def test_on_a_date_counted_before_the_naming_rules_only_a_policy_with_a_label_rule_says_its_servers_are_not_listed(db):
+    model, _s, _a = world()
+    items, meta = oas.build_items(model)
+    old = [(k, o) for k, o in items if not k.startswith("server_set:")]
+    # as 5.67.0 sealed it: the label rule shows no servers; a second policy has only an account rule
+    old = [(k, ({**o, "rules": [({**r, "resolved_resource_ids": [], "resource_kinds": [], "server_set_ids": []} if r.get("resource_type") == "server_based_resource" else r) for r in o["rules"]]}
+                if k == "policy:p1" else o)) for k, o in old]
+    old = [(k, ({kk: vv for kk, vv in o.items() if kk not in ("naming_rules_version", "map_format")} if k == "summary:counts" else o)) for k, o in old]
+    audit_store.record_config_snapshot(ENV, oas.KIND, old, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=dict(meta, map_format=2), captured_at="2026-11-01T08:00:00Z")
+    am.clear_cache()
+    index = am.get_index(ENV)
+    assert am.make_node(index, "policy", "p1")["not_listed_before_naming"] is True
+    am.clear_cache()
+    seal(model, captured_at="2026-12-06T08:00:00Z")
+    assert "not_listed_before_naming" not in am.make_node(am.get_index(ENV), "policy", "p1")

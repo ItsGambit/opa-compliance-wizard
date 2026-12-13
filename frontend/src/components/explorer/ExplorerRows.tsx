@@ -46,6 +46,7 @@ export function ExplorerRows({ rows }: { rows: ExplorerRowData[] }) {
               type="button"
               id={rowButtonId(row.id)}
               className="xp-sum"
+              data-wrap={row.wrap ? 'true' : undefined}
               aria-expanded={open}
               aria-controls={open ? detailId : undefined}
               onClick={() => setOpenRowId(open ? null : row.id)}

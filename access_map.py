@@ -317,6 +317,7 @@ class MapIndex:
         self.p_grp, self.g_pol, self.p_res, self.r_pol, self.p_rule_ids = {}, {}, {}, {}, {}
         self.p_ordinary, self.p_rel = {}, {}
         self.p_inactive_would = {}
+        self.p_label_gap = {}       # policy id -> it has a server rule that lists no servers (a label rule across resource groups, in a snapshot from before 5.68.0)
         self.assign_res_sorted, self.assign_res_set = {}, {}
         for aid, a in self.assignments.items():
             ids = [r for r in a.get("resource_ids") or [] if isinstance(r, str)]
@@ -347,6 +348,8 @@ class MapIndex:
                 for sid in rule.get("server_set_ids") or []:      # 5.68.0: a label rule's servers are in sealed sets, shared between rules
                     rs = rs | self.set_fz.get(sid, frozenset()) if rs else self.set_fz.get(sid, frozenset())
                 rule_sets.append(rs)
+                if rule.get("resource_type") == "server_based_resource" and not rs:
+                    self.p_label_gap[pid] = True
                 ids |= rs
                 # A rule whose resolutions come from a relationship's assignments follows the group's assignments; any other rule grants to every principal.
                 (relational if any(isinstance(k, str) and k.startswith("relationship_assignment:") for k in rule.get("resource_kinds") or []) else ordinary).update(rs)
@@ -994,6 +997,8 @@ def make_node(index, kind, ident, link=None, ctx=None, direction="out", **extra)
             node["flags"] = list(node.get("flags") or []) + ["unmatched_push"]
     elif kind == "policy":
         node["sub"] = _policy_sub(index, ident)
+        if index.naming_rules_version < 2 and index.p_label_gap.get(ident):
+            node["not_listed_before_naming"] = True      # a server rule with no servers listed on a date counted before the label rules were named (5.68.0)
     elif kind == "resource":
         r = index.rinfo(ident)
         node["sub"] = resource_kind_label(r[1] if r else None) + (f", {r[3]}" if r and r[3] else "")

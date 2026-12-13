@@ -41,6 +41,8 @@ export interface MapNode {
   okta_status?: string
   flags?: string[]
   partial?: string
+  /** 5.68.0: a policy on a date counted before the naming rules that has a server rule listing no servers. */
+  not_listed_before_naming?: boolean
   end?: boolean
   resource_kind?: string | null
   /** 5.62.2: the project and the resource group a resource sits in (names), when the sealed snapshot or the latest scan says. */

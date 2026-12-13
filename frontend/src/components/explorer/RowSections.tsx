@@ -36,7 +36,7 @@ export function RowSections({ sections, state }: { sections: RowSectionData[]; s
             {section.rows.length > limit && (
               <p className="xp-note">
                 Showing {limit} of {section.rows.length}.{' '}
-                <button type="button" className="xp-linkbtn" onClick={() => setLimits(l => ({ ...l, [section.id]: limit + PAGE_ROWS }))}>Show {Math.min(PAGE_ROWS, section.rows.length - limit)} more</button>
+                <button type="button" className="xp-linkbtn inline-flex min-h-9 items-center" onClick={() => setLimits(l => ({ ...l, [section.id]: limit + PAGE_ROWS }))}>Show {Math.min(PAGE_ROWS, section.rows.length - limit)} more</button>
               </p>
             )}
           </TypeSection>

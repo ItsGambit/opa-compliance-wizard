@@ -29,15 +29,32 @@ def scan_files(files, terms):
 
 
 def scan_repo(repo, list_path, rev=None):
-    """The hits in the tracked files of `repo` (the working tree, or the tree of `rev`): lines of text files AND file names. -> [(path, line)], line 0 for a
-    file name. The terms are read by git from the list file (`-f`), never put on a command line. Binary files are skipped; untracked files are never read."""
-    if not load_terms(list_path):
+    """The hits in the tracked files of `repo` (the working tree, or the tree of `rev`): lines of text files AND file names.
+    -> [(place, line)]. A text hit's place is the file path (never the text). A file NAME hit is reported as "a tracked file name matches term #n
+    (path sha256:xxxxxxxx)" with line 0, so the report never carries the name. The terms git reads are the STRIPPED ones (a padded line in the list file
+    would otherwise never match), from a 0600 temporary file outside the repository, never from a command line. Binary files are skipped; untracked
+    files are never read."""
+    import hashlib
+    import os
+    import tempfile
+    terms = load_terms(list_path)
+    if not terms:
         return []
     hits = []
-    cmd = ["git", "-C", str(repo), "grep", "-n", "-I", "-i", "-F", "-f", str(list_path)]
-    if rev:
-        cmd.append(rev)
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    fd, tmp = tempfile.mkstemp(prefix="ocw-deny-", suffix=".txt")
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(terms) + "\n")
+        cmd = ["git", "-C", str(repo), "grep", "-n", "-I", "-i", "-F", "-f", tmp]
+        if rev:
+            cmd.append(rev)
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
     if proc.returncode not in (0, 1):
         raise RuntimeError("git grep failed: " + proc.stderr.strip()[:200])
     for line in proc.stdout.splitlines():
@@ -50,8 +67,10 @@ def scan_repo(repo, list_path, rev=None):
     names = subprocess.run(lister, capture_output=True, text=True)
     if names.returncode != 0:
         raise RuntimeError("git could not list the files: " + names.stderr.strip()[:200])
-    lowered = [t.lower() for t in load_terms(list_path)]
+    lowered = [t.lower() for t in terms]
     for name in names.stdout.splitlines():
-        if any(t in name.lower() for t in lowered):
-            hits.append((name, 0))
+        for number, term in enumerate(lowered, 1):
+            if term in name.lower():
+                hits.append((f"a tracked file name matches term #{number} (path sha256:{hashlib.sha256(name.encode()).hexdigest()[:8]})", 0))
+                break
     return hits

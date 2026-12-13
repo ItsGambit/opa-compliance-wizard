@@ -4225,10 +4225,11 @@ def describe_dynamic_selector(resource_type, selector_type, selector):
                 return "; ".join(parts)
         if selector_type == "database":
             conns = selector.get("database_connections") or []
-            conn_names = ", ".join(c.get("name", "?") for c in conns) or "(any connection)"
+            names = [c["name"] for c in conns if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"]]
+            where = f" in {', '.join(names)}" if names else " (connection not named in the scan)"
             accts = selector.get("database_accounts") or []
             conds = "; ".join(_condition_phrase(a.get("account_name_format"), a.get("value")) for a in accts)
-            return f"Database accounts in {conn_names}" + (f" where {conds}" if conds else "")
+            return f"Database accounts{where}" + (f" where {conds}" if conds else "")
     except Exception:
         pass
     return f"{RESOURCE_TYPE_LABELS.get(resource_type, resource_type)} ({selector_type})"

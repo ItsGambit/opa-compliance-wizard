@@ -38,7 +38,10 @@ def test_the_repository_scan_reads_tracked_files_only(tmp_path):
     assert deny_list.scan_repo(repo, deny, rev="HEAD") == [("tracked.txt", 1)]
     (repo / "secret-name-file.txt").write_text("clean text\n")
     subprocess.run(["git", "-C", str(repo), "add", "secret-name-file.txt"], check=True)
-    assert ("secret-name-file.txt", 0) in deny_list.scan_repo(repo, deny)           # a file NAME is checked too
+    hits = deny_list.scan_repo(repo, deny)
+    name_hits = [h for h in hits if h[1] == 0]
+    assert len(name_hits) == 1 and name_hits[0][0].startswith("a tracked file name matches term #1 (path sha256:")       # a file NAME is checked, and never printed
+    assert "secret-name" not in name_hits[0][0].lower()
     deny.write_text("# only a comment\n")
     assert deny_list.scan_repo(repo, deny) == []
 
@@ -92,3 +95,16 @@ def test_sign_refuses_a_build_that_did_not_pass_the_check(tmp_path):
     with pytest.raises(release.ReleaseError) as err:
         release.cmd_sign(args)
     assert "deny-list" in str(err.value)
+
+
+def test_a_padded_term_in_the_list_file_still_matches_the_content(tmp_path):
+    repo = tmp_path / "p"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.txt").write_text("a line with Padded-Name in it\n")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], check=True)
+    deny = tmp_path / "deny.txt"
+    deny.write_text("   padded-name   \n\t\n")                       # spaces around the term, and a blank line of whitespace
+    assert deny_list.scan_repo(repo, deny) == [("a.txt", 1)]
+    assert deny_list.scan_repo(repo, deny, rev="HEAD") == [("a.txt", 1)]

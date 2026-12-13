@@ -6,11 +6,20 @@ from pathlib import Path
 import selector_naming as naming
 
 REPO = Path(__file__).resolve().parent.parent
-WORDS = re.compile(r"possibly|possible match|candidate names|inferred|match_note|probably|\(deleted\)|may have been", re.IGNORECASE)
+WORDS = re.compile(r"possibly|possible match|candidate names|inferred|match_note|probably|\(deleted\)|may have been|may not|might", re.IGNORECASE)
 CANDIDATES = re.compile(r"\bcandidates?\b", re.IGNORECASE)
 
 # (file, a piece of the line) -> reason. A different feature, a comment, or a statement about a lookup, never a resource name: each use is listed, so a new one fails.
 EXEMPT_LINES = {
+    ("frontend/src/addons/folder-builder/components/ActionBar.tsx", "may not allow live reads"): "a comment on permissions: a shared environment may forbid live reads",
+    ("frontend/src/components/AuditCells.tsx", "may not have"): "a comment about how an audit cell is worded",
+    ("frontend/src/components/EvidencePackage.tsx", "You may not build"): "a permission (the person is not allowed), not a guess",
+    ("frontend/src/components/RefreshControl.tsx", "may not refresh"): "a permission (the person is not allowed), not a guess",
+    ("frontend/src/components/settings/SettingsPage.tsx", "may not see"): "a comment on permissions",
+    ("frontend/src/components/settings/SettingsPage.tsx", "may not manage"): "a comment on permissions",
+    ("frontend/src/types/observability.ts", "may not load"): "the health banner for viewers when parts of the app are down, a different feature",
+    ("frontend/src/utils/fuzzySearch.tsx", "might"): "a comment on search keys",
+    ("frontend/src/utils/upgradeFlow.ts", "may not sign"): "a permission of a release key, not a guess",
     ("frontend/src/api/client.ts", "possibly null"): "a type note: an environment name that is possibly null",
     ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",

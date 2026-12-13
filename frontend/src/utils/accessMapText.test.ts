@@ -59,11 +59,11 @@ describe('the note for a snapshot counted before the naming rules (5.68.0)', () 
   const base = { format: 2, current_format: 3, older_snapshot: false, names_sealed: true, names_from_scan: false, scan_at: null, hierarchy_known: true, seal_on_next_scan: false, next_seal_at: null }
   it('says the figures show less access than OPA gave, with no guess in it', () => {
     const note = mapDataNote({ ...base, before_naming_rules: true, naming_rules_version: 0 }, iso => iso)!
-    expect(note.headline).toBe('Counts for this date leave out some label-rule access.')
+    expect(note.headline).toBe('Counts for this date use the earlier counting rules.')
     expect(note.body).toContain('did not list the servers of a label rule that reached servers in more than one resource group')
     expect(note.body).toContain('every member of the granting group, not only its owner')
     expect(note.body).toContain('The first scan after the upgrade gives full counts.')
-    expect(mapDataNote({ ...base, before_naming_rules: true, naming_rules_since: '2026-12-15' }, iso => iso)!.body).toContain('Before 2026-12-15 (OCW 5.68.0)')
+    expect(mapDataNote({ ...base, before_naming_rules: true, naming_rules_since: '2026-12-15T12:00:00.000Z' }, iso => iso)!.body).toContain('Before Dec 15, 2026 (OCW 5.68.0)')
     expect(note.body + note.headline).not.toMatch(/possibl|probabl|inferred/i)
   })
   it('says nothing for a snapshot counted by the new rules', () => {

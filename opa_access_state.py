@@ -274,21 +274,24 @@ def build_items(model):
     return items, meta
 
 
-_SINCE = {}        # environment id -> the date, once found: the first snapshot counted by the new rules never changes
+_SINCE = {}        # (database, environment id) -> (timestamp or None, when it was looked up)
+_SINCE_NONE_TTL = 60.0      # "none yet" is asked again after this many seconds; a date, once found, never changes
 
 
 def naming_rules_since(environment_id):
-    """The date (YYYY-MM-DD, UTC) of the first sealed access snapshot counted by the 5.68.0 naming rules (map format 3 or more), or None when there is
-    none yet. Figures dated before it were counted by the earlier rules. Read from the snapshots' own meta (no item is opened); once found it is kept."""
+    """The timestamp (ISO, UTC) of the first sealed access snapshot counted by the 5.68.0 naming rules (the snapshot's meta says naming_rules_version 2 or
+    more, also on a partial seal that carries no map format), or None when there is none yet. Figures dated before it were counted by the earlier rules.
+    Read from the snapshots' own meta (no item is opened; the newest 1,000 are looked at). A found value is kept; None is kept for a minute."""
+    import time
     key = (str(audit_store._audit_db_path()), environment_id)
-    found = _SINCE.get(key)
-    if found:
-        return found
+    cached = _SINCE.get(key)
+    if cached is not None and (cached[0] is not None or time.monotonic() - cached[1] < _SINCE_NONE_TTL):
+        return cached[0]
     dates = [s["captured_at"] for s in audit_store.list_config_snapshots(environment_id, kind=KIND, limit=1000)
-             if s.get("status") == "ok" and map_format_of(s) >= MAP_FORMAT and isinstance(s.get("captured_at"), str)]
-    first = min(dates)[:10] if dates else None
-    if first:
-        _SINCE[key] = first
+             if s.get("status") == "ok" and isinstance(s.get("captured_at"), str) and isinstance(s.get("meta"), dict)
+             and isinstance(s["meta"].get("naming_rules_version"), int) and s["meta"]["naming_rules_version"] >= 2]
+    first = min(dates) if dates else None
+    _SINCE[key] = (first, time.monotonic())
     return first
 
 
@@ -345,6 +348,7 @@ def capture_if_due(environment_id, model, built_at=None, now=None):
         return None
     items, meta = build_items(model)
     meta["scan_built_at"] = built_at
+    meta["naming_rules_version"] = selector_naming.NAMING_RULES_VERSION      # also on a partial seal, which carries no map format
     if complete:
         meta["map_format"] = MAP_FORMAT
     else:

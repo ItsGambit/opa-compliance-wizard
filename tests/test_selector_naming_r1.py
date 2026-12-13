@@ -719,3 +719,20 @@ def test_a_credential_shaped_label_on_an_unread_server_is_cleaned_in_the_naming_
     model = {"naming_inputs": {"missing_servers": kept, "touched_server_ids": sorted(nm.altered_missing_ids), "rules": {}}}
     stored, _hits = engine.redact_model_for_storage_report(model)
     assert JWT not in json.dumps(stored)
+
+
+def test_a_database_selector_with_no_connection_name_says_so_instead_of_a_question_mark():
+    text = engine.describe_dynamic_selector(None, "database", {"database_connections": [{"id": "c1"}], "database_accounts": [{"account_name_format": "EQUALS", "value": "x"}]})
+    assert text == "Database accounts (connection not named in the scan) where name equals 'x'" and "?" not in text
+    named = engine.describe_dynamic_selector(None, "database", {"database_connections": [{"id": "c1", "name": "reporting-db"}], "database_accounts": []})
+    assert named == "Database accounts in reporting-db"
+
+
+def test_a_scalar_server_scope_is_not_understood_not_read_as_no_scope():
+    ids = Ids()
+    nm = namer(ad=[ad_account(ids, "shared-x", account_type="SHARED", status="NO MATCH")])
+    sel = ad_selector(specific=["shared-x"])
+    for bad in ("all-servers", {"selectors": "all-servers"}):
+        sel["servers"] = bad
+        rows, _ = resolve(nm, "active_directory", sel)
+        assert codes(rows) == ["unsupported_selector"] and [r for r in rows if r["kind"] == "resolved"] == [], bad

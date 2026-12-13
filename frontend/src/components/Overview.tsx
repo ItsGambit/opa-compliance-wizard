@@ -10,7 +10,7 @@ import { toast } from '../hooks/useToast'
 import type { CrossCheckRow, InventorySeries, MfaWeek, Overview as OverviewData, SodOverlap } from '../types'
 import { alignDailyPoints } from '../utils/adminHolders'
 import { exportSections } from '../utils/export'
-import { formatDateTime, formatDateTimeZone } from '../utils/format'
+import { formatDateOnly, formatDateTime, formatDateTimeZone } from '../utils/format'
 import { activeRow, can, refreshReason } from '../utils/environmentRows'
 import { ageText, completedWords, formatDayYear, formatTimeOnly, isActive, ordinal, requestedParts, scanFreshness, staleBadgeText } from '../utils/refresh'
 import {
@@ -542,8 +542,8 @@ function Inventory({ o, onOpenUserLifecycle }: { o: OverviewData; onOpenUserLife
         {sideTable('opa', 'OPA', 'From the same access-model run the snapshot seals; counts only')}
         {sideTable('okta', 'Okta', 'Read-only; apps and policies are new reads in 5.50.0')}
       </div>
-      {o.inventory.naming_rules_since && series.some(s => s.key === 'opa.policy_resource_grants' && s.first_seen.slice(0, 10) < o.inventory.naming_rules_since!) && (
-        <p className="text-xs text-warn" role="note">Policy-to-resource grants before {o.inventory.naming_rules_since} were counted by the earlier naming rules and can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed); they also counted each individual Active Directory account for every member of the granting group. The series changes at that date.</p>
+      {o.inventory.naming_rules_since && series.some(s => s.key === 'opa.policy_resource_grants' && s.first_seen < o.inventory.naming_rules_since!) && (
+        <p className="text-xs text-warn" role="note">Policy-to-resource grants before {formatDateOnly(o.inventory.naming_rules_since)} were counted by the earlier naming rules and can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed). The series changes at that date.</p>
       )}
       {o.inventory.problems.length > 0 && <p className="text-xs text-warn" role="status">{o.inventory.problems.some(p => p.state !== 'capped') && <>Some series could not be read in the latest snapshot: {o.inventory.problems.filter(p => p.state !== 'capped').map(p => `${p.series} (${p.state})`).join(', ')}. </>}{capped.size > 0 && <>{[...capped].map(k => series.find(s => s.key === k)?.label ?? k).join(', ')}: a lower bound, counting stopped at 50,000.</>}</p>}
       <p className="text-xs text-muted">Definitions: group memberships are user-to-group links across all OPA groups; policy grants are the named resources that security-policy rules reach (a label rule counts the servers it reaches across the team; a part of a rule the scan could not name is not counted); assignments are OPA relationship assignments. Okta users and devices are informational. Kubernetes and cloud-infrastructure resources are not part of the product's model.</p>

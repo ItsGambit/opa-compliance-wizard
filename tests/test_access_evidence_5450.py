@@ -360,4 +360,4 @@ def test_a_server_scoped_active_directory_selector_is_named_with_its_scope_in_wo
     namer = selector_naming.Namer(servers, [{"id": "s1", "labels": {"env": "prod"}}], accounts, [], [])
     out = engine._resolve_rule(rule, {"namer": namer}, "rg1")[0]
     assert len(out) == 1 and out[0]["kind"] == "resolved" and out[0]["name"] == "svc@example.test"
-    assert out[0]["scope_text"] == "Only on servers labeled env=prod" and namer.sets[out[0]["scope_set"]] == ["s1"] and "scope_servers" not in out[0]
+    assert out[0]["scope_text"] == "Only on servers labelled env = prod" and namer.sets[out[0]["scope_set"]] == ["s1"] and "scope_servers" not in out[0]

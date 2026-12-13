@@ -36,7 +36,7 @@ export function laneItemsFor(items: VisibleItem[], tree: MapTree, dir: MapDir, h
     }
     const n = it.v.node
     out.push({
-      path: it.path, parent: up(it.v.parent), type: 'node', column: colOf(n), kind: n.kind, title: n.label, sub: n.sub, extra: foldInto.get(it.path)?.line, caption: laneCaption(n.link), linkKind: n.link?.kind ?? '', review: reviewOf(n) || !!foldInto.get(it.path)?.review, off: n.link?.kind === 'policy_inactive',
+      path: it.path, parent: up(it.v.parent), type: 'node', column: colOf(n), kind: n.kind, title: n.label, sub: n.sub, extra: foldInto.get(it.path)?.line ?? (n.not_listed_before_naming ? 'Not listed for this date' : undefined), caption: laneCaption(n.link), linkKind: n.link?.kind ?? '', review: reviewOf(n) || !!foldInto.get(it.path)?.review, off: n.link?.kind === 'policy_inactive',
       childCount: n.child_count, open: it.v.open, alsoVia: n.also_via ?? 0, round: n.side !== 'opa', countText: n.child_count > 0 ? childCountText(dir, n, hasOkta) : undefined,
       kindLabel: n.sub.split(',')[0], project: n.project, resourceGroup: n.resource_group,
     })

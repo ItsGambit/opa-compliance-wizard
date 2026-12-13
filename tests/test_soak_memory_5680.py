@@ -37,3 +37,23 @@ def test_the_baseline_is_a_median_and_a_growing_series_gives_the_whole_verdict()
     assert soak.memory_growth(growing) > soak.MAX_RSS_GROWTH_MB
     flat_with_spike = [sample(100)] * 15 + [sample(300)]
     assert soak.memory_growth(flat_with_spike) == 0
+
+
+def _verdict(samples, warm):
+    lines = []
+    code = soak.judge(samples, samples[warm:], samples[-1], samples[warm] if samples[warm:] else None, 40, 12, 1000, 5, out=lines.append)
+    return code, lines
+
+
+def test_the_runs_own_verdict_passes_a_steady_series_and_fails_a_climb_or_a_run_with_no_reading_after_warm_up():
+    steady = [(40, 12, 100.0 + (i % 2)) for i in range(20)]
+    assert _verdict(steady, 4)[0] == 0
+    climbing = [(40, 12, 100.0 + 6 * i) for i in range(20)]
+    code, lines = _verdict(climbing, 4)
+    assert code == 1 and any("over budget" in l for l in lines)
+    short = [(40, 12, 100.0)] * 3
+    code, lines = soak.judge(short, [], short[-1], None, 40, 12, 10, 5, out=[].append), []
+    assert code == 1
+    msgs = []
+    soak.judge(short, [], short[-1], None, 40, 12, 10, 5, out=msgs.append)
+    assert "no reading was taken after the warm-up" in msgs[0]

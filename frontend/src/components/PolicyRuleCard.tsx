@@ -28,7 +28,7 @@ function ServerSetChip({ set, others }: { set: ServerSetRef; others: string }) {
       {open && (
         <span id={listId} className="flex flex-wrap gap-1.5">
           {names.slice(0, shown).map((n, i) => <Tag key={`${n}-${i}`}>{n}</Tag>)}
-          {names.length > shown && <button type="button" className="xp-linkbtn" onClick={() => setShown(v => v + PAGE)}>Show {Math.min(PAGE, names.length - shown)} more</button>}
+          {names.length > shown && <button type="button" className="xp-linkbtn inline-flex min-h-9 items-center" onClick={() => setShown(v => v + PAGE)}>Show {Math.min(PAGE, names.length - shown)} more</button>}
         </span>
       )}
     </span>

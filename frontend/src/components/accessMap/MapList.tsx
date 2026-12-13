@@ -31,7 +31,7 @@ function cells(r: MapPathRow, dir: MapDir, beforeNaming = false) {
   const named = dir === 'out' ? pol?.link : g?.link
   const leafText = r.leaf
     ? `${r.leaf.count.toLocaleString()} ${r.leaf.kind === 'resource' ? (Object.keys(r.leaf.by_kind).length === 1 ? Object.keys(r.leaf.by_kind)[0].toLowerCase() + (r.leaf.count === 1 ? '' : 's') : 'resources') : r.leaf.count === 1 ? 'person' : 'people'}`
-    : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : beforeNaming ? NOT_LISTED_BEFORE_NAMING : 'None'
+    : r.end === 'in_okta_only' ? 'None through this group' : r.chain.some(n => n.link?.kind === 'policy_inactive') ? 'None: the policy is inactive' : beforeNaming && pol?.not_listed_before_naming ? NOT_LISTED_BEFORE_NAMING : 'None'
   const sample = r.leaf && r.leaf.count > 1 ? `${r.leaf.sample.slice(0, 3).join(', ')}${r.leaf.count > 3 ? ` and ${(r.leaf.count - 3).toLocaleString()} more` : ''}` : r.leaf?.sample[0] ?? ''
   // a resource group or project start: every link is "contains", so a row is named by its project (5.63.0: the phone List named every row after the resource group)
   const below = r.chain.slice(1)

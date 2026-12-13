@@ -20,8 +20,8 @@ const KIND_WORD: Record<string, string> = {
 
 /** What a reader can do about a Not-named row, by the kind of reason. */
 export const NEXT_STEP: Record<string, string> = {
-  list_not_read: 'Next: run Refresh OPA scan. If it happens again, the service key may not be allowed to read this list; the scan warnings say which.',
-  rule_open: "Next: nothing to do in OCW. This part is named once OPA's behaviour for it is confirmed; check it in OPA meanwhile.",
+  list_not_read: "Next: select Refresh OPA scan. If this row is still here, open Settings › Environments and check that the service key can read every project's server and account lists.",
+  rule_open: "Next: check this rule's reach in OPA before you sign off. OCW names this part once OPA's behaviour for it is confirmed.",
   rule_not_understood: 'Next: check this rule in OPA. OCW does not read this kind of selector yet.',
   owner_match_open: 'Next: in OPA, confirm which person these accounts belong to, then run Refresh OPA scan.',
 }
@@ -105,7 +105,6 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
         ) : (
           <>
             <p>{res.heading}</p>
-            {res.rule_text && res.rule_text !== res.heading && <p className="xp-mute">{res.rule_text}</p>}
             {resource.unresolvedReasons.length > 0 && (
               <p>Not listed: {resource.unresolvedReasons.join(' ')}</p>
             )}

@@ -787,7 +787,7 @@ def check_deny_list(a):
     import deny_list
     hits = deny_list.scan_repo(a.repo, path, rev=f"v{a.version}")
     if hits:
-        shown = ", ".join(f"{p}:{n}" for p, n in hits[:20])
+        shown = ", ".join((f"{p}:{n}" if n else p) for p, n in hits[:20])
         raise ReleaseError(f"{len(hits)} line(s) in the tracked files of v{a.version} hold a name on the deny-list (places only, never the text): {shown}")
     print("Deny-list check: no tracked file name or line of the tag holds a listed name.")
     return True

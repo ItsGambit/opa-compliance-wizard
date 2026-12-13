@@ -316,7 +316,11 @@ def _scope_entries(block, clean):
     if not isinstance(block, dict):
         clean.altered = True
         return [{"unknown": True}]
-    for e in block.get("selectors") or []:
+    entries = block.get("selectors")
+    if entries is not None and not isinstance(entries, list):
+        clean.altered = True                 # a scalar where a list of scope entries belongs: not understood, never "no scope"
+        return [{"unknown": True}]
+    for e in entries or []:
         if not isinstance(e, dict):
             continue
         sel = e.get("selector") if isinstance(e.get("selector"), dict) else {}
@@ -585,7 +589,7 @@ class Namer:
                         reasons.append(("servers_unavailable", reason_text("servers_unavailable", 1 if self.team_ok else None)))
                 elif "labels" in e:
                     pairs = [tuple(p) for p in e["labels"]]
-                    texts.append(f"{word} labeled " + ", ".join(f"{k}={v}" for k, v in pairs))
+                    texts.append(f"{word} labelled " + ", ".join(f"{k} = {v}" for k, v in pairs))
                     out = self.server_outcome(pairs, "", "")
                     if out["differ"]:
                         blocked = True
