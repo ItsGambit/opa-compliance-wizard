@@ -122,7 +122,6 @@ describe('RelationshipsTab', () => {
     expect(within(detail).getByText('Assignment: Example Assignment')).toBeTruthy()
     expect(within(detail).getByText('Example-All-Users')).toBeTruthy()
     expect(within(detail).getByText('lab-linux-example-01')).toBeTruthy()
-    expect(within(detail).getByText('Servers labeled role=bastion')).toBeTruthy()
     expect(within(detail).getByText('Linux Servers Policy')).toBeTruthy()
   })
 

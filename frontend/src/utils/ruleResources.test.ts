@@ -1,0 +1,106 @@
+import { act, renderHook } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useGrantsExplorer } from '../components/explorer/useGrantsExplorer'
+import { notNamed, policy, resolved, rule } from '../test/accessFixtures'
+import type { AccessServer, PolicyRule, ResolvedRow, ServerSetRef, StandingRow } from '../types'
+import { aggregateResources, isUncounted, ownerTextOf, tally } from './accessResources'
+import { accessHeaderSection, grantRows, visibleAccessSections } from './exportSections'
+import { rulesGrantedToGroupIds } from './policy'
+import { countWithOthers, othersText, ruleCounts, ruleRows, setRuleModel } from './ruleResources'
+import { grantsText } from './userGrants'
+
+const G = [{ id: 'g1', name: 'Group One' }]
+const ref = (set_id: string): ServerSetRef => ({ kind: 'server_set', set_id, labels_matched: [['env', 'prod']], label_scope: 'team', matched_by: 'label', via_selector: 'Servers labeled env=prod' })
+
+function servers(n: number): AccessServer[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `srv-${String(i).padStart(4, '0')}`, hostname: `host-${String(i).padStart(4, '0')}`, os: 'Ubuntu', os_type: 'linux', project_id: i % 2 ? 'p2' : 'p1',
+    project_name: i % 2 ? 'Second Project' : 'Example Project', resource_group_id: i % 2 ? 'rg2' : 'rg1',
+  } as AccessServer))
+}
+
+const account = (id: string, name: string, owner: string | null, extra: Partial<ResolvedRow> = {}): ResolvedRow => ({
+  ...(resolved(id, name, 'individual_active_directory_account') as ResolvedRow),
+  account_type: 'INDIVIDUAL', owner, owner_name: owner ? `Person ${owner}` : null, owner_in_scan: owner ? true : null, owner_is_principal: owner ? true : null, ...extra,
+})
+
+describe('the shared rule expander', () => {
+  beforeEach(() => setRuleModel({ servers: servers(1200), server_sets: { big: servers(1200).map(s => s.id) } }))
+
+  it('expands a server set to one named row per server and counts it by its length', () => {
+    const r: PolicyRule = rule('Labels', 'Servers', [ref('big'), notNamed('Servers labelled env = dev'), { kind: 'standing_name', name: 'later', heading: 'x', note: 'n', rule_text: 'r' } as StandingRow])
+    expect(ruleRows(r)).toHaveLength(1200)
+    expect(ruleRows(r)[0]).toMatchObject({ kind: 'resolved', resource_kind: 'individual_server', label_scope: 'team', name: 'host-0000' })
+    expect(ruleCounts(r)).toEqual({ named: 1200, notNamed: 1, standing: 1 })
+  })
+
+  it('writes honest counts beside every number', () => {
+    expect(othersText(2, 1)).toBe('(+2 not named, 1 standing)')
+    expect(othersText(0, 0)).toBe('')
+    expect(countWithOthers(7, 'servers', 2, 0)).toBe('7 servers (+2 not named)')
+    const r = rule('Labels', 'Servers', [ref('big'), notNamed('Servers labelled env = dev')])
+    expect(grantsText([r])).toBe('600 servers in Example Project; 600 servers in Second Project (+1 not named)')
+  })
+})
+
+describe('named counts, the person filter and what is left out', () => {
+  beforeEach(() => setRuleModel({ servers: [], server_sets: {} }))
+  const rules = (rows: ResolvedRow[]) => rulesGrantedToGroupIds([policy('p', 'Policy', G, [rule('R', 'Active Directory accounts', rows, { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))
+
+  it('keeps an individual account only for its owner in a person view, and only when the owner is a principal', () => {
+    const rows = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2'), account('a3', 'nobody', null), account('a4', 'out', 'u1', { owner_is_principal: false }), account('a5', 'unread', 'u1', { owner_is_principal: null }),
+      { ...(resolved('a6', 'shared-ops', 'individual_active_directory_account') as ResolvedRow), account_type: 'SHARED' }]
+    expect(aggregateResources(rules(rows), { personId: 'u1' }).map(r => r.name).sort()).toEqual(['mine', 'shared-ops'])
+    expect(aggregateResources(rules(rows), { personId: 'u2' }).map(r => r.name).sort()).toEqual(['shared-ops', 'theirs'])
+  })
+
+  it('marks an account that gives access to nobody and leaves it out of the count', () => {
+    const rows = [account('a1', 'mine', 'u1'), account('a3', 'nobody', null), account('a4', 'out', 'u1', { owner_is_principal: false }), account('a7', 'gone', 'ghost', { owner_in_scan: false })]
+    const all = aggregateResources(rules(rows))
+    expect(tally(all)).toEqual({ named: 1, notNamed: 0, standing: 0 })
+    expect(all.find(r => r.name === 'nobody')!.ownerText).toBe('No matched person')
+    expect(all.find(r => r.name === 'out')!.ownerText).toBe("Owner is not in this policy's groups: gives no access")
+    expect(all.find(r => r.name === 'gone')!.ownerText).toBe('Matched person not in the latest scan')
+    expect(all.find(r => r.name === 'out')!.hint).toContain("Owner is not in this policy's groups")
+    expect(isUncounted(rows[0])).toBe(false)
+    expect(ownerTextOf(account('a8', 'x', 'u1', { owner_is_principal: null }))).toBe("Owner's groups were not read")
+  })
+
+  it('a group view keeps an account only when its owner is a member', () => {
+    const rows = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2')]
+    expect(aggregateResources(rules(rows), { memberIds: new Set(['u1']) }).map(r => r.name)).toEqual(['mine'])
+  })
+
+  it('shows the count chips and the section counts with the rows that are not named beside them', () => {
+    const rs = aggregateResources(rules([account('a1', 'mine', 'u1')]).concat(rulesGrantedToGroupIds([policy('q', 'Q', G, [rule('N', 'Active Directory accounts', [notNamed('Accounts named svc*'), { kind: 'standing_name', name: 'later', heading: 'Shared accounts named later', note: 'n', rule_text: 'r' } as StandingRow], { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))))
+    const { result } = renderHook(() => useGrantsExplorer({ resources: rs, resetKey: 'x' }))
+    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory accounts', 1, '(+1 not named, 1 standing)']])
+    expect(result.current.totals).toEqual({ named: 1, notNamed: 1, standing: 1 })
+  })
+})
+
+describe('a label rule at scale', () => {
+  beforeEach(() => setRuleModel({ servers: servers(1200), server_sets: { big: servers(1200).map(s => s.id) } }))
+  const grants = rulesGrantedToGroupIds([policy('p', 'Policy', G, [rule('Labels', 'Servers', [ref('big')])])], new Set(['g1']))
+
+  it('search finds a server that sits on the third page, and the export holds every row', () => {
+    const resources = aggregateResources(grants)
+    expect(resources).toHaveLength(1200)
+    const { result } = renderHook(() => useGrantsExplorer({ resources, resetKey: 'x' }))
+    expect(result.current.total).toBe(1200)
+    act(() => result.current.setQuery('host-1100'))
+    expect(result.current.visible.map(v => v.resource.name)).toContain('host-1100')      // row 1,101 of 1,200: on the third page of 500
+    const sections = visibleAccessSections(resources.map(resource => ({ resource, lastUsed: { state: 'none' as const } })), 0)
+    expect(sections.find(s => s.title === 'Access Granted')!.rows).toHaveLength(1200)
+    expect(grantRows(grants)[0]['Label scope']).toBe('Across the team')
+    expect(grantRows(grants)[0]['Applies To'].split('; ')).toHaveLength(1200)
+  })
+
+  it('the export opens with the four header lines', () => {
+    const header = accessHeaderSection({ naming_rules: { version: 2, facts: [], open: [{ id: 'O1', question: 'a question', code: 'x' }] } }, [policy('p', 'P', G, [rule('Empty rule', 'Servers', [], { empty: { text: 'x' } })])])
+    expect(header.rows.map(r => r.Note)).toEqual([
+      'Naming rules version 2', 'Not yet settled: a question',
+      'Assumed, not yet observed: custom-label rules reach servers in every resource group', 'Rules that match nothing in the latest scan: Empty rule',
+    ])
+  })
+})
