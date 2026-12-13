@@ -502,8 +502,8 @@ class Namer:
             rows.append(not_named("servers_unavailable", heading, rule_text, n=None))
         elif may_match:
             rows.append(not_named("servers_unavailable", heading, rule_text, n=may_match, count=may_match))
-        complete = self.team_ok and not self.missing
-        empty = agreed is not None and not agreed and not unreadable and complete
+        # empty: no server that was read matches and no server that was not read could (its labels were read from the team list, and none match)
+        empty = agreed is not None and not agreed and not unreadable and self.team_ok and not may_match
         return {"set": frozenset(active) if agreed is not None else None, "rows": rows, "empty": empty, "differ": codes,
                 "matched": agreed if agreed is not None else frozenset(), "inactive": inactive}
 

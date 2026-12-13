@@ -4525,7 +4525,7 @@ def _resolve_rule(rule, indexes, policy_rg_id=None, policy_groups=frozenset()):
             resolutions.append(r)
     if not resolutions and not empties:
         label = RESOURCE_TYPE_LABELS.get(resource_type, resource_type) or "Resources"
-        resolutions = [naming.not_named("no_selector", label, label)]
+        resolutions = [naming.not_named("no_selector" if not entries else "unsupported_selector", label, label)]
     return resolutions, ("; ".join(empties) if empties and not resolutions else None), inputs
 
 

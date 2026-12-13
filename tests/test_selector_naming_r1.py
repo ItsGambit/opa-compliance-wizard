@@ -289,6 +289,17 @@ def test_a_rule_that_matches_nothing_in_complete_lists_is_empty_not_a_row():
     assert access_rows.rule_counts(rule, {}) == {"named": 0, "not_named": 0, "standing": 0}
 
 
+def test_a_rule_is_empty_even_when_a_server_was_not_read_if_that_server_cannot_match():
+    ids = Ids()
+    read = server(ids, "srv-a", {"env": "dev"})
+    team = [{"id": read["id"], "labels": {"env": "dev"}, "state": "ACTIVE"}, {"id": ids(), "labels": {"env": "prod"}, "state": "ACTIVE"}]
+    nm = namer([read], team=team)
+    rows, empty = resolve(nm, "server_label", label_rule(env="staging"))
+    assert rows == [] and empty                        # the unread server's labels are known from the team list and do not match
+    rows, empty = resolve(nm, "server_label", label_rule(env="prod"))
+    assert codes(rows) == ["servers_unavailable"] and not empty     # one that matches is not read: not empty, said so
+
+
 def test_the_removed_5451_codes_and_guess_words_are_gone():
     removed = {"readings_disagree", "candidates", "system_label_unsupported", "no_server_matched", "no_account_matched"}
     assert removed.isdisjoint(naming.ALL_CODES)
