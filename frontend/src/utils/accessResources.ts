@@ -2,7 +2,7 @@ import type { AccessPolicy, NamedRef, NotNamedRow, PolicyRule, ResolvedRow, Reso
 import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
-import { ruleNotNamed, ruleRows, ruleStanding, setServerNames } from './ruleResources'
+import { ruleNotNamed, ruleRows, ruleStanding, setServerNames, visibleToPerson } from './ruleResources'
 
 /** The Access Explorer shows access RESOURCE-first: one row per resource
  * (a server, an account, a secret ...) instead of one card per policy rule.
@@ -221,8 +221,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     const othersCount = rows.length - kept.length
     const others: (NotNamedRow | StandingRow)[] = [...ruleNotNamed(rule), ...ruleStanding(rule)]
     for (const res of [...kept, ...others]) {
-      if (res.kind === 'resolved' && options.personId !== undefined && res.account_type === 'INDIVIDUAL'
-        && !(res.owner === options.personId && res.owner_in_scan === true && res.owner_is_principal === true)) continue
+      if (res.kind === 'resolved' && options.personId !== undefined && !visibleToPerson(res, options.personId)) continue
       if (res.kind === 'resolved' && options.memberIds && res.account_type === 'INDIVIDUAL'
         && !(res.owner && options.memberIds.has(res.owner) && res.owner_in_scan !== false && res.owner_is_principal !== false)) continue
       const key = res.kind === 'resolved' ? `${typeId}|${res.resource_kind}|${res.id}`

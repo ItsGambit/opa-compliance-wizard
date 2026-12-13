@@ -1,5 +1,5 @@
 import type { GrantedRule } from './policy'
-import { othersText, ruleCounts, ruleRows } from './ruleResources'
+import { othersText, ruleCounts, ruleRows, visibleToPerson } from './ruleResources'
 
 const KIND_LABEL: Record<string, [string, string]> = {
   individual_server: ['server', 'servers'], server: ['server', 'servers'], secret_folder: ['secret folder', 'secret folders'], secret: ['secret', 'secrets'],
@@ -12,11 +12,12 @@ const label = (kind: string | undefined, n: number) => {
 }
 
 /** "22 servers in payments-prod; 2 secret folders in finance": what a policy's rules resolve to, from the stored scan. */
-export function grantsText(rules: GrantedRule['rule'][]): string {
+export function grantsText(rules: GrantedRule['rule'][], personId?: string): string {
   const groups = new Map<string, { kind: string | undefined; project: string | null | undefined; n: number }>()
   let notNamed = 0, standing = 0
   for (const rule of rules) {
     for (const res of ruleRows(rule)) {
+      if (personId !== undefined && !visibleToPerson(res, personId)) continue
       const key = `${res.resource_kind}|${res.project_name ?? ''}`
       const g = groups.get(key) ?? { kind: res.resource_kind, project: res.project_name, n: 0 }
       g.n += 1

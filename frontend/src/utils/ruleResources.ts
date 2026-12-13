@@ -35,6 +35,13 @@ export function setIds(set_id: string, parts: ModelParts | null = active): strin
   return parts?.server_sets?.[set_id] ?? []
 }
 
+/** Whether a named resource belongs in one person's view: everything except an individual Active Directory account, which is kept only when it
+ * belongs to that person, the person is in the scan and is a member of a group the rule's policy names. */
+export function visibleToPerson(row: ResolvedRow, personId: string): boolean {
+  if (row.account_type !== 'INDIVIDUAL') return true
+  return row.owner === personId && row.owner_in_scan === true && row.owner_is_principal === true
+}
+
 /** The hostnames of one server set, in name order. */
 export function setServerNames(set_id: string, model?: ModelParts | null): string[] {
   const parts = model ?? active

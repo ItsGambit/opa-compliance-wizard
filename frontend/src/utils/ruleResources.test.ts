@@ -66,6 +66,12 @@ describe('named counts, the person filter and what is left out', () => {
     expect(ownerTextOf(account('a8', 'x', 'u1', { owner_is_principal: null }))).toBe("Owner's groups were not read")
   })
 
+  it('the policy table counts the same accounts as the person view', () => {
+    const rs = rules([account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2'), account('a3', 'nobody', null)])
+    expect(grantsText(rs.map(g => g.rule), 'u1')).toBe('1 Active Directory account in Example Project')
+    expect(grantsText(rs.map(g => g.rule))).toBe('3 Active Directory accounts in Example Project')
+  })
+
   it('a group view keeps an account only when its owner is a member', () => {
     const rows = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2')]
     expect(aggregateResources(rules(rows), { memberIds: new Set(['u1']) }).map(r => r.name)).toEqual(['mine'])
