@@ -698,7 +698,7 @@ class Namer:
         outside = len(matched) - len(inside)
         rows, notes = [], list(extra_rows)
         unconfirmed, unread_owner = 0, 0
-        for a in sorted(inside, key=lambda a: (a.get("account_name") or "").lower()):
+        for a in sorted(inside, key=lambda a: ((a.get("account_name") or "").lower(), a["id"])):
             if owner_split and a.get("account_type") == INDIVIDUAL:
                 status = a.get("match_status")
                 mu = a.get("matched_user") if isinstance(a.get("matched_user"), dict) else None
@@ -891,7 +891,7 @@ class Namer:
         inside = [by_id[i] for i in agreed if by_id[i].get("resource_group_id") == policy_rg_id]
         outside = len(agreed) - len(inside)
         rows = []
-        for a in sorted(inside, key=lambda a: (a.get("account_name") or "").lower()):
+        for a in sorted(inside, key=lambda a: ((a.get("account_name") or "").lower(), a["id"])):
             rows.append({
                 "kind": "resolved", "id": a["id"], "name": a.get("account_name") or a["id"], "resource_kind": RESOURCE_KIND_DB,
                 "project_id": a.get("project_id"), "project_name": a.get("project_name"), "resource_group_id": a.get("resource_group_id"),
