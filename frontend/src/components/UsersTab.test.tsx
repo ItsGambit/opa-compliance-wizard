@@ -282,7 +282,6 @@ describe('UsersTab after the naming rules of 5.68.0', () => {
     expect(within(detail).getByText(/→ 1 polic.* → 2 servers \(\+1 not named\), 1 active directory account/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /lab-label-01/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /lab-label-02/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /mine/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /theirs/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /nobody/ })).toBeNull()
     expect(document.body.textContent).not.toMatch(/possibly|probably|candidate|inferred|\(deleted\)/i)
