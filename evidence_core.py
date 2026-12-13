@@ -696,6 +696,26 @@ class Snapshot:
             }
         return self._cached("completeness_counts", make)
 
+    def access_naming_versions(self):
+        """5.68.0: how the sealed OPA access snapshots of the period were counted: {"total": n, "by_version": {version: n}}. A snapshot sealed before
+        the naming rules (no version in its summary) is version 0: it shows less access than OPA gave through label rules across resource groups."""
+        def make():
+            counts = {}
+            total = 0
+            for r in self._conn.execute(
+                    "SELECT i.json AS j FROM config_snapshots s JOIN config_snapshot_items i ON i.snapshot_id = s.snapshot_id AND i.environment_id = s.environment_id "
+                    "WHERE s.environment_id = ? AND s.kind = 'opa_access_state' AND s.status = 'ok' AND i.item_key = 'summary:counts' "
+                    "AND s.captured_at >= ? AND s.captured_at < ?", (self.environment_id, *self._range())):
+                try:
+                    version = json.loads(r["j"]).get("naming_rules_version")
+                except (TypeError, ValueError, AttributeError):
+                    version = None
+                version = version if isinstance(version, int) and not isinstance(version, bool) else 0
+                counts[version] = counts.get(version, 0) + 1
+                total += 1
+            return {"total": total, "by_version": counts}
+        return self._cached("access_naming_versions", make)
+
     # -- 4. coverage --------------------------------------------------------------------
     def coverage(self):
         """A state for each day of the period, and what the archive can and cannot say about it.

@@ -772,7 +772,26 @@ def sign_hint(tar_path):
             "and run release.py with that python)")
 
 
+def check_deny_list(a):
+    """5.68.0: the build always checks the tracked files of the tag against the owner's deny-list (a file kept outside the repository)."""
+    path = getattr(a, "deny_list", None) or os.environ.get("OCW_DENY_LIST")
+    if getattr(a, "no_deny_list", False):
+        print("NOTE: the deny-list check was SKIPPED (--no-deny-list). A release must not be signed without it.")
+        return
+    if not path:
+        raise ReleaseError("the build checks the tracked files against the deny-list: pass --deny-list FILE (or set OCW_DENY_LIST). "
+                           "The file is kept outside the repository. --no-deny-list skips the check and says so.")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import deny_list
+    hits = deny_list.scan_repo(a.repo, path, rev=f"v{a.version}")
+    if hits:
+        shown = ", ".join(f"{p}:{n}" for p, n in hits[:20])
+        raise ReleaseError(f"{len(hits)} line(s) in the tracked files of v{a.version} hold a name on the deny-list (places only, never the text): {shown}")
+    print("Deny-list check: no tracked file of the tag holds a listed name.")
+
+
 def cmd_build(a):
+    check_deny_list(a)
     tar_path, manifest = build_release(a.version, Path(a.repo), a.out, a.frontend_dist, a.min_upgrade_from, a.downtime_seconds,
                                        start_allowance_seconds=getattr(a, "start_allowance_seconds", None),
                                        first_release=bool(getattr(a, "first_release", False)))
@@ -1286,6 +1305,8 @@ def build_parser():
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
     s.add_argument("--start-allowance-seconds", type=int, default=DEFAULT_START_ALLOWANCE_SECONDS,
                    help="seconds the new version may take to start and answer, beyond the updater's own 60 (manifest: migration_time_estimate_seconds)")
+    s.add_argument("--deny-list", help="a file outside the repository, one name per line; the build stops if a tracked file of the tag holds one (default: OCW_DENY_LIST)")
+    s.add_argument("--no-deny-list", action="store_true", help="skip the deny-list check (it is said so in the output; do not sign such a build)")
     s.add_argument("--first-release", action="store_true",
                    help="there is no earlier release tag on purpose (the installer files cannot be classified against one); without it a build with no visible tag stops")
     s.set_defaults(fn=cmd_build)

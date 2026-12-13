@@ -32,8 +32,21 @@ HEADERS = {"X-Nginx-Proxy-Secret": SECRET, "X-Auth-Sub": "00uSOAKADMIN", "X-Auth
 MAX_FD_GROWTH = 20
 MAX_THREAD_GROWTH = 5
 MAX_RSS_GROWTH_MB = 64
+WARMUP_SECONDS = 120    # 5.68.0 (tracker #193): a fixed length, so a longer run measures from the same point, not a later, higher one
+LAST_SAMPLES = 5        # the memory verdict is the median of this many samples at the end, not one reading that a short spike can hit
 MAX_FD_PEAK = 60        # the most open files at ANY sample above the count before the load (a leak that the garbage collector clears now and then still shows)
 MAX_THREAD_PEAK = 40
+
+
+def warmup_seconds(seconds):
+    """How long to warm up: the fixed length, but never more than half of a short run."""
+    return min(WARMUP_SECONDS, seconds * 0.5)
+
+
+def median_rss(samples, count=LAST_SAMPLES):
+    """The median resident size (MB) of the last `count` samples: a single spike at the end of the run does not decide the verdict."""
+    tail = sorted(s[2] for s in samples[-count:])
+    return tail[len(tail) // 2] if len(tail) % 2 else (tail[len(tail) // 2 - 1] + tail[len(tail) // 2]) / 2
 
 
 def route_samples():
@@ -246,7 +259,7 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
         for t in pool:
             t.start()
         start = time.time()
-        warm_end = start + seconds * 0.2
+        warm_end = start + warmup_seconds(seconds)
         baseline = None
         samples = []
         while time.time() - start < seconds:
@@ -263,9 +276,9 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
         time.sleep(1)
         end = _read_proc(proc.pid)
         baseline = baseline or samples[0]
-        grown = (end[0] - baseline[0], end[1] - baseline[1], end[2] - baseline[2])
+        grown = (end[0] - baseline[0], end[1] - baseline[1], median_rss(samples + [end]) - baseline[2])
         out(f"soak: {count[0]} requests over {len(paths)} routes; growth since warm-up: files {grown[0]:+d} (max {MAX_FD_GROWTH}), "
-            f"threads {grown[1]:+d} (max {MAX_THREAD_GROWTH}), memory {grown[2]:+.0f} MB (max {MAX_RSS_GROWTH_MB})")
+            f"threads {grown[1]:+d} (max {MAX_THREAD_GROWTH}), memory {grown[2]:+.0f} MB, median of the last {LAST_SAMPLES} samples (max {MAX_RSS_GROWTH_MB})")
         peak_files, peak_threads = max(s[0] for s in samples + [end]), max(s[1] for s in samples + [end])
         out(f"soak: peak open files {peak_files} (started at {start_files}, max +{MAX_FD_PEAK}), peak threads {peak_threads} (started at {start_threads}, max +{MAX_THREAD_PEAK})")
         if (grown[0] > MAX_FD_GROWTH or grown[1] > MAX_THREAD_GROWTH or grown[2] > MAX_RSS_GROWTH_MB

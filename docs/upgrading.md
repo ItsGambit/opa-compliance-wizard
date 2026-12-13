@@ -245,6 +245,20 @@ installer does will still ask for the command above. To keep the updater from ev
 channel, the mirror, the revocation address, the certificate file) from the application's own settings file, as the service does, not from the
 environment you run them in; only the proxy settings (`https_proxy`, `http_proxy`, `no_proxy` and their upper-case forms) still pass through.
 
+### After upgrading to 5.68.0 or newer
+
+- **The first OPA scan after the upgrade rebuilds Access Explorer** with the new naming rules (the stored scan of the earlier release is not used). Run
+  **Scan now** once, or wait for the next scheduled refresh. Counts go **up**: earlier releases left out the servers that a label rule reaches in other
+  resource groups, and credited an individual Active Directory account to every member of its group instead of the person it belongs to.
+- **The first daily snapshot after the upgrade is sealed in map format 3** (a label rule's servers are kept once per distinct set). Snapshots from before
+  are kept as they are; the Access map says, on a date before the upgrade, that its figures show less access than OPA gave, and comparing two snapshots
+  across the upgrade says that the counting rules changed. Re-export access reviews made on 5.67.0 or earlier.
+- **Rolling back to 5.67.0 is safe, and shows less on the map for a while.** 5.67.0 reads a format-3 snapshot without error but does not know the
+  server sets, so its Access map shows label rules reaching no servers on days sealed after the upgrade. The snapshots are intact and read correctly
+  again after upgrading once more. Its Access Explorer shows rule wording for those rules until its own first scan.
+- The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
+  named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
+
 ### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 
 On Python 3.9 or 3.10 (Ubuntu 22.04, Debian 11) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the

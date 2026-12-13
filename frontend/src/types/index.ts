@@ -1814,6 +1814,9 @@ export interface ConfigSnapshotDiff {
   removed: { key: string; object: Record<string, unknown> | null }[]
   changed: { key: string; fields: string[]; before: Record<string, unknown> | null; after: Record<string, unknown> | null }[]
   unchanged: number
+  /** 5.68.0: the two access snapshots were counted by different naming rules; the note says what may differ. */
+  counting_rules_changed?: boolean
+  counting_rules_note?: string
 }
 
 export type OverviewBlockState = 'ok' | 'never_captured' | 'refused' | 'error' | 'no_snapshot_for_date' | 'not_loaded' | 'partial' | 'never_run'

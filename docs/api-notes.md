@@ -285,6 +285,18 @@ shows is stated as fact; anything the code does not record as confirmed live is 
 3. **Lifecycle status of OPA users** (the C1 cross-check): `GET /api/v1/users/{id|login}`, one call per principal, at most
    5,000 principals per run (`MAX_PRINCIPALS` in `okta_admins.py`); see the section above for why the list endpoint is not used.
 
+## Server labels and the team-wide server list (5.68.0)
+
+- `GET /v1/teams/{team}/all_servers` answers for the service user, lists every enrolled server of the team (ids equal the union of the project lists in the test
+  org) and its items carry `labels`, `state` and `deleted_at`. The scan reads it once, only to count the servers no project list showed.
+- A server label rule matches enrolled servers team-wide, whatever the policy's resource group (observed with an access report for `system.*` labels; custom
+  labels are assumed to behave the same and are marked "assumed, not yet observed"). Labels are read from each server's own `labels` map (the `system.*`
+  labels are there too).
+- The per-project Active Directory account list carries `account_type`, `match_status`, `matched_user` and `upn`.
+- Open questions, each kept as a set of readings in `selector_naming.OPEN`: how several labels combine, label and name case, which name an Active Directory
+  condition compares, how a name and a domain combine, whether a resource group limits an account rule, whether a label rule reaches inactive servers,
+  whether shared and individual rules also match the other type, who owns a partially matched account, and database name matching.
+
 ## Idempotency
 
 Existing folders are detected by recursively walking the full folder

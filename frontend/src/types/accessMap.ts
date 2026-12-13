@@ -94,6 +94,9 @@ export interface MapData {
   /** The next successful scan seals a new snapshot at once (outside the 20 hour gate). */
   seal_on_next_scan: boolean
   next_seal_at: string | null
+  /** 5.68.0: which naming rules counted the snapshot (0: before version 2), and whether it was counted before them. */
+  naming_rules_version?: number
+  before_naming_rules?: boolean
 }
 
 export interface MapExpandResponse extends MapSnapshots {
