@@ -96,7 +96,7 @@ describe('ResourceGroupsTab', () => {
     expect(within(rail).getByRole('button', { name: /1 group has access \(1 through a label rule from another resource group\)/ })).toBeTruthy()
     expect(within(rail).getByText('Servers')).toBeTruthy()
     fireEvent.click(within(rail).getByRole('button', { name: /1\s*label rule from another resource group/ }))
-    const row = screen.getByRole('button', { name: /By label/ })
+    const row = screen.getAllByRole('button', { name: /By label/ }).find(b => /Reaches/.test(b.textContent ?? ''))!
     expect(row.textContent).toContain('Reaches host-in-rg2 here by label')
     expect(row.textContent).toContain('policy Label policy · resource group Label Group')
   })

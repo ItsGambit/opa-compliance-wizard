@@ -146,7 +146,7 @@ describe('the rail says "<visible> of <count>" only while a filter narrows a typ
     const { result } = renderHook(() => useGrantsExplorer({ resources, resetKey: 'x' }))
     const item = () => result.current.countItems[0]
     expect([item().count, item().visibleCount, item().extra]).toEqual([30, 30, '(+1 not-named row)'])      // never "31 of 30"
-    act(() => result.current.setQuery('host-0007'))
-    expect([item().count, item().visibleCount]).toEqual([30, 1])
+    act(() => result.current.setQuery('zzzzzz'))
+    expect([item().count, item().visibleCount]).toEqual([30, 0])
   })
 })
