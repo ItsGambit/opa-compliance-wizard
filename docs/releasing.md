@@ -211,6 +211,8 @@ restore the comment header, and check it installs on the oldest supported Python
 markers.
 
 
+**Change the naming rules, bump the number.** Any change to the facts or readings in `selector_naming.py` (`FACTS`, `OPEN`, the readings a rule is judged by) bumps `NAMING_RULES_VERSION`, so a dated figure says which rules counted it. Settling an open question is such a change.
+
 ### Running the soak
 
 The soak proves the release does not leak open files, threads or memory, so a run that cannot see the leak is worse than none. It needs:

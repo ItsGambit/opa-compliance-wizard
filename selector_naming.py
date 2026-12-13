@@ -131,7 +131,7 @@ def reason_text(code, n=None, kind=None):
     if code == "owner_match_open":
         return "OPA has not confirmed which person these accounts belong to."
     if code == "resource_group_scope_open":
-        return (f"{_plural(n or 0, 'matching account')} {'is' if n == 1 else 'are'} in another resource group than the policy, and the scan cannot yet "
+        return (f"{_plural(n or 0, 'matching account')} {'is' if n == 1 else 'are'} in a different resource group from the policy's, and the scan cannot yet "
                 "tell whether the policy's resource group limits this rule.")
     if code == "no_resource_group":
         return "the policy has no resource group, and the scan cannot yet tell which accounts such a rule covers."
@@ -1026,7 +1026,8 @@ class Namer:
         t = inp.get("type")
         if t == "server_label":
             pairs = inp.get("labels") or []
-            return f"Servers labelled {pairs[0][0]} = {pairs[0][1]}" if len(pairs) == 1 else f"Servers matched by {len(pairs)} labels"
+            return (f"Servers labelled {pairs[0][0]} = {pairs[0][1]}" if len(pairs) == 1
+                    else f"Servers matched by {len(pairs)} labels ({', '.join(f'{k} = {v}' for k, v in pairs)})")
         if t == "active_directory":
             ind = inp.get("individual") or {}
             doms = ind.get("domains")
@@ -1065,10 +1066,10 @@ class Namer:
                 rows.append({"kind": "server_set", "set_id": self.register(out["set"]), "labels_matched": [list(p) for p in pairs],
                              "label_scope": "team", "matched_by": "label", "via_selector": rule_text})
             rows.extend(out["rows"])
-            return rows, (rule_text if out["empty"] and not rows else None)
+            return rows, (heading if out["empty"] and not rows else None)
         if t == "database":
             rows, notes, empty = self._database(inp, policy_rg_id, heading, rule_text)
-            return rows + notes, (rule_text if empty and not rows and not notes else None)
+            return rows + notes, (heading if empty and not rows and not notes else None)
         if t == "active_directory":
             scope = self._scope(inp, policy_rg_id)
             ind = inp.get("individual") or {}
@@ -1097,7 +1098,7 @@ class Namer:
                     continue
                 seen.add(key)
                 out.append(r)
-            return out + standing + notes, (rule_text if empty and not out and not standing and not notes else None)
+            return out + standing + notes, (heading if empty and not out and not standing and not notes else None)
         return [not_named("unsupported_selector_kind", rule_text or "Selector", rule_text)], None
 
 

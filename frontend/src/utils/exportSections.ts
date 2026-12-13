@@ -54,7 +54,7 @@ function grantRow(policy: AccessPolicy, rule: PolicyRule): Record<string, string
     'Not-named category': uniq(notNamed.map(r => r.reason.category)).join('; '),
     Owner: uniq(rows.map(ownerCell)).join('; '),
     'Label scope': rows.some(r => r.label_scope === 'team') ? 'Across the team' : '',
-    'Server Scope': uniq(rows.flatMap(r => (r.scope_text === undefined ? [] : [r.scope_set ? `${r.scope_text} (${setServerNames(r.scope_set).join(', ')})` : r.scope_text]))).join('; '),
+    'Server Scope': uniq(rows.flatMap(r => (r.scope_text === undefined ? [] : [`${r.scope_set ? `${r.scope_text} (${setServerNames(r.scope_set).join(', ')})` : r.scope_text}${r.scope_reason ? ` (some servers in the scope are not listed: ${r.scope_reason.text})` : ''}`]))).join('; '),
     'Connection or Domain': uniq(rows.map(r => r.sub_label ?? '')).join('; '),
     Privileges: rule.privileges
       .map(p => (p.flags.length ? `${p.privilege_type}: ${p.flags.join(',')}` : p.privilege_type))

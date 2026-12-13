@@ -23,7 +23,7 @@ describe('grantsText', () => {
       { kind: 'resolved', id: 'c', resource_kind: 'secret_folder', project_name: 'finance' },
       { kind: 'not_named', heading: 'label env=prod', rule_text: 'label env=prod', reason: { category: 'rule_open', code: 'label_case_open', text: 'x' } },
     ] } as never
-    expect(grantsText([rule])).toBe('2 servers in payments-prod; 1 secret folder in finance (+1 not named)')
+    expect(grantsText([rule])).toBe('2 servers in payments-prod; 1 secret folder in finance (+1 not-named row)')
     expect(grantsText([{ resolutions: [] } as never])).toBe('nothing named')
   })
 })

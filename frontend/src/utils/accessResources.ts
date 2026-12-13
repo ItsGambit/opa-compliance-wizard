@@ -67,6 +67,8 @@ export interface AccessResource {
   ownerText?: string
   /** An individual account that gives access to nobody through this rule (no owner, owner not in the policy's groups): shown and marked, never counted. */
   uncounted: boolean
+  /** Why, in words ("Gives no access: ..."): the muted second line of the row. */
+  noAccess?: string
   /** The rule reaches this by label across the whole team, not only the policy's resource group. */
   labelScope: boolean
   /** The policy's resource group (for the "How they get it" line). */
@@ -177,7 +179,7 @@ export interface AggregateOptions {
   /** A person's view: an individual Active Directory account is kept only when it belongs to this person, the owner is in the scan and is a member
    * of a group the rule's policy names. Everything else (shared accounts, servers ...) is unchanged. */
   personId?: string
-  /** A group's view: an individual account is kept only when its owner is one of these people (and a member of a group the policy names). */
+  /** A group's view: an individual account whose owner is not one of these people is shown marked ("Gives no access to this group's members") and not counted. */
   memberIds?: Set<string>
 }
 
@@ -202,6 +204,16 @@ export function ownerTextOf(res: ResolvedRow): string | undefined {
   return res.owner_name ?? 'Matched person'
 }
 
+/** Why an individual account gives access to nobody: the second line of its row and the first line of its details. `inGroup` is a group's view: the owner must be one of its members. */
+export function noAccessNote(res: ResolvedRow, inGroup?: boolean): string | undefined {
+  if (res.account_type !== 'INDIVIDUAL') return undefined
+  if (!res.owner) return 'Gives no access: no matched person.'
+  if (res.owner_in_scan === false) return 'Gives no access: the matched person is not in the latest scan.'
+  if (res.owner_is_principal === false) return "Gives no access: the owner is not in this policy's groups."
+  if (inGroup === false) return "Gives no access to this group's members: the owner is not in this group."
+  return undefined
+}
+
 /** True when an individual account gives access to nobody through its rule, so no count includes it. */
 export function isUncounted(res: ResolvedRow): boolean {
   return res.account_type === 'INDIVIDUAL' && (!res.owner || res.owner_is_principal === false || res.owner_in_scan === false)
@@ -222,8 +234,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     const others: (NotNamedRow | StandingRow)[] = [...ruleNotNamed(rule), ...ruleStanding(rule)]
     for (const res of [...kept, ...others]) {
       if (res.kind === 'resolved' && options.personId !== undefined && !visibleToPerson(res, options.personId)) continue
-      if (res.kind === 'resolved' && options.memberIds && res.account_type === 'INDIVIDUAL'
-        && !(res.owner && options.memberIds.has(res.owner) && res.owner_in_scan !== false && res.owner_is_principal !== false)) continue
+      const notInGroup = res.kind === 'resolved' && !!options.memberIds && res.account_type === 'INDIVIDUAL' && !(res.owner && options.memberIds.has(res.owner))
       const key = res.kind === 'resolved' ? `${typeId}|${res.resource_kind}|${res.id}`
         : res.kind === 'not_named' ? `${typeId}|nn|${res.heading}|${res.reason.code}|${res.count ?? ''}` : `${typeId}|st|${res.name}`
       let item = byKey.get(key)
@@ -235,11 +246,14 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
               : [rowQualifier(res), res.resource_kind === 'secret_folder' ? 'folder' : null, res.project_name, res.missing ? NOT_FOUND_HINT : null].filter(Boolean).join(' · ') || undefined
         item = {
           key, typeId, typeLabel, name, hint, resolution: res, lines: [], actions: [], conditions: [], risky: false, inactiveOnly: false, viaNames: [], policyNames: [], selectors: [],
-          unresolvedReasons: [], scopes: [], scopeServers: [], scopeNotes: [], uncounted: res.kind === 'resolved' ? isUncounted(res) : true, labelScope: false, policyResourceGroups: [],
+          unresolvedReasons: [], scopes: [], scopeServers: [], scopeNotes: [], uncounted: res.kind === 'resolved' ? isUncounted(res) || notInGroup : true, labelScope: false, policyResourceGroups: [],
           ownerText: res.kind === 'resolved' ? ownerTextOf(res) : undefined,
+          noAccess: res.kind === 'resolved' ? noAccessNote(res, options.memberIds ? !notInGroup : undefined) : undefined,
         }
         byKey.set(key, item)
       }
+      // The same account through two rules counts when any rule gives access: it is left out of the counts only when none does.
+      if (res.kind === 'resolved' && item.uncounted && !isUncounted(res) && !notInGroup) { item.uncounted = false; item.ownerText = ownerTextOf(res); item.noAccess = undefined }
       if (res.kind === 'resolved' && res.via_selector && !item.selectors.includes(res.via_selector)) item.selectors.push(res.via_selector)
       if (res.kind === 'resolved' && res.label_scope === 'team') item.labelScope = true
       addAll(item.scopes, [res.scope_text])
@@ -261,7 +275,6 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     item.risky = item.lines.some(l => !l.inactive && !ruleHasApprovalOrMfa(l.rule))
     item.viaNames = unique(item.lines.flatMap(l => l.groups.map(g => g.name)))
     item.policyNames = unique(item.lines.map(l => l.policy.name))
-    if (item.uncounted && item.ownerText) item.hint = [item.hint, item.ownerText].filter(Boolean).join(' · ')
     if (item.inactiveOnly) item.hint = [item.hint, 'inactive policy'].filter(Boolean).join(' · ')
   }
   // Two rows with the same name in one section (two secrets, two accounts
@@ -321,8 +334,8 @@ export function tally(resources: AccessResource[]): { named: number; notNamed: n
 /** "4 servers", "1 secret": lower-cased section title, singular at one. */
 export function countLabel(title: string, count: number): string {
   const lower = title.toLowerCase()
-  if (count === 1 && lower.endsWith('s') && !lower.endsWith('ss')) return lower.slice(0, -1)
-  return lower
+  const one = count === 1 && lower.endsWith('s') && !lower.endsWith('ss') ? lower.slice(0, -1) : lower
+  return one.replace(/active directory/g, 'Active Directory').replace(/\bokta\b/g, 'Okta').replace(/\bsaas\b/g, 'SaaS')
 }
 
 // ── Last accessed ───────────────────────────────────────────────────────────

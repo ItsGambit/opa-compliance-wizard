@@ -11,6 +11,7 @@ import { ExplorerLayout } from './explorer/ExplorerLayout'
 import type { ExplorerRowData } from './explorer/ExplorerRows'
 import { ExplorerToolbar } from './explorer/ExplorerToolbar'
 import { PolicyDetail } from './explorer/PolicyDetail'
+import { PolicyRuleCard } from './PolicyRuleCard'
 import { RailGroupsExpander } from './explorer/RailGroupsExpander'
 import { CountList, RailBlock, RailField } from './explorer/RailParts'
 import { withCountEntries } from './explorer/countEntries'
@@ -56,33 +57,40 @@ export function ResourceGroupsTab({ model }: Props) {
     [policies]
   )
 
+  // 5.68.0: a label rule reaches every enrolled server in the team, so a rule of a policy in ANOTHER resource group can reach servers in this one.
+  const otherRules = useMemo(() => {
+    if (!rg) return []
+    const names = new Map(model.servers.filter(s => s.resource_group_id === rg.id).map(s => [s.id, s.hostname]))
+    const out: { policy: AccessPolicy; rule: AccessPolicy['rules'][number]; hosts: string[] }[] = []
+    for (const policy of model.policies) {
+      if (policy.resource_group?.id === rg.id) continue
+      for (const rule of policy.rules) {
+        const reached = new Set<string>()
+        for (const ref of ruleServerSets(rule)) for (const id of setIds(ref.set_id, model)) if (names.has(id)) reached.add(id)
+        if (reached.size > 0) out.push({ policy, rule, hosts: [...reached].map(id => names.get(id) ?? id).sort((x, y) => x.localeCompare(y)) })
+      }
+    }
+    return out
+  }, [rg, model])
+  const otherLabelPolicies = useMemo(() => [...new Map(otherRules.map(o => [o.policy.id, o.policy])).values()], [otherRules])
+
   const accessGroups = useMemo(() => {
     const seen = new Map<string, string>()
     for (const p of policies) {
       for (const g of p.principals.user_groups) seen.set(g.id, g.name)
     }
-    return [...seen.entries()].map(([id, name]) => ({ id, name }))
-  }, [policies])
+    const direct = seen.size
+    const viaLabel = new Set<string>()
+    for (const p of otherLabelPolicies) for (const g of p.principals.user_groups) if (!seen.has(g.id)) { seen.set(g.id, g.name); viaLabel.add(g.id) }
+    return { list: [...seen.entries()].map(([id, name]) => ({ id, name: viaLabel.has(id) ? `${name} (through a label rule)` : name })), direct, viaLabel: viaLabel.size }
+  }, [policies, otherLabelPolicies])
 
   const resourceTypes = useMemo(() => {
     const seen = new Set<string>()
     for (const p of policies) for (const r of p.rules) seen.add(r.resource_type_label)
+    if (otherRules.length > 0) seen.add('Servers')
     return [...seen]
-  }, [policies])
-
-  // 5.68.0: a label rule reaches every enrolled server in the team, so a policy of ANOTHER resource group can reach servers in this one.
-  const otherLabelPolicies = useMemo(() => {
-    if (!rg) return []
-    const inside = new Set(model.servers.filter(s => s.resource_group_id === rg.id).map(s => s.id))
-    const out: { policy: AccessPolicy; servers: number }[] = []
-    for (const policy of model.policies) {
-      if (policy.resource_group?.id === rg.id) continue
-      const reached = new Set<string>()
-      for (const rule of policy.rules) for (const ref of ruleServerSets(rule)) for (const id of setIds(ref.set_id, model)) if (inside.has(id)) reached.add(id)
-      if (reached.size > 0) out.push({ policy, servers: reached.size })
-    }
-    return out
-  }, [rg, model])
+  }, [policies, otherRules])
 
   const exportSectionsForRg: ExportSection[] = useMemo(() => {
     if (!rg) return []
@@ -108,10 +116,10 @@ export function ResourceGroupsTab({ model }: Props) {
       { title: 'Policies & Rules', rows: grantRows(policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule })))) },
       {
         title: 'Label rules from other resource groups',
-        rows: otherLabelPolicies.map(o => ({ Policy: o.policy.name, 'Resource Group': o.policy.resource_group?.name ?? 'Team-wide', 'Servers In This Resource Group': String(o.servers) })),
+        rows: otherRules.map(o => ({ Policy: o.policy.name, Rule: o.rule.name, 'Resource Group': o.policy.resource_group?.name ?? 'Team-wide', 'Servers In This Resource Group': String(o.hosts.length) })),
       },
     ]
-  }, [rg, projects, policies, model, otherLabelPolicies])
+  }, [rg, projects, policies, model, otherRules])
 
   const projectHits = useFuzzyFilter(projects, query, ['name'])
   const policyHits = useFuzzyFilter(policyEntries, query, ['policy.name', 'policy.description', 'groupNames', 'types', 'ruleNames'])
@@ -133,14 +141,20 @@ export function ResourceGroupsTab({ model }: Props) {
     used: `${e.policy.rules.length} rule${e.policy.rules.length === 1 ? '' : 's'}`,
     detail: () => <PolicyDetail policy={e.policy} />,
   }))
-  const otherRows: ExplorerRowData[] = otherLabelPolicies.map(o => ({
-    id: `other:${o.policy.id}`,
-    label: o.policy.name,
-    name: o.policy.name,
+  const otherRows: ExplorerRowData[] = otherRules.map(o => ({
+    id: `other:${o.policy.id}:${o.rule.name}`,
+    label: o.rule.name,
+    name: o.rule.name,
     hint: o.policy.active ? undefined : 'inactive',
-    can: `${o.servers} server${o.servers === 1 ? '' : 's'} in this resource group, by label`,
-    via: o.policy.resource_group ? `resource group ${o.policy.resource_group.name}` : 'no resource group',
-    detail: () => <PolicyDetail policy={o.policy} />,
+    can: o.hosts.length === 1 ? `Reaches ${o.hosts[0]} here by label` : `Reaches ${o.hosts.length} servers here by label`,
+    via: `policy ${o.policy.name} · ${o.policy.resource_group ? `resource group ${o.policy.resource_group.name}` : 'no resource group'}`,
+    detail: () => (
+      <div className="flex flex-col gap-2">
+        <p className="xp-mute">Servers in this resource group that the rule reaches:</p>
+        <div>{o.hosts.map(h => <Chip key={h}>{h}</Chip>)}</div>
+        <PolicyRuleCard rule={o.rule} policyName={o.policy.name} />
+      </div>
+    ),
   }))
   const sections = [
     { id: 'projects', title: 'Projects', rows: projectRows },
@@ -171,7 +185,7 @@ export function ResourceGroupsTab({ model }: Props) {
             items={withCountEntries([
               { id: 'projects', label: projects.length === 1 ? 'project' : 'projects', count: projects.length },
               { id: 'policies', label: policies.length === 1 ? 'policy' : 'policies', count: policies.length },
-              { id: 'other', label: otherLabelPolicies.length === 1 ? 'label rule from another resource group' : 'label rules from other resource groups', count: otherLabelPolicies.length },
+              { id: 'other', label: otherRules.length === 1 ? 'label rule from another resource group' : 'label rules from other resource groups', count: otherRules.length },
             ], sections)}
             onSelect={state.jumpTo}
           />
@@ -181,10 +195,10 @@ export function ResourceGroupsTab({ model }: Props) {
               : <span className="xp-note">None</span>}
           </RailBlock>
           <RailGroupsExpander
-            count={accessGroups.length}
-            label="groups have access"
+            count={accessGroups.list.length}
+            label={`${accessGroups.list.length === 1 ? 'group has' : 'groups have'} access${accessGroups.viaLabel ? ` (${accessGroups.viaLabel} through a label rule from another resource group)` : ''}`}
             emptyText="No policies grant access via a group here"
-            items={accessGroups}
+            items={accessGroups.list}
           />
           <RailBlock title="Resource types covered">
             {resourceTypes.length ? <div>{resourceTypes.map(t => <Chip key={t}>{t}</Chip>)}</div> : <span className="xp-note">None</span>}

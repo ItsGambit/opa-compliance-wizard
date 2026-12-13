@@ -132,7 +132,7 @@
    "expected_owned": {},
    "rule": {
     "empty": {
-     "text": "Servers labeled env=staging"
+     "text": "Servers labelled env = staging"
     },
     "name": "label_nothing",
     "resolutions": []
@@ -192,7 +192,7 @@
     "name": "label_two_open",
     "resolutions": [
      {
-      "heading": "Servers matched by 2 labels",
+      "heading": "Servers matched by 2 labels (env = prod, tier = x)",
       "kind": "not_named",
       "reason": {
        "category": "rule_open",

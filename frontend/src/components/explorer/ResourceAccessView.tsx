@@ -18,6 +18,14 @@ const KIND_WORD: Record<string, string> = {
   individual_active_directory_account: 'Active Directory account',
 }
 
+/** What a reader can do about a Not-named row, by the kind of reason. */
+export const NEXT_STEP: Record<string, string> = {
+  list_not_read: 'Next: run Refresh OPA scan. If it happens again, the service key may not be allowed to read this list; the scan warnings say which.',
+  rule_open: "Next: nothing to do in OCW. This part is named once OPA's behaviour for it is confirmed; check it in OPA meanwhile.",
+  rule_not_understood: 'Next: check this rule in OPA. OCW does not read this kind of selector yet.',
+  owner_match_open: 'Next: in OPA, confirm which person these accounts belong to, then run Refresh OPA scan.',
+}
+
 function kindWord(kind: string): string {
   if (kind.startsWith('relationship_assignment:')) return `${KIND_WORD[kind.slice('relationship_assignment:'.length)] ?? labelize(kind.slice('relationship_assignment:'.length))} (granted through a relationship)`
   return KIND_WORD[kind] ?? labelize(kind)
@@ -58,11 +66,8 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             {res.sub_label && (
               <p className="xp-mute">{res.resource_kind === 'individual_active_directory_account' ? 'Domain' : 'Connection'}: {res.sub_label}.</p>
             )}
-            {resource.ownerText && (
-              <p className={resource.uncounted ? 'text-warn' : 'xp-mute'}>
-                {resource.uncounted ? resource.ownerText : `Individual account of ${resource.ownerText}`}
-              </p>
-            )}
+            {resource.noAccess && <p className="xp-mute">{resource.noAccess}</p>}
+            {resource.ownerText && !resource.uncounted && <p className="xp-mute">{`Individual account of ${resource.ownerText}`}</p>}
             {resource.selectors.length > 0 && (
               <p className="xp-mute">Matched by the rule selector: {resource.selectors.join('; ')}.</p>
             )}
@@ -79,7 +84,7 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
               <p className="xp-mute">Those servers: {resource.scopeServers.slice(0, 20).join(', ')}{resource.scopeServers.length > 20 ? ` and ${resource.scopeServers.length - 20} more` : ''}.</p>
             )}
             {resource.scopeNotes.length > 0 && (
-              <p className="xp-mute">The servers in that scope are not listed: {resource.scopeNotes.join(' ')}</p>
+              <p className="xp-mute">{resource.scopeServers.length > 0 ? 'Some servers in that scope are not listed:' : 'The servers in that scope are not listed:'} {resource.scopeNotes.join(' ')}</p>
             )}
             {res.missing && (
               <p className="text-warn">Not found in any project in the last OPA scan. The name is the one the policy stored.</p>
@@ -100,10 +105,10 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
         ) : (
           <>
             <p>{res.rule_text || res.heading}</p>
-            <p className="xp-mute">Not named{res.count ? ` (${res.count})` : ''}: this part of the rule is not listed by name.</p>
             {resource.unresolvedReasons.length > 0 && (
               <p>Not listed: {resource.unresolvedReasons.join(' ')}</p>
             )}
+            <p className="xp-mute">{NEXT_STEP[res.reason.category === 'rule_open' && res.reason.code === 'owner_match_open' ? 'owner_match_open' : res.reason.category]}</p>
             {resource.scopes.map(scope => (
               <p key={scope} className="xp-mute">{scope}.</p>
             ))}
@@ -146,8 +151,8 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
               )}
             </div>
             {renderGroupAction && line.groups.map(g => (
-              <div key={g.id} className="xp-grant-sub">
-                {g.name}: {renderGroupAction(g)}
+              <div key={g.id} className="xp-grant-sub xp-grant-action">
+                <span>{g.name}: </span><span className="xp-grant-ctl">{renderGroupAction(g)}</span>
               </div>
             ))}
             {line.othersCount > 0 && (

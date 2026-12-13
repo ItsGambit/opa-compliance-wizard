@@ -486,15 +486,15 @@ a candidate or a "possible" match, and an unknown is shown as unknown with its r
   account whose match is partial or duplicated is one counted row. A shared-by-name rule whose name matches no account today is a **standing** row: it
   still matches a shared account of that name added later. The accounts inside the policy's resource group are named; matching accounts in another
   group are counted in one row until it is settled whether the group limits the rule.
-- **Counts.** Every count of resources counts named resources only and shows the other rows beside it: "7 servers (+2 not named, 1 standing)". An
-  individual account that gives access to nobody is marked and left out.
+- **Counts.** Every count of resources counts named resources only and shows the other rows beside it: "7 servers (+2 not-named rows, 1 standing grant)". An
+  individual account that gives access to nobody stays in the list with a line saying why ("Gives no access: ...") and is left out of the counts.
 - **Rules that match nothing** in lists the scan read completely say so ("Matches nothing in the latest scan") instead of showing an empty row.
 - **Resource Groups** has a section "Label rules from other resource groups": the policies of another resource group that reach servers in this one.
 - **Exports** open with four lines: the naming rules version, what is not yet settled, what is assumed, and the rules that match nothing. The rule
   rows carry "Not-named reason", "Not-named category", "Owner" and "Label scope" columns.
-- **Older figures.** A dated count from before 5.68.0 (the Access map on an earlier date, an earlier export, an evidence package for an earlier period)
-  shows less access than OPA gave through label rules that reached servers in more than one resource group, and says so. Re-export any access review
-  made on 5.67.0 or earlier.
+- **Older figures, both ways.** Figures from before 5.68.0 (the Access map on an earlier date, an earlier export, an evidence package for an earlier period,
+  an Overview trend) can show less access than OPA gave (the servers a label rule reached in other resource groups were not listed) and showed each individual
+  Active Directory account for every member of the granting group, not only its owner. Each of them says so. Re-export access reviews made on 5.67.0 or earlier.
 
 **Last used and its evidence (Users view, since 5.45.0).** "Last used"
 means the newest time the user revealed a password or secret, checked an

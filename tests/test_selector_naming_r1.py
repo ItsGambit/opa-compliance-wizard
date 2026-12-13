@@ -585,7 +585,7 @@ def test_the_scan_names_label_rules_across_resource_groups_and_stores_the_naming
     ref = labels["resolutions"][0]
     assert ref["kind"] == "server_set" and len(model["server_sets"][ref["set_id"]]) == 2           # both resource groups, F1a/F1b
     assert [r["owner_in_scan"] for r in accounts["resolutions"] if r["kind"] == "resolved"] == [False, True]
-    assert nothing["resolutions"] == [] and nothing["empty"] == {"text": "Servers labeled env=staging"}
+    assert nothing["resolutions"] == [] and nothing["empty"] == {"text": "Servers labelled env = staging"}
     assert model["server_completeness"] == {"team_wide": 2, "in_projects": 2, "missing": 0, "read": True}
     assert model["naming_rules"]["version"] == 2 and [f["id"] for f in model["naming_rules"]["facts"]][:2] == ["F1a", "F1b"]
     assert {"p1", "pol"} & set(model["naming_inputs"]["rules"]) == {"pol"} and len(model["naming_inputs"]["rules"]["pol"]) == 3

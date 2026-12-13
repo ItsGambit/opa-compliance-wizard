@@ -73,7 +73,7 @@ export function ruleRows(rule: PolicyRule, model?: ModelParts | null): ResolvedR
 
 /** The named resources of a relationship assignment (they never hold a server set; read here for uniformity). */
 export function assignmentRows(assignment: AccessAssignment): ResolvedRow[] {
-  return assignment.resolved_resources
+  return assignment.resolved_resources.filter(r => r.kind === 'resolved')
 }
 
 /** The part of a rule that is not a named resource: one row each, with its reason. */
@@ -119,13 +119,13 @@ export function ruleIsEmpty(rule: PolicyRule): boolean {
   return !!rule.empty
 }
 
-/** "(+2 not named, 1 standing)": what stands beside a count of named resources; empty when there is nothing to add. */
+/** "(+2 not-named rows, 1 standing grant)": what stands beside a count of named resources; empty when there is nothing to add. */
 export function othersText(notNamed: number, standing: number): string {
-  const parts = [notNamed > 0 ? `${notNamed} not named` : '', standing > 0 ? `${standing} standing` : ''].filter(Boolean)
+  const parts = [notNamed > 0 ? `${notNamed} not-named row${notNamed === 1 ? '' : 's'}` : '', standing > 0 ? `${standing} standing grant${standing === 1 ? '' : 's'}` : ''].filter(Boolean)
   return parts.length ? `(+${parts.join(', ')})` : ''
 }
 
-/** "7 servers (+2 not named, 1 standing)". */
+/** "7 servers (+2 not-named rows, 1 standing grant)". */
 export function countWithOthers(count: number, noun: string, notNamed: number, standing: number): string {
   const extra = othersText(notNamed, standing)
   return `${count} ${noun}${extra ? ` ${extra}` : ''}`

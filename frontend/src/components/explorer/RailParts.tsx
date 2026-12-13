@@ -14,8 +14,10 @@ export interface CountItem {
   label: string
   /** The total in this type. */
   count: number
-  /** "(+2 not named, 1 standing)": the rows that are not named resources, shown beside the count. */
+  /** "(+2 not-named rows, 1 standing grant)": the rows that are not named resources, shown beside the count. */
   extra?: string
+  /** The named resources of this type that are visible now; the rail says "<visible> of <count>" only while this is below the count. */
+  visibleCount?: number
   /** The resources of this type that are currently visible (after search and
    * filters). When given, the entry is a dropdown listing them; without it
    * the entry only jumps to its section. */
@@ -67,7 +69,7 @@ export function CountList({ items, onSelect }: { items: CountItem[]; onSelect: (
         {items.map(item => {
           const dropdown = !!item.entries
           const isOpen = dropdown && open.has(item.id)
-          const shown = item.entries && item.entries.length !== item.count ? `${item.entries.length} of ${item.count}` : String(item.count)
+          const shown = item.visibleCount !== undefined && item.visibleCount !== item.count ? `${item.visibleCount} of ${item.count}` : String(item.count)
           return (
             <li key={item.id}>
               <button

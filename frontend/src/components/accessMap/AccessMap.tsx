@@ -460,7 +460,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   const okta = snapshots?.okta
   // A past date keeps its own snapshot (nothing is completed from the scan), but one counted before the naming rules of 5.68.0 still says it shows less access than OPA gave.
   const mapData = snapshots?.map_data
-  const dataNotice = useMapDataNotice(environment, !asOf || snapshots?.as_of_future ? mapData : mapData?.before_naming_rules ? { ...mapData, older_snapshot: false } : undefined)
+  const dataNotice = useMapDataNotice(environment, !asOf || snapshots?.as_of_future ? mapData : mapData?.before_naming_rules ? { ...mapData, older_snapshot: false } : undefined, () => onRoute({ ...route, asOf: null }))
   const unmatchedN = okta?.unmatched_group_count ?? okta?.unmatched_groups?.length ?? 0
   const notices: Notice[] = []
   if (snapshots?.stale) {
@@ -471,7 +471,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
   if (snapshots?.as_of_future) {
     notices.push({ id: 'future', testId: 'map-future-note', node: <><p className="m-0 flex-1 min-w-60"><strong>That date is in the future, so the map shows the latest snapshot.</strong></p><button type="button" className="btn-secondary min-h-11 sm:min-h-8" onClick={() => onRoute({ start, dir, asOf: null })}>Show today</button></> })
   }
-  if (dataNotice) notices.push({ id: 'data', testId: 'map-data-note', node: dataNotice })
+  if (dataNotice) notices.push({ id: 'data', testId: 'map-data-note', node: dataNotice, openByDefault: !!mapData?.before_naming_rules })
   if (snapshots?.sealed_partial && snapshots.sealed_partial.length > 0) {
     notices.push({ id: 'partial', testId: 'map-sealed-partial', node: <p className="m-0 flex-1 min-w-60"><strong>Some names are missing from this date&apos;s snapshot</strong> ({snapshots.sealed_partial.join(', ')} did not fit when it was saved), so those items show ids or are not scoped. The daily snapshot itself is complete.</p> })
   }
@@ -628,7 +628,7 @@ export function AccessMap({ environment, route, onRoute, onOpenTab }: Props) {
             <>
               {bar}
               {barRest}
-              <MapList rows={rows} dir={dir} totals={totals} rootLabel={root.label} hasOkta={hasOkta} reviewOnly={reviewOnly} onReviewOnly={setReviewOnly} hasMore={rowsNext !== null} onMore={() => void moreRows()} loading={rowsLoading || pathsFirst.isFetching} compact={compact}
+              <MapList beforeNaming={!!mapData?.before_naming_rules} rows={rows} dir={dir} totals={totals} rootLabel={root.label} hasOkta={hasOkta} reviewOnly={reviewOnly} onReviewOnly={setReviewOnly} hasMore={rowsNext !== null} onMore={() => void moreRows()} loading={rowsLoading || pathsFirst.isFetching} compact={compact}
                 onOpenNode={(n: MapChainNode) => { setView('map'); const hit = tree && Object.values(tree.nodes).find(v => v.node.key === n.key); if (hit) select(hit.path) }} />
             </>
           )}

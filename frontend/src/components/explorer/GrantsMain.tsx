@@ -48,9 +48,11 @@ export function GrantsMain({ ex, now, searchLabel, viaOf = r => r.viaNames, rend
               label: resource.name,
               name: <HighlightedText text={resource.name} indices={nameIndices} />,
               hint: resource.hint,
-              can: resource.inactiveOnly ? 'Not in effect: the policy is inactive'
-                : resource.resolution.kind === 'not_named' ? `Not listed: ${resource.unresolvedReasons.join(' ')}`
-                  : resource.resolution.kind === 'standing_name' ? 'No account with this name in the latest scan; matches one added later' : resource.actions.join(', '),
+              lead: resource.resolution.kind === 'not_named' ? 'Not named' : resource.resolution.kind === 'standing_name' ? 'Standing' : undefined,
+              wrap: resource.resolution.kind !== 'resolved',
+              note: resource.resolution.kind === 'not_named' ? `Not listed: ${resource.unresolvedReasons.join(' ')}`
+                : resource.resolution.kind === 'standing_name' ? `${resource.unresolvedReasons.join(' ')}` : resource.noAccess,
+              can: resource.inactiveOnly ? 'Not in effect: the policy is inactive' : resource.resolution.kind === 'resolved' ? resource.actions.join(', ') : '',
               via: firstPlusMore(viaOf(resource)),
               used: used.chip ? <>{used.text}<span className="xp-chip">{used.chip}</span></> : used.text,
               usedTitle: used.title,

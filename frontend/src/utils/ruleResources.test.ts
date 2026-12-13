@@ -35,11 +35,11 @@ describe('the shared rule expander', () => {
   })
 
   it('writes honest counts beside every number', () => {
-    expect(othersText(2, 1)).toBe('(+2 not named, 1 standing)')
+    expect(othersText(2, 1)).toBe('(+2 not-named rows, 1 standing grant)')
     expect(othersText(0, 0)).toBe('')
-    expect(countWithOthers(7, 'servers', 2, 0)).toBe('7 servers (+2 not named)')
+    expect(countWithOthers(7, 'servers', 2, 0)).toBe('7 servers (+2 not-named rows)')
     const r = rule('Labels', 'Servers', [ref('big'), notNamed('Servers labelled env = dev')])
-    expect(grantsText([r])).toBe('600 servers in Example Project; 600 servers in Second Project (+1 not named)')
+    expect(grantsText([r])).toBe('600 servers in Example Project; 600 servers in Second Project (+1 not-named row)')
   })
 })
 
@@ -80,7 +80,7 @@ describe('named counts, the person filter and what is left out', () => {
   it('shows the count chips and the section counts with the rows that are not named beside them', () => {
     const rs = aggregateResources(rules([account('a1', 'mine', 'u1')]).concat(rulesGrantedToGroupIds([policy('q', 'Q', G, [rule('N', 'Active Directory accounts', [notNamed('Accounts named svc*'), { kind: 'standing_name', name: 'later', heading: 'Shared accounts named later', note: 'n', rule_text: 'r' } as StandingRow], { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))))
     const { result } = renderHook(() => useGrantsExplorer({ resources: rs, resetKey: 'x' }))
-    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory account', 1, '(+1 not named, 1 standing)']])
+    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory account', 1, '(+1 not-named row, 1 standing grant)']])
     expect(result.current.totals).toEqual({ named: 1, notNamed: 1, standing: 1 })
   })
 })
@@ -108,5 +108,27 @@ describe('a label rule at scale', () => {
       'Naming rules version 2', 'Not yet settled: a question',
       'Assumed, not yet observed: custom-label rules reach servers in every resource group', 'Rules that match nothing in the latest scan: Empty rule',
     ])
+  })
+})
+
+describe('one account through two rules, and the formula guard on the new columns', () => {
+  beforeEach(() => setRuleModel({ servers: [], server_sets: {} }))
+  const G2 = [{ id: 'g1', name: 'Group One' }]
+  it('an account counts when any rule gives access, and is left out only when none does', () => {
+    const none = account('a1', 'svc', 'u1', { owner_is_principal: false })
+    const some = account('a1', 'svc', 'u1')
+    const mk = (rows: ResolvedRow[][]) => rulesGrantedToGroupIds([policy('p', 'P', G2, rows.map((r, i) => rule(`R${i}`, 'Active Directory accounts', r, { resource_type: 'active_directory_based_resource' })))], new Set(['g1']))
+    expect(aggregateResources(mk([[none], [some]]))[0].uncounted).toBe(false)
+    expect(aggregateResources(mk([[none], [none]]))[0].uncounted).toBe(true)
+  })
+
+  it('a hostile name in any new column is neutralised in the CSV', async () => {
+    const { toCsv } = await import('./export')
+    const hostile = account('a1', '=cmd|calc', '=owner')
+    hostile.owner_name = '=HYPERLINK("x")'
+    const g = rulesGrantedToGroupIds([policy('p', '=policy', G2, [rule('+rule', 'Active Directory accounts', [hostile, notNamed('@heading')], { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))
+    const csv = toCsv([accessHeaderSection(null, []), ...visibleAccessSections(aggregateResources(g).map(resource => ({ resource, lastUsed: { state: 'none' as const } })), 0)])
+    expect(csv).toContain("'=HYPERLINK")
+    expect(csv).toContain("'@heading")
   })
 })

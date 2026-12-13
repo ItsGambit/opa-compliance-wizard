@@ -70,7 +70,8 @@ export function useGrantsExplorer({ resources, lookup, resetKey }: { resources: 
     () => withCountEntries(
       allSections.map(s => {
         const t = tally(s.resources)
-        return { id: s.id, label: countLabel(s.title, t.named), count: t.named, extra: othersText(t.notNamed, t.standing) }
+        const visibleHere = visibleSections.find(v => v.id === s.id)
+        return { id: s.id, label: countLabel(s.title, t.named), count: t.named, extra: othersText(t.notNamed, t.standing), visibleCount: tally(visibleHere ? visibleHere.visible.map(v => v.resource) : []).named }
       }),
       visibleSections.map(s => ({ id: s.id, rows: s.visible.map(v => ({ id: `${s.id}:${v.resource.key}`, label: v.resource.name })) }))
     ),

@@ -1,25 +1,32 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { PolicyRule, ServerSetRef } from '../types'
 import { rowQualifier } from '../utils/accessResources'
 import { describeCondition } from '../utils/policy'
 import { ownerTextOf } from '../utils/accessResources'
-import { ruleDisplayRows, setServerNames, setIds } from '../utils/ruleResources'
+import { othersText, ruleCounts, ruleDisplayRows, setServerNames, setIds } from '../utils/ruleResources'
 import { Chip } from './explorer/DetailBlocks'
 
 const PAGE = 500
 
 /** A label rule's servers as one chip that opens to their names, 500 at a time (display only: counts and exports hold every server). */
-function ServerSetChip({ set }: { set: ServerSetRef }) {
+function ServerSetChip({ set, others }: { set: ServerSetRef; others: string }) {
   const [open, setOpen] = useState(false)
+  const listId = useId()
   const [shown, setShown] = useState(PAGE)
   const count = setIds(set.set_id).length
   const names = open ? setServerNames(set.set_id) : []
   const label = `${count} server${count === 1 ? '' : 's'} by label, across the team`
   return (
     <span className="flex flex-col items-start gap-1">
-      <button type="button" className="xp-linkbtn" aria-expanded={open} onClick={() => setOpen(o => !o)}>{label}</button>
+      <span className="flex flex-wrap items-center gap-x-2">
+        <button type="button" className="xp-linkbtn inline-flex min-h-9 items-center gap-1" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(o => !o)}>
+          {label} {open ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+        {others && <span className="text-xs text-text-faint">{others}</span>}
+      </span>
       {open && (
-        <span className="flex flex-wrap gap-1.5">
+        <span id={listId} className="flex flex-wrap gap-1.5">
           {names.slice(0, shown).map((n, i) => <Tag key={`${n}-${i}`}>{n}</Tag>)}
           {names.length > shown && <button type="button" className="xp-linkbtn" onClick={() => setShown(v => v + PAGE)}>Show {Math.min(PAGE, names.length - shown)} more</button>}
         </span>
@@ -40,6 +47,7 @@ interface Props {
 export const Tag = Chip
 
 export function PolicyRuleCard({ rule, policyName }: Props) {
+  const counts = ruleCounts(rule)
   return (
     <div className="card p-3 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -54,7 +62,7 @@ export function PolicyRuleCard({ rule, policyName }: Props) {
         <span className="section-label">Applies to</span>
         <div className="flex flex-wrap gap-1.5">
           {ruleDisplayRows(rule).map((res, i) =>
-            res.kind === 'server_set' ? <ServerSetChip key={i} set={res} /> : res.kind === 'resolved' ? (
+            res.kind === 'server_set' ? <ServerSetChip key={i} set={res} others={othersText(counts.notNamed, counts.standing)} /> : res.kind === 'resolved' ? (
               <Tag key={i}>
                 {res.name}
                 {rowQualifier(res) ? ` · ${rowQualifier(res)}` : ''}

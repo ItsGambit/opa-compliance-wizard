@@ -97,6 +97,8 @@ export interface MapData {
   /** 5.68.0: which naming rules counted the snapshot (0: before version 2), and whether it was counted before them. */
   naming_rules_version?: number
   before_naming_rules?: boolean
+  /** The first date counted by the new naming rules (YYYY-MM-DD), or null when no snapshot is yet. */
+  naming_rules_since?: string | null
 }
 
 export interface MapExpandResponse extends MapSnapshots {

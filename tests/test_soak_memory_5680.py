@@ -28,3 +28,12 @@ def test_the_median_of_an_even_count_and_of_fewer_samples_than_asked():
 def test_the_warm_up_is_a_fixed_length_not_a_share_of_the_run():
     assert soak.warmup_seconds(600) == soak.warmup_seconds(1800) == soak.WARMUP_SECONDS
     assert soak.warmup_seconds(60) == 30
+
+
+def test_the_baseline_is_a_median_and_a_growing_series_gives_the_whole_verdict():
+    steady = [sample(100), sample(101), sample(180)] + [sample(102)] * 12             # one odd reading in the baseline does not set it
+    assert soak.baseline_rss(steady) == 101 and soak.memory_growth(steady) == 1
+    growing = [sample(100 + 6 * i) for i in range(20)]                                 # a steady climb is caught
+    assert soak.memory_growth(growing) > soak.MAX_RSS_GROWTH_MB
+    flat_with_spike = [sample(100)] * 15 + [sample(300)]
+    assert soak.memory_growth(flat_with_spike) == 0

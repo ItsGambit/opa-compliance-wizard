@@ -8,7 +8,7 @@ export interface RowSectionData {
   title: string
   /** The VISIBLE rows (already searched and filtered). */
   rows: ExplorerRowData[]
-  /** The count shown beside the title ("38 (+2 not named)"); the number of rows when not given. */
+  /** The count shown beside the title ("38 (+2 not-named rows)"); the number of rows when not given. */
   countText?: string
 }
 
