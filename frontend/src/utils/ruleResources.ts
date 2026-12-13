@@ -78,6 +78,11 @@ export function ruleStanding(rule: PolicyRule): StandingRow[] {
   return rule.resolutions.filter((r): r is StandingRow => r.kind === 'standing_name')
 }
 
+/** The rule's rows in order, a label rule's servers still as one set reference (for a card that shows the set as one chip). */
+export function ruleDisplayRows(rule: PolicyRule): PolicyRuleResolution[] {
+  return rule.resolutions
+}
+
 /** The label-rule server sets of a rule (not expanded). */
 export function ruleServerSets(rule: PolicyRule): ServerSetRef[] {
   return rule.resolutions.filter((r): r is ServerSetRef => r.kind === 'server_set')

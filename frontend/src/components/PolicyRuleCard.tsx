@@ -3,7 +3,7 @@ import type { PolicyRule, ServerSetRef } from '../types'
 import { rowQualifier } from '../utils/accessResources'
 import { describeCondition } from '../utils/policy'
 import { ownerTextOf } from '../utils/accessResources'
-import { setServerNames, setIds } from '../utils/ruleResources'
+import { ruleDisplayRows, setServerNames, setIds } from '../utils/ruleResources'
 import { Chip } from './explorer/DetailBlocks'
 
 const PAGE = 500
@@ -53,7 +53,7 @@ export function PolicyRuleCard({ rule, policyName }: Props) {
       <div className="flex flex-col gap-1">
         <span className="section-label">Applies to</span>
         <div className="flex flex-wrap gap-1.5">
-          {rule.resolutions.map((res, i) =>
+          {ruleDisplayRows(rule).map((res, i) =>
             res.kind === 'server_set' ? <ServerSetChip key={i} set={res} /> : res.kind === 'resolved' ? (
               <Tag key={i}>
                 {res.name}

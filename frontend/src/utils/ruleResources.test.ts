@@ -48,7 +48,7 @@ describe('named counts, the person filter and what is left out', () => {
   const rules = (rows: ResolvedRow[]) => rulesGrantedToGroupIds([policy('p', 'Policy', G, [rule('R', 'Active Directory accounts', rows, { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))
 
   it('keeps an individual account only for its owner in a person view, and only when the owner is a principal', () => {
-    const rows = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2'), account('a3', 'nobody', null), account('a4', 'out', 'u1', { owner_is_principal: false }), account('a5', 'unread', 'u1', { owner_is_principal: null }),
+    const rows: ResolvedRow[] = [account('a1', 'mine', 'u1'), account('a2', 'theirs', 'u2'), account('a3', 'nobody', null), account('a4', 'out', 'u1', { owner_is_principal: false }), account('a5', 'unread', 'u1', { owner_is_principal: null }),
       { ...(resolved('a6', 'shared-ops', 'individual_active_directory_account') as ResolvedRow), account_type: 'SHARED' }]
     expect(aggregateResources(rules(rows), { personId: 'u1' }).map(r => r.name).sort()).toEqual(['mine', 'shared-ops'])
     expect(aggregateResources(rules(rows), { personId: 'u2' }).map(r => r.name).sort()).toEqual(['shared-ops', 'theirs'])
@@ -74,7 +74,7 @@ describe('named counts, the person filter and what is left out', () => {
   it('shows the count chips and the section counts with the rows that are not named beside them', () => {
     const rs = aggregateResources(rules([account('a1', 'mine', 'u1')]).concat(rulesGrantedToGroupIds([policy('q', 'Q', G, [rule('N', 'Active Directory accounts', [notNamed('Accounts named svc*'), { kind: 'standing_name', name: 'later', heading: 'Shared accounts named later', note: 'n', rule_text: 'r' } as StandingRow], { resource_type: 'active_directory_based_resource' })])], new Set(['g1']))))
     const { result } = renderHook(() => useGrantsExplorer({ resources: rs, resetKey: 'x' }))
-    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory accounts', 1, '(+1 not named, 1 standing)']])
+    expect(result.current.countItems.map(c => [c.label, c.count, c.extra])).toEqual([['active directory account', 1, '(+1 not named, 1 standing)']])
     expect(result.current.totals).toEqual({ named: 1, notNamed: 1, standing: 1 })
   })
 })
