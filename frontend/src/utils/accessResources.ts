@@ -281,7 +281,9 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
   // sort by name inside their type.
   const typeOrder = new Map<string, number>()
   for (const item of out) if (!typeOrder.has(item.typeId)) typeOrder.set(item.typeId, typeOrder.size)
-  out.sort((a, b) => (typeOrder.get(a.typeId)! - typeOrder.get(b.typeId)!) || a.name.localeCompare(b.name))
+  // Inside a type the named resources come first, then standing rows, then the Not-named rows, each by name.
+  const rank = (r: AccessResource) => (r.resolution.kind === 'resolved' ? 0 : r.resolution.kind === 'standing_name' ? 1 : 2)
+  out.sort((a, b) => (typeOrder.get(a.typeId)! - typeOrder.get(b.typeId)!) || (rank(a) - rank(b)) || a.name.localeCompare(b.name) || a.unresolvedReasons.join(' ').localeCompare(b.unresolvedReasons.join(' ')))
   return out
 }
 
