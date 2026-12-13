@@ -3408,8 +3408,8 @@ class OpaClient:
         return self._list(path)
 
     def list_project_database_accounts(self, resource_group_id, project_id):
-        """Confirmed live 2026-09-30 against a real tenant (projects
-        Postgresql-DB-Accounts/SQL-DB-Accounts) -- real shape includes
+        """Confirmed live 2026-09-30 against a real tenant (two projects
+        holding database accounts) -- real shape includes
         account_name, database_connection.name,
         database_connection_auth_type, account_status_detail."""
         path = PROJECT_DATABASE_ACCOUNTS_PATH.format(
