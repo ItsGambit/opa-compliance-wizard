@@ -20,14 +20,17 @@ a key ignore it, so a rollback to 5.61.0 only loses the map. A scan that could n
 scan writes nothing (its failure is audited as access_scan.failed). Never pruned; purged with the environment's archive."""
 from datetime import datetime, timedelta, timezone
 
+import access_rows
 import audit_store
+import selector_naming
 
 KIND = "opa_access_state"
 GATE_HOURS = 20
 # 5.62.2: bump when a version starts to seal more map data. A snapshot sealed before it (no `map_format` in its meta) is sealed again by the
 # next successful scan whatever the 20 hour gate says, once (the new one carries the number), so the map fills in the same day.
-# 1 = 5.62.0 and 5.62.1 (names, no resource group on projects and resources); 2 = 5.62.2 (resource_group_id on every entry).
-MAP_FORMAT = 2
+# 1 = 5.62.0 and 5.62.1 (names, no resource group on projects and resources); 2 = 5.62.2 (resource_group_id on every entry);
+# 3 = 5.68.0 (label rules keep their servers once per distinct set, as `server_set:` items; an individual account carries its owner).
+MAP_FORMAT = 3
 SOURCE_ENDPOINT = "opa scan (stored)"
 
 
@@ -43,9 +46,13 @@ def _ids(refs):
     return sorted({r.get("id") for r in _lst(refs) if isinstance(r, dict) and isinstance(r.get("id"), str)})
 
 
-def _rule_item(rule):
-    resolved = [r for r in _dicts(rule.get("resolutions")) if r.get("kind") == "resolved"]
+def _rule_item(rule, model):
+    resolved = list(access_rows.rule_rows(rule, model, expand_sets=False))
+    set_refs = sorted({r["set_id"] for r in access_rows.rule_set_refs(rule) if isinstance(r.get("set_id"), str)})
+    set_counts = {sid: len(access_rows.set_ids(model, sid)) for sid in set_refs}
     resource_ids = sorted({r["id"] for r in resolved if isinstance(r.get("id"), str)})
+    servers = access_rows.server_index(model)
+    set_servers = [servers[i] for sid in set_refs for i in access_rows.set_ids(model, sid) if i in servers]
     flags = sorted({f for p in _dicts(rule.get("privileges")) for f in _lst(p.get("flags")) if isinstance(f, str)})
     privileges = [{"type": p.get("privilege_type") if isinstance(p.get("privilege_type"), str) else None,
                    "flags": sorted(f for f in _lst(p.get("flags")) if isinstance(f, str))} for p in _dicts(rule.get("privileges"))][:20]
@@ -54,24 +61,32 @@ def _rule_item(rule):
         value = c.get("condition_value") if isinstance(c.get("condition_value"), dict) else {}
         conditions.append({"type": c.get("condition_type") if isinstance(c.get("condition_type"), str) else None,
                            "value": {k: value[k] for k in CONDITION_VALUE_KEYS if isinstance(value.get(k), (str, int, float, bool))}})
+    counts = access_rows.rule_counts(rule, model)
+    kinds = {r["resource_kind"] for r in resolved if isinstance(r.get("resource_kind"), str)} | ({"individual_server"} if set_servers else set())
+    projects = {r["project_id"] for r in resolved if isinstance(r.get("project_id"), str)} | {s["project_id"] for s in set_servers if isinstance(s.get("project_id"), str)}
     return {
         "name": rule.get("name") if isinstance(rule.get("name"), str) else None,
         "privileges": privileges,
         "conditions": conditions,
         "resource_type": rule.get("resource_type") if isinstance(rule.get("resource_type"), str) else None,
-        "resource_kinds": sorted({r["resource_kind"] for r in resolved if isinstance(r.get("resource_kind"), str)}),
+        "resource_kinds": sorted(kinds),
         "privilege_flags": flags,
-        "resolved_project_ids": sorted({r["project_id"] for r in resolved if isinstance(r.get("project_id"), str)}),
+        "resolved_project_ids": sorted(projects),
         "resolved_resource_ids": resource_ids,
+        "server_set_ids": set_refs,
+        "server_set_counts": set_counts,
+        "not_named_count": counts["not_named"],
+        "standing_count": counts["standing"],
+        "empty": bool(isinstance(rule.get("empty"), dict)),
     }
 
 
-def _policy_item(policy):
+def _policy_item(policy, model):
     principals = policy.get("principals") if isinstance(policy.get("principals"), dict) else {}
     item = {
         "id": policy.get("id"), "name": policy.get("name"), "active": bool(policy.get("active")),
         "principal_group_ids": _ids(principals.get("user_groups")),
-        "rules": [_rule_item(r) for r in _dicts(policy.get("rules"))],
+        "rules": [_rule_item(r, model) for r in _dicts(policy.get("rules"))],
         "relationship_ids": sorted(x for x in _lst(policy.get("relationship_ids")) if isinstance(x, str)),
     }
     if len(audit_store._canonical_json(item).encode("utf-8")) > audit_store.SNAPSHOT_MAX_ITEM_BYTES:
@@ -93,22 +108,26 @@ def _resource_entries(model):
     scan gives the same chunks."""
     seen = {}
 
-    def put(rid, kind, name, project_id=None, project_name=None, resource_group_id=None):
+    def put(rid, kind, name, project_id=None, project_name=None, resource_group_id=None, account_type=None, owner=None, owner_is_principal=None):
         if isinstance(rid, str) and rid and rid not in seen:
             seen[rid] = {"id": rid, "kind": kind if isinstance(kind, str) else None, "name": name if isinstance(name, str) else None,
                          "project_id": project_id if isinstance(project_id, str) else None,
                          "project_name": project_name if isinstance(project_name, str) else None,
                          "resource_group_id": resource_group_id if isinstance(resource_group_id, str) else None}
+            if account_type in ("INDIVIDUAL", "SHARED"):       # 5.68.0: an individual account is reachable only by its owner (none: by nobody)
+                seen[rid].update({"account_type": account_type, "owner_user_id": owner if isinstance(owner, str) else None,
+                                  "owner_is_principal": owner_is_principal if isinstance(owner_is_principal, bool) else None})
 
     for rg in _dicts(model.get("resource_groups")):
         put(rg.get("id"), "resource_group", rg.get("name"))
     for pr in _dicts(model.get("projects")):
         put(pr.get("id"), "project", pr.get("name"), resource_group_id=pr.get("resource_group_id"))
-    resolved = [r for pol in _dicts(model.get("policies")) for rule in _dicts(pol.get("rules")) for r in _dicts(rule.get("resolutions")) if r.get("kind") == "resolved"]
-    resolved += [r for a in _dicts(model.get("assignments")) for r in _dicts(a.get("resolved_resources")) if r.get("kind") == "resolved"]
+    resolved = [r for pol in _dicts(model.get("policies")) for rule in _dicts(pol.get("rules")) for r in access_rows.rule_rows(rule, model, expand_sets=False)]
+    resolved += [r for a in _dicts(model.get("assignments")) for r in access_rows.assignment_rows(a)]
     for r in resolved:
         label = r.get("name") or r.get("account_name") or r.get("server_name")
-        put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"), r.get("resource_group_id"))
+        put(r.get("id"), r.get("resource_kind"), label, r.get("project_id"), r.get("project_name"), r.get("resource_group_id"),
+            account_type=r.get("account_type"), owner=r.get("owner"), owner_is_principal=r.get("owner_is_principal"))
     for sv in _dicts(model.get("servers")):      # 5.62.2: a server no policy reaches is sealed too, so the map can find it and say "no configured path"
         put(sv.get("id"), "individual_server", sv.get("hostname"), sv.get("project_id"), sv.get("project_name"), sv.get("resource_group_id"))
     return [seen[k] for k in sorted(seen)]
@@ -126,6 +145,25 @@ def _resource_chunks(entries):
     if current:
         chunks.append(current)
     return [(f"resources:{i:05d}", {"kind": "resource_chunk", "entries": c}) for i, c in enumerate(chunks)]
+
+
+def _server_set_chunks(model):
+    """Each distinct server set of the scan, once, as evidence items `server_set:<set_id>:<n>` (chunked under the item size limit). A label rule's
+    item holds only the set ids, so a set shared by many rules is sealed once and a rule never outgrows an item."""
+    sets = model.get("server_sets") if isinstance(model.get("server_sets"), dict) else {}
+    items = []
+    for sid in sorted(sets):
+        ids = sorted(i for i in sets[sid] if isinstance(i, str))
+        chunk, size, n = [], 0, 0
+        for i in ids:
+            w = len(i.encode("utf-8")) + 4
+            if chunk and size + w > RESOURCE_CHUNK_BYTES:
+                items.append((f"server_set:{sid}:{n:03d}", {"kind": "server_set_chunk", "set_id": sid, "n": n, "ids": chunk}))
+                chunk, size, n = [], 0, n + 1
+            chunk.append(i)
+            size += w
+        items.append((f"server_set:{sid}:{n:03d}", {"kind": "server_set_chunk", "set_id": sid, "n": n, "ids": chunk}))
+    return items
 
 
 ASSIGNMENT_CHUNK_ENTRIES = 150
@@ -147,7 +185,7 @@ def _assignment_entries(model):
             if isinstance(rel.get("id"), str) and isinstance(principal.get("id"), str):
                 grants.append({"relationship_id": rel["id"], "relationship_name": rel.get("name") if isinstance(rel.get("name"), str) else None,
                                "principal_group_id": principal["id"]})
-        refs = sorted({r["id"] for r in _dicts(a.get("resolved_resources")) if r.get("kind") == "resolved" and isinstance(r.get("id"), str)})
+        refs = sorted({r["id"] for r in access_rows.assignment_rows(a) if isinstance(r.get("id"), str)})
         entry = {"id": a["id"], "name": a.get("name") if isinstance(a.get("name"), str) else None, "grants": grants[:ASSIGNMENT_GRANTS_MAX], "resource_ids": refs}
         if len(grants) > ASSIGNMENT_GRANTS_MAX:
             entry["grants_truncated"] = True
@@ -210,12 +248,12 @@ def build_items(model):
     truncated = 0
     for p in policies:
         if isinstance(p.get("id"), str):
-            item = _policy_item(p)
+            item = _policy_item(p, model)
             truncated += 1 if item.get("truncated") else 0
             items.append((f"policy:{p['id']}", item))
     # The map's extra items (names of resources, relationships, assignments) never push the snapshot over its item limit: the 5.61.0 items (people,
     # groups, policies, counts) are the evidence and come first. If the extras do not fit, the later ones are left out and the summary says so.
-    extras = _assignment_chunks(model) + _resource_chunks(_resource_entries(model))
+    extras = _server_set_chunks(model) + _assignment_chunks(model) + _resource_chunks(_resource_entries(model))      # the server sets first: never the part dropped
     room = max(audit_store.SNAPSHOT_MAX_ITEMS - len(items) - 1, 0)
     map_partial = []
     if len(extras) > room:
@@ -223,8 +261,9 @@ def build_items(model):
         extras = extras[:room]
         map_partial = sorted({k.split(":")[0] for k, _o in dropped})
     items.extend(extras)
-    unreadable = [w.get("section") for w in _dicts(model.get("warnings")) if isinstance(w.get("section"), str) and w.get("status") != "redacted"]
-    summary = {"counts": inventory_counts.opa_counts(model), "unreadable_sections": sorted(unreadable)}
+    unreadable = [w.get("section") for w in _dicts(model.get("warnings")) if isinstance(w.get("section"), str) and w.get("status") not in ("redacted", "not_in_scan")]
+    summary = {"counts": inventory_counts.opa_counts(model), "unreadable_sections": sorted(unreadable),
+               "naming_rules_version": selector_naming.NAMING_RULES_VERSION, "map_format": MAP_FORMAT}
     if map_partial:
         summary["map_partial"] = map_partial     # parts of the Access map's extra items that did not fit in the snapshot (resources, assignments)
     items.append(("summary:counts", summary))
@@ -251,7 +290,7 @@ def map_complete(model):
     without the map format, so the next complete scan seals again."""
     for w in _dicts((model or {}).get("warnings")):
         section = w.get("section")
-        if isinstance(section, str) and w.get("status") != "redacted" and section.lower().startswith(MAP_SECTIONS):
+        if isinstance(section, str) and w.get("status") not in ("redacted", "not_in_scan") and section.lower().startswith(MAP_SECTIONS):
             return False
     return True
 
