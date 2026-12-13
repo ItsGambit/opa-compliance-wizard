@@ -114,7 +114,7 @@ export interface MapExpandResponse extends MapSnapshots {
 
 export interface MapSearchResponse extends MapSnapshots { state: 'ok' | 'no_snapshot'; results: MapNode[]; /** More than 25 matched: type more letters. */ more?: boolean }
 
-export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan'; hierarchy_from?: 'latest_scan' }
+export interface MapChainNode { key: string; kind: MapKind; id: string; label: string; sub: string; link: MapLink | null; name_from?: 'latest_scan'; hierarchy_from?: 'latest_scan'; not_listed_before_naming?: boolean }
 export interface MapPathRow {
   chain: MapChainNode[]
   leaf: { kind: MapKind; count: number; by_kind: Record<string, number>; sample: string[]; review: number; not_counted?: number } | null

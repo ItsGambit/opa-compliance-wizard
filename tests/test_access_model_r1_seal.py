@@ -276,6 +276,7 @@ def test_on_a_date_counted_before_the_naming_rules_only_a_policy_with_a_label_ru
     am.clear_cache()
     index = am.get_index(ENV)
     assert am.make_node(index, "policy", "p1")["not_listed_before_naming"] is True
+    assert am._chain_node(index, "policy", "p1", None)["not_listed_before_naming"] is True        # the List view reads the same flag from its chain
     am.clear_cache()
     seal(model, captured_at="2026-12-06T08:00:00Z")
     assert "not_listed_before_naming" not in am.make_node(am.get_index(ENV), "policy", "p1")

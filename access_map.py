@@ -1564,6 +1564,8 @@ def _node_sub(index, kind, ident):
 
 def _chain_node(index, kind, ident, link):
     node = {"key": f"{kind}:{ident}", "kind": kind, "id": ident, "label": index.name(kind, ident) or ident, "sub": _node_sub(index, kind, ident), "link": link}
+    if kind == "policy" and index.naming_rules_version < 2 and index.p_label_gap.get(ident):
+        node["not_listed_before_naming"] = True
     if kind == "resource":
         r = index.rinfo(ident)
         if r and r[5] == "scan" and r[0]:
