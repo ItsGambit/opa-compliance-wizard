@@ -235,3 +235,21 @@ def test_one_person_one_resource_the_map_effective_access_and_who_can_reach_agre
     assert am.path_totals(am.get_index(MAP_ENV), "resource", "ad-own", "in")["distinct"]["user"] == 1
     nobody = am.path_totals(am.get_index(MAP_ENV), "resource", "ad-none", "in")
     assert nobody["paths"] == 0 and nobody["distinct"]["user"] == 0
+
+
+def test_naming_rules_since_is_the_first_snapshot_counted_by_the_new_rules_and_reaches_the_map_and_the_overview(db):
+    import inventory_counts
+    model, _s, _a = world()
+    assert oas.naming_rules_since(ENV) is None
+    items, meta = oas.build_items(model)
+    old = [(k, o) for k, o in items if not k.startswith("server_set:")]
+    audit_store.record_config_snapshot(ENV, oas.KIND, old, status="ok", source_endpoint=oas.SOURCE_ENDPOINT, meta=dict(meta, map_format=2), captured_at="2026-11-01T08:00:00Z")
+    assert oas.naming_rules_since(ENV) is None                       # a format-2 snapshot is not counted by the new rules
+    seal(model, captured_at="2026-12-05T08:00:00Z")
+    seal(model, captured_at="2026-12-06T08:00:00Z")
+    assert oas.naming_rules_since(ENV) == "2026-12-05"
+    am.clear_cache()
+    assert am._map_data(am.get_index(ENV))["naming_rules_since"] == "2026-12-05"
+    audit_store.record_config_snapshot(ENV, inventory_counts.KIND_INVENTORY, [("opa.policies", {"series": "opa.policies", "side": "opa", "label": "x", "count": 1})],
+                                       status="ok", source_endpoint="inventory", meta={}, captured_at="2026-12-06T09:00:00Z")
+    assert inventory_counts.series_summary(ENV)["naming_rules_since"] == "2026-12-05"

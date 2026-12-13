@@ -274,16 +274,22 @@ def build_items(model):
     return items, meta
 
 
+_SINCE = {}        # environment id -> the date, once found: the first snapshot counted by the new rules never changes
+
+
 def naming_rules_since(environment_id):
-    """The date (YYYY-MM-DD, UTC) of the first sealed access snapshot counted by the 5.68.0 naming rules (naming_rules_version 2 or more), or None when
-    there is none yet. Figures dated before it were counted by the earlier rules."""
-    conn = audit_store._get_connection()
-    row = conn.execute(
-        "SELECT MIN(s.captured_at) AS first FROM config_snapshots s JOIN config_snapshot_items i ON i.snapshot_id = s.snapshot_id AND i.environment_id = s.environment_id "
-        "WHERE s.environment_id = ? AND s.kind = ? AND s.status = 'ok' AND i.item_key = 'summary:counts' AND json_extract(i.json, '$.naming_rules_version') >= 2",
-        (environment_id, KIND)).fetchone()
-    first = row["first"] if row else None
-    return first[:10] if isinstance(first, str) and len(first) >= 10 else None
+    """The date (YYYY-MM-DD, UTC) of the first sealed access snapshot counted by the 5.68.0 naming rules (map format 3 or more), or None when there is
+    none yet. Figures dated before it were counted by the earlier rules. Read from the snapshots' own meta (no item is opened); once found it is kept."""
+    key = (str(audit_store._audit_db_path()), environment_id)
+    found = _SINCE.get(key)
+    if found:
+        return found
+    dates = [s["captured_at"] for s in audit_store.list_config_snapshots(environment_id, kind=KIND, limit=1000)
+             if s.get("status") == "ok" and map_format_of(s) >= MAP_FORMAT and isinstance(s.get("captured_at"), str)]
+    first = min(dates)[:10] if dates else None
+    if first:
+        _SINCE[key] = first
+    return first
 
 
 def map_format_of(snapshot):

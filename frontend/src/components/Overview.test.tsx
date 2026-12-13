@@ -244,6 +244,16 @@ describe('OverviewPage', () => {
     expect(within(inv).getByText(/≥/)).toBeTruthy()
   })
 
+  it('names the date the new naming rules began when a grants series reaches back before it (5.68.0)', async () => {
+    const base = overview()
+    const grants = { key: 'opa.policy_resource_grants', label: 'Policy-to-resource grants', side: 'opa' as const, first_seen: '2026-10-09T02:05:00.000Z', latest: 40, latest_at: '2026-12-13T02:05:00.000Z', delta_7d: 9, delta_30d: null, points: [] }
+    vi.mocked(fetchOverview).mockResolvedValue({ ...base, inventory: { ...base.inventory, series: [...base.inventory.series, grants], naming_rules_since: '2026-12-13' } })
+    renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
+    await screen.findByText(/14 people hold/)
+    const inv = screen.getByRole('region', { name: 'Inventory over time' })
+    expect(within(inv).getByText(/Policy-to-resource grants before 2026-12-13 were counted by the earlier naming rules/)).toBeTruthy()
+  })
+
   it('selects the inventory series from a row', async () => {
     renderWithClient(<OverviewPage onOpenReports={vi.fn()} />)
     await screen.findByText(/14 people hold/)
