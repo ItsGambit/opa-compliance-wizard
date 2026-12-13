@@ -51,7 +51,7 @@ describe('aggregateResources', () => {
     ])
     const r = aggregateResources(rulesGrantedToGroupIds([p], new Set(['g1'])))
     expect(r[0].name).toBe('Servers labeled role=bastion')
-    expect(r[0].hint).toBe('Not named')
+    expect(r[0].hint).toBeUndefined()
   })
 
   it('can limit a rule to some of its resolutions and says how many it left out', () => {
@@ -279,7 +279,7 @@ describe('last used by account name, Active Directory rows and named servers (5.
       policy('p2', 'P2', [{ id: 'g1', name: 'G' }], [rule('By id', 'Servers', [resolved('s1', 'example-web-01', 'individual_server'), notNamed('Servers labeled system.os_type=linux')])]),
     ], new Set(['g1']))
     const rows = aggregateResources(grantsSrv)
-    expect(rows.map(r => [r.name, r.hint])).toEqual([['example-web-01', 'Example Project'], ['Servers labeled system.os_type=linux', 'Not named']])
+    expect(rows.map(r => [r.name, r.hint])).toEqual([['example-web-01', 'Example Project'], ['Servers labeled system.os_type=linux', undefined]])
     expect(rows[0].lines.length).toBe(2)
     expect(rows[0].selectors).toEqual(['Servers labeled env=prod'])
   })
@@ -299,7 +299,7 @@ describe('Not-named rows and server scopes (5.68.0)', () => {
 
   it('keeps the Not-named tag, with no guessed names beside the rule text', () => {
     const row = rows.find(r => r.resolution.kind === 'not_named')!
-    expect(row.hint).toBe('Not named')
+    expect(row.hint).toBeUndefined()
     expect(row.unresolvedReasons).toEqual(['the scan cannot yet tell which account name this rule compares.'])
     expect(JSON.stringify(rows)).not.toMatch(/possibly|candidate|inferred/i)
   })

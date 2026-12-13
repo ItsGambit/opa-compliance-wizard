@@ -241,8 +241,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
       if (!item) {
         const name = res.kind === 'resolved' ? resourceDisplayName(res) : res.heading
         const hint =
-          res.kind === 'not_named' ? 'Not named'
-            : res.kind === 'standing_name' ? 'Standing'
+          res.kind === 'not_named' || res.kind === 'standing_name' ? undefined       // the row carries its own "Not named" / "Standing" label
               : [rowQualifier(res), res.resource_kind === 'secret_folder' ? 'folder' : null, res.project_name, res.missing ? NOT_FOUND_HINT : null].filter(Boolean).join(' · ') || undefined
         item = {
           key, typeId, typeLabel, name, hint, resolution: res, lines: [], actions: [], conditions: [], risky: false, inactiveOnly: false, viaNames: [], policyNames: [], selectors: [],
