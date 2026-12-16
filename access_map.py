@@ -880,13 +880,26 @@ def get_index(environment_id, as_of=None):
             old = _CACHE.get(slot)
         if _background:
             _start_background_build(slot, environment_id, as_of, key, ids, attempts)
+            with _cache_lock:
+                hit = lookup()          # a build that was quick enough has finished and installed the index already: answer with it, not "building"
+            if hit is not None:
+                return hit
             if old is not None:
                 # The map from the older snapshots keeps being served, and says so: a newer set exists and is being built (or could not be built).
                 newest = audit_store.latest_config_snapshot(environment_id, oas.KIND, as_of=as_of, with_items=False)
                 with _cache_lock:
                     _STALE[slot] = {"served_key": old[0], "newer_at": newest["captured_at"] if newest else None}
                 return old[1]
-            raise Building(build_info(environment_id, as_of) or {})
+            info = build_info(environment_id, as_of)
+            if info is None:
+                # No entry: the build finished (and installed its index) between the lookup above and now, or none was started (the queue is full, or it
+                # failed a moment ago and is not retried yet). Look once more; otherwise say "building" with the same keys a real entry carries.
+                with _cache_lock:
+                    hit = lookup()
+                if hit is not None:
+                    return hit
+                info = {"started": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "key": key, "error": None, "failed_at": None}
+            raise Building(info)
         if old is not None:             # waiting for the build: the stale index is freed first, not held beside the new one
             with _cache_lock:
                 if _CACHE.get(slot) is old:

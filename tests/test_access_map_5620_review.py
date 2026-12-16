@@ -349,6 +349,32 @@ def test_a_map_that_is_not_built_is_built_in_the_background_and_a_request_answer
     assert index.has_opa and am.build_info(ENV) is None
 
 
+def test_a_build_that_finishes_before_the_request_answers_is_returned_not_reported_as_building(background, monkeypatch):
+    """The build thread can finish (installing the index and removing its entry) between starting it and the request deciding what to answer. CI's random-order
+    run hit that (seed 527872083): the request raised Building with an empty info. Forced here: the build is waited for inside the start call."""
+    seal(); seal_okta()
+    real_start = am._start_background_build
+
+    def start_and_finish(*a, **k):
+        real_start(*a, **k)
+        for b in list(am._BUILDS.values()):
+            if b.get("thread") is not None:
+                b["thread"].join(15)
+    monkeypatch.setattr(am, "_start_background_build", start_and_finish)
+    index = am.get_index(ENV)                      # the finished index, not an exception
+    assert index.has_opa and am.build_info(ENV) is None
+
+
+def test_building_always_carries_what_the_route_and_the_page_read_even_when_no_entry_exists(background, monkeypatch):
+    """No entry and no index (the queue is full, or a failure is not retried yet): Building still says since when, with the same keys a real entry has."""
+    seal(); seal_okta()
+    monkeypatch.setattr(am, "_start_background_build", lambda *a, **k: None)
+    with pytest.raises(am.Building) as exc:
+        am.get_index(ENV)
+    info = exc.value.info
+    assert info["started"] and info["error"] is None and set(info) >= {"started", "key", "error", "failed_at"}
+
+
 def test_the_older_map_keeps_being_served_with_a_note_while_a_newer_one_is_built(background, monkeypatch):
     seal()
     old = _wait_built()
