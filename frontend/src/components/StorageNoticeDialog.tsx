@@ -56,5 +56,5 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
 /** The reason as sentences: "this is a virtual machine; encryption by the host cannot be seen from inside it" becomes two. */
 function sentence(reason: string | null): string {
   const parts = (reason ?? 'OCW could not examine this storage').trim().replace(/\.$/, '').split(/;\s+/)
-  return parts.map(p => `${p.charAt(0).toUpperCase()}${p.slice(1)}.`).join(' ').replace("Encryption by the host or the provider cannot be seen from inside it.", "Encryption by the host or cloud provider can't be seen from inside it.")
+  return parts.map(p => `${p.charAt(0).toUpperCase()}${p.slice(1)}.`).join(' ')
 }

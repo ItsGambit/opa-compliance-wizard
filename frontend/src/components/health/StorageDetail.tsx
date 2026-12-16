@@ -36,7 +36,7 @@ function groupPaths(paths: StoragePath[]): { kinds: string[]; p: StoragePath }[]
 
 function PathRow({ kinds, p }: { kinds: string[]; p: StoragePath }) {
   const names = kinds.map(k => KIND_LABEL[k] ?? k)
-  const title = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1].toLowerCase()}`
+  const title = names.length === 1 ? names[0] : `${names[0]}${names.length > 2 ? `, ${names.slice(1, -1).map(n => n.toLowerCase()).join(', ')}` : ''} and ${names[names.length - 1].toLowerCase()}`
   const reading = pathReading(p)
   return (
     <li className="flex flex-col gap-0.5 border-t border-border-sub py-2 first:border-t-0">

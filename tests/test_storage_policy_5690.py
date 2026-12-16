@@ -300,7 +300,7 @@ def test_cover_sheet_text_for_each_state(world):
     assert c["manifest"]["status"] == "encrypted" and c["manifest"]["declared"] is False
     c = sheet(world, "not_encrypted")
     assert c["status"] == "Not encrypted" and "No encryption was found under the archive." in c["source"]
-    c = sheet(world, "cant_tell", reason="this is a virtual machine; encryption by the host cannot be seen from inside it")
+    c = sheet(world, "cant_tell", reason="this is a virtual machine; encryption by the host can't be seen from inside it")
     assert c["status"] == "Can't tell" and c["source"].endswith("No administrator has recorded platform encryption.")
     world.state.declare({"method_kind": "host", "note": 'Host uses BitLocker, "checked" <b>today</b>', "confirmed": True, "review_by": "2027-06-01"}, "a@example.com", "s1")
     c = ss.cover_sheet(world.state)

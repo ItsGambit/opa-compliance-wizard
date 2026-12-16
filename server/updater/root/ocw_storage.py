@@ -217,7 +217,7 @@ def _walk(env, devdir, chain, seen, depth=0, budget=None):
     seen = seen | {node}
     if node.startswith(NETWORK_BLOCK) or "/session" in os.path.realpath(env.p(devdir)):
         chain.append(node)
-        return [("unknown", "this is a network block device (%s); encryption on the storage server cannot be seen from here" % node[:20])]
+        return [("unknown", "this is a network block device (%s); encryption on the storage server can't be seen from here" % node[:20])]
     uuid = (env.read(devdir + "/dm/uuid") or "").strip()
     if uuid.startswith("CRYPT-"):
         for prefix, method in CRYPT_PREFIXES:
@@ -227,7 +227,7 @@ def _walk(env, devdir, chain, seen, depth=0, budget=None):
                 if cipher is not None and "cipher_null" in cipher:       # "cipher_null-ecb" and the kernel API spelling "capi:ecb(cipher_null)-plain"
                     return [("unknown", "a dm-crypt layer is set up with no cipher (cipher_null)")]
                 if env.root and cipher is None:                          # root asked and could not read it: no claim is made (5.69.0 review M1)
-                    return [("unknown", "the cipher of a dm-crypt layer could not be read, so it cannot be confirmed that it encrypts")]
+                    return [("unknown", "the cipher of a dm-crypt layer could not be read, so OCW can't confirm that it encrypts")]
                 return [("enc", method, cipher)]
         chain.append("%s (crypt, unknown type)" % node)
         return [("unknown", "an encryption layer of a kind OCW does not know (%s)" % uuid.split("-", 2)[1][:20])]
@@ -401,7 +401,7 @@ def check_linux_path(env, path):
         return _cant(reason, chain=chain, **base)
     kind, name_ = virtualization(env)
     if kind == "vm":
-        return _cant("this is a virtual machine; encryption by the host or the provider cannot be seen from inside it", chain=chain, **base)
+        return _cant("this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it", chain=chain, **base)
     if kind == "container":
         return _cant("this is container storage", chain=chain, **base)
     if kind is None:

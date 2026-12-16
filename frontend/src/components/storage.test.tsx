@@ -18,11 +18,11 @@ const METHODS = { host: 'h', cloud: 'c', sed: 's', network: 'n', other: 'o' } as
 function view(over: Partial<StorageView> = {}): StorageView {
   return {
     effective: 'cant_tell', label: "Can't tell", detected_status: 'cant_tell', detected_label: "Can't tell", method: null,
-    reason: 'this is a virtual machine; encryption by the host or the provider cannot be seen from inside it', mixed: false, source: 'app', stale: false,
+    reason: 'this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it', mixed: false, source: 'app', stale: false,
     last_checked: '2026-12-15T10:00:00Z', checking: false, platform: 'linux',
     paths: [{ kind: 'archive', required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'dm-0 (LVM)', 'sda3'], status: 'cant_tell', method: null, reason: 'this is a virtual machine' }],
     declaration: null, require: { on: false, accept_declared: true, changed_by: null, changed_at: null }, methods: METHODS, needs_acknowledgement: false,
-    health: [{ key: 'storage.encryption', label: 'Encryption', state: 'warning', reading: "Can't tell. This is a virtual machine; encryption by the host or the provider cannot be seen from inside it.", what_to_do: 'Check the host or provider. If it encrypts the disk, record that in Settings > Storage.' }],
+    health: [{ key: 'storage.encryption', label: 'Encryption', state: 'warning', reading: "Can't tell. This is a virtual machine; encryption by the host or cloud provider can't be seen from inside it.", what_to_do: 'Check the host or provider. If it encrypts the disk, record that in Settings > Storage.' }],
     ...over,
   }
 }
