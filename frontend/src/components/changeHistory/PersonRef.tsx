@@ -26,11 +26,11 @@ export function PersonRef({ id, block = false }: { id: string; block?: boolean }
   const p = useContext(PeopleContext)[id]
   const named = !!p?.label
   const note = p?.notation ?? (p?.later_than_version && p.as_of ? `Name as of ${formatDateOnly(p.as_of)}` : null)
-  const idEl = <code className="break-all font-mono text-xs text-text-dim">{id}</code>
+  const idEl = <code className="block whitespace-nowrap font-mono text-xs text-text-dim">{id}</code>
   return (
-    <span className={block ? 'block' : 'inline'} data-person={named ? (p!.missing ? 'missing' : p!.okta_status === 'DEPROVISIONED' ? 'deactivated' : 'named') : 'unnamed'}>
-      {named ? <><span className="font-semibold text-text">{p!.label}</span><span aria-hidden="true" className="text-text-faint"> · </span><span className="sr-only">, </span>{idEl}</>
-        : <>{idEl}<span aria-hidden="true" className="text-text-faint"> · </span><span className="sr-only">, </span><span className="text-text-dim">{NOT_STORED}</span></>}
+    <span className={block ? 'block' : 'inline-block align-top'} data-person={named ? (p!.missing ? 'missing' : p!.okta_status === 'DEPROVISIONED' ? 'deactivated' : 'named') : 'unnamed'}>
+      {named ? <><span className="block font-semibold text-text">{p!.label}<span className="sr-only">, </span></span>{idEl}</>
+        : <>{idEl}<span className="block text-text-dim"><span className="sr-only">, </span>{NOT_STORED}</span></>}
       {note && <span className="block text-xs text-text-dim">{note}</span>}
     </span>
   )
