@@ -2,14 +2,18 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { HistoryDiffPart, HistoryPerson } from '../../types/changeHistory'
 import { DiffGrid } from './DiffGrid'
+import { formatDateOnly } from '../../utils/format'
 import { LOOK_UP, notStored, personText } from './PersonRef'
+
+const D = (iso: string) => formatDateOnly(iso)
+const GONE_NOTE = `Not in Okta on ${D('2026-12-08T06:00:00.000Z')} (last seen ${D('2026-12-02T06:00:00.000Z')}). Details from ${D('2026-12-02T06:00:00.000Z')}.`
 
 const KIM = '00uKIMKIMKIMKIMKIM01', OLD = '00uOLDOLDOLDOLDOLD02', GONE = '00uGONEGONEGONEGON03', UNKNOWN = '00uUNKNOWNUNKNOWN005', STAFF = '00gSTAFFSTAFFSTAFFS01'
 
 const people: Record<string, HistoryPerson> = {
   [KIM]: { kind: 'user', label: 'Kim Lee (kim@example.com)', name: 'Kim Lee', login: 'kim@example.com', missing: false, okta_status: 'ACTIVE' },
-  [OLD]: { kind: 'user', label: 'Old Hand (old@example.com)', name: 'Old Hand', login: 'old@example.com', missing: false, okta_status: 'DEPROVISIONED', notation: 'Deactivated in Okta (as of 10 December 2026)' },
-  [GONE]: { kind: 'user', label: 'Gone Away (gone@example.com)', name: 'Gone Away', login: 'gone@example.com', missing: true, notation: 'Not in Okta on 8 December 2026 (last seen 2 December 2026). Details from 2 December 2026.' },
+  [OLD]: { kind: 'user', label: 'Old Hand (old@example.com)', name: 'Old Hand', login: 'old@example.com', missing: false, okta_status: 'DEPROVISIONED', details_as_of: '2026-12-10T06:00:00.000Z' },
+  [GONE]: { kind: 'user', label: 'Gone Away (gone@example.com)', name: 'Gone Away', login: 'gone@example.com', missing: true, missing_since: '2026-12-08T06:00:00.000Z', details_as_of: '2026-12-02T06:00:00.000Z' },
   [STAFF]: { kind: 'group', label: 'Staff', name: 'Staff', login: null, missing: false, later_than_version: true, as_of: '2026-12-20T06:00:00.000Z' },
 }
 
@@ -36,9 +40,9 @@ describe('names for Okta ids in a diff (5.69.0)', () => {
     render(<DiffGrid beforeLabel="v1" afterLabel="v2" inline={false}
       parts={[part([{ section: 'direct_users', op: 'removed', id: OLD, before: 'ACTIVE', after: null }, { section: 'direct_users', op: 'removed', id: GONE, before: 'ACTIVE', after: null }] as HistoryDiffPart['ops'])]} />)
     expect(screen.getByText('Old Hand (old@example.com)')).toBeTruthy()
-    expect(screen.getByText('Deactivated in Okta (as of 10 December 2026)')).toBeTruthy()
+    expect(screen.getByText(`Deactivated in Okta (as of ${D('2026-12-10T06:00:00.000Z')}).`)).toBeTruthy()
     expect(screen.getByText('Gone Away (gone@example.com)')).toBeTruthy()
-    expect(screen.getByText('Not in Okta on 8 December 2026 (last seen 2 December 2026). Details from 2 December 2026.')).toBeTruthy()
+    expect(screen.getByText(GONE_NOTE)).toBeTruthy()
     expect(screen.queryByText(notStored(UNKNOWN))).toBeNull()
     expect(screen.getByText('Deactivated')).toBeTruthy()
     expect(screen.getByText('Not in Okta')).toBeTruthy()
@@ -65,7 +69,7 @@ describe('names for Okta ids in a diff (5.69.0)', () => {
   })
 
   it('personText is what a screen reader hears: the name, the id, then the note', () => {
-    expect(personText(GONE, people[GONE])).toBe(`Gone Away (gone@example.com). Not in Okta. ${GONE}. Not in Okta on 8 December 2026 (last seen 2 December 2026). Details from 2 December 2026.`)
+    expect(personText(GONE, people[GONE])).toBe(`Gone Away (gone@example.com). Not in Okta. ${GONE}. ${GONE_NOTE}`)
     expect(personText(UNKNOWN, undefined)).toBe(`User not in OCW's stored data. ${UNKNOWN}. ${LOOK_UP}`)
   })
 

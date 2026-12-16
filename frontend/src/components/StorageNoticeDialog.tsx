@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { acknowledgeStorage, fetchStorageStatus } from '../api/storage'
@@ -38,19 +38,29 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
               ) : (
                 <>
                   <p className="m-0">{sentence(data.reason)}</p>
-                  <p className="m-0">The archive holds people's names, sign-in history and the stored Okta and OPA credentials, so whether the host encrypts the disk matters. Check with whoever runs the host. If it encrypts the disk, record that in <strong className="text-text">Settings &gt; Storage</strong>.</p>
+                  <p className="m-0">{second(data.reason)}</p>
                 </>
               )}
             </div>
           </AlertDialog.Description>
-          <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-            <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => { setAway(true); ack.mutate(true); onOpenSettings() }}>Open storage settings</button>
+          <div className="mt-1 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
             <button type="button" className="btn-primary max-sm:min-h-11" disabled={ack.isPending} onClick={() => ack.mutate(false)}>I understand</button>
+            <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => { setAway(true); ack.mutate(true); onOpenSettings() }}>Open storage settings</button>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>
     </AlertDialog.Root>
   )
+}
+
+/** The second paragraph, by what OCW could not see (design review N2): who to ask, and where to record the answer. */
+function second(reason: string | null): ReactNode {
+  const r = (reason ?? '').toLowerCase()
+  const record = <>record that in <strong className="text-text">Settings &gt; Storage</strong>.</>
+  if (r.includes('could not finish') || r.includes('no check has finished') || r.includes('no fresh check')) return <>Run <strong className="text-text">Check storage now</strong> in System health. If it keeps failing, send the diagnostics.</>
+  if (r.includes('network')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check with whoever runs the storage server. If it encrypts the data, {record}</>
+  if (r.includes('container')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check the host that runs the container. If it encrypts the disk, {record}</>
+  return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials, so whether the host encrypts the disk matters. Check with whoever runs the host. If it encrypts the disk, {record}</>
 }
 
 /** The reason as sentences: "this is a virtual machine; encryption by the host cannot be seen from inside it" becomes two. */

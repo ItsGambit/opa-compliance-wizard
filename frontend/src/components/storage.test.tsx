@@ -151,6 +151,55 @@ describe('the Supported platforms link on a declined upgrade', () => {
   })
 })
 
+describe('round 3 copy and behaviour', () => {
+  it('on the Settings page the advice points at the form on the page', async () => {
+    const { forSettings } = await import('./settings/StorageSection')
+    expect(forSettings('Check the host or provider. If it encrypts the disk, record that in Settings > Storage.')).toBe('Check the host or provider. If it encrypts the disk, declare it below.')
+    expect(forSettings('To start them again, fix the storage, record platform encryption in Settings > Storage, or turn off Require encrypted storage.')).toBe('To start them again, fix the storage, record platform encryption above, or untick Require encrypted storage.')
+    expect(forSettings('Declaration due for review since 1 June 2027. Confirm it in Settings > Storage.')).toContain('Confirm or remove it below.')
+  })
+
+  it('the untick-accept prompt does not ask for a declaration and offers to keep accepting them', async () => {
+    const { stopText } = await import('./settings/StorageSection')
+    expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).toContain('To start them again, accept declarations or turn this off.')
+    expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).not.toContain('record platform encryption')
+  })
+
+  it('the first-sign-in dialog changes its second paragraph with what OCW could not see', async () => {
+    for (const [reason, text] of [['this is network storage (nfs4)', /Check with whoever runs the storage server/], ['this is container storage', /Check the host that runs the container/],
+      ['the check could not finish (zfs did not answer in time)', /Run Check storage now in System health/]] as const) {
+      vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason }))
+      const { unmount } = renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
+      expect(await screen.findByText(text)).toBeTruthy()
+      unmount()
+    }
+  })
+
+  it('the primary button comes first in the page order', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true }))
+    renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
+    const dialog = await screen.findByRole('alertdialog')
+    const names = within(dialog).getAllByRole('button').map(b => b.textContent)
+    expect(names).toEqual(['I understand', 'Open storage settings'])
+  })
+
+  it('names a root reading that was dropped instead of saying it has not recorded one', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ root_dropped: 'stale_or_future' }))
+    renderWithClient(<StorageDetail />)
+    fireEvent.click(await screen.findByText('Storage details and what this covers'))
+    expect(await screen.findByText(/last reading is too old, or dated in the future, so it is not used/)).toBeTruthy()
+    expect(screen.queryByText(/has not recorded a reading yet/)).toBeNull()
+  })
+
+  it('a disagreement is not called confirmed', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ source: 'disagree' }))
+    renderWithClient(<StorageDetail />)
+    fireEvent.click(await screen.findByText('Storage details and what this covers'))
+    expect(await screen.findByText(/gave different answers/)).toBeTruthy()
+    expect(screen.queryByText(/confirmed by the root updater/)).toBeNull()
+  })
+})
+
 describe('calendar dates (design review H1)', () => {
   it('a day is shown as that day, and "today plus a year" is built from the viewer\'s own calendar', async () => {
     const { formatCalendarDate, localIsoDay } = await import('../utils/format')

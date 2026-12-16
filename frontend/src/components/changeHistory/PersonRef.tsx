@@ -14,6 +14,19 @@ export function notStored(id: string): string { return `${id.startsWith('00g') ?
 /** The names OCW holds for the ids of the diff on screen (from the server, stored data only). Empty outside a diff. */
 export const PeopleContext = createContext<Record<string, HistoryPerson>>({})
 
+/** The note beside a user Okta has deactivated or no longer has, built here from the ISO times the server sends so every date is in the viewer's own zone and
+ * style (the server's `notation` is for the export). Only dates the snapshots show. */
+export function notationOf(p: HistoryPerson | undefined): string | null {
+  if (!p) return null
+  if (p.missing && p.missing_since) {
+    return p.details_as_of
+      ? `Not in Okta on ${formatDateOnly(p.missing_since)} (last seen ${formatDateOnly(p.details_as_of)}). Details from ${formatDateOnly(p.details_as_of)}.`
+      : `Not in Okta on ${formatDateOnly(p.missing_since)}.`
+  }
+  if (p.okta_status === 'DEPROVISIONED') return `Deactivated in Okta (as of ${formatDateOnly(p.details_as_of ?? p.as_of)}).`
+  return null
+}
+
 function tagOf(p: HistoryPerson | undefined): string | null {
   if (!p?.label) return null
   return p.missing ? 'Not in Okta' : p.okta_status === 'DEPROVISIONED' ? 'Deactivated' : null
@@ -27,7 +40,8 @@ export function personText(id: string, p: HistoryPerson | undefined): string {
   const tag = tagOf(p)
   if (tag) bits.push(tag)
   bits.push(id)
-  if (p.notation) bits.push(p.notation)
+  const n = notationOf(p)
+  if (n) bits.push(n)
   else if (p.later_than_version && p.as_of) bits.push(`Name as of ${formatDateOnly(p.as_of)}`)
   return bits.join('. ')
 }
@@ -37,13 +51,13 @@ export function personText(id: string, p: HistoryPerson | undefined): string {
 export function PersonRef({ id, block = false, mark }: { id: string; block?: boolean; mark?: 'added' | 'removed' }) {
   const p = useContext(PeopleContext)[id]
   const named = !!p?.label
-  const note = p?.notation ?? (p?.later_than_version && p.as_of ? `Name as of ${formatDateOnly(p.as_of)}` : null)
+  const note = notationOf(p) ?? (p?.later_than_version && p.as_of ? `Name as of ${formatDateOnly(p.as_of)}` : null)
   const tag = tagOf(p)
   return (
     <span className={block ? 'block' : 'inline-block align-top'} data-person={named ? (p!.missing ? 'missing' : p!.okta_status === 'DEPROVISIONED' ? 'deactivated' : 'named') : 'unnamed'}>
       {mark && <><span aria-hidden="true" className="mr-1 font-mono text-text-dim">{mark === 'added' ? '+' : '−'}</span><span className="sr-only">{mark === 'added' ? 'Added: ' : 'Removed: '}</span></>}
       <span className={`font-medium ${named ? 'text-text' : 'text-text-dim'}`}>{named ? p!.label : notStored(id)}</span>
-      {tag && <span className="ml-1.5 rounded border border-border px-1 py-px align-middle text-xs font-medium text-text-dim">{tag}</span>}
+      {tag && <span className="ml-1.5 whitespace-nowrap rounded border border-border px-1 py-px align-middle text-xs font-medium text-text-dim">{tag}</span>}
       <span className="sr-only">. </span>
       <code className="block whitespace-nowrap font-mono text-xs text-text-dim">{id}</code>
       {note && <span className="block text-xs text-text-dim">{note}</span>}

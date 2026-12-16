@@ -7,7 +7,8 @@ import { StatusWord } from '../ui/StatusWord'
 
 const KIND_LABEL: Record<string, string> = { archive: 'The archive', data: 'The data folder', settings: 'The settings file', logs: 'The logs folder' }
 const KIND_LOWER: Record<string, string> = { archive: 'the archive', data: 'the data folder', settings: 'the settings file', logs: 'the logs folder' }
-const SOURCE_LABEL = { app: 'This application’s check', root: 'The root updater’s check', 'app+root': 'This application’s check, confirmed by the root updater' } as const
+const SOURCE_LABEL = { app: 'This application’s check', root: 'The root updater’s check', 'app+root': 'This application’s check, confirmed by the root updater', disagree: 'This application’s check and the root updater’s check gave different answers' } as const
+const ROOT_DROPPED = { stale_or_future: 'The root updater’s last reading is too old, or dated in the future, so it is not used.', other_place: 'The root updater’s last reading is about different paths than this check, so it is not used.', failed: 'The root updater’s last check could not finish.' } as const
 // Can't tell is the existing neutral "Unknown" state: amber is kept for a risk OCW has found (design review H2)
 const PATH_STATE = { encrypted: 'ok', not_encrypted: 'warning', cant_tell: 'unknown' } as const
 const PATH_WORD = { encrypted: 'Encrypted', not_encrypted: 'Not encrypted', cant_tell: "Can't tell" } as const
@@ -73,9 +74,9 @@ export function StorageDetail() {
             {data.paths.length > 0 && <ul className="m-0 list-none p-0">{groupPaths(data.paths).map(g => <PathRow key={g.kinds.join('+')} kinds={g.kinds} p={g.p} />)}</ul>}
             <p className="m-0 text-text-dim">
               {data.source ? `${SOURCE_LABEL[data.source]}. ` : ''}{data.last_checked ? <>Storage last checked <time dateTime={data.last_checked}>{formatDateTimeZone(data.last_checked)}</time>. </> : null}
-              {data.source === 'app' && 'The root updater has not recorded a reading yet.'}
+              {data.source === 'app' && (data.root_dropped ? ROOT_DROPPED[data.root_dropped] : 'The root updater has not recorded a reading yet.')}
             </p>
-            <div><button type="button" className="btn-secondary btn-sm" onClick={() => check.mutate()} disabled={check.isPending}>Check storage now</button>
+            <div><button type="button" className="btn-secondary btn-sm max-sm:min-h-11" onClick={() => check.mutate()} disabled={check.isPending}>Check storage now</button>
               {' '}<a href="#/settings/storage" className="ml-2 inline-block max-sm:py-3 text-accent-text underline">Open Settings &gt; Storage</a></div>
             <p className="m-0 border-l-2 border-border-input pl-3 text-text-dim"><strong className="text-text">What this covers.</strong> {STORAGE_COVERS}</p>
           </>

@@ -30,9 +30,20 @@ export function passes(view: Pick<StorageView, 'effective'>, acceptDeclared: boo
 
 /** What turning the requirement on (or changing it) does right now: the words of the confirmation, and of the server's refusal (storage_status.stop_text). */
 export function stopText(view: Pick<StorageView, 'effective' | 'detected_status'>, turningOn: boolean): string {
-  const lead = view.effective === 'declared' ? 'This storage is declared encrypted, and this setting does not accept declarations, so'
+  const declared = view.effective === 'declared'
+  const lead = declared ? 'This storage is declared encrypted, and this setting does not accept declarations, so'
     : view.detected_status === 'not_encrypted' ? 'This storage is not encrypted, so' : "OCW can't tell whether this storage is encrypted, so"
-  return `${lead} ${turningOn ? 'turning this on stops' : 'this change stops'} syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. To start them again, record platform encryption or turn this off.`
+  const tail = declared ? 'To start them again, accept declarations or turn this off.' : 'To start them again, record platform encryption or turn this off.'
+  return `${lead} ${turningOn ? 'turning this on stops' : 'this change stops'} syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. ${tail}`
+}
+
+/** The server words its advice for every screen ("record that in Settings > Storage"); on this page the form is right here, so the advice points at it (design review M11). */
+export function forSettings(text: string | null | undefined): string {
+  return (text ?? '')
+    .replace('record platform encryption in Settings > Storage, or turn off Require encrypted storage', 'record platform encryption above, or untick Require encrypted storage')
+    .replace(/record (?:that|it) in Settings > Storage/g, 'declare it below')
+    .replace('record platform encryption in Settings > Storage', 'declare platform encryption below')
+    .replace('Confirm it in Settings > Storage.', 'Confirm or remove it below.')
 }
 
 /** The sentence over a detected "not encrypted" (the whole system, or just some of the required paths). */
@@ -102,7 +113,7 @@ export function StorageSection() {
     <div className="flex max-w-4xl flex-col gap-5">
       <Note tone={status?.state === 'warning' || status?.state === 'critical' ? 'warn' : 'info'}>
         {status?.reading}
-        {status?.what_to_do && <> {status.what_to_do}</>}
+        {status?.what_to_do && <> {forSettings(status.what_to_do)}</>}
       </Note>
 
       <div className="card p-5">
@@ -182,7 +193,7 @@ export function StorageSection() {
           <input type="checkbox" checked={data.require.accept_declared} disabled={save.isPending} onChange={e => (requireOn ? turnOn(true, e.target.checked) : save.mutate({ kind: 'require', accept_declared: e.target.checked }))} className="mt-1" />
           <span>Accept a declaration as encrypted</span>
         </label>
-        {requireOn && requireItem && <div className="mt-3"><Note tone={requireItem.state === 'ok' ? 'info' : 'warn'}>{requireItem.reading}{requireItem.what_to_do ? <> {requireItem.what_to_do}</> : null}</Note></div>}
+        {requireOn && requireItem && <div className="mt-3"><Note tone={requireItem.state === 'ok' ? 'info' : 'warn'}>{requireItem.reading}{requireItem.what_to_do ? <> {forSettings(requireItem.what_to_do)}</> : null}</Note></div>}
         <p className="mb-0 mt-3 max-w-[78ch] text-xs text-text-faint">If you lose your sign-in while this is on, an operator can turn it off on the server with <code>sudo ocw-updater storage require off</code>. It is written to the audit log.</p>
       </div>
 
@@ -192,9 +203,9 @@ export function StorageSection() {
           <AlertDialog.Content className="card fixed left-1/2 top-1/2 z-[61] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 p-5 sm:w-[28rem]">
             <AlertDialog.Title className="text-sm font-semibold text-text">Stop syncs, scans, imports and package builds now?</AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-xs leading-relaxed text-text-dim">{stopText(data, !requireOn)}</AlertDialog.Description>
-            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-              <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Keep it off</button></AlertDialog.Cancel>
-              <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => stopPrompt && save.mutate(stopPrompt)}>Turn on and stop them</button>
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
+              <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => stopPrompt && save.mutate(stopPrompt)}>{requireOn ? 'Stop them' : 'Turn on and stop them'}</button>
+              <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">{requireOn ? 'Keep accepting declarations' : 'Keep it off'}</button></AlertDialog.Cancel>
             </div>
           </AlertDialog.Content>
         </AlertDialog.Portal>
@@ -209,9 +220,9 @@ export function StorageSection() {
               Storage will show as {data.detected_label.toLowerCase()} again, as OCW detects it. Evidence packages built after this no longer carry the declaration.
               {requireOn && !passes({ effective: data.detected_status }, data.require.accept_declared) ? ' Encrypted storage is required, so syncs, scans, imports and package builds stop.' : ''}
             </AlertDialog.Description>
-            <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
-              <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Keep declaration</button></AlertDialog.Cancel>
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
               <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'remove' })}>Remove declaration</button>
+              <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Keep declaration</button></AlertDialog.Cancel>
             </div>
           </AlertDialog.Content>
         </AlertDialog.Portal>

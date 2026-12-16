@@ -129,6 +129,30 @@ function NeedsAttention({ health }: { health: SystemHealth }) {
   )
 }
 
+/** "Worth checking" (5.69.0): items OCW cannot see into (Unknown) that have something to do. Not amber and not counted as a warning: nothing is wrong that OCW has found,
+ * but it is a question the operator may want answered, and it must not be lost now that Unknown does not appear in "Needs attention". */
+function WorthChecking({ health }: { health: SystemHealth }) {
+  const rows = (health.sections ?? []).flatMap(s => (s.items ?? []).filter(i => i.state === 'unknown' && i.what_to_do).map(i => ({ section: s.label, item: i })))
+  if (rows.length === 0) return null
+  return (
+    <section aria-labelledby="health-worth-checking" data-testid="health-worth-checking" className="card flex flex-col gap-2 p-4">
+      <h2 id="health-worth-checking" className="m-0 text-[1.0625rem] font-semibold text-text">Worth checking</h2>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {rows.map(({ section, item }) => (
+          <li key={`${section}-${item.key}`} className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <StatusWord state={item.state} />
+              <span className="text-sm font-semibold text-text">{section}: {item.label}</span>
+              <span className="text-sm text-text-dim">{item.reading}</span>
+            </div>
+            <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** One line for a ticket: the server builds the text (no names); this only puts it on the clipboard. */
 async function copySummary(health: SystemHealth): Promise<boolean> {
   try { await navigator.clipboard.writeText(health.summary_text ?? ''); return true } catch { return false }
@@ -191,6 +215,7 @@ export function HealthPage() {
           </div>
 
           <NeedsAttention health={health} />
+          <WorthChecking health={health} />
 
           {(health.sections ?? []).filter(s => s.key !== 'last_restart' || (s.items ?? []).length > 0).map(s => <Section key={s.key} section={s} />)}
 

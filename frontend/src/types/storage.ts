@@ -35,7 +35,9 @@ export interface StorageView {
   method: string | null
   reason: string | null
   mixed: boolean
-  source: 'app' | 'root' | 'app+root' | null
+  source: 'app' | 'root' | 'app+root' | 'disagree' | null
+  /** Why a root reading that exists was not used: older than 30 hours or dated in the future, about other paths than this check, or a check that could not finish. */
+  root_dropped?: 'stale_or_future' | 'other_place' | 'failed' | null
   stale: boolean
   last_checked: string | null
   checking: boolean
