@@ -4,7 +4,7 @@ import type { HistoryDiffPart, HistoryPerson } from '../../types/changeHistory'
 import { DiffGrid } from './DiffGrid'
 import { NOT_STORED, personText } from './PersonRef'
 
-const KIM = '00uKIMKIMKIMKIMKIM01', OLD = '00uOLDOLDOLDOLDOLD02', GONE = '00uGONEGONEGONEGON03', UNKNOWN = '00uUNKNOWNUNKNOWNUN05', STAFF = '00gSTAFFSTAFFSTAFFS01'
+const KIM = '00uKIMKIMKIMKIMKIM01', OLD = '00uOLDOLDOLDOLDOLD02', GONE = '00uGONEGONEGONEGON03', UNKNOWN = '00uUNKNOWNUNKNOWN005', STAFF = '00gSTAFFSTAFFSTAFFS01'
 
 const people: Record<string, HistoryPerson> = {
   [KIM]: { kind: 'user', label: 'Kim Lee (kim@example.com)', name: 'Kim Lee', login: 'kim@example.com', missing: false, okta_status: 'ACTIVE' },
