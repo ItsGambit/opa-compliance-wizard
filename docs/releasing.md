@@ -210,6 +210,8 @@ restore the comment header, and check it installs on the oldest supported Python
 --require-hashes -r requirements.lock`). Without `uv`, use `pip-compile --generate-hashes` per platform and merge with environment
 markers.
 
+**Python 3.9 lines removed by hand (2026-12-15, release 5.69.0).** When Python 3.9 was dropped, the eight entries of `requirements.lock` that applied only to Python 3.9 (`cffi 2.0.0`, `importlib-metadata 8.7.1`, `jaraco-context 6.1.1`, `jaraco-functools 4.4.0`, `more-itertools 10.8.0`, `pycparser 2.23`, `secretstorage 3.3.3`, `zipp 3.23.1`) were deleted by hand; every other line, and every hash, is unchanged for Python 3.10 and newer. `uv pip compile` was tried and resolves newer versions of three transitive packages and adds one (`lazy-importer`), so a full regeneration is deferred to a release that is made for a dependency review.
+
 
 **Change the naming rules, bump the number.** Any change to the facts or readings in `selector_naming.py` (`FACTS`, `OPEN`, the readings a rule is judged by) bumps `NAMING_RULES_VERSION`, so a dated figure says which rules counted it. Settling an open question is such a change.
 
