@@ -288,3 +288,19 @@ def _fresh_storage_state(tmp_path):
     yield state
     state.stop()
     storage_status.install(None)
+
+
+@pytest.fixture(autouse=True)
+def _settle_history_derives():
+    """A Change history derive started in the background by one test (a refresh job, a rebuild route) must be finished before the next test starts: it would
+    otherwise run against the NEXT test's archive (the path is patched per test, the environment id is the same constant) and add a marker version halfway
+    through that test's own snapshots (tracker: test_change_history_wiring_p1, 2 == 1 on CI). Same cure as settle_background in test_refresh_job_5510."""
+    yield
+    import sys
+    import time
+    serve = sys.modules.get("server.serve")
+    if serve is None:
+        return
+    end = time.monotonic() + 15
+    while getattr(serve, "_history_derives", None) and time.monotonic() < end:
+        time.sleep(0.02)
