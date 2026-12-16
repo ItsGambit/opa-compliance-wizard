@@ -43,7 +43,7 @@ export function PersonRef({ id, block = false, mark }: { id: string; block?: boo
     <span className={block ? 'block' : 'inline-block align-top'} data-person={named ? (p!.missing ? 'missing' : p!.okta_status === 'DEPROVISIONED' ? 'deactivated' : 'named') : 'unnamed'}>
       {mark && <><span aria-hidden="true" className="mr-1 font-mono text-text-dim">{mark === 'added' ? '+' : '−'}</span><span className="sr-only">{mark === 'added' ? 'Added: ' : 'Removed: '}</span></>}
       <span className={`font-medium ${named ? 'text-text' : 'text-text-dim'}`}>{named ? p!.label : notStored(id)}</span>
-      {tag && <span className="ml-1.5 rounded border border-border px-1 py-px align-middle text-[0.6875rem] font-medium text-text-dim">{tag}</span>}
+      {tag && <span className="ml-1.5 rounded border border-border px-1 py-px align-middle text-xs font-medium text-text-dim">{tag}</span>}
       <span className="sr-only">. </span>
       <code className="block whitespace-nowrap font-mono text-xs text-text-dim">{id}</code>
       {note && <span className="block text-xs text-text-dim">{note}</span>}

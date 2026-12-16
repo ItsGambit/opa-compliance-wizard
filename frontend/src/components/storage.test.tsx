@@ -47,9 +47,10 @@ describe('Settings > Storage', () => {
   })
 
   it('says over a detected Not encrypted that the encryption must be below the system, and offers no form when OCW detects encryption', async () => {
-    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'not_encrypted', label: 'Not encrypted', detected_status: 'not_encrypted', detected_label: 'Not encrypted' }))
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'not_encrypted', label: 'Not encrypted', detected_status: 'not_encrypted', detected_label: 'Not encrypted',
+      paths: [{ kind: 'archive', required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'sda2'], status: 'not_encrypted', method: null, reason: 'No encryption found in this system' }] }))
     const { unmount } = renderWithClient(<StorageSection />)
-    expect(await screen.findByText(/OCW found no encryption in this system\. Declare only if the encryption is below it, such as a self-encrypting drive\./)).toBeTruthy()
+    expect(await screen.findByText(/OCW found no encryption in this system\. Declare only if something below it encrypts it, such as a self-encrypting drive\./)).toBeTruthy()
     unmount()
     vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'encrypted', label: 'Encrypted', detected_status: 'encrypted', detected_label: 'Encrypted', method: 'LUKS2 (dm-crypt)', health: [{ key: 'storage.encryption', label: 'Encryption', state: 'ok', reading: 'Encrypted: LUKS2 (dm-crypt) under the archive.', what_to_do: null }] }))
     renderWithClient(<StorageSection />)
@@ -113,7 +114,7 @@ describe('the first sign-in dialog', () => {
     expect(within(dialog).getByText(/anyone who gets the disk or a copy of it can read them/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open storage settings' }))
     expect(open).toHaveBeenCalled()
-    expect(acknowledgeStorage).toHaveBeenCalledWith(true)                     // remembered as seen, never as an acknowledgement
+    await waitFor(() => expect(acknowledgeStorage).toHaveBeenCalledWith(true))      // remembered as seen, never as an acknowledgement
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
@@ -157,5 +158,14 @@ describe('calendar dates (design review H1)', () => {
     expect(formatCalendarDate(null)).toBe('—')
     const d = new Date(); d.setDate(d.getDate() + 365)
     expect(localIsoDay(365)).toBe(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
+  })
+})
+
+describe('Settings > Storage, mixed storage (design review H3)', () => {
+  it('names only the paths with no encryption, not the whole system', async () => {
+    const path = (kind: string, status: 'encrypted' | 'not_encrypted') => ({ kind, required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'sda2'], status, method: null, reason: null })
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'not_encrypted', detected_status: 'not_encrypted', mixed: true, paths: [path('archive', 'encrypted'), path('data', 'encrypted'), path('settings', 'not_encrypted')] }))
+    renderWithClient(<StorageSection />)
+    expect(await screen.findByText(/OCW found no encryption under the settings file\. Declare only if something below it encrypts it/)).toBeTruthy()
   })
 })
