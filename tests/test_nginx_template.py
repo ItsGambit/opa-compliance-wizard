@@ -51,19 +51,27 @@ pytestmark = pytest.mark.skipif(NGINX is None, reason="nginx binary not availabl
 
 
 _ISSUED_PORTS = set()
+# Tracker #206: the old picker asked the kernel for an ephemeral port, released it, and only then let nginx bind it. Two xdist workers could
+# be handed the same number, so one worker's TLS client could end up talking to ANOTHER worker's plain-HTTP listener ("record layer failure").
+# Each worker now draws from its own band below the ephemeral range, so no two workers can ever issue the same number.
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
+_BAND = 400
+_FIRST = 20000 + _BAND * (int(_WORKER[2:]) if _WORKER.startswith("gw") and _WORKER[2:].isdigit() else 0)
 
 
 def _free_port():
-    """A loopback port nobody is listening on. The port is released before nginx binds it, so never hand the same
-    number out twice in one run (the OS may reuse a just-closed ephemeral port for the next call)."""
-    for _ in range(50):
+    """A loopback port nobody is listening on, from this worker's own band. Never handed out twice in one run."""
+    for port in range(_FIRST, _FIRST + _BAND):
+        if port in _ISSUED_PORTS:
+            continue
         with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        if port not in _ISSUED_PORTS:
-            _ISSUED_PORTS.add(port)
-            return port
-    raise RuntimeError("could not find an unused loopback port")
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        _ISSUED_PORTS.add(port)
+        return port
+    raise RuntimeError("could not find an unused loopback port in this worker's band")
 
 
 def _start_nginx(prefix, conf, ports, timeout=30):
@@ -89,6 +97,8 @@ def _start_nginx(prefix, conf, ports, timeout=30):
                 proc.wait(timeout=10)
                 raise AssertionError(f"nginx did not listen on port {pending[0]} within {timeout} s")
             time.sleep(0.05)
+    if proc.poll() is not None:   # something else answered on the port while this nginx had already exited: never test against it
+        raise AssertionError(f"nginx exited with {proc.returncode} after another process answered on its port")
     return proc
 
 
@@ -265,13 +275,24 @@ def served(tmp_path):
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
+    started = time.time()
+
     def request(path, headers=None, port=https_port, tls=True):
         conn = (http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=10) if tls
                 else http.client.HTTPConnection("127.0.0.1", port, timeout=10))
-        conn.request("GET", path, headers=headers or {})
-        resp = conn.getresponse()
-        resp.body = resp.read()
-        conn.close()
+        try:
+            conn.request("GET", path, headers=headers or {})
+            resp = conn.getresponse()
+            resp.body = resp.read()
+        except (ssl.SSLError, OSError) as exc:
+            # Tracker #206: when a connection fails, say what was running (ports, pid, how long it had been up, nginx's own error log).
+            log = tmp_path / "logs" / "e.log"
+            raise AssertionError(
+                f"request {path} failed: {exc!r}; worker={_WORKER} port={port} http_port={http_port} https_port={https_port} nginx_pid={proc.pid} "
+                f"alive={proc.poll() is None} up_for={time.time() - started:.2f}s (no reload happens in this fixture); "
+                f"nginx error log: {log.read_text()[-2000:] if log.exists() else 'none'}") from exc
+        finally:
+            conn.close()
         return resp
 
     try:

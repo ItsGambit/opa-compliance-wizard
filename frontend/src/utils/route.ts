@@ -63,7 +63,7 @@ export interface AppRoute {
   /** 5.65.0, only on the Change history page. */
   history?: HistoryRoute
   /** 5.70.0, only on the Access Explorer Users view: one person, and optionally one of their resources as a full page. Ids only; every value is read against a pattern. */
-  usersRoute?: UsersRoute | null
+  usersRoute?: UsersRoute
 }
 
 /** 5.70.0: `#/access/users/<userId>[/resource/<ref>?env=<environmentId>]`. A resource link always carries the environment it was made in; without a valid one it is only the person. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { notNamed, policy, resolved, rule } from '../test/accessFixtures'
 import { aggregateResources, fnvHex } from './accessResources'
 import { rulesGrantedToGroupIds } from './policy'
-import { findByRef, refUsesShortCode, resourceRefOf } from './resourceRef'
+import { findByRef, resourceRefOf, resourceUsesShortCode } from './resourceRef'
 import type { ResolvedRow } from '../types'
 
 const G = [{ id: 'g1', name: 'Group One' }]
@@ -22,7 +22,8 @@ describe('resourceRef', () => {
   it('builds the server account ref from the server id and a hash of the account name', () => {
     const all = rows([{ ...resolved('s1-root', 'root on host', 'individual_server_account'), server_id: 's1', account_name: 'root' }])
     expect(resourceRefOf(all[0])).toBe(`sva-s1-${fnvHex('root')}`)
-    expect(refUsesShortCode(resourceRefOf(all[0])!)).toBe(true)
+    expect(resourceUsesShortCode(all[0])).toBe(true)
+    expect(resourceUsesShortCode(rows([resolved('s2', 'x', 'individual_server')])[0])).toBe(false)
   })
 
   it('gives a shared account without a plain id a code computed from its name, and relationship kinds an r prefix', () => {

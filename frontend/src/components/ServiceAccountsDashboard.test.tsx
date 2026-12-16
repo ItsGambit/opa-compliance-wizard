@@ -130,7 +130,7 @@ describe('ServiceAccountsDashboard (stored reads)', () => {
     mockReport({ data: { ...report, roster: { ...report.roster, built_at: '2020-01-01T00:00:00.000Z' } } })
     renderWithClient(<ServiceAccountsDashboard />)
     expect(screen.getByText(/This OPA scan is .* days? old\./)).toBeTruthy()
-    expect(screen.getByText(/The account list may have changed since/)).toBeTruthy()
+    expect(screen.getByText(/The account list: shown as of/)).toBeTruthy()
     const links = screen.getAllByRole('button', { name: 'Refresh OPA scan' })
     fireEvent.click(links.find(b => b.className.includes('underline'))!)
     expect(start).toHaveBeenCalledWith(['opa'], 'Refresh')

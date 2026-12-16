@@ -8,11 +8,13 @@ interface Props {
   open: boolean
   onToggle: () => void
   children: ReactNode
+  /** The one line a collapsed section shows beside its count. */
+  summary?: string
 }
 
 /** One resource-type section: a small header (name, muted count, chevron)
  * that expands and collapses the rows below it. */
-export function TypeSection({ id, title, count, open, onToggle, children }: Props) {
+export function TypeSection({ id, title, count, open, onToggle, children, summary }: Props) {
   const bodyId = `${sectionDomId(id)}-body`
   return (
     <section id={sectionDomId(id)} className="xp-section" aria-labelledby={sectionHeaderId(id)}>
@@ -27,6 +29,7 @@ export function TypeSection({ id, title, count, open, onToggle, children }: Prop
         >
           <span className="xp-section-name">{title}</span>
           <span className="xp-section-count">{count}</span>
+          {!open && summary && <span className="xp-section-summary">{summary}</span>}
           <span className="xp-chev" aria-hidden="true" />
         </button>
       </h3>

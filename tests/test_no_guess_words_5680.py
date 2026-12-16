@@ -24,7 +24,6 @@ EXEMPT_LINES = {
     ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/explorer/UserDetail.tsx", "candidate for review"): "the Okta lifecycle flag on a person: the cross-check's own wording",
-    ("frontend/src/utils/accessEvidence.ts", "may have been added since it ran"): "a statement about the stored Okta lookup, not a resource name",
     ("frontend/src/utils/pageMeta.ts", "Candidates for review"): "the cross-checks page subtitle",
     ("frontend/src/utils/refresh.ts", "candidates"): "a variable name in the refresh status logic",
     ("frontend/src/utils/accessStatus.ts", "inferred"): "a comment: a status is never inferred",

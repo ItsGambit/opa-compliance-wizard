@@ -7,7 +7,7 @@ import { renderWithClient } from '../test/renderWithClient'
 import { UsersTab, type OktaUserFlags } from './UsersTab'
 
 vi.mock('../api/client', () => ({ removeUserFromGroup: vi.fn() }))
-vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
+vi.mock('../api/hooks', () => ({ useEnvironments: vi.fn(() => ({ data: undefined })), useAddons: vi.fn(() => ({ data: undefined })), useUserResourceAccess: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: () => <div>export</div> }))
 
 beforeEach(() => {
@@ -27,7 +27,7 @@ describe('UsersTab Okta lifecycle flag', () => {
     const detail = screen.getByRole('region', { name: 'Selected user' })
     expect(within(detail).getByRole('status').textContent).toMatch(/deprovisioned or suspended.*still an OPA principal.*candidate for review/)
     expect(within(detail).getByRole('status').textContent).toMatch(/Looked up/)
-    expect(within(detail).getByText(/Okta: deprovisioned, read /)).toBeTruthy()
+    expect(within(detail).getByText(/Okta: deprovisioned · read /)).toBeTruthy()
     expect(screen.getByRole('option', { name: /Okta: inactive/ })).toBeTruthy()  // the list says it too, not by colour alone
   })
 
@@ -38,7 +38,7 @@ describe('UsersTab Okta lifecycle flag', () => {
 
   it('stays quiet for an active user and when no lookup has run', () => {
     open({ capturedAt: '2026-10-02T00:00:00.000Z', users: { u1: { okta_state: 'ACTIVE', flag: null } } })
-    expect(screen.getByText(/^Okta: active, read /)).toBeTruthy()  // the design's badge; no warning text
+    expect(screen.getByText(/^Okta: active · read /)).toBeTruthy()  // the design's badge; no warning text
     expect(screen.queryByText(/candidate for review/)).toBeNull()
   })
 

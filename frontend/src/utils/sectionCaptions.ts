@@ -8,7 +8,7 @@ export interface CaptionRow {
   conditions: string
   named: boolean
   notInEffect: boolean
-  lastUsedKind: 'used' | 'never' | 'unknown' | 'untracked' | 'loading' | 'error' | 'none'
+  lastUsedKind: 'used' | 'never' | 'unknown' | 'ambiguous' | 'untracked' | 'loading' | 'error' | 'none'
   risky: boolean
 }
 

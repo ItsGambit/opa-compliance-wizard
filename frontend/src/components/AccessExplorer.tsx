@@ -21,7 +21,8 @@ import { ageText, formatDayYear, scanFreshness, staleBadgeText } from '../utils/
 import { ScanStaleBanner } from './ScanStaleBanner'
 import { StatusBadge } from './StatusBadge'
 import { AccessMap } from './accessMap/AccessMap'
-import type { MapRoute } from '../utils/route'
+import type { MapRoute, UsersRoute } from '../utils/route'
+import { ResourcePage } from './explorer/page/ResourcePage'
 import type { MapNode } from '../types/accessMap'
 import { setMapHandoff } from '../utils/mapHandoff'
 
@@ -54,6 +55,10 @@ interface Props {
   /** 5.62.0: the Access map's start, direction and date (the hash query), and how to change them. */
   mapRoute?: MapRoute
   onMapRouteChange?: (r: MapRoute) => void
+  /** 5.70.0: the person (and the resource, as a full page) the hash names, and how to change it. */
+  usersRoute?: UsersRoute
+  onUsersRouteChange?: (r: UsersRoute | undefined) => void
+  onHome?: () => void
 }
 
 const TAB_FOR_NODE: Record<MapNode['kind'], string> = { user: 'users', okta_group: 'groups', group: 'groups', policy: 'policies', resource: 'resources' }
@@ -70,7 +75,7 @@ function useMinuteClock(): number {
   return now
 }
 
-export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, canAdmin, usersStatuses, onUsersStatusesChange, mapRoute, onMapRouteChange }: Props) {
+export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, canAdmin, usersStatuses, onUsersStatusesChange, mapRoute, onMapRouteChange, usersRoute, onUsersRouteChange, onHome }: Props) {
   // UI-10: model + job live in AccessModelProvider (survives page switches). 5.51.0: the model is the stored OPA scan.
   const { job, model: displayedModel, meta, loading, loadError, ensureLoaded, refresh, stop, updateModel } = useAccessModel()
   const { data: environments } = useEnvironments()
@@ -79,7 +84,9 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   const now = useMinuteClock()
 
   // 5.62.0: opening the Access Explorer no longer downloads the whole model; the map reads the archive one node at a time.
-  useEffect(() => { if (subTab !== 'map') ensureLoaded() }, [ensureLoaded, subTab])
+  // 5.70.0: a resource page reads the stored scan itself and never starts one, so it does not ask the provider to load (or scan).
+  const pageRoute = subTab === 'users' && !!usersRoute?.resourceRef && !!usersRoute.env
+  useEffect(() => { if (subTab !== 'map' && !pageRoute) ensureLoaded() }, [ensureLoaded, subTab, pageRoute])
 
   // A refresh is in progress only while the job is actually starting or
   // running -- a FAILED refresh used to keep "Refreshing…" (and a disabled
@@ -92,6 +99,17 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   useEffect(() => { setDismissedFailure(false) }, [job.phase])
 
   const meta_ = pageMeta({ tab: 'access', reportsSubTab: 'browse' })
+  if (pageRoute && usersRoute?.resourceRef && usersRoute.env) {
+    const person = usersRoute.userId
+    return (
+      <div className="flex flex-col gap-4 min-w-0 max-w-full overflow-x-clip">
+        <ResourcePage route={{ ...usersRoute, resourceRef: usersRoute.resourceRef, env: usersRoute.env }} heldModel={displayedModel} builtAt={meta?.built_at ?? null}
+          onBackToPerson={() => onUsersRouteChange?.({ userId: person, resourceRef: null, env: null })}
+          onHome={() => onHome?.()}
+          onOpenResource={ref => onUsersRouteChange?.({ userId: person, resourceRef: ref, env: usersRoute.env })} />
+      </div>
+    )
+  }
   if (subTab === 'map') {
     const { data: env } = { data: environments }
     return (
@@ -190,6 +208,9 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
           model={displayedModel}
           statuses={usersStatuses}
           onStatusesChange={onUsersStatusesChange}
+          builtAt={builtAt}
+          routeUserId={usersRoute?.userId}
+          onUserChange={id => onUsersRouteChange?.({ userId: id, resourceRef: null, env: null })}
           onUserGroupRemoved={(userId, groupId) =>
             updateModel(prev => ({
               ...prev,

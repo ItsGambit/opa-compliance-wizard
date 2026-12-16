@@ -179,7 +179,7 @@ describe('AccessExplorer', () => {
     renderShell()
     const bar = (await screen.findByText(/This OPA scan is 2 days old\./)).closest('div')!
     await waitFor(() => expect(bar.textContent).toMatch(/The scheduled refresh on .*2026 did not finish its OPA part \(Stopped after 45 minutes\)\./))
-    expect(bar.textContent).toMatch(/Policies, groups and memberships may have changed since .*2026/)
+    expect(bar.textContent).toMatch(/Policies, groups and memberships: shown as of .*2026.*; changes since then are not included/)
     expect(within(bar).getByRole('button', { name: 'Refresh OPA scan' })).toBeTruthy()
     expect(within(bar).queryByRole('link', { name: /Audit Log entry/ })).toBeNull()  // the Audit Log is for administrators
   })

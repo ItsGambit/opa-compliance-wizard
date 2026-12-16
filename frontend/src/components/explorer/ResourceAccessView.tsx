@@ -43,15 +43,13 @@ interface Props {
 /** The expanded view of one resource: what it is, what the subject can do
  * with it, the conditions, how they get it (every policy rule and group
  * behind it) and, where it applies, when it was last accessed. */
-export function ResourceAccessView({ resource, lookup, now, renderGroupAction }: Props) {
+type BlockProps = Props
+
+/** What it is: kind, project, operating system, owner, selector, label scope. */
+export function AboutBlock({ resource }: Pick<BlockProps, 'resource'>) {
   const res = resource.resolution
-  const tracking = trackingFor(resource)
-  const targets = tracking.targets
-  const privileges = resource.lines.flatMap(l => l.rule.privileges.map(describePrivilegeRaw))
-  const uniquePrivileges = [...new Set(privileges)]
   return (
-    <DetailGrid>
-      <DetailSection title="What it is">
+    <>
         {res.kind === 'resolved' ? (
           <>
             <p>
@@ -114,9 +112,16 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             ))}
           </>
         )}
-      </DetailSection>
+      </>
+  )
+}
 
-      <DetailSection title="What they can do">
+/** What they can do: the actions, then the privileges as the policy states them. */
+export function CanDoBlock({ resource }: Pick<BlockProps, 'resource'>) {
+  const privileges = resource.lines.flatMap(l => l.rule.privileges.map(describePrivilegeRaw))
+  const uniquePrivileges = [...new Set(privileges)]
+  return (
+    <>
         {resource.actions.length > 0 ? (
           <ul>{resource.actions.map(a => <li key={a}>{a}</li>)}</ul>
         ) : (
@@ -125,17 +130,27 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
         {uniquePrivileges.length > 0 && (
           <div aria-label="Privileges as the policy states them">{uniquePrivileges.map(p => <Chip key={p}>{p}</Chip>)}</div>
         )}
-      </DetailSection>
+      </>
+  )
+}
 
-      <DetailSection title="Conditions">
-        {resource.conditions.length > 0 ? (
-          <ul>{resource.conditions.map(c => <li key={c}>{c}</li>)}</ul>
-        ) : (
-          <p>None. No MFA, approval or gateway is required.</p>
-        )}
-      </DetailSection>
+/** The conditions as a flat list, the way the other views show them. */
+export function ConditionsBlock({ resource }: Pick<BlockProps, 'resource'>) {
+  return (
+    <>
+      {resource.conditions.length > 0 ? (
+        <ul>{resource.conditions.map(c => <li key={c}>{c}</li>)}</ul>
+      ) : (
+        <p>None. No MFA, approval or gateway is required.</p>
+      )}
+    </>
+  )
+}
 
-      <DetailSection title="How they get it">
+/** How they get it: every policy rule and group behind the resource. */
+export function WaysInBlock({ resource, renderGroupAction }: Pick<BlockProps, 'resource' | 'renderGroupAction'>) {
+  return (
+    <>
         {resource.lines.map((line, i) => (
           <div key={`${line.policy.id}-${i}`} className="xp-grant">
             <div>
@@ -160,15 +175,35 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             )}
           </div>
         ))}
-      </DetailSection>
+      </>
+  )
+}
 
+/** Last used, where the view has a lookup. */
+export function LastUsedBlock({ resource, lookup, now }: Pick<BlockProps, 'resource' | 'lookup' | 'now'>) {
+  const res = resource.resolution
+  const tracking = trackingFor(resource)
+  const targets = tracking.targets
+  if (!lookup) return null
+  return targets.length > 0 ? (
+    <LastAccessed lookup={lookup} targets={targets} folder={res.kind === 'resolved' && res.resource_kind.endsWith('secret_folder')} now={now} />
+  ) : (
+    <NoTracking gap={tracking.gap} />
+  )
+}
+
+export const LAST_USED_TITLE = <>Last used <span className="font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>
+
+export function ResourceAccessView({ resource, lookup, now, renderGroupAction }: Props) {
+  return (
+    <DetailGrid>
+      <DetailSection title="What it is"><AboutBlock resource={resource} /></DetailSection>
+      <DetailSection title="What they can do"><CanDoBlock resource={resource} /></DetailSection>
+      <DetailSection title="Conditions"><ConditionsBlock resource={resource} /></DetailSection>
+      <DetailSection title="How they get it"><WaysInBlock resource={resource} renderGroupAction={renderGroupAction} /></DetailSection>
       {lookup && (
-        <DetailSection title={<>Last used <span className="font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>} full>
-          {targets.length > 0 ? (
-            <LastAccessed lookup={lookup} targets={targets} folder={res.kind === 'resolved' && res.resource_kind.endsWith('secret_folder')} now={now} />
-          ) : (
-            <NoTracking gap={tracking.gap} />
-          )}
+        <DetailSection title={LAST_USED_TITLE} full>
+          <LastUsedBlock resource={resource} lookup={lookup} now={now} />
         </DetailSection>
       )}
     </DetailGrid>

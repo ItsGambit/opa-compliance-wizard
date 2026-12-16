@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ExplorerRows, type ExplorerRowData } from './ExplorerRows'
+import { ExplorerRows, type ExplorerRowData, type RowSelection } from './ExplorerRows'
+import type { ReactNode } from 'react'
 import { TypeSection } from './TypeSection'
 import type { SectionState } from './useSectionState'
 
@@ -10,6 +11,9 @@ export interface RowSectionData {
   rows: ExplorerRowData[]
   /** The count shown beside the title ("38 (+2 not-named rows)"); the number of rows when not given. */
   countText?: string
+  /** 5.70.0: what all rows share (a caption above the rows), and the one line a collapsed section shows. */
+  caption?: ReactNode
+  summary?: string
 }
 
 /** Rows drawn at a time in one section: display only (search, filters, counts and exports always use every row). */
@@ -17,7 +21,7 @@ export const PAGE_ROWS = 500
 
 /** One TypeSection per entry, each holding its rows. Sections without
  * visible rows are left out so a filter never leaves empty headers. */
-export function RowSections({ sections, state }: { sections: RowSectionData[]; state: Pick<SectionState, 'isOpen' | 'toggle'> }) {
+export function RowSections({ sections, state, selection }: { sections: RowSectionData[]; state: Pick<SectionState, 'isOpen' | 'toggle'>; selection?: RowSelection }) {
   const [limits, setLimits] = useState<Record<string, number>>({})
   return (
     <div>
@@ -31,8 +35,10 @@ export function RowSections({ sections, state }: { sections: RowSectionData[]; s
             count={section.countText ?? section.rows.length}
             open={state.isOpen(section.id)}
             onToggle={() => state.toggle(section.id)}
+            summary={section.summary}
           >
-            <ExplorerRows rows={section.rows.slice(0, limit)} />
+            {section.caption && <p className="xp-caption">{section.caption}</p>}
+            <ExplorerRows rows={section.rows.slice(0, limit)} selection={selection} />
             {section.rows.length > limit && (
               <p className="xp-note">
                 Showing {limit} of {section.rows.length}.{' '}

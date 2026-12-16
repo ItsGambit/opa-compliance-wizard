@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 interface Props {
   groupName: string
@@ -17,9 +17,12 @@ interface Props {
  * (useRemoveUserFromGroup); this is only the inline control. */
 export function GroupRemoveControl({ groupName, userName, otherPolicyCount, pending, onConfirm, label = 'Remove' }: Props) {
   const [confirming, setConfirming] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const closeConfirm = () => { setConfirming(false); trigger.current?.focus() }
   return (
     <>
       <button
+        ref={trigger}
         type="button"
         className="xp-linkbtn"
         title={`Remove '${userName}' from '${groupName}'`}
@@ -32,7 +35,7 @@ export function GroupRemoveControl({ groupName, userName, otherPolicyCount, pend
       {confirming && (
         <div className="xp-confirm" role="group" aria-label={`Confirm removing ${userName} from ${groupName}`}>
           <span>
-            Remove '{userName}' from '{groupName}'?
+            Remove '{userName}' from '{groupName}'? Access that only this group gives them ends.
             {otherPolicyCount > 0 && (
               <>
                 {' '}
@@ -42,10 +45,10 @@ export function GroupRemoveControl({ groupName, userName, otherPolicyCount, pend
             )}
           </span>
           <button type="button" className="btn-danger !py-0.5 !px-2 shrink-0" disabled={pending} onClick={onConfirm}>
-            {pending ? 'Removing…' : 'Yes, remove'}
+            {pending ? 'Removing…' : 'Remove'}
           </button>
-          <button type="button" className="btn-secondary !py-0.5 !px-2 shrink-0" disabled={pending} onClick={() => setConfirming(false)}>
-            Cancel
+          <button type="button" className="btn-secondary !py-0.5 !px-2 shrink-0" disabled={pending} onClick={closeConfirm}>
+            Keep
           </button>
         </div>
       )}

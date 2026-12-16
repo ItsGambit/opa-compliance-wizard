@@ -1,17 +1,28 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { peekMapHandoff } from '../utils/mapHandoff'
-import { useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
+import { useEnvironments, useLiveAccessCheck, useUserResourceAccess } from '../api/hooks'
 import type { AccessModel, ResourceAccessInfo, ResourceAccessResponse } from '../types'
 import { coverageNote } from '../utils/accessEvidence'
-import { aggregateResources, countLabel, sectionsByType, tally, trackedRequests, type AccessLookup } from '../utils/accessResources'
-import { countWithOthers } from '../utils/ruleResources'
+import { aggregateResources, tally, trackedRequests, type AccessLookup, type AccessResource } from '../utils/accessResources'
 import { policiesUsingGroup, rulesGrantedToGroupIds } from '../utils/policy'
 import { ExplorerLayout } from './explorer/ExplorerLayout'
+import { useExplorerLayout } from './explorer/explorerContext'
+import { FreshnessStrip } from './explorer/FreshnessStrip'
+import { ExportButtons } from './ExportButtons'
+import { useAccessExportLog } from '../hooks/useAccessExportLog'
+import { personAccessSections, personExportBase } from '../utils/personAccessExport'
+import { ResourceExportButtons } from './explorer/ResourceExportButtons'
+import { PersonRailBar } from './explorer/PersonRailBar'
+import { ResourceDrawer } from './explorer/ResourceDrawer'
+import { ResourceInspector } from './explorer/ResourceInspector'
+import { UserPoliciesTab } from './explorer/UserPoliciesTab'
+import { rowButtonId, sectionHeaderId } from './explorer/useSectionState'
+import type { RowSelection } from './explorer/ExplorerRows'
+import { archiveNote } from '../utils/accessEvidence'
+import { scanFreshness } from '../utils/refresh'
 import { GrantsMain } from './explorer/GrantsMain'
 import { GroupRemoveSlot } from './GroupRemoveSlot'
 import { LiveCheck } from './explorer/LiveCheck'
-import { RailGroupsExpander } from './explorer/RailGroupsExpander'
-import { ResourceAccessView } from './explorer/ResourceAccessView'
 import { UserDetail } from './explorer/UserDetail'
 import { UserRail } from './explorer/UserRail'
 import { useGrantsExplorer } from './explorer/useGrantsExplorer'
@@ -33,23 +44,23 @@ interface Props {
   /** 5.57.0: the status chips in force and how to change them (the hash query); local state when not given. */
   statuses?: string[]
   onStatusesChange?: (statuses: string[]) => void
+  /** 5.70.0: when the stored scan was read, for the freshness strip. */
+  builtAt?: string | null
+  /** 5.70.0: the person a link names (`#/access/users/<id>`), and how to change it; local state when not given. */
+  routeUserId?: string
+  onUserChange?: (userId: string) => void
 }
 
-/** "38 servers, 2 secret folders, 1 SaaS account": what the user's policies reach, with counts, in the detail summary line. */
-function reachText(resources: ReturnType<typeof aggregateResources>): string {
-  return sectionsByType(resources).map(s => {
-    const t = tally(s.resources)
-    const label = countLabel(s.title, t.named)
-    const named = /^managed SaaS app account/.test(label) ? label.replace(/^managed SaaS app account/, 'SaaS account') : label
-    return countWithOthers(t.named, named, t.notNamed, t.standing)
-  }).join(', ')
-}
-
-export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesProp, onStatusesChange }: Props) {
+export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesProp, onStatusesChange, builtAt, routeUserId, onUserChange }: Props) {
   const [localStatuses, setLocalStatuses] = useState<string[]>([])
   const statuses = statusesProp ?? localStatuses
   const setStatuses = (s: string[]) => { if (onStatusesChange) onStatusesChange(s); else setLocalStatuses(s) }
-  const [userId, setUserId] = useState<string | undefined>(() => { const h = peekMapHandoff('user'); return h && model.users.some(u => u.id === h.id) ? h.id : undefined })
+  const [localUserId, setLocalUserId] = useState<string | undefined>(() => { const h = peekMapHandoff('user'); return h && model.users.some(u => u.id === h.id) ? h.id : undefined })
+  const userId = routeUserId && model.users.some(u => u.id === routeUserId) ? routeUserId : localUserId
+  const setUserId = (id: string) => { setLocalUserId(id); onUserChange?.(id) }
+  const [tab, setTab] = useState<'resources' | 'policies'>('resources')
+  const { data: environments } = useEnvironments()
+  const activeEnv = environments?.environments.find(e => e.id === environments.active_id) ?? environments?.environments.find(e => e.name === environments.active) ?? null
   // One stable "now" per screen so relative times do not shift while reading.
   const [now] = useState(() => Date.now())
   const user = model.users.find(u => u.id === userId)
@@ -124,9 +135,14 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   }, [isServiceAccount, user, accessIsError, accessError, refetchAccess, accessFetching, accessResults, trackedResources])
   const supportedInfos = accessResults ? Object.values(accessResults).filter(i => i.supported) : []
   const nothingRead = supportedInfos.length > 0 && supportedInfos.every(i => i.source === 'none')
-  const evidenceNote = accessResults && trackedResources.length > 0
-    ? <>{coverageNote(Object.values(accessResults), now)} <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={liveHere ? liveHere.at : null} onCheck={runLiveCheck} mode={nothingRead ? 'full' : 'since'} /></>
-    : undefined
+  const unreadNote = nothingRead ? `Activity not read yet. ${archiveNote(supportedInfos[0]) ?? 'No Okta lookup is stored, so use cannot be matched in the archive.'}` : undefined
+  const liveControl = <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={liveHere ? liveHere.at : null} onCheck={runLiveCheck} mode={nothingRead ? 'full' : 'since'} />
+  const activityNote = accessResults && trackedResources.length > 0 && !nothingRead ? <>{coverageNote(Object.values(accessResults), now)} {liveControl}</> : undefined
+  const strip = (
+    <FreshnessStrip builtAt={builtAt ?? null} environmentName={activeEnv?.name ?? null} freshness={builtAt ? scanFreshness(builtAt, now) : 'unknown'}
+      activity={activityNote} unreadNote={unreadNote ? <>{unreadNote} {liveControl}</> : undefined}
+      serviceNote={isServiceAccount ? 'Last used does not apply to a service account.' : undefined} />
+  )
 
   const ex = useGrantsExplorer({ resources, lookup: accessLookup, resetKey: user?.id ?? '' })
 
@@ -154,53 +170,129 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
     return ids
   }, [grants, groupIds])
 
+  const logExport = useAccessExportLog('users')
+  const personSections = useMemo(() => (user ? personAccessSections({
+    person: user, model, resources: ex.visible.map(v => v.resource), environmentName: activeEnv?.name ?? null, builtAt: builtAt ?? null,
+    filterLine: ex.filtering ? `Filtered: ${ex.visible.length} of ${ex.total} rows` : undefined,
+  }) : []), [user, model, ex.visible, ex.filtering, ex.total, activeEnv?.name, builtAt])
+  const personActions = user ? (
+    <ExportButtons sections={personSections} filenameBase={personExportBase(user.id, builtAt ?? null, ex.filtering)} verbose
+      onExport={format => logExport({ format, subjectId: user.id, filtered: ex.filtering, rows: personSections[1]?.rows.length ?? 0 })} />
+  ) : null
+  const namedCount = useMemo(() => tally(resources).named, [resources])
+  const userList = (close?: () => void) => (
+    <UserRail users={model.users} flags={flags} privilegedIds={privilegedIds} statuses={statuses} onStatusesChange={setStatuses} selectedId={userId} onSelect={id => { setUserId(id); close?.() }} />
+  )
   const rail = (
     <>
-      <UserRail users={model.users} flags={flags} privilegedIds={privilegedIds} statuses={statuses} onStatusesChange={setStatuses} selectedId={userId} onSelect={setUserId} />
-      {user && (
-        <>
-          <RailGroupsExpander
-            count={user.groups.length}
-            label={`group${user.groups.length === 1 ? '' : 's'}`}
-            emptyText="None"
-            items={user.groups.map(g => ({
-              id: g.id,
-              name: g.name,
-              action: grantingGroupIds.has(g.id) ? removeControl(g, 'Remove') : undefined,
-            }))}
-          />
-        </>
-      )}
+      {userList()}
     </>
   )
+  const railBar = <PersonRailBar personName={user ? (user.details?.full_name || user.name) : null} userCount={model.users.length}>{close => userList(close)}</PersonRailBar>
+  const groupAction = (g: { id: string; name: string }) => (grantingGroupIds.has(g.id) ? removeControl(g, 'Remove') : null)
 
   return (
-    <ExplorerLayout rail={rail} railLabel="User, quick view and filters" wideMin={900} railWidth="300px">
+    <ExplorerLayout rail={rail} railBar={railBar} railLabel="Choose a person and filter the list" wideMin={900} railWidth="300px">
       {!user ? (
         <p className="xp-note">Select a user to see everything they have access to through their groups.</p>
       ) : (
-        <>
-        <UserDetail user={user} model={model} grants={grants} groupIds={groupIds} reach={reachText(resources)} evidenceTarget="user-access-detail"
-          okta={okta ? { state: okta.users[user.id]?.okta_state ?? null, flag: oktaFlag, capturedAt: okta.capturedAt } : undefined} />
-        <div id="user-access-detail" className="flex flex-col gap-4" role="region" aria-label="Access by resource, last accessed and evidence">
-        <GrantsMain
-          ex={ex}
-          now={now}
-          searchLabel="Search this user's access"
-          note={evidenceNote}
-          emptyMessage={user.groups_error ? 'Groups could not be read for this user, so it is not known what they can access.' : "No policy grants access via this user's groups."}
-          renderDetail={resource => (
-            <ResourceAccessView
-              resource={resource}
-              lookup={accessLookup}
-              now={now}
-              renderGroupAction={group => removeControl(group, 'Remove from group')}
-            />
+        <div className="flex flex-col gap-4" key={user.id}>
+          <UserDetail user={user} model={model} grants={grants} groupIds={groupIds} namedResources={user.groups_error ? null : namedCount} renderGroupAction={groupAction} actions={personActions}
+            okta={okta ? { state: okta.users[user.id]?.okta_state ?? null, flag: oktaFlag, capturedAt: okta.capturedAt } : undefined} />
+          {strip}
+          <PersonTabs tab={tab} onTab={setTab} />
+          {tab === 'policies' ? (
+            <div role="tabpanel" id="xp-panel-policies" aria-labelledby="xp-tab-policies"><UserPoliciesTab user={user} model={model} grants={grants} groupIds={groupIds} /></div>
+          ) : (
+            <div role="tabpanel" id="xp-panel-resources" aria-labelledby="xp-tab-resources" className="flex flex-col gap-4">
+              <ResourcesPane ex={ex} now={now} user={user} resources={resources} lookup={accessLookup} environmentId={activeEnv?.id ?? null} envName={activeEnv?.name ?? null} model={model} builtAt={builtAt ?? null}
+                renderGroupAction={g => removeControl(g, 'Remove from group')}
+                emptyMessage={user.groups_error ? 'Groups could not be read for this user, so it is not known what they can access.' : "No policy grants access via this user's groups."} />
+            </div>
           )}
-        />
         </div>
-        </>
       )}
     </ExplorerLayout>
+  )
+}
+
+function PersonTabs({ tab, onTab }: { tab: 'resources' | 'policies'; onTab: (t: 'resources' | 'policies') => void }) {
+  const order = ['resources', 'policies'] as const
+  const label = { resources: 'Resources', policies: 'Policies' }
+  return (
+    <div role="tablist" aria-label="What to show for this person" className="xp-tabs"
+      onKeyDown={e => {
+        const at = order.indexOf(tab)
+        const next = e.key === 'ArrowRight' ? order[(at + 1) % 2] : e.key === 'ArrowLeft' ? order[(at + 1) % 2] : e.key === 'Home' ? order[0] : e.key === 'End' ? order[1] : null
+        if (!next) return
+        e.preventDefault(); onTab(next); document.getElementById(`xp-tab-${next}`)?.focus()
+      }}>
+      {order.map(t => <button key={t} id={`xp-tab-${t}`} type="button" role="tab" aria-selected={tab === t} aria-controls={`xp-panel-${t}`} tabIndex={tab === t ? 0 : -1} onClick={() => onTab(t)}>{label[t]}</button>)}
+    </div>
+  )
+}
+
+interface PaneProps {
+  ex: ReturnType<typeof useGrantsExplorer>
+  now: number
+  user: AccessModel['users'][number]
+  resources: AccessResource[]
+  lookup?: AccessLookup
+  environmentId: string | null
+  envName: string | null
+  model: AccessModel
+  builtAt: string | null
+  renderGroupAction: (g: { id: string; name: string }) => React.ReactNode
+  emptyMessage: string
+}
+
+/** The list with its details: an inspector beside it at >= 900 px, a drawer below. Selecting a row never moves focus away from the list. */
+function ResourcesPane({ ex, now, user, resources, lookup, environmentId, envName, model, builtAt, renderGroupAction, emptyMessage }: PaneProps) {
+  const { detailMode } = useExplorerLayout()
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [focusSignal, setFocusSignal] = useState(0)
+  const opener = useRef<string | null>(null)
+  const flat = useMemo(() => ex.visibleSections.flatMap(s => s.visible.map(v => ({ id: `${s.id}:${v.resource.key}`, sectionId: s.id, resource: v.resource }))), [ex.visibleSections])
+  const byId = useMemo(() => new Map<string, AccessResource>(resources.map(r => [`${r.typeId}:${r.key}`, r])), [resources])
+  const selected = selectedId ? byId.get(selectedId) ?? null : null
+  const index = flat.findIndex(r => r.id === selectedId)
+  const hidden = !!selected && index < 0
+  const personName = user.details?.full_name || user.name
+  const select = useCallback((id: string) => { opener.current = id; setSelectedId(id); if (detailMode === 'drawer') setDrawerOpen(true) }, [detailMode])
+  const closeDrawer = () => {
+    setDrawerOpen(false)
+    const id = opener.current
+    // focus goes back to the row that opened the drawer, or to its section's heading when a filter has hidden it
+    window.setTimeout(() => {
+      const row = id ? document.getElementById(rowButtonId(id)) : null
+      if (row) { row.focus(); return }
+      const sectionId = id ? id.split(':')[0] : null
+      if (sectionId) document.getElementById(sectionHeaderId(sectionId))?.focus()
+    }, 0)
+  }
+  useEffect(() => { if (detailMode === 'inspector') setDrawerOpen(false) }, [detailMode])
+  const selection: RowSelection = {
+    selectedId, onSelect: id => select(id),
+    onGoToDetails: detailMode === 'inspector' ? () => setFocusSignal(n => n + 1) : undefined,
+  }
+  const statusRow = flat[index]
+  const common = { personName, lookup, now, renderGroupAction }
+  const exportSlot = selected && model ? <ResourceExportButtons person={user} model={model} resource={selected} envId={environmentId} envName={envName} builtAt={builtAt} /> : null
+  return (
+    <div className="xp-split" data-detail={detailMode}>
+      <div className="xp-list-pane">
+        <GrantsMain ex={ex} now={now} searchLabel="Search this user's access" selection={selection} renderDetail={() => null} emptyMessage={emptyMessage} />
+      </div>
+      {detailMode === 'inspector' && (
+        <ResourceInspector resource={selected} personId={user.id} environmentId={environmentId} hidden={hidden} focusSignal={focusSignal} exportSlot={exportSlot} {...common} />
+      )}
+      {detailMode === 'drawer' && drawerOpen && selected && statusRow && (
+        <ResourceDrawer resource={selected} personId={user.id} environmentId={environmentId} exportSlot={exportSlot} {...common}
+          neighbours={{ prev: flat[index - 1]?.resource ?? null, next: flat[index + 1]?.resource ?? null, index, total: flat.length }}
+          onPrev={() => { const p = flat[index - 1]; if (p) setSelectedId(p.id) }} onNext={() => { const n = flat[index + 1]; if (n) setSelectedId(n.id) }}
+          onClose={closeDrawer} />
+      )}
+    </div>
   )
 }

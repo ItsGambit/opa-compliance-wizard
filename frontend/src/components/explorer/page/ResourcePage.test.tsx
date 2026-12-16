@@ -1,0 +1,159 @@
+/** The full page of one resource (5.70.0): the order of checks, every state, and the promise that it never starts a scan and shows nothing before the checks pass. */
+import { screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, fetchAccessModel, fetchEnvironments, fetchRefreshStatus, fetchSyncStatus, fetchUserResourceAccess, startRefresh } from '../../../api/client'
+import { exampleModel } from '../../../test/accessFixtures'
+import { renderWithClient } from '../../../test/renderWithClient'
+import type { AccessModel, AccessModelResponse } from '../../../types'
+import { AccessExplorer } from '../../AccessExplorer'
+import { AccessModelProvider } from '../../AccessModelProvider'
+import { fnvHex } from '../../../utils/accessResources'
+
+vi.mock('../../../api/client', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../../api/client')>()),
+  fetchAccessModel: vi.fn(), startRefresh: vi.fn(), fetchRefreshStatus: vi.fn(), fetchEnvironments: vi.fn(), fetchSyncStatus: vi.fn(), fetchUserResourceAccess: vi.fn(), cancelRefresh: vi.fn(),
+}))
+vi.mock('../../ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
+
+const ENV_A = '7c1b2e90-33aa-4f5d-8a61-0d2f9b7c4e11'
+const ENV_B = '2d9f60aa-1b34-4c5e-9e77-8a0c3b5d6f22'
+const envs = (activeId: string | null = ENV_A) => ({ environments: [{ id: ENV_A, name: 'Example A' }, { id: ENV_B, name: 'Example B' }], active: activeId ? 'Example A' : null, active_id: activeId })
+const modelResponse = (over: Partial<AccessModel> = {}): AccessModelResponse => ({
+  model: { ...exampleModel, environment_id: ENV_A, ...over } as unknown as AccessModel, built_at: new Date().toISOString(), age_seconds: 5, source: 'cache', stale: false, very_stale: false,
+  counts: {}, warnings: 0, modified_at: null,
+})
+const SERVER_REF = 'sva-s1'
+const route = (over: Partial<{ userId: string; resourceRef: string; env: string }> = {}) => ({ userId: 'u1', resourceRef: SERVER_REF, env: ENV_A, ...over })
+
+function renderPage(r = route()) {
+  return renderWithClient(
+    <AccessModelProvider>
+      <AccessExplorer subTab="users" onSubTabChange={() => {}} onOpenEnvironments={() => {}} usersRoute={r} onUsersRouteChange={() => {}} onHome={() => {}} />
+    </AccessModelProvider>
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(fetchEnvironments).mockResolvedValue(envs() as never)
+  vi.mocked(fetchRefreshStatus).mockResolvedValue({ status: 'idle', job_id: null, trigger: null, started_at: null, finished_at: null, parts_requested: [], cancel_requested: false, summary: null, parts: { opa: { state: 'not_requested' }, okta: { state: 'not_requested' }, log: { state: 'not_requested' } } } as never)
+  vi.mocked(fetchSyncStatus).mockResolvedValue({ status: 'idle', steps: [], error: null, sync_state: null, is_first_sync: false })
+  vi.mocked(fetchUserResourceAccess).mockResolvedValue({ results: {}, live: false } as never)
+  vi.mocked(startRefresh).mockResolvedValue({ started: true, already_running: false, job_id: 'j1' })
+})
+
+const noScanStarted = () => { expect(startRefresh).not.toHaveBeenCalled() }
+
+describe('the resource page never starts a scan and shows nothing before the checks pass', () => {
+  it('another environment: no model request, no scan, nothing about the person or resource', async () => {
+    renderPage(route({ env: ENV_B }))
+    expect(await screen.findByRole('heading', { name: 'This link was made in another environment' })).toBeTruthy()
+    expect(fetchAccessModel).not.toHaveBeenCalled()
+    expect(fetchUserResourceAccess).not.toHaveBeenCalled()
+    noScanStarted()
+    expect(document.body.textContent).not.toMatch(/Example Admin|lab-linux-example/)
+    expect(document.body.textContent).toContain('The link\'s environment: Example B.')   // named only because it is in the caller's own list
+  })
+
+  it('an environment the caller does not have is not named', async () => {
+    renderPage(route({ env: '11111111-2222-4333-8444-555555555555' }))
+    expect(await screen.findByRole('heading', { name: 'This link was made in another environment' })).toBeTruthy()
+    expect(document.body.textContent).not.toContain("The link's environment")
+    expect(fetchAccessModel).not.toHaveBeenCalled()
+    noScanStarted()
+  })
+
+  it('no active environment: its own state, no model request, no scan', async () => {
+    vi.mocked(fetchEnvironments).mockResolvedValue(envs(null) as never)
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'No environment is active' })).toBeTruthy()
+    expect(fetchAccessModel).not.toHaveBeenCalled()
+    noScanStarted()
+  })
+
+  it('a 409 with its reason is the no-environment state', async () => {
+    vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('No active environment.', 409, { error: 'x', reason: 'no_active_environment' }))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'No environment is active' })).toBeTruthy()
+    noScanStarted()
+  })
+
+  it('denied: an alert, no ids in the page, no last-used request, no scan', async () => {
+    vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('no', 403, { error: 'x', reason: 'shared_permission_denied' }))
+    renderPage()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('You do not have access to this page')
+    expect(alert.textContent).toContain('Nothing about the person or resource in the link is shown here.')
+    expect(document.body.textContent).not.toContain(SERVER_REF)
+    expect(document.body.textContent).not.toContain('u1')
+    expect(fetchUserResourceAccess).not.toHaveBeenCalled()
+    noScanStarted()
+  })
+
+  it('no stored scan: says so and starts no scan', async () => {
+    vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('none', 404, { error: 'x', reason: 'no_scan' }))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'There is no stored OPA scan yet' })).toBeTruthy()
+    noScanStarted()
+    await new Promise(r => setTimeout(r, 30))
+    noScanStarted()
+  })
+
+  it('an answer from another environment (a race) shows the other-environment state and nothing from it', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse({ environment_id: ENV_B }))
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'This link was made in another environment' })).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Example Admin|lab-linux-example/)
+    noScanStarted()
+  })
+
+  it('keeps the title neutral', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
+    renderPage()
+    await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })
+    expect(document.title).toBe('Access Explorer')
+  })
+})
+
+describe('the resource page once the checks pass', () => {
+  it('shows the resource, the strip with the environment, the ways in, the footer with three ids, and the short-code sentence for a server account', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
+    renderPage()
+    expect(await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })).toBeTruthy()
+    expect(screen.getByTestId('freshness-strip').textContent).toContain('Example A')
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' }).textContent).toContain('lab-linux-example-01')
+    expect(screen.getByRole('heading', { name: /^Ways in/ })).toBeTruthy()
+    const footer = screen.getByLabelText('About this link')
+    expect(footer.textContent).toContain(`environment ${ENV_A}, person u1, resource ${SERVER_REF}`)
+    expect(footer.textContent).not.toContain('lab-linux-example')
+    expect(footer.textContent).not.toContain('short code')
+    expect(screen.getByRole('button', { name: /^Next resource:/ })).toBeTruthy()
+    expect(screen.getByText(/Not affiliated with or endorsed by Okta/)).toBeTruthy()
+    noScanStarted()
+  })
+
+  it('says the short-code sentence only for a ref built from a name', async () => {
+    const model = JSON.parse(JSON.stringify(exampleModel))
+    model.policies[0].rules[0].resolutions[0] = { ...model.policies[0].rules[0].resolutions[0], account_name: 'root', server_id: 's1' }
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse(model))
+    renderPage(route({ resourceRef: `sva-s1-${fnvHex('root')}` }))
+    await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })
+    expect(screen.getByLabelText('About this link').textContent).toContain('An account on a server is identified by a short code computed from its name.')
+  })
+
+  it('person gone, resource gone and no access are three different pages, and the gone page shows no name', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
+    const a = renderPage(route({ userId: 'nobody' }))
+    expect(await screen.findByRole('heading', { name: 'This person is not in the latest scan' })).toBeTruthy()
+    a.unmount()
+    const b = renderPage(route({ resourceRef: 'srv-not-here' }))
+    expect(await screen.findByRole('heading', { name: 'This resource is not in the latest scan' })).toBeTruthy()
+    expect(document.body.textContent).toContain('The link holds only its id, so its name cannot be shown.')
+    b.unmount()
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse({ users: [{ ...exampleModel.users[0], id: 'u9', groups: [] }] } as never))
+    renderPage(route({ userId: 'u9' }))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/has no access to lab-linux-example-01 in the latest scan/))
+    expect(document.body.textContent).toContain('but no policy gives')
+    expect(document.body.textContent).not.toMatch(/may have been removed/)
+  })
+})

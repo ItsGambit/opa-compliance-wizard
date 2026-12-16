@@ -19,7 +19,8 @@ const RELATIONSHIP = 'relationship_assignment:'
 function idPart(res: Extract<AccessResource['resolution'], { kind: 'resolved' }>, kind: string): string | null {
   if (kind === 'individual_server_account') {
     const serverId = res.server_id ?? res.id
-    return PLAIN_ID.test(serverId) && res.account_name ? `${serverId}-${fnvHex(res.account_name)}` : null
+    if (!PLAIN_ID.test(serverId)) return null
+    return res.account_name ? `${serverId}-${fnvHex(res.account_name)}` : serverId   // as the last-used lookup does: a server account without a name is the server's id
   }
   if (kind === 'individual_active_directory_account' || kind === 'individual_database_account') {
     const id = res.access_tracking_id ?? res.id
@@ -51,7 +52,13 @@ export function findByRef(resources: AccessResource[], ref: string): RefLookup {
   return hits.length === 0 ? { status: 'none' } : { status: 'ambiguous' }
 }
 
-/** True for the refs whose id is a short code computed from an account name (server accounts and shared accounts): the page footer says so. */
-export function refUsesShortCode(ref: string): boolean {
-  return /^r?sva-/.test(ref) || /^r?(ada|dba)-shared-/.test(ref)
+/** True when the ref's id is a short code computed from an account name (a server account that has a name, or a shared account without a plain id):
+ * the page footer says so. */
+export function resourceUsesShortCode(resource: AccessResource): boolean {
+  const res = resource.resolution
+  if (res.kind !== 'resolved') return false
+  const kind = res.resource_kind.startsWith(RELATIONSHIP) ? res.resource_kind.slice(RELATIONSHIP.length) : res.resource_kind
+  if (kind === 'individual_server_account') return !!res.account_name
+  if (kind === 'individual_active_directory_account' || kind === 'individual_database_account') return !PLAIN_ID.test(res.access_tracking_id ?? res.id)
+  return false
 }
