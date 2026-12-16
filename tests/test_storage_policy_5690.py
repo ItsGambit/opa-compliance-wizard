@@ -830,3 +830,64 @@ def test_g4_the_running_loop_picks_the_answer_up(world, monkeypatch):
         assert "storage.acknowledged" in [a for a, *_ in world.audit]
     finally:
         st.stop()
+
+
+# ---- round 6b: a look at the installer's answer that fails for now is repeated -----------------------------------------------------------------
+
+def _ack_file(world, **over):
+    data = {"status": "cant_tell", "reason": "virtual machine", "at": "2026-12-01T10:00:00Z", "installer_version": "5.69.0", **over}
+    (world.dir / "install-acknowledgement.json").write_text(json.dumps(data))
+
+
+def test_f3_a_transient_failure_on_one_tick_is_retried_and_the_answer_is_recorded_once(world, monkeypatch):
+    st = world.state
+    _ack_file(world)
+    real_save = st._save_policy
+    calls = []
+
+    def flaky(pol):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(28, "No space left on device")
+        return real_save(pol)
+    monkeypatch.setattr(st, "_save_policy", flaky)
+    assert st._poll_acknowledgement() is False                          # first tick: the save failed, nothing audited
+    assert [a for a in actions(world) if a == "storage.acknowledged"] == []
+    assert st._poll_acknowledgement() is True                           # next tick: same file, tried again, recorded
+    assert st._poll_acknowledgement() is False                          # and settled: not recorded a second time
+    assert [a for a in actions(world) if a == "storage.acknowledged"] == ["storage.acknowledged"]
+
+
+def test_f3_an_unreadable_policy_at_that_moment_is_retried_not_given_up_on(world):
+    st = world.state
+    _ack_file(world)
+    (world.dir / "storage_policy.json").write_bytes(b"{not json")
+    st._policy_cache = (None, None)
+    assert st._poll_acknowledgement() is False
+    (world.dir / "storage_policy.json").unlink()
+    st._policy_cache = (None, None)
+    assert st._poll_acknowledgement() is True
+    assert [a for a in actions(world) if a == "storage.acknowledged"] == ["storage.acknowledged"]
+
+
+def test_f3_a_file_refused_for_good_is_settled_and_writes_nothing_on_later_ticks(world):
+    st = world.state
+    _ack_file(world, status="weird")
+    for _ in range(5):
+        assert st._poll_acknowledgement() is False
+    assert [a for a in actions(world) if a == "storage.acknowledged"] == []
+    n = len(world.audit)
+    for _ in range(5):
+        st._poll_acknowledgement()
+    assert len(world.audit) == n                                        # no audit line per tick
+    _ack_file(world, status="not_encrypted", at="2026-12-02T10:00:00Z")  # a new answer in the same file is looked at again
+    assert st._poll_acknowledgement() is True
+
+
+def test_f3_a_file_that_cannot_be_read_is_retried_quietly_every_tick_without_audit_lines(world):
+    st = world.state
+    (world.dir / "install-acknowledgement.json").write_text("not json")
+    n = len(world.audit)
+    for _ in range(5):
+        assert st._poll_acknowledgement() is False
+    assert len(world.audit) == n                                        # retried each tick (a read), but no audit line and no alert

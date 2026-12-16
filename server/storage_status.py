@@ -650,25 +650,36 @@ class StorageState(object):
         if where != "seen":
             self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, None if sub == "__local__" else sub)
 
-    def import_installer_acknowledgement(self):
-        """Imports the root installer's answer once (`where: installer`). Returns True when it wrote the audit event."""
+    def _import_installer_answer(self):
+        """The three outcomes of one look at the installer's answer file: "recorded" (the audit event was written now), "settled" (nothing more to do for this
+        file: it was recorded before, or it holds no answer to record), or "retry" (it could not be judged now: the policy is unreadable at this moment, the file is
+        not readable or not yet root-owned, or the policy could not be saved; nothing was audited)."""
         if self.policy().get("unreadable"):
-            return False
+            return "retry"
         data = self._read_json(self.install_ack_path, cap=16 * 1024, owner_uid=self.root_uid if sys.platform.startswith("linux") else None)
         if not data:
-            return False
+            return "retry"
         at = clean_text(data.get("at"), 40)
         status = data.get("status") if data.get("status") in ("not_encrypted", "cant_tell") else None       # the installer only records an answer to a question
         if not status or _parse(at) is None:
-            return False
+            return "settled"
         with self._lock:
             pol = self.policy()
             if pol.get("installer_ack_at") == at:
-                return False
-            self._save_policy(dict(pol, installer_ack_at=at))
+                return "settled"
+            try:
+                saved = self._save_policy(dict(pol, installer_ack_at=at))
+            except OSError:
+                saved = False
+            if not saved:
+                return "retry"          # never audited without being remembered: the next tick would audit it again
         self._audit("storage.acknowledged", {"status": status, "where": "installer", "installer_version": clean_text(data.get("installer_version"), 20)},
                     "installer (root)", None)
-        return True
+        return "recorded"
+
+    def import_installer_acknowledgement(self):
+        """Imports the root installer's answer once (`where: installer`). Returns True when it wrote the audit event."""
+        return self._import_installer_answer() == "recorded"
 
     # ------------------------------------------------------------------------------------------------ thread
     def start(self):
@@ -689,19 +700,22 @@ class StorageState(object):
 
     def _poll_acknowledgement(self):
         """The installer writes its answer when it has finished, which can be after the service started and read the folder for the first time. So the file is looked
-        for on every tick, and read only when it is new or changed (one stat otherwise). Never raises."""
+        for on every tick, and read only when it is new or changed (one stat otherwise). The file's stamp is kept only once the look is settled (recorded, recorded
+        before, or no answer in it); a look that could not be judged is repeated on the next tick, and writes nothing while it fails. Never raises."""
         try:
             st_ = os.stat(self.install_ack_path)
         except OSError:
             return False
-        stamp = (st_.st_mtime_ns, st_.st_ino, st_.st_size)
+        stamp = (st_.st_mtime_ns, st_.st_ino, st_.st_size, st_.st_ctime_ns, st_.st_uid)       # owner and change time: a file that becomes root-owned is a new file
         if stamp == self._ack_stamp:
             return False
-        self._ack_stamp = stamp
         try:
-            return self.import_installer_acknowledgement()
+            outcome = self._import_installer_answer()
         except Exception:  # noqa: BLE001
             return False
+        if outcome != "retry":
+            self._ack_stamp = stamp
+        return outcome == "recorded"
 
     def _loop(self):
         next_check = time.monotonic() + RECHECK_S
