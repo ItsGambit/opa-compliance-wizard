@@ -120,7 +120,8 @@ class BW:
         self.opt, self.data = tmp_path / "opt", tmp_path / "var-lib"
         self.releases = {}
         Backend.version = "5.52.0"
-        self.env = dict(os.environ, PATH=f"{self.stub / 'bin'}:{host_tools}", STUB=str(self.stub), OCW_INSTALL_TEST="1", OCW_TEST_MODE="1", OCW_FAST="1",
+        self.env = dict(os.environ, PATH=f"{self.stub / 'bin'}:{host_tools}", STUB=str(self.stub), OCW_INSTALL_TEST="1", OCW_TEST_MODE="1", OCW_FAST="1", OCW_FAKE_STORAGE="encrypted|LUKS2 (dm-crypt)|",   # 5.69.0: the machine the tests run on must not decide the answer
+
                         OCW_OS_RELEASE=str(self.os_release), OCW_UNAME_M="x86_64", OCW_SYSTEMD_DIR=str(tmp_path / "systemd"), OCW_MIN_FREE_KB_TEST="1024",
                         OCW_OPT_DIR=str(self.opt), OCW_DATA_DIR=str(self.data), OCW_UNIT_DIR=str(tmp_path / "units"), OCW_BIN_DIR=str(tmp_path / "bin"),
                         OCW_ENV_FILE=str(tmp_path / "etc" / "opa-compliance-wizard.env"), OCW_SUDOERS_DIR=str(tmp_path / "sudoers"),
