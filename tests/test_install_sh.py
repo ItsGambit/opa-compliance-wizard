@@ -213,10 +213,12 @@ def test_migration_moves_data_rewrites_units_and_keeps_the_carve_outs(world):
     assert str(world.legacy) not in u and "ProtectSystem=strict" in u and f"Environment=OPA_DATA_DIR={data}" in u
     g = world.gate.read_text()
     assert f"{opt}/current/.venv/bin/python server/auth_gate.py --port 8767" in g and "ProtectSystem" not in g
-    # the env file gained OPA_DATA_DIR and its archive path followed the move; a copy of the old one is kept
+    # the env file gained OPA_DATA_DIR and its archive path followed the move; 5.69.0: the copy of the old one (it holds the password that
+    # opens the stored credentials) is deleted once the install worked, while the unit backups stay
     env = world.env_file.read_text()
     assert f"OPA_DATA_DIR={data}" in env and f"OPA_AUDIT_DB_PATH={data}/audit_store.db" in env
-    assert list((opt).glob("install-backup-*/opa-compliance-wizard.env"))
+    assert not list((opt).glob("install-backup-*/opa-compliance-wizard.env"))
+    assert list((opt).glob("install-backup-*/*.service")) or list((opt).glob("install-backup-*"))
     # updater files, config, trust list, units, command
     for f in ("ocw_activate.py", "config.json", "trust.json"):
         assert (opt / "updater" / f).exists(), f

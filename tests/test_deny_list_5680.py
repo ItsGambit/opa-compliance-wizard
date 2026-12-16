@@ -64,7 +64,8 @@ def _tagged(tmp_path, body):
     return repo
 
 
-def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_path):
+def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_path, monkeypatch):
+    monkeypatch.delenv("OCW_DENY_LIST", raising=False)      # tracker #197: the missing-list case must not read the one the run was given
     import argparse
     import release
     deny = tmp_path / "deny.txt"
@@ -81,7 +82,8 @@ def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_pa
     assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=True)) is False
 
 
-def test_sign_refuses_a_build_that_did_not_pass_the_check(tmp_path):
+def test_sign_refuses_a_build_that_did_not_pass_the_check(tmp_path, monkeypatch):
+    monkeypatch.delenv("OCW_DENY_LIST", raising=False)
     import argparse
     import release
     import tarfile, io, json

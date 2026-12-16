@@ -104,3 +104,49 @@ def test_root_apply_goes_ahead_on_a_new_enough_python_and_without_min_python(m, 
     put_pyvenv(m, "5.69.0", "3.12.3")
     assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") == 0
     assert (m.data / "upgrade" / "storage-status.json").exists()      # a fresh storage reading at every upgrade
+
+
+# ---- keep the newest 3 pre-upgrade copies (owner, 2026-12-13) ---------------------------------------------------------------
+
+def make_backups(m, n):
+    b = m.data / "upgrade" / "backups"
+    b.mkdir(parents=True, exist_ok=True)
+    names = []
+    for i in range(n):
+        p = b / f"audit_store-pre-5.0.{i}.db"
+        p.write_bytes(b"x" * (10 + i))
+        os.utime(p, (1_700_000_000 + i * 100, 1_700_000_000 + i * 100))
+        names.append(p.name)
+    return b, names
+
+
+def test_only_the_newest_three_pre_upgrade_copies_are_kept_automatically(m):
+    b, names = make_backups(m, 6)
+    up = act.Updater(m.cfg(), m.host)
+    up.trim_housekeeping()
+    assert sorted(p.name for p in b.iterdir()) == names[-3:]
+    ev = [e for e in m.audit_actions() if e["action"] == "upgrade.backups_pruned"]
+    assert len(ev) == 1 and ev[0]["details"]["deleted"] == names[:3] and "automatic" in ev[0]["details"]["requested_by"]
+    up.trim_housekeeping()                                                       # nothing more to do: no second audit line
+    assert len([e for e in m.audit_actions() if e["action"] == "upgrade.backups_pruned"]) == 1
+
+
+def test_automatic_pruning_leaves_three_or_fewer_alone_and_waits_for_an_upgrade_in_flight(m):
+    b, names = make_backups(m, 3)
+    up = act.Updater(m.cfg(), m.host)
+    up.trim_housekeeping()
+    assert len(list(b.iterdir())) == 3 and not [e for e in m.audit_actions() if e["action"] == "upgrade.backups_pruned"]
+    b, names = make_backups(m, 5)
+    (m.data / "upgrade" / "state.json").write_text(json.dumps({"correlation_id": "upg-0000abcd", "step": "backup", "result": None}))
+    up.trim_housekeeping()
+    assert len(list(b.iterdir())) == 5
+
+
+def test_the_copy_the_last_upgrade_took_survives_even_when_it_is_old(m):
+    b, names = make_backups(m, 6)
+    up = act.Updater(m.cfg(), m.host)
+    old = str(b / names[0])
+    (m.data / "upgrade" / "history.jsonl").write_text(json.dumps({"action": "apply", "backup": old, "result": "completed"}) + "\n")
+    up.trim_housekeeping()
+    left = sorted(p.name for p in b.iterdir())
+    assert names[0] in left and set(names[-3:]) <= set(left) and len(left) == 4

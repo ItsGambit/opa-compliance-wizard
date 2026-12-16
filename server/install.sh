@@ -1314,8 +1314,11 @@ PY
   done
   [ -n "$_ok" ] || restore_migration
   note "    all units are active and the application answers as $VERSION"
+  # 5.69.0: the copy of the settings file held the password that opens the stored credentials; it was only there to undo a failed migration,
+  # and the migration worked, so it goes now (the unit backups stay)
+  rm -f -- "$BACKUP_DIR/$(basename -- "$ENV_FILE")"
   note "    the old directory $LEGACY_DIR is untouched except that its data files were renamed *.migrated-$STAMP;"
-  note "    delete it yourself when you are satisfied. Unit/env backups are in $BACKUP_DIR."
+  note "    delete it yourself when you are satisfied. Unit backups are in $BACKUP_DIR (the copy of the settings file was deleted: the install worked)."
 elif [ "$MODE" = "fresh" ]; then
   ln -sfn "releases/$VERSION" "$OPT_DIR/current"
 fi

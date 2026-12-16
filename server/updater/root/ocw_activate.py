@@ -3421,9 +3421,30 @@ class Updater:
             shutil.rmtree(os.path.join(lib, d), ignore_errors=True)
         return "updated"
 
+    BACKUPS_KEEP = 3
+
+    def auto_prune_backups(self):
+        """5.69.0: pre-upgrade copies of the archive are kept unencrypted, so only the newest 3 are kept. Runs after every request, never
+        while an upgrade is in flight; the newest copy and the one the last upgrade took are never deleted (restore needs them), so a
+        copy can outlive this limit by one. Audited as upgrade.backups_pruned with `automatic`."""
+        if self.in_flight():
+            return None
+        files = self.backup_files()
+        if len(files) <= self.BACKUPS_KEEP:
+            return None
+        self.st = {"correlation_id": None}
+        try:
+            return self.prune_backups({"keep_last": self.BACKUPS_KEEP, "names": None}, "automatic (keeps the newest %d)" % self.BACKUPS_KEEP)
+        finally:
+            self.st = None
+
     def trim_housekeeping(self):
         """Bound what a flood of requests can leave behind: on-demand support bundles, handled request files, rejection notes."""
         c = self.cfg
+        try:
+            self.auto_prune_backups()
+        except (OSError, StepFailed) as exc:
+            log("WARN", f"the clean-up of old pre-upgrade copies did not run: {type(exc).__name__}")
         for d, keep, pat in ((c.bundles, BUNDLES_KEEP, re.compile(r"^ocw-support-[0-9A-Za-z._-]+\.tar\.gz$")),
                              (c.done, DONE_KEEP, None), (c.rejections, DONE_KEEP, re.compile(r"^[A-Za-z0-9_-]+\.json$"))):
             try:
