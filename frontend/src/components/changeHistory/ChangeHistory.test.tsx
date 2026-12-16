@@ -259,7 +259,17 @@ describe('one object', () => {
   it('says an unknown object is not in the history', async () => {
     mocked(fetchChangeHistoryObject).mockRejectedValue(Object.assign(new Error('That object is not in the change history.'), { status: 404 }))
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstNOSUCH' } }} navigate={vi.fn()} />)
-    expect((await screen.findByRole('alert')).textContent).toContain('That object is not in the change history.')
+    const text = (await screen.findByRole('alert')).textContent
+    expect(text).toContain('That object is not in the change history.')
+    expect(text).toContain('It is older than the history OCW keeps, or in another environment.')     // a not-found answer only
+  })
+
+  it('does not state that cause for a server or network error', async () => {
+    mocked(fetchChangeHistoryObject).mockRejectedValue(Object.assign(new Error('The server could not answer.'), { status: 500 }))
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstNOSUCH' } }} navigate={vi.fn()} />)
+    const text = (await screen.findByRole('alert')).textContent
+    expect(text).toContain('The server could not answer.')
+    expect(text).not.toContain('older than the history OCW keeps')
   })
 })
 

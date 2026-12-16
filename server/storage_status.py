@@ -58,6 +58,9 @@ def stop_text(probe, turning_on=True):
         lead, tail = "This storage is not encrypted, so", "To start them again, declare platform encryption or turn this off."
     else:
         lead, tail = "OCW can't tell whether this storage is encrypted, so", "To start them again, declare platform encryption or turn this off."
+    if status == "declared" and not turning_on:
+        return ("Once declarations are not accepted, this storage counts as not encrypted, so syncs, scans, CSV imports and evidence package builds stop straight away. "
+                "Reading the archive, Settings and upgrades keep working. %s" % tail)
     act = "turning this on stops" if turning_on else "this change stops"
     return "%s %s syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. %s" % (lead, act, tail)
 
@@ -213,9 +216,10 @@ class StorageState(object):
             self._policy_cache = (mtime, pol)
             was = self._last_on
             self._last_on = pol["require"]["on"]
-            if was is True and not pol["require"]["on"] and (pol["require"].get("via") == "cli") and self.alert_fn:
+            if was is True and not pol["require"]["on"] and (pol["require"].get("via") == "cli" or mtime is None) and self.alert_fn:
                 try:
-                    self.alert_fn("storage_requirement_off", "Require encrypted storage was turned off with a command on the server.")
+                    self.alert_fn("storage_requirement_off", "Require encrypted storage was turned off with a command on the server." if pol["require"].get("via") == "cli"
+                                  else "Require encrypted storage is no longer on: the storage settings file is missing.")
                 except Exception:  # noqa: BLE001
                     pass
             return pol
@@ -244,12 +248,23 @@ class StorageState(object):
             try:
                 os.link(self.policy_path, target, follow_symlinks=False)
             except (OSError, NotImplementedError):
-                if os.path.islink(self.policy_path) or not os.path.isfile(self.policy_path):
+                copied = False
+                if not os.path.islink(self.policy_path) and os.path.isfile(self.policy_path):
+                    try:
+                        import shutil
+                        shutil.copy2(self.policy_path, target)
+                        copied = True
+                    except OSError:
+                        if os.path.lexists(target):
+                            try:
+                                os.unlink(target)              # a half-written copy is ours: remove it by its exact name
+                            except OSError:
+                                pass
+                if not copied:
+                    # a file the application account does not own and cannot read (a restore run with sudo) cannot be linked or copied, but a folder
+                    # the account owns lets it rename the entry; this is also the way for a directory or a link that cannot be linked
                     os.rename(self.policy_path, target)
                     moved = True
-                else:
-                    import shutil
-                    shutil.copy2(self.policy_path, target)
         except OSError as exc:
             if os.path.lexists(target) and not moved:
                 try:
@@ -261,7 +276,8 @@ class StorageState(object):
         return target, moved
 
     def _drop_kept(self, kept):
-        """A failed break-glass puts things back as they were: our own copy is removed by its exact name; a moved original is moved back."""
+        """A failed break-glass puts things back as they were: our own copy is removed by its exact name; a moved original is moved back.
+        Returns True when things are as they were."""
         target, moved = kept
         try:
             if moved:
@@ -269,7 +285,15 @@ class StorageState(object):
             else:
                 os.unlink(target)
         except OSError:
-            pass
+            return not moved and not os.path.lexists(target)      # a copy that could not be removed changes nothing that matters
+        return True
+
+    def _alert_off(self, how):
+        if self.alert_fn:
+            try:
+                self.alert_fn("storage_requirement_off", "Require encrypted storage was turned off (%s)." % how)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _audit(self, action, details, email=None, sub=None):
         if self.audit_fn:
@@ -545,8 +569,12 @@ class StorageState(object):
             except OSError:
                 saved = False
             if not saved:
-                if kept:
-                    self._drop_kept(kept)
+                if kept and not self._drop_kept(kept):
+                    name = os.path.basename(kept[0])
+                    self._audit("storage.policy_moved_aside", {"kept_as": name, "replaced_with": "nothing: the new file could not be written and the old one could not be put back"}, None, None)
+                    self._alert_off("a command on the server")
+                    raise PolicyError("The storage settings file was moved aside to %s and the new one could not be written, so encrypted storage is no longer required until a policy "
+                                      "is saved. Move %s back to restore the old file, or run this command again." % (name, name), "not_saved_moved", 409)
                 raise PolicyError("The storage settings could not be saved. Nothing was changed.", "not_saved", 409)
             if kept:
                 self._policy_bad_audited = False
@@ -556,11 +584,8 @@ class StorageState(object):
         if via_step_up:
             details["step_up_verified"] = True
         self._audit("storage.requirement_changed", details, email, sub)
-        if (cur["on"] or kept) and not new_on and self.alert_fn:
-            try:
-                self.alert_fn("storage_requirement_off", "Require encrypted storage was turned off (%s)." % ("a command on the server" if via == "cli" else "Settings"))
-            except Exception:  # noqa: BLE001
-                pass
+        if (cur["on"] or kept) and not new_on:
+            self._alert_off("a command on the server" if via == "cli" else "Settings")
         return self.view()
 
     # ------------------------------------------------------------------------------------------------ the gate
@@ -742,6 +767,20 @@ def _sentence(text):
     return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else ""
 
 
+def reason_kind(reason):
+    """A code for why OCW can't tell, for the screens to choose wording by (not English text): vm, network, container, unfinished, or None."""
+    r = (reason or "").lower()
+    if "virtual machine" in r:
+        return "vm"
+    if "network" in r:
+        return "network"
+    if "container" in r:
+        return "container"
+    if "could not finish" in r or "no fresh check" in r or "no check has finished" in r:
+        return "unfinished"
+    return None
+
+
 def what_to_do_for(view, here=False):
     """The advice under a reading. `here` is the wording for the Settings > Storage page itself, where the form is on the page (the server picks it, so the
     wording lives in one place)."""
@@ -751,13 +790,14 @@ def what_to_do_for(view, here=False):
         return "Move the data to encrypted storage, or declare platform encryption %s." % where
     if status == "cant_tell":
         it = "declare it below" if here else "declare it in Settings > Storage"
-        if "virtual machine" in reason:
+        kind = reason_kind(reason)
+        if kind == "vm":
             return "Check the host or provider. If it encrypts the disk, %s." % it
-        if "network" in reason:
+        if kind == "network":
             return "Check the storage server's encryption, then %s." % it
-        if "container" in reason:
+        if kind == "container":
             return "Check the host that runs the container. If it encrypts the disk, %s." % it
-        if "could not finish" in reason or "no fresh check" in reason:
+        if kind == "unfinished":
             return "Check now. If it keeps failing, send the diagnostics."
         return "If you know the platform encrypts this storage, %s." % it
     return None
@@ -781,6 +821,19 @@ def _failing_because(view):
     return "OCW can't tell whether the storage is encrypted"
 
 
+def _mixed_todo(rest, here, where):
+    """The advice for a Mixed reading. When some path is known to be unencrypted it is the move-or-encrypt advice; when every path that is not encrypted is one OCW
+    could not examine, nothing is known to be wrong, so it is the per-reason advice (who to ask, then declare) with the move as the other branch."""
+    settings = any(p["kind"] == "settings" for p in rest)
+    if any(p["status"] == "not_encrypted" for p in rest):
+        return ("The settings file holds the password that opens the stored credentials. Move the settings file to the encrypted disk, or encrypt its disk too." if settings
+                else "Move the data to encrypted storage, or declare platform encryption %s." % where)
+    first = next((p for p in rest if p["status"] == "cant_tell"), {})
+    base = what_to_do_for({"detected_status": "cant_tell", "reason": first.get("reason")}, here)
+    tail = " If it does not encrypt it, move the settings file to the encrypted disk." if settings else " If it does not, move the data to encrypted storage."
+    return ("The settings file holds the password that opens the stored credentials. " if settings else "") + base + tail
+
+
 def storage_reading(view, here=False):
     """(state, reading, what_to_do) for the Storage encryption item of System health. `here`: the advice worded for the Settings > Storage page."""
     where = "below" if here else "in Settings > Storage"
@@ -796,8 +849,7 @@ def storage_reading(view, here=False):
         enc = [p["kind"] for p in req if p["status"] == "encrypted"]
         rest = [p for p in req if p["status"] != "encrypted"]
         return ("warning" if any(p["status"] == "not_encrypted" for p in rest) else "unknown"), "Mixed. %s %s encrypted. %s" % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", " ".join(_path_sentence(p) for p in rest)), \
-            ("The settings file holds the password that opens the stored credentials. Move the settings file to the encrypted disk, or encrypt its disk too." if any(p["kind"] == "settings" for p in rest)
-             else "Move the data to encrypted storage, or declare platform encryption %s." % where)
+            _mixed_todo(rest, here, where)
     decl = view["declaration"]
     if eff == "declared":
         base = "Declared encrypted by an administrator: \"%s\". " % decl["method_label"]
@@ -809,7 +861,7 @@ def storage_reading(view, here=False):
             return "warning", base + stale, "Declaration due for review. Confirm or remove it below." if here else "Declaration due for review. Confirm or remove it in Settings > Storage."
         if decl["review"] == "detection_changed":
             return "warning", base + stale, "OCW now finds no encryption under the archive (it could not tell before). Check the declaration."
-        return "ok", base + stale, "Review the declaration by its review date."
+        return "ok", base + stale, None
     if eff == "encrypted":
         where = _words([p["kind"] for p in req]) if req else "the archive"
         return "ok", "Encrypted: %s under %s.%s" % (view.get("method") or "encryption found", where, stale), None

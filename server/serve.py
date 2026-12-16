@@ -7451,7 +7451,7 @@ def _storage_payload(state, actor_sub):
     view = state.view()
     det = view.get("detected") or {}
     return {"effective": view["effective"], "label": view["label"], "detected_status": view["detected_status"], "detected_label": view["detected_label"],
-            "method": view["method"], "reason": view["reason"], "mixed": view["mixed"], "source": view["source"], "stale": view["stale"],
+            "method": view["method"], "reason": view["reason"], "reason_kind": storage_status.reason_kind(view["reason"]), "mixed": view["mixed"], "source": view["source"], "stale": view["stale"],
             "last_checked": view["last_checked"], "checking": view["checking"], "platform": view["platform"], "root_dropped": view.get("root_dropped"),
             "paths": [{k: p.get(k) for k in ("kind", "required", "mount", "fstype", "chain", "status", "method", "reason", "cipher")} for p in det.get("paths", [])],
             "declaration": {k: v for k, v in view["declaration"].items() if k not in ("declared_by_email", "declared_by_sub")} if view["declaration"] else None,

@@ -18,7 +18,7 @@ const METHODS = { host: 'h', cloud: 'c', sed: 's', network: 'n', other: 'o' } as
 function view(over: Partial<StorageView> = {}): StorageView {
   return {
     effective: 'cant_tell', label: "Can't tell", detected_status: 'cant_tell', detected_label: "Can't tell", method: null,
-    reason: "this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it", mixed: false, source: 'app', stale: false,
+    reason: "this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it", reason_kind: 'vm', mixed: false, source: 'app', stale: false,
     last_checked: '2026-12-15T10:00:00Z', checking: false, platform: 'linux',
     paths: [{ kind: 'archive', required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'dm-0 (LVM)', 'sda3'], status: 'cant_tell', method: null, reason: 'this is a virtual machine' }],
     declaration: null, require: { on: false, accept_declared: true, changed_at: null }, methods: METHODS, needs_acknowledgement: false,
@@ -170,7 +170,7 @@ describe('round 3 copy and behaviour', () => {
   })
 
   it('a check that could not finish sends the administrator to System health, and says what sending the diagnostics means', async () => {
-    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason: 'the check could not finish (zfs did not answer in time)' }))
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason: 'the check could not finish (zfs did not answer in time)', reason_kind: 'unfinished' }))
     renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog.textContent).toContain('download the diagnostics file in System health and send it to support')
@@ -181,13 +181,14 @@ describe('round 3 copy and behaviour', () => {
   it('the untick-accept prompt does not ask for a declaration and offers to keep accepting them', async () => {
     const { stopText } = await import('./settings/StorageSection')
     expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).toContain('To start them again, accept declarations or turn this off.')
+    expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).toMatch(/^Once declarations are not accepted, this storage counts as not encrypted/)     // not as if the setting were already off
     expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).not.toContain('declare platform encryption')
   })
 
   it('the first-sign-in dialog changes its second paragraph with what OCW could not see', async () => {
-    for (const [reason, text] of [['this is network storage (nfs4)', /Check with whoever runs the storage server/], ['this is container storage', /Check the host that runs the container/],
-      ['the check could not finish (zfs did not answer in time)', /Run Check storage now in System health/]] as const) {
-      vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason }))
+    for (const [reason, kind, text] of [['this is network storage (nfs4)', 'network', /Check with whoever runs the storage server/], ['this is container storage', 'container', /Check the host that runs the container/],
+      ['the check could not finish (zfs did not answer in time)', 'unfinished', /Run Check storage now in System health/]] as const) {
+      vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason, reason_kind: kind }))
       const { unmount } = renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
       const dialog = await screen.findByRole('alertdialog')
       expect(dialog.textContent).toMatch(text)

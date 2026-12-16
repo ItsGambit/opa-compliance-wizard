@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { acknowledgeStorage, fetchStorageStatus } from '../api/storage'
+import type { StorageView } from '../types/storage'
 import { toast } from '../hooks/useToast'
 
 /** The first sign-in after an install or upgrade, for administrators only, when the storage is Not encrypted or OCW can't tell (5.69.0).
@@ -20,7 +21,7 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
   const open = !!data?.needs_acknowledgement && !away
   if (!data || !open) return null
   const notEncrypted = data.effective === 'not_encrypted'
-  const unfinished = !notEncrypted && /could not finish|no check has finished|no fresh check/i.test(data.reason ?? '')      // the check itself failed: the next step is System health, not Settings
+  const unfinished = !notEncrypted && data.reason_kind === 'unfinished'      // the check itself failed: the next step is System health, not Settings
   return (
     <AlertDialog.Root open onOpenChange={o => { if (!o) setAway(true) }}>
       <AlertDialog.Portal>
@@ -39,7 +40,7 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
               ) : (
                 <>
                   <p className="m-0">{sentence(data.reason)}</p>
-                  <p className="m-0">{second(data.reason)}</p>
+                  <p className="m-0">{second(data.reason_kind)}</p>
                 </>
               )}
             </div>
@@ -54,14 +55,14 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
   )
 }
 
-/** The second paragraph, by what OCW could not see (design review N2): who to ask, and where to declare the answer. */
-function second(reason: string | null): ReactNode {
-  const r = (reason ?? '').toLowerCase()
+/** The second paragraph, by what OCW could not see (design review N2): who to ask, and where to declare the answer. The server sends the kind as a code. */
+function second(kind: StorageView['reason_kind']): ReactNode {
   const record = <>declare it in <strong className="text-text">Settings &gt; Storage</strong>.</>
-  if (r.includes('could not finish') || r.includes('no check has finished') || r.includes('no fresh check')) return <>Run <strong className="text-text">Check storage now</strong> in System health. If it keeps failing, download the diagnostics file in System health and send it to support.</>
-  if (r.includes('network')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check with whoever runs the storage server. If it encrypts the data, {record}</>
-  if (r.includes('container')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check the host that runs the container. If it encrypts the disk, {record}</>
-  return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials, so whether the host encrypts the disk matters. Check with whoever runs the host. If it encrypts the disk, {record}</>
+  const facts = "The archive holds people's names, sign-in history and the stored Okta and OPA credentials."
+  if (kind === 'unfinished') return <>Run <strong className="text-text">Check storage now</strong> in System health. If it keeps failing, download the diagnostics file in System health and send it to support.</>
+  if (kind === 'network') return <>{facts} Check with whoever runs the storage server. If it encrypts the data, {record}</>
+  if (kind === 'container') return <>{facts} Check the host that runs the container. If it encrypts the disk, {record}</>
+  return <>{facts.replace('.', ', so whether the host encrypts the disk matters.')} Check with whoever runs the host. If it encrypts the disk, {record}</>
 }
 
 /** The reason as sentences: "this is a virtual machine; encryption by the host cannot be seen from inside it" becomes two. */

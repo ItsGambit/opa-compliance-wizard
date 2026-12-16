@@ -555,6 +555,7 @@ def test_fable_1_when_the_file_cannot_be_moved_nothing_is_audited_or_alerted_and
     import shutil
     monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
     monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))      # and it cannot be moved either
     with pytest.raises(ss.PolicyError) as e:
         cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
     assert e.value.reason == "policy_unmovable" and "Nothing was changed" in str(e.value)
@@ -696,8 +697,6 @@ def test_d1_the_payload_carries_no_declarer_and_no_changer_and_the_sentences_car
     assert "a@example.com" not in text and "declared_by" not in text and "changed_by" not in text
     for item in payload["health"]:
         assert "2026" not in (item["reading"] or "") + (item["what_to_do"] or "") + (item.get("what_to_do_here") or "")
-    enc = [i for i in payload["health"] if i["key"] == "storage.encryption"][0]
-    assert "declare it" not in enc["what_to_do_here"] or "below" in enc["what_to_do_here"]
 
 
 def test_d1_the_settings_page_gets_its_own_wording_from_the_server(world):
@@ -706,3 +705,78 @@ def test_d1_the_settings_page_gets_its_own_wording_from_the_server(world):
     item = ss.health_items(st)[0]
     assert item["what_to_do"] == "Check the host or provider. If it encrypts the disk, declare it in Settings > Storage."
     assert item["what_to_do_here"] == "Check the host or provider. If it encrypts the disk, declare it below."
+
+
+# ---- round 5 ---------------------------------------------------------------------------------------------------------------------------------
+
+def test_r4_1_a_file_that_cannot_be_linked_or_copied_is_moved_aside_instead(world, monkeypatch):
+    import shutil
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    cli = _cli_state(world)
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))     # fs.protected_hardlinks
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))      # the file is not readable by this account
+    cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    kept = [p for p in os.listdir(world.dir) if ".unreadable-" in p]
+    assert len(kept) == 1 and (world.dir / kept[0]).read_bytes() == b"{not json"
+    assert json.loads(path.read_text())["require"]["on"] is False
+    assert [a for a in actions(world) if a.startswith("storage.") and a != "storage.policy_unreadable"] == ["storage.policy_moved_aside", "storage.requirement_changed"]
+
+
+def test_r4_2_when_the_move_back_fails_the_message_names_the_kept_file_audits_and_alerts(world, monkeypatch, capsys):
+    import shutil
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    cli = _cli_state(world)
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(cli, "_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    real_rename = os.rename
+    calls = []
+
+    def rename(src, dst, *a, **k):
+        calls.append(src)
+        if len(calls) > 1:                                   # the move aside works; the move back does not
+            raise PermissionError(13, "Permission denied")
+        return real_rename(src, dst, *a, **k)
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(ss.PolicyError) as e:
+        cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    kept = [p for p in os.listdir(world.dir) if ".unreadable-" in p]
+    assert len(kept) == 1 and kept[0] in str(e.value) and "no longer required" in str(e.value) and "Nothing was changed" not in str(e.value)
+    assert "storage.policy_moved_aside" in actions(world)
+    assert any(k == "storage_requirement_off" for k, _t in world.alerts)
+
+
+def test_r4_related_the_server_alerts_when_the_requirement_goes_off_because_the_file_is_gone(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
+    st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
+    world.alerts.clear()
+    os.unlink(world.dir / "storage_policy.json")
+    st._policy_cache = (None, None)
+    assert st.policy()["require"]["on"] is False
+    assert [k for k, _t in world.alerts] == ["storage_requirement_off"]
+
+
+def test_r4_m1_mixed_with_only_unexamined_paths_gets_the_ask_and_declare_advice_not_the_not_encrypted_advice(world):
+    st = world.state
+    row = lambda kind, status, **kw: {"kind": kind, "required": True, "mount": "/", "fstype": "ext4", "chain": ["ext4", "sda2"], "status": status, **kw}
+    st.record({**reading("cant_tell", clock=world.clock), "mixed": True, "paths": [row("archive", "encrypted"), row("data", "encrypted"),
+                                                                                  row("settings", "cant_tell", reason="this is network storage (nfs4)")]})
+    item = ss.health_items(st)[0]
+    assert item["state"] == "unknown"
+    assert item["what_to_do"] == ("The settings file holds the password that opens the stored credentials. Check the storage server's encryption, then declare it in Settings > Storage."
+                                  " If it does not encrypt it, move the settings file to the encrypted disk.")
+    assert item["what_to_do_here"].endswith("declare it below. If it does not encrypt it, move the settings file to the encrypted disk.")
+
+
+def test_r4_low_the_untick_text_is_in_the_future_tense_and_the_ok_declaration_has_no_filler_advice_and_the_payload_has_a_reason_code(world):
+    assert ss.stop_text({"effective": "declared", "detected_status": "cant_tell"}, False).startswith("Once declarations are not accepted, this storage counts as not encrypted")
+    st = world.state
+    st.record(reading("cant_tell", reason="the check could not finish (zfs did not answer in time)", clock=world.clock))
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
+    assert ss.health_items(st)[0]["what_to_do"] is None
+    from server import serve
+    assert serve._storage_payload(st, "s1")["reason_kind"] == "unfinished"
+    assert ss.reason_kind("this is a virtual machine; x") == "vm" and ss.reason_kind("this is network storage (nfs4)") == "network" and ss.reason_kind("nothing") is None

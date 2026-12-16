@@ -34,6 +34,7 @@ export function stopText(view: Pick<StorageView, 'effective' | 'detected_status'
   const lead = declared ? 'This storage is declared encrypted, and this setting does not accept declarations, so'
     : view.detected_status === 'not_encrypted' ? 'This storage is not encrypted, so' : "OCW can't tell whether this storage is encrypted, so"
   const tail = declared ? 'To start them again, accept declarations or turn this off.' : 'To start them again, declare platform encryption or turn this off.'
+  if (declared && !turningOn) return `Once declarations are not accepted, this storage counts as not encrypted, so syncs, scans, CSV imports and evidence package builds stop straight away. Reading the archive, Settings and upgrades keep working. ${tail}`
   return `${lead} ${turningOn ? 'turning this on stops' : 'this change stops'} syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. ${tail}`
 }
 
@@ -198,7 +199,7 @@ export function StorageSection() {
             <AlertDialog.Title className="text-sm font-semibold text-text">Stop syncs, scans, imports and package builds now?</AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-xs leading-relaxed text-text-dim">{stopText(data, !requireOn)}</AlertDialog.Description>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
-              <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => stopPrompt && save.mutate(stopPrompt)}>{requireOn ? 'Stop them' : 'Turn on and stop them'}</button>
+              <button type="button" className="btn-danger max-sm:min-h-11" disabled={save.isPending} onClick={() => stopPrompt && save.mutate(stopPrompt)}>{requireOn ? 'Stop them' : 'Turn on and stop them'}</button>
               <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">{requireOn ? 'Keep accepting declarations' : 'Keep it off'}</button></AlertDialog.Cancel>
             </div>
           </AlertDialog.Content>

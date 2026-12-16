@@ -11,6 +11,8 @@ export interface StoragePath {
   status: Exclude<StorageStatus, 'declared' | 'checking'>
   method: string | null
   reason: string | null
+  /** Why OCW can't tell, as a code the screens choose wording by. */
+  reason_kind?: 'vm' | 'network' | 'container' | 'unfinished' | null
   cipher?: string[]
 }
 
@@ -35,6 +37,8 @@ export interface StorageView {
   detected_label: string
   method: string | null
   reason: string | null
+  /** Why OCW can't tell, as a code the screens choose wording by. */
+  reason_kind?: 'vm' | 'network' | 'container' | 'unfinished' | null
   mixed: boolean
   source: 'app' | 'root' | 'app+root' | 'disagree' | null
   /** Why a root reading that exists was not used: older than 30 hours or dated in the future, about other paths than this check, or a check that could not finish. */

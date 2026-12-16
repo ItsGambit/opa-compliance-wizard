@@ -95,7 +95,7 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
     return (
       <div className="flex flex-col gap-3">
         <nav aria-label="Breadcrumb" className="text-sm"><button type="button" className="font-medium text-accent-text underline underline-offset-2" onClick={onBack}>Change history</button></nav>
-        <div className="card p-4 text-sm text-loss" role="alert">{(q.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load this object’s history.'} It is older than the history OCW keeps, or in another environment.</div>
+        <div className="card p-4 text-sm text-loss" role="alert">{(q.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load this object’s history.'}{(q.error as { status?: number } | null)?.status === 404 ? ' It is older than the history OCW keeps, or in another environment.' : ''}</div>
       </div>
     )
   }
