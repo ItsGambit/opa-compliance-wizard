@@ -262,6 +262,7 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
         hit(row)                                    # warm-up: lazy imports and first-use files are not leaks
     time.sleep(0.3)
     base_files = _settled(audit_store.open_file_count, 0, timeout=0.2)
+    base_fds = leakdump.fd_table()                  # the table itself, so a failure shows WHICH descriptors are new, not only how many
     base_threads = threading.active_count()
     gc.collect()
     gc.disable()
@@ -278,7 +279,7 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
         tracemalloc.stop()
         gc.enable()
     assert 500 not in codes
-    assert files <= base_files + 8, (files, base_files, leakdump.state())
+    assert files <= base_files + 8, (files, base_files, leakdump.fd_diff(base_fds), leakdump.state())
     assert threads <= base_threads + 3, (threads, base_threads, leakdump.state())
     assert grown < 20 * 1024 * 1024, grown
 
