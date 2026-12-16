@@ -1969,6 +1969,17 @@ def test_a_session_on_a_deleted_environment_is_no_active_environment(matrix_serv
     assert resp.status_code == 409 and "No active environment" in resp.json()["error"]
 
 
+def test_the_model_routes_say_why_when_no_environment_is_active(matrix_server):
+    """5.70.0: the 409 of both model routes carries a reason the page can tell apart from "the job is not done"."""
+    base_url, serve = matrix_server
+    _seed_owner_a_with_session(serve)
+    with serve._sessions_lock:
+        serve._sessions[OWNER_A]["env_id"] = "gone"
+    for path in ("/api/access/model", "/api/access/bootstrap/result"):
+        resp = requests.get(base_url + path, headers=_who(OWNER_A), timeout=10)
+        assert resp.status_code == 409 and resp.json()["reason"] == "no_active_environment", path
+
+
 def test_permissions_are_listed_only_for_rows_the_caller_can_address(matrix_server):
     base_url, serve = matrix_server
     _seed_owner_a_with_session(serve)  # A's private "dev"

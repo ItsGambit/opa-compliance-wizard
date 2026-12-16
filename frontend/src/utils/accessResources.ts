@@ -2,6 +2,7 @@ import type { AccessPolicy, NamedRef, NotNamedRow, PolicyRule, ResolvedRow, Reso
 import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
+import { conditionVerdict, type ConditionVerdict } from './conditionVerdict'
 import { ruleNotNamed, ruleRows, ruleStanding, setServerNames, visibleToPerson } from './ruleResources'
 
 /** The Access Explorer shows access RESOURCE-first: one row per resource
@@ -73,6 +74,23 @@ export interface AccessResource {
   labelScope: boolean
   /** The policy's resource group (for the "How they get it" line). */
   policyResourceGroups: string[]
+  /** 5.70.0: a Not-named or standing row (no page of its own). */
+  notNamed: boolean
+  /** 5.70.0: each way in (one per policy rule), with its policy's resource group, whether the rule reaches it by label across the team, and whether the policy is active. */
+  ways: Way[]
+  /** 5.70.0: what the conditions of the active ways in add up to. */
+  verdict: ConditionVerdict
+  /** 5.70.0: in effect, not in effect (every policy behind it is inactive), not named, or not found in any project. */
+  status: 'in_effect' | 'not_in_effect' | 'not_named' | 'not_found'
+}
+
+export interface Way {
+  policy: AccessPolicy
+  rule: PolicyRule
+  groups: NamedRef[]
+  policyResourceGroup: string | null
+  labelScope: boolean
+  active: boolean
 }
 
 /** Database and Active Directory access rules are selectors (connections or
@@ -246,6 +264,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
         item = {
           key, typeId, typeLabel, name, hint, resolution: res, lines: [], actions: [], conditions: [], risky: false, inactiveOnly: false, viaNames: [], policyNames: [], selectors: [],
           unresolvedReasons: [], scopes: [], scopeServers: [], scopeNotes: [], uncounted: res.kind === 'resolved' ? isUncounted(res) || notInGroup : true, labelScope: false, policyResourceGroups: [],
+          notNamed: res.kind !== 'resolved', ways: [], verdict: conditionVerdict([]), status: 'in_effect',
           ownerText: res.kind === 'resolved' ? ownerTextOf(res) : undefined,
           noAccess: res.kind === 'resolved' ? noAccessNote(res, options.memberIds ? !notInGroup : undefined) : undefined,
         }
@@ -271,6 +290,9 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     item.actions = unique(item.lines.flatMap(l => describeActions(l.rule)))
     item.conditions = unique(item.lines.flatMap(l => l.rule.conditions.map(describeCondition)))
     item.inactiveOnly = item.lines.length > 0 && item.lines.every(l => l.inactive)
+    item.ways = item.lines.map(l => ({ policy: l.policy, rule: l.rule, groups: l.groups, policyResourceGroup: l.policy.resource_group?.name ?? null, labelScope: item.labelScope, active: !l.inactive }))
+    item.verdict = conditionVerdict(item.lines.map(l => ({ policy: l.policy, rule: l.rule, inactive: l.inactive })))
+    item.status = item.resolution.kind !== 'resolved' ? 'not_named' : item.resolution.missing ? 'not_found' : item.inactiveOnly ? 'not_in_effect' : 'in_effect'
     item.risky = item.lines.some(l => !l.inactive && !ruleHasApprovalOrMfa(l.rule))
     item.viaNames = unique(item.lines.flatMap(l => l.groups.map(g => g.name)))
     item.policyNames = unique(item.lines.map(l => l.policy.name))

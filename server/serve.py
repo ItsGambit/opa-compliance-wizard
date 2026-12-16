@@ -3463,7 +3463,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not engine.environment_owner(environment_id)[0]:
             # The session's environment was deleted under it: that is "no
             # active environment", not a permission refusal.
-            self._send_json(409, {"error": "No active environment configured. Use the gear menu to set one up."})
+            self._send_json(409, {"error": "No active environment configured. Use the gear menu to set one up.", "reason": "no_active_environment"})
             return True
         for capability in capabilities:
             if not engine.shared_capability_allowed(environment_id, engine_owner, capability,
@@ -6166,7 +6166,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # 5.51.0: the stored OPA scan (memory, else the local archive) with when it was read, so the Access Explorer
                 # opens at once after a restart. 404 no_scan only when no scan has ever been stored for this environment.
                 if not local_env_id:
-                    return self._send_json(409, {"error": "No active environment."})
+                    return self._send_json(409, {"error": "No active environment.", "reason": "no_active_environment"})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 view = _access_model_view(local_env_id)
@@ -6193,13 +6193,13 @@ class Handler(SimpleHTTPRequestHandler):
 
             if path == "/api/access/bootstrap/result":
                 if not local_env_id:
-                    return self._send_json(409, {"error": "No active environment."})
+                    return self._send_json(409, {"error": "No active environment.", "reason": "no_active_environment"})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 with _access_jobs_lock:
                     job = _access_jobs.get(local_env_id)
                     if job is None or job["status"] != "done" or job.get("result") is None:
-                        return self._send_json(409, {"error": "Job is not done yet."})
+                        return self._send_json(409, {"error": "Job is not done yet.", "reason": "job_not_done"})
                     return self._send_json(200, engine.served_model(job["result"], local_env_id))
 
             if path == "/api/csv_files":
