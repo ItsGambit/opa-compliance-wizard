@@ -66,3 +66,17 @@ def fd_diff(base, now=None):
     return ("opened %d %s: [%s]; closed %d: [%s]; reused %d: [%s]; open now %d, then %d"
             % (len(added), kinds, ", ".join(f"{n}->{t}" for n, t in sorted(added.items())), len(gone), ", ".join(f"{n}->{t}" for n, t in sorted(gone.items())),
                len(changed), ", ".join(f"{n}: {a} => {b}" for n, (a, b) in sorted(changed.items())), len(now), len(base)))
+
+
+def quiet_file_count():
+    """Open descriptors of this process once this thread's archive connection is closed.
+
+    SQLite does not close a connection's descriptor at once when another connection to the same file in this process has a lock at that moment (closing any
+    descriptor of a file drops every POSIX lock the process holds on it, so SQLite parks the descriptor and closes it when the last lock is released or the last
+    connection closes). After a burst of requests a few such descriptors stay parked, about one per request that overlapped another: bounded by the burst's
+    concurrency, owned by no Python object (the interpreter lists no cursor and no open connection for them), unaffected by gc.collect(), and gone as soon as the
+    last connection closes. They are not a leak, and counting them made the guard depend on how the requests happened to overlap (29 against 20 + 8 on one CI run).
+    Closing this thread's own connection first makes the count the same whether or not they were parked; a descriptor held by anything else still shows."""
+    import audit_store
+    audit_store.close_thread_connection()
+    return audit_store.open_file_count()

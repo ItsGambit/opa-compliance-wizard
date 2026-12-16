@@ -261,7 +261,7 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
     for row in ROWS:
         hit(row)                                    # warm-up: lazy imports and first-use files are not leaks
     time.sleep(0.3)
-    base_files = _settled(audit_store.open_file_count, 0, timeout=0.2)
+    base_files = _settled(leakdump.quiet_file_count, 0, timeout=0.2)
     base_fds = leakdump.fd_table()                  # the table itself, so a failure shows WHICH descriptors are new, not only how many
     base_threads = threading.active_count()
     gc.collect()
@@ -271,7 +271,7 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
     try:
         with ThreadPoolExecutor(6) as pool:
             codes = list(pool.map(hit, ROWS * 20))
-        files = _settled(audit_store.open_file_count, base_files + 8)
+        files = _settled(leakdump.quiet_file_count, base_files + 8)
         threads = _settled(threading.active_count, base_threads + 3)
         gc.collect()
         grown = tracemalloc.get_traced_memory()[0] - before

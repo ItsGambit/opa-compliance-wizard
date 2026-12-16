@@ -11,6 +11,7 @@ and job thread left its archive-database connection open (~500 open connections 
 """
 import ast
 import gc
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,7 @@ import pytest
 import requests
 
 import audit_store
+import leakdump
 import create_secret_folders as engine
 from test_http_authz_matrix import ADMIN, ROUTES, SERVE_PY, _route_conditions, _who, matrix_server  # noqa: F401  (the fixture)
 
@@ -69,7 +71,7 @@ def test_every_get_route_leaves_no_files_or_threads(matrix_server):
     for sample in _get_routes():
         requests.get(base_url + sample, headers=headers, timeout=15)
     time.sleep(0.3)
-    base_files = _settled(audit_store.open_file_count, 0, timeout=0.2)
+    base_files = _settled(leakdump.quiet_file_count, 0, timeout=0.2)
     base_threads = threading.active_count()
     base_handles = audit_store.open_connection_count() if hasattr(audit_store, "open_connection_count") else 0
     gc.collect()
@@ -77,7 +79,7 @@ def test_every_get_route_leaves_no_files_or_threads(matrix_server):
     try:
         with ThreadPoolExecutor(CLIENT_THREADS) as pool:
             list(pool.map(lambda sample: _get(base_url + sample, headers), paths))
-        files = _settled(audit_store.open_file_count, base_files + FD_BUDGET)
+        files = _settled(leakdump.quiet_file_count, base_files + FD_BUDGET)
         threads = _settled(threading.active_count, base_threads + THREAD_BUDGET)
         handles = audit_store.open_connection_count() if hasattr(audit_store, "open_connection_count") else 0
     finally:
@@ -193,3 +195,19 @@ def test_the_health_check_warns_when_files_run_short(tmp_path, monkeypatch):
     mon.register_provider("open_fds", lambda: 10)
     mon._minute_tier(1_000_060.0)
     assert mon._items["process.open_files"]["state"] == "ok"
+
+
+def test_quiet_file_count_closes_this_threads_connection_but_still_shows_a_real_leak(tmp_audit_store):
+    """The measure the guards use: this thread's own archive connection is closed first (so SQLite's parked descriptors are released), and a descriptor
+    held by anything else still counts."""
+    audit_store.run_migrations()
+    audit_store._get_connection().execute("select 1").fetchall()
+    with_conn = audit_store.open_file_count()
+    quiet = leakdump.quiet_file_count()
+    assert quiet < with_conn                                   # the connection's descriptor is gone
+    held = [os.open(os.devnull, os.O_RDONLY) for _ in range(12)]
+    try:
+        assert leakdump.quiet_file_count() >= quiet + 12       # a real leak is not hidden
+    finally:
+        for fd in held:
+            os.close(fd)
