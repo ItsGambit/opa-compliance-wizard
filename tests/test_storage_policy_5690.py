@@ -150,7 +150,7 @@ def test_requirement_gate(world):
     for op, verb in [("sync", "sync"), ("scan", "scan"), ("import", "import"), ("package", "build the package")]:
         b = st.blocked(op, "manual", "a@example.com", "s1")
         assert b["message"] == ("Not started: this server requires encrypted storage. Storage is Not encrypted, so OCW didn't %s. Nothing was read "
-                                "or stored. An administrator can fix the storage, record platform encryption, or turn off the requirement in "
+                                "or stored. An administrator can fix the storage, declare platform encryption, or turn off the requirement in "
                                 "Settings > Storage." % verb)
     n = len([a for a in world.audit if a[0] == "storage.blocked"])
     assert n == 4
@@ -493,7 +493,7 @@ def test_design_h2_h3_h4_the_health_wording(world):
     st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
     req = [i for i in ss.health_items(st) if i["key"] == "storage.requirement"][0]
     assert req["reading"] == "On. Syncs, scans, CSV imports and evidence package builds are stopped because OCW can't tell whether the storage is encrypted."
-    assert req["what_to_do"] == "To start them again, fix the storage, record platform encryption in Settings > Storage, or turn off Require encrypted storage."
+    assert req["what_to_do"] == "To start them again, fix the storage, declare platform encryption in Settings > Storage, or turn off Require encrypted storage."
     st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
     req = [i for i in ss.health_items(st) if i["key"] == "storage.requirement"][0]
     assert req["state"] == "ok" and req["reading"] == "On. Storage shows as encrypted, so syncs, scans, imports and evidence package builds run."
@@ -505,7 +505,7 @@ def test_design_h4_the_stop_texts_for_each_state(world):
     with pytest.raises(ss.PolicyError) as e:
         st.validate("require", {"on": True})
     assert str(e.value) == ("OCW can't tell whether this storage is encrypted, so turning this on stops syncs, scans, CSV imports and evidence package builds "
-                            "straight away. Reading the archive, Settings and upgrades keep working. To start them again, record platform encryption or turn this off.")
+                            "straight away. Reading the archive, Settings and upgrades keep working. To start them again, declare platform encryption or turn this off.")
     st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
     with pytest.raises(ss.PolicyError) as e:
         st.validate("require", {"on": True, "accept_declared": False})
@@ -552,7 +552,9 @@ def test_fable_1_when_the_file_cannot_be_moved_nothing_is_audited_or_alerted_and
     path.write_bytes(b"{not json")
     cli = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None,
                           audit_fn=lambda a, d, e=None, s=None: world.audit.append((a, d, e, s)), alert_fn=lambda k, t: world.alerts.append((k, t)))
-    monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    import shutil
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
     with pytest.raises(ss.PolicyError) as e:
         cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
     assert e.value.reason == "policy_unmovable" and "Nothing was changed" in str(e.value)
@@ -602,7 +604,7 @@ def test_n3_n6_n7_mixed_is_unknown_unless_a_path_is_not_encrypted_and_the_untick
     st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
     with pytest.raises(ss.PolicyError) as e:
         st.validate("require", {"accept_declared": False})
-    assert "To start them again, accept declarations or turn this off." in str(e.value) and "record platform encryption" not in str(e.value)
+    assert "To start them again, accept declarations or turn this off." in str(e.value) and "declare platform encryption" not in str(e.value)
 
 
 def test_r1_the_health_readings_carry_no_clock_date(world):
@@ -611,3 +613,96 @@ def test_r1_the_health_readings_carry_no_clock_date(world):
     st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True, "review_by": "2027-06-01"}, "a@example.com", "s1")
     text = ss.health_items(st)[0]["reading"]
     assert text.startswith("Declared encrypted by an administrator: ") and "2026" not in text and "December" not in text
+
+
+# ---- round 4 ---------------------------------------------------------------------------------------------------------------------------------
+
+def _cli_state(world):
+    return ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None,
+                           audit_fn=lambda a, d, e=None, s=None: world.audit.append((a, d, e, s)), alert_fn=lambda k, t: world.alerts.append((k, t)))
+
+
+def test_n1_the_original_stays_until_the_fresh_policy_replaces_it_and_the_server_never_sees_a_missing_file(world, monkeypatch):
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    seen = []
+    real_replace = os.replace
+
+    def watching(src, dst, *a, **k):
+        seen.append(os.path.lexists(path))          # the original is still there at the moment of the swap
+        return real_replace(src, dst, *a, **k)
+    monkeypatch.setattr(os, "replace", watching)
+    _cli_state(world).set_requirement({"on": False}, "cli:operator", None, via="cli")
+    assert seen and all(seen)
+    assert json.loads(path.read_text())["require"]["on"] is False
+    assert [p for p in os.listdir(world.dir) if ".unreadable-" in p]
+
+
+def test_n1_a_failed_write_leaves_the_file_as_it_was_audits_nothing_and_the_command_says_so(world, monkeypatch, capsys):
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    cli = _cli_state(world)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(cli, "_write_json", full)
+    with pytest.raises(ss.PolicyError) as e:
+        cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    assert "Nothing was changed" in str(e.value)
+    assert path.read_bytes() == b"{not json" and not [p for p in os.listdir(world.dir) if ".unreadable-" in p]    # our copy is removed again
+    assert [a for a in actions(world) if a != "storage.policy_unreadable"] == [] and world.alerts == []
+    from server.updater import __main__ as updater_cli
+    monkeypatch.setattr(updater_cli, "_storage_state", lambda: cli)
+    assert updater_cli.main(["storage", "require", "off"]) != 0
+    assert "Nothing was changed" in capsys.readouterr().err
+
+
+def test_n2_n3_a_reading_dated_in_the_future_ages_out_and_is_never_confirmed_by_root(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
+    world.clock.t -= 48 * 3600                                              # the clock is corrected backwards
+    v = st.view()
+    assert v["detected_status"] == "cant_tell" and "over 12 hours" in v["reason"]
+    world.clock.t += 48 * 3600
+    st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
+    st.record(reading("cant_tell", failed=True, reason="the check could not finish (x)", clock=world.clock))
+    world.clock.t -= 48 * 3600
+    assert st.view()["detected_status"] == "cant_tell" and "over 24 hours" in st.view()["reason"]
+
+
+def test_n3_a_reading_that_aged_out_is_not_called_confirmed_by_the_root_updater(tmp_path):
+    clock = Clock()
+    state = ss.StorageState(str(tmp_path), lambda: {}, clock=clock, root_uid=None)
+    paths = [{"kind": "data", "required": True, "mount": "/", "fstype": "ext4", "status": "cant_tell"}]
+    state.record({**reading("encrypted", clock=clock), "paths": [dict(paths[0], status="encrypted")]})
+    clock.t += 3600
+    state.record({**reading("cant_tell", failed=True, reason="the check could not finish (x)", clock=clock), "paths": paths})
+    clock.t += 25 * 3600
+    (tmp_path / "upgrade").mkdir(exist_ok=True)
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("cant_tell", clock=clock), "paths": paths}))
+    os.utime(tmp_path / "upgrade" / "storage-status.json", None)
+    v = state.view()
+    assert v["detected_status"] == "cant_tell" and v["source"] != "app+root"
+
+
+def test_d1_the_payload_carries_no_declarer_and_no_changer_and_the_sentences_carry_no_date(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
+    st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
+    from server import serve
+    payload = serve._storage_payload(st, "s1")
+    text = json.dumps(payload)
+    assert "a@example.com" not in text and "declared_by" not in text and "changed_by" not in text
+    for item in payload["health"]:
+        assert "2026" not in (item["reading"] or "") + (item["what_to_do"] or "") + (item.get("what_to_do_here") or "")
+    enc = [i for i in payload["health"] if i["key"] == "storage.encryption"][0]
+    assert "declare it" not in enc["what_to_do_here"] or "below" in enc["what_to_do_here"]
+
+
+def test_d1_the_settings_page_gets_its_own_wording_from_the_server(world):
+    st = world.state
+    st.record(reading("cant_tell", reason="this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it", clock=world.clock))
+    item = ss.health_items(st)[0]
+    assert item["what_to_do"] == "Check the host or provider. If it encrypts the disk, declare it in Settings > Storage."
+    assert item["what_to_do_here"] == "Check the host or provider. If it encrypts the disk, declare it below."

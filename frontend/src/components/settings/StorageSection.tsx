@@ -33,17 +33,8 @@ export function stopText(view: Pick<StorageView, 'effective' | 'detected_status'
   const declared = view.effective === 'declared'
   const lead = declared ? 'This storage is declared encrypted, and this setting does not accept declarations, so'
     : view.detected_status === 'not_encrypted' ? 'This storage is not encrypted, so' : "OCW can't tell whether this storage is encrypted, so"
-  const tail = declared ? 'To start them again, accept declarations or turn this off.' : 'To start them again, record platform encryption or turn this off.'
+  const tail = declared ? 'To start them again, accept declarations or turn this off.' : 'To start them again, declare platform encryption or turn this off.'
   return `${lead} ${turningOn ? 'turning this on stops' : 'this change stops'} syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. ${tail}`
-}
-
-/** The server words its advice for every screen ("record that in Settings > Storage"); on this page the form is right here, so the advice points at it (design review M11). */
-export function forSettings(text: string | null | undefined): string {
-  return (text ?? '')
-    .replace('record platform encryption in Settings > Storage, or turn off Require encrypted storage', 'record platform encryption above, or untick Require encrypted storage')
-    .replace(/record (?:that|it) in Settings > Storage/g, 'declare it below')
-    .replace('record platform encryption in Settings > Storage', 'declare platform encryption below')
-    .replace('Confirm it in Settings > Storage.', 'Confirm or remove it below.')
 }
 
 /** The sentence over a detected "not encrypted" (the whole system, or just some of the required paths). */
@@ -102,6 +93,7 @@ export function StorageSection() {
     : !confirmed ? 'Tick the box to confirm you have checked.' : null
   const requireOn = data.require.on
   const requireItem = data.health.find(h => h.key === 'storage.requirement')
+  const dueHere = !!data.declaration && data.declaration.review !== 'ok'
   const turnOn = (on: boolean, accept: boolean) => {
     const change: StorageChange = { kind: 'require', on, accept_declared: accept }
     if (on && !passes(data, accept)) setStopPrompt({ ...change, confirm_stop: true })
@@ -111,9 +103,11 @@ export function StorageSection() {
 
   return (
     <div className="flex max-w-4xl flex-col gap-5">
-      <Note tone={status?.state === 'warning' || status?.state === 'critical' ? 'warn' : 'info'}>
+      {/* A declaration that is due (or whose detection changed) has its own amber note in the card below, next to the buttons it refers to: the top note then
+          carries only the reading, in the neutral tone, so the warning appears once. */}
+      <Note tone={!dueHere && (status?.state === 'warning' || status?.state === 'critical') ? 'warn' : 'info'}>
         {status?.reading}
-        {status?.what_to_do && <> {forSettings(status.what_to_do)}</>}
+        {status?.what_to_do_here && !dueHere && <> {status.what_to_do_here}</>}
       </Note>
 
       <div className="card p-5">
@@ -141,7 +135,7 @@ export function StorageSection() {
             {data.declaration.review === 'detection_changed' && <Note tone="warn">OCW now finds no encryption under the archive (it could not tell before). Check the declaration.</Note>}
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'confirm' })}>Confirm for 12 more months</button>
-              <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} onClick={() => setRemovePrompt(true)}>Remove declaration</button>
+              <button type="button" className="btn-danger-outline max-sm:min-h-11" disabled={save.isPending} onClick={() => setRemovePrompt(true)}>Remove declaration</button>
             </div>
           </>
         ) : !canDeclare ? (
@@ -193,7 +187,7 @@ export function StorageSection() {
           <input type="checkbox" checked={data.require.accept_declared} disabled={save.isPending} onChange={e => (requireOn ? turnOn(true, e.target.checked) : save.mutate({ kind: 'require', accept_declared: e.target.checked }))} className="mt-1" />
           <span>Accept a declaration as encrypted</span>
         </label>
-        {requireOn && requireItem && <div className="mt-3"><Note tone={requireItem.state === 'ok' ? 'info' : 'warn'}>{requireItem.reading}{requireItem.what_to_do ? <> {forSettings(requireItem.what_to_do)}</> : null}</Note></div>}
+        {requireOn && requireItem && <div className="mt-3"><Note tone={requireItem.state === 'ok' ? 'info' : 'warn'}>{requireItem.reading}{requireItem.what_to_do ? <> {requireItem.what_to_do_here ?? requireItem.what_to_do}</> : null}</Note></div>}
         <p className="mb-0 mt-3 max-w-[78ch] text-xs text-text-faint">If you lose your sign-in while this is on, an operator can turn it off on the server with <code>sudo ocw-updater storage require off</code>. It is written to the audit log.</p>
       </div>
 
@@ -221,7 +215,7 @@ export function StorageSection() {
               {requireOn && !passes({ effective: data.detected_status }, data.require.accept_declared) ? ' Encrypted storage is required, so syncs, scans, imports and package builds stop.' : ''}
             </AlertDialog.Description>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
-              <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'remove' })}>Remove declaration</button>
+              <button type="button" className="btn-danger max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'remove' })}>Remove declaration</button>
               <AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Keep declaration</button></AlertDialog.Cancel>
             </div>
           </AlertDialog.Content>

@@ -95,7 +95,7 @@ export function ObjectHistory({ environment, object, version, onBack }: { enviro
     return (
       <div className="flex flex-col gap-3">
         <nav aria-label="Breadcrumb" className="text-sm"><button type="button" className="font-medium text-accent-text underline underline-offset-2" onClick={onBack}>Change history</button></nav>
-        <div className="card p-4 text-sm text-loss" role="alert">{(q.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load this object’s history.'} It may be older than the history OCW keeps, or in another environment.</div>
+        <div className="card p-4 text-sm text-loss" role="alert">{(q.error as Error & { body?: ApiErrorBody })?.message ?? 'Could not load this object’s history.'} It is older than the history OCW keeps, or in another environment.</div>
       </div>
     )
   }
@@ -226,7 +226,7 @@ function EventsCard({ version, noun }: { version: HistoryVersion; noun: string }
       {version.events.length > 0 && (
         <>
           {(outside || elsewhere) && (
-            <p className="mt-1 text-xs text-text-faint">Events up to 5 minutes outside the window are listed too, marked as before or after it, because Okta’s event time and OCW’s read time can differ. They are not in the count above.{elsewhere ? ' An event that falls inside another change’s window is marked as probably belonging to that change and is counted there.' : ''}</p>
+            <p className="mt-1 text-xs text-text-faint">Events up to 5 minutes outside the window are listed too, marked as before or after it, because Okta’s event time and OCW’s read time can differ. They are not in the count above.{elsewhere ? ' An event that also falls inside another change’s window is marked with that window and counted there.' : ''}</p>
           )}
           <div className="mt-3 overflow-x-auto" role="region" aria-label="System Log events, scrolls sideways" tabIndex={0}>
             <table className="w-full min-w-[34rem] text-left text-sm">
@@ -259,7 +259,7 @@ function noEventCard(v: HistoryVersion) {
 }
 
 function positionNote(e: HistoryEvent): string | null {
-  if (e.belongs_to) return `Probably belongs to v${e.belongs_to.number}`
+  if (e.belongs_to) return `Inside v${e.belongs_to.number}’s window`
   if (e.position === 'margin_before') return 'Just before this window'
   if (e.position === 'margin_after') return 'Just after this window'
   return null

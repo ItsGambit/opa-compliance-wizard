@@ -521,3 +521,19 @@ def test_fable_3_when_the_old_venv_cannot_be_moved_nothing_is_relaunched_or_inst
     launch.ensure_python_deps()
     assert relaunched == [] and not [c for c in ran if "pip" in str(c)]
     monkeypatch.setattr(Path, "rename", real_rename)
+
+
+def test_n4_the_pyvenv_cfg_is_read_only_as_a_small_regular_file_and_a_huge_number_is_not_a_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    (tmp_path / ".venv").mkdir()
+    cfg = tmp_path / ".venv" / "pyvenv.cfg"
+    cfg.write_text("version = 3.9.6\n")
+    assert launch._venv_cfg_version() == (3, 9, 6)
+    cfg.write_text("version = " + "9" * 5000 + ".1\n")
+    assert launch._venv_cfg_version() is None                       # no traceback on Python 3.11 and later
+    cfg.write_text("# " + "x" * 200000 + "\nversion = 3.9.6\n")
+    assert launch._venv_cfg_version() is None                       # past the size cap
+    cfg.unlink()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(cfg)
+        assert launch._venv_cfg_version() is None                   # a FIFO is not read, and does not block

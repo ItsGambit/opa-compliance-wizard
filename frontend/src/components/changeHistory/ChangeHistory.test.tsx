@@ -98,7 +98,7 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
     expect(await screen.findByText('1 event names this policy in this window, by one person.')).toBeTruthy()
     expect(screen.getByText('Just after this window')).toBeTruthy()
-    expect(screen.getByText('Probably belongs to v2')).toBeTruthy()
+    expect(screen.getByText('Inside v2’s window')).toBeTruthy()
     expect(screen.getByText(/Events up to 5 minutes outside the window are listed too/)).toBeTruthy()
   })
 })

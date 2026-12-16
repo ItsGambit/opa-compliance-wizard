@@ -588,7 +588,7 @@ def merge(app, root, root_max_age_s=ROOT_MAX_AGE_S, now=None):
     if not _same_place(app, root):                            # any root reading, whatever it says, must be about the same places
         return dict(app, source="app", root_dropped="other_place")
     if a == r:
-        out = dict(root if a == STATUS_ENCRYPTED else app, source="app+root")
+        out = dict(root if a == STATUS_ENCRYPTED else app, source="app+root" if a != STATUS_CANT else "app")   # two "can't tell" confirm nothing
         for p in out.get("paths", []):
             for rp in root.get("paths", []):
                 if rp.get("kind") == p.get("kind") and rp.get("cipher"):

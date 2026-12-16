@@ -21,7 +21,7 @@ function view(over: Partial<StorageView> = {}): StorageView {
     reason: "this is a virtual machine; encryption by the host or cloud provider can't be seen from inside it", mixed: false, source: 'app', stale: false,
     last_checked: '2026-12-15T10:00:00Z', checking: false, platform: 'linux',
     paths: [{ kind: 'archive', required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'dm-0 (LVM)', 'sda3'], status: 'cant_tell', method: null, reason: 'this is a virtual machine' }],
-    declaration: null, require: { on: false, accept_declared: true, changed_by: null, changed_at: null }, methods: METHODS, needs_acknowledgement: false,
+    declaration: null, require: { on: false, accept_declared: true, changed_at: null }, methods: METHODS, needs_acknowledgement: false,
     health: [{ key: 'storage.encryption', label: 'Encryption', state: 'warning', reading: "Can't tell. This is a virtual machine; encryption by the host or cloud provider can't be seen from inside it.", what_to_do: 'Check the host or provider. If it encrypts the disk, record that in Settings > Storage.' }],
     ...over,
   }
@@ -61,7 +61,7 @@ describe('Settings > Storage', () => {
   it('shows a declaration as a declaration, with confirm and remove, and a review warning', async () => {
     vi.mocked(saveStorageChange).mockResolvedValue(view())
     vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'declared', label: 'Declared encrypted', declaration: {
-      method_kind: 'host', method_label: 'Host or hypervisor encrypts the virtual disk', note: 'Host drive uses BitLocker.', declared_by_email: 'admin@example.com',
+      method_kind: 'host', method_label: 'Host or hypervisor encrypts the virtual disk', note: 'Host drive uses BitLocker.',
       declared_at: '2026-12-01T10:00:00Z', review_by: '2026-12-10', detected_status_at_declaration: 'cant_tell', review: 'due' } }))
     renderWithClient(<StorageSection />)
     expect(await screen.findByText(/Declaration due for review since .*Confirm or remove it below\./)).toBeTruthy()
@@ -99,7 +99,7 @@ describe('the first sign-in dialog', () => {
     vi.mocked(acknowledgeStorage).mockResolvedValue(view({ needs_acknowledgement: false }))
     renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
     const dialog = await screen.findByRole('alertdialog', { name: "OCW can't tell whether this server's storage is encrypted" })
-    expect(within(dialog).getByText(/If it encrypts the disk, record that in/)).toBeTruthy()
+    expect(within(dialog).getByText(/If it encrypts the disk, declare it in/)).toBeTruthy()
     expect(within(dialog).getByText("This is a virtual machine. Encryption by the host or cloud provider can't be seen from inside it.")).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'I understand' }))
     await waitFor(() => expect(acknowledgeStorage).toHaveBeenCalledTimes(1))
@@ -152,17 +152,36 @@ describe('the Supported platforms link on a declined upgrade', () => {
 })
 
 describe('round 3 copy and behaviour', () => {
-  it('on the Settings page the advice points at the form on the page', async () => {
-    const { forSettings } = await import('./settings/StorageSection')
-    expect(forSettings('Check the host or provider. If it encrypts the disk, record that in Settings > Storage.')).toBe('Check the host or provider. If it encrypts the disk, declare it below.')
-    expect(forSettings('To start them again, fix the storage, record platform encryption in Settings > Storage, or turn off Require encrypted storage.')).toBe('To start them again, fix the storage, record platform encryption above, or untick Require encrypted storage.')
-    expect(forSettings('Declaration due for review since 1 June 2027. Confirm it in Settings > Storage.')).toContain('Confirm or remove it below.')
+  it('on the Settings page the advice is the wording the server sends for it, and a due declaration is warned about once', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'declared', label: 'Declared encrypted', declaration: {
+      method_kind: 'host', method_label: 'Host or hypervisor encrypts the virtual disk', note: 'Host drive uses BitLocker.',
+      declared_at: '2026-12-01T10:00:00Z', review_by: '2026-12-10', detected_status_at_declaration: 'cant_tell', review: 'due' },
+    health: [{ key: 'storage.encryption', label: 'Encryption', state: 'warning', reading: 'Declared encrypted by an administrator.', what_to_do: 'Declaration due for review. Confirm or remove it in Settings > Storage.', what_to_do_here: 'Declaration due for review. Confirm or remove it below.' }] }))
+    const { container } = renderWithClient(<StorageSection />)
+    await screen.findByText('Host drive uses BitLocker.')
+    expect(container.textContent).not.toContain('in Settings > Storage')
+    expect(container.textContent?.match(/Confirm or remove it below/g)).toHaveLength(1)     // the in-card note only
+  })
+
+  it('shows the server wording for this page under a can\'t-tell reading', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ health: [{ key: 'storage.encryption', label: 'Encryption', state: 'unknown', reading: "Can't tell.", what_to_do: 'Check the host. If it encrypts the disk, declare it in Settings > Storage.', what_to_do_here: 'Check the host. If it encrypts the disk, declare it below.' }] }))
+    renderWithClient(<StorageSection />)
+    expect(await screen.findByText(/declare it below\./)).toBeTruthy()
+  })
+
+  it('a check that could not finish sends the administrator to System health, and says what sending the diagnostics means', async () => {
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason: 'the check could not finish (zfs did not answer in time)' }))
+    renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).toContain('download the diagnostics file in System health and send it to support')
+    expect(within(dialog).getByRole('button', { name: 'Open System health' })).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: 'Open storage settings' })).toBeNull()
   })
 
   it('the untick-accept prompt does not ask for a declaration and offers to keep accepting them', async () => {
     const { stopText } = await import('./settings/StorageSection')
     expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).toContain('To start them again, accept declarations or turn this off.')
-    expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).not.toContain('record platform encryption')
+    expect(stopText({ effective: 'declared', detected_status: 'cant_tell' }, false)).not.toContain('declare platform encryption')
   })
 
   it('the first-sign-in dialog changes its second paragraph with what OCW could not see', async () => {

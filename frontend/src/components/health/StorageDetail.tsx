@@ -67,7 +67,7 @@ export function StorageDetail() {
   })
   return (
     <details className="mt-2 text-[0.8125rem]" data-testid="storage-detail">
-      <summary className="cursor-pointer font-medium text-accent-text underline underline-offset-2">Storage details and what this covers</summary>
+      <summary className="cursor-pointer font-medium text-accent-text underline underline-offset-2 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">Storage details and what this covers</summary>
       <div className="mt-2 flex max-w-[78ch] flex-col gap-3">
         {isError || !data ? <p className="m-0 text-text-dim">The details could not be loaded.</p> : (
           <>

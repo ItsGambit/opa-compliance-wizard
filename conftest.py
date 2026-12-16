@@ -304,3 +304,8 @@ def _settle_history_derives():
     end = time.monotonic() + 15
     while getattr(serve, "_history_derives", None) and time.monotonic() < end:
         time.sleep(0.02)
+    left = getattr(serve, "_history_derives", None)
+    if left:
+        stuck = sorted(str(x) for x in left)
+        left.clear()                       # do not make every later test in this worker wait 15 s again
+        pytest.fail("a Change history derive was still running 15 s after the test ended (environment ids: %s)" % ", ".join(stuck), pytrace=False)

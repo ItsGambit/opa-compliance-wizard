@@ -35,6 +35,7 @@ Usage:
 
 import argparse
 import os
+import stat
 import re
 import platform
 import shutil
@@ -260,16 +261,28 @@ def _venv_version(python):
 def _venv_cfg_version():
     """The Python version a virtual environment records in its pyvenv.cfg ("version = 3.9.6"), for when its interpreter cannot be run (a dangling link,
     an uninstalled Python)."""
+    cfg = VENV_DIR / "pyvenv.cfg"
     try:
-        text = (VENV_DIR / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")[:16384]
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(str(cfg), flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):        # a FIFO or a device is never read (it could block)
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                text = fh.read(65536).decode("utf-8", errors="replace")      # at most 64 KB of a file that is a few lines long
+        finally:
+            os.close(fd)
     except OSError:
         return None
     for line in text.splitlines():
         key, sep, value = line.partition("=")
         if sep and key.strip() in ("version", "version_info"):
-            m = re.match(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?", value)
+            m = re.match(r"^\s*(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?(?!\d)", value)       # digits capped: a huge number is not a version
             if m:
-                return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+                try:
+                    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+                except ValueError:
+                    return None
     return None
 
 

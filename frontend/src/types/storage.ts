@@ -18,14 +18,15 @@ export interface StorageDeclaration {
   method_kind: StorageMethodKind
   method_label: string
   note: string
-  declared_by_email: string | null
   declared_at: string
   review_by: string
   detected_status_at_declaration: string | null
   review: 'ok' | 'due' | 'detection_changed'
 }
 
-export interface StorageHealthItem { key: string; label: string; state: string; reading: string; what_to_do: string | null }
+export interface StorageHealthItem { key: string; label: string; state: string; reading: string; what_to_do: string | null
+  /** The same advice worded for the Settings > Storage page itself, where the form is on the page. */
+  what_to_do_here?: string | null }
 
 export interface StorageView {
   effective: StorageStatus
@@ -44,7 +45,7 @@ export interface StorageView {
   platform: string | null
   paths: StoragePath[]
   declaration: StorageDeclaration | null
-  require: { on: boolean; accept_declared: boolean; changed_by: string | null; changed_at: string | null }
+  require: { on: boolean; accept_declared: boolean; changed_at: string | null }
   methods: Record<StorageMethodKind, string>
   needs_acknowledgement: boolean
   health: StorageHealthItem[]

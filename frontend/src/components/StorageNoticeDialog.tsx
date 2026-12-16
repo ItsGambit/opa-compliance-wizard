@@ -20,6 +20,7 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
   const open = !!data?.needs_acknowledgement && !away
   if (!data || !open) return null
   const notEncrypted = data.effective === 'not_encrypted'
+  const unfinished = !notEncrypted && /could not finish|no check has finished|no fresh check/i.test(data.reason ?? '')      // the check itself failed: the next step is System health, not Settings
   return (
     <AlertDialog.Root open onOpenChange={o => { if (!o) setAway(true) }}>
       <AlertDialog.Portal>
@@ -45,7 +46,7 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
           </AlertDialog.Description>
           <div className="mt-1 flex flex-col gap-2 sm:flex-row-reverse sm:flex-wrap sm:justify-start">
             <button type="button" className="btn-primary max-sm:min-h-11" disabled={ack.isPending} onClick={() => ack.mutate(false)}>I understand</button>
-            <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => { setAway(true); ack.mutate(true); onOpenSettings() }}>Open storage settings</button>
+            <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => { setAway(true); ack.mutate(true); if (unfinished) window.location.hash = '#/health'; else onOpenSettings() }}>{unfinished ? 'Open System health' : 'Open storage settings'}</button>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>
@@ -53,11 +54,11 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
   )
 }
 
-/** The second paragraph, by what OCW could not see (design review N2): who to ask, and where to record the answer. */
+/** The second paragraph, by what OCW could not see (design review N2): who to ask, and where to declare the answer. */
 function second(reason: string | null): ReactNode {
   const r = (reason ?? '').toLowerCase()
-  const record = <>record that in <strong className="text-text">Settings &gt; Storage</strong>.</>
-  if (r.includes('could not finish') || r.includes('no check has finished') || r.includes('no fresh check')) return <>Run <strong className="text-text">Check storage now</strong> in System health. If it keeps failing, send the diagnostics.</>
+  const record = <>declare it in <strong className="text-text">Settings &gt; Storage</strong>.</>
+  if (r.includes('could not finish') || r.includes('no check has finished') || r.includes('no fresh check')) return <>Run <strong className="text-text">Check storage now</strong> in System health. If it keeps failing, download the diagnostics file in System health and send it to support.</>
   if (r.includes('network')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check with whoever runs the storage server. If it encrypts the data, {record}</>
   if (r.includes('container')) return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials. Check the host that runs the container. If it encrypts the disk, {record}</>
   return <>The archive holds people's names, sign-in history and the stored Okta and OPA credentials, so whether the host encrypts the disk matters. Check with whoever runs the host. If it encrypts the disk, {record}</>

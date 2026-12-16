@@ -271,6 +271,9 @@ def cmd_storage(a):
         except ValueError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return EXIT_FAILURE
+        except OSError as exc:
+            print(f"ERROR: The storage settings could not be changed ({exc.strerror or type(exc).__name__}). Nothing was changed.", file=sys.stderr)
+            return EXIT_FAILURE
         print("Require encrypted storage: " + ("on" if view["require"]["on"] else "off") + ".")
         return EXIT_OK
     if a.storage_cmd == "check":
