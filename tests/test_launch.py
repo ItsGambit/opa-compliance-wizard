@@ -390,7 +390,7 @@ def test_wrapper_script_refuses_an_old_python(tmp_path):
     fake = tmp_path / "bin"
     fake.mkdir()
     # both names the wrapper tries (a CI runner also has a real `python` in /usr/bin)
-    for name in ("python3", "python"):
+    for name in ("python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3", "python"):    # 5.69.0: the script tries the newer names first
         (fake / name).write_text("#!/bin/sh\n"
                                  "case \"$*\" in *version_info*) exit 1;; esac\n"
                                  "echo launched\n")
