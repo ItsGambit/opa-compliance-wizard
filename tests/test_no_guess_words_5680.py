@@ -23,7 +23,6 @@ EXEMPT_LINES = {
     ("frontend/src/api/client.ts", "possibly null"): "a type note: an environment name that is possibly null",
     ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
-    ("frontend/src/components/changeHistory/ExportInfoDialog.tsx", "System Log events"): "Change history: events just outside a window, a different feature",
     ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Events up to 5 minutes"): "Change history: the event-margin labelling, a different feature",
     ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Probably belongs to"): "Change history: the event-margin labelling, a different feature",
     ("frontend/src/utils/changeHistory.ts", "probably belong"): "Change history: the event-margin labelling, a different feature",

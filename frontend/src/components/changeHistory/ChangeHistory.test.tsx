@@ -176,7 +176,7 @@ describe('the feed', () => {
     fireEvent.click(button)
     fireEvent.click(await screen.findByRole('menuitem', { name: 'What is in an export' }))
     const dialog = await screen.findByRole('dialog', { name: 'What is in an export' })
-    expect(within(dialog).getByText(/Files are not encrypted/)).toBeTruthy()
+    expect(within(dialog).getByText(/Files are not encrypted, and the JSON file holds people's names and logins/)).toBeTruthy()
     fireEvent.keyDown(dialog, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })

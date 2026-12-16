@@ -26,12 +26,13 @@ export function DiffLegend() {
 interface Row { key: string; section: string; kind: Kind; name: ReactNode; sub: ReactNode; before: ReactNode; after: ReactNode; aria: string }
 
 /** `raw` keeps the text exactly as stored (the "Show the full value" view); otherwise a single line may name the Okta users and groups in it. */
-function Pre({ v, raw = false }: { v: unknown; raw?: boolean }) {
+function Pre({ v, raw = false, other }: { v: unknown; raw?: boolean; other?: { value: unknown; side: 'before' | 'after' } }) {
   const t = valueText(v)
   if (raw) return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
   // a list of ids is a list of people: one per line, each with its name (5.69.0); other structures keep their JSON with the ids named in place
   if (Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string') && v.some(x => OKTA_ID.test(x as string))) {
-    return <ul className="m-0 flex list-none flex-col gap-1 p-0">{(v as string[]).map((x, i) => <li key={i} className="break-words">{OKTA_ID.test(x) ? <PersonRef id={x} /> : x}</li>)}</ul>
+    const was = Array.isArray(other?.value) ? new Set(other!.value as unknown[]) : null
+    return <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{(v as string[]).map((x, i) => <li key={i} className="break-words">{OKTA_ID.test(x) ? <PersonRef id={x} mark={was && !was.has(x) ? (other!.side === 'before' ? 'removed' : 'added') : undefined} /> : x}</li>)}</ul>
   }
   if (t.includes('\n')) return <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{withPeople(t)}</pre>
   return <span className="break-words">{OKTA_ID.test(t) ? <PersonRef id={t} /> : withPeople(t)}</span>
@@ -112,8 +113,9 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
   return (
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
       {fields.map((f, i) => (
-        <li key={i}><span className="font-semibold">{fieldLabel(f.path.split('.')[0])}{f.path.includes('.') ? ` · ${f.path.split('.').slice(1).join('.')}` : ''}</span>{' '}
-          {side === 'before' ? <span className="line-through decoration-loss/60"><Pre v={f.before} /></span> : <Pre v={f.after} />}</li>
+        <li key={i}><span className="font-semibold">{fieldLabel(f.path.split('.')[0])}</span>
+          {f.path.includes('.') && <span className="ml-1 text-xs font-normal text-text-dim">{f.path.split('.').slice(1).join('.')}</span>}{' '}
+          {side === 'before' ? <span className="decoration-loss/60"><Pre v={f.before} other={{ value: f.after, side: 'before' }} /></span> : <Pre v={f.after} other={{ value: f.before, side: 'after' }} />}</li>
       ))}
     </ul>
   )

@@ -755,7 +755,7 @@ def storage_reading(view):
 def health_items(state):
     view = state.view()
     s, reading, todo = storage_reading(view)
-    items = [{"key": "storage.encryption", "label": "Storage encryption", "state": s, "reading": reading, "what_to_do": todo}]
+    items = [{"key": "storage.encryption", "label": "Encryption", "state": s, "reading": reading, "what_to_do": todo}]
     req = view["require"]
     if state.policy().get("unreadable"):
         items.append({"key": "storage.policy", "label": "Storage settings file", "state": "critical",

@@ -5,15 +5,15 @@ import { acknowledgeStorage, fetchStorageStatus } from '../api/storage'
 import { toast } from '../hooks/useToast'
 
 /** The first sign-in after an install or upgrade, for administrators only, when the storage is Not encrypted or OCW can't tell (5.69.0).
- * "I understand" is the only thing that records an acknowledgement (in the audit log, under the administrator's name); Escape and "Open storage
- * settings" close it for this page load and record nothing, so it returns at the next page load until a button records it. Returns when the status
- * gets worse. Nothing here claims the storage is or is not encrypted beyond what OCW detected. */
+ * "I understand" is the only thing that records an acknowledgement (in the audit log, under the administrator's name). "Open storage settings" remembers
+ * that this administrator has seen this status (no audit entry), so the dialog does not return for the same status; Escape closes it for this page load
+ * and records nothing. It returns when the status gets worse. Nothing here claims the storage is or is not encrypted beyond what OCW detected. */
 export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => void }) {
   const queryClient = useQueryClient()
   const [away, setAway] = useState(false)
   const { data } = useQuery({ queryKey: ['storage_status'], queryFn: fetchStorageStatus, staleTime: 60_000, retry: false })
   const ack = useMutation({
-    mutationFn: acknowledgeStorage,
+    mutationFn: (seen: boolean) => acknowledgeStorage(seen),
     onSuccess: view => { queryClient.setQueryData(['storage_status'], view) },
     onError: (e: Error) => toast({ title: 'Could not record that', description: e.message, variant: 'error' }),
   })
@@ -36,13 +36,16 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
                   <p className="m-0">Disk encryption protects a disk that is switched off or taken away. It does not protect a running server: anyone who can sign in to the server or to OCW can still read the data.</p>
                 </>
               ) : (
-                <p className="m-0">{sentence(data.reason)} If you know the platform encrypts it, record that in <strong className="text-text">Settings &gt; Storage</strong>.</p>
+                <>
+                  <p className="m-0">{sentence(data.reason)}</p>
+                  <p className="m-0">The archive holds people's names, sign-in history and the stored Okta and OPA credentials, so whether the host encrypts the disk matters. Check with whoever runs the host. If it encrypts the disk, record that in <strong className="text-text">Settings &gt; Storage</strong>.</p>
+                </>
               )}
             </div>
           </AlertDialog.Description>
-          <div className="mt-1 flex flex-wrap justify-end gap-2">
-            <button type="button" className="btn-secondary" onClick={() => { setAway(true); onOpenSettings() }}>Open storage settings</button>
-            <button type="button" className="btn-primary" disabled={ack.isPending} onClick={() => ack.mutate()}>I understand</button>
+          <div className="mt-1 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+            <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => { setAway(true); ack.mutate(true); onOpenSettings() }}>Open storage settings</button>
+            <button type="button" className="btn-primary max-sm:min-h-11" disabled={ack.isPending} onClick={() => ack.mutate(false)}>I understand</button>
           </div>
         </AlertDialog.Content>
       </AlertDialog.Portal>
@@ -50,7 +53,8 @@ export function StorageNoticeDialog({ onOpenSettings }: { onOpenSettings: () => 
   )
 }
 
+/** The reason as sentences: "this is a virtual machine; encryption by the host cannot be seen from inside it" becomes two. */
 function sentence(reason: string | null): string {
-  const t = (reason ?? 'OCW could not examine this storage').trim().replace(/\.$/, '')
-  return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`
+  const parts = (reason ?? 'OCW could not examine this storage').trim().replace(/\.$/, '').split(/;\s+/)
+  return parts.map(p => `${p.charAt(0).toUpperCase()}${p.slice(1)}.`).join(' ').replace("Encryption by the host or the provider cannot be seen from inside it.", "Encryption by the host or cloud provider can't be seen from inside it.")
 }

@@ -22,7 +22,7 @@ function view(over: Partial<StorageView> = {}): StorageView {
     last_checked: '2026-12-15T10:00:00Z', checking: false, platform: 'linux',
     paths: [{ kind: 'archive', required: true, mount: '/', fstype: 'ext4', chain: ['ext4', 'dm-0 (LVM)', 'sda3'], status: 'cant_tell', method: null, reason: 'this is a virtual machine' }],
     declaration: null, require: { on: false, accept_declared: true, changed_by: null, changed_at: null }, methods: METHODS, needs_acknowledgement: false,
-    health: [{ key: 'storage.encryption', label: 'Storage encryption', state: 'warning', reading: "Can't tell. This is a virtual machine; encryption by the host or the provider cannot be seen from inside it.", what_to_do: 'Check the host or provider. If it encrypts the disk, record that in Settings > Storage.' }],
+    health: [{ key: 'storage.encryption', label: 'Encryption', state: 'warning', reading: "Can't tell. This is a virtual machine; encryption by the host or the provider cannot be seen from inside it.", what_to_do: 'Check the host or provider. If it encrypts the disk, record that in Settings > Storage.' }],
     ...over,
   }
 }
@@ -33,14 +33,14 @@ describe('Settings > Storage', () => {
     vi.mocked(saveStorageChange).mockResolvedValue({ step_up_required: true, action_id: 'act-s', action: 'storage.update' })
     renderWithClient(<StorageSection />)
     const button = await screen.findByRole('button', { name: 'Declare encrypted' })
-    expect((button as HTMLButtonElement).disabled).toBe(true)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByText('Choose how the platform encrypts this storage.')).toBeTruthy()
     fireEvent.click(screen.getByLabelText(/Cloud provider encrypts the volume/))
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'short' } })
     expect(screen.getByText('The note needs at least 10 characters.')).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Provider console shows the volume encrypted.' } })
     fireEvent.click(screen.getByLabelText(/I have checked that this storage is encrypted/))
-    expect((button as HTMLButtonElement).disabled).toBe(false)
+    expect(button.getAttribute('aria-disabled')).toBe('false')
     fireEvent.click(button)
     await waitFor(() => expect(saveStorageChange).toHaveBeenCalledWith(expect.objectContaining({ kind: 'declare', method_kind: 'cloud', confirmed: true })))
     await waitFor(() => expect(beginStepUp).toHaveBeenCalledWith('act-s', expect.objectContaining({ reopen: 'storage', action: 'storage.update' })))
@@ -51,7 +51,7 @@ describe('Settings > Storage', () => {
     const { unmount } = renderWithClient(<StorageSection />)
     expect(await screen.findByText(/OCW found no encryption in this system\. Declare only if the encryption is below it, such as a self-encrypting drive\./)).toBeTruthy()
     unmount()
-    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'encrypted', label: 'Encrypted', detected_status: 'encrypted', detected_label: 'Encrypted', method: 'LUKS2 (dm-crypt)', health: [{ key: 'storage.encryption', label: 'Storage encryption', state: 'ok', reading: 'Encrypted: LUKS2 (dm-crypt) under the archive.', what_to_do: null }] }))
+    vi.mocked(fetchStorageStatus).mockResolvedValue(view({ effective: 'encrypted', label: 'Encrypted', detected_status: 'encrypted', detected_label: 'Encrypted', method: 'LUKS2 (dm-crypt)', health: [{ key: 'storage.encryption', label: 'Encryption', state: 'ok', reading: 'Encrypted: LUKS2 (dm-crypt) under the archive.', what_to_do: null }] }))
     renderWithClient(<StorageSection />)
     expect(await screen.findByText(/nothing to declare/)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Declare encrypted' })).toBeNull()
@@ -63,9 +63,9 @@ describe('Settings > Storage', () => {
       method_kind: 'host', method_label: 'Host or hypervisor encrypts the virtual disk', note: 'Host drive uses BitLocker.', declared_by_email: 'admin@example.com',
       declared_at: '2026-12-01T10:00:00Z', review_by: '2026-12-10', detected_status_at_declaration: 'cant_tell', review: 'due' } }))
     renderWithClient(<StorageSection />)
-    expect(await screen.findByText(/Declaration due for review since/)).toBeTruthy()
+    expect(await screen.findByText(/Declaration due for review since .*Confirm or remove it below\./)).toBeTruthy()
     expect(screen.getByText('Host drive uses BitLocker.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm declaration' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm for 12 more months' }))
     await waitFor(() => expect(saveStorageChange).toHaveBeenCalledWith({ kind: 'confirm' }))
   })
 
@@ -74,7 +74,8 @@ describe('Settings > Storage', () => {
     renderWithClient(<StorageSection />)
     fireEvent.click(await screen.findByLabelText(/^Require encrypted storage/))
     const dialog = await screen.findByRole('alertdialog')
-    expect(within(dialog).getByText(/Storage is Can't tell now, so this stops syncs, scans, imports and evidence package builds at once\./)).toBeTruthy()
+    expect(within(dialog).getByText(/OCW can't tell whether this storage is encrypted, so turning this on stops syncs, scans, CSV imports and evidence package builds straight away\./)).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Keep it off' })).toBeTruthy()
     expect(saveStorageChange).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Turn on and stop them' }))
     await waitFor(() => expect(saveStorageChange).toHaveBeenCalledWith({ kind: 'require', on: true, accept_declared: true, confirm_stop: true }))
@@ -97,7 +98,8 @@ describe('the first sign-in dialog', () => {
     vi.mocked(acknowledgeStorage).mockResolvedValue(view({ needs_acknowledgement: false }))
     renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
     const dialog = await screen.findByRole('alertdialog', { name: "OCW can't tell whether this server's storage is encrypted" })
-    expect(within(dialog).getByText(/If you know the platform encrypts it, record that in/)).toBeTruthy()
+    expect(within(dialog).getByText(/If it encrypts the disk, record that in/)).toBeTruthy()
+    expect(within(dialog).getByText("This is a virtual machine. Encryption by the host or cloud provider can't be seen from inside it.")).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'I understand' }))
     await waitFor(() => expect(acknowledgeStorage).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
@@ -111,7 +113,7 @@ describe('the first sign-in dialog', () => {
     expect(within(dialog).getByText(/anyone who gets the disk or a copy of it can read them/)).toBeTruthy()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Open storage settings' }))
     expect(open).toHaveBeenCalled()
-    expect(acknowledgeStorage).not.toHaveBeenCalled()
+    expect(acknowledgeStorage).toHaveBeenCalledWith(true)                     // remembered as seen, never as an acknowledgement
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 
@@ -127,11 +129,12 @@ describe('System health storage detail', () => {
     renderWithClient(<StorageDetail />)
     fireEvent.click(await screen.findByText('Storage details and what this covers'))
     expect(await screen.findByText('The archive')).toBeTruthy()
+    expect(screen.getByText('Unknown')).toBeTruthy()                         // Can't tell is the neutral state, not amber
     expect(screen.getByText(/ext4 → dm-0 \(LVM\) → sda3/)).toBeTruthy()
     expect(screen.getByText(/This application’s check\./)).toBeTruthy()
     expect(screen.getByText(/It does not protect data while the server is running/)).toBeTruthy()
     vi.mocked(checkStorageNow).mockResolvedValue({ started: true, message: 'x' })
-    fireEvent.click(screen.getByRole('button', { name: 'Check now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check storage now' }))
     await waitFor(() => expect(checkStorageNow).toHaveBeenCalled())
   })
 })
@@ -144,5 +147,15 @@ describe('the Supported platforms link on a declined upgrade', () => {
     expect(a.getAttribute('href')).toMatch(/docs\/supported-platforms\.md$/)
     const plain = renderWithClient(<CodeText text="Updater present." />)
     expect(plain.container.querySelector('a')).toBeNull()
+  })
+})
+
+describe('calendar dates (design review H1)', () => {
+  it('a day is shown as that day, and "today plus a year" is built from the viewer\'s own calendar', async () => {
+    const { formatCalendarDate, localIsoDay } = await import('../utils/format')
+    expect(formatCalendarDate('2026-12-10')).toBe(new Date(2026, 11, 10).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))
+    expect(formatCalendarDate(null)).toBe('—')
+    const d = new Date(); d.setDate(d.getDate() + 365)
+    expect(localIsoDay(365)).toBe(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`)
   })
 })

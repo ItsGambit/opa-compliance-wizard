@@ -6579,7 +6579,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _state = _storage_state()
                 if _state is None:
                     return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
-                _state.acknowledge(actor_email, actor_sub, "first_run")
+                _state.acknowledge(actor_email, actor_sub, "seen" if isinstance(payload, dict) and payload.get("seen") is True else "first_run")
                 return self._send_json(200, _storage_payload(_state, actor_sub))
 
             if path == "/api/storage/settings":

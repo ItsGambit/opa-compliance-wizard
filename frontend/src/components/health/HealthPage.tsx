@@ -30,9 +30,9 @@ function ItemRow({ item }: { item: HealthItem }) {
   const link = logsLinkFor(item.logs_filter)
   const showTodo = item.state !== 'ok' && item.state !== 'off' && item.what_to_do
   return (
-    <tr className="border-t border-border-sub align-top first:border-t-0">
-      <th scope="row" className="w-56 px-3.5 py-3 text-left align-top text-sm font-semibold text-text">{item.label}</th>
-      <td className="w-36 px-3.5 py-3 align-top"><StatusWord state={item.state} /></td>
+    <tr className="border-t border-border-sub align-top first:border-t-0 max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2">
+      <th scope="row" className="w-56 px-3.5 py-3 text-left align-top text-sm font-semibold text-text max-sm:w-auto max-sm:py-0">{item.label}</th>
+      <td className="w-36 px-3.5 py-3 align-top max-sm:w-auto max-sm:py-0"><StatusWord state={item.state} /></td>
       <TD keep>
         <div className="text-text">{item.reading}</div>
         <div className="mt-0.5 text-[0.8125rem] text-text-dim @min-[760px]:hidden">
@@ -71,7 +71,7 @@ function Section({ section }: { section: HealthSection }) {
   const table = (
     <Table caption={`${section.label}: items, status, reading and what to do`} compact="hide">
       <thead>
-        <tr><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
+        <tr className="max-sm:sr-only"><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
       </thead>
       <tbody>{items.map(item => <ItemRow key={item.key} item={item} />)}</tbody>
     </Table>
