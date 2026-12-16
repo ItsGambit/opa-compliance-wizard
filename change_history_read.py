@@ -579,6 +579,7 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
             title = {"change": "changed", "seen_at": rows[k]["seen_at"], "window_from": rows[j]["seen_at"], "window_basis": "snapshot"}
         sections_by_part, before_full = {}, {}
     results, mismatch = [], False
+    part_objs = {}      # 5.69.0: the sealed items each part's diff read (names of people come from them too)
     for name in sorted(set(before) | set(after)):
         b, a = before.get(name), after.get(name)
         entry = {"part": name, "before": None, "after": None, "ops": [], "unknown": [], "truncated": False, "error": None, "removed": None}
@@ -616,18 +617,44 @@ def diff(environment_id, object_type, object_id, version_id=None, from_id=None, 
             if entry["error"] is None:
                 if objs.get("before") is None and objs.get("after") is None and not entry["removed"]:
                     continue
+                part_objs[name] = [o for o in objs.values() if o]
                 res = dd.diff_sections(object_type, name, objs.get("before") or {}, objs.get("after") or {}, sections=sections_by_part.get(name) or None,
                                        before_sections=carried)
                 entry.update({"ops": [] if entry["removed"] else res["ops"], "unknown": res["unknown"], "truncated": res["truncated"]})   # a removed object has no fields to list
                 entry["net_change"] = sorted(bf) if bf else []
         results.append(entry)
+    people_all, people_note = _people_for_parts(environment_id, results, part_objs, title.get("seen_at"))
     ids = sorted({o["id"] for part in results for o in part["ops"] if o.get("section") == "app_ids" and isinstance(o.get("id"), str)})[:200]
     names = {}
     if ids:
         names = {r["object_id"]: r["name"] for r in _conn().execute(
             f"SELECT object_id, name FROM history_objects WHERE environment_id = ? AND object_type = 'okta_app' AND object_id IN ({','.join('?' for _ in ids)})", (environment_id, *ids))}
     return {"object": {"object_type": object_type, "object_id": object_id, "name": obj["name"]}, "title": title, **label, "parts": results, "names": names,
-            "evidence_mismatch": mismatch, "message": EVIDENCE_MISMATCH if mismatch else None}
+            "people": people_all, "people_note": people_note, "evidence_mismatch": mismatch, "message": EVIDENCE_MISMATCH if mismatch else None}
+
+
+def _people_for_parts(environment_id, results, part_objs, seen_at):
+    """5.69.0: the names of the Okta users and groups a diff shows by id, per part (`part["people"]`) and as one map for the whole diff.
+    From stored data only (see change_history_names). Never raises: a failed lookup leaves the ids as they are."""
+    from change_history_names import MAX_IDS, collect_ids, label_of, resolve
+    try:
+        per_part, every = {}, []
+        for part in results:
+            ids = collect_ids(part["ops"], part_objs.get(part["part"], []))
+            per_part[part["part"]] = ids
+            every.extend(ids)
+        every = sorted(set(every))
+        found, counts = resolve(environment_id, every, seen_at, [o for objs in part_objs.values() for o in objs])
+        for part in results:
+            part["people"] = {i: {**found[i], "label": label_of(found[i])} for i in per_part[part["part"]] if i in found}
+        everyone = {i: {**p, "label": label_of(p)} for i, p in found.items()}
+        note = {"ids": counts["total"], "named": len(everyone), "unnamed": counts["total"] - len(everyone),
+                "capped": counts["total"] > MAX_IDS}
+        return everyone, note
+    except Exception:  # noqa: BLE001  (names are a convenience: a failure shows the ids, as before)
+        for part in results:
+            part.setdefault("people", {})
+        return {}, {"ids": 0, "named": 0, "unnamed": 0, "capped": False}
 
 
 # ---------------------------------------------------------------------------
@@ -650,6 +677,7 @@ def export_object(environment_id, object_type, object_id):
     return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
             "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions), "versions_total": len(hist["versions"]), "versions_exported": len(versions),
             "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
+                    "Names: where a diff shows an Okta user or group by id, `people` (in each diff part and in the version) gives the name and login (never the e-mail address) that OCW's own stored snapshots held. A name can be older than the version: `details_as_of` is the date of the snapshot it came from, and for a user Okta has deactivated or no longer has, `okta_status`, `missing_since` and `notation` say what the snapshots show. An id with no entry has no stored name. "
                     "Who made a change is not recorded here: the events are System Log events for this object. `events` lists the events inside the window (position in_window) and "
                     "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
                     "differ); one that lies inside another change's window has belongs_to and is counted there, not here. "
