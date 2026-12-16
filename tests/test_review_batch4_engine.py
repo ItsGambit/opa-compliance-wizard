@@ -1629,7 +1629,7 @@ def _dbacct(aid, name, conn="c1", rg=SEL_RG):
 
 
 def _dbsel(conns, *conds):
-    return {"database_connections": [{"id": c, "name": "n"} for c in conns],
+    return {"_type": "database", "database_connections": [{"id": c, "name": "n", "type": "mysql"} for c in conns],
             "database_accounts": [{"account_name_format": f, "value": v} for f, v in conds]}
 
 

@@ -102,7 +102,7 @@ def _dbacct(aid, name, conn="c1"):
 
 
 def _dbsel(conns, *conds):
-    return {"database_connections": [{"id": c, "name": "n"} for c in conns],
+    return {"_type": "database", "database_connections": [{"id": c, "name": "n", "type": "mysql"} for c in conns],
             "database_accounts": [{"account_name_format": f, "value": v} for f, v in conds]}
 
 
@@ -174,7 +174,7 @@ SERVERS = [
 
 
 def _label_sel(**labels):
-    return {"server_selector": {"labels": labels}, "account_selector_type": "none", "account_selector": {"_type": "none"}}
+    return {"_type": "server_label", "server_selector": {"labels": labels}, "account_selector_type": "none", "account_selector": {"_type": "none"}}
 
 
 def _server_rule(selector):

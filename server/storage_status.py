@@ -38,6 +38,7 @@ READING_MAX_AGE_S = 12 * 3600       # a reading older than this is not shown as 
 FUTURE_SLACK_S = 300                # a reading dated further ahead than this (the clock was stepped back) counts as aged out
 STALE_S = 24 * 3600                 # a check that could not finish keeps the last definite answer this long
 RECHECK_S = 6 * 3600
+ACK_POLL_S = 60                     # how often the installer's answer file is looked for (it is written when the installer finishes, after the service has started)
 CACHE_START_S = 60                  # right after start, the previous reading stands in for at most this long
 BLOCKED_AUDIT_EVERY_S = 3600
 ACK_KEEP = 300
@@ -125,6 +126,7 @@ class StorageState(object):
         self._checking = False
         self._check_started = 0.0
         self._thread = None
+        self._ack_stamp = None
         self._stop = threading.Event()
         self._policy_cache = (None, None)  # (mtime_ns, dict)
         self._blocked_at = {}
@@ -685,9 +687,29 @@ class StorageState(object):
         self._thread = threading.Thread(target=self._loop, name="ocw-storage", daemon=True)
         self._thread.start()
 
+    def _poll_acknowledgement(self):
+        """The installer writes its answer when it has finished, which can be after the service started and read the folder for the first time. So the file is looked
+        for on every tick, and read only when it is new or changed (one stat otherwise). Never raises."""
+        try:
+            st_ = os.stat(self.install_ack_path)
+        except OSError:
+            return False
+        stamp = (st_.st_mtime_ns, st_.st_ino, st_.st_size)
+        if stamp == self._ack_stamp:
+            return False
+        self._ack_stamp = stamp
+        try:
+            return self.import_installer_acknowledgement()
+        except Exception:  # noqa: BLE001
+            return False
+
     def _loop(self):
-        while not self._stop.wait(RECHECK_S):
-            self.check_now()
+        next_check = time.monotonic() + RECHECK_S
+        while not self._stop.wait(ACK_POLL_S):
+            self._poll_acknowledgement()
+            if time.monotonic() >= next_check:
+                next_check = time.monotonic() + RECHECK_S
+                self.check_now()
 
     def stop(self):
         self._stop.set()

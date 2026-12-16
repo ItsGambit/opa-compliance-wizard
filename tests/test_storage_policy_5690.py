@@ -796,3 +796,37 @@ def test_r5_1_a_copy_that_cannot_be_removed_after_a_failed_write_still_means_not
     assert [a for a in actions(world) if a != "storage.policy_unreadable"] == [] and world.alerts == []
     monkeypatch.undo()
     assert cli.blocked("sync") is not None                                           # and the requirement is still on
+
+
+# ---- round 6: the installer writes its answer after the service has started ---------------------------------------------------------------------
+
+def test_g4_an_installer_answer_written_after_the_service_started_is_imported_without_a_restart(world):
+    st = world.state
+    assert st._poll_acknowledgement() is False                       # nothing there yet, and nothing raised
+    p = world.dir / "install-acknowledgement.json"
+    p.write_text(json.dumps({"status": "cant_tell", "reason": "virtual machine", "at": "2026-12-01T10:00:00Z", "installer_version": "5.69.0"}))
+    assert st._poll_acknowledgement() is True
+    assert [a for a in actions(world) if a == "storage.acknowledged"] == ["storage.acknowledged"]
+    details = [d for a, d, *_ in world.audit if a == "storage.acknowledged"][0]
+    assert details["where"] == "installer"
+    assert st._poll_acknowledgement() is False                       # unchanged file: not read again
+    p.write_text(json.dumps({"status": "cant_tell", "reason": "virtual machine", "at": "2026-12-01T10:00:00Z", "installer_version": "5.69.0"}) + "\n")
+    assert st._poll_acknowledgement() is False                       # changed file, same answer: not recorded twice
+    assert len([a for a in actions(world) if a == "storage.acknowledged"]) == 1
+
+
+def test_g4_the_running_loop_picks_the_answer_up(world, monkeypatch):
+    import time as _time
+    monkeypatch.setattr(ss, "ACK_POLL_S", 0.05)
+    st = ss.StorageState(str(world.dir), lambda: {}, clock=_time.time, root_uid=None,
+                         audit_fn=lambda a, d, e=None, s=None: world.audit.append((a, d, e, s)))
+    st.check_now = lambda wait=False: False
+    st.start()
+    try:
+        (world.dir / "install-acknowledgement.json").write_text(json.dumps({"status": "not_encrypted", "at": "2026-12-02T10:00:00Z"}))
+        end = _time.monotonic() + 5
+        while _time.monotonic() < end and "storage.acknowledged" not in [a for a, *_ in world.audit]:
+            _time.sleep(0.02)
+        assert "storage.acknowledged" in [a for a, *_ in world.audit]
+    finally:
+        st.stop()

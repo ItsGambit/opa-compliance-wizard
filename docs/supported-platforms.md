@@ -11,7 +11,7 @@ We count support that every user gets without a subscription. That is Debian's s
 | Platform | Vendor support ends | What to know |
 |---|---|---|
 | Python 3.9 | 31 October 2025: the Python project's security fixes ended | OCW has not supported Python 3.9 since OCW 5.69.0: the upgrade declines on it, before it changes anything. If `python3 --version` shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04. |
-| Debian 11 | End of Debian LTS, 31 August 2026 | Not supported. Move to Debian 12 or newer. |
+| Debian 11 | End of Debian LTS, 31 August 2026 | Not supported. Move to Debian 12 or newer. Debian 11 also cannot run OCW 5.68.0 or later for another reason: its SQLite is 3.34 and OCW needs 3.35, so both refuse it. |
 | Python 3.10, on Ubuntu 22.04 only | Standard support ends May 2027 | Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026. Install Python 3.11 or newer. On Ubuntu 22.04 the warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12. |
 | Debian 12 | End of Debian LTS, 30 June 2028 | |
 | Ubuntu 24.04 | Standard support ends May 2029 | |

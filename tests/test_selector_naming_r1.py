@@ -270,7 +270,7 @@ def test_the_no_selector_and_unknown_shapes_are_rule_not_understood():
     rule = {"resource_type": "server_based_resource", "resource_selector": {"selectors": []}}
     rows, _empty, _inputs = engine._resolve_rule(rule, {"namer": nm}, "rg-a")
     assert codes(rows) == ["no_selector"] and rows[0]["reason"]["category"] == "rule_not_understood"
-    rows, _ = resolve(nm, "server_label", {"server_selector": {"labels": {}}})
+    rows, _ = resolve(nm, "server_label", {"_type": "server_label", "server_selector": {"labels": {}}})
     assert codes(rows) == ["unsupported_selector"]
     ids = Ids()
     nm = namer(ad=[ad_account(ids, "x")])
@@ -429,10 +429,10 @@ def _inputs_of(selector_type, selector):
 
 
 def test_naming_inputs_keep_only_the_allow_listed_fields():
-    sel = {"server_selector": {"labels": {"env": "prod"}}, "__proto__": {"x": 1}, "extra": "ignored"}
+    sel = {"_type": "server_label", "server_selector": {"labels": {"env": "prod"}}, "__proto__": {"x": 1}, "extra": "ignored"}
     inp, _ = _inputs_of("server_label", sel)
     assert set(inp) == {"type", "rule_text", "labels", "altered"} and inp["labels"] == [["env", "prod"]] and inp["altered"] is True
-    clean, _ = _inputs_of("server_label", {"server_selector": {"labels": {"env": "prod"}}})
+    clean, _ = _inputs_of("server_label", {"_type": "server_label", "server_selector": {"labels": {"env": "prod"}}})
     assert clean["altered"] is False
     ad, _ = _inputs_of("active_directory", ad_selector(condition=("STARTS_WITH", "svc"), domains=["example.test"], names=["a"]))
     assert set(ad) == {"type", "rule_text", "individual", "shared", "servers", "ssh_servers", "altered"} and ad["individual"]["match_value"] == "svc"
@@ -628,21 +628,21 @@ def test_an_altered_or_unknown_selector_is_never_named_empty_or_standing():
     ids = Ids()
     nm = namer([server(ids, "srv-a", {"env": "prod"})], ad=[ad_account(ids, "x", account_type="SHARED", status="NO MATCH")], db=[db_account(ids, "dbuser")])
     # an unknown key, at the top and deep inside
-    for sel in ({"server_selector": {"labels": {"env": "dev"}}, "surprise": 1}, {"server_selector": {"labels": {"env": "dev"}, "extra": 1}}):
+    for sel in ({"_type": "server_label", "server_selector": {"labels": {"env": "dev"}}, "surprise": 1}, {"_type": "server_label", "server_selector": {"labels": {"env": "dev"}, "extra": 1}}):
         rows, empty = resolve(nm, "server_label", sel)
         assert codes(rows) == ["unsupported_selector"] and not empty
     # a credential-shaped name in a shared-by-name rule: not a standing row for "[redacted]"
     rows, empty = resolve(nm, "active_directory", ad_selector(names=[JWT]))
     assert codes(rows) == ["unsupported_selector"] and "standing_name" not in kinds(rows) and not empty
     # a database rule whose conditions are not a list: not "matches nothing"
-    rows, empty = resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": {"unexpected": True}})
+    rows, empty = resolve(nm, "database", {"_type": "database", "database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": {"unexpected": True}})
     assert codes(rows) == ["unsupported_selector"] and not empty
-    rows, empty = resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": ["text"]})
+    rows, empty = resolve(nm, "database", {"_type": "database", "database_connections": [{"id": "conn-1", "name": "c"}], "database_accounts": ["text"]})
     assert codes(rows) == ["unsupported_selector"] and not empty
     # an absent or empty list is F8
-    assert resolve(nm, "database", {"database_connections": [{"id": "conn-1", "name": "c"}]})[1]
+    assert resolve(nm, "database", {"_type": "database", "database_connections": [{"id": "conn-1", "name": "c"}]})[1]
     # the keys real selectors carry are known
-    rows, _ = resolve(nm, "server_label", {"server_selector": {"labels": {"env": "prod"}}, "account_selector_type": "none", "account_selector": {"_type": "none"}})
+    rows, _ = resolve(nm, "server_label", {"_type": "server_label", "server_selector": {"labels": {"env": "prod"}}, "account_selector_type": "none", "account_selector": {"_type": "none"}})
     assert codes(rows) == []
 
 
@@ -722,9 +722,9 @@ def test_a_credential_shaped_label_on_an_unread_server_is_cleaned_in_the_naming_
 
 
 def test_a_database_selector_with_no_connection_name_says_so_instead_of_a_question_mark():
-    text = engine.describe_dynamic_selector(None, "database", {"database_connections": [{"id": "c1"}], "database_accounts": [{"account_name_format": "EQUALS", "value": "x"}]})
+    text = engine.describe_dynamic_selector(None, "database", {"_type": "database", "database_connections": [{"id": "c1"}], "database_accounts": [{"account_name_format": "EQUALS", "value": "x"}]})
     assert text == "Database accounts (connection not named in the scan) where name equals 'x'" and "?" not in text
-    named = engine.describe_dynamic_selector(None, "database", {"database_connections": [{"id": "c1", "name": "reporting-db"}], "database_accounts": []})
+    named = engine.describe_dynamic_selector(None, "database", {"_type": "database", "database_connections": [{"id": "c1", "name": "reporting-db"}], "database_accounts": []})
     assert named == "Database accounts in reporting-db"
 
 

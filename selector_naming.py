@@ -291,8 +291,11 @@ _SCHEMAS = {
         "shared_accounts": {"by_matching_names": None, "by_domain": None, "specific_accounts": None},
         "servers": _SCOPE_SCHEMA, "ssh_servers": _SCOPE_SCHEMA,
     },
-    "database": {"database_connections": ("list", {"id": None, "name": None}), "database_accounts": ("list", {"account_name_format": None, "value": None})},
+    "database": {"database_connections": ("list", {"id": None, "name": None, "type": None}), "database_accounts": ("list", {"account_name_format": None, "value": None})},
 }
+# OPA's own read-only discriminator ("_type", required by the API spec) is on every selector and on several objects inside it. It carries no meaning for naming and
+# is never "an unknown key": 5.68.0 treated it as one, marked every real selector altered and named nothing on a real tenant.
+IGNORED_KEYS = frozenset({"_type"})
 
 
 def unknown_keys(value, schema):
@@ -305,7 +308,7 @@ def unknown_keys(value, schema):
         return any(isinstance(v, dict) and unknown_keys(v, schema[1]) or not isinstance(v, dict) for v in value)
     if not isinstance(value, dict):
         return True
-    return any(k not in schema or unknown_keys(v, schema[k]) for k, v in value.items())
+    return any(k not in IGNORED_KEYS and (k not in schema or unknown_keys(v, schema[k])) for k, v in value.items())
 
 
 def _scope_entries(block, clean):
