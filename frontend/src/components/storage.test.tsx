@@ -170,7 +170,8 @@ describe('round 3 copy and behaviour', () => {
       ['the check could not finish (zfs did not answer in time)', /Run Check storage now in System health/]] as const) {
       vi.mocked(fetchStorageStatus).mockResolvedValue(view({ needs_acknowledgement: true, reason }))
       const { unmount } = renderWithClient(<StorageNoticeDialog onOpenSettings={vi.fn()} />)
-      expect(await screen.findByText(text)).toBeTruthy()
+      const dialog = await screen.findByRole('alertdialog')
+      expect(dialog.textContent).toMatch(text)
       unmount()
     }
   })
