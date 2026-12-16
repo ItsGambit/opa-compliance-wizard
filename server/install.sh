@@ -110,6 +110,9 @@ OCW_INSTALL_SH_REQUIRED_SINCE="5.67.0"
 # state, with the hash of exactly these bytes, that no operator is needed (NO_OPERATOR_ACTION); the build stops otherwise.
 OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_OPERATOR_SINCE"
+# 5.69.0: this release's install.sh and get-ocw.sh.in changes (the storage encryption prompt for a fresh install, deleting the install-time copy of the settings
+# file) matter only to a fresh install or migration; an existing server gets the root storage check through the updater's own refresh. No operator is needed.
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="20c4067db56c9dde02625b3215f3d015982945aadf7df355ca8c29ac431ddf16"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
