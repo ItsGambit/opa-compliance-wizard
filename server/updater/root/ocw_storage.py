@@ -598,7 +598,7 @@ def merge(app, root, root_max_age_s=ROOT_MAX_AGE_S, now=None):
         return dict(root, source="root")                       # root could not confirm what the application thought it saw
     if a == STATUS_CANT:
         return dict(root, source="root")
-    return dict(app, overall=STATUS_CANT, method=None, source="app+root", mixed=False,
+    return dict(app, overall=STATUS_CANT, method=None, source="disagree", mixed=False,
                 reason="the application's check and the root check gave different answers")
 
 

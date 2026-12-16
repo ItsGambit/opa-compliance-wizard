@@ -29,7 +29,7 @@ def test_declared_statement_is_on_the_cover_sheet_escaped_and_in_the_manifest(st
     files, _ = read_zip(dest)
     cover = files["cover-sheet.html"].decode()
     assert "<h2>Storage of the archive</h2>" in cover
-    assert "Declared encrypted by the platform (not detected)" in cover and "Declared by admin@example.com on " in cover
+    assert "Declared encrypted by the platform (not detected)" in cover and "Declared by an administrator (see the audit log) on " in cover and "admin@example.com" not in cover
     assert "<script>alert(1)</script>" not in cover and "&lt;script&gt;" in cover
     assert "not something the checking program in this package checks" in cover
     manifest = json.loads(files["package-manifest.json"])

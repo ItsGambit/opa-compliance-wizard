@@ -211,11 +211,8 @@ def _recover_deleted(conn, environment_id, found):
 
 
 def _day(iso):
-    from server import platform_support
-    try:
-        return platform_support.long_date(__import__("datetime").date.fromisoformat(str(iso)[:10]))
-    except (ValueError, TypeError):
-        return str(iso or "")[:10]
+    """The UTC calendar day of a snapshot time, as YYYY-MM-DD: the export's note uses this; the screen formats the ISO fields itself in the viewer's zone."""
+    return str(iso or "")[:10]
 
 
 def notation_of(p):

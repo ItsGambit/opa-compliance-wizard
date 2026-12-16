@@ -305,7 +305,7 @@ def test_cover_sheet_text_for_each_state(world):
     world.state.declare({"method_kind": "host", "note": 'Host uses BitLocker, "checked" <b>today</b>', "confirmed": True, "review_by": "2027-06-01"}, "a@example.com", "s1")
     c = ss.cover_sheet(world.state)
     assert c["status"] == "Declared encrypted by the platform (not detected)"
-    assert "Declared by a@example.com on " in c["source"] and "review due 2027-06-01" in c["source"] and "OCW could not detect encryption itself:" in c["source"]
+    assert "Declared by an administrator (see the audit log) on " in c["source"] and "a@example.com" not in c["source"] and "review due 2027-06-01" in c["source"] and "OCW could not detect encryption itself:" in c["source"]
     assert c["manifest"]["declared"] is True and c["manifest"]["status"] == "declared" and "note" not in c["manifest"]
     assert "not something the checking program in this package checks" in c["note"]
 
@@ -468,7 +468,7 @@ def test_m3_a_reading_older_than_twelve_hours_is_not_shown_as_current_and_a_hung
     st.record(reading("encrypted", clock=world.clock))
     world.clock.t += 13 * 3600
     v = st.view()
-    assert v["detected_status"] == "cant_tell" and "no check has finished since" in v["reason"]
+    assert v["detected_status"] == "cant_tell" and "no check has finished for over 12 hours" in v["reason"]
     st._checking = True
     st._check_started = world.clock.t - 5
     assert st.check_now() is False                                              # one is running
@@ -524,3 +524,90 @@ def test_design_m8_a_declaration_without_an_email_names_the_audit_log(world):
     st.record(reading("cant_tell", clock=world.clock))
     st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, None, "s1")
     assert "Declared by an administrator (see the audit log) on " in ss.cover_sheet(st)["source"]
+
+
+# ---- round 3: the break-glass on an unreadable policy, kept readings, root readings that were dropped ---------------------------------------
+
+def test_fable_1_the_break_glass_works_on_an_unreadable_policy_and_audits_only_what_was_saved(world):
+    st = world.state
+    st.record(reading("not_encrypted", clock=world.clock))
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    st._policy_cache = (None, None)
+    assert st.blocked("sync") is not None                                  # the requirement is on, as the rule says
+    cli = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None,
+                          audit_fn=lambda a, d, e=None, s=None: world.audit.append((a, d, e, s)), alert_fn=lambda k, t: world.alerts.append((k, t)))
+    cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    aside = [p for p in os.listdir(world.dir) if p.startswith("storage_policy.json.unreadable-")]
+    assert len(aside) == 1 and (world.dir / aside[0]).read_bytes() == b"{not json"      # moved aside, never deleted
+    assert json.loads(path.read_text())["require"]["on"] is False
+    os.utime(path, None)
+    assert st.blocked("sync") is None                                      # the running server sees it
+    assert [a for a in actions(world) if a in ("storage.policy_moved_aside", "storage.requirement_changed")] == ["storage.policy_moved_aside", "storage.requirement_changed"]
+    assert any(k == "storage_requirement_off" for k, _t in world.alerts)
+
+
+def test_fable_1_when_the_file_cannot_be_moved_nothing_is_audited_or_alerted_and_the_command_fails(world, monkeypatch, capsys):
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    cli = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None,
+                          audit_fn=lambda a, d, e=None, s=None: world.audit.append((a, d, e, s)), alert_fn=lambda k, t: world.alerts.append((k, t)))
+    monkeypatch.setattr(os, "rename", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    with pytest.raises(ss.PolicyError) as e:
+        cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    assert e.value.reason == "policy_unmovable" and "Nothing was changed" in str(e.value)
+    assert [a for a in actions(world) if a != "storage.policy_unreadable"] == [] and world.alerts == [] and path.read_bytes() == b"{not json"
+    from server.updater import __main__ as updater_cli
+    monkeypatch.setattr(updater_cli, "_storage_state", lambda: cli)
+    assert updater_cli.main(["storage", "require", "off"]) != 0
+    assert "Nothing was changed" in capsys.readouterr().err
+
+
+def test_fable_2_a_kept_reading_is_not_kept_past_a_day(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
+    world.clock.t += 3 * 3600
+    st.record(reading("cant_tell", failed=True, reason="the check could not finish (x)", clock=world.clock))
+    assert st.view()["detected_status"] == "encrypted" and st.view()["stale"]
+    world.clock.t += 22 * 3600                                             # 25 hours after the last definite reading, and no new check finished
+    v = st.view()
+    assert v["detected_status"] == "cant_tell" and not v["stale"] and "over 24 hours" in v["reason"]
+
+
+def test_fable_4_5_a_disagreement_is_not_called_confirmed_and_a_dropped_root_reading_is_said(tmp_path):
+    clock = Clock()
+    state = ss.StorageState(str(tmp_path), lambda: {}, clock=clock, root_uid=None)
+    paths = [{"kind": "data", "required": True, "mount": "/", "fstype": "ext4", "status": "encrypted"}]
+    state.record({**reading("encrypted", clock=clock), "paths": paths})
+    (tmp_path / "upgrade").mkdir()
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("not_encrypted", clock=clock), "paths": [dict(paths[0], status="not_encrypted")]}))
+    v = state.view()
+    assert v["detected_status"] == "cant_tell" and v["source"] == "disagree" and v["root_dropped"] is None
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("encrypted", at=clock.t - 40 * 3600, clock=clock), "paths": paths}))
+    os.utime(tmp_path / "upgrade" / "storage-status.json", None)
+    v = state.view()
+    assert v["source"] == "app" and v["root_dropped"] == "stale_or_future"
+
+
+def test_n3_n6_n7_mixed_is_unknown_unless_a_path_is_not_encrypted_and_the_untick_text_does_not_ask_for_a_declaration(world):
+    st = world.state
+    row = lambda kind, status, **kw: {"kind": kind, "required": True, "mount": "/", "fstype": "ext4", "chain": ["ext4", "sda2"], "status": status, **kw}
+    st.record({**reading("cant_tell", clock=world.clock), "mixed": True, "paths": [row("archive", "encrypted"), row("data", "encrypted"), row("settings", "cant_tell", reason="x")]})
+    assert ss.health_items(st)[0]["state"] == "unknown"
+    st.record({**reading("not_encrypted", clock=world.clock), "mixed": True, "paths": [row("archive", "encrypted"), row("data", "not_encrypted"), row("settings", "not_encrypted")]})
+    assert ss.health_items(st)[0]["state"] == "warning"
+    st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
+    req = [i for i in ss.health_items(st) if i["key"] == "storage.requirement"][0]
+    assert "the data folder and the settings file are not encrypted" in req["reading"]        # are, from the two named paths
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
+    with pytest.raises(ss.PolicyError) as e:
+        st.validate("require", {"accept_declared": False})
+    assert "To start them again, accept declarations or turn this off." in str(e.value) and "record platform encryption" not in str(e.value)
+
+
+def test_r1_the_health_readings_carry_no_clock_date(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True, "review_by": "2027-06-01"}, "a@example.com", "s1")
+    text = ss.health_items(st)[0]["reading"]
+    assert text.startswith("Declared encrypted by an administrator: ") and "2026" not in text and "December" not in text

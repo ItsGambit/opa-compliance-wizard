@@ -48,18 +48,17 @@ _SAFE = re.compile(r"[^\x20-\x7e]")
 
 
 def stop_text(probe, turning_on=True):
-    """What turning the requirement on (or changing it) does right now, in the words the confirmation shows (design review H4)."""
+    """What turning the requirement on (or changing it) does right now, in the words the confirmation shows (design review H4 and N6)."""
     status = probe.get("effective")
     detected = probe.get("detected_status")
     if status == "declared":
-        lead = "This storage is declared encrypted, and this setting does not accept declarations, so"
+        lead, tail = "This storage is declared encrypted, and this setting does not accept declarations, so", "To start them again, accept declarations or turn this off."
     elif detected == "not_encrypted":
-        lead = "This storage is not encrypted, so"
+        lead, tail = "This storage is not encrypted, so", "To start them again, record platform encryption or turn this off."
     else:
-        lead = "OCW can't tell whether this storage is encrypted, so"
+        lead, tail = "OCW can't tell whether this storage is encrypted, so", "To start them again, record platform encryption or turn this off."
     act = "turning this on stops" if turning_on else "this change stops"
-    return ("%s %s syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. "
-            "To start them again, record platform encryption or turn this off." % (lead, act))
+    return "%s %s syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. %s" % (lead, act, tail)
 
 
 def _load_detector():
@@ -221,11 +220,32 @@ class StorageState(object):
             return pol
 
     def _save_policy(self, pol):
+        """True once the policy is written. Never writes the stand-in for a file nobody could read over it (review F6)."""
         if pol.get("unreadable"):
-            return                      # never write the stand-in for a file nobody could read over it (review F6)
+            return False
         with self._lock:
             self._write_json(self.policy_path, pol)
             self._policy_cache = (None, None)
+        return True
+
+    def _retire_unreadable_policy(self):
+        """Break-glass: an unreadable policy file is moved aside (never deleted) so a fresh one can be written. Raises PolicyError if it cannot be moved."""
+        stamp = datetime.fromtimestamp(self.clock(), timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = "%s.unreadable-%s" % (self.policy_path, stamp)
+        n = 1
+        while os.path.lexists(target):
+            n += 1
+            target = "%s.unreadable-%s-%d" % (self.policy_path, stamp, n)
+        try:
+            os.rename(self.policy_path, target)
+        except OSError as exc:
+            raise PolicyError("The storage settings file cannot be read and could not be moved aside (%s). Nothing was changed. Move or remove %s, then run this again."
+                              % (exc.strerror or type(exc).__name__, os.path.basename(self.policy_path)), "policy_unmovable", 409)
+        with self._lock:
+            self._policy_cache = (None, None)
+            self._policy_bad_audited = False
+        self._audit("storage.policy_moved_aside", {"moved_to": os.path.basename(target)}, None, None)
+        return target
 
     def _audit(self, action, details, email=None, sub=None):
         if self.audit_fn:
@@ -365,7 +385,7 @@ class StorageState(object):
                 at = _parse(app.get("checked_at"))
                 if at is not None and self.clock() - at > READING_MAX_AGE_S:
                     app = dict(app, overall="cant_tell", method=None, stale=False, failed=True, mixed=False,
-                               reason="no check has finished since %s" % _date(app.get("checked_at")))
+                               reason="no check has finished for over 12 hours")
         det = _load_detector()
         merged = det.merge(app, self._root_reading(), now=self.clock())
         if merged is not None and merged.get("root_dropped") in ("stale_or_future", "other_place") and self.root_check_fn:
@@ -374,7 +394,12 @@ class StorageState(object):
             except Exception:  # noqa: BLE001
                 pass
         if merged is not None and app is not None and app.get("stale"):
-            merged = dict(merged, stale=True, stale_reason=app.get("stale_reason"), stale_checked_at=app.get("stale_checked_at"))
+            at = _parse(app.get("checked_at"))
+            if at is not None and self.clock() - at >= STALE_S:     # a kept reading is kept for 24 hours, no longer
+                merged = dict(merged, overall="cant_tell", method=None, mixed=False, stale=False, failed=True,
+                              reason="no check has finished for over 24 hours")
+            else:
+                merged = dict(merged, stale=True, stale_reason=app.get("stale_reason"), stale_checked_at=app.get("stale_checked_at"))
         return merged
 
     def view(self):
@@ -402,7 +427,7 @@ class StorageState(object):
             "detected_status": detected_status, "effective": effective, "label": STATUS_WORDS.get(effective, effective),
             "detected_label": STATUS_WORDS.get(detected_status, detected_status),
             "method": det.get("method") if det else None, "reason": det.get("reason") if det else None,
-            "mixed": bool(det and det.get("mixed")), "source": det.get("source") if det else None, "detected": det,
+            "mixed": bool(det and det.get("mixed")), "source": det.get("source") if det else None, "root_dropped": det.get("root_dropped") if det else None, "detected": det,
             "stale": bool(det and det.get("stale")), "checking": self._checking,
             "declaration": decl_view, "require": dict(pol["require"]), "last_checked": det.get("checked_at") if det else None,
             "platform": det.get("platform") if det else None,
@@ -469,8 +494,12 @@ class StorageState(object):
 
     def set_requirement(self, body, email, sub, via="settings", via_step_up=False):
         body = body if isinstance(body, dict) else {}
+        retired = False
         if via != "cli":
             self._writable()
+        elif self.policy().get("unreadable"):
+            self._retire_unreadable_policy()          # the break-glass must work exactly when the file is the problem
+            retired = True                            # a fresh file is written even though the defaults already say "off"
         for key in ("on", "accept_declared"):
             if key in body and not isinstance(body[key], bool):
                 raise PolicyError("%s must be true or false." % key, "bad_value")
@@ -479,11 +508,12 @@ class StorageState(object):
             cur = pol["require"]
             new_on = body.get("on", cur["on"])
             new_accept = body.get("accept_declared", cur["accept_declared"])
-            if new_on == cur["on"] and new_accept == cur["accept_declared"]:
+            if new_on == cur["on"] and new_accept == cur["accept_declared"] and not retired:
                 return self.view()
             self._would_block(body)
             new = {"on": new_on, "accept_declared": new_accept, "via": via, "changed_by": email or sub, "changed_at": _iso(self.clock())}
-            self._save_policy(dict(pol, require=new))
+            if not self._save_policy(dict(pol, require=new)):
+                raise PolicyError("The storage settings could not be saved. Nothing was changed.", "not_saved", 409)
         details = {"required": new_on, "accept_declared": new_accept, "via": via}
         if via_step_up:
             details["step_up_verified"] = True
@@ -690,6 +720,8 @@ def what_to_do_for(view):
             return "Check the host or provider. If it encrypts the disk, record that in Settings > Storage."
         if "network" in reason:
             return "Check the storage server's encryption, then record it in Settings > Storage."
+        if "container" in reason:
+            return "Check the host that runs the container. If it encrypts the disk, record that in Settings > Storage."
         if "could not finish" in reason or "no fresh check" in reason:
             return "Check now. If it keeps failing, send the diagnostics."
         return "If you know the platform encrypts this storage, record that in Settings > Storage."
@@ -708,8 +740,9 @@ def _path_sentence(p):
 def _failing_because(view):
     det = view.get("detected") or {}
     rest = [p for p in det.get("paths", []) if p.get("required") and p["status"] != "encrypted"]
-    if view["detected_status"] == "not_encrypted" and rest:
-        return "%s %s not encrypted" % (_words([p["kind"] for p in rest if p["status"] == "not_encrypted"] or [rest[0]["kind"]]), "is" if len(rest) == 1 else "are")
+    bare = [p["kind"] for p in rest if p["status"] == "not_encrypted"]
+    if view["detected_status"] == "not_encrypted" and bare:
+        return "%s %s not encrypted" % (_words(bare), "is" if len(bare) == 1 else "are")
     return "OCW can't tell whether the storage is encrypted"
 
 
@@ -718,7 +751,7 @@ def storage_reading(view):
     eff, det = view["effective"], view.get("detected") or {}
     stale = ""
     if view.get("stale"):
-        stale = " The last check could not finish (%s); this is the result of %s." % (view.get("stale_reason") or "no reason given", _date(view.get("last_checked")))
+        stale = " The last check could not finish (%s); this is the last definite result." % (view.get("stale_reason") or "no reason given")
     if eff == "checking":
         return "unknown", "Checking the storage.", None
     paths = det.get("paths") or []
@@ -726,12 +759,12 @@ def storage_reading(view):
     if view["mixed"]:
         enc = [p["kind"] for p in req if p["status"] == "encrypted"]
         rest = [p for p in req if p["status"] != "encrypted"]
-        return "warning", "Mixed. %s %s encrypted. %s" % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", " ".join(_path_sentence(p) for p in rest)), \
+        return ("warning" if any(p["status"] == "not_encrypted" for p in rest) else "unknown"), "Mixed. %s %s encrypted. %s" % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", " ".join(_path_sentence(p) for p in rest)), \
             ("The settings file holds the password that opens the stored credentials. Move it or encrypt that disk too." if any(p["kind"] == "settings" for p in rest)
              else "Move the data to encrypted storage, or record platform encryption in Settings > Storage.")
     decl = view["declaration"]
     if eff == "declared":
-        base = "Declared encrypted by an administrator on %s: \"%s\". " % (_date(decl["declared_at"]), decl["method_label"])
+        base = "Declared encrypted by an administrator: \"%s\". " % decl["method_label"]
         if view["detected_status"] == "not_encrypted":
             base += "OCW found no encryption in this system."
         else:
@@ -806,7 +839,7 @@ def cover_sheet(state):
         status = "Declared encrypted by the platform (not detected)"
         why = "OCW found no encryption in this system." if detected == "not_encrypted" else "OCW could not detect encryption itself: %s" % reason
         source = "Declared by %s on %s, review due %s. Their note: \"%s\". %s" % (
-            decl.get("declared_by_email") or "an administrator (see the audit log)", (decl.get("declared_at") or "")[:10], decl.get("review_by") or "unknown", decl.get("note") or "", why)
+            "an administrator (see the audit log)", (decl.get("declared_at") or "")[:10], decl.get("review_by") or "unknown", decl.get("note") or "", why)
     elif eff == "not_encrypted":
         status = "Not encrypted"
         source = "Detected by OCW on %s. No encryption was found under the archive.%s" % (when, stale)

@@ -7452,7 +7452,7 @@ def _storage_payload(state, actor_sub):
     det = view.get("detected") or {}
     return {"effective": view["effective"], "label": view["label"], "detected_status": view["detected_status"], "detected_label": view["detected_label"],
             "method": view["method"], "reason": view["reason"], "mixed": view["mixed"], "source": view["source"], "stale": view["stale"],
-            "last_checked": view["last_checked"], "checking": view["checking"], "platform": view["platform"],
+            "last_checked": view["last_checked"], "checking": view["checking"], "platform": view["platform"], "root_dropped": view.get("root_dropped"),
             "paths": [{k: p.get(k) for k in ("kind", "required", "mount", "fstype", "chain", "status", "method", "reason", "cipher")} for p in det.get("paths", [])],
             "declaration": view["declaration"], "require": view["require"], "methods": storage_status.METHOD_KINDS,
             "needs_acknowledgement": state.needs_acknowledgement(actor_sub),

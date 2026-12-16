@@ -58,7 +58,7 @@ def test_a_deactivated_user_shows_details_and_the_date_of_the_snapshot_that_show
     directory([user(U_OLD, "Old", "Hand", "old@example.com", status="DEPROVISIONED")], day(10))
     p = names.resolve(ENV, [U_OLD], as_of=day(11))[0][U_OLD]
     assert p["okta_status"] == "DEPROVISIONED" and p["missing"] is False and names.label_of(p) == "Old Hand (old@example.com)"
-    assert p["notation"] == "Deactivated in Okta (as of 10 December 2026)" and p["details_as_of"] == day(10)
+    assert p["notation"] == "Deactivated in Okta (as of 2026-12-10)" and p["details_as_of"] == day(10)
 
 
 def test_a_deleted_user_takes_details_from_an_older_snapshot_and_dates_only_what_snapshots_show(db):
@@ -69,7 +69,7 @@ def test_a_deleted_user_takes_details_from_an_older_snapshot_and_dates_only_what
     p = names.resolve(ENV, [U_GONE], as_of=day(14))[0][U_GONE]
     assert p["missing"] is True and p["name"] == "Gone Away" and p["login"] == "gone@example.com"
     assert p["details_as_of"] == day(2) and p["missing_since"] == day(8)
-    assert p["notation"] == "Not in Okta on 8 December 2026 (last seen 2 December 2026). Details from 2 December 2026."
+    assert p["notation"] == "Not in Okta on 2026-12-08 (last seen 2026-12-02). Details from 2026-12-02."
     assert names.label_of(p) == "Gone Away (gone@example.com)"
 
 
@@ -83,7 +83,7 @@ def test_a_deleted_group_is_recovered_the_same_way(db):
     directory([("group:%s" % G_OLD, {"kind": "group", "id": G_OLD, "name": "Old group"})], day(2))
     directory([gone("group", G_OLD)], day(9))
     p = names.resolve(ENV, [G_OLD], as_of=day(14))[0][G_OLD]
-    assert p["name"] == "Old group" and p["missing_since"] == day(9) and p["notation"].startswith("Not in Okta on 9 December 2026 (last seen 2 December 2026).")
+    assert p["name"] == "Old group" and p["missing_since"] == day(9) and p["notation"].startswith("Not in Okta on 2026-12-09 (last seen 2026-12-02).")
 
 
 def test_other_sources_fill_in_sealed_assignment_detail_and_administrators_and_the_environment_is_a_boundary(db):
@@ -172,11 +172,11 @@ def test_m7_a_deleted_user_named_from_a_fallback_source_still_shows_as_gone(db):
     sealed = [{"direct_users": [{"id": U_GONE, "login": "gabriel.awai@example.com", "first_name": "Gabriel", "last_name": "Awai", "status": "ACTIVE"}]}]
     p = names.resolve(ENV, [U_GONE], as_of=day(14), sealed_items=sealed)[0][U_GONE]
     assert p["missing"] is True and p["missing_since"] == day(8) and p["name"] == "Gabriel Awai"
-    assert p["notation"] == "Not in Okta on 8 December 2026."                              # no date for these details: none is claimed
+    assert p["notation"] == "Not in Okta on 2026-12-08."                              # no date for these details: none is claimed
     audit_store.record_config_snapshot(ENV, "okta_admins", [user(U_UNKNOWN, "Ada", "Admin", "ada@example.com")], captured_at=day(3), meta={"unreadable": []})
     directory([gone("user", U_UNKNOWN)], day(8))
     q = names.resolve(ENV, [U_UNKNOWN], as_of=day(14))[0][U_UNKNOWN]
-    assert q["missing"] is True and q["details_as_of"] == day(3) and "Details from 3 December 2026." in q["notation"]
+    assert q["missing"] is True and q["details_as_of"] == day(3) and "Details from 2026-12-03." in q["notation"]
 
 
 def test_m8_only_ids_the_screen_shows_are_looked_up_and_sent_and_the_cap_drops_the_last_shown(db):

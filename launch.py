@@ -35,6 +35,7 @@ Usage:
 
 import argparse
 import os
+import re
 import platform
 import shutil
 import signal
@@ -256,20 +257,40 @@ def _venv_version(python):
         return None
 
 
+def _venv_cfg_version():
+    """The Python version a virtual environment records in its pyvenv.cfg ("version = 3.9.6"), for when its interpreter cannot be run (a dangling link,
+    an uninstalled Python)."""
+    try:
+        text = (VENV_DIR / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")[:16384]
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() in ("version", "version_info"):
+            m = re.match(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?", value)
+            if m:
+                return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+    return None
+
+
 def retire_old_venv():
     """5.69.0 (Python 3.9 was dropped): a .venv made with a Python older than the minimum cannot run this release, and the launcher must not reuse
     it. It is moved aside (never deleted: it holds the packages the user had) and the next step makes a new one with the interpreter running now.
-    Returns the new name, or None when there was nothing to move."""
+    The version comes from asking the venv's interpreter, or from its pyvenv.cfg when that cannot be run.
+    Returns the new name, None when there was nothing to move, or False when it had to be moved and could not be (the caller must stop: nothing is
+    relaunched or installed into the old environment)."""
     venv_python = _venv_python()
-    if not venv_python.exists() or _running_in_project_venv():
+    if _running_in_project_venv() or not (VENV_DIR.exists() or venv_python.exists()):
         return None
-    have = _venv_version(venv_python)
+    have = _venv_version(venv_python) if venv_python.exists() else None
+    if have is None:
+        have = _venv_cfg_version()
     if have is None or have >= MIN_PYTHON:
         return None
     base = f".venv-py{have[0]}.{have[1]}-old"
     target = VENV_DIR.parent / base
     n = 1
-    while target.exists():
+    while target.exists() or target.is_symlink():
         n += 1
         target = VENV_DIR.parent / f"{base}-{n}"
     try:
@@ -277,7 +298,7 @@ def retire_old_venv():
     except OSError as exc:
         print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports, and it could not be "
               f"moved aside ({exc.strerror or type(exc).__name__}). Rename or delete that folder, then run the launcher again.")
-        return None
+        return False
     print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports. It was moved to {target.name} "
           f"(you can delete it once the dashboard runs). A new one is made with Python {'.'.join(map(str, sys.version_info[:3]))}.")
     return target
@@ -360,7 +381,8 @@ def use_project_venv_if_present():
         return
     except ImportError:
         pass
-    retire_old_venv()
+    if retire_old_venv() is False:
+        return
     venv_python = _venv_python()
     if venv_python.exists() and not _running_in_project_venv() and _keyring_importable(venv_python):
         _relaunch_with(venv_python)
@@ -381,7 +403,8 @@ def ensure_python_deps():
         return
     except ImportError:
         pass
-    retire_old_venv()
+    if retire_old_venv() is False:
+        return
     venv_python = _venv_python()
     print("\nThe Python package 'keyring' (encrypted credential storage) isn't installed yet.")
     print(f"It will be installed into a virtual environment for this project: {VENV_DIR}")
