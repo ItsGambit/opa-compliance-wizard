@@ -341,7 +341,7 @@ def test_active_directory_description_lists_every_branch():
     text = engine.describe_dynamic_selector("active_directory_based_resource", "active_directory", {
         "individual_accounts": {"by_domain": ["example.test"]},
         "shared_accounts": {"specific_accounts": [{"account_name": "shared-1"}], "by_domain": ["other.test"]},
-        "servers": {"selectors": [{"selector": {"labels": {"env": "prod"}}}]},
+        "servers": {"selectors": [{"selector_type": "server_label", "selector": {"_type": "server_label", "labels": {"env": "prod"}}}]},
     })
     for part in ("example.test", "shared-1", "other.test", "env=prod"):
         assert part in text
@@ -354,7 +354,7 @@ def test_a_server_scoped_active_directory_selector_is_named_with_its_scope_in_wo
                  "account_type": "SHARED", "match_status": "NO MATCH"}]
     servers = [{"id": "s1", "hostname": "example-host", "labels": {"env": "prod"}, "state": "ACTIVE", "resource_group_id": "rg1"}]
     selector = {"shared_accounts": {"by_domain": ["example.test"]},
-                "servers": {"selectors": [{"selector": {"labels": {"env": "prod"}}}]}}
+                "servers": {"selectors": [{"selector_type": "server_label", "selector": {"_type": "server_label", "labels": {"env": "prod"}}}]}}
     rule = {"resource_type": "active_directory_based_resource",
             "resource_selector": {"selectors": [{"selector_type": "active_directory", "selector": selector}]}}
     namer = selector_naming.Namer(servers, [{"id": "s1", "labels": {"env": "prod"}}], accounts, [], [])

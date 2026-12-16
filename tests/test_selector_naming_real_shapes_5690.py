@@ -17,26 +17,31 @@ SID = "S-1-5-21-1111111111-2222222222-3333333333-1001"
 
 
 def real_server_label(labels, usernames=None):
-    return {"_type": "server_label", "account_selector_type": "usernames" if usernames else "all",
-            "account_selector": ({"_type": "usernames", "usernames": list(usernames)} if usernames else {"_type": "all"}),
+    """account_selector_type is `none` or `username`, and account_selector._type equals it (seen on a real tenant)."""
+    return {"_type": "server_label", "account_selector_type": "username" if usernames else "none",
+            "account_selector": ({"_type": "username", "usernames": list(usernames)} if usernames else {"_type": "none"}),
             "server_selector": {"labels": dict(labels)}}
 
 
+def scope_entry(kind, server_id=None, labels=None):
+    """One server limit of an Active Directory rule: `server_label` carries `labels`, `individual_server` carries `server`; the inner `_type` equals selector_type."""
+    if kind == "server_label":
+        return {"selector_type": "server_label", "selector": {"_type": "server_label", "labels": dict(labels)}}
+    return {"selector_type": "individual_server", "selector": {"_type": "individual_server", "server": {"id": server_id, "name": "example-host", "type": "server"}}}
+
+
 def real_active_directory(server_id=None, labels=None, name_format="STARTS_WITH", value="svc-"):
-    scope = []
-    if labels:
-        scope.append({"selector_type": "server_label", "selector": {"_type": "server_label", "labels": dict(labels)}})
-    if server_id:
-        scope.append({"selector_type": "individual_server", "selector": {"_type": "individual_server", "server": {"id": server_id, "name": "example-host", "type": "server"}}})
-    return {"_type": "active_directory",
-            "individual_accounts": {"by_condition": {"account_name_format": name_format, "value": value}},
+    """Active Directory selectors have no top-level `_type` on a real tenant."""
+    scope = ([scope_entry("server_label", labels=labels)] if labels else []) + ([scope_entry("individual_server", server_id=server_id)] if server_id else [])
+    return {"individual_accounts": {"by_condition": {"account_name_format": name_format, "value": value}},
             "shared_accounts": {"by_domain": ["example.test"], "by_matching_names": [{"account_name": "shared-one"}],
                                 "specific_accounts": [{"account_name": "shared-two", "account_sid": SID, "domain": "example.test"}]},
             "servers": {"selectors": copy.deepcopy(scope)}, "ssh_servers": {"selectors": copy.deepcopy(scope)}}
 
 
 def real_database(conn_id="conn-1", name_format="STARTS_WITH", value="app_"):
-    return {"_type": "database", "database_connections": [{"id": conn_id, "name": "Example DB", "type": "mysql"}],
+    """Database selectors have no top-level `_type` on a real tenant; connections carry `type`."""
+    return {"database_connections": [{"id": conn_id, "name": "Example DB", "type": "mysql"}],
             "database_accounts": [{"account_name_format": name_format, "value": value}]}
 
 
@@ -60,8 +65,8 @@ def test_the_type_field_is_ignored_at_every_level_and_only_that_one_key():
     sel["account_selector"]["_type"] = "y"
     assert naming.unknown_keys(sel, naming._SCHEMAS["server_label"]) is False
     ad = real_active_directory(server_id="s-1", labels={"a": "b"})
-    ad["servers"]["selectors"][0]["_type"] = "z"
-    ad["shared_accounts"]["_type"] = "w"
+    ad["_type"] = "active_directory"                      # absent on a real tenant, never "unknown" if present
+    ad["servers"]["selectors"][0]["selector"]["_type"] = "server_label"
     assert naming.unknown_keys(ad, naming._SCHEMAS["active_directory"]) is False
 
 
@@ -69,7 +74,11 @@ def test_the_type_field_is_ignored_at_every_level_and_only_that_one_key():
     ("server_label", real_server_label({"env": "prod"}) | {"surprise": 1}, "top level"),
     ("server_label", real_server_label({"env": "prod"}) | {"server_selector": {"labels": {"env": "prod"}, "new_field": 1}}, "server_selector"),
     ("active_directory", real_active_directory() | {"new_scope": {}}, "top level"),
-    ("active_directory", real_active_directory(server_id="s-1") | {"servers": {"selectors": [{"selector_type": "individual_server", "selector": {"server": {"id": "s-1"}, "extra": 1}}]}}, "scope entry"),
+    ("active_directory", real_active_directory(server_id="s-1") | {"servers": {"selectors": [scope_entry("individual_server", server_id="s-1") | {"extra": 1}]}}, "scope entry"),
+    ("active_directory", real_active_directory(server_id="s-1") | {"servers": {"selectors": [{"selector_type": "individual_server", "selector": {"server": {"id": "s-1", "extra": 1}}}]}}, "scope server"),
+    ("active_directory", real_active_directory() | {"shared_accounts": {"specific_accounts": [{"account_name": "x", "extra": 1}]}}, "specific account"),
+    ("server_label", real_server_label({"env": "prod"}, usernames=["a"]) | {"account_selector": {"_type": "username", "usernames": ["a"], "extra": 1}}, "account selector"),
+    ("active_directory", real_active_directory(labels={"a": "b"}) | {"servers": {"selectors": [{"selector_type": "server_label", "selector": {"labels": {"a": "b"}, "server_selector": {"labels": {"a": "b"}}}}]}}, "scope server_selector"),
     ("database", real_database() | {"surprise": 1}, "top level"),
     ("database", real_database() | {"database_connections": [{"id": "c", "name": "n", "type": "mysql", "extra": 1}]}, "connection"),
 ])
@@ -88,20 +97,91 @@ def test_a_label_rule_as_opa_returns_it_names_the_matching_servers():
     assert set(nm.sets[ref["set_id"]]) == {a["id"], b["id"]}
 
 
-def test_an_active_directory_rule_as_opa_returns_it_is_understood():
+def test_an_active_directory_rule_as_opa_returns_it_names_exactly_its_accounts_and_its_scope():
     ids = Ids()
     s1 = server(ids, "srv-a", {"env": "prod"})
-    nm = namer([s1], ad=[ad_account(ids, "svc-one"), ad_account(ids, "other")])
-    rows, _ = resolve(nm, "active_directory", real_active_directory(server_id=s1["id"], labels={"env": "prod"}))
-    assert "unsupported_selector" not in codes(rows)
+    nm = namer([s1], ad=[ad_account(ids, "svc-one"), ad_account(ids, "other"), ad_account(ids, "shared-two", account_type="SHARED")])
+    rows, _ = resolve(nm, "active_directory", real_active_directory(server_id=s1["id"]) | {"shared_accounts": {"specific_accounts": [{"account_name": "shared-two", "account_sid": SID, "domain": "example.test"}]}})
+    assert codes(rows) == []
+    assert sorted(r["name"] for r in rows) == ["shared-two", "svc-one@example.test"]
+    assert {r["scope_text"] for r in rows} == {"Only on servers srv-a; or SSH servers srv-a"}      # the one server, on both the server and the SSH limit
 
 
-def test_a_database_rule_as_opa_returns_it_names_its_accounts():
+def test_a_database_rule_as_opa_returns_it_names_exactly_its_accounts():
     ids = Ids()
-    nm = namer([], db=[db_account(ids, "app_one"), db_account(ids, "other")])
+    nm = namer([], db=[db_account(ids, "app_one"), db_account(ids, "app_two"), db_account(ids, "other")])
     rows, _ = resolve(nm, "database", real_database())
-    assert "unsupported_selector" not in codes(rows)
-    assert [r for r in rows if r.get("kind") == "resolved"] and all(r.get("label") != "other" and r.get("name") != "other" for r in rows)
+    assert codes(rows) == []
+    assert sorted(r["name"] for r in rows if r["kind"] == "resolved") == ["app_one", "app_two"]
+
+
+# ---- F1: the type fields must agree, and a kind OCW does not know is not named -------------------------------------------
+def _altered(kind, selector):
+    return naming.build_input(kind, selector, "a rule", check=engine._credential_shaped)["altered"]
+
+
+def test_f1_a_top_level_type_that_differs_from_the_selector_type_is_not_named():
+    sel = real_server_label({"env": "prod"})
+    sel["_type"] = "database"
+    assert _altered("server_label", sel) is True
+    ids = Ids()
+    nm = namer([server(ids, "srv-a", {"env": "prod"})])
+    rows, _ = resolve(nm, "server_label", sel)
+    assert codes(rows) == ["unsupported_selector"]
+
+
+def test_f1_an_account_selector_type_that_differs_from_account_selector_type_is_not_named():
+    sel = real_server_label({"env": "prod"}, usernames=["a"])
+    sel["account_selector"]["_type"] = "none"
+    assert _altered("server_label", sel) is True
+    sel = real_server_label({"env": "prod"})
+    sel["account_selector_type"] = "username"           # the sibling says username, the object says none
+    assert _altered("server_label", sel) is True
+
+
+def test_f1_a_scope_entry_whose_inner_type_differs_from_its_selector_type_is_not_named():
+    sel = real_active_directory(labels={"a": "b"})
+    sel["servers"]["selectors"][0]["selector"]["_type"] = "individual_server"
+    assert _altered("active_directory", sel) is True
+
+
+@pytest.mark.parametrize("entry", [
+    {"selector": {"_type": "server_label", "labels": {"a": "b"}}},                                              # selector_type missing
+    {"selector_type": "something_new", "selector": {"_type": "something_new", "labels": {"a": "b"}}},          # a kind OCW does not know
+    {"selector_type": "server_label", "selector": {"_type": "server_label"}},                                    # the matching key is missing
+    {"selector_type": "server_label", "selector": {"_type": "server_label", "labels": {"a": "b"}, "server": {"id": "s", "name": "n", "type": "server"}}},   # both keys
+    {"selector_type": "individual_server", "selector": {"_type": "individual_server", "labels": {"a": "b"}}},     # the wrong key for the kind
+    {"selector_type": "individual_server", "selector": {"_type": "individual_server", "labels": {"a": "b"}, "server": {"id": "s", "name": "n", "type": "server"}}},
+])
+def test_f1_a_scope_entry_without_exactly_the_one_matching_key_for_a_known_kind_is_not_named(entry):
+    sel = real_active_directory()
+    sel["servers"] = {"selectors": [entry]}
+    assert _altered("active_directory", sel) is True
+    sel = real_active_directory()
+    sel["ssh_servers"] = {"selectors": [entry]}
+    assert _altered("active_directory", sel) is True
+
+
+def test_f1_the_real_tenant_combinations_all_pass_and_name_correctly():
+    ids = Ids()
+    a, b = server(ids, "srv-a", {"env": "prod"}), server(ids, "srv-b", {"env": "test"})
+    nm = namer([a, b], ad=[ad_account(ids, "svc-one")], db=[db_account(ids, "app_one")])
+    for sel in (real_server_label({"env": "prod"}), real_server_label({"env": "prod"}, usernames=["alice"])):
+        assert _altered("server_label", sel) is False
+        rows, _ = resolve(nm, "server_label", sel)
+        ref = next(r for r in rows if r["kind"] == "server_set")
+        assert set(nm.sets[ref["set_id"]]) == {a["id"]}
+    for scope in ([scope_entry("server_label", labels={"env": "prod"})], [scope_entry("individual_server", server_id=b["id"])],
+                  [scope_entry("server_label", labels={"env": "prod"}), scope_entry("individual_server", server_id=b["id"])]):
+        sel = real_active_directory()
+        sel["servers"], sel["ssh_servers"] = {"selectors": scope}, {"selectors": scope}
+        assert _altered("active_directory", sel) is False
+        rows, _ = resolve(nm, "active_directory", sel)
+        assert "unsupported_selector" not in codes(rows) and [r for r in rows if r["kind"] == "resolved"]
+    assert _altered("database", real_database()) is False
+    # `_type` may be absent where a real tenant has none (active_directory, database): both with and without it, equal to the selector type, pass
+    assert _altered("active_directory", real_active_directory() | {"_type": "active_directory"}) is False
+    assert _altered("database", real_database() | {"_type": "database"}) is False
 
 
 # ---- the guard: fixtures stay API-shaped ---------------------------------------------------------------------------------

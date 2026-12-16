@@ -140,7 +140,7 @@ def _ad_rule(selector):
 
 def test_ad_shared_accounts_named_in_the_rule_become_named_rows_and_the_rest_is_one_not_named_row():
     out = _resolve(_ad_rule({"shared_accounts": {
-        "specific_accounts": [{"account_name": "shared_admin"}, {"shared_account": {"id": "x", "name": "shared_other"}}],
+        "specific_accounts": [{"account_name": "shared_admin"}, {"account_name": "shared_other", "account_sid": "S-1-5-21-1-2-3-1002", "domain": "example.test"}],
         "by_domain": ["example.test"]}}), _namer(ad=AD_ACCOUNTS))
     assert [(r["kind"], r.get("name")) for r in out[:2]] == [("resolved", "shared_admin"), ("resolved", "shared_other")]
     assert out[0]["id"] == "d2" and out[0]["name_unique"] is True and out[1]["id"] == "shared:shared_other"
