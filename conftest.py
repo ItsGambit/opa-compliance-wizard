@@ -267,3 +267,24 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("needs_root"):
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_storage_state(tmp_path):
+    """5.69.0: the storage status is one object per process. Every test gets its own, in its own folder (never the code folder), that
+    audits through the engine like the real one and never probes a real disk; tests of the status itself make their own."""
+    from server import storage_status
+    folder = tmp_path / "_storage_state"
+    folder.mkdir()
+
+    def audit(action, details, email=None, sub=None):
+        engine.log_audit_event(email, sub, action, details)
+
+    def quiet_env():
+        return storage_status._load_detector().Env(sys_root=str(folder), run=lambda a, t: (None, ""), platform="linux", root=False)
+
+    state = storage_status.StorageState(str(folder), lambda: {"data": str(folder)}, audit_fn=audit, env_factory=quiet_env)
+    storage_status.install(state)
+    yield state
+    state.stop()
+    storage_status.install(None)

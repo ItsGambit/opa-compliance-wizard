@@ -57,7 +57,7 @@ LOCK_CLEAR_S = 120                          # a lock failure this old, with the 
 RANK = {"ok": 0, "off": -1, "unknown": 1, "warning": 2, "critical": 3}
 
 SECTIONS = (
-    ("process", "Process"), ("database", "Archive database"), ("disk", "Disk"), ("jobs", "Background jobs"),
+    ("process", "Process"), ("database", "Archive database"), ("disk", "Disk"), ("storage", "Storage"), ("jobs", "Background jobs"),
     ("integrations", "Okta and OPA connections"), ("updater", "Updater"), ("time", "Time"), ("runtime", "Runtime"),
     ("alerting", "Alerting"), ("last_restart", "Last restart"),
 )
@@ -272,6 +272,11 @@ class HealthMonitor(object):
         self._providers[name] = fn
         if name in gauges.GAUGE_NAMES:
             self.sampler.register(name, fn)
+        if name == "storage":
+            try:
+                self._eval_storage(self.clock())
+            except Exception:
+                pass
         if name == "alerting":
             # The alert manager registers after the first self-check has run; without this the page said "Alert channels: Off"
             # for up to 15 minutes after every restart (the lab found it). Evaluate it now instead of at the next 15-minute tier.
@@ -1132,6 +1137,7 @@ class HealthMonitor(object):
         self._set("disk.logs_folder", "Logs folder", "disk", "ok", "%s of %d MB" % (_size(total), cap), now=now)
         self._eval_updater(now)
         self._eval_runtime(now)
+        self._eval_storage(now)
         self._eval_alerting(now)
         self._eval_last_restart(now)
 
@@ -1406,6 +1412,21 @@ class HealthMonitor(object):
             self._set("runtime.sqlite", "SQLite", "runtime", "critical", "%s, older than the minimum" % sstr, TODO["python"], now)
         else:
             self._set("runtime.sqlite", "SQLite", "runtime", "ok", "%s, supported" % sstr, now=now)
+
+    # -- storage encryption (5.69.0): the items come from the storage state (server/storage_status.py)
+    def _eval_storage(self, now):
+        items = self._provider("storage")
+        if not items:
+            return
+        keep = set()
+        for it in items:
+            keep.add(it["key"])
+            self._set(it["key"], it["label"], "storage", it["state"], it["reading"], it.get("what_to_do"), now)
+        with self._lock:                                  # the requirement item disappears when the requirement is turned off
+            for key in [k for k in self._items if k.startswith("storage.") and k not in keep]:
+                self._items.pop(key, None)
+                if key in self._order:
+                    self._order.remove(key)
 
     # -- alerting and last restart
     def _eval_alerting(self, now):

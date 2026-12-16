@@ -140,6 +140,10 @@ ROUTE_TABLE = (
     R("GET", "/api/alerts/settings", "admin", "5.59.0"),
     R("POST", "/api/alerts/settings", "admin", "5.59.0"),
     R("POST", "/api/alerts/test", "admin", "5.59.0"),
+    R("GET", "/api/storage/status", "admin", "5.69.0"),
+    R("POST", "/api/storage/check", "admin", "5.69.0"),
+    R("POST", "/api/storage/acknowledge", "admin", "5.69.0"),
+    R("POST", "/api/storage/settings", "admin", "5.69.0"),
     # --- 5.62.0: add-ons. Core knows only these; an add-on's own routes get their templates when it is loaded (add_templates), and
     # anything else under its prefix is the catch-all below (so no path, id or query of an add-on is ever a log label).
     R("GET", "/api/addons", "open", "5.62.0"),

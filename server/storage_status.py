@@ -97,6 +97,7 @@ class StorageState(object):
         self._started = clock()
         self._app = None                    # the last reading of this process's own check (a dict from ocw_storage.check)
         self._last_definite = None
+        self.on_change = None
         self._checking = False
         self._thread = None
         self._stop = threading.Event()
@@ -232,6 +233,32 @@ class StorageState(object):
             self._checking = False
         self._after_change()
         self._save_cache()
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def validate(self, kind, body):
+        """The checks of a change without making it (the dry run before an MFA approval). Raises PolicyError."""
+        body = body if isinstance(body, dict) else {}
+        if kind == "declare":
+            if self.view()["detected_status"] == "encrypted":
+                raise PolicyError("OCW already detects encryption here, so there is nothing to declare.", "already_encrypted", 409)
+            if body.get("method_kind") not in METHOD_KINDS:
+                raise PolicyError("Choose how the platform encrypts this storage.", "method_required")
+            note = clean_text(body.get("note"), NOTE_MAX + 50)
+            if not NOTE_MIN <= len(note) <= NOTE_MAX:
+                raise PolicyError("Say what encrypts it and where you checked (%d to %d characters)." % (NOTE_MIN, NOTE_MAX), "note_short" if len(note) < NOTE_MIN else "note_long")
+            if body.get("confirmed") is not True:
+                raise PolicyError("Tick the box to confirm you have checked that this storage is encrypted.", "not_confirmed")
+        elif kind in ("confirm", "remove"):
+            if not self.policy()["declaration"]:
+                raise PolicyError("There is no declaration to %s." % kind, "no_declaration", 409)
+        elif kind == "require":
+            for key in ("on", "accept_declared"):
+                if key in body and not isinstance(body[key], bool):
+                    raise PolicyError("%s must be true or false." % key, "bad_value")
 
     def _after_change(self):
         view = self.view()
@@ -431,12 +458,13 @@ class StorageState(object):
                     self.alert_fn("storage_blocked", message)
                 except Exception:  # noqa: BLE001
                     pass
-        return {"message": message, "status": status}
+        return {"message": message, "status": status, "audited": write}
 
     # ------------------------------------------------------------------------------------------------ acknowledgement
     def needs_acknowledgement(self, sub):
         """True when this admin must see the first-sign-in dialog: the status is Not encrypted or Can't tell, and they have no
         acknowledgement for it or a better one (a worse status asks again)."""
+        sub = sub or "__local__"
         view = self.view()
         if view["effective"] not in ("not_encrypted", "cant_tell"):
             return False
@@ -446,12 +474,13 @@ class StorageState(object):
         return _RANK.get(view["effective"], 1) > max(_RANK.get(a.get("status"), 1) for a in mine)
 
     def acknowledge(self, email, sub, where="first_run"):
+        sub = sub or "__local__"
         view = self.view()
         with self._lock:
             pol = self.policy()
             acks = (pol["acknowledgements"] + [{"sub": sub, "status": view["effective"], "at": _iso(self.clock()), "where": where}])[-ACK_KEEP:]
             self._save_policy(dict(pol, acknowledgements=acks))
-        self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, sub)
+        self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, None if sub == "__local__" else sub)
 
     def import_installer_acknowledgement(self):
         """Imports the root installer's answer once (`where: installer`). Returns True when it wrote the audit event."""
@@ -555,3 +584,142 @@ def blocked(operation, trigger="manual", actor_email=None, actor_sub=None):
         return {"status": "Can't tell", "message": "Not started: this server requires encrypted storage. Storage is Can't tell, so OCW didn't %s. "
                 "Nothing was read or stored. An administrator can fix the storage, record platform encryption, or turn off the requirement in "
                 "Settings > Storage." % OPERATION_VERBS.get(operation, operation)}
+
+
+# ---------------------------------------------------------------------------------------------------------------- wording
+_KIND_WORDS = {"archive": "the archive", "data": "the data folder", "settings": "the settings file", "logs": "the logs folder"}
+
+
+def _words(kinds):
+    kinds = [_KIND_WORDS.get(k, k) for k in kinds]
+    return kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
+
+
+def _sentence(text):
+    text = (text or "").strip()
+    return (text[:1].upper() + text[1:]).rstrip(".") + "." if text else ""
+
+
+def _date(iso):
+    try:
+        return datetime.strptime(iso[:10], "%Y-%m-%d").strftime("%-d %B %Y") if os.name != "nt" else iso[:10]
+    except (ValueError, TypeError):
+        return iso or ""
+
+
+def what_to_do_for(view):
+    status, reason = view["detected_status"], (view.get("reason") or "").lower()
+    if status == "not_encrypted":
+        return "Move the data to encrypted storage, or record platform encryption in Settings > Storage."
+    if status == "cant_tell":
+        if "virtual machine" in reason:
+            return "Check the host or provider. If it encrypts the disk, record that in Settings > Storage."
+        if "network" in reason:
+            return "Check the storage server's encryption, then record it in Settings > Storage."
+        if "could not finish" in reason or "no fresh check" in reason:
+            return "Check now. If it keeps failing, send the diagnostics."
+        return "If you know the platform encrypts this storage, record that in Settings > Storage."
+    return None
+
+
+def storage_reading(view):
+    """(state, reading, what_to_do) for the Storage encryption item of System health."""
+    eff, det = view["effective"], view.get("detected") or {}
+    stale = ""
+    if view.get("stale"):
+        stale = " The last check could not finish (%s); this is the result of %s." % (view.get("stale_reason") or "no reason given", _date(view.get("last_checked")))
+    if eff == "checking":
+        return "unknown", "Checking the storage.", None
+    paths = det.get("paths") or []
+    req = [p for p in paths if p.get("required")]
+    if view["mixed"]:
+        enc = [p["kind"] for p in req if p["status"] == "encrypted"]
+        rest = [p["kind"] for p in req if p["status"] != "encrypted"]
+        return "warning", "Mixed. %s %s encrypted; %s %s not." % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", _words(rest), "is" if len(rest) == 1 else "are"), \
+            "The settings file holds the password that opens the stored credentials. Move it or encrypt that disk too."
+    decl = view["declaration"]
+    if eff == "declared":
+        base = "Declared encrypted by an administrator on %s: \"%s\". " % (_date(decl["declared_at"]), decl["method_label"])
+        if view["detected_status"] == "not_encrypted":
+            base += "OCW found no encryption in this system."
+        else:
+            base += "OCW could not detect it (%s)." % ((view.get("reason") or "no reason given").rstrip("."))
+        if decl["review"] == "due":
+            return "warning", base + stale, "Declaration due for review since %s. Confirm it in Settings > Storage." % _date(decl["review_by"])
+        if decl["review"] == "detection_changed":
+            return "warning", base + stale, "OCW now finds no encryption under the archive (it could not tell before). Check the declaration."
+        return "ok", base + stale, "Review the declaration by %s." % _date(decl["review_by"])
+    if eff == "encrypted":
+        where = _words([p["kind"] for p in req]) if req else "the archive"
+        return "ok", "Encrypted: %s under %s.%s" % (view.get("method") or "encryption found", where, stale), None
+    if eff == "not_encrypted":
+        p = next((p for p in req if p["status"] == "not_encrypted"), None) or {}
+        chain = " on ".join(x for x in (p.get("fstype"), (p.get("chain") or [None])[-1] if len(p.get("chain") or []) > 1 else None) if x)
+        return "warning", "Not encrypted. No encryption was found under the archive%s.%s" % (" (%s)" % chain if chain else "", stale), what_to_do_for(view)
+    return "warning", "Can't tell. %s%s" % (_sentence(view.get("reason") or "OCW could not examine this storage"), stale), what_to_do_for(view)
+
+
+def health_items(state):
+    view = state.view()
+    s, reading, todo = storage_reading(view)
+    items = [{"key": "storage.encryption", "label": "Storage encryption", "state": s, "reading": reading, "what_to_do": todo}]
+    req = view["require"]
+    if req["on"]:
+        passing = state.passes(view)
+        if passing:
+            items.append({"key": "storage.requirement", "label": "Require encrypted storage", "state": "ok",
+                          "reading": "On. Storage passes, so syncs, scans, imports and evidence package builds run.", "what_to_do": None})
+        else:
+            items.append({"key": "storage.requirement", "label": "Require encrypted storage", "state": "warning",
+                          "reading": "On, and storage is %s, so syncs, scans, imports and evidence package builds are stopped." % view["detected_label"],
+                          "what_to_do": "Fix the storage, record platform encryption, or turn off the requirement in Settings > Storage."})
+    return items
+
+
+# ---------------------------------------------------------------------------------------------------------------- cover sheet
+COVER_NOTE = ("This shows the state when the package was built, not over the whole period. Disk encryption protects stored data on a disk that "
+              "is switched off, removed or copied; it does not protect data on a running system. This is a statement by the application, not "
+              "something the checking program in this package checks.")
+
+
+def _utc_text(iso):
+    return (iso or "").replace("T", " ").replace("Z", "") + " UTC" if iso else "an unknown time"
+
+
+def cover_sheet(state):
+    """The cover sheet's "Storage of the archive" text and the manifest's additive `storage` object, from cached state (no probing).
+    {"status": text, "source": text, "note": text, "manifest": dict}. Claims nothing beyond what the reading says."""
+    view = state.view()
+    det = view.get("detected") or {}
+    eff, detected = view["effective"], view["detected_status"]
+    when = _utc_text(view.get("last_checked"))
+    via = {"app": "checked by the application account", "root": "checked by the root updater",
+           "app+root": "checked by the application account and confirmed by the root updater"}.get(view.get("source") or "app", "checked by the application account")
+    reason = _sentence(view.get("reason") or "OCW could not examine this storage")
+    stale = (" The newest check could not finish, so this is the last definite reading (%s)." % when) if view.get("stale") else ""
+    decl = view["declaration"]
+    if eff == "encrypted":
+        status = "Encrypted: %s" % (view.get("method") or "a named encryption layer")
+        source = "Detected by OCW on %s from the operating system (%s).%s" % (when, via, stale)
+    elif eff == "declared":
+        status = "Declared encrypted by the platform (not detected)"
+        why = "OCW found no encryption in this system." if detected == "not_encrypted" else "OCW could not detect encryption itself: %s" % reason
+        source = "Declared by %s on %s, review due %s. Their note: \"%s\". %s" % (
+            decl.get("declared_by_email") or "an administrator", (decl.get("declared_at") or "")[:10], decl.get("review_by") or "unknown", decl.get("note") or "", why)
+    elif eff == "not_encrypted":
+        status = "Not encrypted"
+        source = "Detected by OCW on %s. No encryption was found under the archive.%s" % (when, stale)
+    elif eff == "cant_tell":
+        status = "Can't tell"
+        source = "%s No administrator has recorded platform encryption.%s" % (reason, stale)
+    else:
+        status = "Can't tell"
+        source = "OCW had no storage reading when this package was built. No administrator has recorded platform encryption."
+    if view.get("mixed"):
+        req = [p for p in det.get("paths", []) if p.get("required")]
+        source += " Encrypted: %s. Not encrypted or not known: %s." % (_words([p["kind"] for p in req if p["status"] == "encrypted"]),
+                                                                       _words([p["kind"] for p in req if p["status"] != "encrypted"]))
+    manifest = {"status": eff if eff != "checking" else "cant_tell", "detected_status": detected if detected != "checking" else "cant_tell",
+                "method": view.get("method"), "checked_at": view.get("last_checked"), "source": view.get("source"),
+                "declared": bool(decl), "declared_at": (decl or {}).get("declared_at"), "review_by": (decl or {}).get("review_by")}
+    return {"status": status, "source": source, "note": COVER_NOTE, "manifest": manifest}

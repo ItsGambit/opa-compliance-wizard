@@ -266,3 +266,51 @@ def test_blocked_helper_fails_closed_when_required(world, monkeypatch):
         assert ss.blocked("sync") is None
     finally:
         ss.install(None)
+
+
+def test_check_now_asks_the_root_updater_without_pausing_syncs(tmp_path, monkeypatch):
+    from server.updater import upgrade as up
+    inbox = tmp_path / "inbox" / "requests"
+    inbox.mkdir(parents=True)
+    monkeypatch.setattr(up, "inbox_dir", lambda: inbox)
+    up._last_storage_request[0] = 0.0
+    before = up._quiesce_until[0]
+    assert up.request_storage_check("a@example.com") is True
+    files = list(inbox.glob("*.json"))
+    assert len(files) == 1 and json.loads(files[0].read_text())["action"] == "storage_check"
+    assert up._quiesce_until[0] == before                       # a storage check never pauses a sync
+    assert up.request_storage_check("a@example.com") is False   # at most one a minute
+    up._last_storage_request[0] = 0.0
+    monkeypatch.setattr(up, "inbox_dir", lambda: tmp_path / "nowhere")
+    assert up.request_storage_check() is False
+
+
+def sheet(world, status, **kw):
+    world.state.record(reading(status, clock=world.clock, **kw))
+    return ss.cover_sheet(world.state)
+
+
+def test_cover_sheet_text_for_each_state(world):
+    c = sheet(world, "encrypted", method="LUKS2 (dm-crypt)")
+    assert c["status"] == "Encrypted: LUKS2 (dm-crypt)" and c["source"].startswith("Detected by OCW on ") and "application account" in c["source"]
+    assert c["manifest"]["status"] == "encrypted" and c["manifest"]["declared"] is False
+    c = sheet(world, "not_encrypted")
+    assert c["status"] == "Not encrypted" and "No encryption was found under the archive." in c["source"]
+    c = sheet(world, "cant_tell", reason="this is a virtual machine; encryption by the host cannot be seen from inside it")
+    assert c["status"] == "Can't tell" and c["source"].endswith("No administrator has recorded platform encryption.")
+    world.state.declare({"method_kind": "host", "note": 'Host uses BitLocker, "checked" <b>today</b>', "confirmed": True, "review_by": "2027-06-01"}, "a@example.com", "s1")
+    c = ss.cover_sheet(world.state)
+    assert c["status"] == "Declared encrypted by the platform (not detected)"
+    assert "Declared by a@example.com on " in c["source"] and "review due 2027-06-01" in c["source"] and "OCW could not detect encryption itself:" in c["source"]
+    assert c["manifest"]["declared"] is True and c["manifest"]["status"] == "declared" and "note" not in c["manifest"]
+    assert "not something the checking program in this package checks" in c["note"]
+
+
+def test_cover_sheet_text_avoids_the_banned_words(world):
+    import re
+    banned = re.compile(r"\b(compliant|audit-ready|certified|meets|satisfies|ensures|guarantee[sd]?|proves?|proof|secure|tamper-evident|verified)\b", re.I)
+    for status in ("encrypted", "not_encrypted", "cant_tell"):
+        c = sheet(world, status, method="LUKS2 (dm-crypt)", reason="this is network storage")
+        assert not banned.search(" ".join((c["status"], c["source"], c["note"]))), status
+    for item in ss.health_items(world.state):
+        assert not banned.search(item["reading"] + " " + (item["what_to_do"] or ""))

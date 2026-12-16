@@ -1313,6 +1313,26 @@ def _apply_to_application(cfg, host, path):
             "); run `sudo ocw-updater keys apply-revocation " + path + "`.")
 
 
+def cmd_storage_check(a, cfg, host):
+    """5.69.0: look at the storage as root and write <data>/upgrade/storage-status.json (what the application merges with its own reading)."""
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+
+    def go():
+        up = _updater(cfg, host)
+        try:
+            res = up.run_storage_check()
+        except (OSError, ValueError) as exc:
+            print(f"refused: the storage check could not be written ({type(exc).__name__}).", file=sys.stderr)
+            return EXIT_REFUSED
+        words = {"encrypted": "Encrypted", "not_encrypted": "Not encrypted", "cant_tell": "Can't tell"}
+        print(f"Storage: {words.get(res['overall'], res['overall'])}" + (f" ({res['method']})" if res.get("method") else "") + (f": {res['reason']}" if res.get("reason") else ""))
+        for p in res["paths"]:
+            print(f"  {p['kind']:<9} {words.get(p['status'], p['status'])}" + (f", {p['method']}" if p.get("method") else "") + (f", {p['reason']}" if p.get("reason") else ""))
+        return EXIT_OK
+    return _locked(cfg, go)
+
+
 def cmd_nginx_sync(a, cfg, host):
     if not _need_root(cfg):
         return EXIT_REFUSED
@@ -1409,6 +1429,9 @@ def build_parser():
     s.add_argument("--name", action="append")
     s.add_argument("--confirm")
     s.set_defaults(fn=cmd_prune_backups)
+    s = sub.add_parser("storage-check")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_storage_check)
     s = sub.add_parser("nginx-sync")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_nginx_sync)
@@ -1442,6 +1465,8 @@ ocw-updater clear-failure                           allow a version that failed 
 ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
 ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
+ocw-updater storage-check                           look at the storage as root and record it (what System health shows)         [root]
+ocw-updater storage status | check | require on|off   the storage status, a re-check, and the break-glass switch of "Require encrypted storage" (run as the application account)
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
 ocw-updater refresh-updater [--recover]             refresh the updater's own units and command from the installed release; --recover puts them back after an interrupted refresh [root]
 ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | audit | keys list | keys apply-revocation FILE
@@ -1451,7 +1476,7 @@ ocw-updater check [--force] | enable-check | disable-check | verify TAR SIG | au
 # The update check, `verify`, `audit` and `keys` are the application's own `python -m server.updater`, run as the APPLICATION account (as root
 # this drops to it with runuser, so files are never created root-owned). Before the trampoline the shell wrapper did this; the wrapper is now a fixed
 # trampoline and this is where the choice lives.
-APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "keys")
+APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "keys", "storage")
 
 
 # What the update check reads from the application's own settings file (the service's EnvironmentFile): the names that decide where it looks

@@ -781,6 +781,25 @@ def write_action(action, *, correlation_id, action_id, actor, trigger_kind="app"
     return path
 
 
+_last_storage_request = [0.0]
+
+
+def request_storage_check(actor=None, now=None):
+    """5.69.0: ask the root updater to look at the storage again (the application's "Check now"). Unlike the upgrade requests it does NOT
+    pause syncs. At most one a minute; True when a request was written, False when there is no updater here or one was just sent."""
+    import time as _time
+    if _time.time() - _last_storage_request[0] < 60:
+        return False
+    try:
+        if not inbox_dir().is_dir():
+            return False
+        _write_inbox(_base_request("storage_check", new_correlation_id(), None, actor, "app", now or datetime.now(timezone.utc)))
+    except (OSError, ValueError):
+        return False
+    _last_storage_request[0] = _time.time()
+    return True
+
+
 def quiesced(now=None):
     """No new sync starts: for ten minutes after this application handed the updater a request, or while the updater's own
     quiesce file (upgrade/quiesce.json, root-written) says so."""
