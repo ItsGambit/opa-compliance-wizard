@@ -5093,6 +5093,11 @@ class Handler(SimpleHTTPRequestHandler):
         fresh = upgrade_service.refresh_preflight(_upgrade_context(), now) or preview
         if not fresh.get("preflight_ok"):
             bad = next((i for i in fresh["preflight"] if not i["ok"]), {"text": "a preflight check failed"})
+            if bad.get("id") in ("python", "platform"):
+                # 5.69.0: declined because of the platform: nothing is changed; the audit line names versions only
+                self._log_audit_event(actor_email, actor_sub, "upgrade.declined_platform",
+                                      {"target": version, "have": bad.get("have") or sys.version.split()[0], "need": bad.get("need"), "path": "web", "check": bad["id"]})
+                return 409, {"error": bad["text"], "reason": "platform_declined"}
             return 409, {"error": "Preflight failed: " + bad["text"], "reason": "preflight_failed"}
         if dry_run:
             return None, {"version": version, "sha256": sha256, "when_utc": when_utc if eff_kind in ("schedule", "reschedule") else None}

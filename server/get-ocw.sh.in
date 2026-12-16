@@ -6,7 +6,7 @@
 # This file is GENERATED for each release from server/get-ocw.sh.in (tools/release.py) and published, signed, next to the
 # release. Read it before you run it: it is meant to be short and plain. What it does, in order:
 #
-#   1. checks the system (Debian 12 or newer, Ubuntu 22.04 or newer, x86-64 or ARM, systemd, Python 3.9+, SQLite 3.35+, disk);
+#   1. checks the system (Debian 12 or newer, Ubuntu 22.04 or newer, x86-64 or ARM, systemd, Python 3.10+, SQLite 3.35+, disk);
 #   2. looks for an existing install and chooses what to do (a server that already has the upgrade layout is left alone);
 #   3. downloads the release and its signature into a root-only work directory, checks for a published key revocation,
 #      and VERIFIES the signature with the verifier embedded below (Python standard library; no minisign, no packages)
@@ -222,7 +222,7 @@ print("py=%d.%d.%d" % sys.version_info[:3])
 print("sqlite=" + sq)
 print("venv=" + ve)
 print("sqlok=" + ("yes" if sq != "none" and tuple(int(p) for p in sq.split(".")[:3]) >= (3, 35, 0) else "no"))
-print("pyok=" + ("yes" if sys.version_info >= (3, 9, 2) else "no"))
+print("pyok=" + ("yes" if sys.version_info >= (3, 10, 0) else "no"))
 ' 2>/dev/null)" || refuse "python3 ($PY3) could not be run. Nothing was changed."
   PY_OK="" SQL_OK=""
   while IFS= read -r _line; do
@@ -237,7 +237,7 @@ print("pyok=" + ("yes" if sys.version_info >= (3, 9, 2) else "no"))
   done <<EOF
 $_facts
 EOF
-  [ -n "$PY_OK" ] || refuse "this system is $OS_NAME (Python $PY_VERSION). This installer needs Python 3.9.2 or newer (3.9.0 and 3.9.1 are not supported) and SQLite 3.35 or newer, which Ubuntu 22.04 and Debian 12 and newer have. Nothing was changed. See docs/hosting.md for a manual install on another system."
+  [ -n "$PY_OK" ] || refuse "this system has Python $PY_VERSION. OCW needs Python 3.10 or newer (Python 3.9 no longer gets security fixes) and SQLite 3.35 or newer. Nothing was changed. Use Ubuntu 24.04, or Debian 12 or newer. See docs/hosting.md for a manual install on another system."
   [ -n "$SQL_OK" ] || refuse "this system is $OS_NAME (SQLite $SQLITE_VERSION). The application needs SQLite 3.35 or newer, which is the distribution's libsqlite3 and cannot be upgraded safely by this installer. Nothing was changed. Use Debian 12+ or Ubuntu 22.04+, or see docs/hosting.md."
   NEED_VENV_PACKAGE=""
   [ -n "$VENV_OK" ] || NEED_VENV_PACKAGE=1

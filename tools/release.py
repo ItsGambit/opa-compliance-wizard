@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Maintainer tool: build, sign and verify a release; print and rotate public keys.
 
-Runs on the MAINTAINER's computer (macOS, Linux or Windows with Python 3.9+, git
+Runs on the MAINTAINER's computer (macOS, Linux or Windows with Python 3.10+, git
 and Node 20.19+/22.12+). It is never run on a server and nothing in the app
 calls it.
 
@@ -1013,8 +1013,8 @@ def cmd_verify(a):
 # --- offline bundle (5.49.0) ------------------------------------------------------------
 
 
-# Python versions the project supports (CI runs 3.9, 3.12 and 3.14; README documents 3.9 and newer).
-OFFLINE_PYTHONS = ("3.9", "3.10", "3.11", "3.12", "3.13", "3.14")
+# Python versions the project supports (CI runs 3.10, 3.12 and 3.14; README documents 3.10 and newer; 3.9 was dropped in 5.69.0).
+OFFLINE_PYTHONS = ("3.10", "3.11", "3.12", "3.13", "3.14")
 # Where an air-gapped computer can run it. `pip download` is given these platform tags explicitly, because it cannot
 # probe a machine it is not running on. Linux wheels need glibc 2.17-2.34 depending on the package (cryptography now
 # ships manylinux_2_28); Alpine/musl is not covered.
@@ -1077,8 +1077,8 @@ def _norm(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-_FIRST_SUPPORTED_MICRO = {"3.9": 2}
-_PIP_MICRO = 99  # pip reads a bare "3.9" as 3.9.0, which cryptography (Requires-Python !=3.9.0,!=3.9.1) refuses
+_FIRST_SUPPORTED_MICRO = {}      # a minor line that starts at a later patch release (3.9 started at 3.9.2; none now)
+_PIP_MICRO = 99  # pip reads a bare "3.10" as 3.10.0: the highest patch release is given so no package that applies is left out
 
 
 def _marker_env(py, platform):

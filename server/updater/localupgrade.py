@@ -306,10 +306,22 @@ def _python_floor_check(manifest, version, installed, have=None):
     have = tuple(have or sys.version_info[:3])
     if have[:len(want)] >= want:
         return
+    want_txt = ".".join(map(str, want[:3] if len(want) > 2 and want[2] else want[:2]))
+    have_txt = ".".join(map(str, have))
+    _audit_here("upgrade.declined_platform", {"target": version, "have": have_txt, "need": want_txt, "path": "desktop"})
     raise Refused("python_too_old",
-                  f"OCW {version} needs Python {'.'.join(map(str, want))} or newer. This computer runs Python {'.'.join(map(str, have))}. "
+                  f"OCW {version} needs Python {want_txt} or newer. This computer runs Python {have_txt}. "
                   f"Nothing was changed, and this computer keeps running {installed}. Install a current Python from python.org/downloads "
                   "(or with your package manager), then run the launcher again.")
+
+
+def _platform_floor_check(manifest, version, installed):
+    """5.69.0: the reader of a manifest's `platform_floor` (no release sets one yet): declined before anything is unpacked."""
+    from server import platform_support
+    text = platform_support.floor_decline(manifest, version, installed)
+    if text:
+        _audit_here("upgrade.declined_platform", {"target": version, "have": platform_support.detect().get("os_version"), "need": None, "path": "desktop"})
+        raise Refused("platform_too_old", text.replace("this server", "this computer").replace("This server", "This computer"))
 
 
 def _summary(manifest, installed, version, schema_now):
@@ -376,6 +388,7 @@ def do_upgrade(args, root, host, say):
         say(f"Verifying {tarball.name} against the pinned signing keys ...")
         pre = _verify_only(tarball, minisig, installed)
         _python_floor_check(pre.manifest, version, installed)
+        _platform_floor_check(pre.manifest, version, installed)
         _windows_path_check(staged, pre.manifest)
         argv = [str(tarball), str(minisig), "--installed-version", installed, "--audit", "--extract", str(staged)]
         rc, out, err = _capture(verifylib.main, argv)

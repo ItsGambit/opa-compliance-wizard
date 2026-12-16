@@ -53,7 +53,7 @@ VENV_DIR = PROJECT_ROOT / ".venv"
 IS_WINDOWS = sys.platform == "win32"
 _REEXEC_MARKER = "OPA_LAUNCHER_IN_VENV"
 
-MIN_PYTHON = (3, 9, 2)  # 3.9 from 3.9.2: the `keyring` dependency needs 3.9, and the pinned cryptography no longer supports 3.9.0 and 3.9.1
+MIN_PYTHON = (3, 10, 0)  # 5.69.0: Python 3.9 stopped getting security fixes on 31 October 2025
 MIN_SQLITE = (3, 35, 0)  # ALTER TABLE ... DROP COLUMN (audit_store.py migration 4); see audit_store.MIN_SQLITE_VERSION
 
 # Everything the Vite build reads; the build is skipped while dist/index.html
@@ -198,9 +198,13 @@ def check_python():
         return True
     current = ".".join(map(str, sys.version_info[:3]))
     needed = ".".join(map(str, MIN_PYTHON))
-    print(f"Python {current} is below the minimum this dashboard needs ({needed} or newer). "
-          f"Python 3.9.0 and 3.9.1 are early releases that the security-critical libraries no longer support; "
-          f"install Python 3.9.2 or newer (the latest 3.9, or a newer version).")
+    if sys.version_info[:2] == (3, 9) and sys.platform == "darwin":
+        print("This Mac's built-in Python is 3.9, which no longer gets security fixes, and OCW needs 3.10 or newer. Install the current Python "
+              "from python.org/downloads (or with Homebrew), then double-click the launcher again. Your data in this folder is not changed.")
+    else:
+        print(f"Python {current} is below the minimum this dashboard needs (3.10 or newer). Python 3.9 and older no longer get security fixes. "
+              f"Install the current Python from python.org/downloads (or with your package manager), then run the launcher again. "
+              f"Your data in this folder is not changed.")
     if _offer_install_or_upgrade("Python", "python"):
         print(f"Python {needed}+ may now be installed, but this session is still running under the "
               f"old interpreter (Python {current}). Close this window/terminal and run the launcher "

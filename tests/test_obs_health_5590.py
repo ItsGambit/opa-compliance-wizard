@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime, timezone
 import threading
 import time
 
@@ -927,20 +928,37 @@ def test_the_updater_state_drives_its_item_and_the_maintenance_state(mon):
 
 
 def test_python_version_notes(mon, monkeypatch):
-    monkeypatch.setattr(obs_health.sys, "version_info", (3, 9, 6, "final", 0))
+    monkeypatch.setattr(obs_health.sys, "version_info", (3, 12, 3, "final", 0))
     mon.start_up()
     it = _item(mon, "runtime.python")
-    assert it["state"] == "ok" and "oldest supported" in it["reading"]            # D-13: a note, not a warning
+    assert it["state"] == "ok" and it["reading"] == "3.12.3, supported"
     monkeypatch.setattr(obs_health.sys, "version_info", (3, 15, 0, "final", 0))
     mon._eval_runtime(mon.clock_obj.t)
     assert _item(mon, "runtime.python")["state"] == "warning"
+    monkeypatch.setattr(obs_health.sys, "version_info", (3, 9, 6, "final", 0))     # 5.69.0: 3.9 is below the minimum now
+    mon._eval_runtime(mon.clock_obj.t)
+    it = _item(mon, "runtime.python")
+    assert it["state"] == "critical" and "older than the minimum (3.10)" in it["reading"]
     monkeypatch.setattr(obs_health.sys, "version_info", (3, 8, 0, "final", 0))
     mon._eval_runtime(mon.clock_obj.t)
     assert _item(mon, "runtime.python")["state"] == "critical"
-    monkeypatch.setattr(obs_health.sys, "version_info", (3, 9, 1, "final", 0))     # 5.65.1: 3.9.0 and 3.9.1 are refused
-    mon._eval_runtime(mon.clock_obj.t)
-    it = _item(mon, "runtime.python")
-    assert it["state"] == "critical" and "3.9.2" in it["reading"]
+
+
+def test_platform_support_item_follows_the_clock(mon, monkeypatch):
+    from server import platform_support
+    info = platform_support.detect("ID=ubuntu\nVERSION_ID=\"22.04\"\n", (3, 10, 12), "/usr", "Linux")
+    real = platform_support.evaluate
+    monkeypatch.setattr(platform_support, "detect", lambda *a, **k: info)
+    mon.start_up()
+    mon.clock_obj.t = datetime(2026, 12, 15, tzinfo=timezone.utc).timestamp()
+    mon._eval_platform(mon.clock_obj.t)
+    it = _item(mon, "runtime.platform")
+    assert it["label"] == "Platform support" and it["state"] == "ok"
+    mon.clock_obj.t = datetime(2027, 3, 2, tzinfo=timezone.utc).timestamp()
+    mon._eval_platform(mon.clock_obj.t)
+    it = _item(mon, "runtime.platform")
+    assert it["state"] == "warning" and it["reading"].startswith("Ubuntu 22.04 stops getting security fixes on 1 June 2027.")
+    assert it["what_to_do"] and "Supported platforms" in it["what_to_do"]
 
 
 def test_check_now_runs_once_a_minute_and_one_at_a_time(mon):

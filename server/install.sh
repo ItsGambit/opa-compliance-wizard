@@ -426,7 +426,7 @@ case "$PY3" in
   /usr/bin/* | /usr/local/bin/* | /bin/* | /opt/*) ;;
   *) [ -n "$TESTING" ] || die "python3 resolves to $PY3, which is not a system location; root runs the updater with it" ;;
 esac
-"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9, 2) else 1)' || die "Python 3.9.2 or newer is required (3.9.0 and 3.9.1 are not supported)"
+"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10, 0) else 1)' || die "This system has Python $("$PY3" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'). OCW needs Python 3.10 or newer (Python 3.9 no longer gets security fixes). Nothing was changed. Use Ubuntu 24.04, or Debian 12 or newer"
 
 # --- discover the situation (read-only) -------------------------------------------------------------------
 

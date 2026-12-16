@@ -64,7 +64,7 @@ ZONE_RE = re.compile(r"^[A-Za-z0-9_+\-/]{1,64}$")
 
 _lock = threading.RLock()
 _quiesce_until = [None]
-_PY_MIN = (3, 9, 2)
+_PY_MIN = (3, 10, 0)
 _SQLITE_MIN = (3, 35, 0)
 
 
@@ -547,17 +547,24 @@ def preflight(manifest, size, ctx, now):
     want_py = _vtuple((manifest or {}).get("min_python"), _PY_MIN)
     have_py = sys.version_info[:3]
     py_ok = have_py >= want_py
-    want_txt = ".".join(map(str, want_py[:3] if want_py[:2] == (3, 9) else want_py[:2]))
+    want_txt = ".".join(map(str, want_py[:3] if want_py[2:3] and want_py[2] else want_py[:2]))
     have_txt = ".".join(map(str, have_py))
     if py_ok:
         items.append({"id": "python", "ok": True, "text": f"Python {have_txt} ≥ {want_txt}."})
     else:
         target = ctx.get("target_version") or (manifest or {}).get("version") or "this release"
-        items.append({"id": "python", "ok": False,
+        items.append({"id": "python", "ok": False, "have": have_txt, "need": want_txt,
                       "text": f"OCW {target} needs Python {want_txt} or newer. This server has Python {have_txt}. Nothing was changed"
                               + (f", and this server keeps running {ctx['installed_version']}" if ctx.get("installed_version") else "")
                               + ". To upgrade, move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): "
                               "see Supported platforms."})
+    try:     # 5.69.0: a manifest's platform_floor (reader only; no release sets one yet)
+        from server import platform_support
+        floor_text = platform_support.floor_decline(manifest, ctx.get("target_version") or (manifest or {}).get("version") or "this release", ctx.get("installed_version"))
+    except Exception:  # noqa: BLE001  (an unreadable table never blocks an upgrade by itself)
+        floor_text = None
+    if floor_text:
+        items.append({"id": "platform", "ok": False, "text": floor_text, "have": None, "need": None})
     want_sql = _vtuple((manifest or {}).get("min_sqlite"), _SQLITE_MIN)
     have_sql = tuple(int(p) for p in sqlite3.sqlite_version.split("."))
     items.append({"id": "sqlite", "ok": have_sql >= want_sql, "text": f"SQLite {sqlite3.sqlite_version} ≥ {'.'.join(map(str, want_sql))}."
