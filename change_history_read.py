@@ -674,14 +674,15 @@ def export_object(environment_id, object_type, object_id):
         d = diff(environment_id, object_type, object_id, version_id=v["version_id"], _shared=shared)
         out.append({"number": v["number"], "change": v["change"], "seen_at": v["seen_at"], "window_from": v["window_from"], "window_basis": v["window_basis"],
                     "sealed_window_from": v["sealed_window_from"], "summary": v["summary"], "deriver_version": ch.DERIVER_VERSION,
-                    "parts": v["parts"], "diff": d["parts"], "evidence_mismatch": d["evidence_mismatch"],
+                    "parts": v["parts"], "diff": d["parts"], "names": d["names"], "people": d["people"], "people_note": d["people_note"],
+                    "evidence_mismatch": d["evidence_mismatch"],
                     "events": [e for e in v["events"] if e.get("position") == "in_window"],
                     "events_nearby": [e for e in v["events"] if e.get("position") != "in_window"], "events_total": v["events_total"], "events_margin_total": v["events_margin_total"],
                     "events_elsewhere_total": v["events_elsewhere_total"], "events_reason": v["events_reason"], "system_log_coverage": v["coverage"]})
     return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
             "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions), "versions_total": len(hist["versions"]), "versions_exported": len(versions),
             "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
-                    "Names: where a diff shows an Okta user or group by id, `people` (in each diff part and in the version) gives the name and login (never the e-mail address) that OCW's own stored snapshots held. A name can be older than the version: `details_as_of` is the date of the snapshot it came from, and for a user Okta has deactivated or no longer has, `okta_status`, `missing_since` and `notation` say what the snapshots show. An id with no entry has no stored name. "
+                    "Names: `names` maps an app id the diff shows to the app's name; where a diff shows an Okta user or group by id, `people` (in each diff part and in the version) gives the name and login (never the e-mail address) that OCW's own stored snapshots held. A name can be older than the version: `details_as_of` is the date of the snapshot it came from, and for a user Okta has deactivated or no longer has, `okta_status`, `missing_since` and `notation` say what the snapshots show. An id with no entry has no stored name. "
                     "Who made a change is not recorded here: the events are System Log events for this object. `events` lists the events inside the window (position in_window) and "
                     "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
                     "differ); one that lies inside another change's window has belongs_to and is counted there, not here. "

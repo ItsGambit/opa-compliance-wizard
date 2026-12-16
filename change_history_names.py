@@ -169,7 +169,7 @@ HISTORY_SNAPSHOTS = 60
 
 def _recover_deleted(conn, environment_id, found):
     """An id the newest snapshot says is gone (`missing`): look through the OLDER directory snapshots of this environment for one that
-    held its details, and for the first snapshot in which it was missing. Only dates the snapshots show; no deletion date is inferred."""
+    held its details, and for the first snapshot in which it was missing. Only dates the snapshots show; a deletion date is never worked out between snapshots."""
     gone = {i: p for i, p in found.items() if p["missing"] and p.get("source") == "directory"}
     if not gone:
         return

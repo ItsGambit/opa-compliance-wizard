@@ -128,6 +128,7 @@ def test_a_diff_carries_the_people_map_per_part_and_the_json_export_keeps_it(db)
     assert '"email"' not in json.dumps(people)                      # name and login only
     exported = rd.export_object(ENV, "okta_policy", P1)
     ex_people = exported["versions"][0]["diff"][0]["people"]
+    assert exported["versions"][0]["people"][U_KIM]["login"] == "kim@example.com" and "names" in exported["versions"][0]
     assert ex_people[U_KIM]["login"] == "kim@example.com" and "Names:" in exported["note"] and "never the e-mail address" in exported["note"]
     # the app's direct users resolve too (from the sealed assignments and the directory)
     ah = rd.object_history(ENV, "okta_app", A1)
@@ -153,3 +154,14 @@ def test_many_ids_do_not_grow_the_connections_or_threads(db):
     for _ in range(40):
         names.resolve(ENV, ids, as_of=day(5))
     assert (threading.active_count(), audit_store.open_connection_count()) == before
+
+
+def test_the_json_export_carries_the_app_names_map_it_used_to_drop(db):
+    snap_policies([policy(P1, name="VPN", app_ids=[])], day(1))
+    snap_policies([policy(P1, name="VPN", app_ids=[A1])], day(3))
+    snap_apps([(app(label="CRM"), assignment())], day(1))
+    ch.derive(ENV)
+    exported = rd.export_object(ENV, "okta_policy", P1)
+    version = exported["versions"][0]
+    assert version["names"] == {A1: "CRM"} or A1 in version["names"]
+    assert "maps an app id" in exported["note"]
