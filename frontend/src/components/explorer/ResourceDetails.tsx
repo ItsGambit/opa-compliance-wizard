@@ -13,16 +13,18 @@ export interface DetailsProps {
   renderGroupAction?: (group: NamedRef) => ReactNode
   /** The page lists the ways in side by side in a card of their own. */
   omitWays?: boolean
+  /** The page puts its own "About this access" heading above the blocks. */
+  omitAboutHeading?: boolean
 }
 
 /** The blocks of one resource's details, the same in the inspector, the drawer and the full page: About, what they can do and the verdict,
  * the ways in (one chain each), and last used. A Not-named or standing row has no ways to chain: it says why it is not named. */
-export function ResourceDetails({ resource, personName, lookup, now, renderGroupAction, omitWays }: DetailsProps) {
+export function ResourceDetails({ resource, personName, lookup, now, renderGroupAction, omitWays, omitAboutHeading }: DetailsProps) {
   const res = resource.resolution
   return (
     <div className="xp-details">
       <section className="xp-dsec">
-        <h3>About this access</h3>
+        {!omitAboutHeading && <h3>About this access</h3>}
         <p className="xp-mute">Person: {personName}</p>
         <AboutBlock resource={resource} />
         {res.kind === 'not_named' && <p className="xp-mute">{NEXT_STEP[res.reason.category === 'rule_open' && res.reason.code === 'owner_match_open' ? 'owner_match_open' : res.reason.category]}</p>}

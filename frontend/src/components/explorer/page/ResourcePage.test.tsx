@@ -8,6 +8,9 @@ import type { AccessModel, AccessModelResponse } from '../../../types'
 import { AccessExplorer } from '../../AccessExplorer'
 import { AccessModelProvider } from '../../AccessModelProvider'
 import { fnvHex } from '../../../utils/accessResources'
+import { expectNoAxeViolations } from '../../../test/axe'
+import { policy, resolved, rule } from '../../../test/accessFixtures'
+import type { ResolvedRow } from '../../../types'
 
 vi.mock('../../../api/client', async importOriginal => ({
   ...(await importOriginal<typeof import('../../../api/client')>()),
@@ -155,5 +158,57 @@ describe('the resource page once the checks pass', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/has no access to lab-linux-example-01 in the latest scan/))
     expect(document.body.textContent).toContain('but no policy gives')
     expect(document.body.textContent).not.toMatch(/may have been removed/)
+  })
+})
+
+describe('the ambiguous reference, through the page', () => {
+  it('says the link matches more than one resource, names neither, and offers the person\'s list', async () => {
+    // two rules of different types reach resources with the same id: the ref (a code and an id) is the same for both
+    const twice = [
+      policy('pa', 'Policy A', [{ id: 'g1', name: 'Example-All-Users' }], [rule('R1', 'Servers', [resolved('dup1', 'first-host', 'individual_server') as ResolvedRow])]),
+      policy('pb', 'Policy B', [{ id: 'g1', name: 'Example-All-Users' }], [rule('R2', 'Other servers', [resolved('dup1', 'second-host', 'individual_server') as ResolvedRow])]),
+    ]
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse({ policies: twice } as never))
+    renderPage(route({ resourceRef: 'srv-dup1' }))
+    expect(await screen.findByRole('heading', { name: 'This link matches more than one resource' })).toBeTruthy()
+    expect(document.body.textContent).toContain("Open the person's list and choose it there.")
+    expect(document.body.textContent).not.toMatch(/first-host|second-host/)
+    expect(screen.getByRole('button', { name: 'Back to Example Admin' })).toBeTruthy()
+    noScanStarted()
+  })
+})
+
+describe('sign-in return', () => {
+  // What the platform does when a session ends (the gate answers 401 or an opaque redirect to the identity provider, and the browser keeps the
+  // address fragment across that redirect) cannot be run in jsdom: there is no gate and no redirect. So this file does not claim to test the
+  // round trip through the identity provider. What the page itself controls is tested: it leaves the address alone, starts nothing, says why, and
+  // shows nothing about the person or resource. The round trip is a manual check in the release gate (open a link, let the session end, sign in).
+  it('on an ended session shows the sign-in message, leaves the hash as it was and starts no scan', async () => {
+    window.location.hash = `#/access/users/u1/resource/${SERVER_REF}?env=${ENV_A}`
+    vi.mocked(fetchAccessModel).mockRejectedValue(new (await import('../../../api/client')).SessionExpiredError())
+    renderPage()
+    expect((await screen.findByRole('alert')).textContent).toContain('Your session has expired. Sign in again to continue.')
+    expect(window.location.hash).toBe(`#/access/users/u1/resource/${SERVER_REF}?env=${ENV_A}`)
+    expect(document.body.textContent).not.toMatch(/Example Admin|lab-linux-example/)
+    noScanStarted()
+  })
+})
+
+describe('accessibility (axe) of every state of the page', () => {
+  const states: [string, () => void | Promise<void>, string | RegExp][] = [
+    ['another environment', () => undefined, /made in another environment/],
+    ['no environment', () => { vi.mocked(fetchEnvironments).mockResolvedValue(envs(null) as never) }, /No environment is active/],
+    ['denied', () => { vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('no', 403, { error: 'x', reason: 'shared_permission_denied' })) }, /do not have access to this page/],
+    ['no scan', () => { vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('none', 404, { error: 'x', reason: 'no_scan' })) }, /no stored OPA scan/],
+    ['person gone', () => { vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse()) }, /person is not in the latest scan/],
+    ['resource gone', () => { vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse()) }, /resource is not in the latest scan/],
+    ['the page', () => { vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse()) }, /lab-linux-example-01/],
+  ]
+  it.each(states)('%s has no violations', async (name, setup, text) => {
+    await setup()
+    const r = name === 'another environment' ? route({ env: ENV_B }) : name === 'person gone' ? route({ userId: 'nobody' }) : name === 'resource gone' ? route({ resourceRef: 'srv-not-here' }) : route()
+    renderPage(r)
+    await screen.findAllByText(text)
+    await expectNoAxeViolations()
   })
 })

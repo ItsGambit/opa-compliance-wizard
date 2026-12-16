@@ -20,6 +20,14 @@ describe('GroupRemoveControl', () => {
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
+  it('gives focus back to the Remove button when the confirm is dismissed with Keep', () => {
+    render(<Wrap others={0} onConfirm={vi.fn()} />)
+    const trigger = screen.getByRole('button', { name: 'Remove admin@example.test from Example-All-Users' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it('removes only after "Remove" and has no warning when no other policy uses the group', () => {
     const onConfirm = vi.fn()
     render(<Wrap others={0} onConfirm={onConfirm} />)

@@ -1,3 +1,4 @@
+import { durationText } from './conditionVerdict'
 import type { AccessPolicy, PolicyRule, PolicyRuleCondition } from '../types'
 import { ruleRows } from './ruleResources'
 
@@ -9,7 +10,7 @@ export function describeCondition(condition: PolicyRuleCondition): string {
   switch (condition.condition_type) {
     case 'mfa': {
       const freq = v.re_auth_frequency_in_seconds
-      const freqText = typeof freq === 'number' && freq > 0 ? `every ${freq}s` : 'once per session'
+      const freqText = typeof freq === 'number' && freq > 0 ? `every ${freq < 60 ? `${Math.round(freq)} s` : `${Math.max(1, Math.round(freq / 60))} min`}` : 'once per session'
       return `MFA required (${freqText}${v.acr_values ? `, ${v.acr_values}` : ''})`
     }
     case 'gateway': {
@@ -21,7 +22,7 @@ export function describeCondition(condition: PolicyRuleCondition): string {
     case 'access_request': {
       const name = typeof v.request_type_name === 'string' ? v.request_type_name : 'request'
       const expires = v.expires_after_seconds
-      return `Access request "${name}"${typeof expires === 'number' ? ` — expires after ${expires}s` : ''}`
+      return `Access request "${name}"${typeof expires === 'number' ? ` — expires after ${durationText(expires)}` : ''}`
     }
     default:
       return condition.condition_type

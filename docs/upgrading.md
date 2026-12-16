@@ -262,6 +262,17 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 - The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
   named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
 
+### After upgrading to 5.70.0 or newer
+
+- **No database change and no new scan is needed.** The stored OPA scan from 5.69.0 is used as it is; the Users view and the resource page read it.
+- **The Users view looks different.** Rows are selected and shown in a panel or drawer, the policy table moved to a Policies tab, and "Resource
+  evidence" is gone. See [Access Explorer: the Users view](access-explorer-users.md). The other Access Explorer views are unchanged.
+- **New addresses.** A person and a resource have an address that holds ids only. A link made in one environment does not open in another: it says so
+  and shows nothing about the person or the resource.
+- **Rolling back to 5.69.0 is safe.** It does not know the new addresses and opens the Users list instead; nothing stored changes.
+- **A reverse proxy or gate in front of OCW** needs no change: the new addresses use only the address fragment and the existing data requests.
+  Those requests now say `no_active_environment` when no environment is active, and `job_not_done` while a scan is still running.
+
 ### A server on Python 3.9 (5.69.0)
 
 **On a computer (the desktop launcher).** If the project's `.venv` was made with Python 3.9, the launcher no longer reuses it: it moves it to `.venv-py3.9-old` and builds a new one with the Python it is running under (install Python 3.10 or newer first). The archive and settings next to it are not touched.

@@ -443,7 +443,10 @@ evidence stay live reads and say so.
   every rule (resource type, what it applies to, privileges,
   conditions).
 - **Users** / **Groups** — pick one, see everything it has access to
-  via policies naming its group(s) as a principal.
+  via policies naming its group(s) as a principal. Since 5.70.0 the Users view
+  shows one person's rows with a details panel (a drawer on narrow windows), a
+  Policies tab, "Needs a look" toggles, a page for each resource and an export
+  of every way in; see [Access Explorer: the Users view](access-explorer-users.md).
 - **Relationships** — each relationship opens to its assignments,
   principals, resolved resources and the policies using it.
 - **Resources** — the tenant's servers, accounts, clients, devices and

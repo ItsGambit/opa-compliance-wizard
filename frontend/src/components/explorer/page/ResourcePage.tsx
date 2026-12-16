@@ -146,12 +146,12 @@ function PageBody({ route, user, model, resource, resources, index, envName, bui
       <section aria-labelledby="xp-page-ways" className="card p-4">
         <h2 id="xp-page-ways" className="text-base font-semibold m-0">Ways in ({resource.ways.length})</h2>
         <div className="xp-ways-cols">
-          {resource.ways.map((w, i) => <WayInChain key={`${w.policy.id}-${i}`} person={personName} way={w} othersCount={resource.lines[i]?.othersCount ?? 0} />)}
+          {resource.ways.map((w, i) => <WayInChain key={`${w.policy.id}-${i}`} person={personName} way={w} headingLevel={3} othersCount={resource.lines[i]?.othersCount ?? 0} />)}
         </div>
       </section>
       <section aria-labelledby="xp-page-about" className="card p-4">
         <h2 id="xp-page-about" className="text-base font-semibold m-0">About this access</h2>
-        <ResourceDetails resource={resource} personName={personName} lookup={lookup} now={now} omitWays />
+        <ResourceDetails resource={resource} personName={personName} lookup={lookup} now={now} omitWays omitAboutHeading />
       </section>
       <nav aria-label="Other resources of this person" className="flex flex-wrap gap-2 justify-between">
         {prev ? <button type="button" className="btn-secondary" onClick={() => { const r = resourceRefOf(prev); if (r) onOpenResource(r) }}><ChevronLeft size={14} aria-hidden="true" /> Previous resource: {prev.name}</button> : <span />}

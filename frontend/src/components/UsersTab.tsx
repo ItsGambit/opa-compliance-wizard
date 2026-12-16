@@ -139,7 +139,7 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   const liveControl = <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={liveHere ? liveHere.at : null} onCheck={runLiveCheck} mode={nothingRead ? 'full' : 'since'} />
   const activityNote = accessResults && trackedResources.length > 0 && !nothingRead ? <>{coverageNote(Object.values(accessResults), now)} {liveControl}</> : undefined
   const strip = (
-    <FreshnessStrip builtAt={builtAt ?? null} environmentName={activeEnv?.name ?? null} freshness={builtAt ? scanFreshness(builtAt, now) : 'unknown'}
+    <FreshnessStrip scanShownAbove builtAt={builtAt ?? null} environmentName={activeEnv?.name ?? null} freshness={builtAt ? scanFreshness(builtAt, now) : 'unknown'}
       activity={activityNote} unreadNote={unreadNote ? <>{unreadNote} {liveControl}</> : undefined}
       serviceNote={isServiceAccount ? 'Last used does not apply to a service account.' : undefined} />
   )

@@ -22,7 +22,7 @@ export function NeedsALook({ ex }: { ex: GrantsExplorer }) {
         {chips.map(c => {
           const text = c.count === null ? c.label : `${c.label} ${c.count}`
           if (c.count === null || c.count === 0) {
-            const why = c.reason ?? 'Nothing to show'
+            const why = c.reason ?? 'None in this person\'s list'
             return <span key={c.id} className="xp-need" data-static="true" aria-disabled="true" title={why} aria-label={`${text}: ${why}`}>{text}</span>
           }
           const on = ex.active.has(c.id)
