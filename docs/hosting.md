@@ -841,7 +841,7 @@ The archive holds people's names, e-mail addresses and sign-in history, the stor
 
 | Status | What it means |
 |---|---|
-| Encrypted | Every layer under every required path was examined and at least one layer on each is a known encryption layer (dm-crypt LUKS or plain, ZFS native encryption, eCryptfs, FileVault or an APFS encrypted volume, BitLocker value 1 as Windows reports it to that account). The method is named. |
+| Encrypted | Every layer under every required path was examined and at least one layer on each is a known encryption layer (dm-crypt LUKS or plain, ZFS native encryption, eCryptfs, FileVault as macOS reports it for the volume, BitLocker value 1 as Windows reports it to that account). The method is named. |
 | Not encrypted | Every layer was examined, it is not a virtual machine, a container or network storage, and no layer encrypts. A self-encrypting drive cannot be seen this way: declare it. |
 | Can't tell | A layer could not be examined: a virtual machine's disk (encryption by the host or provider cannot be seen from inside), network storage, a container, a filesystem OCW does not follow, a tool that did not answer, or an encryption layer whose cipher cannot be read. The reason is shown. |
 | Declared encrypted | An administrator recorded that the platform encrypts it (Settings > Storage). The detected reading stays visible beside it, and detection that later finds encryption wins. |
