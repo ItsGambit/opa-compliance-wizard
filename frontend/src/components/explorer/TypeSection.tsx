@@ -9,7 +9,7 @@ interface Props {
   onToggle: () => void
   children: ReactNode
   /** The one line a collapsed section shows beside its count. */
-  summary?: string
+  summary?: ReactNode
 }
 
 /** One resource-type section: a small header (name, muted count, chevron)

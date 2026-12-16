@@ -808,7 +808,7 @@ export function startOktaCapture(environment: string, kind: 'okta_admins' | 'opa
 }
 
 /** Records that an Access Explorer export was taken: the view, the format, the subject's id, whether filters applied and the row count. Never a name. */
-export function logAccessExplorerExport(environment: string, body: { view: string; format: 'csv' | 'md'; subject_id: string | null; filtered: boolean; rows: number }): Promise<{ logged: boolean }> {
+export function logAccessExplorerExport(environment: string, body: { view: string; format: 'csv' | 'md'; subject_id: string | null; resource_ref?: string; filtered: boolean; rows: number }): Promise<{ logged: boolean }> {
   return apiFetch(envPath(environment, 'access_explorer/export_log'), { method: 'POST', body: JSON.stringify(body) })
 }
 

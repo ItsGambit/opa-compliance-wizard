@@ -53,7 +53,7 @@ describe('accessibility (axe) of the Users view', () => {
   it('on the Policies tab', async () => {
     width = 1300
     open()
-    fireEvent.click(screen.getByRole('tab', { name: 'Policies' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Policies/ }))
     await expectNoAxeViolations()
   })
 })

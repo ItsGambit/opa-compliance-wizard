@@ -18,6 +18,8 @@ export interface GrantLine {
   rule: PolicyRule
   /** The groups through which this view's subject gets this grant. */
   groups: NamedRef[]
+  /** This line reaches the resource by label across the whole team (a label rule), not by naming it. */
+  labelScope?: boolean
   /** Resources the rule also covers that this view does not list
    * (non-zero only when the view filters resolutions, e.g. one project). */
   othersCount: number
@@ -174,7 +176,8 @@ export function describeActions(rule: PolicyRule): string[] {
 
 /** "Technical" privilege text, exactly what the old rule card showed. */
 export function describePrivilegeRaw(p: { privilege_type: string; flags: string[] }): string {
-  return `${p.privilege_type}${p.flags.length > 0 ? `: ${p.flags.join(', ')}` : ''}`
+  const flags = p.flags.filter(f => f !== p.privilege_type)   // a flag that only repeats the type is said once
+  return `${p.privilege_type}${flags.length > 0 ? `: ${flags.join(', ')}` : ''}`
 }
 
 export function ruleHasApprovalOrMfa(rule: PolicyRule): boolean {
@@ -279,9 +282,10 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
       if (res.kind === 'not_named') addAll(item.unresolvedReasons, [res.reason.text])
       if (res.kind === 'standing_name') addAll(item.unresolvedReasons, [res.note])
       if (res.kind === 'resolved') addAll(item.scopeNotes, [res.scope_reason?.text])
-      if (!item.lines.some(l => l.policy === policy && l.rule === rule)) {
-        item.lines.push({ policy, rule, groups: groupsFor(policy), othersCount, inactive: !isPolicyActive(policy) })
-      }
+      const viaLabel = res.kind === 'resolved' && res.label_scope === 'team'
+      const existing = item.lines.find(l => l.policy === policy && l.rule === rule)
+      if (!existing) item.lines.push({ policy, rule, groups: groupsFor(policy), labelScope: viaLabel, othersCount, inactive: !isPolicyActive(policy) })
+      else if (viaLabel) existing.labelScope = true
       addAll(item.policyResourceGroups, [policy.resource_group?.name ?? undefined])
     }
   }
@@ -290,7 +294,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     item.actions = unique(item.lines.flatMap(l => describeActions(l.rule)))
     item.conditions = unique(item.lines.flatMap(l => l.rule.conditions.map(describeCondition)))
     item.inactiveOnly = item.lines.length > 0 && item.lines.every(l => l.inactive)
-    item.ways = item.lines.map(l => ({ policy: l.policy, rule: l.rule, groups: l.groups, policyResourceGroup: l.policy.resource_group?.name ?? null, labelScope: item.labelScope, active: !l.inactive }))
+    item.ways = item.lines.map(l => ({ policy: l.policy, rule: l.rule, groups: l.groups, policyResourceGroup: l.policy.resource_group?.name ?? null, labelScope: !!l.labelScope, active: !l.inactive }))
     item.verdict = conditionVerdict(item.lines.map(l => ({ policy: l.policy, rule: l.rule, inactive: l.inactive })))
     item.status = item.resolution.kind !== 'resolved' ? 'not_named' : item.resolution.missing ? 'not_found' : item.inactiveOnly ? 'not_in_effect' : 'in_effect'
     item.risky = item.lines.some(l => !l.inactive && !ruleHasApprovalOrMfa(l.rule))

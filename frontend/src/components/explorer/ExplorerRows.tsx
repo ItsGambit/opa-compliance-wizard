@@ -57,21 +57,20 @@ export function ExplorerRows({ rows, selection }: { rows: ExplorerRowData[]; sel
         {rows.map((row, i) => {
           const selected = selection.selectedId === row.id
           return (
+            // two lines: the name (and project) with last used, then the verbs with the conditions button; a Not-named row adds its reason as a third
             <div key={row.id} role="listitem" className="xp-row xp-row-select" data-stripe={stripeFor(i)} data-selected={selected} data-hatched={row.notInEffect ? 'true' : undefined}>
-              <button type="button" id={rowButtonId(row.id)} className="xp-select-btn" aria-pressed={selected} onClick={e => selection.onSelect(row.id, e.currentTarget)}>
+              <button type="button" id={rowButtonId(row.id)} className="xp-select-btn" aria-current={selected ? 'true' : undefined} onClick={e => selection.onSelect(row.id, e.currentTarget)}>
                 <span className="xp-name" title={row.label} data-wrap={row.wrap ? 'true' : undefined}>
                   {row.lead && <em className="xp-lead">{row.lead}</em>}
                   {row.name ?? row.label}
                   {row.hint && <small>{row.hint}</small>}
-                  {row.notInEffect && <em className="xp-lead">Not in effect</em>}
                 </span>
-                {row.verbs && <span className="xp-can">{row.verbs}</span>}
-                {row.via && <span className="xp-via" title={typeof row.via === 'string' ? row.via : undefined}>{row.via}</span>}
-                {row.used && <span className="xp-used" title={row.usedTitle}>{row.used}</span>}
-                {row.note && <span className="xp-note-line">{row.note}</span>}
               </button>
-              {selected && selection.onGoToDetails && <button type="button" className="xp-goto" onClick={() => selection.onGoToDetails?.(row.id)}>Go to details</button>}
+              {row.used && <span className="xp-used" title={row.usedTitle}>{row.used}</span>}
+              {(row.verbs || row.via) && <span className="xp-meta">{row.verbs && <span className="xp-can">{row.verbs}</span>}{row.via && <span className="xp-via" title={typeof row.via === 'string' ? row.via : undefined}>{row.via}</span>}</span>}
               {row.verdict && <ConditionsButton verdict={row.verdict} name={row.label} />}
+              {row.note && <span className="xp-note-line">{row.note}</span>}
+              {selected && selection.onGoToDetails && <button type="button" className="xp-goto" onClick={() => selection.onGoToDetails?.(row.id)}>Go to details</button>}
             </div>
           )
         })}

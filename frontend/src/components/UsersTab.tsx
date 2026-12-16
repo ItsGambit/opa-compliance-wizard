@@ -18,7 +18,7 @@ import { ResourceInspector } from './explorer/ResourceInspector'
 import { UserPoliciesTab } from './explorer/UserPoliciesTab'
 import { rowButtonId, sectionHeaderId } from './explorer/useSectionState'
 import type { RowSelection } from './explorer/ExplorerRows'
-import { archiveNote } from '../utils/accessEvidence'
+import { activitySentence, archiveNote } from '../utils/accessEvidence'
 import { scanFreshness } from '../utils/refresh'
 import { GrantsMain } from './explorer/GrantsMain'
 import { GroupRemoveSlot } from './GroupRemoveSlot'
@@ -137,10 +137,12 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   const nothingRead = supportedInfos.length > 0 && supportedInfos.every(i => i.source === 'none')
   const unreadNote = nothingRead ? `Activity not read yet. ${archiveNote(supportedInfos[0]) ?? 'No Okta lookup is stored, so use cannot be matched in the archive.'}` : undefined
   const liveControl = <LiveCheck checking={liveCheck.isPending} error={liveError} checkedAt={liveHere ? liveHere.at : null} onCheck={runLiveCheck} mode={nothingRead ? 'full' : 'since'} />
-  const activityNote = accessResults && trackedResources.length > 0 && !nothingRead ? <>{coverageNote(Object.values(accessResults), now)} {liveControl}</> : undefined
+  const haveActivity = !!accessResults && trackedResources.length > 0
   const strip = (
     <FreshnessStrip scanShownAbove builtAt={builtAt ?? null} environmentName={activeEnv?.name ?? null} freshness={builtAt ? scanFreshness(builtAt, now) : 'unknown'}
-      activity={activityNote} unreadNote={unreadNote ? <>{unreadNote} {liveControl}</> : undefined}
+      summary={haveActivity ? (nothingRead ? unreadNote : activitySentence(Object.values(accessResults), liveHere ? liveHere.at : null)) : undefined}
+      control={haveActivity ? liveControl : undefined}
+      sources={haveActivity && !nothingRead ? coverageNote(Object.values(accessResults), now) : undefined}
       serviceNote={isServiceAccount ? 'Last used does not apply to a service account.' : undefined} />
   )
 
@@ -176,9 +178,17 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
     filterLine: ex.filtering ? `Filtered: ${ex.visible.length} of ${ex.total} rows` : undefined,
   }) : []), [user, model, ex.visible, ex.filtering, ex.total, activeEnv?.name, builtAt])
   const personActions = user ? (
-    <ExportButtons sections={personSections} filenameBase={personExportBase(user.id, builtAt ?? null, ex.filtering)} verbose
+    <div role="group" aria-label="Export this person's ways in" className="flex items-center gap-2 flex-wrap">
+      <span className="text-xs text-text-dim">Export this person's ways in</span>
+    <ExportButtons sections={personSections} filenameBase={personExportBase(user.id, builtAt ?? null, ex.filtering)}
       onExport={format => logExport({ format, subjectId: user.id, filtered: ex.filtering, rows: personSections[1]?.rows.length ?? 0 })} />
+    </div>
   ) : null
+  const policyCounts = useMemo(() => {
+    const byId = new Map<string, boolean>()
+    for (const { policy } of grants) byId.set(policy.id, policy.active !== false)
+    return { total: byId.size, inEffect: [...byId.values()].filter(Boolean).length }
+  }, [grants])
   const namedCount = useMemo(() => tally(resources).named, [resources])
   const userList = (close?: () => void) => (
     <UserRail users={model.users} flags={flags} privilegedIds={privilegedIds} statuses={statuses} onStatusesChange={setStatuses} selectedId={userId} onSelect={id => { setUserId(id); close?.() }} />
@@ -192,15 +202,17 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   const groupAction = (g: { id: string; name: string }) => (grantingGroupIds.has(g.id) ? removeControl(g, 'Remove') : null)
 
   return (
-    <ExplorerLayout rail={rail} railBar={railBar} railLabel="Choose a person and filter the list" wideMin={900} railWidth="300px">
+    <ExplorerLayout rail={rail} railBar={railBar} railLabel="Choose a person and filter the list" wideMin={900} railWidth="264px">
       {!user ? (
-        <p className="xp-note">Select a user to see everything they have access to through their groups.</p>
+        routeUserId && !model.users.some(u => u.id === routeUserId)
+          ? <p className="xp-note" role="status">This person is not in the latest scan. Choose a person in the list.</p>
+          : <p className="xp-note">Select a user to see everything they have access to through their groups.</p>
       ) : (
         <div className="flex flex-col gap-4" key={user.id}>
           <UserDetail user={user} model={model} grants={grants} groupIds={groupIds} namedResources={user.groups_error ? null : namedCount} renderGroupAction={groupAction} actions={personActions}
             okta={okta ? { state: okta.users[user.id]?.okta_state ?? null, flag: oktaFlag, capturedAt: okta.capturedAt } : undefined} />
           {strip}
-          <PersonTabs tab={tab} onTab={setTab} />
+          <PersonTabs tab={tab} onTab={setTab} resourcesCount={user.groups_error ? null : namedCount} policies={policyCounts} />
           {tab === 'policies' ? (
             <div role="tabpanel" id="xp-panel-policies" aria-labelledby="xp-tab-policies"><UserPoliciesTab user={user} model={model} grants={grants} groupIds={groupIds} /></div>
           ) : (
@@ -216,9 +228,10 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
   )
 }
 
-function PersonTabs({ tab, onTab }: { tab: 'resources' | 'policies'; onTab: (t: 'resources' | 'policies') => void }) {
+function PersonTabs({ tab, onTab, resourcesCount, policies }: { tab: 'resources' | 'policies'; onTab: (t: 'resources' | 'policies') => void; resourcesCount: number | null; policies: { total: number; inEffect: number } }) {
   const order = ['resources', 'policies'] as const
-  const label = { resources: 'Resources', policies: 'Policies' }
+  const label = { resources: 'Access by resource', policies: 'Policies' }
+  const count = { resources: resourcesCount === null ? 'unknown' : `${resourcesCount} named`, policies: `${policies.total} · ${policies.inEffect} in effect` }
   return (
     <div role="tablist" aria-label="What to show for this person" className="xp-tabs"
       onKeyDown={e => {
@@ -227,7 +240,7 @@ function PersonTabs({ tab, onTab }: { tab: 'resources' | 'policies'; onTab: (t: 
         if (!next) return
         e.preventDefault(); onTab(next); document.getElementById(`xp-tab-${next}`)?.focus()
       }}>
-      {order.map(t => <button key={t} id={`xp-tab-${t}`} type="button" role="tab" aria-selected={tab === t} aria-controls={`xp-panel-${t}`} tabIndex={tab === t ? 0 : -1} onClick={() => onTab(t)}>{label[t]}</button>)}
+      {order.map(t => <button key={t} id={`xp-tab-${t}`} type="button" role="tab" aria-selected={tab === t} aria-controls={`xp-panel-${t}`} tabIndex={tab === t ? 0 : -1} onClick={() => onTab(t)}>{label[t]} <span className="xp-tab-count">{count[t]}</span></button>)}
     </div>
   )
 }
@@ -290,7 +303,7 @@ function ResourcesPane({ ex, now, user, resources, lookup, environmentId, envNam
       {detailMode === 'drawer' && drawerOpen && selected && statusRow && (
         <ResourceDrawer resource={selected} personId={user.id} environmentId={environmentId} exportSlot={exportSlot} {...common}
           neighbours={{ prev: flat[index - 1]?.resource ?? null, next: flat[index + 1]?.resource ?? null, index, total: flat.length }}
-          onPrev={() => { const p = flat[index - 1]; if (p) setSelectedId(p.id) }} onNext={() => { const n = flat[index + 1]; if (n) setSelectedId(n.id) }}
+          onPrev={() => { const p = flat[index - 1]; if (p) { opener.current = p.id; setSelectedId(p.id) } }} onNext={() => { const n = flat[index + 1]; if (n) { opener.current = n.id; setSelectedId(n.id) } }}
           onClose={closeDrawer} />
       )}
     </div>

@@ -1,5 +1,5 @@
 /** The full page of one resource (5.70.0): the order of checks, every state, and the promise that it never starts a scan and shows nothing before the checks pass. */
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, fetchAccessModel, fetchEnvironments, fetchRefreshStatus, fetchSyncStatus, fetchUserResourceAccess, startRefresh } from '../../../api/client'
 import { exampleModel } from '../../../test/accessFixtures'
@@ -110,10 +110,17 @@ describe('the resource page never starts a scan and shows nothing before the che
     noScanStarted()
   })
 
-  it('keeps the title neutral', async () => {
+  it('keeps the title neutral until the checks pass, then names the resource, and puts it back on leaving', async () => {
+    vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('no', 403, { error: 'x', reason: 'shared_permission_denied' }))
+    const denied = renderPage()
+    await screen.findByRole('alert')
+    expect(document.title).toBe('Access Explorer')
+    denied.unmount()
     vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
-    renderPage()
+    const ok = renderPage()
     await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })
+    expect(document.title).toBe('lab-linux-example-01 · Access Explorer')
+    ok.unmount()
     expect(document.title).toBe('Access Explorer')
   })
 })
@@ -158,6 +165,45 @@ describe('the resource page once the checks pass', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/has no access to lab-linux-example-01 in the latest scan/))
     expect(document.body.textContent).toContain('but no policy gives')
     expect(document.body.textContent).not.toMatch(/may have been removed/)
+  })
+})
+
+describe('the page layout (H6) and its export (M1)', () => {
+  it('puts the verdict under the title, links the breadcrumb, lays About beside the ways in, and drops the sentence about a button the page does not have', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
+    vi.mocked(fetchUserResourceAccess).mockResolvedValue({ live: false, results: { s1: { resource_kind: 'individual_server_account', supported: true, complete: true, source: 'archive', live_checked: false, uses: 0, events: [], last_synced_at: '2026-12-15T10:00:00Z', coverage_from: '2026-06-20T00:00:00.000Z', event_types: ['pam.gateway_creds.issue'], window_days: 120 } } } as never)
+    renderPage()
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })
+    const header = h1.closest('header')!
+    expect(within(header).getByText(/^On this way in:|^No condition is listed/)).toBeTruthy()
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(crumbs).getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('#/access/users')
+    expect(within(crumbs).getByRole('link', { name: 'Example Admin' }).getAttribute('href')).toBe('#/access/users/u1')
+    expect(document.querySelector('.xp-page-cols')?.children).toHaveLength(2)
+    expect(await screen.findByText(/^Activity read to .*From the archive; newer activity is not included\./)).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/Use the button above/)
+  })
+
+  it('names the export file with the scan date, not "undated"', async () => {
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse())
+    renderPage()
+    await screen.findByRole('heading', { level: 1, name: 'lab-linux-example-01' })
+    const day = new Date().toISOString().slice(0, 10)
+    expect(screen.getByText(`export opa-user-access-u1-${SERVER_REF}-${day}`)).toBeTruthy()
+  })
+})
+
+describe('a label rule on the page (found by the two-ways board)', () => {
+  it('lists the way in through a label rule, because the page registers the model whose server sets it expands', async () => {
+    const labelPolicy = policy('pl', 'Label policy', [{ id: 'g1', name: 'Example-All-Users' }], [rule('By label', 'Servers', [
+      { kind: 'server_set', set_id: 'one', labels_matched: [['env', 'prod']], label_scope: 'team', matched_by: 'label', via_selector: 'Servers labeled env=prod' } as never,
+    ])])
+    const servers = [{ id: 's7', hostname: 'host-seven', os: 'x', os_type: 'linux', project_id: 'p1', project_name: 'Example Project', resource_group_id: 'rg2' }]
+    vi.mocked(fetchAccessModel).mockResolvedValue(modelResponse({ policies: [labelPolicy], servers, server_sets: { one: ['s7'] } } as never))
+    renderPage(route({ resourceRef: 'srv-s7' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'host-seven' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Ways in (1)' })).toBeTruthy()
+    expect(screen.getByText(/matches by label across every enrolled server in the team/)).toBeTruthy()
   })
 })
 

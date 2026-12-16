@@ -8,7 +8,7 @@ interface Props {
   children: (close: () => void) => ReactNode
 }
 
-/** The person rail collapsed to a bar under 1230 px: "<Person> · change person (<n> users)". It opens the full rail in a panel; Esc closes it
+/** The person rail collapsed to a bar under 1120 px: "<Person> · change person (<n> users)". It opens the full rail in a panel; Esc closes it
  * and gives focus back to the bar. */
 export function PersonRailBar({ personName, userCount, children }: Props) {
   const [open, setOpen] = useState(false)

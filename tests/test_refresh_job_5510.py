@@ -970,13 +970,15 @@ def test_the_banner_says_the_sync_is_timing_out_only_after_two_runs_in_a_row(rig
     monkeypatch.setattr(rj, "KILL_GRACE_SECS", 3)
     rig.run(["log"], trigger="scheduled")
     texts = lambda: [a["text"] for a in oa.build_overview(rig.env)["attention"]]  # noqa: E731
-    assert not [t for t in texts() if "timed out" in t]  # once is not yet a pattern
+    state = lambda: audit_store.get_sync_state(rig.env)  # noqa: E731
+    # tracker #208: this test failed once on Python 3.14 under the CI mirror's load; say what the state was, so the next failure explains itself
+    assert not [t for t in texts() if "timed out" in t], ("after one run", texts(), state())  # once is not yet a pattern
     rig.run(["log"], trigger="scheduled")
     banner = [t for t in texts() if "The System Log sync timed out 2 runs in a row" in t]
-    assert banner and "open an issue on the project's GitHub page" in banner[0] and "support" not in banner[0]
+    assert banner and "open an issue on the project's GitHub page" in banner[0] and "support" not in banner[0], ("after two runs", texts(), state())
     rig.okta = SyncOkta()
     rig.run(["log"], trigger="scheduled")  # a run that finishes ends the streak
-    assert not [t for t in texts() if "timed out" in t]
+    assert not [t for t in texts() if "timed out" in t], ("after a finished run", texts(), state())
 
 
 def test_a_manual_refresh_straight_after_a_stop_is_allowed_the_back_off_is_the_schedulers(rig, monkeypatch):  # noqa: F811

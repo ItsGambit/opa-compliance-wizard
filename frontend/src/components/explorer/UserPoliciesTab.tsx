@@ -33,8 +33,9 @@ export function UserPoliciesTab({ user, grants, groupIds }: Props) {
       row.rules.push(g)
       byPolicy.set(g.policy.id, row)
     }
-    return [...byPolicy.values()]
-  }, [grants])
+    // "Gives access to" is worked out once per policy here, not on every render (a large policy set or a re-render would redo it for every row)
+    return [...byPolicy.values()].map(r => ({ ...r, gives: givesAccessTo(r.rules, groupIds, user.id) }))
+  }, [grants, groupIds, user.id])
   const active = rows.filter(r => isPolicyActive(r.policy))
   const inactive = rows.filter(r => !isPolicyActive(r.policy))
   const shown = showInactive ? [...active, ...inactive] : active
@@ -54,14 +55,14 @@ export function UserPoliciesTab({ user, grants, groupIds }: Props) {
                   <th scope="row">{r.policy.name}{!on && <> <StatusBadge label="Not in effect" variant="neutral" /></>}</th>
                   <td>{r.policy.principals.user_groups.filter(g => groupIds.has(g.id)).map(g => g.name).join(', ')}</td>
                   <td>{conditions.length ? conditions.join(' · ') : 'None listed'}</td>
-                  <td>{givesAccessTo(r.rules, groupIds, user.id)}</td>
+                  <td>{r.gives}</td>
                 </tr>
               )
             })}
           </tbody>
         </table>
       )}
-      {inactive.length > 0 && <button type="button" className="xp-linkbtn inline-flex min-h-9 items-center" aria-expanded={showInactive} onClick={() => setShowInactive(v => !v)}>{showInactive ? 'Hide inactive' : `Show ${inactive.length} inactive`}</button>}
+      {inactive.length > 0 && <button type="button" className="btn-secondary" aria-expanded={showInactive} onClick={() => setShowInactive(v => !v)}>{showInactive ? 'Hide inactive' : `Show ${inactive.length} inactive`}</button>}
       <p className="xp-note">Counts come from the stored OPA scan.</p>
     </section>
   )

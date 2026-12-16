@@ -18,7 +18,7 @@ export function ResourceExportButtons({ person, model, resource, envId, envName,
     <div role="group" aria-label="Export this resource's ways in" className="flex items-center gap-2 flex-wrap" data-env={envId ?? undefined}>
       <span className="text-xs text-text-dim">Export this resource's ways in</span>
       <ExportButtons sections={sections} filenameBase={personExportBase(person.id, builtAt ?? null, false, ref)}
-        onExport={format => log({ format, subjectId: person.id, filtered: false, rows: sections[1].rows.length })} />
+        onExport={format => log({ format, subjectId: person.id, resourceRef: ref, filtered: false, rows: sections[1].rows.length })} />
     </div>
   )
 }

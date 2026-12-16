@@ -49,7 +49,7 @@ describe('AccessExplorer', () => {
     renderShell()
     expect(await screen.findByText('resource groups view')).toBeTruthy()
     expect(startRefresh).not.toHaveBeenCalled()
-    expect(screen.getByText(/OPA scan as of/)).toBeTruthy()
+    expect(screen.getByText(/OPA scan of dev as of/)).toBeTruthy()
     expect(screen.getByText(/6 h ago/)).toBeTruthy()
     expect(screen.getByText('Current')).toBeTruthy()
     expect(toolbarRefresh()).toBeTruthy()
@@ -97,7 +97,7 @@ describe('AccessExplorer', () => {
     renderShell()
     await screen.findByText('Stale · 1 day')
     await act(async () => { fireEvent.click(toolbarRefresh()) })
-    expect(await screen.findByText(/Showing the OPA scan as of/)).toBeTruthy()
+    expect(await screen.findByText(/Showing the OPA scan of dev as of/)).toBeTruthy()
     expect(screen.getByText('resource groups view')).toBeTruthy()  // the old data stays while refreshing
     expect(await screen.findByText('Current', undefined, { timeout: 4000 })).toBeTruthy()  // swapped in place
     expect(screen.queryByText('Stale · 1 day')).toBeNull()
@@ -127,7 +127,7 @@ describe('AccessExplorer', () => {
     expect(panel.className).not.toMatch(/overflow-y|max-h/)  // never a scroll box that hides the message
     expect(within(panel).queryByText('Fetching projects')).toBeNull()  // steps that never started are not listed
     expect(screen.getByText('resource groups view')).toBeTruthy()
-    const label = screen.getByText(/OPA scan as of/).parentElement!
+    const label = screen.getByText(/OPA scan of dev as of/).parentElement!
     expect(within(label).getByText('Current')).toBeTruthy()
     expect(toolbarRefresh().getAttribute('aria-disabled')).toBe('false')
   })

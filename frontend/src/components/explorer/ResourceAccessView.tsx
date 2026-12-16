@@ -2,21 +2,9 @@ import type { ReactNode } from 'react'
 import type { NamedRef } from '../../types'
 import { describePrivilegeRaw, trackingFor, type AccessLookup, type AccessResource } from '../../utils/accessResources'
 import { LAST_USED_MEANING } from '../../utils/accessEvidence'
-import { labelize } from '../../utils/format'
+import { kindWord } from './kindWord'
 import { Chip, DetailGrid, DetailSection } from './DetailBlocks'
 import { LastAccessed, NoTracking } from './LastAccessed'
-
-const KIND_WORD: Record<string, string> = {
-  secret: 'Secret',
-  secret_folder: 'Secret folder',
-  individual_server: 'Server',
-  individual_server_account: 'Server account',
-  individual_managed_saas_app_account: 'Managed SaaS app account',
-  individual_unmanaged_saas_app_account: 'Unmanaged SaaS app account',
-  individual_okta_account: 'Okta account',
-  individual_database_account: 'Database account',
-  individual_active_directory_account: 'Active Directory account',
-}
 
 /** What a reader can do about a Not-named row, by the kind of reason. */
 export const NEXT_STEP: Record<string, string> = {
@@ -26,10 +14,6 @@ export const NEXT_STEP: Record<string, string> = {
   owner_match_open: 'Next: in OPA, confirm which person these accounts belong to, then run Refresh OPA scan.',
 }
 
-function kindWord(kind: string): string {
-  if (kind.startsWith('relationship_assignment:')) return `${KIND_WORD[kind.slice('relationship_assignment:'.length)] ?? labelize(kind.slice('relationship_assignment:'.length))} (granted through a relationship)`
-  return KIND_WORD[kind] ?? labelize(kind)
-}
 
 interface Props {
   resource: AccessResource
@@ -46,12 +30,13 @@ interface Props {
 type BlockProps = Props
 
 /** What it is: kind, project, operating system, owner, selector, label scope. */
-export function AboutBlock({ resource }: Pick<BlockProps, 'resource'>) {
+export function AboutBlock({ resource, table }: Pick<BlockProps, 'resource'> & { table?: boolean }) {
   const res = resource.resolution
   return (
     <>
         {res.kind === 'resolved' ? (
           <>
+            {!table && (
             <p>
               {kindWord(res.resource_kind)}
               {res.project_name
@@ -61,6 +46,7 @@ export function AboutBlock({ resource }: Pick<BlockProps, 'resource'>) {
                 : res.resource_kind.startsWith('relationship_assignment:') ? '' : ' (project unknown)'}
               .
             </p>
+            )}
             {res.sub_label && (
               <p className="xp-mute">{res.resource_kind === 'individual_active_directory_account' ? 'Domain' : 'Connection'}: {res.sub_label}.</p>
             )}
@@ -69,10 +55,10 @@ export function AboutBlock({ resource }: Pick<BlockProps, 'resource'>) {
             {resource.selectors.length > 0 && (
               <p className="xp-mute">Matched by the rule selector: {resource.selectors.join('; ')}.</p>
             )}
-            {resource.labelScope && (
+            {!table && resource.labelScope && (
               <p className="xp-mute">This rule matches by label across every enrolled server in the team, not only this policy's resource group.</p>
             )}
-            {(res.server_os || res.server_os_type) && (
+            {!table && (res.server_os || res.server_os_type) && (
               <p className="xp-mute">Operating system: {[res.server_os, res.server_os_type].filter(Boolean).join(' · ')}.</p>
             )}
             {resource.scopes.map(scope => (
@@ -128,7 +114,10 @@ export function CanDoBlock({ resource }: Pick<BlockProps, 'resource'>) {
           <p className="xp-mute">None listed.</p>
         )}
         {uniquePrivileges.length > 0 && (
-          <div aria-label="Privileges as the policy states them">{uniquePrivileges.map(p => <Chip key={p}>{p}</Chip>)}</div>
+          <>
+            <p className="xp-mute xp-priv-label">As the policy states it:</p>
+            <div aria-label="Privileges as the policy states them">{uniquePrivileges.map(p => <Chip key={p}>{p}</Chip>)}</div>
+          </>
         )}
       </>
   )

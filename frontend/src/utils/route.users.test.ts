@@ -29,6 +29,25 @@ describe('the person and resource routes', () => {
     expect(hash).not.toMatch(/name|Someone/)
   })
 
+  it('keeps the status chips with a person, in either order, and drops them from a resource page', () => {
+    const h = `#/access/users/${U}?status=privileged,service`
+    const r = parseRoute(h, vocab)
+    expect(r.usersRoute?.userId).toBe(U)
+    expect(r.statuses).toEqual(['privileged', 'service'])
+    expect(routeToHash(r, vocab)).toBe(h)
+    // chips chosen first, then a person (the way useHashRoute.navigate builds it)
+    const a = { ...parseRoute('#/access/users?status=privileged', vocab) }
+    a.usersRoute = { userId: U, resourceRef: null, env: null }
+    expect(routeToHash(a, vocab)).toBe(`#/access/users/${U}?status=privileged`)
+    // a person first, then a chip
+    const b = { ...parseRoute(`#/access/users/${U}`, vocab), statuses: ['service'] }
+    expect(routeToHash(b, vocab)).toBe(`#/access/users/${U}?status=service`)
+    expect(parseRoute(routeToHash(b, vocab), vocab).statuses).toEqual(['service'])
+    // the resource page holds no chips
+    const page = { ...parseRoute(`#/access/users/${U}/resource/srv-1?env=${E}`, vocab), statuses: ['service'] }
+    expect(routeToHash(page, vocab)).toBe(`#/access/users/${U}/resource/srv-1?env=${E}`)
+  })
+
   it('treats the plain users list and the status chips as before', () => {
     expect(parseRoute('#/access/users?status=privileged', vocab).usersRoute).toBeUndefined()
     expect(routeToHash(parseRoute('#/access/users?status=privileged', vocab), vocab)).toBe('#/access/users?status=privileged')

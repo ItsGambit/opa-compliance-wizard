@@ -10,7 +10,7 @@ export function describeCondition(condition: PolicyRuleCondition): string {
   switch (condition.condition_type) {
     case 'mfa': {
       const freq = v.re_auth_frequency_in_seconds
-      const freqText = typeof freq === 'number' && freq > 0 ? `every ${freq < 60 ? `${Math.round(freq)} s` : `${Math.max(1, Math.round(freq / 60))} min`}` : 'once per session'
+      const freqText = typeof freq === 'number' && freq > 0 ? `every ${durationText(freq)}` : 'once per session'
       return `MFA required (${freqText}${v.acr_values ? `, ${v.acr_values}` : ''})`
     }
     case 'gateway': {

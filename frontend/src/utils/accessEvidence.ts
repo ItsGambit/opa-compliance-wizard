@@ -115,3 +115,13 @@ export function usesChip(uses: number | undefined, windowDays: number | null | u
   if (!uses) return undefined
   return `${uses} ${uses === 1 ? 'use' : 'uses'}${windowDays ? ` · ${windowDays}d` : ''}`
 }
+
+/** The one activity sentence of the strip. "Activity read to <time>. From the archive; newer activity is not included." The detail (source, range,
+ * counts) is in "Sources and times"; a person who pressed "Check since last sync" gets the live time instead. */
+export function activitySentence(infos: ResourceAccessInfo[], liveCheckedAt: string | null): string {
+  if (liveCheckedAt) return `Activity read to ${formatDateTimeZone(liveCheckedAt)}. Includes a live check of the System Log.`
+  const synced = infos.map(i => i.last_synced_at).filter((t): t is string => !!t).sort().at(-1)
+  if (synced) return `Activity read to ${formatDateTimeZone(synced)}. From the archive; newer activity is not included.`
+  if (infos.length > 0 && infos.every(i => i.source === 'live')) return 'Activity read from the live System Log, the last 90 days.'
+  return 'Activity read from the archive and the live System Log.'
+}

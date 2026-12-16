@@ -30,6 +30,9 @@ function open(model: AccessModel = exampleModel, onRemoved = vi.fn()) {
 }
 
 /** Selects a row of the list and returns the inspector that shows it (the Users view selects rows; it does not open them in place). */
+/** The whole row (the name button and the cells beside it). */
+const rowEl = (button: HTMLElement) => button.closest('.xp-row') as HTMLElement
+
 function pick(name: RegExp) {
   fireEvent.click(screen.getByRole('button', { name }))
   return screen.getByRole('complementary', { name: 'Details' })
@@ -50,10 +53,10 @@ describe('UsersTab', () => {
     expect(within(detail).getByTestId('user-counts').textContent).toMatch(/^3 groups, \d+ polic(y|ies) \(\d+ in effect\), 5 named resources$/)
     expect(within(detail).queryByRole('table')).toBeNull()   // the policy table moved to the Policies tab
     expect(within(rail).getByRole('listbox', { name: 'Users' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Policies' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Policies/ }))
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Conditions', 'Gives access to'])
     expect(screen.getByText(/Counts come from the stored OPA scan/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Resources' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^Access by resource/ }))
     expect(screen.getByText('lab-linux-example-01')).toBeTruthy()
   })
 
@@ -63,10 +66,10 @@ describe('UsersTab', () => {
     }) as never)
     open()
     const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
-    expect(row.textContent).toContain('View')
-    expect(row.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByText(/^All 2 named: via Example-All-Users · View/)).toBeTruthy()   // what all rows share is said once, in the section's caption
+    expect(row.getAttribute('aria-current')).toBeNull()
     const detail = pick(/^lab-linux-example-01/)
-    expect(row.getAttribute('aria-pressed')).toBe('true')
+    expect(row.getAttribute('aria-current')).toBe('true')
     expect(within(detail).getByRole('status').textContent).toBe('Showing lab-linux-example-01')
     expect(within(detail).getByText(/^Ways in/)).toBeTruthy()
     expect(within(detail).getAllByText(/MFA required/).length).toBeGreaterThan(0)
@@ -122,7 +125,7 @@ describe('UsersTab', () => {
     expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
     expect(screen.getByTestId('evidence-note').textContent).toContain(`covers ${formatDateOnly('2026-06-20T00:00:00.000Z')} to now`)
     const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
-    expect(row.textContent).toContain('12 uses · 120d')
+    expect(rowEl(row).textContent).toContain('12 uses · 120d')
     const detail = pick(/^lab-linux-example-01/)
     expect(within(detail).getByRole('table', { name: 'Recent activity' })).toBeTruthy()
     expect(within(detail).getByText(/^Source: archive \+ live/)).toBeTruthy()
@@ -244,8 +247,8 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     expect(screen.getByText('Reads the last 90 days of the Okta System Log once for this person.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Check since last sync' })).toBeNull()
     const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
-    expect(screen.getByText(/^All 2 named: Unknown/)).toBeTruthy()   // every row says the same, so the section's caption says it once
-    expect(row.textContent).not.toContain('Never used')
+    expect(screen.getByText(/^All 2 named: .*Unknown/)).toBeTruthy()   // every row says the same, so the section's caption says it once
+    expect(rowEl(row).textContent).not.toContain('Never used')
     expect(document.body.textContent).not.toContain('Never used')
     fireEvent.click(row)
     expect(within(screen.getByRole('complementary', { name: 'Details' })).getByText(/^Unknown: not read\./)).toBeTruthy()
@@ -257,8 +260,8 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     }) as never)
     open()
     const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
-    expect(row.textContent).toContain('Not used up to last sync (120 days)')
-    expect(row.textContent).not.toContain('Never used')
+    expect(rowEl(row).textContent).toContain('Not used up to last sync (120 days)')
+    expect(rowEl(row).textContent).not.toContain('Never used')
   })
 
   it('a service account makes no lookup and shows no button', () => {
@@ -287,7 +290,7 @@ describe('UsersTab after the naming rules of 5.68.0', () => {
     open(model())
     const detail = screen.getByRole('region', { name: 'Selected user' })
     expect(within(detail).getByTestId('user-counts').textContent).toMatch(/1 polic.* \(1 in effect\), 3 named resources$/)
-    expect(screen.getByRole('heading', { name: /Servers/ }).textContent).toContain('+1 not-named row')
+    expect(screen.getByRole('heading', { name: /Servers/ }).textContent).toContain('1 not named')
     expect(screen.getByRole('button', { name: /^lab-label-01/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /^lab-label-02/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^theirs/ })).toBeNull()

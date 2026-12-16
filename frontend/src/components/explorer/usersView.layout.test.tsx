@@ -37,7 +37,7 @@ const rowA = () => screen.getByRole('button', { name: /^lab-linux-example-01/ })
 describe('the container width decides where the rail and the details go', () => {
   it('maps widths to modes', () => {
     expect(usersModesFor(RAIL_BESIDE_MIN)).toEqual({ rail: 'beside', detail: 'inspector' })
-    expect(usersModesFor(1229)).toEqual({ rail: 'bar', detail: 'inspector' })
+    expect(usersModesFor(RAIL_BESIDE_MIN - 1)).toEqual({ rail: 'bar', detail: 'inspector' })
     expect(usersModesFor(900)).toEqual({ rail: 'bar', detail: 'inspector' })
     expect(usersModesFor(899)).toEqual({ rail: 'bar', detail: 'drawer' })
     expect(usersModesFor(0)).toEqual({ rail: 'beside', detail: 'inspector' })   // not measured yet
@@ -104,8 +104,9 @@ describe('Needs a look', () => {
     open()
     const chip = screen.getByText(/^Not used up to last sync$/)
     expect(chip.tagName).toBe('SPAN')
-    expect(chip.getAttribute('title')).toBe('Loading last-used data…')
-    expect(chip.getAttribute('aria-label')).toContain('Loading last-used data…')
+    // the reason is written next to the chip (visible text, not a tooltip) and linked to it
+    const why = screen.getByText('Loading last-used data…')
+    expect(chip.getAttribute('aria-describedby')).toBe(why.id)
     expect(chip.textContent).not.toMatch(/\b0\b/)
   })
 
@@ -113,7 +114,7 @@ describe('Needs a look', () => {
     vi.mocked(useUserResourceAccess).mockReturnValue(lookup({ isError: true, error: new Error('x') }) as never)
     open()
     const chip = screen.getByText(/^Not used up to last sync$/)
-    expect(chip.getAttribute('title')).toBe('Last-used data could not be read')
+    expect(screen.getByText('Last-used data could not be read').id).toBe(chip.getAttribute('aria-describedby'))
   })
 })
 
@@ -146,6 +147,9 @@ describe('the drawer', () => {
     expect(names[1]).toMatch(/^Previous row/)
     expect(names[2]).toMatch(/^Next row/)
     expect(names[3]).toBe('Close')
+    // M5: the heading takes focus on open, so it comes first in the DOM; Tab then goes on to Back to list, Previous, Next and Close
+    const heading = dialog.querySelector('h2')!
+    expect(heading.compareDocumentPosition(dialog.querySelector('.xp-drawer-nav')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('Escape closes it, lifts the inert and returns focus to the row that opened it', async () => {

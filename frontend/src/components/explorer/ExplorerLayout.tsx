@@ -12,7 +12,7 @@ interface Props {
   wideMin?: number
   /** Rail width in CSS (default 264px; the Users view uses 300px). */
   railWidth?: string
-  /** 5.70.0, the Users view: the rail collapses to `railBar` under 1230 px, and details go to a drawer under 900 px (see usersModesFor). */
+  /** 5.70.0, the Users view: the rail collapses to `railBar` under 1120 px, and details go to a drawer under 900 px (see usersModesFor). */
   railBar?: ReactNode
 }
 

@@ -13,7 +13,7 @@ export interface RowSectionData {
   countText?: string
   /** 5.70.0: what all rows share (a caption above the rows), and the one line a collapsed section shows. */
   caption?: ReactNode
-  summary?: string
+  summary?: ReactNode
 }
 
 /** Rows drawn at a time in one section: display only (search, filters, counts and exports always use every row). */

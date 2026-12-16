@@ -56,6 +56,23 @@ describe('the Users address round trip', () => {
     expect(window.location.hash).toBe('#/access/users/u1')
   })
 
+  it('H2: with a person chosen, a status chip still works and the person stays; choosing a person keeps the chip', async () => {
+    window.location.hash = '#/access/users'
+    mount()
+    fireEvent.click(await screen.findByRole('option', { name: /Example Admin|admin@example\.test/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/access/users/u1'))
+    fireEvent.click(await screen.findByRole('button', { name: /^Privileged/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/access/users/u1?status=privileged'))
+    expect(screen.getByRole('region', { name: 'Selected user' }).textContent).toContain('Example Admin')
+    // a chip first, then a person
+    cleanup()
+    window.location.hash = '#/access/users?status=privileged'
+    mount()
+    fireEvent.click(await screen.findByRole('option', { name: /Example Admin|admin@example\.test/ }))
+    await waitFor(() => expect(window.location.hash).toBe('#/access/users/u1?status=privileged'))
+    expect(screen.getByRole('button', { name: /^Privileged/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('a malformed person id falls back to the plain list', async () => {
     window.location.hash = '#/access/users/%3Cscript%3E'
     mount()

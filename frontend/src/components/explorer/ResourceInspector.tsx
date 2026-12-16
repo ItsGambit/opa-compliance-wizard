@@ -21,13 +21,15 @@ type AccessResourceOrNull = DetailsProps['resource'] | null
 export function ResourceInspector({ resource, personId, environmentId, hidden, exportSlot, focusSignal, ...rest }: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (focusSignal) heading.current?.focus() }, [focusSignal])
-  if (!resource) return <aside className="xp-inspector" aria-label="Details"><p className="xp-mute">Select a row to see its details.</p><p role="status" className="sr-only" /></aside>
-  if (hidden) return <aside className="xp-inspector" aria-label="Details"><p className="xp-mute">The selected row is hidden by the filter.</p></aside>
+  // one live region, always mounted, so the first "Showing ..." is announced like every later one
+  const live = <p role="status" className="sr-only">{resource && !hidden ? `Showing ${resource.name}` : ''}</p>
+  if (!resource) return <aside className="xp-inspector" aria-label="Details">{live}<p className="xp-mute">Select a row to see its details.</p></aside>
+  if (hidden) return <aside className="xp-inspector" aria-label="Details">{live}<p className="xp-mute">The selected row is hidden by the filter.</p></aside>
   const ref = resourceRefOf(resource)
   const kindLine = [resource.typeLabel, resource.resolution.kind === 'resolved' ? resource.resolution.project_name : null].filter(Boolean).join(' · ')
   return (
     <aside className="xp-inspector" aria-label="Details">
-      <p role="status" className="sr-only">Showing {resource.name}</p>
+      {live}
       <div className="xp-insp-head">
         <h2 ref={heading} tabIndex={-1}>{resource.name}</h2>
         <p className="xp-mute">{kindLine}</p>

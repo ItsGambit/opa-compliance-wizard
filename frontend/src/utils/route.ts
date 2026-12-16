@@ -252,7 +252,8 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
     const base = `#/access/${encodeURIComponent(route.accessSubTab)}`
     const statuses = route.accessSubTab === 'users' ? pickEnumerated(route.statuses.join(','), USER_STATUSES) : []
     const person = route.accessSubTab === 'users' && route.usersRoute ? pickUsersRoute([route.usersRoute.userId, route.usersRoute.resourceRef ? 'resource' : undefined, route.usersRoute.resourceRef ?? undefined], new URLSearchParams(route.usersRoute.env ? { env: route.usersRoute.env } : {})) : null
-    if (person) return person.resourceRef ? `${base}/${person.userId}/resource/${person.resourceRef}?env=${person.env}` : `${base}/${person.userId}`
+    // a person keeps the Users status chips in the address (`?status=`); a resource page has no list, so no chips
+    if (person) return person.resourceRef ? `${base}/${person.userId}/resource/${person.resourceRef}?env=${person.env}` : `${base}/${person.userId}${statuses.length ? `?status=${statuses.join(',')}` : ''}`
     if (route.accessSubTab === 'map') {
       const m = pickMapRoute(new URLSearchParams({ ...(route.map.start ? { start: route.map.start } : {}), dir: route.map.dir, ...(route.map.asOf ? { as_of: route.map.asOf } : {}) }))
       if (!m.start) return base

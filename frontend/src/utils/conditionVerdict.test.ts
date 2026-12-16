@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { policy, rule } from '../test/accessFixtures'
 import type { PolicyRuleCondition } from '../types'
-import { conditionVerdict, durationText } from './conditionVerdict'
+import { conditionVerdict, durationRange, durationText } from './conditionVerdict'
+import { describeCondition } from './policy'
 import { verbsFor, verbsText } from './verbs'
 
 const mfa = (s?: number): PolicyRuleCondition => ({ condition_type: 'mfa', condition_value: s ? { re_auth_frequency_in_seconds: s } : {} })
@@ -10,8 +11,19 @@ const gateway = (rec: boolean): PolicyRuleCondition => ({ condition_type: 'gatew
 const way = (conditions: PolicyRuleCondition[], inactive = false) => ({ policy: policy('p', 'P', [], [], { active: !inactive }), rule: rule('R', 'Servers', [], { conditions }), inactive })
 
 describe('conditionVerdict', () => {
-  it('formats durations', () => {
-    expect([45, 900, 3600, 28800].map(durationText)).toEqual(['45 s', '15 min', '1 h', '8 h'])
+  it('formats durations exactly, never rounding a policy value', () => {
+    expect([45, 900, 3600, 28800].map(durationText)).toEqual(['45 s', '15 min', '60 min', '8 h'])
+    expect([90, 100, 3599, 5400, 5430, 86400, 7200].map(durationText)).toEqual(['1 min 30 s', '1 min 40 s', '59 min 59 s', '90 min', '90 min 30 s', '24 h', '2 h'])
+    expect(durationRange(1800, 3600)).toBe('30–60 min')
+    expect(durationRange(900, 28800)).toBe('15 min to 8 h')
+    expect(durationRange(7200, 28800)).toBe('2–8 h')
+  })
+
+  it('words a condition the same in the list as in the chip', () => {
+    expect(describeCondition({ condition_type: 'mfa', condition_value: { re_auth_frequency_in_seconds: 90 } })).toBe('MFA required (every 1 min 30 s)')
+    expect(conditionVerdict([way([mfa(90)])]).chips[0].text).toBe('MFA · every 1 min 30 s')
+    expect(describeCondition({ condition_type: 'access_request', condition_value: { request_type_name: 'r', expires_after_seconds: 3600 } })).toContain('expires after 60 min')
+    expect(conditionVerdict([way([approval(3600)])]).chips[0].text).toBe('Approval · 60 min')
   })
 
   it('states what one way in lists', () => {

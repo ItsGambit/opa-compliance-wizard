@@ -13,9 +13,10 @@ Pick a person in the list on the left. Above the list you see:
 - **The person**: name, e-mail, badges (an admin role through a group, a service account, the Okta state) and one line of counts, for example
   "3 groups, 4 policies (3 in effect), 12 named resources". When something could not be read, the line says so in words ("Groups not read",
   "Policies unknown", "Resources unknown"); it never shows 0 for something that was not read. **Groups (n)** opens the list of groups.
-- **The scan strip**: which environment's scan the access comes from, when it was read, whether it is Current or stale, what the last-used
-  figures cover, and the **Check since last sync** button. **Sources and times** holds the detail.
-- **Two tabs**: **Resources** (every resource the person can reach) and **Policies** (every policy that reaches them through their groups, with the
+- **The scan pill and the activity strip**: the pill at the top of Access Explorer says which environment's scan the access comes from, when it was read
+  and whether it is Current or stale. The strip under the person says what last used covers ("Activity read to <time>. From the archive; newer activity
+  is not included.") beside the **Check since last sync** button. **Sources and times** holds the detail.
+- **Two tabs**: **Access by resource** (with the number of named resources; every resource the person can reach) and **Policies** (every policy that reaches them through their groups, with the
   group, the conditions on its rules and what it gives access to). Policies that are switched off are hidden behind **Show <n> inactive** and are
   marked Not in effect when shown.
 
@@ -53,7 +54,7 @@ with its resource group, rule, and the conditions as that rule lists them), and 
 
 ### Narrow windows
 
-Below 1230 px the person list collapses to a bar, "<Person> · change person (<n> users)". It opens the full list (search, status chips, saved
+Below 1120 px the person list collapses to a bar, "<Person> · change person (<n> users)". It opens the full list (search, status chips, saved
 views) as a panel. Below 900 px details open in a drawer. The other Access Explorer views keep their own layout.
 
 ## Rows that are not a named resource

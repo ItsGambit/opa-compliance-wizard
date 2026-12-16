@@ -23,15 +23,15 @@ export function stripeFor(visibleIndex: number): 'dark' | 'light' {
 }
 
 /** 5.70.0, the Users view: where the person rail and the details go for the real width W of the Explorer container (px).
- * W >= 1230: the rail beside the list, details in an inspector. 900-1229: the rail collapses to a bar, details stay in the inspector.
+ * W >= 1120: the rail beside the list, details in an inspector. 900-1119: the rail collapses to a bar, details stay in the inspector.
  * Below 900: the bar, and a row opens a drawer. An unmeasurable width (0, before the first layout or under jsdom) reads as the widest layout. */
-export const RAIL_W = 300
-export const RAIL_GAP = 30
-export const LIST_MIN = 500
-export const INSPECTOR_MIN = 380
+export const RAIL_W = 264
+export const RAIL_GAP = 28
+export const LIST_MIN = 470
+export const INSPECTOR_MIN = 340
 export const PANE_GAP = 16
 export const DETAIL_MIN = 900
-export const RAIL_BESIDE_MIN = 1230
+export const RAIL_BESIDE_MIN = 1120   // RAIL_W + RAIL_GAP + LIST_MIN + PANE_GAP + INSPECTOR_MIN = 1118: the owner approved the rail beside the list in a 1440 px window with the side menu open (a 1150 px container)
 
 export type RailMode = 'beside' | 'bar'
 export type DetailMode = 'inspector' | 'drawer'

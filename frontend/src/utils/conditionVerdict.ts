@@ -30,11 +30,21 @@ export interface ConditionVerdict {
 
 const NUM = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null)
 
-/** 3600 -> "60 min", 28800 -> "8 h", 45 -> "45 s". */
+/** The one place a duration from a policy is worded, so a list, a chip and an export never disagree and nothing is rounded:
+ * 45 -> "45 s", 90 -> "1 min 30 s", 3600 -> "60 min", 5400 -> "90 min", 28800 -> "8 h" (whole hours from 2 h up). */
 export function durationText(seconds: number): string {
-  if (seconds < 60) return `${Math.round(seconds)} s`
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`
-  return `${Math.round(seconds / 60)} min`
+  const s = Math.round(seconds)
+  if (s < 60) return `${s} s`
+  if (s >= 7200 && s % 3600 === 0) return `${s / 3600} h`
+  const m = Math.floor(s / 60)
+  return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`
+}
+
+/** "30–60 min" when both ends share a whole unit, else "90 s to 8 h". */
+export function durationRange(low: number, high: number): string {
+  const a = durationText(low), b = durationText(high)
+  const ua = a.match(/^\d+ (min|h)$/), ub = b.match(/^\d+ (min|h)$/)
+  return ua && ub && ua[1] === ub[1] ? `${a.replace(/ (min|h)$/, '')}–${b}` : `${a} to ${b}`
 }
 
 interface Way { kinds: Set<ConditionKind>; mfaSeconds: (number | null)[]; approvalSeconds: number[] }
@@ -54,8 +64,7 @@ function mfaText(values: (number | null)[]): string {
   const nums = [...new Set(values.filter((n): n is number => n !== null))].sort((a, b) => a - b)
   const once = values.some(n => n === null)
   if (nums.length === 0) return 'once per session'
-  const min = (n: number) => Math.max(1, Math.round(n / 60))
-  const range = nums.length === 1 ? `every ${min(nums[0])} min` : `every ${min(nums[0])}–${min(nums[nums.length - 1])} min`
+  const range = nums.length === 1 ? `every ${durationText(nums[0])}` : `every ${durationRange(nums[0], nums[nums.length - 1])}`
   return once ? `once per session, ${range}` : range
 }
 

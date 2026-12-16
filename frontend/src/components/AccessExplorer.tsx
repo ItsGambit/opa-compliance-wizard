@@ -79,6 +79,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
   // UI-10: model + job live in AccessModelProvider (survives page switches). 5.51.0: the model is the stored OPA scan.
   const { job, model: displayedModel, meta, loading, loadError, ensureLoaded, refresh, stop, updateModel } = useAccessModel()
   const { data: environments } = useEnvironments()
+  const envName = environments?.environments.find(e => e.id === environments.active_id)?.name ?? environments?.active ?? null
   const { data: syncStatus } = useSyncStatus(environments?.active ?? undefined)
   const logExport = useAccessExportLog('all')
   const now = useMinuteClock()
@@ -175,7 +176,7 @@ export function AccessExplorer({ subTab, onSubTabChange, onOpenEnvironments, can
         <span className="inline-flex flex-wrap items-center gap-2 rounded-[var(--radius)] border border-border bg-bg-card px-2.5 py-1.5 text-xs text-text-dim" aria-describedby={ASOF_HELP_ID}>
           {builtAt ? (
             <>
-              <span className="text-text-faint">{isRefreshing ? 'Showing the OPA scan as of' : 'OPA scan as of'}</span> {formatDateTimeZone(builtAt)}
+              <span className="text-text-faint">{isRefreshing ? 'Showing the OPA scan' : 'OPA scan'}{envName ? ` of ${envName}` : ''} as of</span> {formatDateTimeZone(builtAt)}
               <span className="text-text-faint">·</span> {ageText(builtAt, now)}
               {isRefreshing ? <StatusBadge label="Refreshing…" variant="exists" />
                 : stale ? <StatusBadge label={stale} variant={freshness === 'very_stale' ? 'error' : 'warn'} />

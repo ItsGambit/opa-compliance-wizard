@@ -52,6 +52,8 @@ export function ResourceDrawer({ resource, personId, environmentId, neighbours, 
           else if (!e.shiftKey && document.activeElement === b) { e.preventDefault(); a.focus() }
         }}>
         <div className="xp-drawer-head">
+          <h2 id="xp-drawer-title" ref={heading} tabIndex={-1}>{resource.name}</h2>
+          <p className="xp-mute">{[resource.typeLabel, resource.resolution.kind === 'resolved' ? resource.resolution.project_name : null].filter(Boolean).join(' · ')}</p>
           <div className="xp-drawer-nav">
             <button type="button" className="btn-secondary" onClick={onClose}>Back to list</button>
             <button type="button" className="btn-secondary" aria-disabled={first} aria-label={first ? 'Previous row: none, this is the first' : `Previous row: ${neighbours.prev!.name}`} onClick={() => { if (!first) onPrev() }}><ChevronLeft size={14} aria-hidden="true" /></button>
@@ -61,8 +63,6 @@ export function ResourceDrawer({ resource, personId, environmentId, neighbours, 
               <a className="btn-secondary no-underline" href={resourceHash(personId, ref, environmentId)} target="_blank" rel="noopener" aria-label={`Open ${resource.name} in a new tab`}><ExternalLink size={13} aria-hidden="true" /> Open in new tab</a>
             )}
           </div>
-          <h2 id="xp-drawer-title" ref={heading} tabIndex={-1}>{resource.name}</h2>
-          <p className="xp-mute">{[resource.typeLabel, resource.resolution.kind === 'resolved' ? resource.resolution.project_name : null].filter(Boolean).join(' · ')}</p>
           {exportSlot}
           <p role="status" className="sr-only">Showing {resource.name}, row {neighbours.index + 1} of {neighbours.total}</p>
         </div>

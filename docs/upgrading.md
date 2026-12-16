@@ -267,6 +267,7 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 - **No database change and no new scan is needed.** The stored OPA scan from 5.69.0 is used as it is; the Users view and the resource page read it.
 - **The Users view looks different.** Rows are selected and shown in a panel or drawer, the policy table moved to a Policies tab, and "Resource
   evidence" is gone. See [Access Explorer: the Users view](access-explorer-users.md). The other Access Explorer views are unchanged.
+- **Conditions read differently in exports.** A policy's MFA and approval times are worded the same in every view and every export: "every 60 min" (it was "every 3600s" in the other views and in exports), "expires after 15 min" (it was "900s"), "1 min 30 s" for 90 seconds, "8 h" for whole hours from 2 h up. Nothing about the policies changed; if you compare an export made before 5.70.0 with a newer one, expect this difference in the Conditions column.
 - **New addresses.** A person and a resource have an address that holds ids only. A link made in one environment does not open in another: it says so
   and shows nothing about the person or the resource.
 - **Rolling back to 5.69.0 is safe.** It does not know the new addresses and opens the Users list instead; nothing stored changes.
