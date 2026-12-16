@@ -279,8 +279,9 @@ def test_every_add_on_route_leaves_no_files_threads_or_memory_behind(addon_serve
         tracemalloc.stop()
         gc.enable()
     assert 500 not in codes
-    assert files <= base_files + 8, (files, base_files, leakdump.fd_diff(base_fds), leakdump.state())
-    assert threads <= base_threads + 3, (threads, base_threads, leakdump.state())
+    # plain strings, not tuples: pytest shortens the repr of a tuple to ~240 characters, which cut the evidence off in the first red CI run
+    assert files <= base_files + 8, f"open files {files}, baseline {base_files}. {leakdump.fd_diff(base_fds)}. {leakdump.state()}"
+    assert threads <= base_threads + 3, f"threads {threads}, baseline {base_threads}. {leakdump.state()}"
     assert grown < 20 * 1024 * 1024, grown
 
 
