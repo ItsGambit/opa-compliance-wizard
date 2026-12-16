@@ -14,6 +14,7 @@ import { Table, TD, TH } from '../ui/DataTable'
 import { PageHeader } from '../ui/PageHeader'
 import { Sparkline } from '../ui/Sparkline'
 import { StatusWord } from '../ui/StatusWord'
+import { StorageDetail } from './StorageDetail'
 
 const TREND_WORD = { rising: 'Rising', steady: 'Steady', falling: 'Falling' } as const
 
@@ -52,6 +53,7 @@ function ItemRow({ item }: { item: HealthItem }) {
         {showTodo && (
           <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
+        {item.key === 'storage.encryption' && <StorageDetail />}
         {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline">View in Logs</a>}
       </TD>
       <TD>

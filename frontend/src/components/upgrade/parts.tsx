@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { REPO_URL } from '../../utils/links'
 
 export type Tone = 'ok' | 'err' | 'warn' | 'acc' | 'neu'
 const TONE: Record<Tone, string> = {
@@ -42,7 +43,13 @@ export function Spinner({ size = 14 }: { size?: number }) {
 }
 
 /** Text with `command` spans (the server's fixed sentences use backticks) shown as code, never as literal backticks. */
+/** "see Supported platforms" becomes a link to that page (5.69.0: an upgrade declined for the platform points there). */
+const SUPPORTED_PLATFORMS_URL = `${REPO_URL}/blob/main/docs/supported-platforms.md`
 export function CodeText({ text }: { text: string }) {
+  const at = text.indexOf('Supported platforms')
+  if (at > 0 && /see Supported platforms\.?$/.test(text.trim())) {
+    return <><CodeText text={text.slice(0, at)} /><a href={SUPPORTED_PLATFORMS_URL} target="_blank" rel="noopener noreferrer" className="text-accent-text underline">Supported platforms<span className="sr-only"> (opens the docs in a new tab)</span></a>.</>
+  }
   const parts = text.split(/`([^`]+)`/)
   // inline code wraps between words only (like CommandBlock), so it never widens the page
   return <>{parts.map((p, i) => (i % 2 ? <code key={i} className="font-mono text-[0.95em] text-text">{p.split(' ').map((w, j) => <span key={j}>{j > 0 ? ' ' : ''}<span className="whitespace-nowrap">{w}</span></span>)}</code> : p))}</>

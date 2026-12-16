@@ -7,6 +7,7 @@ import { toast } from './hooks/useToast'
 import { AccessExplorer, ACCESS_SUB_TABS } from './components/AccessExplorer'
 import { AccessModelProvider } from './components/AccessModelProvider'
 import { AnnouncementBanner } from './components/AnnouncementBanner'
+import { StorageNoticeDialog } from './components/StorageNoticeDialog'
 import { AuditLogPage } from './components/AuditLogPage'
 import { ActivityPage } from './components/activity/ActivityPage'
 import { DegradedBar } from './components/DegradedBar'
@@ -377,6 +378,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-dvh">
       <RegionBoundary region="announcement banner"><AnnouncementBanner /></RegionBoundary>
+      {canAdmin && <RegionBoundary region="storage notice"><StorageNoticeDialog onOpenSettings={() => openSettings('storage')} /></RegionBoundary>}
       <RegionBoundary region="upgrade notice"><UpgradeNoticeBanner canAdmin={canAdmin} onOpenUpdates={() => setActiveTab('updates')} /></RegionBoundary>
       <TopBar onMenu={() => setDrawerOpen(o => !o)} onManageEnvironments={() => openSettings('environments')} />
       <RegionBoundary region="status bar"><DegradedBar /></RegionBoundary>

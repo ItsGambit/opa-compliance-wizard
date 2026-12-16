@@ -53,12 +53,12 @@ export interface IndexInput {
 
 const SETTINGS_TITLE: Record<(typeof SETTINGS_SECTIONS)[number], string> = {
   environments: 'Environments', access_control: 'Access control', shared_permissions: 'Shared permissions',
-  banner: 'Announcement banner', logging: 'Logging', alerting: 'Alerting', addons: 'Add-ons', orphaned_archives: 'Orphaned archives', about: 'About',
+  banner: 'Announcement banner', logging: 'Logging', alerting: 'Alerting', storage: 'Storage', addons: 'Add-ons', orphaned_archives: 'Orphaned archives', about: 'About',
 }
 
 function settingsVisible(section: (typeof SETTINGS_SECTIONS)[number], flags: { isAdmin: boolean; canAdmin: boolean }): boolean {
   if (section === 'access_control') return flags.isAdmin
-  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives' || section === 'logging' || section === 'alerting' || section === 'addons') return flags.canAdmin
+  if (section === 'shared_permissions' || section === 'banner' || section === 'orphaned_archives' || section === 'logging' || section === 'alerting' || section === 'storage' || section === 'addons') return flags.canAdmin
   return true
 }
 

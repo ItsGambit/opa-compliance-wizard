@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useContext, useId, useState, type ReactNode } from 'react'
 import { ChevronDown, Minus, Plus, TriangleAlert } from 'lucide-react'
-import type { HistoryDiffPart, HistoryOp } from '../../types/changeHistory'
+import type { HistoryDiffPart, HistoryOp, HistoryPerson } from '../../types/changeHistory'
 import { fieldLabel, sectionLabel, valueText } from '../../utils/changeHistory'
+import { OKTA_ID, PeopleContext, PersonRef, personText, withPeople } from './PersonRef'
 
 type Kind = 'added' | 'removed' | 'changed' | 'unknown'
 const KIND_STYLE: Record<Kind, { word: string; box: string; glyph: ReactNode }> = {
@@ -22,11 +23,13 @@ export function DiffLegend() {
   )
 }
 
-interface Row { key: string; section: string; kind: Kind; name: string; sub: string; before: ReactNode; after: ReactNode; aria: string }
+interface Row { key: string; section: string; kind: Kind; name: ReactNode; sub: ReactNode; before: ReactNode; after: ReactNode; aria: string }
 
-function Pre({ v }: { v: unknown }) {
+/** `raw` keeps the text exactly as stored (the "Show the full value" view); otherwise a single line may name the Okta users and groups in it. */
+function Pre({ v, raw = false }: { v: unknown; raw?: boolean }) {
   const t = valueText(v)
-  return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
+  if (t.includes('\n')) return <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre>
+  return <span className="break-words">{raw ? t : OKTA_ID.test(t) ? <PersonRef id={t} /> : withPeople(t)}</span>
 }
 
 /** "path: value" lines for a nested value (arrays joined with commas); the raw JSON stays one click away. */
@@ -42,7 +45,7 @@ function breakAtDots(line: string): ReactNode {
   const at = line.indexOf(': ')
   const path = at < 0 ? line : line.slice(0, at)
   const rest = at < 0 ? '' : line.slice(at)
-  return <>{path.split('.').map((seg, i) => <span key={i}>{i > 0 && <>.<wbr /></>}{seg}</span>)}{rest}</>
+  return <>{path.split('.').map((seg, i) => <span key={i}>{i > 0 && <>.<wbr /></>}{seg}</span>)}{withPeople(rest)}</>
 }
 
 function Facts({ label, value }: { label: string; value: unknown }) {
@@ -51,7 +54,7 @@ function Facts({ label, value }: { label: string; value: unknown }) {
     <div>
       <span className="text-text-dim">{label}</span>
       <ul className="m-0 list-none p-0 font-mono text-xs text-text">{lines.map((l, i) => <li key={i} className="break-words">{breakAtDots(l)}</li>)}</ul>
-      <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} /></details>
+      <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} raw /></details>
     </div>
   )
 }
@@ -67,7 +70,7 @@ function ruleFacts(rule: unknown): ReactNode {
   )
 }
 
-function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Record<string, string | null>): { rows: Row[]; moved: HistoryOp[] } {
+function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Record<string, string | null>, people: Record<string, HistoryPerson> = {}): { rows: Row[]; moved: HistoryOp[] } {
   const rows: Row[] = []
   const moved: HistoryOp[] = []
   ops.forEach((o, i) => {
@@ -85,7 +88,10 @@ function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Reco
     } else {
       const noun = o.section === 'app_ids' ? 'App' : o.section === 'groups' ? 'Group' : 'User'
       const attr = (v: unknown) => (v === undefined || v === null ? '' : o.section === 'groups' ? ` (priority ${valueText(v)})` : o.section === 'direct_users' ? ` (${valueText(v)})` : '')
-      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed', name: (o.section === 'app_ids' && o.id && names[o.id]) || o.id || '', sub: o.section === 'app_ids' && o.id && names[o.id] ? `${noun} · ${o.id}` : noun, aria: `${noun} ${o.id}, ${o.op}`,
+      const isPerson = (o.section === 'groups' || o.section === 'direct_users') && !!o.id
+      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed',
+        name: isPerson ? <PersonRef id={o.id!} block /> : (o.section === 'app_ids' && o.id && names[o.id]) || o.id || '',
+        sub: isPerson ? noun : o.section === 'app_ids' && o.id && names[o.id] ? `${noun} · ${o.id}` : noun, aria: `${noun} ${isPerson ? personText(o.id!, people[o.id!]) : o.id}, ${o.op}`,
         before: o.op === 'added' ? <span className="text-text-dim">Not present</span> : <span>{o.op === 'changed' ? `Assigned${attr(o.before)}` : `${o.section === 'app_ids' ? 'Mapped' : 'Assigned'}${attr(o.before)}`}</span>,
         after: o.op === 'removed' ? <span className="text-text-dim">Not present</span> : <span>{o.section === 'app_ids' ? 'Mapped' : 'Assigned'}{attr(o.after)}</span> })
     }
@@ -111,10 +117,16 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
 /** The before and after of one comparison. Each row is its own labelled group ("Rule Contractors, added") with real "Before" and "After" captions, so a screen reader hears
  * the same thing the grid shows. Nothing from Okta is rendered as HTML. */
 export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {}, complete = true }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null>; complete?: boolean }) {
+  const people = Object.assign({}, ...parts.map(p => p.people ?? {}))
+  return <PeopleContext.Provider value={people}><DiffGridBody parts={parts} beforeLabel={beforeLabel} afterLabel={afterLabel} inline={inline} names={names} complete={complete} /></PeopleContext.Provider>
+}
+
+function DiffGridBody({ parts, beforeLabel, afterLabel, inline, names = {}, complete = true }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null>; complete?: boolean }) {
   const movedId = useId()
   const [movedOpen, setMovedOpen] = useState(false)
   const net = parts.flatMap(p => p.net_change ?? [])
-  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? [], names))
+  const people = useContext(PeopleContext)
+  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? [], names, people))
   const rows = all.flatMap(a => a.rows)
   const moved = all.flatMap(a => a.moved)
   const sections: string[] = []

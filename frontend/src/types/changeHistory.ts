@@ -147,8 +147,28 @@ export interface HistoryOp {
   fields?: { path: string; op: string; before: unknown; after: unknown; clipped?: boolean }[]
 }
 
+/** 5.69.0: what OCW's stored snapshots hold about an Okta user or group a diff shows by id. Name and login only (never the e-mail address). */
+export interface HistoryPerson {
+  kind: 'user' | 'group'
+  /** The words to show without the id: "Display Name (login)", "login", or the group name; null when only a note applies. */
+  label: string | null
+  name: string | null
+  login: string | null
+  missing: boolean
+  okta_status?: string | null
+  /** "Deactivated in Okta (as of 10 December 2026)" or "No longer in Okta since …; details from …": only dates the snapshots show. */
+  notation?: string | null
+  details_as_of?: string | null
+  missing_since?: string | null
+  as_of?: string | null
+  /** True when the snapshot the name came from is newer than the version: the screen says "Name as of <date>". */
+  later_than_version?: boolean
+}
+
 export interface HistoryDiffPart {
   part: string
+  /** Names for the user and group ids this part shows; an id with no entry has no stored name. */
+  people?: Record<string, HistoryPerson>
   before: HistorySealedRef | null
   after: HistorySealedRef | null
   ops: HistoryOp[]
@@ -168,6 +188,9 @@ export interface HistoryDiff {
   parts: HistoryDiffPart[]
   /** Names of the apps an app-mapping change names, where OCW tracks them (an app id otherwise stays an id). */
   names?: Record<string, string | null>
+  /** 5.69.0: the same people map for the whole diff, and how many ids there were. */
+  people?: Record<string, HistoryPerson>
+  people_note?: { ids: number; named: number; unnamed: number; capped: boolean }
   evidence_mismatch: boolean
   message: string | null
 }
