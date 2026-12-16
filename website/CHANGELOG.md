@@ -3,6 +3,13 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.9.0 (2026-12-16)
+
+### Changed
+
+- The Download button and the install and upgrade guides now give release 5.69.0 (the guides are read from its tag).
+- The home and download pages ask for Python 3.10 or newer (was 3.9.2). The supported-platforms table says Python 3.9 is no longer supported since 5.69.0, and that Debian 11 cannot run 5.68.0 or later because its SQLite is too old.
+
 ## 0.8.2 (2026-12-13)
 
 ### Changed
