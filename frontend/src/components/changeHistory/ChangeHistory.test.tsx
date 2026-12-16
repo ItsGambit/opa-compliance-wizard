@@ -89,7 +89,7 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     expect(screen.queryByRole('button', { name: 'Sync the System Log now' })).toBeNull()
   })
 
-  it('labels margin events and the one that probably belongs to another change, and counts only the window', async () => {
+  it('labels margin events and the one inside another change’s window, and counts only the window', async () => {
     mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 3, number: 3, events_total: 1, events_margin_total: 1, events_elsewhere_total: 1, events: [
       { uuid: 'in', event_type: 'policy.rule.add', published: '2026-12-09T17:14:00.000Z', actor: 'Morgan Lee', actor_login: 'morgan.lee@example.com', outcome: 'SUCCESS', position: 'in_window' },
       { uuid: 'after', event_type: 'policy.rule.update', published: '2026-12-10T14:04:00.000Z', actor: null, actor_login: 'a@example.com', outcome: 'SUCCESS', position: 'margin_after' },
