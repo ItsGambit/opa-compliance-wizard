@@ -780,3 +780,18 @@ def test_r4_low_the_untick_text_is_in_the_future_tense_and_the_ok_declaration_ha
     from server import serve
     assert serve._storage_payload(st, "s1")["reason_kind"] == "unfinished"
     assert ss.reason_kind("this is a virtual machine; x") == "vm" and ss.reason_kind("this is network storage (nfs4)") == "network" and ss.reason_kind("nothing") is None
+
+
+def test_r5_1_a_copy_that_cannot_be_removed_after_a_failed_write_still_means_nothing_changed(world, monkeypatch):
+    path = world.dir / "storage_policy.json"
+    path.write_bytes(b"{not json")
+    cli = _cli_state(world)
+    monkeypatch.setattr(cli, "_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    monkeypatch.setattr(os, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    with pytest.raises(ss.PolicyError) as e:
+        cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    assert e.value.reason == "not_saved" and "Nothing was changed" in str(e.value)
+    assert path.read_bytes() == b"{not json"                                        # the original is where it was
+    assert [a for a in actions(world) if a != "storage.policy_unreadable"] == [] and world.alerts == []
+    monkeypatch.undo()
+    assert cli.blocked("sync") is not None                                           # and the requirement is still on

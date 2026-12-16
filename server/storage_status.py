@@ -285,7 +285,7 @@ class StorageState(object):
             else:
                 os.unlink(target)
         except OSError:
-            return not moved and not os.path.lexists(target)      # a copy that could not be removed changes nothing that matters
+            return not moved      # our copy could not be removed: the original is still in place and nothing changed (a moved original that cannot go back did change)
         return True
 
     def _alert_off(self, how):
