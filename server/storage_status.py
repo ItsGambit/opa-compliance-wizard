@@ -1,0 +1,557 @@
+"""5.69.0: the storage encryption status, the administrator's declaration, the "Require encrypted storage" gate and the installer's
+acknowledgement.
+
+  * The detection itself lives in server/updater/root/ocw_storage.py (standard library only; the root-owned updater imports it too).
+    This module runs it off the request thread (at start, every 6 hours, on Check now), keeps the last reading in
+    <data>/storage_status.json (a cache, never evidence), merges it with the root updater's reading
+    (<data>/upgrade/storage-status.json) and writes `storage.status_changed` when the overall status changes.
+  * The policy (<data>/storage_policy.json, written by the application account only, so it survives a restore like access_control.json):
+    the declaration, the requirement and the acknowledgements. The file is re-read when it changes, so `ocw-updater storage require off`
+    (run as the application account) takes effect without a restart.
+  * The gate (`blocked(operation)`) reads only the cached state. It never probes, so it cannot slow or hang a sync.
+
+Never says "encrypted" without evidence: a declaration is a separate, labelled status, and the detected reading stays visible beside it.
+Standard library only.
+"""
+import importlib.util
+import json
+import os
+import re
+import sys
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+OPERATIONS = {"sync": "sync", "scan": "scan", "import": "import", "package": "build the package"}
+OPERATION_VERBS = {"sync": "sync", "scan": "scan", "import": "import", "package": "build the package"}
+METHOD_KINDS = {
+    "host": "Host or hypervisor encrypts the virtual disk",
+    "cloud": "Cloud provider encrypts the volume",
+    "sed": "Self-encrypting drive (hardware)",
+    "network": "Storage server encrypts it (network storage)",
+    "other": "Other",
+}
+NOTE_MIN, NOTE_MAX = 10, 500
+REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS = 365, 731
+STALE_S = 24 * 3600                 # a check that could not finish keeps the last definite answer this long
+RECHECK_S = 6 * 3600
+CACHE_START_S = 60                  # right after start, the previous reading stands in for at most this long
+BLOCKED_AUDIT_EVERY_S = 3600
+ACK_KEEP = 300
+STATUS_WORDS = {"encrypted": "Encrypted", "not_encrypted": "Not encrypted", "cant_tell": "Can't tell", "declared": "Declared encrypted",
+                "checking": "Checking"}
+_RANK = {"encrypted": 0, "declared": 0, "checking": 1, "cant_tell": 1, "not_encrypted": 2}
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+_SAFE = re.compile(r"[^\x20-\x7e]")
+
+
+def _load_detector():
+    mod = sys.modules.get("ocw_storage")
+    if mod is not None:
+        return mod
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "updater", "root", "ocw_storage.py")
+    spec = importlib.util.spec_from_file_location("ocw_storage", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["ocw_storage"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:
+        sys.modules.pop("ocw_storage", None)
+        raise
+    return mod
+
+
+def _iso(t=None):
+    return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(text):
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (ValueError, TypeError):
+        return None
+
+
+def clean_text(value, limit):
+    """One printable ASCII line: control characters and non-ASCII are dropped, runs of spaces collapse, capped at `limit`."""
+    text = _SAFE.sub("", _CTRL.sub(" ", str(value or "")))
+    return re.sub(r" {2,}", " ", text).strip()[:limit]
+
+
+class PolicyError(ValueError):
+    def __init__(self, message, reason="invalid", status=400):
+        super().__init__(message)
+        self.reason, self.status = reason, status
+
+
+class StorageState(object):
+    """One per process. `paths_fn()` -> {kind: path}; `audit_fn(action, details, actor_email=None, actor_sub=None)`;
+    `alert_fn(kind, text)` is called when the overall status gets worse and once a day while operations are blocked."""
+
+    def __init__(self, data_dir, paths_fn, audit_fn=None, alert_fn=None, clock=time.time, env_factory=None, write_json=None):
+        self.data_dir = data_dir
+        self.paths_fn, self.audit_fn, self.alert_fn, self.clock = paths_fn, audit_fn, alert_fn, clock
+        self.env_factory = env_factory
+        self._write_json = write_json or _default_write
+        self._lock = threading.RLock()
+        self._started = clock()
+        self._app = None                    # the last reading of this process's own check (a dict from ocw_storage.check)
+        self._last_definite = None
+        self._checking = False
+        self._thread = None
+        self._stop = threading.Event()
+        self._policy_cache = (None, None)  # (mtime_ns, dict)
+        self._blocked_at = {}
+        self._blocked_count = {}
+        self._alerted_blocked_day = None
+        self._load_cache()
+
+    # ------------------------------------------------------------------------------------------------ files
+    @property
+    def status_path(self):
+        return os.path.join(self.data_dir, "storage_status.json")
+
+    @property
+    def root_path(self):
+        return os.path.join(self.data_dir, "upgrade", "storage-status.json")
+
+    @property
+    def policy_path(self):
+        return os.path.join(self.data_dir, "storage_policy.json")
+
+    @property
+    def install_ack_path(self):
+        return os.path.join(self.data_dir, "install-acknowledgement.json")
+
+    @staticmethod
+    def _read_json(path, cap=256 * 1024):
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
+            return None
+        try:
+            import stat as _stat
+            if not _stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            raw = os.read(fd, cap + 1)
+        except OSError:
+            return None
+        finally:
+            os.close(fd)
+        if len(raw) > cap:
+            return None
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _load_cache(self):
+        data = self._read_json(self.status_path)
+        if data and isinstance(data.get("app"), dict) and data["app"].get("overall") in ("encrypted", "not_encrypted", "cant_tell"):
+            self._app = data["app"]
+            self._cached = True
+        else:
+            self._cached = False
+        ld = (data or {}).get("last_definite")
+        self._last_definite = ld if isinstance(ld, dict) and ld.get("overall") in ("encrypted", "not_encrypted") else None
+        self._last_effective = (data or {}).get("last_effective") if isinstance((data or {}).get("last_effective"), str) else None
+
+    def _save_cache(self):
+        try:
+            self._write_json(self.status_path, {"schema": 1, "app": self._app, "last_definite": self._last_definite,
+                                                "last_effective": self._last_effective})
+        except Exception:  # noqa: BLE001  (a cache that cannot be written costs nothing but a re-check)
+            pass
+
+    # ------------------------------------------------------------------------------------------------ policy
+    def policy(self):
+        try:
+            mtime = os.stat(self.policy_path).st_mtime_ns
+        except OSError:
+            mtime = None
+        with self._lock:
+            if self._policy_cache[0] == mtime and self._policy_cache[1] is not None:
+                return self._policy_cache[1]
+            data = self._read_json(self.policy_path) if mtime is not None else None
+            pol = _normalise_policy(data)
+            self._policy_cache = (mtime, pol)
+            return pol
+
+    def _save_policy(self, pol):
+        with self._lock:
+            self._write_json(self.policy_path, pol)
+            self._policy_cache = (None, None)
+
+    def _audit(self, action, details, email=None, sub=None):
+        if self.audit_fn:
+            try:
+                self.audit_fn(action, details, email, sub)
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ------------------------------------------------------------------------------------------------ detection
+    def check_now(self, wait=False):
+        """Starts a check on a thread (never on the request thread). Returns True when one started, False when one is already running."""
+        with self._lock:
+            if self._checking:
+                return False
+            self._checking = True
+        t = threading.Thread(target=self._run_check, name="ocw-storage-check", daemon=True)
+        t.start()
+        if wait:
+            t.join(30)
+        return True
+
+    def _run_check(self):
+        try:
+            det = _load_detector()
+            env = self.env_factory() if self.env_factory else det.Env()
+            result = det.check(self.paths_fn(), env, source="app", now=self.clock())
+        except Exception as exc:  # noqa: BLE001
+            result = {"overall": "cant_tell", "failed": True, "method": None, "reason": "the check could not finish (%s)" % type(exc).__name__,
+                      "mixed": False, "checked_at": _iso(self.clock()), "source": "app", "platform": sys.platform, "paths": []}
+        self.record(result)
+
+    def record(self, result):
+        """Stores a finished reading, keeps the last definite answer through a failed check (up to 24 hours) and writes the change."""
+        with self._lock:
+            now = self.clock()
+            kept = None
+            if result.get("failed") and self._last_definite is not None:
+                t = _parse(self._last_definite.get("checked_at"))
+                if t is not None and now - t < STALE_S:
+                    kept = dict(self._last_definite, stale=True, stale_reason=result.get("reason"), stale_checked_at=result.get("checked_at"))
+            if kept is not None:
+                self._app = kept
+            else:
+                self._app = result
+                if result["overall"] in ("encrypted", "not_encrypted"):
+                    self._last_definite = result
+            self._cached = False
+            self._checking = False
+        self._after_change()
+        self._save_cache()
+
+    def _after_change(self):
+        view = self.view()
+        new = view["detected_status"]
+        old = self._last_effective
+        if new != old:
+            if old is not None:
+                self._audit("storage.status_changed", {"from": old, "to": new, "method": view.get("method"), "reason": view.get("reason"),
+                                                       "source": view.get("source")})
+                if old == "encrypted" and new != "encrypted" and self.alert_fn:
+                    try:
+                        self.alert_fn("storage_worse", "Storage is no longer detected as encrypted: %s." % STATUS_WORDS.get(new, new))
+                    except Exception:  # noqa: BLE001
+                        pass
+            self._last_effective = new
+            self._save_cache()
+
+    def _root_reading(self):
+        data = self._read_json(self.root_path)
+        if data and data.get("overall") in ("encrypted", "not_encrypted", "cant_tell") and isinstance(data.get("paths", []), list):
+            return data
+        return None
+
+    def detected(self):
+        """The merged reading (app + root), or None before any check."""
+        with self._lock:
+            app = self._app
+            if app is not None and self._cached and self.clock() - self._started > CACHE_START_S:
+                app = dict(app, overall="cant_tell", method=None, stale=False, failed=True, mixed=False,
+                           reason="no fresh check has finished since the server started")
+        det = _load_detector()
+        merged = det.merge(app, self._root_reading(), now=self.clock())
+        if merged is not None and app is not None and app.get("stale"):
+            merged = dict(merged, stale=True, stale_reason=app.get("stale_reason"), stale_checked_at=app.get("stale_checked_at"))
+        return merged
+
+    def view(self):
+        """Everything the screens and the gate need, from cached state only."""
+        pol = self.policy()
+        det = self.detected()
+        detected_status = det["overall"] if det else "checking"
+        decl = pol["declaration"]
+        decl_view = None
+        review = None
+        effective = detected_status
+        if detected_status != "encrypted" and decl:
+            effective = "declared"
+        if decl:
+            due = _parse(decl.get("review_by") + "T00:00:00Z") if decl.get("review_by") else None
+            now = self.clock()
+            if due is not None and now >= due:
+                review = "due"
+            elif decl.get("detected_status_at_declaration") == "cant_tell" and detected_status == "not_encrypted":
+                review = "detection_changed"
+            else:
+                review = "ok"
+            decl_view = dict(decl, method_label=METHOD_KINDS.get(decl.get("method_kind"), "Other"), review=review)
+        return {
+            "detected_status": detected_status, "effective": effective, "label": STATUS_WORDS.get(effective, effective),
+            "detected_label": STATUS_WORDS.get(detected_status, detected_status),
+            "method": det.get("method") if det else None, "reason": det.get("reason") if det else None,
+            "mixed": bool(det and det.get("mixed")), "source": det.get("source") if det else None, "detected": det,
+            "stale": bool(det and det.get("stale")), "checking": self._checking,
+            "declaration": decl_view, "require": dict(pol["require"]), "last_checked": det.get("checked_at") if det else None,
+            "platform": det.get("platform") if det else None,
+        }
+
+    # ------------------------------------------------------------------------------------------------ declaration
+    def declare(self, body, email, sub, via_step_up=False):
+        body = body if isinstance(body, dict) else {}
+        view = self.view()
+        if view["detected_status"] == "encrypted":
+            raise PolicyError("OCW already detects encryption here, so there is nothing to declare.", "already_encrypted", 409)
+        kind = body.get("method_kind")
+        if kind not in METHOD_KINDS:
+            raise PolicyError("Choose how the platform encrypts this storage.", "method_required")
+        note = clean_text(body.get("note"), NOTE_MAX + 50)
+        if len(note) < NOTE_MIN:
+            raise PolicyError("Say what encrypts it and where you checked (at least %d characters)." % NOTE_MIN, "note_short")
+        if len(note) > NOTE_MAX:
+            raise PolicyError("The note is too long (at most %d characters)." % NOTE_MAX, "note_long")
+        if body.get("confirmed") is not True:
+            raise PolicyError("Tick the box to confirm you have checked that this storage is encrypted.", "not_confirmed")
+        today = datetime.fromtimestamp(self.clock(), timezone.utc).date()
+        review_by = body.get("review_by")
+        if review_by in (None, ""):
+            review_by = (today + timedelta(days=REVIEW_DEFAULT_DAYS)).isoformat()
+        try:
+            rd = datetime.strptime(str(review_by), "%Y-%m-%d").date()
+        except ValueError:
+            raise PolicyError("The review date must be a date (YYYY-MM-DD).", "bad_review_date")
+        if rd <= today:
+            raise PolicyError("The review date must be in the future.", "review_past")
+        if rd > today + timedelta(days=REVIEW_MAX_DAYS):
+            raise PolicyError("The review date can be at most 24 months away.", "review_far")
+        now = _iso(self.clock())
+        with self._lock:
+            pol = self.policy()
+            pol = dict(pol, declaration={"method_kind": kind, "note": note, "declared_by_sub": sub, "declared_by_email": email, "declared_at": now,
+                                         "review_by": rd.isoformat(), "detected_status_at_declaration": view["detected_status"]})
+            self._save_policy(pol)
+        details = {"method_kind": kind, "note": note, "review_by": rd.isoformat(), "detected_status": view["detected_status"]}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._audit("storage.declared", details, email, sub)
+        return self.view()
+
+    def confirm_declaration(self, body, email, sub, via_step_up=False):
+        with self._lock:
+            pol = self.policy()
+            if not pol["declaration"]:
+                raise PolicyError("There is no declaration to confirm.", "no_declaration", 409)
+            today = datetime.fromtimestamp(self.clock(), timezone.utc).date()
+            review_by = (today + timedelta(days=REVIEW_DEFAULT_DAYS)).isoformat()
+            decl = dict(pol["declaration"], review_by=review_by, detected_status_at_declaration=self.view()["detected_status"])
+            self._save_policy(dict(pol, declaration=decl))
+        self._audit("storage.declaration_confirmed", {"review_by": review_by, **({"step_up_verified": True} if via_step_up else {})}, email, sub)
+        return self.view()
+
+    def remove_declaration(self, body, email, sub, via_step_up=False):
+        with self._lock:
+            pol = self.policy()
+            if not pol["declaration"]:
+                raise PolicyError("There is no declaration to remove.", "no_declaration", 409)
+            self._save_policy(dict(pol, declaration=None))
+        reason = clean_text((body or {}).get("reason"), 200) or "removed by an administrator"
+        self._audit("storage.declaration_removed", {"reason": reason, **({"step_up_verified": True} if via_step_up else {})}, email, sub)
+        return self.view()
+
+    # ------------------------------------------------------------------------------------------------ requirement
+    def passes(self, view=None):
+        view = view or self.view()
+        if view["effective"] == "encrypted":
+            return True
+        if view["effective"] == "declared":
+            return bool(view["require"]["accept_declared"])
+        return False
+
+    def set_requirement(self, body, email, sub, via="settings", via_step_up=False):
+        body = body if isinstance(body, dict) else {}
+        for key in ("on", "accept_declared"):
+            if key in body and not isinstance(body[key], bool):
+                raise PolicyError("%s must be true or false." % key, "bad_value")
+        with self._lock:
+            pol = self.policy()
+            cur = pol["require"]
+            new_on = body.get("on", cur["on"])
+            new_accept = body.get("accept_declared", cur["accept_declared"])
+            if new_on == cur["on"] and new_accept == cur["accept_declared"]:
+                return self.view()
+            probe = dict(self.view(), require={"on": new_on, "accept_declared": new_accept})
+            if new_on and not self.passes(probe) and body.get("confirm_stop") is not True:
+                word = STATUS_WORDS.get(probe["detected_status"], probe["detected_status"]) if probe["effective"] != "declared" else "Declared encrypted, which this setting does not accept"
+                raise PolicyError("Storage is %s now, so %s stops syncs, scans, imports and evidence package builds at once."
+                                  % (word, "turning this on" if not cur["on"] else "this change"), "would_block", 409)
+            new = {"on": new_on, "accept_declared": new_accept, "changed_by": email or sub, "changed_at": _iso(self.clock())}
+            self._save_policy(dict(pol, require=new))
+        details = {"required": new_on, "accept_declared": new_accept, "via": via}
+        if via_step_up:
+            details["step_up_verified"] = True
+        self._audit("storage.requirement_changed", details, email, sub)
+        return self.view()
+
+    # ------------------------------------------------------------------------------------------------ the gate
+    def blocked(self, operation, trigger="manual", actor_email=None, actor_sub=None):
+        """None when the operation may start; otherwise {"message": text, "status": word}. Reads cached state only."""
+        pol = self.policy()
+        if not pol["require"]["on"]:
+            return None
+        view = self.view(),
+        view = view[0]
+        if self.passes(view):
+            return None
+        if view["detected_status"] == "checking" and self._app is None:
+            prev = self._read_json(self.status_path) or {}
+            if (self.clock() - self._started) < CACHE_START_S and (prev.get("app") or {}).get("overall") == "encrypted":
+                return None
+        verb = OPERATION_VERBS.get(operation, operation)
+        status = view["detected_label"] if view["detected_status"] in ("not_encrypted", "cant_tell") else "Can't tell"
+        message = ("Not started: this server requires encrypted storage. Storage is %s, so OCW didn't %s. Nothing was read or stored. "
+                   "An administrator can fix the storage, record platform encryption, or turn off the requirement in Settings > Storage." % (status, verb))
+        now = self.clock()
+        with self._lock:
+            self._blocked_count[operation] = self._blocked_count.get(operation, 0) + 1
+            last = self._blocked_at.get(operation)
+            write = last is None or now - last >= BLOCKED_AUDIT_EVERY_S
+            if write:
+                self._blocked_at[operation] = now
+                count, self._blocked_count[operation] = self._blocked_count[operation], 0
+        if write:
+            self._audit("storage.blocked", {"operation": operation, "status": view["detected_status"], "trigger": trigger, "count": count}, actor_email, actor_sub)
+        if trigger == "scheduled" and self.alert_fn:
+            day = datetime.fromtimestamp(now, timezone.utc).date()
+            if self._alerted_blocked_day != day:
+                self._alerted_blocked_day = day
+                try:
+                    self.alert_fn("storage_blocked", message)
+                except Exception:  # noqa: BLE001
+                    pass
+        return {"message": message, "status": status}
+
+    # ------------------------------------------------------------------------------------------------ acknowledgement
+    def needs_acknowledgement(self, sub):
+        """True when this admin must see the first-sign-in dialog: the status is Not encrypted or Can't tell, and they have no
+        acknowledgement for it or a better one (a worse status asks again)."""
+        view = self.view()
+        if view["effective"] not in ("not_encrypted", "cant_tell"):
+            return False
+        mine = [a for a in self.policy()["acknowledgements"] if a.get("sub") == sub]
+        if not mine:
+            return True
+        return _RANK.get(view["effective"], 1) > max(_RANK.get(a.get("status"), 1) for a in mine)
+
+    def acknowledge(self, email, sub, where="first_run"):
+        view = self.view()
+        with self._lock:
+            pol = self.policy()
+            acks = (pol["acknowledgements"] + [{"sub": sub, "status": view["effective"], "at": _iso(self.clock()), "where": where}])[-ACK_KEEP:]
+            self._save_policy(dict(pol, acknowledgements=acks))
+        self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, sub)
+
+    def import_installer_acknowledgement(self):
+        """Imports the root installer's answer once (`where: installer`). Returns True when it wrote the audit event."""
+        data = self._read_json(self.install_ack_path, cap=16 * 1024)
+        if not data:
+            return False
+        at = clean_text(data.get("at"), 40)
+        status = data.get("status") if data.get("status") in ("not_encrypted", "cant_tell", "encrypted") else None
+        if not status or _parse(at) is None:
+            return False
+        with self._lock:
+            pol = self.policy()
+            if pol.get("installer_ack_at") == at:
+                return False
+            self._save_policy(dict(pol, installer_ack_at=at))
+        self._audit("storage.acknowledged", {"status": status, "where": "installer", "installer_version": clean_text(data.get("installer_version"), 20)},
+                    "installer (root)", None)
+        return True
+
+    # ------------------------------------------------------------------------------------------------ thread
+    def start(self):
+        if self._thread is not None:
+            return
+        self.check_now()
+        try:
+            self.import_installer_acknowledgement()
+        except Exception:  # noqa: BLE001
+            pass
+        self._thread = threading.Thread(target=self._loop, name="ocw-storage", daemon=True)
+        self._thread.start()
+
+    def _loop(self):
+        while not self._stop.wait(RECHECK_S):
+            self.check_now()
+
+    def stop(self):
+        self._stop.set()
+
+
+def _default_write(path, value):
+    import create_secret_folders as engine
+    engine._atomic_write_json(path, value)
+
+
+def _normalise_policy(data):
+    data = data if isinstance(data, dict) else {}
+    decl = data.get("declaration")
+    if isinstance(decl, dict) and decl.get("method_kind") in METHOD_KINDS and isinstance(decl.get("note"), str):
+        decl = {k: (decl.get(k) if isinstance(decl.get(k), str) else None) for k in
+                ("method_kind", "note", "declared_by_sub", "declared_by_email", "declared_at", "review_by", "detected_status_at_declaration")}
+    else:
+        decl = None
+    req = data.get("require") if isinstance(data.get("require"), dict) else {}
+    require = {"on": req.get("on") is True, "accept_declared": req.get("accept_declared") is not False,
+               "changed_by": req.get("changed_by") if isinstance(req.get("changed_by"), str) else None,
+               "changed_at": req.get("changed_at") if isinstance(req.get("changed_at"), str) else None}
+    acks = [{"sub": a.get("sub"), "status": a.get("status"), "at": a.get("at"), "where": a.get("where")}
+            for a in (data.get("acknowledgements") or []) if isinstance(a, dict)][-ACK_KEEP:]
+    return {"schema": 1, "declaration": decl, "require": require, "acknowledgements": acks,
+            "installer_ack_at": data.get("installer_ack_at") if isinstance(data.get("installer_ack_at"), str) else None}
+
+
+def default_paths(data_dir, db_path, logs_dir=None, env_file="/etc/opa-compliance-wizard.env"):
+    """The paths the status covers (archive, data folder, settings file: required; logs: shown)."""
+    paths = {"archive": db_path, "data": data_dir}
+    if env_file and os.path.exists(env_file):
+        paths["settings"] = env_file
+    if logs_dir:
+        paths["logs"] = logs_dir
+    return paths
+
+
+# -- the process's one instance ------------------------------------------------------------------------------------------------
+_STATE = None
+
+
+def install(state):
+    global _STATE
+    _STATE = state
+    return state
+
+
+def get():
+    return _STATE
+
+
+def blocked(operation, trigger="manual", actor_email=None, actor_sub=None):
+    """The gate for the four operations the requirement stops. None (go ahead) when nothing is installed or the requirement is off."""
+    state = _STATE
+    if state is None:
+        return None
+    try:
+        return state.blocked(operation, trigger, actor_email, actor_sub)
+    except Exception:  # noqa: BLE001  (fails closed when the requirement is on, so an error never lets data in; open only when it is off)
+        try:
+            on = state.policy()["require"]["on"]
+        except Exception:  # noqa: BLE001
+            on = False
+        if not on:
+            return None
+        return {"status": "Can't tell", "message": "Not started: this server requires encrypted storage. Storage is Can't tell, so OCW didn't %s. "
+                "Nothing was read or stored. An administrator can fix the storage, record platform encryption, or turn off the requirement in "
+                "Settings > Storage." % OPERATION_VERBS.get(operation, operation)}
