@@ -248,9 +248,13 @@ def _reason_context(environment_id):
     # the newest event seen stays behind in a quiet org: the time a completed pass had read up to (5.67.0) counts too. A server that has not synced on
     # 5.67.0 yet has no such time and falls back to the watermark alone.
     now_iso = _now_iso()
-    marks = [audit_store._canonical_published(state.get(k)) for k in ("last_synced_at", "read_through") if state.get(k)]
-    # a read_through later than now cannot be true (a wrong clock, a bad import): it is ignored rather than trusted
-    watermark = max([x for x in marks if x and not (now_iso and x > now_iso)], default=None)
+    synced = audit_store._canonical_published(state.get("last_synced_at")) if state.get("last_synced_at") else None
+    read_through = audit_store._canonical_published(state.get("read_through")) if state.get("read_through") else None
+    # a read_through later than now cannot be true (a wrong clock, a bad import): it is ignored rather than trusted. last_synced_at is Okta's
+    # own event time, which may sit a little ahead of this server's clock: it is never dropped for that (tracker 191-15, 5.69.0).
+    if read_through and now_iso and read_through > now_iso:
+        read_through = None
+    watermark = max([x for x in (synced, read_through) if x], default=None)
     return {"env": environment_id, "scope": (scope[0] if scope else "curated") or "curated", "oldest": oldest, "curated_since": settings.get("curated_since"),
             "watermark": watermark}
 

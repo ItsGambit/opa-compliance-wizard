@@ -61,7 +61,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | | Update check | Failing for 3 days | | Check outbound access to the release host. |
 | Time | Clock | Over 60 seconds from the vendor's clock | Over 300 seconds | Turn on time sync on the server. Sign-in fails with a wrong clock. |
 | | Time zone | | | Information only. Schedules run in UTC. |
-| Runtime | Python, SQLite | Python newer than this release was tested on | Older than the minimum | Install a supported version. Python 3.9 shows as OK with a note. |
+| Runtime | Python, SQLite | Python newer than this release was tested on | Older than the minimum | Install a supported version. Python 3.9 is below the minimum since 5.69.0. The Platform support item (Runtime) warns about 3 months before a platform stops getting security fixes, and after it has. |
 | Alerting | Each channel | The last delivery failed | 3 failures in a row | Send a test from Settings. |
 | Last restart | Why the server last started | An unexpected stop in the last day | | Open Logs at that time. |
 

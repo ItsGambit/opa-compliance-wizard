@@ -626,7 +626,7 @@ def preflight(manifest, size, ctx, now):
         act = st["activator"]
         newer = bool(act and (manifest or {}).get("activator_version") and (manifest or {}).get("activator_version") != act)
         items.append({"id": "updater", "ok": True,
-                      "text": "Updater present" + (f": ocw-updater {act}, activator {act}" if act else "") + (" (will update itself after this release verifies)" if newer else "")
+                      "text": "Updater present" + (". It will update itself after this release verifies" if newer else "")
                       + ("." if busy else ". No other upgrade in flight.")})
     else:
         items.append({"id": "updater", "ok": False, "text": st["message"]})

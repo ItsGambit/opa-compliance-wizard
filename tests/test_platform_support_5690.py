@@ -145,3 +145,12 @@ def test_the_release_tool_reads_the_new_floor_and_drops_3_9_from_the_offline_bun
     import release as rel
     assert rel._min_python({"server/updater/upgrade.py": (0o644, b"_PY_MIN = (3, 10, 0)\n")}) == "3.10.0"
     assert "3.9" not in rel.OFFLINE_PYTHONS and "3.10" in rel.OFFLINE_PYTHONS
+
+
+def test_tracker_191_16_the_preflight_says_updater_present_once(monkeypatch):
+    from server.updater import upgrade
+    monkeypatch.setattr(upgrade, "updater_activator_version", lambda: "5.68.0")
+    monkeypatch.setattr(upgrade, "updater_state", lambda *a, **k: {"ready": True, "reason": None, "activator": "5.68.0", "message": ""})
+    items = {i["id"]: i for i in upgrade.preflight({"activator_version": "5.69.0"}, 1000, {}, datetime.now(timezone.utc))}
+    text = items["updater"]["text"]
+    assert text.startswith("Updater present.") and text.count("5.68.0") == 0 and "update itself" in text

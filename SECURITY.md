@@ -372,4 +372,4 @@ it's already fixed.
 
 ## Supported platforms
 
-OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer, and Python 3.9 support is removed in the next release. Security fixes go only to supported platforms. From the next release, an upgrade on an unsupported one declines before it changes anything. See [Supported platforms](docs/supported-platforms.md) for the table, the dates and what to do at a cutoff.
+OCW supports an operating system or Python version only while its own vendor still issues security fixes for it. Server installs need Debian 12 or newer, or Ubuntu 22.04 or newer, and Python 3.9 has not been supported since OCW 5.69.0. Security fixes go only to supported platforms. From the next release, an upgrade on an unsupported one declines before it changes anything. See [Supported platforms](docs/supported-platforms.md) for the table, the dates and what to do at a cutoff.

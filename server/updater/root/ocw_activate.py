@@ -176,7 +176,7 @@ REASON_TEXT = {
                         "Run `sudo ocw-updater refresh-updater --recover`, then try again. `sudo ocw-updater status` still works."),
     "unknown_addon": ("That is not an add-on this version knows.", "Check the name (`sudo ocw-updater addon status`)."),
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),
-    "python_too_old": ("This server's Python is older than the new release needs. Nothing was changed, and the installed release keeps running.",
+    "python_too_old": ("This server's Python is older than the new release needs, so the upgrade did not start and the installed release keeps running.",
                        "Move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): see Supported platforms."),
     "disk_space": ("There was not enough free disk space.", "Free some space (" + STATUS_STEP + " lists the backups directory), then request again."),
     "sync_in_progress": ("A refresh was still running after 10 minutes.", "Try again when it finishes (the Overview shows its progress)."),
