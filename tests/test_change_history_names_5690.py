@@ -69,7 +69,7 @@ def test_a_deleted_user_takes_details_from_an_older_snapshot_and_dates_only_what
     p = names.resolve(ENV, [U_GONE], as_of=day(14))[0][U_GONE]
     assert p["missing"] is True and p["name"] == "Gone Away" and p["login"] == "gone@example.com"
     assert p["details_as_of"] == day(2) and p["missing_since"] == day(8)
-    assert p["notation"] == "No longer in Okta since 8 December 2026; details from 2 December 2026"
+    assert p["notation"] == "Not in Okta on 8 December 2026 (last seen 2 December 2026). Details from 2 December 2026."
     assert names.label_of(p) == "Gone Away (gone@example.com)"
 
 
@@ -83,7 +83,7 @@ def test_a_deleted_group_is_recovered_the_same_way(db):
     directory([("group:%s" % G_OLD, {"kind": "group", "id": G_OLD, "name": "Old group"})], day(2))
     directory([gone("group", G_OLD)], day(9))
     p = names.resolve(ENV, [G_OLD], as_of=day(14))[0][G_OLD]
-    assert p["name"] == "Old group" and p["missing_since"] == day(9) and p["notation"].startswith("No longer in Okta since 9 December 2026;")
+    assert p["name"] == "Old group" and p["missing_since"] == day(9) and p["notation"].startswith("Not in Okta on 9 December 2026 (last seen 2 December 2026).")
 
 
 def test_other_sources_fill_in_sealed_assignment_detail_and_administrators_and_the_environment_is_a_boundary(db):
@@ -130,10 +130,10 @@ def test_a_diff_carries_the_people_map_per_part_and_the_json_export_keeps_it(db)
     ex_people = exported["versions"][0]["diff"][0]["people"]
     assert exported["versions"][0]["people"][U_KIM]["login"] == "kim@example.com" and "names" in exported["versions"][0]
     assert ex_people[U_KIM]["login"] == "kim@example.com" and "Names:" in exported["note"] and "never the e-mail address" in exported["note"]
-    # the app's direct users resolve too (from the sealed assignments and the directory)
+    # the app's diff shows only the added direct user (no stored name); the unchanged one is not on screen, so it is neither looked up nor sent (review M8)
     ah = rd.object_history(ENV, "okta_app", A1)
     ad = rd.diff(ENV, "okta_app", A1, version_id=ah["versions"][0]["version_id"])
-    assert ad["people"][U_KIM]["name"] == "Kim Lee"
+    assert U_KIM not in ad["people"] and U_UNKNOWN not in ad["people"] and ad["people_note"]["ids"] == 1
 
 
 def test_a_failure_in_the_name_lookup_leaves_the_diff_as_it_was(db, monkeypatch):
@@ -165,3 +165,32 @@ def test_the_json_export_carries_the_app_names_map_it_used_to_drop(db):
     version = exported["versions"][0]
     assert version["names"] == {A1: "CRM"} or A1 in version["names"]
     assert "maps an app id" in exported["note"]
+
+
+def test_m7_a_deleted_user_named_from_a_fallback_source_still_shows_as_gone(db):
+    directory([gone("user", U_GONE)], day(8))
+    sealed = [{"direct_users": [{"id": U_GONE, "login": "gabriel.awai@example.com", "first_name": "Gabriel", "last_name": "Awai", "status": "ACTIVE"}]}]
+    p = names.resolve(ENV, [U_GONE], as_of=day(14), sealed_items=sealed)[0][U_GONE]
+    assert p["missing"] is True and p["missing_since"] == day(8) and p["name"] == "Gabriel Awai"
+    assert p["notation"] == "Not in Okta on 8 December 2026."                              # no date for these details: none is claimed
+    audit_store.record_config_snapshot(ENV, "okta_admins", [user(U_UNKNOWN, "Ada", "Admin", "ada@example.com")], captured_at=day(3), meta={"unreadable": []})
+    directory([gone("user", U_UNKNOWN)], day(8))
+    q = names.resolve(ENV, [U_UNKNOWN], as_of=day(14))[0][U_UNKNOWN]
+    assert q["missing"] is True and q["details_as_of"] == day(3) and "Details from 3 December 2026." in q["notation"]
+
+
+def test_m8_only_ids_the_screen_shows_are_looked_up_and_sent_and_the_cap_drops_the_last_shown(db):
+    shown, hidden = "00u" + "S" * 17, "00u" + "H" * 17
+    directory([user(shown, "Shown", "Person", "shown@example.com"), user(hidden, "Hidden", "Person", "hidden@example.com")], day(2))
+    snap_policies([policy(P1, name="VPN", rules=[rule("r1", "Staff", 1, conditions=conditions(users=[hidden]))])], day(1))
+    snap_policies([policy(P1, name="VPN", rules=[rule("r1", "Staff", 1, conditions=conditions(users=[hidden, shown]))])], day(3))
+    snap_apps([(app(), assignment(users=[hidden]))], day(1))
+    ch.derive(ENV)
+    hist = rd.object_history(ENV, "okta_policy", P1)
+    d = rd.diff(ENV, "okta_policy", P1, version_id=hist["versions"][0]["version_id"])
+    assert shown in d["people"]                                                    # the added user is on screen
+    assert names.collect_ids({"a": [shown, hidden]}, ordered=True) == [shown, hidden]
+    many = ["00u%017d" % i for i in range(300)]
+    directory([user(i, "N", "N", "n@example.com") for i in many], day(2))
+    found, counts = names.resolve(ENV, many, as_of=day(5))
+    assert set(found) == set(many[:names.MAX_IDS]) and counts["total"] == 300      # the first 200 shown are named, the last 100 are not

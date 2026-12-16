@@ -3,6 +3,7 @@
 Every layout the spec lists, the never-a-guess rules, hostile mount names, timeouts and the merge of the app's and the root's readings."""
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -265,9 +266,10 @@ DF = "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk3s1 100
 
 def test_macos_filevault_and_unencrypted_and_apfs_volume(tmp_path):
     p = str(tmp_path)
-    for info, want in [(dict(FileVault=True, Encryption=False), "encrypted"), (dict(FileVault=False, Encryption=False), "not_encrypted"),
-                       (dict(FileVault=False, Encryption=True), "encrypted"), (dict(EncryptionThisVolumeProper=True, Encryption=False), "encrypted"),
-                       (dict(Foo=1), "cant_tell")]:
+    # review M6: only FileVault true is Encrypted; the other readings are Can't tell (the FileVault-off case is not verified on a real Mac)
+    for info, want in [(dict(FileVault=True, Encryption=True, EncryptionThisVolumeProper=True), "encrypted"), (dict(FileVault=True, Encryption=False), "encrypted"),
+                       (dict(FileVault=False, Encryption=False), "cant_tell"), (dict(FileVault=False, Encryption=True), "cant_tell"),
+                       (dict(EncryptionThisVolumeProper=True, Encryption=False), "cant_tell"), (dict(Foo=1), "cant_tell")]:
         env = mac({("df", "-P", os.path.realpath(p)): (0, DF), ("diskutil", "info", "-plist", "/System/Volumes/Data"): (0, plist(**info))})
         assert st.check_path(env, p)["status"] == want, info
     env = mac({("df", "-P", os.path.realpath(p)): (0, DF), ("diskutil", "info", "-plist", "/System/Volumes/Data"): (1, "")})
@@ -444,3 +446,95 @@ def test_m5_only_bitlocker_value_1_is_encrypted_and_the_path_to_powershell_is_fu
     assert seen[0][0].lower().endswith("system32\\windowspowershell\\v1.0\\powershell.exe") and seen[0][0][1:3] == ":\\"
     env2 = st.Env(run=lambda a, t: (0, "5"), platform="win32", root=False, drive_type=lambda letter: 3)
     assert "suspended" in st.check_path(env2, "C:\\data")["reason"]
+
+
+# ---- the 5.69.0 final reviews ------------------------------------------------------------------------------------------------------------
+
+def test_f2_a_root_reading_that_covers_fewer_paths_cannot_speak_for_the_rest():
+    def row(kind, status="encrypted", mount="/"):
+        return {"kind": kind, "required": True, "mount": mount, "fstype": "ext4", "status": status}
+    app = {"overall": "cant_tell", "checked_at": st._iso(), "method": None, "reason": None, "mixed": False, "paths": [row("archive", "cant_tell"), row("data", "cant_tell"), row("settings", "cant_tell")]}
+    root_data_only = {"overall": "encrypted", "failed": False, "checked_at": st._iso(), "method": "LUKS2 (dm-crypt)", "reason": None, "mixed": False, "paths": [row("data")]}
+    out = st.merge(app, root_data_only)
+    assert out["overall"] == "cant_tell" and out["root_dropped"] == "other_place"
+    root_all = dict(root_data_only, paths=[row("archive"), row("data"), row("settings"), row("logs")])
+    assert st.merge(app, root_all)["overall"] == "encrypted"                       # root may name more than the application
+    # a not-encrypted or can't-tell root reading is held to the same rule (review M1)
+    root_other = dict(root_all, overall="not_encrypted", paths=[row("archive", "not_encrypted", "/elsewhere"), row("data", "not_encrypted", "/elsewhere"), row("settings", "not_encrypted", "/elsewhere")])
+    assert st.merge(dict(app, overall="encrypted"), root_other)["root_dropped"] == "other_place"
+
+
+def test_l_c_every_line_of_the_dmsetup_table_must_be_a_crypt_target(fk):
+    fk.dev("sda", "8:0")
+    fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", dmname="cryptroot", slaves=["sda"])
+    fk.mount("/", "ext4", "/dev/mapper/cryptroot", "253:0")
+    fk.answers[DMS] = (0, "0 1000 crypt aes-xts-plain64 00 0 8:0 0\n1000 500 linear 8:0 0\n")
+    assert one(fk, root=True)["status"] == "cant_tell"
+    fk.answers[DMS] = (0, "0 1000 crypt aes-xts-plain64 00 0 8:0 0\n1000 500 crypt cipher_null-ecb - 0 8:0 0\n")
+    assert one(fk, root=True)["status"] == "cant_tell"
+    fk.answers[DMS] = (0, "")
+    assert one(fk, root=True)["status"] == "cant_tell"
+
+
+def test_l_d_a_btrfs_filesystem_whose_members_cannot_be_listed_is_cant_tell(fk):
+    fk.dev("sda", "8:0")
+    fk.mount("/", "btrfs", "/dev/sda", "0:40")
+    r = one(fk)
+    assert r["status"] == "cant_tell" and "could not be listed" in r["reason"]
+
+
+def test_l_e_an_unreadable_leaf_never_hides_a_leaf_with_no_encryption(fk):
+    fk.dev("sda")
+    fk.dev("sdb")
+    fk.dev("loop1", loop=True)
+    fk.dev("md0", "9:0", md=True, slaves=["sda", "loop1"])
+    fk.mount("/", "ext4", "/dev/md0", "9:0")
+    assert one(fk)["status"] == "not_encrypted"
+
+
+def test_m4_a_mount_table_that_is_too_long_is_cant_tell(fk):
+    fk.dev("sda", "8:0")
+    fk.mount("/", "ext4", "/dev/sda", "8:0")
+    with open(fk.root / "proc/self/mountinfo", "a") as fh:
+        fh.write(("x" * 100 + "\n") * (90 * 1024))
+    r = one(fk)
+    assert r["status"] == "cant_tell" and "too large" in r["reason"]
+
+
+def test_m5_partitions_continue_from_their_parent_and_network_block_devices_are_cant_tell(fk):
+    # a partition of an md array: the layers are on the array
+    fk.dev("sda", "8:0")
+    fk.dev("dm-0", uuid="CRYPT-LUKS2-a", slaves=["sda"])
+    fk.dev("md0", md=True, slaves=["dm-0"])
+    (fk.root / "sys/devices/virtual/block/md0").mkdir(parents=True, exist_ok=True)
+    (fk.root / "sys/devices/virtual/block/md0/md0p1").mkdir()
+    (fk.root / "sys/devices/virtual/block/md0/md0p1/partition").write_text("1\n")
+    os.symlink("../../devices/virtual/block/md0/md0p1", fk.root / "sys/class/block/md0p1")
+    (fk.root / "sys/dev/block").mkdir(parents=True, exist_ok=True)
+    os.symlink("../../class/block/md0p1", fk.root / "sys/dev/block/259:1")
+    fk.mount("/", "ext4", "/dev/md0p1", "259:1")
+    r = one(fk)
+    assert r["status"] == "encrypted" and any("md0" in c for c in r["chain"])          # the walk went from the partition to the array and found the crypt layer
+    # network block devices
+    for name in ("nbd0", "rbd1", "drbd2"):
+        fk.mounts.clear()
+        fk.dev(name, "43:0")
+        fk.mount("/", "ext4", "/dev/" + name, "43:0")
+        r = one(fk)
+        assert r["status"] == "cant_tell" and "network block device" in r["reason"], name
+
+
+def test_a_by_path_device_name_with_colons_is_still_walked(fk):
+    fk.dev("sda", "8:0")
+    fk.mount("/", "ext4", "/dev/disk/by-path/pci-0000:00:1f.2-ata-1-part1", "8:0")
+    assert one(fk)["status"] == "not_encrypted"
+
+
+def test_the_reason_texts_hold_no_guess_wording():
+    import ast, re
+    bad = re.compile(r"\b(may be|might|probably|possibly|may have)\b", re.I)
+    for rel in ("server/updater/root/ocw_storage.py", "server/storage_status.py", "server/platform_support.py", "change_history_names.py"):
+        tree = ast.parse((Path(__file__).resolve().parent.parent / rel).read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and not (len(node.value) > 200 and "\n" in node.value):
+                assert not bad.search(node.value), (rel, node.value[:80])

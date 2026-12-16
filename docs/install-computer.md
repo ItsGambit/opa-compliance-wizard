@@ -113,7 +113,7 @@ Your window shows your own name where the examples show `you`. Keep this window 
    ```
 
    If the number is **3.10 or higher**, go on to **Step 1. Download the tool**. Read the part after the dot as a whole number: 3.10, 3.11 and 3.12 are all
-   higher than 3.9. Python 3.9 and older are too old and are refused (Python 3.9 stopped getting security fixes on 31 October 2025). A Mac's built-in Python is 3.9: install the current Python from python.org/downloads.
+   higher than 3.9. Python 3.9 and older are too old and are refused (Python 3.9 stopped getting security fixes on 31 October 2025). A Mac's built-in Python is 3.9: install the current Python from python.org/downloads. If you ran the tool before on Python 3.9, its `.venv` folder was made with that Python: the launcher moves it aside to `.venv-py3.9-old` (your data is not in it; delete it once the dashboard runs) and makes a new one with the Python you have now.
 
 **If you see something else**
 

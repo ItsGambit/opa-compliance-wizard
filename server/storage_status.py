@@ -33,6 +33,8 @@ METHOD_KINDS = {
 }
 NOTE_MIN, NOTE_MAX = 10, 500
 REVIEW_DEFAULT_DAYS, REVIEW_MAX_DAYS = 365, 731
+CHECK_WATCHDOG_S = 120              # a check that has not finished in this long is treated as hung; the next one may start
+READING_MAX_AGE_S = 12 * 3600       # a reading older than this is not shown as current: no check has finished since
 STALE_S = 24 * 3600                 # a check that could not finish keeps the last definite answer this long
 RECHECK_S = 6 * 3600
 CACHE_START_S = 60                  # right after start, the previous reading stands in for at most this long
@@ -43,6 +45,21 @@ STATUS_WORDS = {"encrypted": "Encrypted", "not_encrypted": "Not encrypted", "can
 _RANK = {"encrypted": 0, "declared": 0, "checking": 1, "cant_tell": 1, "not_encrypted": 2}
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 _SAFE = re.compile(r"[^\x20-\x7e]")
+
+
+def stop_text(probe, turning_on=True):
+    """What turning the requirement on (or changing it) does right now, in the words the confirmation shows (design review H4)."""
+    status = probe.get("effective")
+    detected = probe.get("detected_status")
+    if status == "declared":
+        lead = "This storage is declared encrypted, and this setting does not accept declarations, so"
+    elif detected == "not_encrypted":
+        lead = "This storage is not encrypted, so"
+    else:
+        lead = "OCW can't tell whether this storage is encrypted, so"
+    act = "turning this on stops" if turning_on else "this change stops"
+    return ("%s %s syncs, scans, CSV imports and evidence package builds straight away. Reading the archive, Settings and upgrades keep working. "
+            "To start them again, record platform encryption or turn this off." % (lead, act))
 
 
 def _load_detector():
@@ -103,6 +120,7 @@ class StorageState(object):
         self._last_definite = None
         self.on_change = None
         self._checking = False
+        self._check_started = 0.0
         self._thread = None
         self._stop = threading.Event()
         self._policy_cache = (None, None)  # (mtime_ns, dict)
@@ -175,7 +193,8 @@ class StorageState(object):
         """The policy. A file that is missing means the defaults. A file that exists but cannot be read (damaged, too large, not a plain file) means
         the requirement is ON and `unreadable` is set: a policy nobody can read must not switch the requirement off (5.69.0 review M3)."""
         try:
-            mtime = os.lstat(self.policy_path).st_mtime_ns
+            st_ = os.lstat(self.policy_path)
+            mtime = (st_.st_mtime_ns, st_.st_ino, st_.st_size)      # a rewrite inside one timestamp tick is still a different file (review F1)
         except OSError:
             mtime = None
         with self._lock:
@@ -202,6 +221,8 @@ class StorageState(object):
             return pol
 
     def _save_policy(self, pol):
+        if pol.get("unreadable"):
+            return                      # never write the stand-in for a file nobody could read over it (review F6)
         with self._lock:
             self._write_json(self.policy_path, pol)
             self._policy_cache = (None, None)
@@ -217,9 +238,10 @@ class StorageState(object):
     def check_now(self, wait=False):
         """Starts a check on a thread (never on the request thread). Returns True when one started, False when one is already running."""
         with self._lock:
-            if self._checking:
+            if self._checking and self.clock() - self._check_started < CHECK_WATCHDOG_S:
                 return False
             self._checking = True
+            self._check_started = self.clock()
         t = threading.Thread(target=self._run_check, name="ocw-storage-check", daemon=True)
         t.start()
         if wait:
@@ -251,6 +273,8 @@ class StorageState(object):
                 self._app = result
                 if result["overall"] in ("encrypted", "not_encrypted"):
                     self._last_definite = result
+                elif not result.get("failed"):
+                    self._last_definite = None          # a check that finished and could not tell replaces what was known (review M2)
             self._cached = False
             self._checking = False
         self._after_change()
@@ -306,9 +330,7 @@ class StorageState(object):
             return
         probe = dict(self.view(), require={"on": new_on, "accept_declared": new_accept})
         if new_on and not self.passes(probe) and body.get("confirm_stop") is not True:
-            word = STATUS_WORDS.get(probe["detected_status"], probe["detected_status"]) if probe["effective"] != "declared" else "Declared encrypted, which this setting does not accept"
-            raise PolicyError("Storage is %s now, so %s stops syncs, scans, imports and evidence package builds at once."
-                              % (word, "turning this on" if not cur["on"] else "this change"), "would_block", 409)
+            raise PolicyError(stop_text(probe, not cur["on"]), "would_block", 409)
 
     def _after_change(self):
         view = self.view()
@@ -339,6 +361,11 @@ class StorageState(object):
             if app is not None and self._cached and self.clock() - self._started > CACHE_START_S:
                 app = dict(app, overall="cant_tell", method=None, stale=False, failed=True, mixed=False,
                            reason="no fresh check has finished since the server started")
+            elif app is not None and not app.get("stale"):
+                at = _parse(app.get("checked_at"))
+                if at is not None and self.clock() - at > READING_MAX_AGE_S:
+                    app = dict(app, overall="cant_tell", method=None, stale=False, failed=True, mixed=False,
+                               reason="no check has finished since %s" % _date(app.get("checked_at")))
         det = _load_detector()
         merged = det.merge(app, self._root_reading(), now=self.clock())
         if merged is not None and merged.get("root_dropped") in ("stale_or_future", "other_place") and self.root_check_fn:
@@ -382,33 +409,19 @@ class StorageState(object):
         }
 
     # ------------------------------------------------------------------------------------------------ declaration
+    def _writable(self):
+        if self.policy().get("unreadable"):
+            raise PolicyError("The storage settings file cannot be read, so it is not changed. Restore storage_policy.json from a backup, or remove it to go back to the defaults.",
+                              "policy_unreadable", 409)
+
     def declare(self, body, email, sub, via_step_up=False):
         body = body if isinstance(body, dict) else {}
+        self._writable()
+        self.validate("declare", body)
         view = self.view()
-        if view["detected_status"] == "encrypted":
-            raise PolicyError("OCW already detects encryption here, so there is nothing to declare.", "already_encrypted", 409)
-        kind = body.get("method_kind")
-        if kind not in METHOD_KINDS:
-            raise PolicyError("Choose how the platform encrypts this storage.", "method_required")
+        kind = body["method_kind"]
         note = clean_text(body.get("note"), NOTE_MAX + 50)
-        if len(note) < NOTE_MIN:
-            raise PolicyError("Say what encrypts it and where you checked (at least %d characters)." % NOTE_MIN, "note_short")
-        if len(note) > NOTE_MAX:
-            raise PolicyError("The note is too long (at most %d characters)." % NOTE_MAX, "note_long")
-        if body.get("confirmed") is not True:
-            raise PolicyError("Tick the box to confirm you have checked that this storage is encrypted.", "not_confirmed")
-        today = datetime.fromtimestamp(self.clock(), timezone.utc).date()
-        review_by = body.get("review_by")
-        if review_by in (None, ""):
-            review_by = (today + timedelta(days=REVIEW_DEFAULT_DAYS)).isoformat()
-        try:
-            rd = datetime.strptime(str(review_by), "%Y-%m-%d").date()
-        except ValueError:
-            raise PolicyError("The review date must be a date (YYYY-MM-DD).", "bad_review_date")
-        if rd <= today:
-            raise PolicyError("The review date must be in the future.", "review_past")
-        if rd > today + timedelta(days=REVIEW_MAX_DAYS):
-            raise PolicyError("The review date can be at most 24 months away.", "review_far")
+        rd = self._review_date(body.get("review_by"))
         now = _iso(self.clock())
         with self._lock:
             pol = self.policy()
@@ -422,6 +435,7 @@ class StorageState(object):
         return self.view()
 
     def confirm_declaration(self, body, email, sub, via_step_up=False):
+        self._writable()
         with self._lock:
             pol = self.policy()
             if not pol["declaration"]:
@@ -434,6 +448,7 @@ class StorageState(object):
         return self.view()
 
     def remove_declaration(self, body, email, sub, via_step_up=False):
+        self._writable()
         with self._lock:
             pol = self.policy()
             if not pol["declaration"]:
@@ -454,6 +469,8 @@ class StorageState(object):
 
     def set_requirement(self, body, email, sub, via="settings", via_step_up=False):
         body = body if isinstance(body, dict) else {}
+        if via != "cli":
+            self._writable()
         for key in ("on", "accept_declared"):
             if key in body and not isinstance(body[key], bool):
                 raise PolicyError("%s must be true or false." % key, "bad_value")
@@ -464,11 +481,7 @@ class StorageState(object):
             new_accept = body.get("accept_declared", cur["accept_declared"])
             if new_on == cur["on"] and new_accept == cur["accept_declared"]:
                 return self.view()
-            probe = dict(self.view(), require={"on": new_on, "accept_declared": new_accept})
-            if new_on and not self.passes(probe) and body.get("confirm_stop") is not True:
-                word = STATUS_WORDS.get(probe["detected_status"], probe["detected_status"]) if probe["effective"] != "declared" else "Declared encrypted, which this setting does not accept"
-                raise PolicyError("Storage is %s now, so %s stops syncs, scans, imports and evidence package builds at once."
-                                  % (word, "turning this on" if not cur["on"] else "this change"), "would_block", 409)
+            self._would_block(body)
             new = {"on": new_on, "accept_declared": new_accept, "via": via, "changed_by": email or sub, "changed_at": _iso(self.clock())}
             self._save_policy(dict(pol, require=new))
         details = {"required": new_on, "accept_declared": new_accept, "via": via}
@@ -488,14 +501,9 @@ class StorageState(object):
         pol = self.policy()
         if not pol["require"]["on"]:
             return None
-        view = self.view(),
-        view = view[0]
+        view = self.view()
         if self.passes(view):
             return None
-        if view["detected_status"] == "checking" and self._app is None:
-            prev = self._read_json(self.status_path) or {}
-            if (self.clock() - self._started) < CACHE_START_S and (prev.get("app") or {}).get("overall") == "encrypted":
-                return None
         verb = OPERATION_VERBS.get(operation, operation)
         status = view["detected_label"] if view["detected_status"] in ("not_encrypted", "cant_tell") else "Can't tell"
         message = ("Not started: this server requires encrypted storage. Storage is %s, so OCW didn't %s. Nothing was read or stored. "
@@ -534,23 +542,28 @@ class StorageState(object):
         return _RANK.get(view["effective"], 1) > max(_RANK.get(a.get("status"), 1) for a in mine)
 
     def acknowledge(self, email, sub, where="first_run"):
+        """"I understand" (`first_run`) writes an audit entry; "Open storage settings" (`seen`) only remembers that this administrator has seen this status,
+        and writes none."""
         sub = sub or "__local__"
-        if not self.needs_acknowledgement(sub):
-            return                              # nothing new to acknowledge: no entry, so the route cannot be used to fill the audit log
+        if self.policy().get("unreadable") or not self.needs_acknowledgement(sub):
+            return                              # nothing new to acknowledge, or a policy that cannot be saved: no entry (the route cannot fill the audit log)
         view = self.view()
         with self._lock:
             pol = self.policy()
             acks = (pol["acknowledgements"] + [{"sub": sub, "status": view["effective"], "at": _iso(self.clock()), "where": where}])[-ACK_KEEP:]
             self._save_policy(dict(pol, acknowledgements=acks))
-        self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, None if sub == "__local__" else sub)
+        if where != "seen":
+            self._audit("storage.acknowledged", {"status": view["effective"], "where": where}, email, None if sub == "__local__" else sub)
 
     def import_installer_acknowledgement(self):
         """Imports the root installer's answer once (`where: installer`). Returns True when it wrote the audit event."""
-        data = self._read_json(self.install_ack_path, cap=16 * 1024)
+        if self.policy().get("unreadable"):
+            return False
+        data = self._read_json(self.install_ack_path, cap=16 * 1024, owner_uid=self.root_uid if sys.platform.startswith("linux") else None)
         if not data:
             return False
         at = clean_text(data.get("at"), 40)
-        status = data.get("status") if data.get("status") in ("not_encrypted", "cant_tell", "encrypted") else None
+        status = data.get("status") if data.get("status") in ("not_encrypted", "cant_tell") else None       # the installer only records an answer to a question
         if not status or _parse(at) is None:
             return False
         with self._lock:
@@ -683,6 +696,23 @@ def what_to_do_for(view):
     return None
 
 
+def _path_sentence(p):
+    """One required path that is not encrypted, in words that match what OCW found there."""
+    where = _KIND_WORDS.get(p["kind"], p["kind"])
+    on = " (%s)" % " on ".join(x for x in (p.get("fstype"), (p.get("chain") or [None])[-1] if len(p.get("chain") or []) > 1 else None) if x) if p.get("fstype") else ""
+    if p["status"] == "not_encrypted":
+        return "No encryption layer under %s%s." % (where, on)
+    return "OCW can't tell for %s: %s." % (where, (p.get("reason") or "it could not examine it").rstrip("."))
+
+
+def _failing_because(view):
+    det = view.get("detected") or {}
+    rest = [p for p in det.get("paths", []) if p.get("required") and p["status"] != "encrypted"]
+    if view["detected_status"] == "not_encrypted" and rest:
+        return "%s %s not encrypted" % (_words([p["kind"] for p in rest if p["status"] == "not_encrypted"] or [rest[0]["kind"]]), "is" if len(rest) == 1 else "are")
+    return "OCW can't tell whether the storage is encrypted"
+
+
 def storage_reading(view):
     """(state, reading, what_to_do) for the Storage encryption item of System health."""
     eff, det = view["effective"], view.get("detected") or {}
@@ -695,9 +725,10 @@ def storage_reading(view):
     req = [p for p in paths if p.get("required")]
     if view["mixed"]:
         enc = [p["kind"] for p in req if p["status"] == "encrypted"]
-        rest = [p["kind"] for p in req if p["status"] != "encrypted"]
-        return "warning", "Mixed. %s %s encrypted; %s %s not." % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", _words(rest), "is" if len(rest) == 1 else "are"), \
-            "The settings file holds the password that opens the stored credentials. Move it or encrypt that disk too."
+        rest = [p for p in req if p["status"] != "encrypted"]
+        return "warning", "Mixed. %s %s encrypted. %s" % (_sentence(_words(enc))[:-1], "is" if len(enc) == 1 else "are", " ".join(_path_sentence(p) for p in rest)), \
+            ("The settings file holds the password that opens the stored credentials. Move it or encrypt that disk too." if any(p["kind"] == "settings" for p in rest)
+             else "Move the data to encrypted storage, or record platform encryption in Settings > Storage.")
     decl = view["declaration"]
     if eff == "declared":
         base = "Declared encrypted by an administrator on %s: \"%s\". " % (_date(decl["declared_at"]), decl["method_label"])
@@ -717,7 +748,8 @@ def storage_reading(view):
         p = next((p for p in req if p["status"] == "not_encrypted"), None) or {}
         chain = " on ".join(x for x in (p.get("fstype"), (p.get("chain") or [None])[-1] if len(p.get("chain") or []) > 1 else None) if x)
         return "warning", "Not encrypted. No encryption was found under the archive%s.%s" % (" (%s)" % chain if chain else "", stale), what_to_do_for(view)
-    return "warning", "Can't tell. %s%s" % (_sentence(view.get("reason") or "OCW could not examine this storage"), stale), what_to_do_for(view)
+    # Can't tell is shown as Unknown, the existing neutral state; amber is kept for a risk OCW has found (a deliberate deviation from spec 6.3)
+    return "unknown", "Can't tell. %s%s" % (_sentence(view.get("reason") or "OCW could not examine this storage"), stale), what_to_do_for(view)
 
 
 def health_items(state):
@@ -728,16 +760,20 @@ def health_items(state):
     if state.policy().get("unreadable"):
         items.append({"key": "storage.policy", "label": "Storage settings file", "state": "critical",
                       "reading": "The storage settings file could not be read, so OCW is treating encrypted storage as required.",
-                      "what_to_do": "Restore storage_policy.json from a backup, or remove it to go back to the defaults, then restart OCW."})
+                      "what_to_do": "Restore storage_policy.json from a backup, or remove it to go back to the defaults. OCW reads it again within a few seconds."})
     if req["on"]:
-        passing = state.passes(view)
-        if passing:
+        if state.passes(view):
+            how = "Storage shows as encrypted" if view["effective"] == "encrypted" else "Storage is declared encrypted and declarations are accepted"
             items.append({"key": "storage.requirement", "label": "Require encrypted storage", "state": "ok",
-                          "reading": "On. Storage passes, so syncs, scans, imports and evidence package builds run.", "what_to_do": None})
+                          "reading": "On. %s, so syncs, scans, imports and evidence package builds run." % how, "what_to_do": None})
         else:
+            if view["effective"] == "declared":
+                why = "this setting does not accept a declaration and OCW does not detect encryption"
+            else:
+                why = _failing_because(view)
             items.append({"key": "storage.requirement", "label": "Require encrypted storage", "state": "warning",
-                          "reading": "On, and storage is %s, so syncs, scans, imports and evidence package builds are stopped." % view["detected_label"],
-                          "what_to_do": "Fix the storage, record platform encryption, or turn off the requirement in Settings > Storage."})
+                          "reading": "On. Syncs, scans, CSV imports and evidence package builds are stopped because %s." % why,
+                          "what_to_do": "To start them again, fix the storage, record platform encryption in Settings > Storage, or turn off Require encrypted storage."})
     return items
 
 
@@ -770,7 +806,7 @@ def cover_sheet(state):
         status = "Declared encrypted by the platform (not detected)"
         why = "OCW found no encryption in this system." if detected == "not_encrypted" else "OCW could not detect encryption itself: %s" % reason
         source = "Declared by %s on %s, review due %s. Their note: \"%s\". %s" % (
-            decl.get("declared_by_email") or "an administrator", (decl.get("declared_at") or "")[:10], decl.get("review_by") or "unknown", decl.get("note") or "", why)
+            decl.get("declared_by_email") or "an administrator (see the audit log)", (decl.get("declared_at") or "")[:10], decl.get("review_by") or "unknown", decl.get("note") or "", why)
     elif eff == "not_encrypted":
         status = "Not encrypted"
         source = "Detected by OCW on %s. No encryption was found under the archive.%s" % (when, stale)

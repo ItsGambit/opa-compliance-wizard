@@ -644,10 +644,10 @@ def _people_for_parts(environment_id, results, part_objs, seen_at):
     try:
         per_part, every = {}, []
         for part in results:
-            ids = collect_ids(part["ops"], part_objs.get(part["part"], []))
+            ids = collect_ids(part["ops"], ordered=True)         # only what the screen shows: an id that is merely in a sealed item is not looked up or sent
             per_part[part["part"]] = ids
             every.extend(ids)
-        every = sorted(set(every))
+        every = list(dict.fromkeys(every))                     # first appearance first, so the cap drops the last ids shown, not a sorted tail
         found, counts = resolve(environment_id, every, seen_at, [o for objs in part_objs.values() for o in objs])
         for part in results:
             part["people"] = {i: {**found[i], "label": label_of(found[i])} for i in per_part[part["part"]] if i in found}

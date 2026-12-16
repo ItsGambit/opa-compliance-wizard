@@ -501,11 +501,11 @@ storage_gate() { # 5.69.0: a fresh install or migration says whether the disk th
   if [ -n "$TESTING" ] && [ -n "${OCW_FAKE_STORAGE:-}" ]; then   # the tests choose the answer (status|method|reason); the real check is tested on its own
     IFS='|' read -r STORAGE_STATUS STORAGE_METHOD STORAGE_REASON <<<"$OCW_FAKE_STORAGE"
   elif [ -f "$_mod" ]; then
-    _out="$("$PY3" -I - "$_mod" "$DATA_DIR" 2>/dev/null <<'PY' || true
+    _out="$("$PY3" -I - "$_mod" "$DATA_DIR" "/etc/opa-compliance-wizard.env" 2>/dev/null <<'PY' || true
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("ocw_storage", sys.argv[1])
 m = importlib.util.module_from_spec(spec); sys.modules["ocw_storage"] = m; spec.loader.exec_module(m)
-paths = {"archive": sys.argv[2], "data": sys.argv[2]}
+paths = {"archive": sys.argv[2], "data": sys.argv[2], "settings": sys.argv[3]}      # the worst of them is the answer
 r = m.check(paths, m.Env(), source="root")
 clean = lambda t: "".join(c for c in (t or "") if " " <= c <= "~")[:200]
 print(r["overall"]); print(clean(r.get("method"))); print(clean(r.get("reason")))
@@ -550,7 +550,7 @@ write_storage_acknowledgement() { # the answer, kept for the application: it rec
   local _reason
   _reason="$(printf '%s' "${STORAGE_REASON:-}" | tr -cd 'A-Za-z0-9 ,.;()_-' | cut -c1-160)"
   printf '{"status": "%s", "reason": "%s", "at": "%s", "installer_version": "%s"}\n' "$STORAGE_STATUS" "$_reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$OCW_BOOTSTRAP_VERSION" \
-    | install -m 0644 -o root -g root /dev/stdin "$DATA_DIR/install-acknowledgement.json" 2>/dev/null || say "note: could not record the storage answer in $DATA_DIR"
+    | install -m 0644 -o root -g root -T /dev/stdin "$DATA_DIR/install-acknowledgement.json" 2>/dev/null || say "note: could not record the storage answer in $DATA_DIR"
 }
 
 # --- 4./5. plan, packages, hand-over ---------------------------------------------------------------------------------

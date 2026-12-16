@@ -430,3 +430,49 @@ def test_windows_relaunch_keeps_the_grace_period(monkeypatch):
     assert exc.value.code == 0 and not proc.terminated and not proc.killed
     assert proc.timeouts == [None, None, None]  # never a grace deadline of its own
     monkeypatch.delenv(launch._REEXEC_MARKER, raising=False)
+
+
+# ---- 5.69.0: a .venv made with Python 3.9 is moved aside, never reused ---------------------------------------------------------------------
+
+def _fake_venv(root, version):
+    py = root / ".venv" / ("Scripts" if launch.IS_WINDOWS else "bin") / ("python.exe" if launch.IS_WINDOWS else "python")
+    py.parent.mkdir(parents=True)
+    py.write_text("#!/bin/sh\necho %s\n" % version)
+    py.chmod(0o755)
+    return py
+
+
+def test_an_old_python_venv_is_moved_aside_and_a_new_one_is_made(tmp_path, monkeypatch, capsys):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    _fake_venv(tmp_path, "3.9.6")
+    (tmp_path / ".venv" / "marker.txt").write_text("my packages")
+    moved = launch.retire_old_venv()
+    assert moved is not None and moved.name == ".venv-py3.9-old" and (moved / "marker.txt").read_text() == "my packages"
+    assert not (tmp_path / ".venv").exists()
+    out = capsys.readouterr().out
+    assert "no longer supports" in out and ".venv-py3.9-old" in out
+    # a second old one gets its own name; a current one is left alone; no venv at all is nothing to do
+    _fake_venv(tmp_path, "3.9.1")
+    assert launch.retire_old_venv().name == ".venv-py3.9-old-2"
+    _fake_venv(tmp_path, "3.12.3")
+    assert launch.retire_old_venv() is None and (tmp_path / ".venv").exists()
+
+
+def test_the_launcher_does_not_relaunch_under_an_old_venv(tmp_path, monkeypatch):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    monkeypatch.delenv(launch._REEXEC_MARKER, raising=False)
+    _fake_venv(tmp_path, "3.9.6")
+    relaunched = []
+    monkeypatch.setattr(launch, "_relaunch_with", lambda py: relaunched.append(py))
+    monkeypatch.setattr(launch, "_keyring_importable", lambda py: True)
+    import builtins
+    real_import = builtins.__import__
+    monkeypatch.setattr(builtins, "__import__", lambda name, *a, **k: (_ for _ in ()).throw(ImportError()) if name == "keyring" else real_import(name, *a, **k))
+    launch.use_project_venv_if_present()
+    assert relaunched == [] and not (tmp_path / ".venv").exists() and (tmp_path / ".venv-py3.9-old").exists()

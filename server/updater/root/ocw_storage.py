@@ -78,6 +78,15 @@ class Env:
         except OSError:
             return None
 
+    def read_full(self, path, limit=8 * 1024 * 1024):
+        """(text, truncated): the whole file up to `limit` bytes; truncated is True when the file was longer (or could not be read at all: None)."""
+        try:
+            with open(self.p(path), "rb") as fh:
+                raw = fh.read(limit + 1)
+        except OSError:
+            return None, True
+        return raw[:limit].decode("utf-8", "replace"), len(raw) > limit
+
     def exists(self, path):
         return os.path.exists(self.p(path))
 
@@ -155,7 +164,10 @@ def parse_mountinfo(text):
 
 def _mount_of(env, real):
     best = None
-    for mp, fstype, source, majmin in parse_mountinfo(env.read("/proc/self/mountinfo")):
+    text, truncated = env.read_full("/proc/self/mountinfo")
+    if truncated:
+        return "truncated"
+    for mp, fstype, source, majmin in parse_mountinfo(text):
         if real == mp or mp == "/" or real.startswith(mp.rstrip("/") + "/"):
             if best is None or len(mp) >= len(best[0]):
                 best = (mp, fstype, source, majmin)
@@ -189,14 +201,23 @@ def _dm_name(env, devdir):
     return name if _DM_NAME.match(name) else None
 
 
-def _walk(env, devdir, chain, seen, depth=0):
-    """Leaves under a block device: [("enc", method, cipher|None) | ("bare",) | ("unknown", reason)], extending `chain` in place for the first branch."""
-    if depth > MAX_DEPTH or len(seen) > MAX_NODES:
-        return [("unknown", "the storage stack is deeper than OCW follows")]
+NETWORK_BLOCK = ("nbd", "rbd", "drbd")
+
+
+def _walk(env, devdir, chain, seen, depth=0, budget=None):
+    """Leaves under a block device: [("enc", method, cipher|None) | ("bare",) | ("unknown", reason)], extending `chain` in place for the first branch.
+    `budget` counts every node visited in the whole walk (a wide stack cannot make it run for long)."""
+    budget = budget if budget is not None else [0]
+    budget[0] += 1
+    if depth > MAX_DEPTH or budget[0] > MAX_NODES:
+        return [("unknown", "the storage stack is deeper or wider than OCW follows")]
     node = _node_name(env, devdir)
     if node in seen:
         return [("unknown", "the storage stack loops back on itself")]
     seen = seen | {node}
+    if node.startswith(NETWORK_BLOCK) or "/session" in os.path.realpath(env.p(devdir)):
+        chain.append(node)
+        return [("unknown", "this is a network block device (%s); encryption on the storage server cannot be seen from here" % node[:20])]
     uuid = (env.read(devdir + "/dm/uuid") or "").strip()
     if uuid.startswith("CRYPT-"):
         for prefix, method in CRYPT_PREFIXES:
@@ -219,19 +240,25 @@ def _walk(env, devdir, chain, seen, depth=0):
     if kind == "loop":
         return [("unknown", "a loop device backed by a file; the file's own storage was not examined")]
     slaves = env.listdir(devdir + "/slaves")
+    if not slaves and env.exists(devdir + "/partition"):
+        # a partition: the layers are on the disk it belongs to (an md, loop, dm or network device has the encryption or the leaf below it)
+        parent = os.path.basename(os.path.dirname(os.path.realpath(env.p(devdir))))
+        if parent and parent != node and env.exists("/sys/class/block/" + parent):
+            return _walk(env, "/sys/class/block/" + parent, chain, seen, depth + 1, budget)
     if not slaves:
         return [("bare",)]
     leaves = []
-    for i, s in enumerate(slaves):
+    for i, s_ in enumerate(slaves):
         sub = [] if i else None
-        leaves += _walk(env, "/sys/class/block/" + s if env.exists("/sys/class/block/" + s) else devdir + "/slaves/" + s,
-                        chain if sub is None else sub, seen, depth + 1)
+        leaves += _walk(env, "/sys/class/block/" + s_ if env.exists("/sys/class/block/" + s_) else devdir + "/slaves/" + s_,
+                        chain if sub is None else sub, seen, depth + 1, budget)
     return leaves
 
 
 def _crypt_cipher(env, devdir):
-    """The cipher of a dm-crypt layer (root only: `dmsetup table`, by major and minor number, never by a name). None when it cannot be read;
-    no key bytes are kept."""
+    """The cipher of a dm-crypt layer (root only: `dmsetup table`, by major and minor number, never by a name). Every line of the table must be a
+    `crypt` target with a cipher that looks like one; anything else (a table that is not crypt, an empty answer) is None. A null cipher anywhere is
+    returned as it is, for the caller to refuse. No key bytes are kept."""
     majmin = (env.read(devdir + "/dev") or "").strip()
     if not re.match(r"^\d{1,5}:\d{1,7}$", majmin):
         return None
@@ -240,10 +267,17 @@ def _crypt_cipher(env, devdir):
         rc, out = env.run(["dmsetup", "table", "--major", major, "--minor", minor])
     except CheckTimeout:
         return None
-    if rc != 0:
+    lines = [l for l in (out or "").splitlines() if l.strip()]
+    if rc != 0 or not lines:
         return None
-    m = re.match(r"^\s*\d+\s+\d+\s+crypt\s+(\S+)\s", (out or "").lstrip().splitlines()[0] if (out or "").strip() else "")
-    return m.group(1) if m and _CIPHER.match(m.group(1)) else None
+    ciphers = []
+    for line in lines:
+        m = re.match(r"^\s*\d+\s+\d+\s+crypt\s+(\S+)\s", line)
+        if not m or not _CIPHER.match(m.group(1)):
+            return None
+        ciphers.append(m.group(1))
+    null = [c for c in ciphers if "cipher_null" in c]
+    return null[0] if null else ",".join(sorted(set(ciphers)))
 
 
 def _combine(leaves):
@@ -253,9 +287,11 @@ def _combine(leaves):
     if leaves and not unknown and not bare:
         methods = sorted({l[1] for l in enc})
         return STATUS_ENCRYPTED, ", ".join(methods), None, sorted({l[2] for l in enc if l[2]})
+    if bare:
+        return None, None, None, []    # some leaf has no encryption layer: an unknown leaf elsewhere never hides that; the virtual machine rule decides
     if unknown:
         return STATUS_CANT, None, unknown[0][1], []
-    return None, None, None, []        # some leaf has no encryption layer: the virtual machine rule decides
+    return None, None, None, []
 
 
 def virtualization(env):
@@ -313,12 +349,14 @@ def _btrfs_members(env, name):
         members = env.listdir("/sys/fs/btrfs/%s/devices" % fsid)
         if name in members:
             return members
-    return [name]
+    return None
 
 
 def check_linux_path(env, path):
     real = _existing_real(env, path)
     found = _mount_of(env, real)
+    if found == "truncated":
+        return _cant("the mount table is too large to read in full")
     if not found:
         return _cant("the mount holding this folder could not be found")
     mount, fstype, source, majmin = found
@@ -333,7 +371,7 @@ def check_linux_path(env, path):
         return _cant("this folder is in memory (%s)" % fstype, **base)
     if fstype == "zfs":
         return _zfs(env, source, mount, fstype)
-    if fstype not in WALKABLE_FS or ":" in source:
+    if fstype not in WALKABLE_FS or (":" in source and not source.startswith("/dev/")):
         return _cant("this filesystem (%s) is not one OCW can examine" % (fstype[:40] or "unknown"), **base)
     name = None
     if fstype == "btrfs" and source.startswith("/dev/") and re.match(r"^/dev/[A-Za-z0-9._/-]{1,80}$", source):
@@ -345,8 +383,12 @@ def check_linux_path(env, path):
         return _cant("the block device under this folder could not be found", **base)
     chain, leaves = [fstype], []
     if fstype == "btrfs" and name:
-        for member in _btrfs_members(env, name):
-            leaves += _walk(env, _block_dir(env, None, member) or devdir, chain, frozenset())
+        members = _btrfs_members(env, name)
+        if not members:
+            return _cant("the member devices of this btrfs filesystem could not be listed", chain=chain, **base)
+        budget = [0]
+        for member in members:
+            leaves += _walk(env, _block_dir(env, None, member) or devdir, chain, frozenset(), 0, budget)
     else:
         leaves = _walk(env, devdir, chain, frozenset())
     status, method, reason, ciphers = _combine(leaves)
@@ -392,19 +434,14 @@ def check_macos_path(env, path):
     except Exception:  # noqa: BLE001  (a plist that does not parse is "could not examine")
         info = None
     if not isinstance(info, dict):
-        return _cant("macOS gave no disk information for this volume (it may be network storage)", mount=mount)
+        return _cant("macOS gave no disk information for this volume", mount=mount)
     fs = str(info.get("FilesystemType") or info.get("FilesystemName") or "")
     if fs.lower() in ("smbfs", "nfs", "afpfs", "webdav", "autofs"):
         return _cant("this is network storage (%s)" % fs, mount=mount, fstype=fs)
-    on = [bool(info.get(k)) for k in ("FileVault", "Encryption", "EncryptionThisVolumeProper")]
     chain = [fs or "volume"]
     if info.get("FileVault") is True:
         return _result(STATUS_ENCRYPTED, "FileVault", chain=chain, mount=mount, fstype=fs)
-    if any(on):
-        return _result(STATUS_ENCRYPTED, "APFS encrypted volume", chain=chain, mount=mount, fstype=fs)
-    if "Encryption" in info or "FileVault" in info:
-        return _result(STATUS_NOT, None, "No encryption found in this system", chain=chain, mount=mount, fstype=fs)
-    return _cant("macOS did not report an encryption setting for this volume", mount=mount, fstype=fs)
+    return _cant("macOS does not report FileVault for this volume, and OCW claims Encrypted only on that report", chain=chain, mount=mount, fstype=fs)
 
 
 # ------------------------------------------------------------------------------------------------------------- Windows
@@ -428,6 +465,13 @@ def _powershell_path():
 def check_windows_path(env, path):
     if str(path).startswith("\\\\") or str(path).startswith("//"):
         return _cant("this is a network path")
+    if sys.platform.startswith("win"):
+        try:
+            path = os.path.realpath(str(path))          # a junction or a subst drive is followed to the drive that really holds the folder
+        except OSError:
+            pass
+        if str(path).startswith("\\\\"):
+            return _cant("this is a network path")
     m = _DRIVE.match(str(path))
     if not m:
         return _cant("the drive holding this folder could not be found")
@@ -508,17 +552,17 @@ def _age(checked_at, now):
 
 
 def _same_place(app, root):
-    """The root reading describes the storage the application sees now: every required path both name is on the same mount and filesystem."""
-    mine = {p.get("kind"): p for p in app.get("paths", []) if p.get("required")}
-    seen = False
-    for rp in root.get("paths", []):
-        ap = mine.get(rp.get("kind")) if rp.get("required") else None
-        if ap is None:
-            continue
-        seen = True
-        if (ap.get("mount"), ap.get("fstype")) != (rp.get("mount"), rp.get("fstype")):
+    """The root reading describes the storage the application sees now: every required path the application names is in the root reading (root may
+    name more) and each is on the same mount and filesystem (5.69.0 review F2 and M1). A root reading that covers less cannot speak for the rest."""
+    theirs = {p.get("kind"): p for p in root.get("paths", []) if p.get("required")}
+    mine = [p for p in app.get("paths", []) if p.get("required")]
+    if not mine or not theirs:
+        return False
+    for ap in mine:
+        rp = theirs.get(ap.get("kind"))
+        if rp is None or (ap.get("mount"), ap.get("fstype")) != (rp.get("mount"), rp.get("fstype")):
             return False
-    return seen
+    return True
 
 
 def merge(app, root, root_max_age_s=ROOT_MAX_AGE_S, now=None):
@@ -541,7 +585,7 @@ def merge(app, root, root_max_age_s=ROOT_MAX_AGE_S, now=None):
     if app is None:
         return dict(root, source="root")
     a, r = app["overall"], root["overall"]
-    if r == STATUS_ENCRYPTED and not _same_place(app, root):
+    if not _same_place(app, root):                            # any root reading, whatever it says, must be about the same places
         return dict(app, source="app", root_dropped="other_place")
     if a == r:
         out = dict(root if a == STATUS_ENCRYPTED else app, source="app+root")

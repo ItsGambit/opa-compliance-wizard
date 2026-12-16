@@ -245,6 +245,44 @@ def _venv_python():
     return VENV_DIR / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
 
 
+def _venv_version(python):
+    """(major, minor, micro) of a virtual environment's interpreter, or None when it cannot be asked."""
+    try:
+        out = subprocess.run([str(python), "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"], capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            return None
+        return tuple(int(x) for x in out.stdout.strip().split("."))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def retire_old_venv():
+    """5.69.0 (Python 3.9 was dropped): a .venv made with a Python older than the minimum cannot run this release, and the launcher must not reuse
+    it. It is moved aside (never deleted: it holds the packages the user had) and the next step makes a new one with the interpreter running now.
+    Returns the new name, or None when there was nothing to move."""
+    venv_python = _venv_python()
+    if not venv_python.exists() or _running_in_project_venv():
+        return None
+    have = _venv_version(venv_python)
+    if have is None or have >= MIN_PYTHON:
+        return None
+    base = f".venv-py{have[0]}.{have[1]}-old"
+    target = VENV_DIR.parent / base
+    n = 1
+    while target.exists():
+        n += 1
+        target = VENV_DIR.parent / f"{base}-{n}"
+    try:
+        VENV_DIR.rename(target)
+    except OSError as exc:
+        print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports, and it could not be "
+              f"moved aside ({exc.strerror or type(exc).__name__}). Rename or delete that folder, then run the launcher again.")
+        return None
+    print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports. It was moved to {target.name} "
+          f"(you can delete it once the dashboard runs). A new one is made with Python {'.'.join(map(str, sys.version_info[:3]))}.")
+    return target
+
+
 def _keyring_importable(python):
     try:
         return subprocess.run([str(python), "-c", "import keyring"], capture_output=True, timeout=60).returncode == 0
@@ -322,6 +360,7 @@ def use_project_venv_if_present():
         return
     except ImportError:
         pass
+    retire_old_venv()
     venv_python = _venv_python()
     if venv_python.exists() and not _running_in_project_venv() and _keyring_importable(venv_python):
         _relaunch_with(venv_python)
@@ -342,6 +381,7 @@ def ensure_python_deps():
         return
     except ImportError:
         pass
+    retire_old_venv()
     venv_python = _venv_python()
     print("\nThe Python package 'keyring' (encrypted credential storage) isn't installed yet.")
     print(f"It will be installed into a virtual environment for this project: {VENV_DIR}")

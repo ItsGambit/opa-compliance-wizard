@@ -264,7 +264,10 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 
 ### A server on Python 3.9 (5.69.0)
 
-OCW 5.69.0 needs Python 3.10 or newer. The in-app upgrade and `sudo ocw-updater apply` check this before they back anything up: on Python 3.9 they stop with "OCW 5.69.0 needs Python 3.10 or newer. This server has Python 3.9.x. Nothing was changed", and the installed release keeps running. The installers refuse Python 3.9 the same way. To upgrade, move OCW to a server on Ubuntu 24.04, or Debian 12 or newer, as [Supported platforms](supported-platforms.md#move-a-server-to-a-supported-release) describes.
+**On a computer (the desktop launcher).** If the project's `.venv` was made with Python 3.9, the launcher no longer reuses it: it moves it to `.venv-py3.9-old` and builds a new one with the Python it is running under (install Python 3.10 or newer first). The archive and settings next to it are not touched.
+
+**On a server.** 
+OCW 5.69.0 needs Python 3.10 or newer. **From the web Updates page, a server that runs 5.68.0 declines the upgrade on Python 3.9** with "OCW 5.69.0 needs Python 3.10 or newer. This server has Python 3.9.x. Nothing was changed", and the installed release keeps running. The other checks (staging, and the root updater in `sudo ocw-updater apply`) are part of 5.69.0's own updater, so they protect the upgrade after this one: the 5.68.0 updater that runs the 5.68.0 to 5.69.0 step has no such check of its own. What `sudo ocw-updater apply` does on a Python 3.9 server running 5.68.0 has not been recorded in a lab run; if you are on Python 3.9, use the web page, or move first. The installers refuse Python 3.9 the same way. To upgrade, move OCW to a server on Ubuntu 24.04, or Debian 12 or newer, as [Supported platforms](supported-platforms.md#move-a-server-to-a-supported-release) describes.
 
 ### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 

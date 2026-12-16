@@ -108,7 +108,7 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
            "version_failed_before", "in_flight", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
            "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "bad_trust", "internal_error", "needs_install_sh",
            "confirm_required", "rollback_unavailable", "no_backup", "action_unsupported", "prune_refused", "target_changed",
-           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed", "python_too_old",
+           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed", "python_too_old", "platform_too_old",
            # 5.62.0: add-ons (a package that is missing for the new version, or one that is not what it should be)
            "addon_unavailable", "file_not_allowed", "unknown_addon",
            # updater self-refresh: an interrupted or unreadable refresh pauses apply and stage until it is dealt with
@@ -178,6 +178,8 @@ REASON_TEXT = {
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),
     "python_too_old": ("This server's Python is older than the new release needs, so the upgrade did not start and the installed release keeps running.",
                        "Move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): see Supported platforms."),
+    "platform_too_old": ("This server's operating system is older than the new release needs, so the upgrade did not start and the installed release keeps running.",
+                         "Move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): see Supported platforms."),
     "disk_space": ("There was not enough free disk space.", "Free some space (" + STATUS_STEP + " lists the backups directory), then request again."),
     "sync_in_progress": ("A refresh was still running after 10 minutes.", "Try again when it finishes (the Overview shows its progress)."),
     "pip_failed": ("The Python packages could not be installed.", "It is usually a network or Python version problem. " + BUNDLE_STEP),
@@ -1666,6 +1668,7 @@ class Updater:
         ver = req["version"]
         trust = self._trust()
         self.begin("validated")
+        self.st["origin"] = req.get("origin")
         installed = installed_version(c)
         if not installed:
             raise StepFailed("internal_error", "cannot read the installed version", "validated")
@@ -2061,7 +2064,7 @@ class Updater:
                 f"running {self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a server with a supported system "
                 f"(Ubuntu 24.04, or Debian 12 or newer): see Supported platforms.")
         try:
-            self.audit("upgrade.declined_platform", {"target": target, "have": have_txt, "need": want_txt, "path": "cli"})
+            self.audit("upgrade.declined_platform", {"target": target, "have": have_txt, "need": want_txt, "path": "web" if self.st.get("origin") == "app" else "cli"})
         except Exception:  # noqa: BLE001  (the refusal matters more than its audit line)
             pass
         raise StepFailed("python_too_old", text, step, {"have": have_txt, "need": want_txt})
@@ -2096,10 +2099,10 @@ class Updater:
         text = (f"OCW {target} needs {named}. This server runs {os_id.title()} {os_ver}. Nothing was changed, and this server keeps running "
                 f"{self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a supported system: see Supported platforms.")
         try:
-            self.audit("upgrade.declined_platform", {"target": target, "have": os_ver, "need": want, "path": "cli"})
+            self.audit("upgrade.declined_platform", {"target": target, "have": os_ver, "need": want, "path": "web" if self.st.get("origin") == "app" else "cli"})
         except Exception:  # noqa: BLE001
             pass
-        raise StepFailed("python_too_old", text, step, {"have": os_ver, "need": want})
+        raise StepFailed("platform_too_old", text, step, {"have": os_ver, "need": want})
 
     def preflight(self, req, artifact):
         c = self.cfg
@@ -3469,16 +3472,17 @@ class Updater:
         if self.in_flight():
             return None
         last = read_json(self.cfg.state_path) or {}
-        if last.get("result") == "failed_needs_operator" or last.get("reason_code") in ("archive_damaged", "failed_needs_operator"):
-            return None          # an operator may still need every copy to put things right (5.69.0 review L4)
+        if (last.get("result") == "failed_needs_operator" or last.get("reason_code") == "archive_damaged") and not last.get("operator_closed_at"):
+            return None          # an operator may still need every copy to put things right; once they close the run, pruning goes on
         files = self.backup_files()
         if len(files) <= self.BACKUPS_KEEP:
             return None
+        before = self.st
         self.st = {"correlation_id": None}
         try:
             return self.prune_backups({"keep_last": self.BACKUPS_KEEP, "names": None}, "automatic (keeps the newest %d)" % self.BACKUPS_KEEP)
         finally:
-            self.st = None
+            self.st = before
 
     def trim_housekeeping(self):
         """Bound what a flood of requests can leave behind: on-demand support bundles, handled request files, rejection notes."""

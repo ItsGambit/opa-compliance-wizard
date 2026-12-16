@@ -32,23 +32,24 @@ def _text(value, limit=200):
     return value[:limit] if isinstance(value, str) and value.strip() else None
 
 
-def collect_ids(*values):
-    """The Okta user and group ids found anywhere in the JSON-like values (strings only), in sorted order."""
-    found = set()
-    stack = list(values)
+def collect_ids(*values, ordered=False):
+    """The Okta user and group ids found anywhere in the JSON-like values (strings only): sorted, or in the order they first appear when `ordered`."""
+    found = {}
+    stack = list(reversed(values))
     while stack:
         v = stack.pop()
         if isinstance(v, str):
             if len(v) <= 40:
                 if ID_RE.match(v):
-                    found.add(v)
+                    found.setdefault(v, None)
             else:               # a long value that was cut for display is JSON text: the ids inside it
-                found.update(_EMBEDDED.findall(v))
+                for i in _EMBEDDED.findall(v):
+                    found.setdefault(i, None)
         elif isinstance(v, dict):
-            stack.extend(v.values())
+            stack.extend(reversed(list(v.values())))
         elif isinstance(v, (list, tuple)):
-            stack.extend(v)
-    return sorted(found)
+            stack.extend(reversed(list(v)))
+    return list(found) if ordered else sorted(found)
 
 
 def _full_name(first, last):
@@ -145,7 +146,7 @@ def resolve(environment_id, ids, as_of=None, sealed_items=()):
         from_sealed = detail_from_sealed(sealed_items)
         for i in list(left):
             if i in from_sealed:
-                found[i] = dict(from_sealed[i], later_than_version=False)
+                found[i] = _keep_gone(found.get(i), dict(from_sealed[i], later_than_version=False))
         left = [i for i in left if i not in found or found[i]["missing"] and not found[i].get("name") and not found[i].get("login")]
     if left:
         snap = _snapshot_at(conn, environment_id, KIND_ADMINS, None)
@@ -154,7 +155,8 @@ def resolve(environment_id, ids, as_of=None, sealed_items=()):
             for key, obj in rows.items():
                 p = _person(obj, "admins", snap[1])
                 if p and not p["missing"]:
-                    found[key.split(":", 1)[1]] = dict(p, later_than_version=bool(as_of) and snap[1] > as_of)
+                    i = key.split(":", 1)[1]
+                    found[i] = _keep_gone(found.get(i), dict(p, later_than_version=bool(as_of) and snap[1] > as_of))
     for i in list(found):
         p = found[i]
         if p["missing"] and not (p.get("name") or p.get("login")):
@@ -165,6 +167,15 @@ def resolve(environment_id, ids, as_of=None, sealed_items=()):
 
 
 HISTORY_SNAPSHOTS = 60
+
+
+def _keep_gone(previous, named):
+    """A user the newest directory snapshot says Okta no longer has, named from another source: still gone, with the date that snapshot shows
+    and the date of the details (a deleted user must never look active)."""
+    if previous and previous.get("missing"):
+        named = dict(named, missing=True, missing_since=previous.get("missing_since") or previous.get("as_of"))
+        named["details_as_of"] = named.get("details_as_of") or named.get("as_of")
+    return named
 
 
 def _recover_deleted(conn, environment_id, found):
@@ -210,7 +221,9 @@ def _day(iso):
 def notation_of(p):
     """The neutral note beside a person or group Okta has deactivated or no longer has; None for an ordinary one."""
     if p.get("missing") and p.get("missing_since"):
-        return "No longer in Okta since %s; details from %s" % (_day(p["missing_since"]), _day(p.get("details_as_of")))
+        if p.get("details_as_of"):
+            return "Not in Okta on %s (last seen %s). Details from %s." % (_day(p["missing_since"]), _day(p["details_as_of"]), _day(p["details_as_of"]))
+        return "Not in Okta on %s." % _day(p["missing_since"])
     if p.get("okta_status") == "DEPROVISIONED":
         return "Deactivated in Okta (as of %s)" % _day(p.get("details_as_of") or p.get("as_of"))
     return None

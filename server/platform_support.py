@@ -40,7 +40,7 @@ def month_year(d):
     return "%s %d" % (_MONTHS[d.month - 1], d.year)
 
 
-def detect(os_release_text=None, version_info=None, base_prefix=None, system=None, mac_ver=None, win_build=None):
+def detect(os_release_text=None, version_info=None, base_prefix=None, system=None, mac_ver=None, win_build=None, win_product=None):
     """{"os_id", "os_version", "os_name", "python_minor", "python_full", "system_python"}: arguments are for the tests."""
     system = system or platform.system()
     vi = version_info or sys.version_info
@@ -66,8 +66,13 @@ def detect(os_release_text=None, version_info=None, base_prefix=None, system=Non
         ver = mac_ver if mac_ver is not None else platform.mac_ver()[0]
         info.update(os_id="macos", os_version=ver.split(".")[0] if ver else None, os_name="macOS " + (ver.split(".")[0] if ver else ""))
     elif system == "Windows":
-        build = win_build if win_build is not None else getattr(getattr(sys, "getwindowsversion", lambda: None)(), "build", 0)
-        info.update(os_id="windows", os_version="11" if build >= 22000 else "10", os_name="Windows " + ("11" if build >= 22000 else "10"))
+        wv = getattr(sys, "getwindowsversion", lambda: None)()
+        build = win_build if win_build is not None else getattr(wv, "build", 0)
+        product = win_product if win_product is not None else getattr(wv, "product_type", 1)
+        if product != 1:            # a Windows Server edition follows its own dates: it is not on OCW's list, never judged as Windows 10
+            info.update(os_id="windows_server", os_version=str(build), os_name="Windows Server")
+        else:
+            info.update(os_id="windows", os_version="11" if build >= 22000 else "10", os_name="Windows " + ("11" if build >= 22000 else "10"))
     return info
 
 
@@ -128,7 +133,7 @@ def evaluate(now=None, info=None, min_python=(3, 10, 0)):
     soon.sort(key=lambda t: t[0]["kind"] != "os")        # the operating system is named first when both end together
     problems.sort(key=lambda t: t[0]["kind"] != "os")
     if soon or problems:
-        if soon:
+        if soon and not problems:                          # something already past its end is said before something about to end
             e, label, ends = soon[0]
             if e["kind"] == "os":
                 return ("warning", "%s stops getting security fixes on %s. The first OCW release after that date won't install on it. "
@@ -160,7 +165,7 @@ def _vt(text):
         return None
 
 
-def floor_decline(manifest, target, installed, info=None):
+def floor_decline(manifest, target, installed, info=None, today=None):
     """The plain decline text when the manifest's `platform_floor` is above this system, else None. Reads {"ubuntu": "24.04", "debian": "12"}:
     a system is fine when it is one of the named distributions at or above its floor. A system the floor does not name, or a floor this code
     cannot read, is not refused here (the Python check and the later steps still run)."""
@@ -178,6 +183,6 @@ def floor_decline(manifest, target, installed, info=None):
     ended = ""
     for e in _applicable(info):
         if e["kind"] == "os" and e["ends"] != "past":
-            ended = ", which stopped getting security fixes on %s" % long_date(_d(e["ends"])) if date.today() >= _d(e["ends"]) else ", which stops getting security fixes on %s" % long_date(_d(e["ends"]))
+            ended = ", which stopped getting security fixes on %s" % long_date(_d(e["ends"])) if (today or date.today()) >= _d(e["ends"]) else ", which stops getting security fixes on %s" % long_date(_d(e["ends"]))
     return ("OCW %s needs %s. This server runs %s%s. Nothing was changed, and this server keeps running %s. To upgrade, move OCW to a supported "
             "system: %s." % (target, named, _os_label(info), ended, installed or "the installed release", SUPPORT_PAGE_WORDS))

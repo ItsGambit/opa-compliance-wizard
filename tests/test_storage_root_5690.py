@@ -192,3 +192,22 @@ def test_the_copy_the_last_upgrade_took_survives_even_when_it_is_old(m):
     up.trim_housekeeping()
     left = sorted(p.name for p in b.iterdir())
     assert names[0] in left and set(names[-3:]) <= set(left) and len(left) == 4
+
+
+def test_l4_pruning_goes_on_once_an_operator_has_closed_the_failure(m):
+    b, names = make_backups(m, 6)
+    st_path = m.data / "upgrade" / "state.json"
+    st_path.write_text(json.dumps({"correlation_id": "upg-0000abcd", "result": "failed_needs_operator", "step": None, "operator_closed_at": "2026-12-15T10:00:00Z"}))
+    act.Updater(m.cfg(), m.host).trim_housekeeping()
+    assert len(list(b.iterdir())) == 3
+
+
+def test_a_platform_floor_refusal_has_its_own_reason_and_says_which_door_it_came_through(m, capsys, monkeypatch):
+    monkeypatch.setattr(act.Updater, "os_release", staticmethod(lambda: ("ubuntu", "22.04")))
+    tar = prepare(m, manifest_over={"platform_floor": {"ubuntu": "24.04"}})
+    assert cli(m, "stage", str(tar)) == 0
+    capsys.readouterr()
+    assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") != 0
+    entries = [e for e in m.audit_actions() if e["action"] == "upgrade.declined_platform"]
+    assert entries and entries[0]["details"]["path"] == "cli"
+    assert "platform_too_old" in act.REASONS and act.describe_reason("platform_too_old")[0].startswith("This server's operating system is older")

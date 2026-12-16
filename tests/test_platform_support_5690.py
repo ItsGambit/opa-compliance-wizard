@@ -154,3 +154,29 @@ def test_tracker_191_16_the_preflight_says_updater_present_once(monkeypatch):
     items = {i["id"]: i for i in upgrade.preflight({"activator_version": "5.69.0"}, 1000, {}, datetime.now(timezone.utc))}
     text = items["updater"]["text"]
     assert text.startswith("Updater present.") and text.count("5.68.0") == 0 and "update itself" in text
+
+
+def test_m9_something_already_past_its_end_is_said_before_something_about_to_end(monkeypatch):
+    info = linux(U22, (3, 10, 12), prefix="/usr/local")                    # python.org 3.10 is past its end; Ubuntu 22.04 ends in 80 days
+    state, reading, _ = ps.evaluate(date(2027, 3, 13), info)
+    assert state == "warning" and reading.startswith("Python 3.10 from python.org stopped getting security fixes")
+
+
+def test_m9_a_windows_server_edition_is_not_judged_as_windows_10():
+    info = ps.detect(None, (3, 12, 1), "/x", "Windows", win_build=20348, win_product=3)
+    assert info["os_id"] == "windows_server"
+    assert ps.evaluate(date(2026, 12, 15), info)[1].startswith("Windows Server isn't on OCW's tested list.")
+    assert ps.evaluate(date(2026, 12, 15), ps.detect(None, (3, 12, 1), "/x", "Windows", win_build=19045, win_product=1))[0] == "warning"
+
+
+def test_m9_the_floor_text_uses_the_clock_it_is_given():
+    manifest = {"platform_floor": {"ubuntu": "24.04"}}
+    before = ps.floor_decline(manifest, "5.80.0", "5.69.0", linux(U22, (3, 10, 12)), today=date(2027, 5, 1))
+    after = ps.floor_decline(manifest, "5.80.0", "5.69.0", linux(U22, (3, 10, 12)), today=date(2027, 6, 2))
+    assert "which stops getting security fixes on 1 June 2027" in before and "which stopped getting security fixes on 1 June 2027" in after
+
+
+def test_a_system_python_on_a_cutoff_gets_a_move_the_server_todo_not_install_a_newer_python():
+    info = linux(U24, (3, 10, 12), prefix="/usr")                   # a distribution's own Python that is past its end, on a system that is not
+    state, reading, todo = ps.evaluate(date(2027, 6, 2), info)
+    assert state == "warning" and "Move this server to a supported system" in todo

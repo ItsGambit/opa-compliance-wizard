@@ -130,6 +130,7 @@ def test_review_due_and_detection_changed_and_confirm(world):
     st.record(reading("not_encrypted", clock=world.clock))
     assert st.view()["declaration"]["review"] == "detection_changed"
     world.clock.t = ss._parse("2027-06-02T00:00:00Z")
+    st.record(reading("not_encrypted", clock=world.clock))
     assert st.view()["declaration"]["review"] == "due"
     v = st.confirm_declaration({}, "b@example.com", "s2", via_step_up=True)
     assert v["declaration"]["review"] == "ok" and "storage.declaration_confirmed" in actions(world)
@@ -144,7 +145,7 @@ def test_requirement_gate(world):
     st.record(reading("not_encrypted", clock=world.clock))
     with pytest.raises(ss.PolicyError) as e:
         st.set_requirement({"on": True}, "a@example.com", "s1")
-    assert e.value.reason == "would_block" and "Not encrypted" in str(e.value)
+    assert e.value.reason == "would_block" and str(e.value).startswith("This storage is not encrypted, so turning this on stops syncs, scans, CSV imports and evidence package builds straight away.")
     st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1", via_step_up=True)
     for op, verb in [("sync", "sync"), ("scan", "scan"), ("import", "import"), ("package", "build the package")]:
         b = st.blocked(op, "manual", "a@example.com", "s1")
@@ -408,3 +409,118 @@ def test_l6_acknowledging_again_writes_nothing(world):
     for _ in range(5):
         st.acknowledge("a@example.com", "s1")
     assert [a[0] for a in world.audit].count("storage.acknowledged") == 1
+
+
+# ---- the 5.69.0 final reviews ------------------------------------------------------------------------------------------------------------------------
+
+def test_f1_a_policy_rewritten_inside_one_timestamp_tick_is_still_seen(world):
+    st = world.state
+    st.record(reading("not_encrypted", clock=world.clock))
+    st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
+    assert st.blocked("sync")
+    path = world.dir / "storage_policy.json"
+    before = os.stat(path)
+    cli = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None)
+    cli.set_requirement({"on": False}, "cli:op", None, via="cli")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))             # the same timestamp as before: only the inode and the size differ
+    assert st.blocked("sync") is None
+
+
+def test_f6_nothing_is_written_over_an_unreadable_policy_and_a_change_is_refused(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    (world.dir / "storage_policy.json").write_bytes(b"{not json")
+    st._policy_cache = (None, None)
+    for call in (lambda: st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1"),
+                 lambda: st.set_requirement({"on": False}, "a@example.com", "s1")):
+        with pytest.raises(ss.PolicyError) as e:
+            call()
+        assert e.value.reason == "policy_unreadable"
+    st.acknowledge("a@example.com", "s1")
+    assert (world.dir / "storage_policy.json").read_bytes() == b"{not json"
+    assert "storage.acknowledged" not in actions(world)
+    (world.dir / "install-acknowledgement.json").write_text(json.dumps({"status": "cant_tell", "at": "2026-12-01T10:00:00Z"}))
+    assert st.import_installer_acknowledgement() is False
+
+
+def test_l_a_the_installer_answer_is_not_trusted_unless_root_wrote_it_and_encrypted_is_not_an_answer(world):
+    p = world.dir / "install-acknowledgement.json"
+    p.write_text(json.dumps({"status": "encrypted", "at": "2026-12-01T10:00:00Z"}))
+    assert world.state.import_installer_acknowledgement() is False
+    p.write_text(json.dumps({"status": "not_encrypted", "at": "2026-12-01T10:00:00Z"}))
+    import sys
+    state = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=0 if os.getuid() != 0 else 12345)
+    assert state.import_installer_acknowledgement() is (not sys.platform.startswith("linux"))
+
+
+def test_m2_a_finished_check_that_cannot_tell_replaces_what_was_known(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock))
+    st.record(reading("cant_tell", clock=world.clock, reason="this is a network drive"))
+    world.clock.t += 600
+    st.record(reading("cant_tell", failed=True, reason="the check could not finish (x)", clock=world.clock))
+    v = st.view()
+    assert v["detected_status"] == "cant_tell" and not v["stale"]              # the failed check does not bring "Encrypted" back
+
+
+def test_m3_a_reading_older_than_twelve_hours_is_not_shown_as_current_and_a_hung_check_does_not_block_the_next(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock))
+    world.clock.t += 13 * 3600
+    v = st.view()
+    assert v["detected_status"] == "cant_tell" and "no check has finished since" in v["reason"]
+    st._checking = True
+    st._check_started = world.clock.t - 5
+    assert st.check_now() is False                                              # one is running
+    st._check_started = world.clock.t - 200
+    assert st.check_now() is True                                               # a hung one is given up on after 120 seconds
+
+
+def test_design_h2_h3_h4_the_health_wording(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock, reason="this is a virtual machine"))
+    item = ss.health_items(st)[0]
+    assert item["state"] == "unknown" and item["reading"].startswith("Can't tell.")        # the existing neutral state, not amber (deliberate: spec 6.3 said amber)
+    paths = [{"kind": "archive", "required": True, "mount": "/", "fstype": "ext4", "chain": ["ext4", "dm-0 (crypt, LUKS2)"], "status": "encrypted"},
+             {"kind": "data", "required": True, "mount": "/", "fstype": "ext4", "chain": ["ext4"], "status": "encrypted"},
+             {"kind": "settings", "required": True, "mount": "/", "fstype": "ext4", "chain": ["ext4", "sda2"], "status": "not_encrypted"}]
+    st.record({**reading("not_encrypted", clock=world.clock), "mixed": True, "paths": paths})
+    item = ss.health_items(st)[0]
+    assert item["state"] == "warning" and item["reading"] == "Mixed. The archive and the data folder are encrypted. No encryption layer under the settings file (ext4 on sda2)."
+    paths[2] = {**paths[2], "status": "cant_tell", "reason": "this is network storage (nfs4)"}
+    st.record({**reading("cant_tell", clock=world.clock), "mixed": True, "paths": paths})
+    assert "OCW can't tell for the settings file: this is network storage (nfs4)." in ss.health_items(st)[0]["reading"]
+    st.set_requirement({"on": True, "confirm_stop": True}, "a@example.com", "s1")
+    req = [i for i in ss.health_items(st) if i["key"] == "storage.requirement"][0]
+    assert req["reading"] == "On. Syncs, scans, CSV imports and evidence package builds are stopped because OCW can't tell whether the storage is encrypted."
+    assert req["what_to_do"] == "To start them again, fix the storage, record platform encryption in Settings > Storage, or turn off Require encrypted storage."
+    st.record(reading("encrypted", clock=world.clock, method="LUKS2 (dm-crypt)"))
+    req = [i for i in ss.health_items(st) if i["key"] == "storage.requirement"][0]
+    assert req["state"] == "ok" and req["reading"] == "On. Storage shows as encrypted, so syncs, scans, imports and evidence package builds run."
+
+
+def test_design_h4_the_stop_texts_for_each_state(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    with pytest.raises(ss.PolicyError) as e:
+        st.validate("require", {"on": True})
+    assert str(e.value) == ("OCW can't tell whether this storage is encrypted, so turning this on stops syncs, scans, CSV imports and evidence package builds "
+                            "straight away. Reading the archive, Settings and upgrades keep working. To start them again, record platform encryption or turn this off.")
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, "a@example.com", "s1")
+    with pytest.raises(ss.PolicyError) as e:
+        st.validate("require", {"on": True, "accept_declared": False})
+    assert str(e.value).startswith("This storage is declared encrypted, and this setting does not accept declarations, so turning this on stops")
+
+
+def test_m_seen_is_remembered_without_an_audit_entry(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    st.acknowledge("a@example.com", "s1", "seen")
+    assert st.needs_acknowledgement("s1") is False and "storage.acknowledged" not in actions(world)
+
+
+def test_design_m8_a_declaration_without_an_email_names_the_audit_log(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    st.declare({"method_kind": "host", "note": "n" * 20, "confirmed": True}, None, "s1")
+    assert "Declared by an administrator (see the audit log) on " in ss.cover_sheet(st)["source"]
