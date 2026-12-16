@@ -766,9 +766,10 @@ def test_r4_m1_mixed_with_only_unexamined_paths_gets_the_ask_and_declare_advice_
                                                                                   row("settings", "cant_tell", reason="this is network storage (nfs4)")]})
     item = ss.health_items(st)[0]
     assert item["state"] == "unknown"
-    assert item["what_to_do"] == ("The settings file holds the password that opens the stored credentials. Check the storage server's encryption, then declare it in Settings > Storage."
-                                  " If it does not encrypt it, move the settings file to the encrypted disk.")
-    assert item["what_to_do_here"].endswith("declare it below. If it does not encrypt it, move the settings file to the encrypted disk.")
+    assert item["what_to_do"] == ("The settings file holds the password that opens the stored credentials. Check with whoever runs the storage server. "
+                                  "If it encrypts the data, declare it in Settings > Storage; if not, move the settings file to the encrypted disk.")
+    assert item["what_to_do_here"] == ("The settings file holds the password that opens the stored credentials. Check with whoever runs the storage server. "
+                                       "If it encrypts the data, declare it below; if not, move the settings file to the encrypted disk.")
 
 
 def test_r4_low_the_untick_text_is_in_the_future_tense_and_the_ok_declaration_has_no_filler_advice_and_the_payload_has_a_reason_code(world):

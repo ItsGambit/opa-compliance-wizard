@@ -829,9 +829,13 @@ def _mixed_todo(rest, here, where):
         return ("The settings file holds the password that opens the stored credentials. Move the settings file to the encrypted disk, or encrypt its disk too." if settings
                 else "Move the data to encrypted storage, or declare platform encryption %s." % where)
     first = next((p for p in rest if p["status"] == "cant_tell"), {})
+    lead = "The settings file holds the password that opens the stored credentials. " if settings else ""
+    other = "move the settings file to the encrypted disk." if settings else "move the data to encrypted storage."
+    if reason_kind(first.get("reason")) == "network":
+        it = "declare it below" if here else "declare it in Settings > Storage"
+        return "%sCheck with whoever runs the storage server. If it encrypts the data, %s; if not, %s" % (lead, it, other)
     base = what_to_do_for({"detected_status": "cant_tell", "reason": first.get("reason")}, here)
-    tail = " If it does not encrypt it, move the settings file to the encrypted disk." if settings else " If it does not, move the data to encrypted storage."
-    return ("The settings file holds the password that opens the stored credentials. " if settings else "") + base + tail
+    return "%s%s If it does not encrypt it, %s" % (lead, base, other)
 
 
 def storage_reading(view, here=False):
