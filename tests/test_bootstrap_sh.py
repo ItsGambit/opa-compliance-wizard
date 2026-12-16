@@ -1004,3 +1004,30 @@ def test_a_rolled_back_migration_is_offered_again_even_though_the_new_layout_is_
     assert p.returncode == 0, p.stderr + p.stdout
     assert "an in-home install at" in p.stdout and "already runs the upgrade layout" not in p.stdout
     assert "This is a migration" in p.stdout and bw.install_args()[-1].endswith("--yes")
+
+
+# ---- 5.69.0: the installer says whether the storage for the archive is encrypted -----------------------------------------------------------
+
+def test_unencrypted_or_unknown_storage_stops_a_yes_install_unless_it_is_accepted(bw):
+    bw.publish()
+    for fake, word in (("not_encrypted||No encryption found in this system", "not encrypted"), ("cant_tell||this is a virtual machine", "can't tell")):
+        p = refused(bw, "--yes", "--server-name", "a.example.com", "--self-signed", fragment="--yes was given without --yes-unencrypted-storage",
+                    extra_env={"OCW_FAKE_STORAGE": fake})
+        assert "the storage for the archive is %s" % word in p.stderr and "Encrypt the storage, or add --yes-unencrypted-storage to accept it." in p.stderr
+    p = bw.run("--yes", "--yes-unencrypted-storage", "--server-name", "a.example.com", "--self-signed", extra_env={"OCW_FAKE_STORAGE": "not_encrypted||x"})
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert "Archive and settings ... Not encrypted" in p.stdout and "readable by anyone who gets the disk or a copy" in p.stdout and "continuing (--yes-unencrypted-storage)" in p.stdout
+
+
+def test_encrypted_storage_is_reported_and_asks_nothing(bw):
+    bw.publish()
+    p = bw.run("--yes", "--server-name", "a.example.com", "--self-signed", extra_env={"OCW_FAKE_STORAGE": "encrypted|LUKS2 (dm-crypt)|"})
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert "Archive and settings ... Encrypted (LUKS2 (dm-crypt) under the volume holding" in p.stdout
+
+
+def test_a_cant_tell_install_explains_the_host_and_tells_where_to_record_it(bw):
+    bw.publish()
+    p = bw.run("--dry-run", "--server-name", "a.example.com", "--self-signed", extra_env={"OCW_FAKE_STORAGE": "cant_tell||this is a virtual machine"})
+    assert p.returncode == 0, p.stderr + p.stdout
+    assert "Archive and settings ... Can't tell" in p.stdout and "This is a virtual machine." in p.stdout and "(Settings > Storage)" in p.stdout

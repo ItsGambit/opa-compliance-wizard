@@ -738,6 +738,8 @@ What an Okta policy or app looked like before, what changed and when. It is read
 
 **Rolling back.** Safe: an older version ignores the tables and the next run of this one catches up. Events of the new types that arrive while the older version runs are not archived in "curated" scope, so a change in that period may show "No event found in OCW's archive" without a reason that names the rollback.
 
+**Names for users and groups (5.69.0).** Where a change names an Okta user or group by id (a rule's people condition, a group or direct user of an app), the diff shows the display name and login next to the id, from OCW's own stored snapshots only (no call to Okta, never the e-mail address). A user Okta has deactivated shows "Deactivated in Okta (as of <snapshot date>)". A user or group Okta no longer has shows the details an older snapshot held and "No longer in Okta since <first snapshot that shows it gone>; details from <date>": only dates the snapshots show are used. An id no stored snapshot ever held stays an id with "Name not in OCW's stored data". The JSON export carries the same names (`people`, and the app `names` it used to leave out) with the date of each; a name can be older than the version it appears in.
+
 ### Okta Admins report and cross-checks
 
 Added in 5.50.0. Both are read from **stored snapshots** of Okta (see "Configuration snapshots" below),
@@ -837,6 +839,10 @@ older ones; **Refresh** reloads. Upgrade activity appears here too (`upgrade.*` 
 by the update check, the updater and `deploy.sh`), and a failed upgrade's entry carries a button to download
 its redacted support bundle (see [Upgrading](upgrading.md#the-support-bundle)). The log is a plain file with no integrity
 protection of its own; keep it in your backups ([Hosting](hosting.md#backups-and-restore)).
+
+### Storage encryption (5.69.0)
+
+System health has a Storage section that says whether the storage under the archive is Encrypted, Not encrypted or Can't tell, with the method or the reason and the path-by-path detail. Settings > Storage records a declaration that the platform encrypts it and sets the optional "Require encrypted storage". The first administrator sign-in after an install or upgrade on storage that is not Encrypted asks for an acknowledgement. Evidence package cover sheets have a "Storage of the archive" section. System health also has a Platform support item that warns about 3 months before the operating system or Python stops getting security fixes. See [Hosting: Storage encryption](hosting.md#storage-encryption-5690) and [Supported platforms](supported-platforms.md).
 
 ### System health, Logs and alerts (5.59.0)
 

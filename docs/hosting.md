@@ -831,6 +831,33 @@ to be a quiet backdoor.
 
 A login gate configured only through a systemd drop-in (not the shared settings file) looks unconfigured to the upgrade preflight's check for an unset gate (see [Upgrading](upgrading.md)); finish the gate setup in the settings file, or run the refresh command it names.
 
+## Storage encryption (5.69.0)
+
+The archive holds people's names, e-mail addresses and sign-in history, the stored Okta and OPA credentials, and (in `home/`) their keyring. OCW checks and says whether the storage that holds them is encrypted. It does not turn encryption on: that is the operator's job, with the vendor's own guide ([LUKS and dm-crypt on Linux](https://gitlab.com/cryptsetup/cryptsetup), [FileVault on a Mac](https://support.apple.com/guide/mac-help/protect-data-on-your-mac-with-filevault-mh11785/mac), [BitLocker on Windows](https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/)).
+
+**What OCW looks at.** The archive and its `-wal` and `-shm` files, the data folder (audit log, access control, the keyring in `home/`, `upgrade/backups`, `packages/`) and the settings file `/etc/opa-compliance-wizard.env` are required: the worst of them is the status. The logs folder is shown, not required. A server is checked by the application (at start, every 6 hours and on **Check now**) and by the root updater (daily, at every upgrade and when you ask), and the two readings are combined: where they differ, the status is Can't tell.
+
+**The four statuses.**
+
+| Status | What it means |
+|---|---|
+| Encrypted | Every layer under every required path was examined and at least one layer on each is a known encryption layer (dm-crypt LUKS or plain, ZFS native encryption, eCryptfs, FileVault or an APFS encrypted volume, BitLocker value 1 as Windows reports it to that account). The method is named. |
+| Not encrypted | Every layer was examined, it is not a virtual machine, a container or network storage, and no layer encrypts. A self-encrypting drive cannot be seen this way: declare it. |
+| Can't tell | A layer could not be examined: a virtual machine's disk (encryption by the host or provider cannot be seen from inside), network storage, a container, a filesystem OCW does not follow, a tool that did not answer, or an encryption layer whose cipher cannot be read. The reason is shown. |
+| Declared encrypted | An administrator recorded that the platform encrypts it (Settings > Storage). The detected reading stays visible beside it, and detection that later finds encryption wins. |
+
+OCW never says Encrypted without a layer it can name. After a check that could not finish, the last definite answer is kept for 24 hours and labelled with its date.
+
+**Declare platform encryption.** Settings > Storage (behind the Settings unlock and, on a hosted server, a fresh MFA approval): choose how the platform encrypts it, write a note (10 to 500 characters; it appears on evidence package cover sheets) and tick that you checked. The declaration names you and the date in the audit log, and it has a review date (12 months by default, 24 at most). When the date passes it stays in force but System health warns until you confirm or remove it.
+
+**Require encrypted storage.** Off by default. When on and the storage does not pass (Encrypted, or Declared if you accept declarations), OCW does not start syncs, scans (including the Okta captures), CSV imports or evidence package builds, and says why. Reading the archive, Settings, credentials, upgrades, restore, sign-in, System health and **Check now** keep working. Turning it off with no working sign-in: `sudo ocw-updater storage require off` (audited, with a warning in System health). If the storage settings file cannot be read, OCW treats the requirement as on and says so.
+
+**Installing.** A fresh install or a migration prints the status before anything is written and asks `Continue on unencrypted storage? [y/N]` (or `Continue?` when it cannot tell). With `--yes` it refuses unless you also give `--yes-unencrypted-storage`. The answer is kept in `install-acknowledgement.json` and imported into the audit log at the first start.
+
+**What this covers.** Disk encryption protects data on a disk that is switched off, removed or copied. It does not protect data while the server is running: anyone who can sign in to the server, or to OCW, can read it. Pre-upgrade copies of the archive are kept on this server unencrypted, in a folder only root can read, and the newest 3 are kept (older ones are removed after an upgrade; the install-time copy of the settings file is deleted once the install worked). The disk they are on is their only protection. Backups you make are yours to encrypt.
+
+**Limits.** OCW cannot see below a virtual machine or a cloud volume, or a self-encrypting drive; it does not follow ZFS on top of LUKS, fscrypt or swap and temp folders yet; Windows detection rests on a value Microsoft does not document and counts only value 1; a requirement stops only new data; and rolling back to an older release ignores the storage settings, so the requirement is not enforced after a rollback.
+
 ## Uninstalling
 
 `sudo bash get-ocw.sh --uninstall --keep-data` (or `sudo server/install.sh --uninstall --keep-data` from the installed release) stops and

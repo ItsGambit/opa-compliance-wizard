@@ -84,7 +84,7 @@ export function StorageSection() {
   return (
     <div className="flex max-w-4xl flex-col gap-5">
       <Note tone={status?.state === 'ok' ? 'info' : 'warn'}>
-        <strong className="font-semibold">{data.label}.</strong> {status?.reading}
+        {status?.reading}
         {status?.what_to_do && <> {status.what_to_do}</>}
       </Note>
 
@@ -95,8 +95,9 @@ export function StorageSection() {
         </div>
         <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">
           {data.last_checked ? <>Last checked <time dateTime={data.last_checked}>{formatDateOnly(data.last_checked)}</time>. </> : null}
-          The full reading, path by path, is in System health. {STORAGE_COVERS}
+          The full reading, path by path, is in <a href="#/health" className="text-accent-text underline">System health</a>.
         </p>
+        <p className="mb-0 mt-3 max-w-[78ch] border-l-2 border-border-input pl-3 text-[0.8125rem] text-text-dim"><strong className="text-text">What this covers.</strong> {STORAGE_COVERS}</p>
       </div>
 
       <div className="card p-5">
@@ -126,7 +127,7 @@ export function StorageSection() {
               <legend className="text-sm font-semibold text-text">How is it encrypted?</legend>
               <div className="mt-1.5 flex flex-col gap-1.5">
                 {METHOD_ORDER.map(m => (
-                  <label key={m} className="flex items-start gap-2 text-sm text-text">
+                  <label key={m} className="flex items-start gap-2 text-sm text-text max-sm:min-h-11 max-sm:items-center">
                     <input type="radio" name="storage-method" value={m} checked={kind === m} onChange={() => setKind(m)} className="mt-1" />
                     <span>{METHOD_TEXT[m]}</span>
                   </label>
@@ -135,12 +136,12 @@ export function StorageSection() {
             </fieldset>
             <SettingsRow id="storage-note-row" title="Note" htmlFor="storage-note" description="Say what encrypts it and where you checked. This note appears on evidence package cover sheets.">
               <textarea id="storage-note" aria-describedby="storage-note-row-desc storage-note-count" rows={3} maxLength={NOTE_MAX + 100} className="text-input w-full max-w-xl" value={note} onChange={e => setNote(e.target.value)} />
-              <p id="storage-note-count" className="mt-1 text-xs text-text-faint">{noteLen} of {NOTE_MAX} characters (at least {NOTE_MIN}).</p>
+              <p id="storage-note-count" aria-live="polite" className="mt-1 text-xs text-text-faint">{noteLen} of {NOTE_MAX} characters (at least {NOTE_MIN}).</p>
             </SettingsRow>
             <SettingsRow title="Review by" htmlFor="storage-review" description="OCW asks you to confirm the declaration by this date. The default is 12 months; the longest is 24.">
               <input id="storage-review" type="date" className="text-input w-48" value={reviewBy} min={isoDay(1)} max={isoDay(731)} onChange={e => setReviewBy(e.target.value)} />
             </SettingsRow>
-            <label className="mt-2 flex items-start gap-2 text-sm text-text">
+            <label className="mt-2 flex items-start gap-2 text-sm text-text max-sm:min-h-11 max-sm:items-center">
               <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} className="mt-1" />
               <span>I have checked that this storage is encrypted. This is recorded in the audit log under my name.</span>
             </label>
@@ -154,12 +155,12 @@ export function StorageSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Require encrypted storage</h3>
-        <label className="mt-2 flex items-start gap-2 text-sm text-text">
+        <label className="mt-2 flex items-start gap-2 text-sm text-text max-sm:min-h-11 max-sm:items-center">
           <input type="checkbox" checked={requireOn} disabled={save.isPending} onChange={e => turnOn(e.target.checked, data.require.accept_declared)} className="mt-1" aria-describedby="storage-require-desc" />
           <span><span className="font-semibold">Require encrypted storage</span>
             <span id="storage-require-desc" className="block text-[0.8125rem] text-text-dim">When storage is not encrypted, OCW stops syncs, scans, CSV imports and evidence package builds. Reading the archive, settings and upgrades keep working. It is off by default.</span></span>
         </label>
-        <label className="mt-3 flex items-start gap-2 text-sm text-text">
+        <label className="mt-3 flex items-start gap-2 text-sm text-text max-sm:min-h-11 max-sm:items-center">
           <input type="checkbox" checked={data.require.accept_declared} disabled={save.isPending} onChange={e => (requireOn ? turnOn(true, e.target.checked) : save.mutate({ kind: 'require', accept_declared: e.target.checked }))} className="mt-1" />
           <span>Accept a declaration as encrypted</span>
         </label>

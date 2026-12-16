@@ -28,8 +28,13 @@ interface Row { key: string; section: string; kind: Kind; name: ReactNode; sub: 
 /** `raw` keeps the text exactly as stored (the "Show the full value" view); otherwise a single line may name the Okta users and groups in it. */
 function Pre({ v, raw = false }: { v: unknown; raw?: boolean }) {
   const t = valueText(v)
-  if (t.includes('\n')) return <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre>
-  return <span className="break-words">{raw ? t : OKTA_ID.test(t) ? <PersonRef id={t} /> : withPeople(t)}</span>
+  if (raw) return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
+  // a list of ids is a list of people: one per line, each with its name (5.69.0); other structures keep their JSON with the ids named in place
+  if (Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string') && v.some(x => OKTA_ID.test(x as string))) {
+    return <ul className="m-0 flex list-none flex-col gap-1 p-0">{(v as string[]).map((x, i) => <li key={i} className="break-words">{OKTA_ID.test(x) ? <PersonRef id={x} /> : x}</li>)}</ul>
+  }
+  if (t.includes('\n')) return <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{withPeople(t)}</pre>
+  return <span className="break-words">{OKTA_ID.test(t) ? <PersonRef id={t} /> : withPeople(t)}</span>
 }
 
 /** "path: value" lines for a nested value (arrays joined with commas); the raw JSON stays one click away. */
@@ -150,7 +155,7 @@ function DiffGridBody({ parts, beforeLabel, afterLabel, inline, names = {}, comp
               <div key={r.key} role="group" aria-label={r.aria} className={`grid gap-0 border-b border-border-sub ${inline ? 'grid-cols-1' : 'grid-cols-1 min-[900px]:grid-cols-[minmax(8rem,0.7fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]'}`}>
                 <div className={`px-4 py-3 ${r.kind === 'added' ? 'bg-win-soft' : ''}`}>
                   <span className={`mb-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${st.box}`}>{st.glyph}{st.word}</span>
-                  <div className="break-all text-sm font-semibold text-text">{r.name}</div>
+                  <div className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{r.name}</div>
                   <div className="text-xs text-text-dim">{r.sub}</div>
                 </div>
                 {inline ? (
