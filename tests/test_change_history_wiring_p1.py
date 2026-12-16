@@ -1,7 +1,10 @@
 """5.65.0 Change history: how the engine is started (its own step, never inside a capture) and what it logs."""
+import threading
+
 import pytest
 
 import audit_store
+import leakdump
 import change_history as ch
 import create_secret_folders as engine
 from test_change_history_engine_p1 import ENV, day, policy, snap_policies
@@ -17,9 +20,13 @@ def test_the_runner_derives_audits_counts_only_and_frees_its_slot(db):
     snap_policies([policy(name="Payroll Secret Policy")], day(1))
     snap_policies([policy(name="Payroll Secret Policy", description="changed text")], day(2))
     serve._run_history_derive(ENV, "dev", "cid")
-    assert len(audit_store._get_connection().execute("SELECT 1 FROM history_versions").fetchall()) == 1
+    rows = audit_store._get_connection().execute("SELECT version_id, snapshot_id, seen_at, is_marker, change, object_id FROM history_versions ORDER BY version_id").fetchall()
     entries = [e for e in engine.read_audit_log() if e["action"] == "change_history.derived"]
-    assert len(entries) == 1 and entries[0]["details"]["versions"] == 1
+    evidence = (f"history_versions: {[tuple(r) for r in rows]}; audit change_history.derived: {[e['details'] for e in entries]}; "
+                f"derive threads: {[t.name + ' alive' for t in threading.enumerate() if 'derive' in t.name.lower() or t.name.startswith('Thread-')]}; "
+                f"all threads: {leakdump.threads_text()}; running derives: {sorted(serve._history_derives)}")
+    assert len(rows) == 1, evidence
+    assert len(entries) == 1 and entries[0]["details"]["versions"] == 1, evidence
     assert "Payroll" not in str(entries[0]) and "changed text" not in str(entries[0])
     assert ENV not in serve._history_derives
 
