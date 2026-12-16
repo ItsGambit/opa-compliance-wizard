@@ -133,7 +133,7 @@ def test_ci_audits_every_python_the_lock_covers_installs_the_tool_with_hashes_an
     repo = Path(__file__).resolve().parent.parent
     ci = (repo / ".github" / "workflows" / "ci.yml").read_text()
     job = ci[ci.index("  pip-audit:"):ci.index("  frontend-build-min-node:")]
-    for py in ("3.9", "3.10", "3.11", "3.12", "3.13"):
+    for py in ("3.10", "3.11", "3.12", "3.13"):
         assert 'python-version: "%s"}' % py in job
     assert "windows-latest" in job
     assert "--lock requirements.lock" in job

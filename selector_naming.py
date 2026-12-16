@@ -282,17 +282,20 @@ class _Clean:
 
 
 _AD_KEYS = {"individual_accounts", "shared_accounts", "servers", "ssh_servers"}
-_SCOPE_SCHEMA = {"selectors": ("list", {"selector_type": None, "selector": {"server": None, "labels": None, "server_selector": {"labels": None}}})}
+_SCOPE_SCHEMA = {"selectors": ("list", {"selector_type": None, "selector": {"server": {"id": None, "name": None, "type": None}, "labels": None}})}
 # The keys a selector may carry (None: anything below is read as a value). A key outside it, at any level, marks the rule altered and it is not named.
 _SCHEMAS = {
-    "server_label": {"server_selector": {"labels": None}, "account_selector_type": None, "account_selector": None},
+    "server_label": {"server_selector": {"labels": None}, "account_selector_type": None, "account_selector": {"usernames": None}},
     "active_directory": {
         "individual_accounts": {"by_condition": {"account_name_format": None, "value": None}, "by_domain": None},
-        "shared_accounts": {"by_matching_names": None, "by_domain": None, "specific_accounts": None},
+        "shared_accounts": {"by_matching_names": None, "by_domain": None, "specific_accounts": ("list", {"account_name": None, "account_sid": None, "domain": None})},
         "servers": _SCOPE_SCHEMA, "ssh_servers": _SCOPE_SCHEMA,
     },
-    "database": {"database_connections": ("list", {"id": None, "name": None}), "database_accounts": ("list", {"account_name_format": None, "value": None})},
+    "database": {"database_connections": ("list", {"id": None, "name": None, "type": None}), "database_accounts": ("list", {"account_name_format": None, "value": None})},
 }
+# OPA's own read-only discriminator ("_type", required by the API spec) is on every selector and on several objects inside it. It carries no meaning for naming and
+# is never "an unknown key": 5.68.0 treated it as one, marked every real selector altered and named nothing on a real tenant.
+IGNORED_KEYS = frozenset({"_type"})
 
 
 def unknown_keys(value, schema):
@@ -305,7 +308,37 @@ def unknown_keys(value, schema):
         return any(isinstance(v, dict) and unknown_keys(v, schema[1]) or not isinstance(v, dict) for v in value)
     if not isinstance(value, dict):
         return True
-    return any(k not in schema or unknown_keys(v, schema[k]) for k, v in value.items())
+    return any(k not in IGNORED_KEYS and (k not in schema or unknown_keys(v, schema[k])) for k, v in value.items())
+
+
+_SCOPE_KINDS = {"server_label": "labels", "individual_server": "server"}
+
+
+def discriminator_mismatch(selector_type, sel):
+    """True when the selector's own type fields disagree with each other or name a kind OCW does not know. On a real tenant every `_type` equals its sibling
+    discriminator wherever both exist, so a difference means a shape this reader was not written for: the rule is not named, not guessed at. `_type` may be absent
+    (Active Directory and database selectors have none at the top)."""
+    if not isinstance(sel, dict):
+        return False
+    if "_type" in sel and sel["_type"] != selector_type:
+        return True
+    acc = sel.get("account_selector")
+    if isinstance(acc, dict) and "_type" in acc and acc["_type"] != sel.get("account_selector_type"):
+        return True
+    if selector_type == "active_directory":
+        for scope in ("servers", "ssh_servers"):
+            block = sel.get(scope)
+            entries = block.get("selectors") if isinstance(block, dict) else None
+            for e in entries if isinstance(entries, list) else []:
+                if not isinstance(e, dict) or e.get("selector_type") not in _SCOPE_KINDS or not isinstance(e.get("selector"), dict):
+                    return True
+                inner, kind = e["selector"], e["selector_type"]
+                if "_type" in inner and inner["_type"] != kind:
+                    return True
+                want = _SCOPE_KINDS[kind]
+                if want not in inner or any(k in inner for k in _SCOPE_KINDS.values() if k != want):
+                    return True            # exactly the one key that matches the kind: labels for a label scope, server for a single server
+    return False
 
 
 def _scope_entries(block, clean):
@@ -324,12 +357,7 @@ def _scope_entries(block, clean):
         if not isinstance(e, dict):
             continue
         sel = e.get("selector") if isinstance(e.get("selector"), dict) else {}
-        inner = sel.get("server_selector") if isinstance(sel.get("server_selector"), dict) else {}
-        labels = None
-        for holder in (sel, inner):
-            if isinstance(holder.get("labels"), dict) and holder["labels"]:
-                labels = holder["labels"]
-                break
+        labels = sel["labels"] if isinstance(sel.get("labels"), dict) and sel["labels"] else None
         server = sel.get("server") if isinstance(sel.get("server"), dict) else None
         if e.get("selector_type") == "individual_server" or server is not None:
             sid = clean.text((server or {}).get("id"))
@@ -348,6 +376,8 @@ def build_input(selector_type, selector, rule_text, check=None):
     sel = selector if isinstance(selector, dict) else {}
     out = {"type": selector_type if isinstance(selector_type, str) else None, "rule_text": clean.text(rule_text)}
     try:
+        if discriminator_mismatch(selector_type, sel):
+            clean.altered = True
         if selector_type == "server_label":
             labels = (sel.get("server_selector") or {}).get("labels") if isinstance(sel.get("server_selector"), dict) else None
             pairs = [[clean.text(k), clean.text(v)] for k, v in labels.items()] if isinstance(labels, dict) else []

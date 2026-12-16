@@ -19,7 +19,7 @@ from server.updater import offline
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import release as tool  # noqa: E402
 
-PACKAGES = [("keyring", "25.7.0", None), ("pyjwt", "2.15.1", None), ("cffi", "2.0.0", "python_full_version < '3.10' and platform_python_implementation != 'PyPy'"),
+PACKAGES = [("keyring", "25.7.0", None), ("pyjwt", "2.15.1", None), ("cffi", "2.0.0", "python_full_version < '3.11' and platform_python_implementation != 'PyPy'"),
             ("pywin32-ctypes", "0.2.3", "sys_platform == 'win32'"), ("backports-tarfile", "1.2.0", "python_full_version < '3.12'")]
 
 
@@ -105,9 +105,9 @@ def test_markers_decide_which_packages_each_target_needs(signed):
     names = lambda py, plat: {e["name"] for e in tool.entries_for(entries, py, plat)}  # noqa: E731
     assert "pywin32-ctypes" in names("3.12", "windows-amd64") and "pywin32-ctypes" not in names("3.12", "linux-x86_64")
     assert "backports-tarfile" in names("3.11", "linux-x86_64") and "backports-tarfile" not in names("3.12", "linux-x86_64")
-    assert "cffi" in names("3.9", "macos-arm64") and "cffi" not in names("3.12", "macos-arm64")
+    assert "cffi" in names("3.10", "macos-arm64") and "cffi" not in names("3.12", "macos-arm64")
     first = pip.calls[0]
-    assert first[first.index("--python-version") + 1] == "3.9.99"  # not "3.9": pip would read that as 3.9.0 and refuse cryptography
+    assert first[first.index("--python-version") + 1] == "3.10.99"  # not "3.10": pip would read that as 3.10.0
     assert "--implementation" in first and first[first.index("--implementation") + 1] == "cp"
     assert [first[i + 1] for i, a in enumerate(first) if a == "--platform"] == tool.OFFLINE_PLATFORMS["linux-x86_64"]["tags"]
 

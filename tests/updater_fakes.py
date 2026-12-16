@@ -57,6 +57,10 @@ SITE_NEW_TEMPLATE = SITE_TEMPLATE.replace("location /", "if (-f /opt/x/maintenan
 
 
 class FakeHost(ocw_host.SystemHost):
+    def storage_env(self):
+        import ocw_storage
+        return ocw_storage.Env(sys_root=str(self.m.root / "fakeroot"), run=lambda argv, timeout: (None, ""), platform="linux", root=True)
+
     def __init__(self, machine):
         super().__init__(None, None)
         self.m = machine

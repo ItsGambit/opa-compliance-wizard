@@ -11,6 +11,7 @@ import { AccessControlSection } from './AccessControlSection'
 import { BannerSection } from './BannerSection'
 import { AddonsSection } from './AddonsSection'
 import { AlertingSection } from './AlertingSection'
+import { StorageSection } from './StorageSection'
 import { LoggingSection } from './LoggingSection'
 import { EnvironmentsSection } from './EnvironmentsSection'
 import { OrphanedArchivesSection } from './OrphanedArchivesSection'
@@ -26,6 +27,7 @@ const TITLES: Record<SettingsSectionId, string> = {
   banner: 'Announcement banner',
   logging: 'Logging',
   alerting: 'Alerting',
+  storage: 'Storage',
   addons: 'Add-ons',
   orphaned_archives: 'Orphaned archives',
   about: 'About',
@@ -36,7 +38,7 @@ const TITLES: Record<SettingsSectionId, string> = {
 export function visibleSections(flags: { isAdmin?: boolean; canAdmin?: boolean }): SettingsSectionId[] {
   return SETTINGS_SECTIONS.filter(s => {
     if (s === 'access_control') return !!flags.isAdmin
-    if (s === 'shared_permissions' || s === 'banner' || s === 'orphaned_archives' || s === 'logging' || s === 'alerting' || s === 'addons') return !!flags.canAdmin
+    if (s === 'shared_permissions' || s === 'banner' || s === 'orphaned_archives' || s === 'logging' || s === 'alerting' || s === 'storage' || s === 'addons') return !!flags.canAdmin
     return true
   })
 }
@@ -108,7 +110,7 @@ export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore,
           {current === 'environments' && !settingsEnv && (
             <EnvironmentsSection isAdmin={isAdmin} canAdmin={canAdmin} restore={restore && restore.reopen !== 'orphaned_archives' && restore.reopen !== 'shared_permissions'
               && restore.reopen !== 'updates' && restore.reopen !== 'banner' && restore.reopen !== 'access_control'
-              && restore.reopen !== 'logging' && restore.reopen !== 'alerting' && restore.reopen !== 'addons' ? restore : null} onNotNow={onNotNow} />
+              && restore.reopen !== 'logging' && restore.reopen !== 'alerting' && restore.reopen !== 'storage' && restore.reopen !== 'addons' ? restore : null} onNotNow={onNotNow} />
           )}
           {current === 'environments' && settingsEnv && (
             <SyncSettingsRoute envId={settingsEnv} restore={restore} onNotNow={onNotNow} back={() => { navigateTo('environments'); setFocusHeading(true) }} />
@@ -123,6 +125,9 @@ export function SettingsPage({ section, settingsEnv, isAdmin, canAdmin, restore,
           )}
           {current === 'alerting' && (
             <SettingsGate area="settings" reopen="alerting" what="Alerting" onNotNow={onNotNow}><AlertingSection /></SettingsGate>
+          )}
+          {current === 'storage' && (
+            <SettingsGate area="settings" reopen="storage" what="Storage" onNotNow={onNotNow}><StorageSection /></SettingsGate>
           )}
           {current === 'addons' && <AddonsSection onNotNow={onNotNow} />}
           {current === 'orphaned_archives' && <OrphanedArchivesSection onNotNow={onNotNow} />}

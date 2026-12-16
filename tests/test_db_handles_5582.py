@@ -21,6 +21,27 @@ HEADERS = {"X-Nginx-Proxy-Secret": SECRET, "X-Auth-Sub": "00uADMIN", "X-Auth-Is-
 PATHS = ["/api/settings/status", "/api/audit_log", "/api/overview", "/api/access_control", "/api/environments", "/api/whoami"]
 
 
+def _handle_targets(db_path):
+    """Every open descriptor on the archive, named by what it is (db, -wal, -shm, other) with its number: for the failure message."""
+    out = []
+    if os.path.isdir("/proc/self/fd"):
+        for name in sorted(os.listdir("/proc/self/fd"), key=lambda n: int(n) if n.isdigit() else 0):
+            try:
+                target = os.readlink(f"/proc/self/fd/{name}")
+            except OSError:
+                continue
+            if target.startswith(db_path):
+                suffix = target[len(db_path):]
+                out.append(f"fd{name}={'db' if suffix == '' else suffix.lstrip('-') if suffix in ('-wal', '-shm') else 'other:' + suffix}")
+    return ", ".join(out) or "(none listed)"
+
+
+def _leak_report(db_path, handles, statuses):
+    return (f"{handles} open handles on the archive database after 300 requests (leak). Descriptors: {_handle_targets(db_path)}. "
+            f"Last request statuses: {statuses[-12:]}. Live state: {leakdump.state(os.path.dirname(db_path))}. "
+            f"Connections counted by the store: {audit_store.open_connection_count() if hasattr(audit_store, 'open_connection_count') else 'n/a'}.")
+
+
 def _handles_on(db_path):
     """Open file handles of this process whose target is the archive database or its -wal (Linux /proc, else lsof)."""
     if os.path.isdir("/proc/self/fd"):
@@ -67,8 +88,10 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
     base_conns = audit_store.open_connection_count() if hasattr(audit_store, "open_connection_count") else 0
     gc.disable()  # the leak is "only the collector frees them"; prove the fix without leaning on it
     try:
+        statuses = []
         for i in range(300):
-            requests.get(base + PATHS[i % len(PATHS)], headers=HEADERS, timeout=10)
+            r = requests.get(base + PATHS[i % len(PATHS)], headers=HEADERS, timeout=10)
+            statuses.append((PATHS[i % len(PATHS)].rsplit("/", 1)[-1], r.status_code))
         # a request thread closes its connection just after its response is sent; on a starved machine that takes longer than a fixed 0.3 s
         # (CI, 6 > 5 on Python 3.12). Wait for the handles to settle, at most 5 s: a real leak never settles, and the bound is unchanged.
         end = time.monotonic() + 5
@@ -77,7 +100,7 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
         while handles > 5 and time.monotonic() < end:
             time.sleep(0.1)
             handles = _handles_on(db_path)
-        assert handles <= 5, f"{handles} open handles on the archive database after 300 requests (leak): {leakdump.state(os.path.dirname(db_path))}"
+        assert handles <= 5, _leak_report(db_path, handles, statuses)
         if hasattr(audit_store, "open_connection_count"):
             assert audit_store.open_connection_count() <= base_conns + 3   # relative: other tests in this process may hold connections
     finally:

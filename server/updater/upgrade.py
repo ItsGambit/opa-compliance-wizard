@@ -64,7 +64,7 @@ ZONE_RE = re.compile(r"^[A-Za-z0-9_+\-/]{1,64}$")
 
 _lock = threading.RLock()
 _quiesce_until = [None]
-_PY_MIN = (3, 9, 2)
+_PY_MIN = (3, 10, 0)
 _SQLITE_MIN = (3, 35, 0)
 
 
@@ -547,17 +547,24 @@ def preflight(manifest, size, ctx, now):
     want_py = _vtuple((manifest or {}).get("min_python"), _PY_MIN)
     have_py = sys.version_info[:3]
     py_ok = have_py >= want_py
-    want_txt = ".".join(map(str, want_py[:3] if want_py[:2] == (3, 9) else want_py[:2]))
+    want_txt = ".".join(map(str, want_py[:3] if want_py[2:3] and want_py[2] else want_py[:2]))
     have_txt = ".".join(map(str, have_py))
     if py_ok:
         items.append({"id": "python", "ok": True, "text": f"Python {have_txt} ≥ {want_txt}."})
     else:
         target = ctx.get("target_version") or (manifest or {}).get("version") or "this release"
-        items.append({"id": "python", "ok": False,
+        items.append({"id": "python", "ok": False, "have": have_txt, "need": want_txt,
                       "text": f"OCW {target} needs Python {want_txt} or newer. This server has Python {have_txt}. Nothing was changed"
                               + (f", and this server keeps running {ctx['installed_version']}" if ctx.get("installed_version") else "")
                               + ". To upgrade, move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): "
                               "see Supported platforms."})
+    try:     # 5.69.0: a manifest's platform_floor (reader only; no release sets one yet)
+        from server import platform_support
+        floor_text = platform_support.floor_decline(manifest, ctx.get("target_version") or (manifest or {}).get("version") or "this release", ctx.get("installed_version"))
+    except Exception:  # noqa: BLE001  (an unreadable table never blocks an upgrade by itself)
+        floor_text = None
+    if floor_text:
+        items.append({"id": "platform", "ok": False, "text": floor_text, "have": None, "need": None})
     want_sql = _vtuple((manifest or {}).get("min_sqlite"), _SQLITE_MIN)
     have_sql = tuple(int(p) for p in sqlite3.sqlite_version.split("."))
     items.append({"id": "sqlite", "ok": have_sql >= want_sql, "text": f"SQLite {sqlite3.sqlite_version} ≥ {'.'.join(map(str, want_sql))}."
@@ -619,7 +626,7 @@ def preflight(manifest, size, ctx, now):
         act = st["activator"]
         newer = bool(act and (manifest or {}).get("activator_version") and (manifest or {}).get("activator_version") != act)
         items.append({"id": "updater", "ok": True,
-                      "text": "Updater present" + (f": ocw-updater {act}, activator {act}" if act else "") + (" (will update itself after this release verifies)" if newer else "")
+                      "text": "Updater present" + (". It will update itself after this release verifies" if newer else "")
                       + ("." if busy else ". No other upgrade in flight.")})
     else:
         items.append({"id": "updater", "ok": False, "text": st["message"]})
@@ -779,6 +786,25 @@ def write_action(action, *, correlation_id, action_id, actor, trigger_kind="app"
     with _lock:
         _quiesce_until[0] = now + QUIESCE
     return path
+
+
+_last_storage_request = [0.0]
+
+
+def request_storage_check(actor=None, now=None):
+    """5.69.0: ask the root updater to look at the storage again (the application's "Check now"). Unlike the upgrade requests it does NOT
+    pause syncs. At most one a minute; True when a request was written, False when there is no updater here or one was just sent."""
+    import time as _time
+    if _time.time() - _last_storage_request[0] < 60:
+        return False
+    try:
+        if not inbox_dir().is_dir():
+            return False
+        _write_inbox(_base_request("storage_check", new_correlation_id(), None, actor, "app", now or datetime.now(timezone.utc)))
+    except (OSError, ValueError):
+        return False
+    _last_storage_request[0] = _time.time()
+    return True
 
 
 def quiesced(now=None):

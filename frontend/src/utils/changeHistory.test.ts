@@ -34,8 +34,8 @@ describe('System Log coverage and the margin (5.67.0)', () => {
   })
   it('counts margin events apart', () => {
     expect(marginText(row())).toBeNull()
-    expect(marginText(row({ events_margin_total: 1, events_elsewhere_total: 2 }))).toBe('1 event just outside this window; 2 events that probably belong to a neighbouring change')
-    expect(marginText(row({ events_elsewhere_total: 1 }))).toBe('1 event that probably belongs to a neighbouring change')
+    expect(marginText(row({ events_margin_total: 1, events_elsewhere_total: 2 }))).toBe('1 event just outside this window; 2 events inside a neighbouring change’s window')
+    expect(marginText(row({ events_elsewhere_total: 1 }))).toBe('1 event inside a neighbouring change’s window')
   })
 })
 

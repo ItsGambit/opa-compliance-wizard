@@ -6,7 +6,7 @@
 # This file is GENERATED for each release from server/get-ocw.sh.in (tools/release.py) and published, signed, next to the
 # release. Read it before you run it: it is meant to be short and plain. What it does, in order:
 #
-#   1. checks the system (Debian 12 or newer, Ubuntu 22.04 or newer, x86-64 or ARM, systemd, Python 3.9+, SQLite 3.35+, disk);
+#   1. checks the system (Debian 12 or newer, Ubuntu 22.04 or newer, x86-64 or ARM, systemd, Python 3.10+, SQLite 3.35+, disk);
 #   2. looks for an existing install and chooses what to do (a server that already has the upgrade layout is left alone);
 #   3. downloads the release and its signature into a root-only work directory, checks for a published key revocation,
 #      and VERIFIES the signature with the verifier embedded below (Python standard library; no minisign, no packages)
@@ -32,6 +32,7 @@
 #   --dry-run                show the plan; change nothing; keep the verified release in the work directory
 #   --yes                    do not ask (fresh install: also needs --server-name and --cert/--key, --self-signed or --no-nginx)
 #   --yes-no-revocation-check  with --yes: continue although the key-revocation check could not be made
+#   --yes-unencrypted-storage  with --yes: continue although the storage for the archive is Not encrypted or OCW can't tell (5.69.0)
 #   --app-user NAME          the application's account (default ocw; created on a fresh install)
 #   --server-name HOST       the public DNS name or IP address of this server (nginx site and allowed origin)
 #   --cert FILE --key FILE   a TLS certificate and key for the nginx site     --self-signed   make a temporary self-signed one
@@ -222,7 +223,7 @@ print("py=%d.%d.%d" % sys.version_info[:3])
 print("sqlite=" + sq)
 print("venv=" + ve)
 print("sqlok=" + ("yes" if sq != "none" and tuple(int(p) for p in sq.split(".")[:3]) >= (3, 35, 0) else "no"))
-print("pyok=" + ("yes" if sys.version_info >= (3, 9, 2) else "no"))
+print("pyok=" + ("yes" if sys.version_info >= (3, 10, 0) else "no"))
 ' 2>/dev/null)" || refuse "python3 ($PY3) could not be run. Nothing was changed."
   PY_OK="" SQL_OK=""
   while IFS= read -r _line; do
@@ -237,7 +238,7 @@ print("pyok=" + ("yes" if sys.version_info >= (3, 9, 2) else "no"))
   done <<EOF
 $_facts
 EOF
-  [ -n "$PY_OK" ] || refuse "this system is $OS_NAME (Python $PY_VERSION). This installer needs Python 3.9.2 or newer (3.9.0 and 3.9.1 are not supported) and SQLite 3.35 or newer, which Ubuntu 22.04 and Debian 12 and newer have. Nothing was changed. See docs/hosting.md for a manual install on another system."
+  [ -n "$PY_OK" ] || refuse "this system has Python $PY_VERSION. OCW needs Python 3.10 or newer (Python 3.9 no longer gets security fixes) and SQLite 3.35 or newer. Nothing was changed. Use Ubuntu 24.04, or Debian 12 or newer. See docs/hosting.md for a manual install on another system."
   [ -n "$SQL_OK" ] || refuse "this system is $OS_NAME (SQLite $SQLITE_VERSION). The application needs SQLite 3.35 or newer, which is the distribution's libsqlite3 and cannot be upgraded safely by this installer. Nothing was changed. Use Debian 12+ or Ubuntu 22.04+, or see docs/hosting.md."
   NEED_VENV_PACKAGE=""
   [ -n "$VENV_OK" ] || NEED_VENV_PACKAGE=1
@@ -493,6 +494,65 @@ revocation_gate() {
   confirm "Continue without the revocation check?" || refuse "not confirmed. Nothing was changed."
 }
 
+storage_gate() { # 5.69.0: a fresh install or migration says whether the disk that will hold the archive is encrypted, before anything is written
+  STORAGE_STATUS="" STORAGE_METHOD="" STORAGE_REASON=""
+  local _mod="$REL_DIR/server/updater/root/ocw_storage.py" _out
+  say "Storage encryption"
+  if [ -n "$TESTING" ] && [ -n "${OCW_FAKE_STORAGE:-}" ]; then   # the tests choose the answer (status|method|reason); the real check is tested on its own
+    IFS='|' read -r STORAGE_STATUS STORAGE_METHOD STORAGE_REASON <<<"$OCW_FAKE_STORAGE"
+  elif [ -f "$_mod" ]; then
+    _out="$("$PY3" -I - "$_mod" "$DATA_DIR" "/etc/opa-compliance-wizard.env" 2>/dev/null <<'PY' || true
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ocw_storage", sys.argv[1])
+m = importlib.util.module_from_spec(spec); sys.modules["ocw_storage"] = m; spec.loader.exec_module(m)
+paths = {"archive": sys.argv[2], "data": sys.argv[2], "settings": sys.argv[3]}      # the worst of them is the answer
+r = m.check(paths, m.Env(), source="root")
+clean = lambda t: "".join(c for c in (t or "") if " " <= c <= "~")[:200]
+print(r["overall"]); print(clean(r.get("method"))); print(clean(r.get("reason")))
+PY
+)"
+    STORAGE_STATUS="$(printf '%s\n' "$_out" | sed -n 1p)"
+    STORAGE_METHOD="$(printf '%s\n' "$_out" | sed -n 2p)"
+    STORAGE_REASON="$(printf '%s\n' "$_out" | sed -n 3p)"
+  fi
+  case "$STORAGE_STATUS" in encrypted | not_encrypted | cant_tell) ;; *) STORAGE_STATUS="cant_tell"; STORAGE_REASON="OCW could not examine the storage" ;; esac
+  case "$STORAGE_STATUS" in
+    encrypted)
+      say "  Archive and settings ... Encrypted (${STORAGE_METHOD:-an encryption layer} under the volume holding $DATA_DIR)"
+      return 0 ;;
+    not_encrypted)
+      say "  Archive and settings ... Not encrypted"
+      say "  The archive will hold people's names, e-mail addresses and sign-in history, and the stored"
+      say "  Okta and OPA credentials. On this disk they are readable by anyone who gets the disk or a copy"
+      say "  of it. Disk encryption protects a disk that is switched off or taken away; it does not protect a"
+      say "  running server."
+      say "  To encrypt it first, stop here and see \"Storage encryption\" in the hosting guide."
+      _q="Continue on unencrypted storage?" ;;
+    *)
+      say "  Archive and settings ... Can't tell"
+      say "  $(printf '%s' "${STORAGE_REASON:-OCW could not examine the storage}" | sed -e 's/^\(.\)/\U\1/' -e 's/\.$//')."
+      say "  Encryption by the host or the cloud provider can't be seen from inside this system. If the platform"
+      say "  encrypts the disk, an administrator can record that in the app after installing (Settings > Storage)."
+      _q="Continue?" ;;
+  esac
+  if [ -n "$DRY_RUN" ]; then return 0; fi
+  if [ -n "$ASSUME_YES" ]; then
+    [ -n "$YES_UNENCRYPTED" ] || refuse "the storage for the archive is $(printf '%s' "$STORAGE_STATUS" | sed -e 's/_/ /g' -e "s/^cant tell$/can't tell/"), and --yes was given without --yes-unencrypted-storage. Nothing was changed. Encrypt the storage, or add --yes-unencrypted-storage to accept it."
+    say "     continuing (--yes-unencrypted-storage)"
+    return 0
+  fi
+  confirm "$_q" || refuse "not confirmed. Nothing was changed."
+}
+
+write_storage_acknowledgement() { # the answer, kept for the application: it records it in the audit log at its first start
+  [ -n "${STORAGE_STATUS:-}" ] && [ "$STORAGE_STATUS" != "encrypted" ] || return 0
+  [ -d "$DATA_DIR" ] || return 0
+  local _reason
+  _reason="$(printf '%s' "${STORAGE_REASON:-}" | tr -cd 'A-Za-z0-9 ,.;()_-' | cut -c1-160)"
+  printf '{"status": "%s", "reason": "%s", "at": "%s", "installer_version": "%s"}\n' "$STORAGE_STATUS" "$_reason" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$OCW_BOOTSTRAP_VERSION" \
+    | install -m 0644 -o root -g root -T /dev/stdin "$DATA_DIR/install-acknowledgement.json" 2>/dev/null || say "note: could not record the storage answer in $DATA_DIR"
+}
+
 # --- 4./5. plan, packages, hand-over ---------------------------------------------------------------------------------
 
 package_list() { # the distribution packages this install needs and does not have
@@ -608,7 +668,7 @@ main() {
     PATH="/usr/sbin:/usr/bin:/sbin:/bin"
     export PATH
   fi
-  VERSION="" FROM_DIR="" WHEELHOUSE="" ASSUME_YES="" NO_REVOCATION_CHECK="" APP_USER="" SERVER_NAME="" CERT_FILE="" KEY_FILE=""
+  VERSION="" FROM_DIR="" WHEELHOUSE="" ASSUME_YES="" NO_REVOCATION_CHECK="" YES_UNENCRYPTED="" STORAGE_STATUS="" APP_USER="" SERVER_NAME="" CERT_FILE="" KEY_FILE=""
   SELF_SIGNED="" NO_NGINX="" BACKEND_PORT="" ALLOW_OLDER="" REFRESH_UPDATER="" APPLY_NGINX="" REGEN_SECOND="" REMOVE_SUDOERS=""
   UNINSTALL="" KEEP_DATA="" note_placeholder="" PLAN_SHOWN=""
   local _show_version=""
@@ -621,6 +681,7 @@ main() {
       --dry-run) DRY_RUN=1; shift ;;
       --yes | -y) ASSUME_YES=1; shift ;;
       --yes-no-revocation-check) NO_REVOCATION_CHECK=1; shift ;;
+      --yes-unencrypted-storage) YES_UNENCRYPTED=1; shift ;;
       --app-user) [ $# -ge 2 ] || refuse "--app-user needs a name. Nothing was changed."; APP_USER="$2"; shift 2 ;;
       --server-name) [ $# -ge 2 ] || refuse "--server-name needs a name or address. Nothing was changed."; SERVER_NAME="$2"; shift 2 ;;
       --cert) [ $# -ge 2 ] || refuse "--cert needs a file. Nothing was changed."; CERT_FILE="$2"; shift 2 ;;
@@ -764,6 +825,10 @@ main() {
   if [ "${#PACKAGES[@]}" -gt 0 ]; then say "  packages from your distribution (apt-get install --no-install-recommends): ${PACKAGES[*]}"; else say "  packages: none needed"; fi
   say "  then the verified release's own installer, whose plan follows"
   say ""
+  if [ "$MODE" = "fresh" ] || [ "$MODE" = "fresh-resume" ] || [ "$MODE" = "migrate" ]; then
+    storage_gate
+    say ""
+  fi
   installer_args
   local _rc=0
   # the plan: always the release's own dry run (it validates every flag before anything is changed)
@@ -795,6 +860,7 @@ main() {
     say_err "The installer stopped (exit $_rc); its messages above say what happened and what to do. Log: $LOG_FILE"
     exit "$_rc"
   fi
+  if [ "$MODE" = "fresh" ] || [ "$MODE" = "fresh-resume" ] || [ "$MODE" = "migrate" ]; then write_storage_acknowledgement; fi
   say "Log: $LOG_FILE"
   exit 0
 }

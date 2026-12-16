@@ -267,3 +267,45 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("needs_root"):
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_storage_state(tmp_path):
+    """5.69.0: the storage status is one object per process. Every test gets its own, in its own folder (never the code folder), that
+    audits through the engine like the real one and never probes a real disk; tests of the status itself make their own."""
+    from server import storage_status
+    folder = tmp_path / "_storage_state"
+    folder.mkdir()
+
+    def audit(action, details, email=None, sub=None):
+        engine.log_audit_event(email, sub, action, details)
+
+    def quiet_env():
+        return storage_status._load_detector().Env(sys_root=str(folder), run=lambda a, t: (None, ""), platform="linux", root=False)
+
+    state = storage_status.StorageState(str(folder), lambda: {"data": str(folder)}, audit_fn=audit, env_factory=quiet_env, root_uid=None)
+    storage_status.install(state)
+    yield state
+    state.stop()
+    storage_status.install(None)
+
+
+@pytest.fixture(autouse=True)
+def _settle_history_derives():
+    """A Change history derive started in the background by one test (a refresh job, a rebuild route) must be finished before the next test starts: it would
+    otherwise run against the NEXT test's archive (the path is patched per test, the environment id is the same constant) and add a marker version halfway
+    through that test's own snapshots (tracker: test_change_history_wiring_p1, 2 == 1 on CI). Same cure as settle_background in test_refresh_job_5510."""
+    yield
+    import sys
+    import time
+    serve = sys.modules.get("server.serve")
+    if serve is None:
+        return
+    end = time.monotonic() + 15
+    while getattr(serve, "_history_derives", None) and time.monotonic() < end:
+        time.sleep(0.02)
+    left = getattr(serve, "_history_derives", None)
+    if left:
+        stuck = sorted(str(x) for x in left)
+        left.clear()                       # do not make every later test in this worker wait 15 s again
+        pytest.fail("a Change history derive was still running 15 s after the test ended (environment ids: %s)" % ", ".join(stuck), pytrace=False)

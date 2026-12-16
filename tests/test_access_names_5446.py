@@ -102,7 +102,7 @@ def _dbacct(aid, name, conn="c1"):
 
 
 def _dbsel(conns, *conds):
-    return {"database_connections": [{"id": c, "name": "n"} for c in conns],
+    return {"_type": "database", "database_connections": [{"id": c, "name": "n", "type": "mysql"} for c in conns],
             "database_accounts": [{"account_name_format": f, "value": v} for f, v in conds]}
 
 
@@ -140,7 +140,7 @@ def _ad_rule(selector):
 
 def test_ad_shared_accounts_named_in_the_rule_become_named_rows_and_the_rest_is_one_not_named_row():
     out = _resolve(_ad_rule({"shared_accounts": {
-        "specific_accounts": [{"account_name": "shared_admin"}, {"shared_account": {"id": "x", "name": "shared_other"}}],
+        "specific_accounts": [{"account_name": "shared_admin"}, {"account_name": "shared_other", "account_sid": "S-1-5-21-1-2-3-1002", "domain": "example.test"}],
         "by_domain": ["example.test"]}}), _namer(ad=AD_ACCOUNTS))
     assert [(r["kind"], r.get("name")) for r in out[:2]] == [("resolved", "shared_admin"), ("resolved", "shared_other")]
     assert out[0]["id"] == "d2" and out[0]["name_unique"] is True and out[1]["id"] == "shared:shared_other"
@@ -174,7 +174,7 @@ SERVERS = [
 
 
 def _label_sel(**labels):
-    return {"server_selector": {"labels": labels}, "account_selector_type": "none", "account_selector": {"_type": "none"}}
+    return {"_type": "server_label", "server_selector": {"labels": labels}, "account_selector_type": "none", "account_selector": {"_type": "none"}}
 
 
 def _server_rule(selector):

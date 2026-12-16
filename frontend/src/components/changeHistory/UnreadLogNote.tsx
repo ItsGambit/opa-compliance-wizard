@@ -17,7 +17,7 @@ export function UnreadLogNote({ rows, running, onSync }: { rows: Pick<HistoryRow
   return (
     <Note tone="info" role="status">
       <strong>The System Log has been read up to <ReadUntil iso={note.readUntil} />.</strong>{' '}
-      {note.none ? 'The changes after that time show “Not read yet” instead of their events.' : 'Some changes end after that time, so the events listed for them may be incomplete.'}
+      {note.none ? 'The changes after that time show “Not read yet” instead of their events.' : 'Some changes end after that time; events after it are not in the archive yet.'}
       <div className="mt-2">
         <button type="button" className="btn-secondary" onClick={onSync} disabled={running}>
           {running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />} {running ? 'Syncing the System Log…' : 'Sync the System Log now'}

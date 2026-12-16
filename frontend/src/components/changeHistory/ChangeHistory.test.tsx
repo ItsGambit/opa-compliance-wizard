@@ -89,7 +89,7 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     expect(screen.queryByRole('button', { name: 'Sync the System Log now' })).toBeNull()
   })
 
-  it('labels margin events and the one that probably belongs to another change, and counts only the window', async () => {
+  it('labels margin events and the one inside another change’s window, and counts only the window', async () => {
     mocked(fetchChangeHistoryObject).mockResolvedValue(objectResponse({ versions: [version({ version_id: 3, number: 3, events_total: 1, events_margin_total: 1, events_elsewhere_total: 1, events: [
       { uuid: 'in', event_type: 'policy.rule.add', published: '2026-12-09T17:14:00.000Z', actor: 'Morgan Lee', actor_login: 'morgan.lee@example.com', outcome: 'SUCCESS', position: 'in_window' },
       { uuid: 'after', event_type: 'policy.rule.update', published: '2026-12-10T14:04:00.000Z', actor: null, actor_login: 'a@example.com', outcome: 'SUCCESS', position: 'margin_after' },
@@ -98,7 +98,7 @@ describe('the System Log coverage and the event margin (5.67.0)', () => {
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstVPN0000000000001' } }} navigate={vi.fn()} />)
     expect(await screen.findByText('1 event names this policy in this window, by one person.')).toBeTruthy()
     expect(screen.getByText('Just after this window')).toBeTruthy()
-    expect(screen.getByText('Probably belongs to v2')).toBeTruthy()
+    expect(screen.getByText('Inside v2’s window')).toBeTruthy()
     expect(screen.getByText(/Events up to 5 minutes outside the window are listed too/)).toBeTruthy()
   })
 })
@@ -176,7 +176,7 @@ describe('the feed', () => {
     fireEvent.click(button)
     fireEvent.click(await screen.findByRole('menuitem', { name: 'What is in an export' }))
     const dialog = await screen.findByRole('dialog', { name: 'What is in an export' })
-    expect(within(dialog).getByText(/Files are not encrypted/)).toBeTruthy()
+    expect(within(dialog).getByText(/Files are not encrypted, and the JSON file holds people's names and logins/)).toBeTruthy()
     fireEvent.keyDown(dialog, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -259,7 +259,17 @@ describe('one object', () => {
   it('says an unknown object is not in the history', async () => {
     mocked(fetchChangeHistoryObject).mockRejectedValue(Object.assign(new Error('That object is not in the change history.'), { status: 404 }))
     renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstNOSUCH' } }} navigate={vi.fn()} />)
-    expect((await screen.findByRole('alert')).textContent).toContain('That object is not in the change history.')
+    const text = (await screen.findByRole('alert')).textContent
+    expect(text).toContain('That object is not in the change history.')
+    expect(text).toContain('It is older than the history OCW keeps, or in another environment.')     // a not-found answer only
+  })
+
+  it('does not state that cause for a server or network error', async () => {
+    mocked(fetchChangeHistoryObject).mockRejectedValue(Object.assign(new Error('The server could not answer.'), { status: 500 }))
+    renderWithClient(<ChangeHistoryPage history={{ ...EMPTY_HISTORY_ROUTE, object: { type: 'okta_policy', id: 'rstNOSUCH' } }} navigate={vi.fn()} />)
+    const text = (await screen.findByRole('alert')).textContent
+    expect(text).toContain('The server could not answer.')
+    expect(text).not.toContain('older than the history OCW keeps')
   })
 })
 

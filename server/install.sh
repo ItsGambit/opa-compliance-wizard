@@ -110,6 +110,11 @@ OCW_INSTALL_SH_REQUIRED_SINCE="5.67.0"
 # state, with the hash of exactly these bytes, that no operator is needed (NO_OPERATOR_ACTION); the build stops otherwise.
 OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 : "$OCW_INSTALL_SH_OPERATOR_SINCE"
+# 5.69.0: this release's install.sh and get-ocw.sh.in changes (the storage encryption prompt for a fresh install, deleting the install-time copy of the settings
+# file) matter only to a fresh install or migration; an existing server gets the root storage check through the updater's own refresh. No operator is needed.
+# (read by tools/release.py, not by this script)
+# shellcheck disable=SC2034
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="c5cebccf71dd2e7b19c64578624dd1ebbacc07509fa624afa550614d952f1781"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -426,7 +431,7 @@ case "$PY3" in
   /usr/bin/* | /usr/local/bin/* | /bin/* | /opt/*) ;;
   *) [ -n "$TESTING" ] || die "python3 resolves to $PY3, which is not a system location; root runs the updater with it" ;;
 esac
-"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9, 2) else 1)' || die "Python 3.9.2 or newer is required (3.9.0 and 3.9.1 are not supported)"
+"$PY3" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10, 0) else 1)' || die "This system has Python $("$PY3" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'). OCW needs Python 3.10 or newer (Python 3.9 no longer gets security fixes). Nothing was changed. Use Ubuntu 24.04, or Debian 12 or newer"
 
 # --- discover the situation (read-only) -------------------------------------------------------------------
 
@@ -1314,8 +1319,11 @@ PY
   done
   [ -n "$_ok" ] || restore_migration
   note "    all units are active and the application answers as $VERSION"
+  # 5.69.0: the copy of the settings file held the password that opens the stored credentials; it was only there to undo a failed migration,
+  # and the migration worked, so it goes now (the unit backups stay)
+  rm -f -- "$BACKUP_DIR/$(basename -- "$ENV_FILE")"
   note "    the old directory $LEGACY_DIR is untouched except that its data files were renamed *.migrated-$STAMP;"
-  note "    delete it yourself when you are satisfied. Unit/env backups are in $BACKUP_DIR."
+  note "    delete it yourself when you are satisfied. Unit backups are in $BACKUP_DIR (the copy of the settings file was deleted: the install worked)."
 elif [ "$MODE" = "fresh" ]; then
   ln -sfn "releases/$VERSION" "$OPT_DIR/current"
 fi

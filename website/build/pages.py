@@ -278,7 +278,7 @@ WAYS = f"""<div class="ways">
     <h3 id="way-c">On your computer</h3>
     <p>For one person who wants to try it, build reports, or prepare evidence for an audit.</p>
     <dl>
-      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.9.2 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
+      <div><dt>You need</dt><dd>Windows, macOS or Linux, Python 3.10 or newer, a browser, and five values from your OPA and Okta administrators.</dd></div>
       <div><dt>Daily sync</dt><dd>Runs only while the tool is open and the computer is awake. It catches up the next time you open it.</dd></div>
       <div><dt>Sign-in</dt><dd>None. It listens on your computer only.</dd></div>
       <div><dt>Time</dt><dd>About 15 minutes of your work, plus the first sync.</dd></div>
@@ -667,8 +667,8 @@ def guide_body(g, prev, nxt):
 
 def _plat_rows():
     rows = [
-        ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "OCW drops Python 3.9 in the next release. If <code>python3 --version</code> shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04."),
-        ("Debian 11", "31 August 2026", "End of Debian LTS.", 'Not supported. Move to Debian 12 or newer.'),
+        ("Python 3.9", "31 October 2025", "The Python project's security fixes ended.", "OCW has not supported Python 3.9 since OCW 5.69.0: the upgrade declines on it. If <code>python3 --version</code> shows 3.9, you are affected: that is the Mac's built-in Python, Debian 11 servers, Red Hat family 9 hand installs and older python.org installs. Install Python 3.11 or newer; for a server, move to Debian 12 or newer or Ubuntu 24.04."),
+        ("Debian 11", "31 August 2026", "End of Debian LTS.", 'Not supported. Move to Debian 12 or newer. Debian 11 also cannot run OCW 5.68.0 or later for another reason: its SQLite is 3.34 and OCW needs 3.35, so both refuse it.'),
         ("Python 3.10, on Ubuntu 22.04 only", "May 2027", "Standard support ends.", "Python 3.10 anywhere else, such as a python.org install, is not supported: the Python project's security fixes ended on 1 October 2026. Install Python 3.11 or newer. On Ubuntu 22.04 the warning starts in March 2027. Support is removed in the first release after that. From then on the minimums are Python 3.11, Ubuntu 24.04 and Debian 12."),
         ("Debian 12", "30 June 2028", "End of Debian LTS.", ""),
         ("Ubuntu 24.04", "May 2029", "Standard support ends.", ""),
@@ -857,7 +857,7 @@ install = f"""
 <section class="sec sec-alt" id="computer" aria-labelledby="i-computer">
   <div class="wrap">
     <div class="split-head"><h2 id="i-computer">On your computer</h2><p>About 15 minutes of your work, plus the first sync.</p></div>
-    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.9.2 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
+    <p class="dim narrow mb-36">You need Windows 11, macOS or Linux, Python 3.10 or newer, and a browser. Node.js is not needed. On Windows, use <code>py -3</code> in place of <code>python3</code>.</p>
     <ol class="steps narrow measure-wide">
       <li><h3>Download the release file and unpack it</h3>
         <p>Download the release file. Do not use GitHub's green Code button or the "Source code" files: they have no finished web pages and would need Node.js to build them.</p>

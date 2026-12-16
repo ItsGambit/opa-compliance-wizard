@@ -3,7 +3,7 @@
 Every release is signed. An upgrade checks the signature against keys your install already trusts, **before** it unpacks
 anything, and refuses a file that is unsigned, altered, older than what you run, or built for another version. Your data is
 backed up first, the archive is checked again after the old version stops, and a server rolls back by itself if the new version does
-not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked. From the next release the upgrade declines on an operating system or Python that is no longer supported. Until then, see [Supported platforms](supported-platforms.md) and move a server before its cutoff.
+not come up healthy. Every upgrade writes a plain-language [report](#read-the-upgrade-report) of what it did and what it checked. Since 5.69.0 the upgrade declines on a Python that is no longer supported (Python 3.9), before it changes anything; a later release will decline on an operating system the same way. See [Supported platforms](supported-platforms.md) and move a server before its cutoff.
 
 Find your case:
 
@@ -262,9 +262,16 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 - The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
   named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
 
+### A server on Python 3.9 (5.69.0)
+
+**On a computer (the desktop launcher).** If the project's `.venv` was made with Python 3.9, the launcher no longer reuses it: it moves it to `.venv-py3.9-old` and builds a new one with the Python it is running under (install Python 3.10 or newer first). The archive and settings next to it are not touched.
+
+**On a server.** 
+OCW 5.69.0 needs Python 3.10 or newer. **From the web Updates page, a server that runs 5.68.0 declines the upgrade on Python 3.9** with "OCW 5.69.0 needs Python 3.10 or newer. This server has Python 3.9.x. Nothing was changed", and the installed release keeps running. From the command line on such a server, `sudo ocw-updater stage` or `sudo ocw-updater apply 5.69.0` stops while building the new Python environment (a pip error, exit code 2) before anything is backed up or switched, so the server keeps running 5.68.0; the 5.68.0 updater has no Python check of its own, so the message is pip's, not a plain sentence. This was seen in a lab run. The 5.69.0 installers refuse Python 3.9 in plain words. To upgrade, move OCW to a server on Ubuntu 24.04, or Debian 12 or newer, as [Supported platforms](supported-platforms.md#move-a-server-to-a-supported-release) describes.
+
 ### Upgrading a Python 3.9 or 3.10 server (Ubuntu 22.04) to 5.63.0
 
-On Python 3.9 or 3.10 (Ubuntu 22.04, Debian 11) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the
+On Python 3.9 or 3.10 (Ubuntu 22.04) an in-app upgrade could not finish before 5.63.0: the new release's Python environment was linked to the
 running one, the link pointed at itself after the switch, the service failed to start and the upgrade was rolled back. 5.63.0 fixes this, **but the
 staging step of the upgrade into 5.63.0 is run by the version you have installed, so the fix only helps upgrades from 5.63.0 on.** Servers on Python
 3.11 or newer (Ubuntu 24.04, Debian 12 and 13) are not affected and need nothing. To check, on the server:
@@ -684,7 +691,7 @@ User-Agent only if you opt in: `python -m server.updater share-version on`.
 On a computer with internet access, download from the release page the three files (`ocw-<version>.tar.gz`,
 `ocw-<version>.tar.gz.minisig`, `manifest.json`), or, **when the release has one**, the offline bundle
 `ocw-<version>-offline.tar.gz` with its `.sha256`. The bundle is the same signed release plus the hash-pinned Python packages for
-Windows, macOS (Apple silicon) and Linux (x86-64 and ARM) on Python 3.9 to 3.14 (Linux needs a recent glibc: Debian 12 and Ubuntu 22.04 qualify; Alpine and Intel Macs
+Windows, macOS (Apple silicon) and Linux (x86-64 and ARM) on Python 3.10 to 3.14 (Linux needs a recent glibc: Debian 12 and Ubuntu 22.04 qualify; Alpine and Intel Macs
 are not covered). The maintainers attach a bundle only to releases they built one for, so look at the release's **Assets** first.
 Carry the files over on removable media. The bundle carries no signature of its own and needs none: the release inside it is verified
 like any other, and `pip` refuses any package whose sha256 is not in that release's signed `requirements.lock`.

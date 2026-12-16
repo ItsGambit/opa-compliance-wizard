@@ -34,8 +34,7 @@ MINUTE_S = 60
 QUARTER_S = 15 * 60
 LOOP_WAIT_S = 5.0
 SCHEDULER_POLL_S = 300                      # serve.SCHEDULER_POLL_INTERVAL_SECS (passed in by serve.py)
-MIN_PYTHON = (3, 9, 2)  # 3.9.0 and 3.9.1 are refused (no supported cryptography release)
-NOTE_PYTHON = (3, 9)  # the oldest minor line, supported with a note
+MIN_PYTHON = (3, 10, 0)  # 5.69.0: Python 3.9 stopped getting security fixes on 31 October 2025
 TESTED_PYTHON_MAX = (3, 14)
 MIN_SQLITE = (3, 35, 0)
 BUILD_EPOCH = 1764547200                    # 2025-12-01: a clock before this is not sane
@@ -57,7 +56,7 @@ LOCK_CLEAR_S = 120                          # a lock failure this old, with the 
 RANK = {"ok": 0, "off": -1, "unknown": 1, "warning": 2, "critical": 3}
 
 SECTIONS = (
-    ("process", "Process"), ("database", "Archive database"), ("disk", "Disk"), ("jobs", "Background jobs"),
+    ("process", "Process"), ("database", "Archive database"), ("disk", "Disk"), ("storage", "Storage"), ("jobs", "Background jobs"),
     ("integrations", "Okta and OPA connections"), ("updater", "Updater"), ("time", "Time"), ("runtime", "Runtime"),
     ("alerting", "Alerting"), ("last_restart", "Last restart"),
 )
@@ -272,6 +271,11 @@ class HealthMonitor(object):
         self._providers[name] = fn
         if name in gauges.GAUGE_NAMES:
             self.sampler.register(name, fn)
+        if name == "storage":
+            try:
+                self._eval_storage(self.clock())
+            except Exception:
+                pass
         if name == "alerting":
             # The alert manager registers after the first self-check has run; without this the page said "Alert channels: Off"
             # for up to 15 minutes after every restart (the lab found it). Evaluate it now instead of at the next 15-minute tier.
@@ -1132,6 +1136,7 @@ class HealthMonitor(object):
         self._set("disk.logs_folder", "Logs folder", "disk", "ok", "%s of %d MB" % (_size(total), cap), now=now)
         self._eval_updater(now)
         self._eval_runtime(now)
+        self._eval_storage(now)
         self._eval_alerting(now)
         self._eval_last_restart(now)
 
@@ -1392,12 +1397,9 @@ class HealthMonitor(object):
         pv = sys.version_info[:3]
         pstr = ".".join(map(str, pv))
         if pv < MIN_PYTHON:
-            self._set("runtime.python", "Python", "runtime", "critical", "%s, older than the minimum (3.9.2)" % pstr, TODO["python"], now)
+            self._set("runtime.python", "Python", "runtime", "critical", "%s, older than the minimum (3.10)" % pstr, TODO["python"], now)
         elif pv[:2] > TESTED_PYTHON_MAX:
             self._set("runtime.python", "Python", "runtime", "warning", "%s, newer than this release was tested on" % pstr, TODO["python"], now)
-        elif pv[:2] == NOTE_PYTHON:
-            # D-13: the tested minimum, past its makers' support: OK with a note
-            self._set("runtime.python", "Python", "runtime", "ok", "%s, supported (the oldest supported version; plan to upgrade it)" % pstr, now=now)
         else:
             self._set("runtime.python", "Python", "runtime", "ok", "%s, supported" % pstr, now=now)
         sv = sqlite3.sqlite_version_info
@@ -1406,6 +1408,31 @@ class HealthMonitor(object):
             self._set("runtime.sqlite", "SQLite", "runtime", "critical", "%s, older than the minimum" % sstr, TODO["python"], now)
         else:
             self._set("runtime.sqlite", "SQLite", "runtime", "ok", "%s, supported" % sstr, now=now)
+        self._eval_platform(now)
+
+    def _eval_platform(self, now):
+        """5.69.0: the operating system and Python against their makers' end dates (server/platform_support.json, shipped, never fetched)."""
+        from server import platform_support
+        try:
+            state, reading, todo = platform_support.evaluate(datetime.fromtimestamp(now, timezone.utc).date())
+        except Exception:
+            return
+        self._set("runtime.platform", "Platform support", "runtime", state, reading, todo, now)
+
+    # -- storage encryption (5.69.0): the items come from the storage state (server/storage_status.py)
+    def _eval_storage(self, now):
+        items = self._provider("storage")
+        if not items:
+            return
+        keep = set()
+        for it in items:
+            keep.add(it["key"])
+            self._set(it["key"], it["label"], "storage", it["state"], it["reading"], it.get("what_to_do"), now)
+        with self._lock:                                  # the requirement item disappears when the requirement is turned off
+            for key in [k for k in self._items if k.startswith("storage.") and k not in keep]:
+                self._items.pop(key, None)
+                if key in self._order:
+                    self._order.remove(key)
 
     # -- alerting and last restart
     def _eval_alerting(self, now):

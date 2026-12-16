@@ -14,6 +14,7 @@ import { Table, TD, TH } from '../ui/DataTable'
 import { PageHeader } from '../ui/PageHeader'
 import { Sparkline } from '../ui/Sparkline'
 import { StatusWord } from '../ui/StatusWord'
+import { StorageDetail } from './StorageDetail'
 
 const TREND_WORD = { rising: 'Rising', steady: 'Steady', falling: 'Falling' } as const
 
@@ -29,9 +30,9 @@ function ItemRow({ item }: { item: HealthItem }) {
   const link = logsLinkFor(item.logs_filter)
   const showTodo = item.state !== 'ok' && item.state !== 'off' && item.what_to_do
   return (
-    <tr className="border-t border-border-sub align-top first:border-t-0">
-      <th scope="row" className="w-56 px-3.5 py-3 text-left align-top text-sm font-semibold text-text">{item.label}</th>
-      <td className="w-36 px-3.5 py-3 align-top"><StatusWord state={item.state} /></td>
+    <tr className="border-t border-border-sub align-top first:border-t-0 max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2">
+      <th scope="row" className="w-56 px-3.5 py-3 text-left align-top text-sm font-semibold text-text max-sm:w-auto max-sm:py-0">{item.label}</th>
+      <td className="w-36 px-3.5 py-3 align-top max-sm:w-auto max-sm:py-0"><StatusWord state={item.state} /></td>
       <TD keep>
         <div className="text-text">{item.reading}</div>
         <div className="mt-0.5 text-[0.8125rem] text-text-dim @min-[760px]:hidden">
@@ -52,6 +53,7 @@ function ItemRow({ item }: { item: HealthItem }) {
         {showTodo && (
           <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
+        {item.key === 'storage.encryption' && <StorageDetail />}
         {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline">View in Logs</a>}
       </TD>
       <TD>
@@ -69,7 +71,7 @@ function Section({ section }: { section: HealthSection }) {
   const table = (
     <Table caption={`${section.label}: items, status, reading and what to do`} compact="hide">
       <thead>
-        <tr><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
+        <tr className="max-sm:sr-only"><TH keep>Item</TH><TH keep>Status</TH><TH keep>Reading</TH><TH>Last checked</TH></tr>
       </thead>
       <tbody>{items.map(item => <ItemRow key={item.key} item={item} />)}</tbody>
     </Table>
@@ -122,6 +124,30 @@ function NeedsAttention({ health }: { health: SystemHealth }) {
             </li>
           )
         })}
+      </ul>
+    </section>
+  )
+}
+
+/** "Worth checking" (5.69.0): items OCW cannot see into (Unknown) that have something to do. Not amber and not counted as a warning: nothing is wrong that OCW has found,
+ * but it is a question the operator may want answered, and it must not be lost now that Unknown does not appear in "Needs attention". */
+function WorthChecking({ health }: { health: SystemHealth }) {
+  const rows = (health.sections ?? []).flatMap(s => (s.items ?? []).filter(i => i.state === 'unknown' && i.what_to_do).map(i => ({ section: s.label, item: i })))
+  if (rows.length === 0) return null
+  return (
+    <section aria-labelledby="health-worth-checking" data-testid="health-worth-checking" className="card flex flex-col gap-2 p-4">
+      <h2 id="health-worth-checking" className="m-0 text-[1.0625rem] font-semibold text-text">Worth checking</h2>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {rows.map(({ section, item }) => (
+          <li key={`${section}-${item.key}`} className="flex flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <StatusWord state={item.state} />
+              <span className="text-sm font-semibold text-text">{section}: {item.label}</span>
+              <span className="text-sm text-text-dim">{item.reading}</span>
+            </div>
+            <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
+          </li>
+        ))}
       </ul>
     </section>
   )
@@ -189,6 +215,7 @@ export function HealthPage() {
           </div>
 
           <NeedsAttention health={health} />
+          <WorthChecking health={health} />
 
           {(health.sections ?? []).filter(s => s.key !== 'last_restart' || (s.items ?? []).length > 0).map(s => <Section key={s.key} section={s} />)}
 

@@ -429,12 +429,20 @@ def _methodology_text(report_key, entry):
     )
 
 
+_NO_STORAGE = {"status": "Can't tell", "source": "OCW had no storage reading when this package was built. No administrator has recorded platform encryption.",
+               "note": ("This shows the state when the package was built, not over the whole period. Disk encryption protects stored data on a disk "
+                        "that is switched off, removed or copied; it does not protect data on a running system. This is a statement by the "
+                        "application, not something the checking program in this package checks."),
+               "manifest": {"status": "cant_tell", "detected_status": "cant_tell", "method": None, "checked_at": None, "source": None, "declared": False,
+                            "declared_at": None, "review_by": None}}
+
+
 def _csv_bytes(header, rows):
     return b"".join(core.csv_line(r) for r in [header] + rows)
 
 
 def build_package(dest_path, environment_id, environment_name, period, *, builder, app_version, gaps_acknowledged,
-                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True):
+                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True, storage=None):
     """Writes the package to `dest_path` (created owner-only, must not exist) and returns a result dict:
     {sha256, bytes, chain_head, events, report_rows, controls, files, coverage_pct, gap_days, ...}. Raises PackageError
     on a refusal (no coverage, unacknowledged gaps, an archive whose own chain check fails, no space, size limit) and
@@ -492,6 +500,9 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "DAYS_GAP": c[core.DAY_NOT_COVERED], "DAYS_BEFORE": c[core.DAY_BEFORE_ARCHIVE], "DAYS_AFTER": c[core.DAY_AFTER_DATA_AS_OF],
                 "GAP_TEXT": gap_text, "MATRIX_ROWS": matrix_rows, "VERIFIER_SHA256": verifier_sha,
                 "ACCESS_RULES_TEXT": _access_rules_text(snap.access_naming_versions()),
+                "STORAGE_STATUS": ascii_text((storage or _NO_STORAGE)["status"], 200, "Can't tell"),
+                "STORAGE_SOURCE": ascii_text((storage or _NO_STORAGE)["source"], 1200, ""),
+                "STORAGE_NOTE": ascii_text((storage or _NO_STORAGE)["note"], 800, ""),
             }, escape=True, trusted=("MATRIX_ROWS",))
             readme = _fill(_template("README-FOR-AUDITORS.txt"), tokens)
             reads = _template("what-this-tool-reads.txt")
@@ -568,6 +579,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "curated_event_types": list(snap.curated_event_types),
                 "change_history_event_types": list(snap.change_history_event_types),   # 5.65.0, additive: older verifiers ignore it
                 "period_manifest_ids": snap.period_manifest_ids(),
+                "storage": (storage or _NO_STORAGE)["manifest"],        # 5.69.0, additive: older verifiers ignore it; a statement, not evidence
             }
             writer.add_bytes("package-manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))
             result = {

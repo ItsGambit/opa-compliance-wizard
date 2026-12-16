@@ -966,7 +966,7 @@ def test_a_release_that_needs_a_newer_python_is_declined_before_anything_changes
     tar = make_release_tar(world.rel.dir / "ocw-5.50.0.tar.gz", "5.50.0", world.rel.kl, manifest_over={"min_python": "3.10.0"})
     sig = sign_release(tar, world.rel.key, "5.50.0")
     out = refused(world, 2, "--from-file", str(tar), str(sig), "--confirm", "5.50.0")
-    assert "OCW 5.50.0 needs Python 3.10.0 or newer. This computer runs Python 3.9.6." in out
+    assert "OCW 5.50.0 needs Python 3.10 or newer. This computer runs Python 3.9.6." in out
     assert f"Nothing was changed, and this computer keeps running {OLD}." in out and "python.org" in out
 
 

@@ -108,7 +108,7 @@ REASONS = {"request_invalid", "request_replayed", "request_stale", "signature_in
            "version_failed_before", "in_flight", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
            "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "bad_trust", "internal_error", "needs_install_sh",
            "confirm_required", "rollback_unavailable", "no_backup", "action_unsupported", "prune_refused", "target_changed",
-           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed",
+           "needs_operator", "archive_damaged", "archive_restored", "app_start_failed", "python_too_old", "platform_too_old",
            # 5.62.0: add-ons (a package that is missing for the new version, or one that is not what it should be)
            "addon_unavailable", "file_not_allowed", "unknown_addon",
            # updater self-refresh: an interrupted or unreadable refresh pauses apply and stage until it is dealt with
@@ -176,6 +176,10 @@ REASON_TEXT = {
                         "Run `sudo ocw-updater refresh-updater --recover`, then try again. `sudo ocw-updater status` still works."),
     "unknown_addon": ("That is not an add-on this version knows.", "Check the name (`sudo ocw-updater addon status`)."),
     "bad_artifact": ("The release archive is not in the expected shape.", "Download the release again."),
+    "python_too_old": ("This server's Python is older than the new release needs, so the upgrade did not start and the installed release keeps running.",
+                       "Move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): see Supported platforms."),
+    "platform_too_old": ("This server's operating system is older than the new release needs, so the upgrade did not start and the installed release keeps running.",
+                         "Move OCW to a server with a supported system (Ubuntu 24.04, or Debian 12 or newer): see Supported platforms."),
     "disk_space": ("There was not enough free disk space.", "Free some space (" + STATUS_STEP + " lists the backups directory), then request again."),
     "sync_in_progress": ("A refresh was still running after 10 minutes.", "Try again when it finishes (the Overview shows its progress)."),
     "pip_failed": ("The Python packages could not be installed.", "It is usually a network or Python version problem. " + BUNDLE_STEP),
@@ -288,10 +292,10 @@ def describe_reason(code, result=None, detail=None, installed=None, switched=Fal
 
 # What the web application may ask for through the request inbox (5.48.0). Each is advisory: the application has checked the
 # administrator's step-up approval, root re-validates everything here. Scheduling stays in the application (it never sends a time).
-APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle")
+APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle", "storage_check")
 _COMMON_FIELDS = {"schema", "action", "correlation_id", "requested_at", "action_id", "origin", "actor", "trigger_kind", "_file"}
 _ACTION_FIELDS = {"apply": {"version", "sha256", "not_before", "entered"}, "rollback": {"confirm"}, "restore": {"confirm", "backup"},
-                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}}
+                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}, "storage_check": set()}
 _STR_LIMITS = {"actor": 120, "trigger_kind": 80, "entered": 80, "origin": 8, "confirm": 16, "not_before": 24, "requested_at": 24}
 ROLLBACK_WINDOW = 24 * 3600
 QUIESCE_SECONDS = 600
@@ -1664,6 +1668,7 @@ class Updater:
         ver = req["version"]
         trust = self._trust()
         self.begin("validated")
+        self.st["origin"] = req.get("origin")
         installed = installed_version(c)
         if not installed:
             raise StepFailed("internal_error", "cannot read the installed version", "validated")
@@ -1696,12 +1701,15 @@ class Updater:
         manifest = info["manifest"]
         self.st["manifest"] = {k: manifest.get(k) for k in ("version", "min_upgrade_from", "migrations",
                                                          "downtime_estimate_seconds", "nginx_template_changed", "expected_schema_version",
-                                                         "migration_time_estimate_seconds", "nginx_change_required", "requires_install_sh", "install_sh_min_version") if k in manifest}
+                                                         "migration_time_estimate_seconds", "nginx_change_required", "requires_install_sh", "install_sh_min_version",
+                                                         "min_python", "platform_floor") if k in manifest}
         self.st["downtime_estimate_seconds"] = manifest.get("downtime_estimate_seconds") or 60
         # recorded before any later check can refuse the release: the signature WAS verified, and the report must say so
         self.st["signed_by"] = info["key_id"]
         self.st["sha256"] = info["sha256"]
         self.check_install_sh(manifest, ver)
+        self.check_python_floor(ver, "validated")        # 5.69.0: refused before the release is moved into releases/ (review M6)
+        self.check_platform_floor(ver, "validated")
         self._adoption = (info["adoption"], info["candidate_keys"])
         root = self.take_staged(ver)
         # The tree is now under releases/ (a directory only root can write): take it away from the staging account
@@ -2019,8 +2027,91 @@ class Updater:
                 log("WARN", f"could not write the audit entry: {exc.strerror}")
         return found
 
+    def venv_python(self, ver):
+        """The (major, minor, micro) of the interpreter the target release's environment uses (its pyvenv.cfg: the staged one, else the
+        installed one), or None when neither can be read."""
+        c = self.cfg
+        for base in (os.path.join(c.staging, ver or "", ".venv"), os.path.join(c.releases, ver or "", ".venv"), os.path.join(c.opt, "current", ".venv")):
+            try:
+                with open(os.path.join(base, "pyvenv.cfg"), "r", encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(16384)
+            except OSError:
+                continue
+            for line in text.splitlines():
+                key, sep, value = line.partition("=")
+                m = re.match(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?", value) if sep and key.strip() in ("version", "version_info") else None
+                if m:
+                    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+        return None
+
+    def check_python_floor(self, ver=None, step="preflight"):
+        """5.69.0 (tracker #191): the release's manifest says which Python it needs (min_python). Before anything is backed up or changed,
+        refuse with the same plain words as the web and desktop upgrades. Nothing is changed. The version comes from the environment's
+        own pyvenv.cfg; when it cannot be read there is nothing to compare, and the later steps stop a broken environment as before."""
+        want = self.st["manifest"].get("min_python")
+        m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?$", want or "")
+        ver = ver or self.st.get("version_to")
+        have = self.venv_python(ver)
+        if not m or have is None:
+            return
+        need = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+        if have >= need:
+            return
+        want_txt = ".".join(map(str, need[:3] if need[2] else need[:2]))
+        have_txt = ".".join(map(str, have))
+        target = ver or "this release"
+        text = (f"OCW {target} needs Python {want_txt} or newer. This server has Python {have_txt}. Nothing was changed, and this server keeps "
+                f"running {self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a server with a supported system "
+                f"(Ubuntu 24.04, or Debian 12 or newer): see Supported platforms.")
+        try:
+            self.audit("upgrade.declined_platform", {"target": target, "have": have_txt, "need": want_txt, "path": "web" if self.st.get("origin") == "app" else "cli"})
+        except Exception:  # noqa: BLE001  (the refusal matters more than its audit line)
+            pass
+        raise StepFailed("python_too_old", text, step, {"have": have_txt, "need": want_txt})
+
+    @staticmethod
+    def os_release():
+        try:
+            with open("/etc/os-release", encoding="utf-8", errors="replace") as fh:
+                kv = dict(line.split("=", 1) for line in fh.read(8192).splitlines() if "=" in line)
+        except OSError:
+            return None, None
+        return kv.get("ID", "").strip().strip("\"'").lower() or None, kv.get("VERSION_ID", "").strip().strip("\"'") or None
+
+    def check_platform_floor(self, ver=None, step="preflight"):
+        """5.69.0 (review L2): the manifest's platform_floor ({"ubuntu": "24.04", "debian": "12"}) is enforced by root too, before anything is changed.
+        A system the floor does not name, or a floor this cannot read, is not refused here."""
+        floor = self.st["manifest"].get("platform_floor")
+        if not isinstance(floor, dict) or not floor:
+            return
+        os_id, os_ver = self.os_release()
+        want = floor.get(os_id)
+        if not (isinstance(want, str) and os_ver):
+            return
+        try:
+            need_t, have_t = tuple(int(x) for x in want.split(".")), tuple(int(x) for x in os_ver.split("."))
+        except ValueError:
+            return
+        if have_t >= need_t:
+            return
+        named = ", or ".join(f"{ {'ubuntu': 'Ubuntu', 'debian': 'Debian'}.get(k, str(k).title()) } {v} or newer" for k, v in sorted(floor.items(), key=lambda kv: kv[0] != "ubuntu") if isinstance(v, str))
+        target = ver or "this release"
+        text = (f"OCW {target} needs {named}. This server runs {os_id.title()} {os_ver}. Nothing was changed, and this server keeps running "
+                f"{self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a supported system: see Supported platforms.")
+        try:
+            self.audit("upgrade.declined_platform", {"target": target, "have": os_ver, "need": want, "path": "web" if self.st.get("origin") == "app" else "cli"})
+        except Exception:  # noqa: BLE001
+            pass
+        raise StepFailed("platform_too_old", text, step, {"have": os_ver, "need": want})
+
     def preflight(self, req, artifact):
         c = self.cfg
+        self.check_python_floor()
+        self.check_platform_floor()
+        try:
+            self.run_storage_check()       # 5.69.0: a fresh reading at every upgrade (best effort)
+        except Exception as exc:  # noqa: BLE001
+            log("WARN", f"the storage check did not run: {type(exc).__name__}")
         db = c.db_path()
         snap = self.host.db_tool(["snapshot", db])
         if not snap.get("ok"):
@@ -3372,9 +3463,34 @@ class Updater:
             shutil.rmtree(os.path.join(lib, d), ignore_errors=True)
         return "updated"
 
+    BACKUPS_KEEP = 3
+
+    def auto_prune_backups(self):
+        """5.69.0: pre-upgrade copies of the archive are kept unencrypted, so only the newest 3 are kept. Runs after every request, never
+        while an upgrade is in flight; the newest copy and the one the last upgrade took are never deleted (restore needs them), so a
+        copy can outlive this limit by one. Audited as upgrade.backups_pruned with `automatic`."""
+        if self.in_flight():
+            return None
+        last = read_json(self.cfg.state_path) or {}
+        if (last.get("result") == "failed_needs_operator" or last.get("reason_code") == "archive_damaged") and not last.get("operator_closed_at"):
+            return None          # an operator may still need every copy to put things right; once they close the run, pruning goes on
+        files = self.backup_files()
+        if len(files) <= self.BACKUPS_KEEP:
+            return None
+        before = self.st
+        self.st = {"correlation_id": None}
+        try:
+            return self.prune_backups({"keep_last": self.BACKUPS_KEEP, "names": None}, "automatic (keeps the newest %d)" % self.BACKUPS_KEEP)
+        finally:
+            self.st = before
+
     def trim_housekeeping(self):
         """Bound what a flood of requests can leave behind: on-demand support bundles, handled request files, rejection notes."""
         c = self.cfg
+        try:
+            self.auto_prune_backups()
+        except (OSError, StepFailed) as exc:
+            log("WARN", f"the clean-up of old pre-upgrade copies did not run: {type(exc).__name__}")
         for d, keep, pat in ((c.bundles, BUNDLES_KEEP, re.compile(r"^ocw-support-[0-9A-Za-z._-]+\.tar\.gz$")),
                              (c.done, DONE_KEEP, None), (c.rejections, DONE_KEEP, re.compile(r"^[A-Za-z0-9_-]+\.json$"))):
             try:
@@ -3532,6 +3648,25 @@ class Updater:
         self.audit("upgrade.backups_pruned", {"deleted": chosen, "bytes_freed": freed, "kept": len(have) - len(chosen), "requested_by": actor})
         return "backups_pruned"
 
+    STORAGE_STATUS_MAX_AGE = 24 * 3600
+
+    def run_storage_check(self):
+        """5.69.0: looks at the storage under the archive, the data folder and the settings file as root and writes
+        <data>/upgrade/storage-status.json (device names, layers and methods; no key material). The application merges it with its own
+        reading. Never raises: an error leaves the previous file alone. Returns the result."""
+        import ocw_storage
+        c = self.cfg
+        paths = {"archive": c.db_path(), "data": c.data, "settings": c.env_file or None, "logs": os.path.join(c.data, "logs")}
+        result = ocw_storage.check(paths, self.host.storage_env(), source="root", now=self.host.now())
+        write_json_atomic(os.path.join(c.upgrade, "storage-status.json"), result, 0o644)
+        log("INFO", "storage check: " + result["overall"])
+        return result
+
+    def storage_status_due(self):
+        data = read_json(os.path.join(self.cfg.upgrade, "storage-status.json"))
+        at = parse_iso((data or {}).get("checked_at")) if isinstance(data, dict) else None
+        return at is None or not 0 <= self.host.now() - at <= self.STORAGE_STATUS_MAX_AGE
+
     def app_action(self, req):
         """rollback / restore / clear_failure / bundle / prune_backups, asked for through the inbox. The application has checked the
         administrator's step-up approval and the typed confirmation; the validation and the checks here are root's own."""
@@ -3558,6 +3693,9 @@ class Updater:
                                                      "actor_is": "the application's claim, not verified by the updater"}, actor_email=actor)
                 self.st = None
                 return "failure_cleared"
+            if action == "storage_check":      # 5.69.0: "Check now" in the application asks root to look again
+                self.run_storage_check()
+                return "storage_checked"
             if action == "bundle":
                 st = read_json(c.state_path) or {}
                 last = st.get("correlation_id")
@@ -4009,6 +4147,11 @@ def run(cfg, host):
             pass
         process_directory(up, cfg.requests)
         process_directory(up, cfg.schedule, due_only=True)
+        try:   # 5.69.0: the daily timer lands here too, so root's reading of the storage is never more than a day old
+            if up.storage_status_due():
+                up.run_storage_check()
+        except Exception as exc:  # noqa: BLE001 - never fails a run
+            log("WARN", f"the storage check did not run: {type(exc).__name__}")
         up.trim_housekeeping()
         try:
             up.publish_backups()

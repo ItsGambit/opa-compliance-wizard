@@ -17,6 +17,13 @@ const LABELS: Record<string, string> = {
   'addon.refused': 'Add-on refused: it was not loaded',
   'addon.credentials_saved': 'Folder Builder write credential saved (names only, never values)',
   'addon.credentials_removed': 'Folder Builder write credential removed',
+  'storage.status_changed': 'Storage encryption status changed',
+  'storage.acknowledged': 'Storage encryption status acknowledged by an administrator',
+  'storage.declared': 'Storage declared encrypted by the platform (MFA approved)',
+  'storage.declaration_confirmed': 'Storage declaration confirmed',
+  'storage.declaration_removed': 'Storage declaration removed',
+  'storage.requirement_changed': 'Requirement for encrypted storage changed',
+  'storage.blocked': 'Work not started: encrypted storage is required',
   'folder_builder.unlocked': 'Folder Builder unlocked for 10 minutes (MFA approved)',
 }
 

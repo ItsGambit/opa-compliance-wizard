@@ -1,6 +1,7 @@
 """launch.py: the desktop launcher (LNCH-01..04, LNCH-06)."""
 
 import os
+from pathlib import Path
 import signal
 import socket
 import subprocess
@@ -390,7 +391,7 @@ def test_wrapper_script_refuses_an_old_python(tmp_path):
     fake = tmp_path / "bin"
     fake.mkdir()
     # both names the wrapper tries (a CI runner also has a real `python` in /usr/bin)
-    for name in ("python3", "python"):
+    for name in ("python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3", "python"):    # 5.69.0: the script tries the newer names first
         (fake / name).write_text("#!/bin/sh\n"
                                  "case \"$*\" in *version_info*) exit 1;; esac\n"
                                  "echo launched\n")
@@ -398,7 +399,7 @@ def test_wrapper_script_refuses_an_old_python(tmp_path):
     script = launch.PROJECT_ROOT / "start-wizard.sh"
     proc = subprocess.run(["bash", str(script)], env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin"},
                           capture_output=True, text=True, timeout=30)
-    assert proc.returncode != 0 and "3.9" in proc.stderr and "launched" not in proc.stdout
+    assert proc.returncode != 0 and "3.10" in proc.stderr and "launched" not in proc.stdout
     (fake / "python3").write_text("#!/bin/sh\necho launched\n")
     proc = subprocess.run(["bash", str(script)], env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin"},
                           capture_output=True, text=True, timeout=30)
@@ -430,3 +431,109 @@ def test_windows_relaunch_keeps_the_grace_period(monkeypatch):
     assert exc.value.code == 0 and not proc.terminated and not proc.killed
     assert proc.timeouts == [None, None, None]  # never a grace deadline of its own
     monkeypatch.delenv(launch._REEXEC_MARKER, raising=False)
+
+
+# ---- 5.69.0: a .venv made with Python 3.9 is moved aside, never reused ---------------------------------------------------------------------
+
+def _fake_venv(root, version):
+    py = root / ".venv" / ("Scripts" if launch.IS_WINDOWS else "bin") / ("python.exe" if launch.IS_WINDOWS else "python")
+    py.parent.mkdir(parents=True)
+    py.write_text("#!/bin/sh\necho %s\n" % version)
+    py.chmod(0o755)
+    return py
+
+
+def test_an_old_python_venv_is_moved_aside_and_a_new_one_is_made(tmp_path, monkeypatch, capsys):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    _fake_venv(tmp_path, "3.9.6")
+    (tmp_path / ".venv" / "marker.txt").write_text("my packages")
+    moved = launch.retire_old_venv()
+    assert moved is not None and moved.name == ".venv-py3.9-old" and (moved / "marker.txt").read_text() == "my packages"
+    assert not (tmp_path / ".venv").exists()
+    out = capsys.readouterr().out
+    assert "no longer supports" in out and ".venv-py3.9-old" in out
+    # a second old one gets its own name; a current one is left alone; no venv at all is nothing to do
+    _fake_venv(tmp_path, "3.9.1")
+    assert launch.retire_old_venv().name == ".venv-py3.9-old-2"
+    _fake_venv(tmp_path, "3.12.3")
+    assert launch.retire_old_venv() is None and (tmp_path / ".venv").exists()
+
+
+def test_the_launcher_does_not_relaunch_under_an_old_venv(tmp_path, monkeypatch):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    monkeypatch.delenv(launch._REEXEC_MARKER, raising=False)
+    _fake_venv(tmp_path, "3.9.6")
+    relaunched = []
+    monkeypatch.setattr(launch, "_relaunch_with", lambda py: relaunched.append(py))
+    monkeypatch.setattr(launch, "_keyring_importable", lambda py: True)
+    import builtins
+    real_import = builtins.__import__
+    monkeypatch.setattr(builtins, "__import__", lambda name, *a, **k: (_ for _ in ()).throw(ImportError()) if name == "keyring" else real_import(name, *a, **k))
+    launch.use_project_venv_if_present()
+    assert relaunched == [] and not (tmp_path / ".venv").exists() and (tmp_path / ".venv-py3.9-old").exists()
+
+
+def test_fable_3_a_venv_whose_interpreter_cannot_run_is_judged_by_its_pyvenv_cfg(tmp_path, monkeypatch):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    py = _fake_venv(tmp_path, "3.9.6")
+    py.unlink()
+    os.symlink("/nonexistent/python3.9", py)                              # a dangling interpreter link: the old Python was uninstalled
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = /nonexistent\nversion = 3.9.6\n")
+    assert launch.retire_old_venv().name == ".venv-py3.9-old"
+    assert not (tmp_path / ".venv").exists()
+    _fake_venv(tmp_path, "3.12.3")
+    py = tmp_path / ".venv" / "bin" / "python"
+    py.unlink()
+    os.symlink("/nonexistent/python3.12", py)
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("version = 3.12.3\n")
+    assert launch.retire_old_venv() is None and (tmp_path / ".venv").exists()      # a current one that cannot run now is not moved on a guess
+
+
+def test_fable_3_when_the_old_venv_cannot_be_moved_nothing_is_relaunched_or_installed(tmp_path, monkeypatch, capsys):
+    if launch.IS_WINDOWS:
+        pytest.skip("sh stand-in")
+    monkeypatch.setattr(launch, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    monkeypatch.delenv(launch._REEXEC_MARKER, raising=False)
+    _fake_venv(tmp_path, "3.9.6")
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("version = 3.9.6\n")
+    real_rename = Path.rename
+    monkeypatch.setattr(Path, "rename", lambda self, target: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert launch.retire_old_venv() is False
+    assert "could not be moved aside" in capsys.readouterr().out
+    relaunched, ran = [], []
+    monkeypatch.setattr(launch, "_relaunch_with", lambda p: relaunched.append(p))
+    monkeypatch.setattr(launch.subprocess, "run", lambda *a, **k: ran.append(a) or launch.subprocess.CompletedProcess(a, 1, "", ""))
+    monkeypatch.setattr(launch, "_confirm", lambda *a, **k: True)
+    import builtins
+    real_import = builtins.__import__
+    monkeypatch.setattr(builtins, "__import__", lambda name, *a, **k: (_ for _ in ()).throw(ImportError()) if name == "keyring" else real_import(name, *a, **k))
+    launch.use_project_venv_if_present()
+    launch.ensure_python_deps()
+    assert relaunched == [] and not [c for c in ran if "pip" in str(c)]
+    monkeypatch.setattr(Path, "rename", real_rename)
+
+
+def test_n4_the_pyvenv_cfg_is_read_only_as_a_small_regular_file_and_a_huge_number_is_not_a_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(launch, "VENV_DIR", tmp_path / ".venv")
+    (tmp_path / ".venv").mkdir()
+    cfg = tmp_path / ".venv" / "pyvenv.cfg"
+    cfg.write_text("version = 3.9.6\n")
+    assert launch._venv_cfg_version() == (3, 9, 6)
+    cfg.write_text("version = " + "9" * 5000 + ".1\n")
+    assert launch._venv_cfg_version() is None                       # no traceback on Python 3.11 and later
+    cfg.write_text("# " + "x" * 200000 + "\nversion = 3.9.6\n")
+    assert launch._venv_cfg_version() is None                       # past the size cap
+    cfg.unlink()
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(cfg)
+        assert launch._venv_cfg_version() is None                   # a FIFO is not read, and does not block

@@ -427,7 +427,7 @@ def test_a_late_starting_log_with_no_rotated_file_is_not_restored_even_with_a_cl
 
 # 9. every command a user is told to run exists, in the parser AND in the root wrapper's list ---------------------------------
 
-APP_COMMANDS = {"check", "enable-check", "disable-check", "verify", "audit", "keys"}   # run by the wrapper as the application account
+APP_COMMANDS = {"check", "enable-check", "disable-check", "verify", "audit", "keys", "storage"}   # run by the wrapper as the application account
 
 
 def _wrapper_commands():

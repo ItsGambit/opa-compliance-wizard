@@ -20,8 +20,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 cd frontend && npm ci --ignore-scripts
 ```
 
-Python 3.9 is the oldest supported version and CI runs the suite on 3.9,
-3.12 and 3.14, so keep backend code 3.9-compatible (no `match`, no
+Python 3.10 is the oldest supported version (since 5.69.0) and CI runs the suite on 3.10,
+3.12 and 3.14, so keep backend code 3.10-compatible (no `match`, no
 `X | Y` annotations evaluated at runtime without
 `from __future__ import annotations`). The frontend tests need Node
 22.22.2+ or 24.15+; the build alone works from 20.19.
@@ -118,7 +118,7 @@ bash -n /tmp/get-ocw.sh && shellcheck --severity=warning /tmp/get-ocw.sh
 ```
 
 CI (`.github/workflows/ci.yml`) runs these as separate jobs so one failure
-never hides another: the backend suite on Python 3.9, 3.12 and 3.14 with
+never hides another: the backend suite on Python 3.10, 3.12 and 3.14 with
 `OPA_REQUIRE_NGINX_TESTS=1` (the nginx template tests run the real nginx and
 fail, rather than skip, if it is missing: install `nginx` to run them
 locally the same way); the shell checks above; the frontend checks on Node 24;

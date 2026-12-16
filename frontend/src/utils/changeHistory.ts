@@ -72,7 +72,7 @@ export function plural(n: number, one: string, many: string = `${one}s`): string
 /** The System Log events cell: "morgan.lee@example.com · 2 events", "a@example.com and 2 others · 15 events". */
 export function marginText(row: Pick<HistoryRow, 'events_margin_total' | 'events_elsewhere_total'>): string | null {
   const m = row.events_margin_total ?? 0, e = row.events_elsewhere_total ?? 0
-  const parts = [m ? `${plural(m, 'event')} just outside this window` : '', e ? `${plural(e, 'event')} that probably belong${e === 1 ? 's' : ''} to a neighbouring change` : ''].filter(Boolean)
+  const parts = [m ? `${plural(m, 'event')} just outside this window` : '', e ? `${plural(e, 'event')} inside a neighbouring change’s window` : ''].filter(Boolean)
   return parts.length ? parts.join('; ') : null
 }
 

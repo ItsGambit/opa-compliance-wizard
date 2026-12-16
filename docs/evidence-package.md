@@ -106,3 +106,8 @@ less, build a package for a shorter period; there is no redaction.
 | "Another evidence package is being built" | One at a time on a server. Wait a few minutes. |
 | The download says the window ended | Build it again. Packages are deleted after 15 minutes and when the server starts. |
 | 403 "Not allowed on this shared environment" | You need *View archived reports* and *Build evidence packages* on this environment; ask its owner or an administrator. |
+
+
+## Storage of the archive (5.69.0)
+
+The cover sheet has a section "Storage of the archive": whether the storage was Encrypted, Not encrypted, Can't tell or Declared encrypted when the package was built, how that was established (detected, with the date and who checked, or declared, with the administrator, the review date and their note), and a note that it shows the state at build time, protects only a disk that is switched off, removed or copied, and is a statement by the application that the checking program does not check. The manifest has a matching additive `storage` object.

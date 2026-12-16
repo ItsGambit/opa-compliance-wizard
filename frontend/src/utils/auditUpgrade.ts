@@ -21,6 +21,7 @@ const ACTIONS: Record<string, UpgradeAction> = {
   'upgrade.health_check': { label: 'health checks' },
   'upgrade.completed': { label: 'upgrade completed' },
   'upgrade.backups_pruned': { label: 'old backups removed' },
+  'upgrade.declined_platform': { label: 'upgrade declined: system too old' },
   'upgrade.bundle_created': { label: 'support bundle created' },
   'upgrade.bundle_downloaded': { label: 'support bundle downloaded' },
   'upgrade.report_downloaded': { label: 'upgrade report downloaded' },

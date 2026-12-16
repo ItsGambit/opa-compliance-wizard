@@ -57,6 +57,7 @@ from server import resource_monitor as _resource_monitor  # noqa: E402
 from server import obs_dbcause, obs_errors, obs_gauges, obs_health, obs_resilience, obs_vendor as _obs_vendor  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
 from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
+from server import storage_status  # noqa: E402  (5.69.0: storage encryption status, declaration and requirement)
 from server import ocwlog  # noqa: E402
 from server import logs_routes  # noqa: E402  (5.59.0: the Logs page's routes)
 from server import obs_http  # noqa: E402  (5.59.0: one structured log line per request)
@@ -223,6 +224,8 @@ ENV_CHANGE_ACTION_TYPES = (
     "addon.enable", "addon.disable", "folder_builder.unlock",
     # 5.64.0: the Okta OIDC app's key pair: make a new (pending) key, and promote it once it has obtained a token. A fresh MFA each.
     "okta_oidc.key_create", "okta_oidc.key_promote",
+    # 5.69.0: storage encryption: the declaration, its review and removal, and the "Require encrypted storage" switch (body.kind says which).
+    "storage.update",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -1002,7 +1005,8 @@ def _run_evidence_build(job_id, ctx):
             _evidence.package_path(job_id), ctx["environment_id"], ctx["environment_name"], period,
             builder=ctx.get("builder") or "unknown", app_version=engine.SCRIPT_VERSION, gaps_acknowledged=ctx["gaps_acknowledged"],
             progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
-            prune_records=evidence_core.prune_records_from_audit_log(ctx["environment_name"]))
+            prune_records=evidence_core.prune_records_from_audit_log(ctx["environment_name"]),
+            storage=_storage_cover_sheet())
         filename = evidence_package.download_filename(ctx["environment_name"], period, result["built_at"])
         _evidence.finish(job_id, result, filename)
         _evidence_log(ctx, "evidence_package.build_finished", {
@@ -1324,6 +1328,16 @@ def _start_sync_job(env_id, env_name, ingestion_scope, owner=engine.LOCAL_OWNER_
         except Exception as exc:
             engine.log_error("sync", "op.warning", "Could not record the failed sync attempt.", exc, level="WARN", env=env_name)
         engine.log_audit_event(actor_email, actor_sub, f"{action_prefix}_failed", {"name": env_name, "error": error_msg}, client_ip=client_ip, user_agent=user_agent)
+        return False
+
+    # 5.69.0: "Require encrypted storage": a sync stores new data, so it does not start while the requirement is on and storage does not pass.
+    _blocked = storage_status.blocked("sync", trigger, actor_email, actor_sub)
+    if _blocked:
+        # nothing was attempted, so no failed attempt is recorded in the sync state (it would make the scheduler back off from a sync that never ran);
+        # the job slot shows the message and the audit log says why (5.69.0 review L7)
+        with _sync_jobs_lock:
+            _sync_jobs[storage_name] = {"status": "error", "steps": [], "error": _blocked["message"]}
+        engine.log_audit_event(actor_email, actor_sub, f"{action_prefix}_failed", {"name": env_name, "error": _blocked["message"]}, client_ip=client_ip, user_agent=user_agent)
         return False
 
     try:
@@ -1665,6 +1679,14 @@ def _start_refresh_job(env_id, env_name, parts=None, trigger="manual", owner=eng
             engine.log_audit_event(actor_email, actor_sub, "sync.scheduled_skipped", {"name": env_name, "reason": "an upgrade is starting"},
                                    client_ip=client_ip, user_agent=user_agent)
         return {"started": False, "already_running": False, "upgrade_starting": True, "job_id": None}
+    # 5.69.0: "Require encrypted storage" (see _start_sync_job). A refresh that includes the System Log is a sync; a scan-only one is a scan.
+    _blocked = storage_status.blocked("sync" if "log" in parts else "scan", trigger, actor_email, actor_sub)
+    if _blocked:
+        if trigger == "scheduled" and _blocked.get("audited"):
+            engine.log_audit_event(actor_email, actor_sub, "sync.scheduled_skipped", {"name": env_name, "reason": _blocked["message"]},
+                                   client_ip=client_ip, user_agent=user_agent)
+        return {"started": False, "already_running": False, "upgrade_starting": False, "job_id": None, "storage_required": True,
+                "message": _blocked["message"]}
     with _refresh_jobs_lock:
         current = _refresh_jobs.get(env_id)
         if current is not None and current.status == "running":
@@ -3023,6 +3045,7 @@ _ENV_CHANGE_EXECUTORS = {
     "folder_builder.unlock": "_exec_folder_builder_unlock",
     "okta_oidc.key_create": "_exec_okta_oidc_key_create",
     "okta_oidc.key_promote": "_exec_okta_oidc_key_promote",
+    "storage.update": "_exec_storage_update",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -4194,6 +4217,9 @@ class Handler(SimpleHTTPRequestHandler):
             csv_path = _safe_csv_path(payload.get("csv_path"))
         except ValueError as exc:
             return 400, {"error": str(exc)}
+        _blocked = storage_status.blocked("import", "manual", actor_email, actor_sub)     # 5.69.0: "Require encrypted storage"
+        if _blocked:
+            return 409, {"error": _blocked["message"], "reason": "storage_required"}
         ingestion_scope = payload.get("ingestion_scope", "curated")
         if ingestion_scope not in ("curated", "all"):
             return 400, {"error": 'ingestion_scope must be "curated" or "all"'}
@@ -4388,6 +4414,31 @@ class Handler(SimpleHTTPRequestHandler):
         self._log_audit_event(actor_email, actor_sub, "alerts.update", details)
         return 200, view
 
+    def _exec_storage_update(self, params, dry_run, via_step_up):
+        """5.69.0: Settings > Storage. body.kind: declare | confirm | remove (the platform-encryption declaration) or require (the
+        "Require encrypted storage" switch). Administrators only; in hosted mode a fresh MFA approval first. The change is checked
+        in full on the dry run too, so a refusal comes before the approval is asked for."""
+        owner_key, _e, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to change storage settings."}
+        state = _storage_state()
+        if state is None:
+            return 503, {"error": "The storage check is not running."}
+        body = params.get("body") or {}
+        kind = body.get("kind")
+        if kind not in ("declare", "confirm", "remove", "require"):
+            return 400, {"error": "kind must be declare, confirm, remove or require."}
+        try:
+            if dry_run:
+                state.validate(kind, body)
+                return None, None
+            fn = {"declare": state.declare, "confirm": state.confirm_declaration, "remove": state.remove_declaration,
+                  "require": lambda b, e, s_, via_step_up=False: state.set_requirement(b, e, s_, via="settings", via_step_up=via_step_up)}[kind]
+            view = fn(body, actor_email, actor_sub, via_step_up=via_step_up)
+        except storage_status.PolicyError as exc:
+            return exc.status, {"error": str(exc), "reason": exc.reason}
+        return 200, _storage_payload(state, actor_sub)
+
     def _exec_evidence_package_build(self, params, dry_run, via_step_up):
         """5.53.0: builds an evidence package of one environment's archive for a period. Needs View archived reports AND
         Build evidence packages on the environment (owners always pass). Hosted mode: POST /api/evidence_packages/prepare
@@ -4429,6 +4480,10 @@ class Handler(SimpleHTTPRequestHandler):
             _evidence_checks.release()
         if params.get("check_only"):
             return 200, summary
+        _owner_key_b, _e_b, _email_b, _sub_b = self._caller()
+        _blocked = storage_status.blocked("package", "manual", _email_b, _sub_b)     # 5.69.0: "Require encrypted storage"
+        if _blocked:
+            return 409, {"error": _blocked["message"], "reason": "storage_required"}
         if not summary["has_coverage"]:
             return 409, {"error": "The archive has no coverage at all for this period, so there is nothing to put in a package.",
                          "reason": "no_coverage", "coverage": summary}
@@ -5043,6 +5098,11 @@ class Handler(SimpleHTTPRequestHandler):
         fresh = upgrade_service.refresh_preflight(_upgrade_context(), now) or preview
         if not fresh.get("preflight_ok"):
             bad = next((i for i in fresh["preflight"] if not i["ok"]), {"text": "a preflight check failed"})
+            if bad.get("id") in ("python", "platform"):
+                # 5.69.0: declined because of the platform: nothing is changed; the audit line names versions only
+                self._log_audit_event(actor_email, actor_sub, "upgrade.declined_platform",
+                                      {"target": version, "have": bad.get("have") or sys.version.split()[0], "need": bad.get("need"), "path": "web", "check": bad["id"]})
+                return 409, {"error": bad["text"], "reason": "platform_declined"}
             return 409, {"error": "Preflight failed: " + bad["text"], "reason": "preflight_failed"}
         if dry_run:
             return None, {"version": version, "sha256": sha256, "when_utc": when_utc if eff_kind in ("schedule", "reschedule") else None}
@@ -5272,6 +5332,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if _monitor is None:
                     return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
                 return self._send_json(200, _monitor.system_health())
+
+            if path == "/api/storage/status":
+                # 5.69.0: administrators only (the Storage section, the first-sign-in dialog and Settings > Storage read it). Cached state
+                # only: it never probes the disks. No Settings unlock, like System health.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view storage encryption."})
+                _state = _storage_state()
+                if _state is None:
+                    return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
+                return self._send_json(200, _storage_payload(_state, self._caller()[3]))
 
             if path == "/api/alerts/settings":
                 # 5.59.0: administrators, behind the Settings unlock. The two secrets are never in the answer (the webhook shows
@@ -6488,6 +6558,40 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": "The request must be a JSON object."})
                 return self._environment_change("alerts.update", {"body": payload})
 
+            if path == "/api/storage/check":
+                # 5.69.0: "Check now". Administrators; starts the check on its own thread and answers at once. Never blocked by the requirement.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to check storage."})
+                _state = _storage_state()
+                if _state is None:
+                    return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
+                started = _state.check_now()
+                try:
+                    upgrade_service.request_storage_check(actor_email)    # root looks again too (no pause of syncs); a server with no updater just skips it
+                except Exception:  # noqa: BLE001
+                    pass
+                return self._send_json(200, {"started": started, "message": "Checking the storage." if started else "A check is already running."})
+
+            if path == "/api/storage/acknowledge":
+                # 5.69.0: "I understand" in the first-sign-in dialog. Administrators; one audit entry.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                _state = _storage_state()
+                if _state is None:
+                    return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
+                _state.acknowledge(actor_email, actor_sub, "seen" if isinstance(payload, dict) and payload.get("seen") is True else "first_run")
+                return self._send_json(200, _storage_payload(_state, actor_sub))
+
+            if path == "/api/storage/settings":
+                # 5.69.0: declaration and requirement. Settings unlock first; hosted mode then needs a fresh MFA approval (202).
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to change storage settings."})
+                if not self._require_settings_unlock():
+                    return
+                if not isinstance(payload, dict):
+                    return self._send_json(400, {"error": "The request must be a JSON object."})
+                return self._environment_change("storage.update", {"body": payload})
+
             if path == "/api/alerts/test":
                 # 5.59.0: "Send a test" for one channel. Administrators, behind the Settings unlock; one test per channel per 30 s.
                 if not _can_admin(owner_key, self.headers):
@@ -6925,6 +7029,8 @@ class Handler(SimpleHTTPRequestHandler):
                     ingestion_scope=schedule.get("ingestion_scope", "curated"), options=options,
                     actor_email=actor_email, actor_sub=actor_sub, client_ip=self._request_client_ip(),
                     user_agent=self.headers.get("User-Agent"), correlation_id=engine.CORRELATION_ID.get())
+                if outcome.get("storage_required"):
+                    return self._send_json(409, {"error": outcome["message"], "reason": "storage_required"})
                 if outcome["upgrade_starting"]:
                     return self._send_json(409, {"error": "An upgrade is starting; refreshes are paused until it finishes (a few minutes).",
                                                  "reason": "upgrade_starting", **outcome})
@@ -7025,6 +7131,9 @@ class Handler(SimpleHTTPRequestHandler):
                     if model is None:
                         return self._send_json(409, {"error": 'No OPA scan stored yet. Select "Refresh" on the Overview first.',
                                                      "reason": "no_scan"})
+                _blocked = storage_status.blocked("scan", "manual", actor_email, actor_sub)     # 5.69.0: a capture stores names and logins; the requirement stops it too
+                if _blocked:
+                    return self._send_json(409, {"error": _blocked["message"], "reason": "storage_required"})
                 started = _start_capture_job(
                     meta["environment_id"], name, meta.get("owner"), kind, model, actor_email, actor_sub,
                     self._request_client_ip(), self.headers.get("User-Agent"))
@@ -7100,6 +7209,8 @@ class Handler(SimpleHTTPRequestHandler):
                     _local_env_id, _local_env_name, parts=["opa"], trigger="explorer", owner=local_meta.get("owner"),
                     actor_email=actor_email, actor_sub=actor_sub, client_ip=self._request_client_ip(),
                     user_agent=self.headers.get("User-Agent"), correlation_id=engine.CORRELATION_ID.get())
+                if outcome.get("storage_required"):
+                    return self._send_json(409, {"error": outcome["message"], "reason": "storage_required"})
                 if outcome["upgrade_starting"]:
                     return self._send_json(409, {"error": "An upgrade is starting; refreshes are paused until it finishes (a few minutes).",
                                                  "reason": "upgrade_starting"})
@@ -7332,6 +7443,68 @@ def _health_log(level, event, msg, **fields):
     """The health code's log writer (the structured log)."""
     component = event.split(".")[0] if "." in event else "selfcheck"
     return engine.log_event(level, {"archive": "archive", "lifecycle": "lifecycle"}.get(component, "selfcheck"), event, msg, **fields)
+
+
+def _storage_payload(state, actor_sub):
+    """5.69.0: what the storage screens read: the status, the declaration, the requirement, and whether this administrator still has to
+    acknowledge the status (the first-sign-in dialog). No paths of other machines, no key material."""
+    view = state.view()
+    det = view.get("detected") or {}
+    return {"effective": view["effective"], "label": view["label"], "detected_status": view["detected_status"], "detected_label": view["detected_label"],
+            "method": view["method"], "reason": view["reason"], "reason_kind": storage_status.reason_kind(view["reason"]), "mixed": view["mixed"], "source": view["source"], "stale": view["stale"],
+            "last_checked": view["last_checked"], "checking": view["checking"], "platform": view["platform"], "root_dropped": view.get("root_dropped"),
+            "paths": [{k: p.get(k) for k in ("kind", "required", "mount", "fstype", "chain", "status", "method", "reason", "cipher")} for p in det.get("paths", [])],
+            "declaration": {k: v for k, v in view["declaration"].items() if k not in ("declared_by_email", "declared_by_sub")} if view["declaration"] else None,
+            "require": {k: v for k, v in view["require"].items() if k != "changed_by"}, "methods": storage_status.METHOD_KINDS,
+            "needs_acknowledgement": state.needs_acknowledgement(actor_sub),
+            "health": storage_status.health_items(state)}
+
+
+def _storage_cover_sheet():
+    """5.69.0: how the archive was stored, for the package's cover sheet (cached reading, nothing probed; None when unavailable)."""
+    try:
+        state = _storage_state()
+        return storage_status.cover_sheet(state) if state is not None else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _make_storage_state():
+    """5.69.0: the process's storage status (started in main(); nothing runs until then)."""
+    import audit_store
+
+    def audit(action, details, email=None, sub=None):
+        engine.log_audit_event(email, sub, action, details)
+
+    def alert(kind, text):
+        engine.log_event("WARN", "storage", "op.warning", text)
+
+    state = storage_status.install(storage_status.StorageState(
+        engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir()),
+        audit_fn=audit, alert_fn=alert, root_check_fn=lambda: upgrade_service.request_storage_check()))
+    monitor = obs_health.get()
+    if monitor is not None:
+        state.on_change = lambda: monitor._eval_storage(monitor.clock())
+        monitor.register_provider("storage", lambda: storage_status.health_items(state))
+    return state
+
+
+def _storage_state():
+    """The process's storage state; made on first use when main() has not (the tests, a second import)."""
+    state = storage_status.get()
+    if state is None:
+        try:
+            state = _make_storage_state()
+        except Exception:  # noqa: BLE001
+            return None
+    return state
+
+
+def _storage_logs_dir():
+    try:
+        return os.path.join(engine._data_dir(), "logs")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _make_health_monitor():
@@ -7587,6 +7760,7 @@ def main():
         _APP_PORTS.add(int(urllib.parse.urlsplit(AUTH_GATE_INTERNAL_URL).port))   # the sign-in gate's port is the application's own too
     except (ValueError, TypeError):
         pass
+    _make_storage_state().start()
     alert_manager = _alert_manager()
     alert_manager.start()
 

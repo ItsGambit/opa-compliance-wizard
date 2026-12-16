@@ -21,6 +21,21 @@ export function formatDateTimeZone(iso: string | null | undefined): string {
   return d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
 }
 
+/** A calendar date ("2026-12-10", a day with no time of day) in the same style as formatDateOnly, with NO zone conversion: a day is a day, not a UTC midnight
+ * that reads as the day before west of Greenwich (5.69.0 design review H1). */
+export function formatCalendarDate(day: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day ?? '')
+  if (!m) return day || '—'
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+/** Today plus `offsetDays` as "YYYY-MM-DD" in the viewer's own calendar (not UTC). */
+export function localIsoDay(offsetDays = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 /** "Oct 12, 2026": a date without a time, in the viewer's zone (5.66.0: one date style beside formatDateTimeZone). */
 export function formatDateOnly(iso: string | null | undefined): string {
   if (!iso) return '—'

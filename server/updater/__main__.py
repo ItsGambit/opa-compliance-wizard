@@ -11,6 +11,7 @@ Updates page shows is also here, for admins who work from a shell).
     python -m server.updater keys apply-revocation <revocation.json>
     python -m server.updater audit [--since 2026-01-31[T10:00:00Z]] [--correlation upg-xxxxxxxx] [--last N] [--json]
     python -m server.updater settings-unlocks list | clear --confirm CLEAR    (5.53.0, run as the application account)
+    python -m server.updater storage status | check | require on|off         (5.69.0: storage encryption; `require off` is the break-glass switch)
 
 Installing, rolling back, restoring, staging and the support bundle need root
 and are run through the `ocw-updater` command that server/install.sh puts on
@@ -35,7 +36,7 @@ from . import service
 from . import verify as verifylib
 
 EXIT_OK, EXIT_NEWER, EXIT_FAILURE = 0, 1, 3
-AUDIT_PREFIXES = ("upgrade.", "release_keys.", "deploy.")
+AUDIT_PREFIXES = ("upgrade.", "release_keys.", "deploy.", "storage.")
 
 
 def _engine():
@@ -251,6 +252,40 @@ def cmd_audit(a):
 ROOT_COMMANDS = ("stage", "apply", "cancel", "rollback", "restore", "bundle", "clear-failure", "trust")
 
 
+def _storage_state():
+    from server import storage_status
+    eng = _engine()
+    import audit_store
+    return storage_status.StorageState(
+        eng._data_dir(), lambda: storage_status.default_paths(eng._data_dir(), audit_store._audit_db_path(), None),
+        audit_fn=lambda action, details, email=None, sub=None: eng.log_audit_event(email or _actor(), sub, action, details, user_agent="cli"))
+
+
+def cmd_storage(a):
+    """5.69.0: `storage status` (what the application shows), `storage check` (a fresh reading as this account) and
+    `storage require off` (the break-glass switch: it works with no working sign-in and is audited with via: cli)."""
+    state = _storage_state()
+    if a.storage_cmd == "require":
+        try:
+            view = state.set_requirement({"on": a.state == "on", "confirm_stop": True}, _actor(), None, via="cli")
+        except ValueError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_FAILURE
+        except OSError as exc:
+            print(f"ERROR: The storage settings could not be changed ({exc.strerror or type(exc).__name__}). Nothing was changed.", file=sys.stderr)
+            return EXIT_FAILURE
+        print("Require encrypted storage: " + ("on" if view["require"]["on"] else "off") + ".")
+        return EXIT_OK
+    if a.storage_cmd == "check":
+        state.check_now(wait=True)
+    view = state.view()
+    print(f"Storage: {view['label']}" + (f" ({view['method']})" if view.get("method") else "") + (f". {view['reason']}" if view.get("reason") else ""))
+    if view["declaration"]:
+        print(f"Declared by an administrator on {view['declaration']['declared_at'][:10]}; review by {view['declaration']['review_by']}.")
+    print("Require encrypted storage: " + ("on" if view["require"]["on"] else "off") + ".")
+    return EXIT_OK
+
+
 def cmd_root_only(a):
     print(f"`{a.cmd}` changes the installation and runs as root through the updater, not through this module.\n"
           f"Use:  sudo ocw-updater {a.cmd} ...   (installed by server/install.sh; see README 'Upgrading').\n"
@@ -299,6 +334,12 @@ def build_parser():
     s = u.add_parser("clear")
     s.add_argument("--confirm")
     s.set_defaults(fn=cmd_settings_unlocks)
+    st = sub.add_parser("storage").add_subparsers(dest="storage_cmd", required=True)
+    st.add_parser("status").set_defaults(fn=cmd_storage)
+    st.add_parser("check").set_defaults(fn=cmd_storage)
+    s = st.add_parser("require")
+    s.add_argument("state", choices=("on", "off"))
+    s.set_defaults(fn=cmd_storage)
     s = sub.add_parser("audit")
     s.add_argument("--since", help="ISO date or time, e.g. 2026-01-31 or 2026-01-31T10:00:00Z")
     s.add_argument("--correlation", help="only the entries of one upgrade run, e.g. upg-7f3a9c2e")

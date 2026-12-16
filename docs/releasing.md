@@ -94,7 +94,7 @@ release signed by the revoked test key and accepts one from the new key, then di
 
 ## Releasing a version
 
-Prerequisites on the releasing computer: Python 3.9+, git, Node.js 20.19+/22.12+ with npm, the AWS CLI v2, `pip install boto3`, and
+Prerequisites on the releasing computer: Python 3.10+, git, Node.js 20.19+/22.12+ with npm, the AWS CLI v2, `pip install boto3`, and
 (recommended) the official [`minisign`](https://jedisct1.github.io/minisign/) program for the interop check. Windows works
 the same way from PowerShell.
 
@@ -152,7 +152,7 @@ notifications before you publish. Then:
    # narrow it while testing:  --python 3.12 --platform linux-x86_64
    ```
    It checks the signature first (so sign before building it), then runs `pip download --no-deps --only-binary=:all: --require-hashes` once per Python
-   (3.9 to 3.14) and platform (linux x86-64/aarch64, macOS arm64, Windows amd64; `macos-x86_64` is left out by default because the pinned `cryptography` has no wheel for it, and `--platform macos-x86_64` still tries) with the packages that `requirements.lock`'s environment markers
+   (3.10 to 3.14) and platform (linux x86-64/aarch64, macOS arm64, Windows amd64; `macos-x86_64` is left out by default because the pinned `cryptography` has no wheel for it, and `--platform macos-x86_64` still tries) with the packages that `requirements.lock`'s environment markers
    select for that target, **requires every downloaded wheel to match a hash recorded in the signed lock** (anything else stops the build), and packs the
    release, its signature, `offline.json` and the wheels. This is the only step that needs the internet (PyPI); a platform with no wheel for a locked package
    fails the build and names the package. Needs `packaging` (`pip install packaging`) on the releasing computer. Test it: unpack on a machine
@@ -205,10 +205,12 @@ The manifest lists the release's real migrations, each with `since` and `rollbac
 
 `requirements.txt` is the source of truth; `requirements.lock` (hash-pinned, installed with `pip install --require-hashes -r
 requirements.lock`) is generated from it:
-`uv pip compile requirements.txt --universal --generate-hashes --python-version 3.9.2 --no-header --no-annotate -o requirements.lock`, then
-restore the comment header, and check it installs on the oldest supported Python (`python3.9 -m venv v && v/bin/pip install
+`uv pip compile requirements.txt --universal --generate-hashes --python-version 3.10 --no-header --no-annotate -o requirements.lock`, then
+restore the comment header, and check it installs on the oldest supported Python (`python3.10 -m venv v && v/bin/pip install
 --require-hashes -r requirements.lock`). Without `uv`, use `pip-compile --generate-hashes` per platform and merge with environment
 markers.
+
+**Python 3.9 lines removed by hand (2026-12-15, release 5.69.0).** When Python 3.9 was dropped, the eight entries of `requirements.lock` that applied only to Python 3.9 (`cffi 2.0.0`, `importlib-metadata 8.7.1`, `jaraco-context 6.1.1`, `jaraco-functools 4.4.0`, `more-itertools 10.8.0`, `pycparser 2.23`, `secretstorage 3.3.3`, `zipp 3.23.1`) were deleted by hand; every other line, and every hash, is unchanged for Python 3.10 and newer. `uv pip compile` was tried and resolves newer versions of three transitive packages and adds one (`lazy-importer`), so a full regeneration is deferred to a release that is made for a dependency review.
 
 
 **Change the naming rules, bump the number.** Any change to the facts or readings in `selector_naming.py` (`FACTS`, `OPEN`, the readings a rule is judged by) bumps `NAMING_RULES_VERSION`, so a dated figure says which rules counted it. Settling an open question is such a change.

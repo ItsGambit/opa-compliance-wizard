@@ -1,7 +1,8 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useContext, useId, useState, type ReactNode } from 'react'
 import { ChevronDown, Minus, Plus, TriangleAlert } from 'lucide-react'
-import type { HistoryDiffPart, HistoryOp } from '../../types/changeHistory'
+import type { HistoryDiffPart, HistoryOp, HistoryPerson } from '../../types/changeHistory'
 import { fieldLabel, sectionLabel, valueText } from '../../utils/changeHistory'
+import { OKTA_ID, PeopleContext, PersonRef, personText, withPeople } from './PersonRef'
 
 type Kind = 'added' | 'removed' | 'changed' | 'unknown'
 const KIND_STYLE: Record<Kind, { word: string; box: string; glyph: ReactNode }> = {
@@ -22,11 +23,19 @@ export function DiffLegend() {
   )
 }
 
-interface Row { key: string; section: string; kind: Kind; name: string; sub: string; before: ReactNode; after: ReactNode; aria: string }
+interface Row { key: string; section: string; kind: Kind; name: ReactNode; sub: ReactNode; before: ReactNode; after: ReactNode; aria: string }
 
-function Pre({ v }: { v: unknown }) {
+/** `raw` keeps the text exactly as stored (the "Show the full value" view); otherwise a single line may name the Okta users and groups in it. */
+function Pre({ v, raw = false, other }: { v: unknown; raw?: boolean; other?: { value: unknown; side: 'before' | 'after' } }) {
   const t = valueText(v)
-  return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
+  if (raw) return t.includes('\n') ? <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{t}</pre> : <span className="break-words">{t}</span>
+  // a list of ids is a list of people: one per line, each with its name (5.69.0); other structures keep their JSON with the ids named in place
+  if (Array.isArray(v) && v.length > 0 && v.every(x => typeof x === 'string') && v.some(x => OKTA_ID.test(x as string))) {
+    const was = Array.isArray(other?.value) ? new Set(other!.value as unknown[]) : null
+    return <ul className="m-0 flex list-none flex-col gap-1.5 p-0">{(v as string[]).map((x, i) => <li key={i} className="break-words">{OKTA_ID.test(x) ? <PersonRef id={x} mark={was && !was.has(x) ? (other!.side === 'before' ? 'removed' : 'added') : undefined} /> : x}</li>)}</ul>
+  }
+  if (t.includes('\n')) return <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-text">{withPeople(t)}</pre>
+  return <span className="break-words">{OKTA_ID.test(t) ? <PersonRef id={t} /> : withPeople(t)}</span>
 }
 
 /** "path: value" lines for a nested value (arrays joined with commas); the raw JSON stays one click away. */
@@ -42,7 +51,7 @@ function breakAtDots(line: string): ReactNode {
   const at = line.indexOf(': ')
   const path = at < 0 ? line : line.slice(0, at)
   const rest = at < 0 ? '' : line.slice(at)
-  return <>{path.split('.').map((seg, i) => <span key={i}>{i > 0 && <>.<wbr /></>}{seg}</span>)}{rest}</>
+  return <>{path.split('.').map((seg, i) => <span key={i}>{i > 0 && <>.<wbr /></>}{seg}</span>)}{withPeople(rest)}</>
 }
 
 function Facts({ label, value }: { label: string; value: unknown }) {
@@ -51,7 +60,7 @@ function Facts({ label, value }: { label: string; value: unknown }) {
     <div>
       <span className="text-text-dim">{label}</span>
       <ul className="m-0 list-none p-0 font-mono text-xs text-text">{lines.map((l, i) => <li key={i} className="break-words">{breakAtDots(l)}</li>)}</ul>
-      <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} /></details>
+      <details className="mt-0.5 text-xs"><summary className="cursor-pointer text-accent-text">Show the full value<span className="sr-only"> of {label.toLowerCase()}</span></summary><Pre v={value} raw /></details>
     </div>
   )
 }
@@ -67,7 +76,7 @@ function ruleFacts(rule: unknown): ReactNode {
   )
 }
 
-function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Record<string, string | null>): { rows: Row[]; moved: HistoryOp[] } {
+function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Record<string, string | null>, people: Record<string, HistoryPerson> = {}): { rows: Row[]; moved: HistoryOp[] } {
   const rows: Row[] = []
   const moved: HistoryOp[] = []
   ops.forEach((o, i) => {
@@ -85,7 +94,10 @@ function rowsFor(ops: HistoryOp[], unknown: string[], net: string[], names: Reco
     } else {
       const noun = o.section === 'app_ids' ? 'App' : o.section === 'groups' ? 'Group' : 'User'
       const attr = (v: unknown) => (v === undefined || v === null ? '' : o.section === 'groups' ? ` (priority ${valueText(v)})` : o.section === 'direct_users' ? ` (${valueText(v)})` : '')
-      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed', name: (o.section === 'app_ids' && o.id && names[o.id]) || o.id || '', sub: o.section === 'app_ids' && o.id && names[o.id] ? `${noun} · ${o.id}` : noun, aria: `${noun} ${o.id}, ${o.op}`,
+      const isPerson = (o.section === 'groups' || o.section === 'direct_users') && !!o.id
+      rows.push({ key, section: o.section, kind: o.op === 'added' ? 'added' : o.op === 'removed' ? 'removed' : 'changed',
+        name: isPerson ? <PersonRef id={o.id!} block /> : (o.section === 'app_ids' && o.id && names[o.id]) || o.id || '',
+        sub: isPerson ? noun : o.section === 'app_ids' && o.id && names[o.id] ? `${noun} · ${o.id}` : noun, aria: `${noun} ${isPerson ? personText(o.id!, people[o.id!]) : o.id}, ${o.op}`,
         before: o.op === 'added' ? <span className="text-text-dim">Not present</span> : <span>{o.op === 'changed' ? `Assigned${attr(o.before)}` : `${o.section === 'app_ids' ? 'Mapped' : 'Assigned'}${attr(o.before)}`}</span>,
         after: o.op === 'removed' ? <span className="text-text-dim">Not present</span> : <span>{o.section === 'app_ids' ? 'Mapped' : 'Assigned'}{attr(o.after)}</span> })
     }
@@ -101,8 +113,9 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
   return (
     <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
       {fields.map((f, i) => (
-        <li key={i}><span className="font-semibold">{fieldLabel(f.path.split('.')[0])}{f.path.includes('.') ? ` · ${f.path.split('.').slice(1).join('.')}` : ''}</span>{' '}
-          {side === 'before' ? <span className="line-through decoration-loss/60"><Pre v={f.before} /></span> : <Pre v={f.after} />}</li>
+        <li key={i}><span className="font-semibold">{fieldLabel(f.path.split('.')[0])}</span>
+          {f.path.includes('.') && <span className="ml-1 text-xs font-normal text-text-dim">{f.path.split('.').slice(1).join('.')}</span>}{' '}
+          {side === 'before' ? <span className="decoration-loss/60"><Pre v={f.before} other={{ value: f.after, side: 'before' }} /></span> : <Pre v={f.after} other={{ value: f.before, side: 'after' }} />}</li>
       ))}
     </ul>
   )
@@ -111,10 +124,16 @@ function NestedFields({ fields, side }: { fields: { path: string; op: string; be
 /** The before and after of one comparison. Each row is its own labelled group ("Rule Contractors, added") with real "Before" and "After" captions, so a screen reader hears
  * the same thing the grid shows. Nothing from Okta is rendered as HTML. */
 export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {}, complete = true }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null>; complete?: boolean }) {
+  const people = Object.assign({}, ...parts.map(p => p.people ?? {}))
+  return <PeopleContext.Provider value={people}><DiffGridBody parts={parts} beforeLabel={beforeLabel} afterLabel={afterLabel} inline={inline} names={names} complete={complete} /></PeopleContext.Provider>
+}
+
+function DiffGridBody({ parts, beforeLabel, afterLabel, inline, names = {}, complete = true }: { parts: HistoryDiffPart[]; beforeLabel: string; afterLabel: string; inline: boolean; names?: Record<string, string | null>; complete?: boolean }) {
   const movedId = useId()
   const [movedOpen, setMovedOpen] = useState(false)
   const net = parts.flatMap(p => p.net_change ?? [])
-  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? [], names))
+  const people = useContext(PeopleContext)
+  const all = parts.map(p => rowsFor(p.ops, p.unknown, p.net_change ?? [], names, people))
   const rows = all.flatMap(a => a.rows)
   const moved = all.flatMap(a => a.moved)
   const sections: string[] = []
@@ -138,7 +157,7 @@ export function DiffGrid({ parts, beforeLabel, afterLabel, inline, names = {}, c
               <div key={r.key} role="group" aria-label={r.aria} className={`grid gap-0 border-b border-border-sub ${inline ? 'grid-cols-1' : 'grid-cols-1 min-[900px]:grid-cols-[minmax(8rem,0.7fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]'}`}>
                 <div className={`px-4 py-3 ${r.kind === 'added' ? 'bg-win-soft' : ''}`}>
                   <span className={`mb-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold ${st.box}`}>{st.glyph}{st.word}</span>
-                  <div className="break-all text-sm font-semibold text-text">{r.name}</div>
+                  <div className="text-sm font-semibold text-text [overflow-wrap:anywhere]">{r.name}</div>
                   <div className="text-xs text-text-dim">{r.sub}</div>
                 </div>
                 {inline ? (

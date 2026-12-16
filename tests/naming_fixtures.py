@@ -51,11 +51,13 @@ def namer(servers=(), team="same", ad=(), db=(), users=(), users_complete=True):
 
 
 def label_rule(**labels):
-    return {"server_selector": {"labels": labels}}
+    """A server-label selector shaped as OPA returns it: the read-only `_type` discriminator at the top and inside the account selector, and the account
+    selector fields (5.69.0: 5.68.0's fixtures had none of these, so the real shape was never tested)."""
+    return {"_type": "server_label", "account_selector_type": "all", "account_selector": {"_type": "all"}, "server_selector": {"labels": labels}}
 
 
 def ad_selector(condition=None, domains=None, names=None, shared_domains=None, specific=None, servers=None):
-    out = {}
+    out = {"_type": "active_directory"}
     individual = {}
     if condition:
         individual["by_condition"] = {"account_name_format": condition[0], "value": condition[1]}
@@ -69,7 +71,7 @@ def ad_selector(condition=None, domains=None, names=None, shared_domains=None, s
     if shared_domains:
         shared["by_domain"] = list(shared_domains)
     if specific:
-        shared["specific_accounts"] = [{"account_name": n} for n in specific]
+        shared["specific_accounts"] = [{"account_name": n, "account_sid": "S-1-5-21-1-2-3-1001", "domain": "example.test"} for n in specific]
     if shared:
         out["shared_accounts"] = shared
     if servers:
@@ -78,7 +80,7 @@ def ad_selector(condition=None, domains=None, names=None, shared_domains=None, s
 
 
 def db_selector(conditions, connection="conn-1"):
-    return {"database_connections": [{"id": connection, "name": "Example DB"}],
+    return {"_type": "database", "database_connections": [{"id": connection, "name": "Example DB", "type": "mysql"}],
             "database_accounts": [{"account_name_format": f, "value": v} for f, v in conditions]}
 
 

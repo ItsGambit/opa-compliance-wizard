@@ -6,7 +6,7 @@ from pathlib import Path
 import selector_naming as naming
 
 REPO = Path(__file__).resolve().parent.parent
-WORDS = re.compile(r"possibly|possible match|candidate names|inferred|match_note|probably|\(deleted\)|may have been|may not|might", re.IGNORECASE)
+WORDS = re.compile(r"possibly|possible match|candidate names|inferred|match_note|probably|\(deleted\)|may have been|may not|might|dormant", re.IGNORECASE)
 CANDIDATES = re.compile(r"\bcandidates?\b", re.IGNORECASE)
 
 # (file, a piece of the line) -> reason. A different feature, a comment, or a statement about a lookup, never a resource name: each use is listed, so a new one fails.
@@ -23,10 +23,6 @@ EXEMPT_LINES = {
     ("frontend/src/api/client.ts", "possibly null"): "a type note: an environment name that is possibly null",
     ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
-    ("frontend/src/components/changeHistory/ExportInfoDialog.tsx", "System Log events"): "Change history: events just outside a window, a different feature",
-    ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Events up to 5 minutes"): "Change history: the event-margin labelling, a different feature",
-    ("frontend/src/components/changeHistory/ObjectHistory.tsx", "Probably belongs to"): "Change history: the event-margin labelling, a different feature",
-    ("frontend/src/utils/changeHistory.ts", "probably belong"): "Change history: the event-margin labelling, a different feature",
     ("frontend/src/components/explorer/UserDetail.tsx", "candidate for review"): "the Okta lifecycle flag on a person: the cross-check's own wording",
     ("frontend/src/utils/accessEvidence.ts", "may have been added since it ran"): "a statement about the stored Okta lookup, not a resource name",
     ("frontend/src/utils/pageMeta.ts", "Candidates for review"): "the cross-checks page subtitle",
@@ -43,7 +39,7 @@ EXEMPT_LINES = {
     ("frontend/src/components/Overview.tsx", "candidate"): "the Overview's wording about Okta data, not the Access Explorer",
 }
 # the Python wording a person reads: the resolver's reasons, the map's notes, the evidence cover, the export notes
-PYTHON_WORDING = ["selector_naming.py", "access_rows.py", "opa_access_state.py", "evidence_package.py", "server/evidence_templates/cover-sheet.html"]
+PYTHON_WORDING = ["change_history_names.py", "selector_naming.py", "access_rows.py", "opa_access_state.py", "evidence_package.py", "server/evidence_templates/cover-sheet.html"]
 
 
 def _exempt(rel, line):
@@ -87,3 +83,11 @@ def test_the_resolver_never_words_a_reason_as_a_guess():
             assert not WORDS.search(text) and not CANDIDATES.search(text), (code, text)
     source = (REPO / "selector_naming.py").read_text(encoding="utf-8")
     assert not WORDS.search(source) or all(w not in source.lower() for w in ("possibly", "probably"))
+
+
+def test_nobody_is_called_dormant_the_words_are_no_sign_in_seen_in_ocws_archive_since():
+    """5.69.0: OCW does not store Okta's lastLogin, so it cannot say an account is dormant. A sign-in absence is stated as what the archive
+    shows. The guard above rejects the word in every screen and wording file; this checks the guard itself and the user-facing text files."""
+    assert WORDS.search("This account is Dormant.") and not WORDS.search("No sign-in seen in OCW's archive since 3 March 2026")
+    for rel in ("server/obs_copy.py", "server/storage_status.py", "server/platform_support.py", "docs/supported-platforms.md", "docs/hosting.md"):
+        assert "dormant" not in (REPO / rel).read_text(encoding="utf-8").lower(), rel

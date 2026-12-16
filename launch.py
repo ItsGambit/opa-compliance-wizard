@@ -35,6 +35,8 @@ Usage:
 
 import argparse
 import os
+import stat
+import re
 import platform
 import shutil
 import signal
@@ -53,7 +55,7 @@ VENV_DIR = PROJECT_ROOT / ".venv"
 IS_WINDOWS = sys.platform == "win32"
 _REEXEC_MARKER = "OPA_LAUNCHER_IN_VENV"
 
-MIN_PYTHON = (3, 9, 2)  # 3.9 from 3.9.2: the `keyring` dependency needs 3.9, and the pinned cryptography no longer supports 3.9.0 and 3.9.1
+MIN_PYTHON = (3, 10, 0)  # 5.69.0: Python 3.9 stopped getting security fixes on 31 October 2025
 MIN_SQLITE = (3, 35, 0)  # ALTER TABLE ... DROP COLUMN (audit_store.py migration 4); see audit_store.MIN_SQLITE_VERSION
 
 # Everything the Vite build reads; the build is skipped while dist/index.html
@@ -198,9 +200,13 @@ def check_python():
         return True
     current = ".".join(map(str, sys.version_info[:3]))
     needed = ".".join(map(str, MIN_PYTHON))
-    print(f"Python {current} is below the minimum this dashboard needs ({needed} or newer). "
-          f"Python 3.9.0 and 3.9.1 are early releases that the security-critical libraries no longer support; "
-          f"install Python 3.9.2 or newer (the latest 3.9, or a newer version).")
+    if sys.version_info[:2] == (3, 9) and sys.platform == "darwin":
+        print("This Mac's built-in Python is 3.9, which no longer gets security fixes, and OCW needs 3.10 or newer. Install the current Python "
+              "from python.org/downloads (or with Homebrew), then double-click the launcher again. Your data in this folder is not changed.")
+    else:
+        print(f"Python {current} is below the minimum this dashboard needs (3.10 or newer). Python 3.9 and older no longer get security fixes. "
+              f"Install the current Python from python.org/downloads (or with your package manager), then run the launcher again. "
+              f"Your data in this folder is not changed.")
     if _offer_install_or_upgrade("Python", "python"):
         print(f"Python {needed}+ may now be installed, but this session is still running under the "
               f"old interpreter (Python {current}). Close this window/terminal and run the launcher "
@@ -239,6 +245,76 @@ def check_node():
 
 def _venv_python():
     return VENV_DIR / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
+
+
+def _venv_version(python):
+    """(major, minor, micro) of a virtual environment's interpreter, or None when it cannot be asked."""
+    try:
+        out = subprocess.run([str(python), "-c", "import sys; print('%d.%d.%d' % sys.version_info[:3])"], capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            return None
+        return tuple(int(x) for x in out.stdout.strip().split("."))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _venv_cfg_version():
+    """The Python version a virtual environment records in its pyvenv.cfg ("version = 3.9.6"), for when its interpreter cannot be run (a dangling link,
+    an uninstalled Python)."""
+    cfg = VENV_DIR / "pyvenv.cfg"
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(str(cfg), flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):        # a FIFO or a device is never read (it could block)
+                return None
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                text = fh.read(65536).decode("utf-8", errors="replace")      # at most 64 KB of a file that is a few lines long
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() in ("version", "version_info"):
+            m = re.match(r"^\s*(\d{1,3})\.(\d{1,3})(?:\.(\d{1,3}))?(?!\d)", value)       # digits capped: a huge number is not a version
+            if m:
+                try:
+                    return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+                except ValueError:
+                    return None
+    return None
+
+
+def retire_old_venv():
+    """5.69.0 (Python 3.9 was dropped): a .venv made with a Python older than the minimum cannot run this release, and the launcher must not reuse
+    it. It is moved aside (never deleted: it holds the packages the user had) and the next step makes a new one with the interpreter running now.
+    The version comes from asking the venv's interpreter, or from its pyvenv.cfg when that cannot be run.
+    Returns the new name, None when there was nothing to move, or False when it had to be moved and could not be (the caller must stop: nothing is
+    relaunched or installed into the old environment)."""
+    venv_python = _venv_python()
+    if _running_in_project_venv() or not (VENV_DIR.exists() or venv_python.exists()):
+        return None
+    have = _venv_version(venv_python) if venv_python.exists() else None
+    if have is None:
+        have = _venv_cfg_version()
+    if have is None or have >= MIN_PYTHON:
+        return None
+    base = f".venv-py{have[0]}.{have[1]}-old"
+    target = VENV_DIR.parent / base
+    n = 1
+    while target.exists() or target.is_symlink():
+        n += 1
+        target = VENV_DIR.parent / f"{base}-{n}"
+    try:
+        VENV_DIR.rename(target)
+    except OSError as exc:
+        print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports, and it could not be "
+              f"moved aside ({exc.strerror or type(exc).__name__}). Rename or delete that folder, then run the launcher again.")
+        return False
+    print(f"The virtual environment in {VENV_DIR} was made with Python {have[0]}.{have[1]}, which OCW no longer supports. It was moved to {target.name} "
+          f"(you can delete it once the dashboard runs). A new one is made with Python {'.'.join(map(str, sys.version_info[:3]))}.")
+    return target
 
 
 def _keyring_importable(python):
@@ -318,6 +394,8 @@ def use_project_venv_if_present():
         return
     except ImportError:
         pass
+    if retire_old_venv() is False:
+        return
     venv_python = _venv_python()
     if venv_python.exists() and not _running_in_project_venv() and _keyring_importable(venv_python):
         _relaunch_with(venv_python)
@@ -338,6 +416,8 @@ def ensure_python_deps():
         return
     except ImportError:
         pass
+    if retire_old_venv() is False:
+        return
     venv_python = _venv_python()
     print("\nThe Python package 'keyring' (encrypted credential storage) isn't installed yet.")
     print(f"It will be installed into a virtual environment for this project: {VENV_DIR}")

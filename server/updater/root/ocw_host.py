@@ -49,6 +49,11 @@ class SystemHost:
     def now(self):
         return time.time()
 
+    def storage_env(self):
+        """5.69.0: what the storage check may touch (the real machine; the tests' fake host gives it an empty one)."""
+        import ocw_storage
+        return ocw_storage.Env(root=True)
+
     def sleep(self, seconds):
         time.sleep(seconds)
 
