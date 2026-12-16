@@ -71,7 +71,7 @@ export const UPDATER_REASON_CODES = [
   'too_many_failures', 'version_failed_before', 'in_flight', 'bad_release', 'bad_artifact', 'revoked_key', 'retired_key', 'wrong_role', 'no_key_pinned',
   'keys_changed', 'unknown_alg', 'no_trust', 'bad_trust', 'internal_error', 'needs_install_sh', 'confirm_required', 'rollback_unavailable', 'no_backup',
   'action_unsupported', 'prune_refused', 'target_changed', 'needs_operator', 'archive_damaged', 'archive_restored', 'app_start_failed',
-  'addon_unavailable', 'file_not_allowed', 'unknown_addon', 'refresh_blocked',
+  'addon_unavailable', 'file_not_allowed', 'unknown_addon', 'refresh_blocked', 'python_too_old',
 ] as const
 
 /** Plain-language reason for a stable reason code, as a clause ("the release signature did not verify"). Since 5.51.0 the updater writes its own
@@ -95,6 +95,7 @@ export function describeReason(code: string | null | undefined): string {
     case 'too_old': return 'this release cannot be installed over the installed version (upgrade to an intermediate release first)'
     case 'bad_release': case 'bad_artifact': return 'the release archive is not in the expected shape'
     case 'disk_space': return 'there was not enough free disk space'
+    case 'python_too_old': return "this server's Python is older than the new release needs"
     case 'sync_in_progress': return 'a refresh was still running after 10 minutes'
     case 'pip_failed': return 'the Python packages could not be installed'
     case 'stage_failed': case 'not_staged': return 'the release could not be prepared for installation'

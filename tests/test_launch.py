@@ -398,7 +398,7 @@ def test_wrapper_script_refuses_an_old_python(tmp_path):
     script = launch.PROJECT_ROOT / "start-wizard.sh"
     proc = subprocess.run(["bash", str(script)], env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin"},
                           capture_output=True, text=True, timeout=30)
-    assert proc.returncode != 0 and "3.9" in proc.stderr and "launched" not in proc.stdout
+    assert proc.returncode != 0 and "3.10" in proc.stderr and "launched" not in proc.stdout
     (fake / "python3").write_text("#!/bin/sh\necho launched\n")
     proc = subprocess.run(["bash", str(script)], env={**os.environ, "PATH": f"{fake}:/usr/bin:/bin"},
                           capture_output=True, text=True, timeout=30)
