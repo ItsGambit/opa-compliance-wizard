@@ -133,7 +133,7 @@ def test_a_diff_carries_the_people_map_per_part_and_the_json_export_keeps_it(db)
     # the app's diff shows only the added direct user (no stored name); the unchanged one is not on screen, so it is neither looked up nor sent (review M8)
     ah = rd.object_history(ENV, "okta_app", A1)
     ad = rd.diff(ENV, "okta_app", A1, version_id=ah["versions"][0]["version_id"])
-    assert U_KIM not in ad["people"] and U_UNKNOWN not in ad["people"] and ad["people_note"]["ids"] == 1
+    assert set(ad["people"]) == {U_UNKNOWN} and ad["people_note"]["ids"] == 1          # (the fixture gives every assigned user the same login)
 
 
 def test_a_failure_in_the_name_lookup_leaves_the_diff_as_it_was(db, monkeypatch):
