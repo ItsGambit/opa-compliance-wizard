@@ -1333,7 +1333,12 @@ def _start_sync_job(env_id, env_name, ingestion_scope, owner=engine.LOCAL_OWNER_
     # 5.69.0: "Require encrypted storage": a sync stores new data, so it does not start while the requirement is on and storage does not pass.
     _blocked = storage_status.blocked("sync", trigger, actor_email, actor_sub)
     if _blocked:
-        return _refuse(_blocked["message"])
+        # nothing was attempted, so no failed attempt is recorded in the sync state (it would make the scheduler back off from a sync that never ran);
+        # the job slot shows the message and the audit log says why (5.69.0 review L7)
+        with _sync_jobs_lock:
+            _sync_jobs[storage_name] = {"status": "error", "steps": [], "error": _blocked["message"]}
+        engine.log_audit_event(actor_email, actor_sub, f"{action_prefix}_failed", {"name": env_name, "error": _blocked["message"]}, client_ip=client_ip, user_agent=user_agent)
+        return False
 
     try:
         return _launch_claimed_sync(
@@ -7126,6 +7131,9 @@ class Handler(SimpleHTTPRequestHandler):
                     if model is None:
                         return self._send_json(409, {"error": 'No OPA scan stored yet. Select "Refresh" on the Overview first.',
                                                      "reason": "no_scan"})
+                _blocked = storage_status.blocked("scan", "manual", actor_email, actor_sub)     # 5.69.0: a capture stores names and logins; the requirement stops it too
+                if _blocked:
+                    return self._send_json(409, {"error": _blocked["message"], "reason": "storage_required"})
                 started = _start_capture_job(
                     meta["environment_id"], name, meta.get("owner"), kind, model, actor_email, actor_sub,
                     self._request_client_ip(), self.headers.get("User-Agent"))
@@ -7472,7 +7480,7 @@ def _make_storage_state():
 
     state = storage_status.install(storage_status.StorageState(
         engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir()),
-        audit_fn=audit, alert_fn=alert))
+        audit_fn=audit, alert_fn=alert, root_check_fn=lambda: upgrade_service.request_storage_check()))
     monitor = obs_health.get()
     if monitor is not None:
         state.on_change = lambda: monitor._eval_storage(monitor.clock())

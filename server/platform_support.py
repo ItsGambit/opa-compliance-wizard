@@ -133,16 +133,17 @@ def evaluate(now=None, info=None, min_python=(3, 10, 0)):
             if e["kind"] == "os":
                 return ("warning", "%s stops getting security fixes on %s. The first OCW release after that date won't install on it. "
                         "Move this server before then: %s." % (label, long_date(ends), SUPPORT_PAGE_WORDS), "Move this server to a supported system before %s: %s." % (long_date(ends), SUPPORT_PAGE_WORDS))
-            return ("warning", "%s stops getting security fixes on %s. Install a newer Python before then: %s." % (label, long_date(ends), SUPPORT_PAGE_WORDS),
-                    "Install Python 3.12 or newer before %s." % long_date(ends))
+            todo = ("Move this server to a supported system before %s: %s." % (long_date(ends), SUPPORT_PAGE_WORDS)) if info["system_python"] else "Install Python 3.12 or newer before %s." % long_date(ends)
+            return ("warning", "%s stops getting security fixes on %s. %s" % (label, long_date(ends), todo), todo)
         e, label, ends = problems[0]
         if e["kind"] == "os":
             when = " on %s" % long_date(ends) if ends else ""
             return ("warning", "%s stopped getting security fixes%s. Move this server to a supported system: %s." % (label, when, SUPPORT_PAGE_WORDS),
                     "Move to Ubuntu 24.04, or Debian 12 or newer: %s." % SUPPORT_PAGE_WORDS)
         when = " on %s" % long_date(ends) if ends else ""
-        return ("warning", "%s%s stopped getting security fixes%s. Install Python 3.12 or newer." % (
-            label, " from python.org" if info["python_minor"] == "3.10" and not info["system_python"] else "", when), "Install Python 3.12 or newer.")
+        todo = ("Move this server to a supported system: %s." % SUPPORT_PAGE_WORDS) if info["system_python"] else "Install Python 3.12 or newer."
+        return ("warning", "%s%s stopped getting security fixes%s. %s" % (
+            label, " from python.org" if info["python_minor"] == "3.10" and not info["system_python"] else "", when, todo), todo)
     if info["os_id"] is None or not any(e["kind"] == "os" for e, _l, _x in fine):
         known = "%s isn't on OCW's tested list. The rule still applies: use a release its vendor still patches." % _os_label(info)
         py = "Python %s gets security fixes." % info["python_minor"] if fine else "Python %s: no end date is recorded for it." % info["python_minor"]

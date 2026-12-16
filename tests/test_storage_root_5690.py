@@ -68,10 +68,11 @@ def test_the_help_and_status_name_the_new_commands(m, capsys):
 
 # ---- Python floor in the root preflight (tracker 191-7) ---------------------------------------------------------------------
 
-def put_pyvenv(m, version, python):
-    d = m.opt / "releases" / version / ".venv"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "pyvenv.cfg").write_text("home = /usr/bin\ninclude-system-site-packages = false\nversion = %s\n" % python)
+def put_pyvenv(m, version, python, where=("staging", "releases")):
+    for w in where:
+        d = m.opt / w / version / ".venv"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "pyvenv.cfg").write_text("home = /usr/bin\ninclude-system-site-packages = false\nversion = %s\n" % python)
 
 
 def prepare(m, version="5.69.0", **kw):
@@ -80,12 +81,12 @@ def prepare(m, version="5.69.0", **kw):
     return m.releases_dir / f"ocw-{version}.tar.gz"
 
 
-def test_root_apply_declines_a_release_that_needs_a_newer_python_and_changes_nothing(m, capsys):
+def test_root_apply_declines_a_release_that_needs_a_newer_python_before_it_is_moved_and_changes_nothing(m, capsys):
     tar = prepare(m, manifest_over={"min_python": "3.10.0"})
     assert cli(m, "stage", str(tar)) == 0
     capsys.readouterr()
-    put_pyvenv(m, "5.69.0", "3.9.18")
-    put_pyvenv(m, "5.46.0", "3.9.18")
+    put_pyvenv(m, "5.69.0", "3.9.18", where=("staging",))
+    put_pyvenv(m, "5.46.0", "3.9.18", where=("releases",))
     before = os.readlink(m.opt / "current")
     rc = cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0")
     out = capsys.readouterr()
@@ -93,17 +94,58 @@ def test_root_apply_declines_a_release_that_needs_a_newer_python_and_changes_not
     assert rc != 0
     assert "OCW 5.69.0 needs Python 3.10 or newer. This server has Python 3.9.18. Nothing was changed" in text
     assert os.readlink(m.opt / "current") == before
+    assert not (m.opt / "releases" / "5.69.0").exists()            # review M6: refused in prepare(), before take_staged moved it into releases/
     entries = [e for e in m.audit_actions() if e["action"] == "upgrade.declined_platform"]
     assert entries and entries[0]["details"]["have"] == "3.9.18" and entries[0]["details"]["need"] == "3.10" and entries[0]["details"]["path"] == "cli"
     assert not [e for e in m.audit_actions() if e["action"] == "upgrade.completed"]
 
 
-def test_root_apply_goes_ahead_on_a_new_enough_python_and_without_min_python(m, capsys):
-    tar = prepare(m, manifest_over={"min_python": "3.10.0"})
+@pytest.mark.parametrize("floor,python", [("3.10.0", "3.10.0"), ("3.10.0", "3.12.3"), ("garbage", "3.9.18"), ("", "3.9.18")])
+def test_root_apply_goes_ahead_at_the_floor_above_it_and_on_a_floor_it_cannot_read(m, capsys, floor, python):
+    tar = prepare(m, manifest_over={"min_python": floor} if floor else {})
     assert cli(m, "stage", str(tar)) == 0
-    put_pyvenv(m, "5.69.0", "3.12.3")
+    put_pyvenv(m, "5.69.0", python, where=("staging",))
     assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") == 0
     assert (m.data / "upgrade" / "storage-status.json").exists()      # a fresh storage reading at every upgrade
+
+
+def test_root_apply_with_no_readable_environment_file_does_not_decline(m, capsys):
+    tar = prepare(m, manifest_over={"min_python": "3.10.0"})
+    assert cli(m, "stage", str(tar)) == 0
+    assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") == 0          # the staged tree has no pyvenv.cfg: nothing to compare, later steps decide
+
+
+def test_l2_root_enforces_a_platform_floor_and_leaves_an_unnamed_system_alone(m, capsys, monkeypatch):
+    monkeypatch.setattr(act.Updater, "os_release", staticmethod(lambda: ("ubuntu", "22.04")))
+    tar = prepare(m, manifest_over={"platform_floor": {"ubuntu": "24.04", "debian": "12"}})
+    assert cli(m, "stage", str(tar)) == 0
+    capsys.readouterr()
+    assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") != 0
+    text = "".join(capsys.readouterr())
+    assert "needs Ubuntu 24.04 or newer, or Debian 12 or newer. This server runs Ubuntu 22.04" in text and not (m.opt / "releases" / "5.69.0").exists()
+    monkeypatch.setattr(act.Updater, "os_release", staticmethod(lambda: ("arch", None)))
+    assert cli(m, "apply", "5.69.0", "--confirm-text", "5.69.0") == 0
+
+
+def test_l4_no_pruning_after_a_failure_an_operator_must_clear(m):
+    b, names = make_backups(m, 6)
+    (m.data / "upgrade" / "state.json").write_text(json.dumps({"correlation_id": "upg-0000abcd", "result": "failed_needs_operator", "step": None}))
+    act.Updater(m.cfg(), m.host).trim_housekeeping()
+    assert len(list(b.iterdir())) == 6
+
+
+def test_release_tool_rejects_a_platform_floor_it_cannot_read(monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import release
+    monkeypatch.delenv("OCW_PLATFORM_FLOOR", raising=False)
+    assert release.platform_floor_from_env() is None
+    monkeypatch.setenv("OCW_PLATFORM_FLOOR", '{"ubuntu": "24.04", "debian": "12"}')
+    assert release.platform_floor_from_env() == {"ubuntu": "24.04", "debian": "12"}
+    for bad in ("{", "[]", '{"ubuntu": 24}', '{"arch": "1"}', '{"ubuntu": "x.y"}', '{}'):
+        monkeypatch.setenv("OCW_PLATFORM_FLOOR", bad)
+        with pytest.raises(release.ReleaseError):
+            release.platform_floor_from_env()
 
 
 # ---- keep the newest 3 pre-upgrade copies (owner, 2026-12-13) ---------------------------------------------------------------

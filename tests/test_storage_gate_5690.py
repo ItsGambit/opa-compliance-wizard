@@ -55,7 +55,7 @@ def test_nothing_is_stopped_when_the_requirement_is_off_or_storage_passes(_fresh
     assert ss.blocked("sync") is None                                              # a declaration is accepted by default
 
 
-def test_the_four_gates_are_in_the_code_and_the_never_blocked_paths_are_not():
+def test_the_gates_are_in_the_code_and_the_never_blocked_paths_are_not():
     """The source shape: each gated entry point asks the gate, and nothing on the 'never blocked' list does."""
     gated = {"sync": serve._start_sync_job, "scan/sync refresh": serve._start_refresh_job,
              "import": serve.Handler._exec_sync_import_csv, "package": serve.Handler._exec_evidence_package_build}
@@ -66,7 +66,8 @@ def test_the_four_gates_are_in_the_code_and_the_never_blocked_paths_are_not():
     for fn in never:
         assert "storage_status.blocked(" not in inspect.getsource(fn), fn.__name__
     src = inspect.getsource(serve)
-    assert src.count("storage_status.blocked(") == 4            # exactly the four, and no other caller
+    # the four operations plus the Okta capture route (found by the 5.69.0 review's search for other ways data comes in)
+    assert src.count("storage_status.blocked(") == 5 + 0 and "okta_snapshots/capture" in src
 
 
 def test_the_break_glass_command_turns_the_requirement_off_and_audits_it(required, tmp_audit_log, monkeypatch, capsys):

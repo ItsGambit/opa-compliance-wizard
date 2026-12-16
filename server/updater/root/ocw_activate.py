@@ -1705,6 +1705,8 @@ class Updater:
         self.st["signed_by"] = info["key_id"]
         self.st["sha256"] = info["sha256"]
         self.check_install_sh(manifest, ver)
+        self.check_python_floor(ver, "validated")        # 5.69.0: refused before the release is moved into releases/ (review M6)
+        self.check_platform_floor(ver, "validated")
         self._adoption = (info["adoption"], info["candidate_keys"])
         root = self.take_staged(ver)
         # The tree is now under releases/ (a directory only root can write): take it away from the staging account
@@ -2026,7 +2028,7 @@ class Updater:
         """The (major, minor, micro) of the interpreter the target release's environment uses (its pyvenv.cfg: the staged one, else the
         installed one), or None when neither can be read."""
         c = self.cfg
-        for base in (os.path.join(c.releases, ver or "", ".venv"), os.path.join(c.opt, "current", ".venv")):
+        for base in (os.path.join(c.staging, ver or "", ".venv"), os.path.join(c.releases, ver or "", ".venv"), os.path.join(c.opt, "current", ".venv")):
             try:
                 with open(os.path.join(base, "pyvenv.cfg"), "r", encoding="utf-8", errors="replace") as fh:
                     text = fh.read(16384)
@@ -2039,13 +2041,14 @@ class Updater:
                     return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
         return None
 
-    def check_python_floor(self):
+    def check_python_floor(self, ver=None, step="preflight"):
         """5.69.0 (tracker #191): the release's manifest says which Python it needs (min_python). Before anything is backed up or changed,
         refuse with the same plain words as the web and desktop upgrades. Nothing is changed. The version comes from the environment's
         own pyvenv.cfg; when it cannot be read there is nothing to compare, and the later steps stop a broken environment as before."""
         want = self.st["manifest"].get("min_python")
         m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?$", want or "")
-        have = self.venv_python(self.st.get("version_to"))
+        ver = ver or self.st.get("version_to")
+        have = self.venv_python(ver)
         if not m or have is None:
             return
         need = (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
@@ -2053,7 +2056,7 @@ class Updater:
             return
         want_txt = ".".join(map(str, need[:3] if need[2] else need[:2]))
         have_txt = ".".join(map(str, have))
-        target = self.st.get("version_to") or "this release"
+        target = ver or "this release"
         text = (f"OCW {target} needs Python {want_txt} or newer. This server has Python {have_txt}. Nothing was changed, and this server keeps "
                 f"running {self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a server with a supported system "
                 f"(Ubuntu 24.04, or Debian 12 or newer): see Supported platforms.")
@@ -2061,11 +2064,47 @@ class Updater:
             self.audit("upgrade.declined_platform", {"target": target, "have": have_txt, "need": want_txt, "path": "cli"})
         except Exception:  # noqa: BLE001  (the refusal matters more than its audit line)
             pass
-        raise StepFailed("python_too_old", text, "preflight", {"have": have_txt, "need": want_txt})
+        raise StepFailed("python_too_old", text, step, {"have": have_txt, "need": want_txt})
+
+    @staticmethod
+    def os_release():
+        try:
+            with open("/etc/os-release", encoding="utf-8", errors="replace") as fh:
+                kv = dict(line.split("=", 1) for line in fh.read(8192).splitlines() if "=" in line)
+        except OSError:
+            return None, None
+        return kv.get("ID", "").strip().strip("\"'").lower() or None, kv.get("VERSION_ID", "").strip().strip("\"'") or None
+
+    def check_platform_floor(self, ver=None, step="preflight"):
+        """5.69.0 (review L2): the manifest's platform_floor ({"ubuntu": "24.04", "debian": "12"}) is enforced by root too, before anything is changed.
+        A system the floor does not name, or a floor this cannot read, is not refused here."""
+        floor = self.st["manifest"].get("platform_floor")
+        if not isinstance(floor, dict) or not floor:
+            return
+        os_id, os_ver = self.os_release()
+        want = floor.get(os_id)
+        if not (isinstance(want, str) and os_ver):
+            return
+        try:
+            need_t, have_t = tuple(int(x) for x in want.split(".")), tuple(int(x) for x in os_ver.split("."))
+        except ValueError:
+            return
+        if have_t >= need_t:
+            return
+        named = ", or ".join(f"{ {'ubuntu': 'Ubuntu', 'debian': 'Debian'}.get(k, str(k).title()) } {v} or newer" for k, v in sorted(floor.items(), key=lambda kv: kv[0] != "ubuntu") if isinstance(v, str))
+        target = ver or "this release"
+        text = (f"OCW {target} needs {named}. This server runs {os_id.title()} {os_ver}. Nothing was changed, and this server keeps running "
+                f"{self.st.get('version_from') or 'the installed release'}. To upgrade, move OCW to a supported system: see Supported platforms.")
+        try:
+            self.audit("upgrade.declined_platform", {"target": target, "have": os_ver, "need": want, "path": "cli"})
+        except Exception:  # noqa: BLE001
+            pass
+        raise StepFailed("python_too_old", text, step, {"have": os_ver, "need": want})
 
     def preflight(self, req, artifact):
         c = self.cfg
         self.check_python_floor()
+        self.check_platform_floor()
         try:
             self.run_storage_check()       # 5.69.0: a fresh reading at every upgrade (best effort)
         except Exception as exc:  # noqa: BLE001
@@ -3429,6 +3468,9 @@ class Updater:
         copy can outlive this limit by one. Audited as upgrade.backups_pruned with `automatic`."""
         if self.in_flight():
             return None
+        last = read_json(self.cfg.state_path) or {}
+        if last.get("result") == "failed_needs_operator" or last.get("reason_code") in ("archive_damaged", "failed_needs_operator"):
+            return None          # an operator may still need every copy to put things right (5.69.0 review L4)
         files = self.backup_files()
         if len(files) <= self.BACKUPS_KEEP:
             return None

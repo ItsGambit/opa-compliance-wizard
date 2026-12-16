@@ -495,6 +495,25 @@ def _min_python(files):
     return ".".join(g.decode() for g in found.groups()) if found else None
 
 
+_FLOOR_IDS = ("ubuntu", "debian")
+
+
+def platform_floor_from_env():
+    """5.69.0 (review L2): the release's `platform_floor` ({"ubuntu": "24.04", "debian": "12"}), from OCW_PLATFORM_FLOOR as JSON; None when unset.
+    A floor that does not parse stops the build: the updaters read it to decline an upgrade, so a typo must never ship as "no floor"."""
+    import json as _json
+    raw = os.environ.get("OCW_PLATFORM_FLOOR", "").strip()
+    if not raw:
+        return None
+    try:
+        floor = _json.loads(raw)
+    except ValueError:
+        raise ReleaseError("OCW_PLATFORM_FLOOR is not valid JSON.")
+    if not isinstance(floor, dict) or not floor or any(k not in _FLOOR_IDS or not isinstance(v, str) or not re.fullmatch(r"\d{1,3}(\.\d{1,3}){0,2}", v) for k, v in floor.items()):
+        raise ReleaseError('OCW_PLATFORM_FLOOR must look like {"ubuntu": "24.04", "debian": "12"}: only ubuntu and debian, each with a dotted version.')
+    return floor
+
+
 def _activator_version(files):
     m = files.get("server/updater/root/ocw_activate.py")
     found = re.search(rb'^ACTIVATOR_VERSION = "([^"]+)"', m[1], re.M) if m else None
@@ -692,6 +711,7 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         # 5.67.0: the oldest Python this release runs on. Without it an updater falls back to its OWN floor and an upgrade that needs a
         # newer Python would fail late, while building the new environment. Omitted only when the tree has no `_PY_MIN` (test trees).
         **({"min_python": _min_python(files)} if _min_python(files) else {}),
+        **({"platform_floor": platform_floor_from_env()} if platform_floor_from_env() else {}),
         "downtime_estimate_seconds": downtime_seconds,
         # Every schema migration this release's code knows (audit_store.MIGRATIONS), with the rollback_safe flag the
         # maintainers record in server/schema_migrations.json; the updater shows the ones above the installed schema.

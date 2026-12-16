@@ -51,7 +51,7 @@ from . import verify as verifylib
 CODES = {"signature_invalid", "key_unknown", "version_not_newer", "hash_mismatch", "name_mismatch", "version_mismatch", "too_old",
          "disk_space", "pip_failed", "stage_failed", "bad_release", "bad_artifact", "revoked_key", "retired_key", "wrong_role",
          "no_key_pinned", "keys_changed", "unknown_alg", "no_trust", "download_failed", "addon_unavailable", "file_not_allowed",
-         "unknown_addon"}
+         "unknown_addon", "python_too_old"}
 _VERIFY_CODE = {"bad_signature": "signature_invalid", "bad_trusted_comment": "signature_invalid", "malformed": "signature_invalid",
                 "legacy_signature": "signature_invalid", "key_mismatch": "signature_invalid", "unknown_key": "key_unknown",
                 "not_newer": "version_not_newer", "file_mismatch": "hash_mismatch", "unsafe_path": "bad_release",
@@ -217,6 +217,21 @@ def _fetch_revocations(art_dir, kl_serial=None):
         pass
 
 
+def _python_floor(manifest, version):
+    """5.69.0 (review M6): a release that needs a newer Python than this one is refused after its signature is verified and before anything is unpacked
+    or built. The version is the interpreter this staging runs under, which is the one the new environment is built from."""
+    raw = (manifest or {}).get("min_python")
+    try:
+        want = tuple(int(p) for p in str(raw).split(".")) if raw else None
+    except ValueError:
+        return                                  # a floor this cannot read is not a reason to refuse here; root checks again
+    if not want or tuple(sys.version_info[:len(want)]) >= want:
+        return
+    shown = ".".join(map(str, want[:3] if len(want) > 2 and want[2] else want[:2]))
+    raise StageError("python_too_old", f"OCW {version} needs Python {shown} or newer. This server has Python {'.'.join(map(str, sys.version_info[:3]))}. "
+                                       "Nothing was changed. To upgrade, move OCW to a server with a supported system: see Supported platforms.")
+
+
 def stage(version):
     opt, art_dir, trust_path = _dirs()
     faults = _faults()
@@ -250,6 +265,7 @@ def stage(version):
         raise StageError(_VERIFY_CODE.get(getattr(exc, "code", ""), "signature_invalid"), str(exc))
     if info.version != version:
         raise StageError("version_mismatch", f"asked for {version} but the file is {info.version}")
+    _python_floor(info.manifest, version)
     _stage_addons(opt, art_dir, info, kl, version)   # 5.62.0
     marker = target / ".staged"
     if marker.exists():

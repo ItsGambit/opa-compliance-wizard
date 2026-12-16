@@ -29,9 +29,12 @@ def world(tmp_path):
     w.audit, w.alerts = [], []
     w.dir = tmp_path
     w.state = ss.StorageState(str(tmp_path), lambda: {"data": str(tmp_path)}, audit_fn=lambda a, d, e=None, s=None: w.audit.append((a, d, e, s)),
-                              alert_fn=lambda k, t: w.alerts.append((k, t)), clock=w.clock)
+                              alert_fn=lambda k, t: w.alerts.append((k, t)), clock=w.clock, root_uid=None)
     w.state._started -= 1000        # not "just started"
     return w
+
+
+PATHS = [{"kind": "data", "required": True, "mount": "/", "fstype": "zfs", "status": "cant_tell"}]
 
 
 def actions(w):
@@ -244,9 +247,9 @@ def test_cached_reading_stands_for_sixty_seconds_then_needs_a_fresh_check(tmp_pa
 
 def test_root_reading_refines_and_a_corrupt_or_hostile_file_is_ignored(world):
     st = world.state
-    st.record(reading("cant_tell", clock=world.clock, reason="zfs refused"))
+    st.record({**reading("cant_tell", clock=world.clock, reason="zfs refused"), "paths": PATHS})
     os.makedirs(world.dir / "upgrade")
-    (world.dir / "upgrade" / "storage-status.json").write_text(json.dumps(reading("encrypted", clock=world.clock, method="ZFS native (aes-256-gcm)")))
+    (world.dir / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("encrypted", clock=world.clock, method="ZFS native (aes-256-gcm)"), "paths": PATHS}))
     v = st.view()
     assert v["detected_status"] == "encrypted" and v["source"] == "root"
     (world.dir / "upgrade" / "storage-status.json").write_text("{not json")
@@ -262,8 +265,8 @@ def test_blocked_helper_fails_closed_when_required(world, monkeypatch):
         assert ss.blocked("sync")["status"] == "Can't tell"
         monkeypatch.undo()
         world.state.set_requirement({"on": False}, "a@example.com", "s1")
-        monkeypatch.setattr(world.state, "view", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-        assert ss.blocked("sync") is None
+        monkeypatch.setattr(world.state, "policy", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+        assert ss.blocked("sync")["status"] == "Can't tell"                  # an error in the gate never lets data in, even with the requirement off
     finally:
         ss.install(None)
 
@@ -314,3 +317,94 @@ def test_cover_sheet_text_avoids_the_banned_words(world):
         assert not banned.search(" ".join((c["status"], c["source"], c["note"]))), status
     for item in ss.health_items(world.state):
         assert not banned.search(item["reading"] + " " + (item["what_to_do"] or ""))
+
+
+# ---- the 5.69.0 security review (phase A) ----------------------------------------------------------------------------------------------
+
+def test_m3_an_unreadable_policy_file_means_required_with_a_critical_item_and_one_audit_line(world):
+    st = world.state
+    st.record(reading("not_encrypted", clock=world.clock))
+    for damage in (b"{not json", b"x" * (300 * 1024), b"[]"):
+        (world.dir / "storage_policy.json").write_bytes(damage)
+        os.utime(world.dir / "storage_policy.json", None)
+        st._policy_cache = (None, None)
+        assert st.blocked("sync") is not None, damage[:10]
+        assert st.view()["require"]["on"] is True
+    items = {i["key"]: i for i in ss.health_items(st)}
+    assert items["storage.policy"]["state"] == "critical" and "treating encrypted storage as required" in items["storage.policy"]["reading"]
+    assert len([a for a in world.audit if a[0] == "storage.policy_unreadable"]) == 1
+    # a link in place of the file is not read either; a missing file is simply the defaults
+    os.remove(world.dir / "storage_policy.json")
+    os.symlink("/etc/hostname", world.dir / "storage_policy.json")
+    st._policy_cache = (None, None)
+    assert st.blocked("sync") is not None
+    os.remove(world.dir / "storage_policy.json")
+    st._policy_cache = (None, None)
+    assert st.blocked("sync") is None and "storage.policy" not in {i["key"] for i in ss.health_items(st)}
+
+
+def test_l1_a_root_reading_that_root_does_not_own_is_not_trusted(tmp_path):
+    clock = Clock()
+    state = ss.StorageState(str(tmp_path), lambda: {}, clock=clock, root_uid=0 if os.getuid() != 0 else 12345)
+    state.record(reading("cant_tell", clock=clock))
+    (tmp_path / "upgrade").mkdir()
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps(reading("encrypted", clock=clock, method="x")))
+    import sys
+    if sys.platform.startswith("linux"):
+        assert state.view()["detected_status"] == "cant_tell"
+    other = ss.StorageState(str(tmp_path), lambda: {}, clock=clock, root_uid=None)
+    other.record(reading("cant_tell", clock=clock))
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("encrypted", clock=clock), "paths": [{"kind": "data", "required": True, "mount": "/", "fstype": "ext4", "status": "encrypted"}]}))
+    assert other.view()["detected_status"] in ("encrypted", "cant_tell")
+
+
+def test_m2_a_root_reading_from_another_place_or_time_asks_root_to_look_again(tmp_path):
+    clock = Clock()
+    asked = []
+    state = ss.StorageState(str(tmp_path), lambda: {}, clock=clock, root_uid=None, root_check_fn=lambda: asked.append(1))
+    app = reading("not_encrypted", clock=clock)
+    app["paths"] = [{"kind": "data", "required": True, "mount": "/new", "fstype": "ext4", "status": "not_encrypted"}]
+    state.record(app)
+    (tmp_path / "upgrade").mkdir()
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("encrypted", clock=clock), "paths": [{"kind": "data", "required": True, "mount": "/old", "fstype": "ext4", "status": "encrypted"}]}))
+    assert state.view()["detected_status"] == "not_encrypted" and asked
+    asked.clear()
+    (tmp_path / "upgrade" / "storage-status.json").write_text(json.dumps({**reading("encrypted", at=clock.t + 7200, clock=clock), "paths": app["paths"]}))
+    assert state.view()["detected_status"] == "not_encrypted" and asked                       # a future-dated reading
+
+
+def test_l5_turning_the_requirement_off_warns_in_the_alerts_and_a_command_line_off_is_noticed_by_the_server(world):
+    st = world.state
+    st.record(reading("encrypted", clock=world.clock))
+    st.set_requirement({"on": True}, "a@example.com", "s1")
+    st.set_requirement({"on": False}, "a@example.com", "s1")
+    assert [a[0] for a in world.alerts].count("storage_requirement_off") == 1
+    st.set_requirement({"on": True}, "a@example.com", "s1")
+    assert st.blocked("sync") is None
+    cli = ss.StorageState(str(world.dir), lambda: {}, clock=world.clock, root_uid=None)
+    cli.set_requirement({"on": False}, "cli:operator", None, via="cli")
+    os.utime(world.dir / "storage_policy.json", None)
+    st.policy()
+    assert [a[0] for a in world.alerts].count("storage_requirement_off") == 2
+
+
+def test_l6_the_dry_run_checks_would_block_and_the_review_date_before_any_approval(world):
+    st = world.state
+    st.record(reading("not_encrypted", clock=world.clock))
+    with pytest.raises(ss.PolicyError) as e:
+        st.validate("require", {"on": True})
+    assert e.value.reason == "would_block"
+    st.validate("require", {"on": True, "confirm_stop": True})
+    for bad, reason in (({"review_by": "2020-01-01"}, "review_past"), ({"review_by": "2999-01-01"}, "review_far"), ({"review_by": "soon"}, "bad_review_date")):
+        with pytest.raises(ss.PolicyError) as e:
+            st.validate("declare", {"method_kind": "host", "note": "n" * 20, "confirmed": True, **bad})
+        assert e.value.reason == reason
+
+
+def test_l6_acknowledging_again_writes_nothing(world):
+    st = world.state
+    st.record(reading("cant_tell", clock=world.clock))
+    st.acknowledge("a@example.com", "s1")
+    for _ in range(5):
+        st.acknowledge("a@example.com", "s1")
+    assert [a[0] for a in world.audit].count("storage.acknowledged") == 1

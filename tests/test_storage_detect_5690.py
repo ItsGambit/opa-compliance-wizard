@@ -10,6 +10,9 @@ import updater_fakes  # noqa: F401  (puts server/updater/root on sys.path)
 import ocw_storage as st
 
 
+DMS = ("dmsetup", "table", "--major", "253", "--minor", "0")
+
+
 class Fake:
     """A fake root: /proc/self/mountinfo, /sys/class/block/<name>/..., and a table of command answers."""
 
@@ -38,6 +41,7 @@ class Fake:
         if loop:
             (self.root / base / "loop").mkdir(exist_ok=True)
         if majmin:
+            self.write(base + "/dev", majmin + "\n")
             d = self.root / "sys/dev/block"
             d.mkdir(parents=True, exist_ok=True)
             if not (d / majmin).is_symlink():
@@ -147,9 +151,9 @@ def test_cipher_null_at_root_is_never_encrypted(fk):
     fk.dev("sda", "8:0")
     fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", dmname="cryptroot", slaves=["sda"])
     fk.mount("/", "ext4", "/dev/mapper/cryptroot", "253:0")
-    fk.answers[("dmsetup", "table", "--", "cryptroot")] = (0, "0 1000 crypt cipher_null-ecb - 0 8:0 0\n")
+    fk.answers[DMS] = (0, "0 1000 crypt cipher_null-ecb - 0 8:0 0\n")
     assert one(fk, root=True)["status"] == "cant_tell"
-    fk.answers[("dmsetup", "table", "--", "cryptroot")] = (0, "0 1000 crypt aes-xts-plain64 00ff00ff 0 8:0 4096\n")
+    fk.answers[DMS] = (0, "0 1000 crypt aes-xts-plain64 00ff00ff 0 8:0 4096\n")
     r = one(fk, root=True)
     assert r["status"] == "encrypted" and r["cipher"] == ["aes-xts-plain64"]
     assert "00ff" not in str(r)         # no key bytes are kept
@@ -276,12 +280,12 @@ def test_macos_filevault_and_unencrypted_and_apfs_volume(tmp_path):
 
 def win(value, rc=0, drive=3):
     def run(argv, timeout):
-        assert argv[0] == "powershell.exe" and "'C:'" in argv[-1]
+        assert argv[0].endswith("System32\\WindowsPowerShell\\v1.0\\powershell.exe") and "'C:'" in argv[-1]
         return rc, value
     return st.Env(run=run, platform="win32", root=False, drive_type=lambda letter: drive)
 
 
-@pytest.mark.parametrize("value,want", [("1\r\n", "encrypted"), ("3", "encrypted"), ("5", "encrypted"), ("0", "not_encrypted"), ("2", "not_encrypted"),
+@pytest.mark.parametrize("value,want", [("1\r\n", "encrypted"), ("3", "cant_tell"), ("5", "cant_tell"), ("0", "not_encrypted"), ("2", "not_encrypted"),
                                          ("", "cant_tell"), ("garbage", "cant_tell"), ("7", "cant_tell"), ("99999", "cant_tell")])
 def test_windows_bitlocker_values(value, want):
     assert st.check_path(win(value), "C:\\ocw\\data")["status"] == want
@@ -312,17 +316,131 @@ def test_overall_is_the_worst_required_path_and_shown_paths_do_not_count(fk):
     assert st.check({}, fk.env())["overall"] == "cant_tell"
 
 
+
 def test_merge_rules():
     def r(status, **kw):
-        return {"overall": status, "checked_at": st._iso(), "paths": [{"kind": "data", "cipher": kw.get("cipher")}] if kw.get("cipher") else [], "method": None, "reason": None, "mixed": False}
+        return {"overall": status, "checked_at": st._iso(), "paths": [{"kind": "data", "required": True, "mount": "/", "fstype": "ext4", "cipher": kw.get("cipher")}], "method": None, "reason": None, "mixed": False}
     assert st.merge(None, None) is None
     assert st.merge(r("encrypted"), None)["source"] == "app"
     assert st.merge(None, r("encrypted"))["source"] == "root"
     assert st.merge(r("cant_tell"), r("encrypted"))["overall"] == "encrypted"
-    assert st.merge(r("encrypted"), r("cant_tell"))["overall"] == "encrypted"
+    assert st.merge(r("encrypted"), r("cant_tell"))["overall"] == "cant_tell"            # review H1: root could not confirm what the application saw
     assert st.merge(r("encrypted"), r("encrypted"))["source"] == "app+root"
     c = st.merge(r("encrypted"), r("not_encrypted"))
     assert c["overall"] == "cant_tell" and "different answers" in c["reason"]
     old = r("not_encrypted")
     old["checked_at"] = st._iso(time.time() - 40 * 3600)
     assert st.merge(r("encrypted"), old)["source"] == "app"      # a stale root reading is ignored
+
+
+# ---- the 5.69.0 security review (phase A): each reproduced scenario ----------------------------------------------------------------
+
+def test_h2_a_fuse_filesystem_that_names_a_crypt_device_is_never_walked(fk):
+    """A FUSE mount whose "source" is a path under /dev: the name must not be looked up in sysfs."""
+    fk.dev("sda", "8:0")
+    fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", slaves=["sda"])
+    fk.write("/sys/class/block/cryptvol/dev", "253:0\n")
+    for fstype in ("fuse.evil", "fuseblk", "fuse"):
+        fk.mounts.clear()
+        fk.mount("/", fstype, "/dev/mapper/cryptvol", "0:50")
+        assert one(fk)["status"] == "cant_tell", fstype
+    fk.mounts.clear()
+    fk.mount("/", "ext4", "host:/dev/mapper/cryptvol", "0:50")                            # a source with a colon, an anonymous device number
+    assert one(fk)["status"] == "cant_tell"
+
+
+def test_h2_a_multi_device_filesystem_with_one_encrypted_member_is_not_encrypted_or_walked(fk):
+    fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", slaves=["sda"])
+    fk.dev("sda")
+    fk.dev("sdb", "8:16")
+    fk.mount("/", "bcachefs", "/dev/dm-0:/dev/sdb", "0:60")
+    r = one(fk)
+    assert r["status"] == "cant_tell" and "not one OCW can examine" in r["reason"]
+    fk.mounts.clear()
+    fk.mount("/", "weirdfs", "/dev/dm-0", "253:0")
+    assert one(fk)["status"] == "cant_tell"                                               # an unknown filesystem type is never walked
+
+
+def test_m1_the_kernel_spelling_of_the_null_cipher_and_a_missing_dmsetup_are_never_encrypted(fk):
+    fk.dev("sda", "8:0")
+    fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", dmname="cryptroot", slaves=["sda"])
+    fk.mount("/", "ext4", "/dev/mapper/cryptroot", "253:0")
+    fk.answers[DMS] = (0, "0 1000 crypt capi:ecb(cipher_null)-plain null 0 8:0 0\n")
+    assert one(fk, root=True)["status"] == "cant_tell"
+    del fk.answers[DMS]                                                                     # dmsetup missing as root: nothing is confirmed
+    r = one(fk, root=True)
+    assert r["status"] == "cant_tell" and "could not be read" in r["reason"]
+    fk.answers[DMS] = (1, "")
+    assert one(fk, root=True)["status"] == "cant_tell"
+    assert one(fk)["status"] == "encrypted"                                                 # the application account never asks for the cipher
+
+
+def test_m1_dmsetup_is_asked_by_device_number_not_by_a_name(fk):
+    fk.dev("sda", "8:0")
+    fk.dev("dm-0", "253:0", uuid="CRYPT-LUKS2-a", dmname="--evil name", slaves=["sda"])
+    fk.mount("/", "ext4", "/dev/mapper/x", "253:0")
+    fk.answers[DMS] = (0, "0 1000 crypt aes-xts-plain64 00 0 8:0 0\n")
+    assert one(fk, root=True)["status"] == "encrypted"
+    assert all("--evil name" not in c for c in fk.calls)
+
+
+def test_m4_one_failed_path_never_masks_another_paths_own_answer(fk):
+    fk.dev("sda", "8:0")
+    fk.mount("/", "ext4", "/dev/sda", "8:0")
+    fk.mount("/data", "nfs4", "x", "0:70")
+
+    def run(argv, timeout):
+        return fk.answers.get(tuple(argv), (None, ""))
+    env = st.Env(sys_root=str(fk.root), run=run, platform="linux", root=False)
+    original = st.check_path
+
+    def check_path(e, path):
+        if path.startswith("/boom"):
+            return st._failed("the check could not finish (timeout)")
+        return original(e, path)
+    try:
+        st.check_path = check_path
+        res = st.check({"archive": "/boom/x", "data": "/data/x", "settings": "/x"}, env)
+    finally:
+        st.check_path = original
+    assert res["overall"] == "not_encrypted" and res["failed"] is False                 # the bare-metal path is its own answer
+    res = st.check({"archive": "/data/x", "data": "/data/y"}, env)
+    assert res["overall"] == "cant_tell" and res["failed"] is False                     # not a failure: network storage
+
+
+def test_h1_and_m2_root_readings_in_every_awkward_shape():
+    def reading(status, at=None, mount="/", failed=False, fstype="ext4"):
+        return {"overall": status, "failed": failed, "checked_at": at or st._iso(), "method": None, "reason": None, "mixed": False,
+                "paths": [{"kind": "data", "required": True, "mount": mount, "fstype": fstype, "status": status}]}
+    now = time.time()
+    # a fresh root Can't tell overrides an application Encrypted (the cipher_null case)
+    assert st.merge(reading("encrypted"), reading("cant_tell"), now=now)["overall"] == "cant_tell"
+    # a root reading from the future is refused, and so is one 35 hours old (an old Encrypted must not outvote a fresh Can't tell)
+    future = st.merge(reading("cant_tell"), reading("encrypted", at=st._iso(now + 2 * 3600)), now=now)
+    assert future["overall"] == "cant_tell" and future["root_dropped"] == "stale_or_future"
+    old = st.merge(reading("cant_tell"), reading("encrypted", at=st._iso(now - 35 * 3600)), now=now)
+    assert old["overall"] == "cant_tell" and old["root_dropped"] == "stale_or_future"
+    # an hour old is fine, and a garbled date is dropped
+    assert st.merge(reading("cant_tell"), reading("encrypted", at=st._iso(now - 3600)), now=now)["overall"] == "encrypted"
+    assert st.merge(reading("cant_tell"), reading("encrypted", at="not a date"), now=now)["root_dropped"] == "stale_or_future"
+    # root's Encrypted describes another mount than the application sees now: dropped
+    moved = st.merge(reading("not_encrypted", mount="/new"), reading("encrypted", mount="/old"), now=now)
+    assert moved["overall"] == "not_encrypted" and moved["root_dropped"] == "other_place"
+    # a failed root check is ignored and says so
+    assert st.merge(reading("encrypted"), reading("cant_tell", failed=True), now=now)["overall"] == "encrypted"
+    # two definite answers that differ: Can't tell
+    assert st.merge(reading("encrypted"), reading("not_encrypted"), now=now)["overall"] == "cant_tell"
+
+
+def test_m5_only_bitlocker_value_1_is_encrypted_and_the_path_to_powershell_is_full():
+    seen = []
+
+    def run(argv, timeout):
+        seen.append(argv)
+        return 0, "3"
+    env = st.Env(run=run, platform="win32", root=False, drive_type=lambda letter: 3)
+    r = st.check_path(env, "C:\\data")
+    assert r["status"] == "cant_tell" and "still in progress" in r["reason"]
+    assert seen[0][0].lower().endswith("system32\\windowspowershell\\v1.0\\powershell.exe") and seen[0][0][1:3] == ":\\"
+    env2 = st.Env(run=lambda a, t: (0, "5"), platform="win32", root=False, drive_type=lambda letter: 3)
+    assert "suspended" in st.check_path(env2, "C:\\data")["reason"]

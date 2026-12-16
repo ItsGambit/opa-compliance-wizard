@@ -34,9 +34,14 @@ CRYPT_PREFIXES = (("CRYPT-LUKS2-", "LUKS2 (dm-crypt)"), ("CRYPT-LUKS1-", "LUKS1 
 NETWORK_FS = frozenset({"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "virtiofs", "glusterfs", "ceph", "afs", "ncpfs", "lustre",
                         "davfs", "fuse.glusterfs", "fuse.s3fs", "afpfs", "webdav"})
 MEMORY_FS = frozenset({"tmpfs", "ramfs", "devtmpfs"})
+# Filesystems whose block device the walk can follow: one device, named by its major:minor in the mount table (btrfs: its member list in sysfs).
+# Anything else (FUSE, bcachefs and other multi-device or user-space filesystems, an anonymous 0:N device number) is "cant_tell": a source
+# string that names a device is not trusted for those (5.69.0 review H2).
+WALKABLE_FS = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "vfat", "exfat", "ntfs3", "jfs", "reiserfs", "minix", "msdos"})
 VM_WORDS = ("vmware", "qemu", "kvm", "xen", "virtualbox", "innotek", "amazon ec2", "google compute", "digitalocean", "openstack",
             "parallels", "bochs", "virtual machine", "hyper-v", "bhyve")
-WINDOWS_ON, WINDOWS_OFF = frozenset({1, 3, 5}), frozenset({0, 2})
+WINDOWS_ON, WINDOWS_OFF = frozenset({1}), frozenset({0, 2})
+WINDOWS_NOT_YET = {3: "BitLocker encryption on this drive is still in progress (Windows reports 3)", 5: "BitLocker protection on this drive is suspended (Windows reports 5)"}
 _DM_NAME = re.compile(r"^[A-Za-z0-9_.+-]{1,128}$")
 _DRIVE = re.compile(r"^([A-Za-z]):")
 _CIPHER = re.compile(r"^[A-Za-z0-9_:.()-]{1,80}$")
@@ -90,10 +95,16 @@ class Env:
         return self._run(argv, min(PER_COMMAND_S, left))
 
 
+def _clean_env():
+    if sys.platform.startswith("win"):
+        return {"SystemRoot": os.environ.get("SystemRoot", "C:\\Windows"), "PATH": os.environ.get("SystemRoot", "C:\\Windows") + "\\System32"}
+    return {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+
+
 def _real_run(argv, timeout):
     try:
         done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=timeout, shell=False,
-                              env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"})
+                              env=_clean_env())
     except FileNotFoundError:
         return None, ""
     except subprocess.TimeoutExpired:
@@ -192,8 +203,10 @@ def _walk(env, devdir, chain, seen, depth=0):
             if uuid.startswith(prefix):
                 chain.append("%s (crypt, %s)" % (node, method.split(" (")[0]))
                 cipher = _crypt_cipher(env, devdir) if env.root else None
-                if cipher is not None and cipher.startswith("cipher_null"):
+                if cipher is not None and "cipher_null" in cipher:       # "cipher_null-ecb" and the kernel API spelling "capi:ecb(cipher_null)-plain"
                     return [("unknown", "a dm-crypt layer is set up with no cipher (cipher_null)")]
+                if env.root and cipher is None:                          # root asked and could not read it: no claim is made (5.69.0 review M1)
+                    return [("unknown", "the cipher of a dm-crypt layer could not be read, so it cannot be confirmed that it encrypts")]
                 return [("enc", method, cipher)]
         chain.append("%s (crypt, unknown type)" % node)
         return [("unknown", "an encryption layer of a kind OCW does not know (%s)" % uuid.split("-", 2)[1][:20])]
@@ -217,17 +230,19 @@ def _walk(env, devdir, chain, seen, depth=0):
 
 
 def _crypt_cipher(env, devdir):
-    """The cipher of a dm-crypt layer (root only: `dmsetup table`). None when it cannot be read; no key bytes are kept."""
-    name = _dm_name(env, devdir)
-    if not name:
+    """The cipher of a dm-crypt layer (root only: `dmsetup table`, by major and minor number, never by a name). None when it cannot be read;
+    no key bytes are kept."""
+    majmin = (env.read(devdir + "/dev") or "").strip()
+    if not re.match(r"^\d{1,5}:\d{1,7}$", majmin):
         return None
+    major, minor = majmin.split(":")
     try:
-        rc, out = env.run(["dmsetup", "table", "--", name])
+        rc, out = env.run(["dmsetup", "table", "--major", major, "--minor", minor])
     except CheckTimeout:
         return None
     if rc != 0:
         return None
-    m = re.match(r"^\s*\d+\s+\d+\s+crypt\s+(\S+)\s", out or "")
+    m = re.match(r"^\s*\d+\s+\d+\s+crypt\s+(\S+)\s", (out or "").lstrip().splitlines()[0] if (out or "").strip() else "")
     return m.group(1) if m and _CIPHER.match(m.group(1)) else None
 
 
@@ -312,15 +327,19 @@ def check_linux_path(env, path):
         return _result(STATUS_ENCRYPTED, "eCryptfs", chain=["ecryptfs"], **base)
     if fstype == "overlay" or _in_container(env):
         return _cant("this is container storage", **base)
-    if fstype in NETWORK_FS or fstype.startswith("fuse."):
+    if fstype in NETWORK_FS or fstype.startswith("fuse"):
         return _cant("this is network or user-space storage (%s)" % fstype, **base)
     if fstype in MEMORY_FS:
         return _cant("this folder is in memory (%s)" % fstype, **base)
     if fstype == "zfs":
         return _zfs(env, source, mount, fstype)
-    name = os.path.basename(source) if source.startswith("/dev/") else None
-    if name and env.sys_root == "/" and os.path.islink(source):
-        name = os.path.basename(os.path.realpath(source))
+    if fstype not in WALKABLE_FS or ":" in source:
+        return _cant("this filesystem (%s) is not one OCW can examine" % (fstype[:40] or "unknown"), **base)
+    name = None
+    if fstype == "btrfs" and source.startswith("/dev/") and re.match(r"^/dev/[A-Za-z0-9._/-]{1,80}$", source):
+        name = os.path.basename(source)
+        if env.sys_root == "/" and os.path.islink(source):
+            name = os.path.basename(os.path.realpath(source))
     devdir = _block_dir(env, majmin if not majmin.startswith("0:") else None, name)
     if devdir is None:
         return _cant("the block device under this folder could not be found", **base)
@@ -400,6 +419,12 @@ def _drive_type(env, letter):
         return None
 
 
+def _powershell_path():
+    """The full path of Windows PowerShell under the system folder, never a name looked up on PATH."""
+    root = os.environ.get("SystemRoot") or "C:\\Windows"
+    return root.rstrip("\\/") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
 def check_windows_path(env, path):
     if str(path).startswith("\\\\") or str(path).startswith("//"):
         return _cant("this is a network path")
@@ -411,7 +436,7 @@ def check_windows_path(env, path):
         return _cant("this is a network drive", mount=letter + ":")
     script = ("(New-Object -ComObject Shell.Application).NameSpace('%s:').Self.ExtendedProperty('System.Volume.BitLockerProtection')" % letter)
     try:
-        rc, out = env.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        rc, out = env.run([_powershell_path(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
     except CheckTimeout as exc:
         return _failed("the check could not finish (%s)" % exc, mount=letter + ":")
     if rc is None:
@@ -423,6 +448,8 @@ def check_windows_path(env, path):
     chain = ["drive %s:" % letter]
     if value in WINDOWS_ON:
         return _result(STATUS_ENCRYPTED, "BitLocker (as Windows reports it to this account)", chain=chain, mount=letter + ":")
+    if value in WINDOWS_NOT_YET:
+        return _cant(WINDOWS_NOT_YET[value], chain=chain, mount=letter + ":")
     if value in WINDOWS_OFF:
         return _result(STATUS_NOT, None, "Windows reports BitLocker off for this drive", chain=chain, mount=letter + ":")
     return _cant("Windows gave a BitLocker value OCW does not recognise (%d)" % value, chain=chain, mount=letter + ":")
@@ -462,29 +489,60 @@ def check(paths, env=None, source="app", now=None):
     overall = worst(r["status"] for r in req)
     pick = next((r for r in req if r["status"] == overall), None)
     mixed = bool(req) and overall != STATUS_ENCRYPTED and any(r["status"] == STATUS_ENCRYPTED for r in req)
-    failed = any(r.get("failed") for r in req) and overall == STATUS_CANT
+    not_enc = [r for r in req if r["status"] != STATUS_ENCRYPTED]
+    failed = overall == STATUS_CANT and bool(not_enc) and all(r.get("failed") for r in not_enc)     # one failed path never masks another path's own answer
     return {"overall": overall, "failed": failed, "method": pick["method"] if pick else None, "reason": pick["reason"] if pick else None, "mixed": mixed,
             "checked_at": _iso(now), "source": source, "platform": env.platform, "paths": rows}
 
 
-def merge(app, root, root_max_age_s=36 * 3600, now=None):
-    """Combine the application's reading with the root updater's. Root confirms or refines; a disagreement between two definite
-    answers is "cant_tell" and says so. Returns a new result; `source` says what was used. Either may be None."""
+ROOT_MAX_AGE_S = 30 * 3600          # a root reading older than this is not used (the daily run refreshes it at 20 hours)
+ROOT_FUTURE_SLACK_S = 300
+
+
+def _age(checked_at, now):
+    import calendar
+    try:
+        return now - calendar.timegm(time.strptime(checked_at, "%Y-%m-%dT%H:%M:%SZ"))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _same_place(app, root):
+    """The root reading describes the storage the application sees now: every required path both name is on the same mount and filesystem."""
+    mine = {p.get("kind"): p for p in app.get("paths", []) if p.get("required")}
+    seen = False
+    for rp in root.get("paths", []):
+        ap = mine.get(rp.get("kind")) if rp.get("required") else None
+        if ap is None:
+            continue
+        seen = True
+        if (ap.get("mount"), ap.get("fstype")) != (rp.get("mount"), rp.get("fstype")):
+            return False
+    return seen
+
+
+def merge(app, root, root_max_age_s=ROOT_MAX_AGE_S, now=None):
+    """Combine the application's reading with the root updater's. A fresh root reading that is not itself a failed check speaks for the system
+    (root sees what this account cannot, such as a cipher_null mapping): where the two differ, root is "cant_tell" or the answer is "cant_tell".
+    A root reading is used only when 0 <= age <= max (a future date is refused), and its Encrypted only when it describes the same mounts as
+    the application's own reading. Returns a new result; `source` says what was used; `root_dropped` says why a root reading was not used."""
     now = time.time() if now is None else now
+    dropped = None
     if root is not None:
-        try:
-            t = time.mktime(time.strptime(root.get("checked_at", ""), "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
-            if now - t > root_max_age_s:
-                root = None
-        except (ValueError, TypeError, OverflowError):
-            root = None
+        age = _age(root.get("checked_at", ""), now)
+        if age is None or age < -ROOT_FUTURE_SLACK_S or age > root_max_age_s:
+            root, dropped = None, "stale_or_future"
+        elif root.get("failed"):
+            root, dropped = None, "failed"
     if app is None and root is None:
         return None
     if root is None:
-        return dict(app, source="app")
+        return dict(app, source="app", root_dropped=dropped)
     if app is None:
         return dict(root, source="root")
     a, r = app["overall"], root["overall"]
+    if r == STATUS_ENCRYPTED and not _same_place(app, root):
+        return dict(app, source="app", root_dropped="other_place")
     if a == r:
         out = dict(root if a == STATUS_ENCRYPTED else app, source="app+root")
         for p in out.get("paths", []):
@@ -492,13 +550,12 @@ def merge(app, root, root_max_age_s=36 * 3600, now=None):
                 if rp.get("kind") == p.get("kind") and rp.get("cipher"):
                     p["cipher"] = rp["cipher"]
         return out
+    if r == STATUS_CANT:
+        return dict(root, source="root")                       # root could not confirm what the application thought it saw
     if a == STATUS_CANT:
         return dict(root, source="root")
-    if r == STATUS_CANT:
-        return dict(app, source="app")
-    out = dict(app, overall=STATUS_CANT, method=None, source="app+root", mixed=False,
-               reason="the application's check and the root check gave different answers")
-    return out
+    return dict(app, overall=STATUS_CANT, method=None, source="app+root", mixed=False,
+                reason="the application's check and the root check gave different answers")
 
 
 def main(argv=None):    # pragma: no cover  (a small manual tool: python ocw_storage.py PATH...)

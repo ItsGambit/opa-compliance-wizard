@@ -1483,7 +1483,7 @@ APP_COMMANDS = ("check", "enable-check", "disable-check", "verify", "audit", "ke
 # and how it reaches the network. Nothing else in that file (it holds secrets) is passed on. The trampoline carries only the proxy names from
 # the caller; these come from the file, so the command line behaves like the service does.
 APP_SETTING_NAMES = ("OPA_UPDATE_CHECK", "OPA_UPDATE_CHANNEL", "OPA_RELEASE_API_URL", "OPA_RELEASE_LIST_URL", "OPA_REVOCATION_URL_BASE",
-                     "OPA_REVOCATION_URL", "OPA_RELEASE_BASE_URL", "SSL_CERT_FILE", "SSL_CERT_DIR") + ocw_wrapper.PROXY_VARS
+                     "OPA_REVOCATION_URL", "OPA_RELEASE_BASE_URL", "SSL_CERT_FILE", "SSL_CERT_DIR", "OPA_AUDIT_DB_PATH") + ocw_wrapper.PROXY_VARS
 _SETTING_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 
 

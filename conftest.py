@@ -283,7 +283,7 @@ def _fresh_storage_state(tmp_path):
     def quiet_env():
         return storage_status._load_detector().Env(sys_root=str(folder), run=lambda a, t: (None, ""), platform="linux", root=False)
 
-    state = storage_status.StorageState(str(folder), lambda: {"data": str(folder)}, audit_fn=audit, env_factory=quiet_env)
+    state = storage_status.StorageState(str(folder), lambda: {"data": str(folder)}, audit_fn=audit, env_factory=quiet_env, root_uid=None)
     storage_status.install(state)
     yield state
     state.stop()

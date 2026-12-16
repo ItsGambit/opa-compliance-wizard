@@ -203,3 +203,26 @@ def test_usage_and_a_missing_trust_list(env, capsys):
     env.put()
     assert stagemod.main([VERSION]) == 1
     assert json.loads((env.art / f"{VERSION}.stage-error.json").read_text())["code"] == "no_trust"
+
+
+def _rebuild(env, floor):
+    from release_helpers import make_release_tar, sign_release
+    tar = make_release_tar(env.dist / f"ocw-{VERSION}.tar.gz", VERSION, env.kl, extra_files={"requirements.lock": b"# lock\n", "server/x.py": b"x = 1\n"},
+                           manifest_over={"min_python": floor} if floor else {})
+    sign_release(tar, env.primary, VERSION)
+    env.put()
+
+
+def test_review_m6_staging_refuses_a_release_that_needs_a_newer_python_before_it_unpacks_or_builds(env):
+    _rebuild(env, "99.0.0")
+    with pytest.raises(stagemod.StageError) as e:
+        stagemod.stage(VERSION)
+    assert e.value.code == "python_too_old" and "OCW 9.9.99 needs Python 99.0 or newer" in str(e.value) and "Supported platforms" in str(e.value)
+    assert not (env.opt / "staging" / VERSION).exists() and not env.runs                    # nothing unpacked, no pip, no venv
+
+
+@pytest.mark.parametrize("floor", ["3.0.0", "garbage", ""])
+def test_staging_goes_ahead_at_or_below_the_floor_and_on_a_floor_it_cannot_read(env, floor):
+    _rebuild(env, floor)
+    stagemod.stage(VERSION)
+    assert (env.opt / "staging" / VERSION / ".staged").exists()
