@@ -262,6 +262,13 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 - The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
   named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
 
+### After upgrading to 5.71.0 or newer
+
+- **One small database change** (a table that records since when each later-added event type has been kept). A rollback to 5.70.0 is safe: it ignores the table.
+- **Administrator revocations are kept from the upgrade on.** In an archive that keeps every event type, the first start of 5.71.0 seals the revocation events it already holds. This moves that environment's chain head once. The updater accepts it, and packages built afterwards verify. For a period before the upgrade, having no revocation rows does not show that none happened.
+- **The report formerly called Admin Privilege Grants is now Admin Privilege Grants and Revocations.** Its key and every link are unchanged.
+- **Evidence packages and report downloads.** A package carries one framework, new files and a relabelled coverage line; a 5.70.0 checking program still passes a 5.71.0 package. A report's "Export CSV and sheet (zip)" holds the same CSV as before with how it was produced. See [frameworks.md](frameworks.md) and [evidence-package.md](evidence-package.md).
+
 ### After upgrading to 5.70.0 or newer
 
 - **No database change. Run Refresh OPA scan once after the upgrade** (or wait for the next scheduled refresh). A release does not use a scan stored by

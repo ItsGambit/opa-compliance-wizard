@@ -297,6 +297,17 @@ shows is stated as fact; anything the code does not record as confirmed live is 
   condition compares, how a name and a domain combine, whether a resource group limits an account rule, whether a label rule reaches inactive servers,
   whether shared and individual rules also match the other type, who owns a partially matched account, and database name matching.
 
+## Report exports, sheets and framework groupings (5.71.0)
+
+All of these read the stored archive only (no Okta or OPA call), need `view_archive` and are audited by who, environment, report or framework, range and row count, never event content. Dates are UTC days, both included.
+
+- `GET /api/environments/<name>/reports/<key>/export.csv?since=&until=` is the report's CSV, every event of the range, never capped. Headers: `X-Report-Rows` and `X-Report-Total` (the rows written) and `X-Report-Period` (`<start>/<end>`, UTC dates).
+- `GET /api/environments/<name>/reports/<key>/export.zip?since=&until=` is the same CSV, byte for byte, with `how-this-report-was-produced.txt` and `.json`, from one snapshot. The sheet holds the CSV's file name, size and SHA-256. The sheet is framework-neutral: it lists the mappings of all three frameworks, with the SOX scoping sentence beside the SOX ids.
+- `GET /api/environments/<name>/reports/<key>/production?since=&until=&limit=` is the sheet for the range on screen as JSON. `limit` is the table's own row limit (the sheet says the CSV holds all rows).
+- `GET /api/environments/<name>/groupings?framework=&since=&until=&format=` is one framework's groupings (`framework` is `soc2`, `iso27001_2022` or `sox_itgc`). `format` is `json` (default), `csv` or `md`; the two files carry the label, the disclaimer, the framework note, the range and the scope inside.
+- `GET /api/frameworks` is the framework items, notes, fixed texts and framework-level evidence (static data of the version).
+- A catalogue that fails its check answers these routes with 503 and `reason: catalogue_failed_check`.
+
 ## Idempotency
 
 Existing folders are detected by recursively walking the full folder
