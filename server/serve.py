@@ -4605,6 +4605,24 @@ class Handler(SimpleHTTPRequestHandler):
             return exc.status, {"error": str(exc), "reason": exc.reason}
         return 200, _storage_payload(state, actor_sub)
 
+    def _backup_check_route(self, which, payload, actor_email):
+        """5.72.0: the two checks (a waiting key's check file and code, a real backup's code). Administrators, behind the Settings unlock
+        (a fresh MFA in hosted mode); rate-limited in the module. Nothing here writes keys or reads a backup."""
+        if not isinstance(payload, dict):
+            return self._send_json(400, {"error": "The request must be a JSON object."})
+        _b = _backups()
+        try:
+            if which == "challenge":
+                fname, data = _b.make_challenge(str(payload.get("fingerprint") or ""), actor_email)
+                import base64 as _b64
+                return self._send_json(200, {"file_name": fname, "data_base64": _b64.b64encode(data).decode("ascii")})
+            if which == "confirm_key":
+                return self._send_json(200, _b.confirm_key(str(payload.get("fingerprint") or ""), payload.get("code"), actor_email))
+            return self._send_json(200, _b.record_real_check(str(payload.get("name") or ""), str(payload.get("fingerprint") or ""), payload.get("code"),
+                                                               payload.get("variant"), actor_email))
+        except ocw_backup.Refused as exc:
+            return self._send_json(exc.status, {"error": str(exc), "reason": exc.reason, **exc.extra})
+
     def _exec_backup_update(self, params, dry_run, via_step_up):
         """5.72.0: Settings > Backups. body.kind: schedule (on, time) | run_now | keep_raise (keep) | restore_test (date). Administrators only; in
         hosted mode a fresh MFA approval first. There is no kind that adds a key, sets the folder, lowers how many are kept or deletes a backup."""
@@ -6851,26 +6869,26 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": "The request must be a JSON object."})
                 return self._environment_change("storage.update", {"body": payload})
 
-            if path in ("/api/backups/challenge", "/api/backups/confirm_key", "/api/backups/real_check"):
-                # 5.72.0: the two checks. Administrators, behind the Settings unlock (a fresh MFA in hosted mode), rate-limited in the module.
+            if path == "/api/backups/challenge":
                 if not _can_admin(owner_key, self.headers):
                     return self._send_json(403, {"error": "Admin access required."})
                 if not self._require_settings_unlock():
                     return
-                if not isinstance(payload, dict):
-                    return self._send_json(400, {"error": "The request must be a JSON object."})
-                _b = _backups()
-                try:
-                    if path.endswith("/challenge"):
-                        fname, data = _b.make_challenge(str(payload.get("fingerprint") or ""), actor_email)
-                        import base64 as _b64
-                        return self._send_json(200, {"file_name": fname, "data_base64": _b64.b64encode(data).decode("ascii")})
-                    if path.endswith("/confirm_key"):
-                        return self._send_json(200, _b.confirm_key(str(payload.get("fingerprint") or ""), payload.get("code"), actor_email))
-                    return self._send_json(200, _b.record_real_check(str(payload.get("name") or ""), str(payload.get("fingerprint") or ""), payload.get("code"),
-                                                                       payload.get("variant"), actor_email))
-                except ocw_backup.Refused as exc:
-                    return self._send_json(exc.status, {"error": str(exc), "reason": exc.reason, **exc.extra})
+                return self._backup_check_route("challenge", payload, actor_email)
+
+            if path == "/api/backups/confirm_key":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                if not self._require_settings_unlock():
+                    return
+                return self._backup_check_route("confirm_key", payload, actor_email)
+
+            if path == "/api/backups/real_check":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                if not self._require_settings_unlock():
+                    return
+                return self._backup_check_route("real_check", payload, actor_email)
 
             if path == "/api/backups/settings":
                 # 5.72.0: the schedule, Back up now, raising how many backups are kept, the restore-test record. Settings unlock, then a fresh
@@ -7810,7 +7828,7 @@ _backups_lock = threading.Lock()
 def _backups():
     """5.72.0: the process's encrypted-backups object (made on first use; the scheduler loop and the routes share it)."""
     with _backups_lock:
-        if _backups_obj[0] is None:
+        if _backups_obj[0] is None or _backups_obj[0].ctx.data_dir != engine._data_dir():
             import audit_store
 
             def audit(action, details, actor_email=None, actor_sub=None):

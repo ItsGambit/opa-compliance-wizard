@@ -228,6 +228,16 @@ ROUTES = {
     ("POST", "path == '/api/storage/acknowledge'"): Route("POST", "/api/storage/acknowledge", "admin", {}, 200),
     ("POST", "path == '/api/storage/settings'"):
         Route("POST", "/api/storage/settings", "admin", {"kind": "require", "accept_declared": False}, 200, stepup="storage.update"),
+    # 5.72.0: encrypted backups. The status read is admin-only (like System health); the two checks need the Settings unlock; the schedule, Back up
+    # now, raising how many are kept and the restore-test record are one step-up type. No route adds a key, sets the folder, lowers how many are kept
+    # or deletes a backup (tests/test_backup_routes_5720.py).
+    ("GET", "path == '/api/backups/status'"): Route("GET", "/api/backups/status", "admin", None, 200),
+    ("POST", "path == '/api/backups/challenge'"): Route("POST", "/api/backups/challenge", "admin", {"fingerprint": "a" * 64}, 409),
+    ("POST", "path == '/api/backups/confirm_key'"): Route("POST", "/api/backups/confirm_key", "admin", {"fingerprint": "a" * 64, "code": "AAAAA-AAAAA"}, 409),
+    ("POST", "path == '/api/backups/real_check'"):
+        Route("POST", "/api/backups/real_check", "admin", {"name": "ocw-backup-20260101T000000Z.tar.gz.age", "fingerprint": "a" * 64, "code": "AAAAA-AAAAA", "variant": "full"}, 409),
+    ("POST", "path == '/api/backups/settings'"):
+        Route("POST", "/api/backups/settings", "admin", {"kind": "restore_test", "date": "2026-01-01"}, 200, stepup="backup.update"),
     # 5.47.0: a redacted support bundle the root-owned updater built (admin-only, read-only); no such file here -> 404.
     ("GET", "path == '/api/upgrade/bundle'"): Route("GET", "/api/upgrade/bundle?name=ocw-support-1.0.0-to-1.0.1-20260101T000000Z-ab12.tar.gz", "admin", None, 404),
     # 5.60.0: one run's plain-language upgrade report (admin-only, read-only); no report on disk here -> 404.
@@ -565,7 +575,8 @@ ADMIN_ROUTES = [r for r in ROUTES.values() if r.kind == "admin"]
 UNLOCK_GATED = {("GET", "/api/access_control"), ("GET", "/api/shared_permissions"), ("GET", "/api/archives/orphaned"),
                 ("GET", "/api/upgrade/status"), ("GET", "/api/upgrade/bundle"), ("GET", "/api/upgrade/report"), ("POST", "/api/upgrade/preview"),
                 ("POST", "/api/upgrade/check"), ("GET", "/api/alerts/settings"), ("POST", "/api/alerts/settings"),
-                ("POST", "/api/alerts/test"), ("POST", "/api/storage/settings"), ("POST", "/api/logs/settings"), ("POST", "/api/addons/enable"), ("POST", "/api/addons/disable")}
+                ("POST", "/api/alerts/test"), ("POST", "/api/storage/settings"), ("POST", "/api/logs/settings"), ("POST", "/api/addons/enable"), ("POST", "/api/addons/disable"),
+                ("POST", "/api/backups/challenge"), ("POST", "/api/backups/confirm_key"), ("POST", "/api/backups/real_check"), ("POST", "/api/backups/settings")}
 
 
 def _is_unlock_gated(route):
@@ -1607,7 +1618,7 @@ def _stepup_case(serve, route):
         conn.execute("INSERT INTO sync_state (environment_id, total_events_ingested) VALUES (?, 0)", (ORPHAN,))
         conn.commit()
         who, admin = ADMIN, True
-    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update", "alerts.update", "storage.update"):
+    elif route.stepup in ("shared_permissions.update", "upgrade.settings", "banner.update", "alerts.update", "storage.update", "backup.update"):
         who, admin = ADMIN, True
     elif route.stepup == "upgrade.request":
         who, admin = ADMIN, True
@@ -1643,7 +1654,7 @@ def test_every_environment_change_needs_a_step_up_bound_to_it(matrix_server, mon
     if route.stepup == "okta_oidc.key_promote":    # no Okta here: the pending key's test is stood in for
         monkeypatch.setattr(serve.okta_check, "run", lambda *a, **k: {"sign_in": {"result": "ok"}, "grants": None})
     monkeypatch.setattr(serve, "DEPLOYMENT_MODE", "hosted")
-    if route.stepup in ("alerts.update", "storage.update", "okta_oidc.key_create", "okta_oidc.key_promote"):
+    if route.stepup in ("alerts.update", "storage.update", "backup.update", "okta_oidc.key_create", "okta_oidc.key_promote"):
         _unlock(serve, who)         # the alert settings sit behind the Settings unlock as well as the approval
     before = _state()
     resp = _call(base_url, route.method, sample, body, _who(who, admin=admin))
@@ -1674,7 +1685,8 @@ def test_every_environment_change_needs_a_step_up_bound_to_it(matrix_server, mon
     # (upgrade.request logs the specific event of its kind: upgrade.cancelled, upgrade.scheduled, upgrade.requested ...)
     assert entry["action"] == route.stepup or (route.stepup == "upgrade.request" and entry["action"] == "upgrade.cancelled") \
         or (route.stepup == "settings.unlock" and entry["action"] == "settings.unlocked") \
-        or (route.stepup == "storage.update" and entry["action"] == "storage.requirement_changed")
+        or (route.stepup == "storage.update" and entry["action"] == "storage.requirement_changed") \
+        or (route.stepup == "backup.update" and entry["action"] == "backup.restore_test_recorded")
     assert entry["details"]["step_up_verified"] is True
     # Single use: a replay of the same approval is refused.
     replay = _stepup(base_url, who, action_id, admin=admin)
@@ -2493,7 +2505,8 @@ def test_every_gated_route_calls_the_unlock_check_after_its_admin_check():
              ("POST", "path == '/api/upgrade/check'"), ("GET", "path == '/api/settings/environments'"),
                  ("GET", "path == '/api/alerts/settings'"), ("POST", "path == '/api/alerts/settings'"),
                  ("POST", "path == '/api/alerts/test'"), ("POST", "path == '/api/storage/settings'"), ("POST", "path == '/api/logs/settings'"),
-                 ("POST", "path == '/api/addons/enable'"), ("POST", "path == '/api/addons/disable'"),
+                 ("POST", "path == '/api/backups/challenge'"), ("POST", "path == '/api/backups/confirm_key'"), ("POST", "path == '/api/backups/real_check'"),
+                 ("POST", "path == '/api/backups/settings'"), ("POST", "path == '/api/addons/enable'"), ("POST", "path == '/api/addons/disable'"),
                  ("GET", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
                  ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key')"),
                  ("POST", "path.startswith('/api/environments/') and path.endswith('/okta/key/promote')"),
