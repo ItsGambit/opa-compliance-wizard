@@ -368,7 +368,14 @@ def test_every_report_field_is_quoted_with_crlf_line_ends(store, tmp_path):
         for line in data.split(b"\r\n")[:-1]:
             assert line.startswith(b'"') and line.endswith(b'"'), (n, line)
         header = next(csv.reader(io.StringIO(data.decode())))
-        assert (header[-1] == "event_uuid") if n.startswith("controls/") else header[0] == "control_id"
+        if n.startswith("controls/"):
+            assert header[-1] == "event_uuid"
+        elif n == "control-matrix.csv":
+            assert header[0] == "control_id"
+        elif n == "framework-groupings.csv":
+            assert header[0] == "framework" and header[-1] == "reason"
+        elif n.startswith("change-history/"):
+            assert header[0] in ("Seen after (UTC)", "Version id")      # 5.71.0: changes.csv and events.csv
 
 
 def test_a_5_52_0_application_ignores_the_new_permission_row(store, tmp_path):
@@ -432,7 +439,7 @@ def test_a_label_that_looks_like_the_matrix_token_cannot_duplicate_rows(store, t
     ep.build_package(str(dest), ENV, "@@MATRIX_ROWS@@ @@MATRIX@@ <i>x</i>", period(), builder="@@MATRIX_ROWS@@", app_version="5.53.0",
                      gaps_acknowledged=False, check_free_space=False)
     html = read_zip(dest)[0]["cover-sheet.html"].decode()
-    assert html.count("CC6.1</td>") == 1                   # one row per criterion, once
+    assert html.count("CC6.1<br>") == 1                    # one row per criterion, once (5.71.0: the item and its label share a cell)
     assert "@@MATRIX_ROWS@@" in html and "&lt;i&gt;x&lt;/i&gt;" in html and "<i>x</i>" not in html
     code, out = run_verifier(dest, tmp_path)
     assert code == 0, out
