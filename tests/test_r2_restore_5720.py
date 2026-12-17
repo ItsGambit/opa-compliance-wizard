@@ -388,3 +388,27 @@ def test_l11_a_sparse_member_an_oversize_member_too_many_members_and_a_pax_size_
     with pytest.raises(rp.Refused) as e:
         rp.extract(io.BytesIO(_raw(head, px.tobuf(tarfile.PAX_FORMAT))), _fresh(renv))
     assert "larger" in e.value.message
+
+
+def test_l7_a_refused_restore_prepare_is_audited_with_its_step_and_the_updater_lock_is_respected(renv, monkeypatch, tmp_path, capsys):
+    import ocw_cli
+    import updater_fakes as uf
+    cli = _runner(renv, monkeypatch)
+    m = uf.Machine(tmp_path / "machine")
+    audits = []
+    monkeypatch.setattr(cli.act, "audit_append", lambda c, action, d: audits.append((action, d)))
+    monkeypatch.setattr("sys.stdin", open(os.devnull, "rb"))
+    rc = cli.main(["restore-prepare", "--from-tar", "-", "--sha256", renv.sha], m.cfg(), m.host)      # an empty input: refused by the child
+    assert rc != 0 and audits[-1][0] == "backup.restore_refused" and audits[-1][1]["step"] == "tar" and audits[-1][1]["sha256"] == renv.sha
+    assert "refused at tar" in capsys.readouterr().err
+    # the updater's lock: while it is held (as root), the command refuses and starts nothing
+    import fcntl
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    cfg = m.cfg()
+    held = ocw_cli.act.take_lock(cfg)
+    try:
+        before = len(audits)
+        assert cli.main(["restore-prepare", "--from-tar", "-", "--sha256", renv.sha], cfg, m.host) == 2
+        assert "busy" in capsys.readouterr().err and len(audits) == before
+    finally:
+        os.close(held)

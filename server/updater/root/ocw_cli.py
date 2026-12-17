@@ -1475,6 +1475,13 @@ def cmd_restore_prepare(a, cfg, host):
         argv += ["--", os.path.abspath(a.file)]
     result = {}
     pipe = {"fh": None, "dir": None}
+    lock_fd = None
+    if os.geteuid() == 0:
+        lock_fd = act.take_lock(cfg)                 # R2 L7: not while an upgrade or another updater job holds the updater's lock
+        if lock_fd is None:
+            print("refused: the updater is busy (an upgrade or another updater job is running). Try again when it has finished.", file=sys.stderr)
+            return EXIT_REFUSED
+    refusal = {}
     if a.from_pipe:
         # The two-session form: no sudoers entry, no `sudo -S`, no stored password. This session (where sudo could ask) makes a named pipe the
         # operator's own account can write to; root opens the read end and hands it to the application account's child as standard input.
@@ -1506,7 +1513,7 @@ def cmd_restore_prepare(a, cfg, host):
             raise
 
     def run(cmd, env=None, cwd=None):
-        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stdin=pipe["fh"])
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=pipe["fh"])
         lines = []
         for raw in p.stdout:
             lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
@@ -1517,7 +1524,13 @@ def cmd_restore_prepare(a, cfg, host):
             if not lines[-1].startswith("RESULT "):
                 sys.stdout.write(_plain(lines[-1], 400) + "\n")
                 sys.stdout.flush()
+        err = p.stderr.read(65536).decode("utf-8", "replace")
         p.wait()
+        for eline in err.splitlines()[:40]:
+            sys.stderr.write(_plain(eline, 400) + "\n")
+            m = re.match(r"refused at ([a-z_]{1,20}):", eline)
+            if m and "step" not in refusal:
+                refusal["step"] = m.group(1)
         if lines and lines[-1].startswith("RESULT "):
             try:
                 doc = json.loads(lines[-1][7:])
@@ -1540,6 +1553,17 @@ def cmd_restore_prepare(a, cfg, host):
             pipe["fh"].close()
         if pipe["dir"]:
             shutil.rmtree(pipe["dir"], ignore_errors=True)
+        if lock_fd is not None:
+            os.close(lock_fd)
+    if rc != 0:
+        # R2 L7: a refused run is audited too, with the step that stopped it (never the content of what was refused)
+        try:
+            actor = bk.actor_fields()
+            d = {"via": "cli", "step": refusal.get("step", "unknown"), "sha256": a.sha256 if isinstance(a.sha256, str) and re.fullmatch(r"[0-9a-f]{64}", a.sha256) else None}
+            d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+            act.audit_append(cfg, "backup.restore_refused", d)
+        except Exception:  # noqa: BLE001
+            pass
     if rc == 0 and result:
         actor = bk.actor_fields()
         d = {"via": "cli"}
