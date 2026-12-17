@@ -57,6 +57,7 @@ export type BackupChange =
   | { kind: 'run_now' }
   | { kind: 'keep_raise'; keep: number }
   | { kind: 'restore_test'; date: string }
+  | { kind: 'notice'; channel: 'webhook' | 'email'; on: boolean }
 
 export const BACKUP_FIXED_LINE = "Backup keys, the backup folder, deleting backups and lowering how many are kept are changed on the server, not from this page, so a signed-in account can't change who can read backups or remove them."
 export const BACKUP_COVERS = 'Backups made by OCW are encrypted to the backup keys and readable only with one of them. The storage they are on can still delete or replace them.'

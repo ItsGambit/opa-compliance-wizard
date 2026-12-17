@@ -5,8 +5,8 @@ import { STORAGE_COVERS, type StoragePath } from '../../types/storage'
 import { formatDateTimeZone } from '../../utils/format'
 import { StatusWord } from '../ui/StatusWord'
 
-const KIND_LABEL: Record<string, string> = { archive: 'The archive', data: 'The data folder', settings: 'The settings file', logs: 'The logs folder' }
-const KIND_LOWER: Record<string, string> = { archive: 'the archive', data: 'the data folder', settings: 'the settings file', logs: 'the logs folder' }
+const KIND_LABEL: Record<string, string> = { archive: 'The archive', data: 'The data folder', settings: 'The settings file', logs: 'The logs folder', backups: 'The backup folder' }
+const KIND_LOWER: Record<string, string> = { archive: 'the archive', data: 'the data folder', settings: 'the settings file', logs: 'the logs folder', backups: 'the backup folder' }
 const SOURCE_LABEL = { app: 'This application’s check', root: 'The root updater’s check', 'app+root': 'This application’s check, confirmed by the root updater', disagree: 'This application’s check and the root updater’s check gave different answers' } as const
 const ROOT_DROPPED = { stale_or_future: 'The root updater’s last reading is too old, or dated in the future, so it is not used.', other_place: 'The root updater’s last reading is about different paths than this check, so it is not used.', failed: 'The root updater’s last check could not finish.' } as const
 // Can't tell is the existing neutral "Unknown" state: amber is kept for a risk OCW has found (design review H2)

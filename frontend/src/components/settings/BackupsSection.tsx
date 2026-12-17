@@ -306,6 +306,7 @@ export function BackupsSection() {
   const [raising, setRaising] = useState(false)
   const [keepTo, setKeepTo] = useState('')
   const [drill, setDrill] = useState('')
+  const [noticeOff, setNoticeOff] = useState<'webhook' | 'email' | null>(null)
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['backups'] }); void queryClient.invalidateQueries({ queryKey: ['system_health'] }) }
   useEffect(() => { if (data?.schedule.time) setTime(data.schedule.time) }, [data?.schedule.time])
   const save = useMutation({
@@ -317,7 +318,7 @@ export function BackupsSection() {
       }
       queryClient.setQueryData(['backups'], resp)
       refresh()
-      setOffPrompt(false); setRaising(false); setKeepTo(''); setDrill('')
+      setOffPrompt(false); setNoticeOff(null); setRaising(false); setKeepTo(''); setDrill('')
       toast({ title: SAVED[change.kind](change), variant: 'success' })
     },
     onError: (e: Error) => toast({ title: 'Could not save the backup settings', description: e.message, variant: 'error' }),
@@ -386,6 +387,33 @@ export function BackupsSection() {
           )}
         </div>
         <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${data.schedule.time} UTC.` : checked.length === 0 ? 'Turning it on needs a checked key.' : 'Scheduled backups are off.'}</p>
+      </div>
+
+      <div className="card p-5">
+        <h3 className="text-[0.9375rem] font-semibold text-text">Backup made notice</h3>
+        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Each backup sends one notice with its name, size and sha256 to every alert channel. It is the record of the backup that is kept off this server, and it does not use up the alert limits.</p>
+        {data.channels.length === 0 && <p className="mb-0 mt-3 text-[0.8125rem] text-text">No alert channel is set up, so no notice is sent. Set one up under Alerts.</p>}
+        <ul className="m-0 mt-3 list-none p-0">
+          {data.channels.map(ch => {
+            const off = data.notice_off.includes(ch) || data.notice_off.includes('all')
+            const channel = ch as 'webhook' | 'email'
+            return (
+              <li key={ch} className="flex flex-wrap items-center gap-3 border-t border-border py-2 first:border-t-0">
+                <span className="min-w-28 text-sm font-semibold text-text">{ch === 'webhook' ? 'Webhook' : 'Email'}</span>
+                <span className="text-[0.8125rem] text-text-dim">{off ? 'Off' : 'On'}</span>
+                {off
+                  ? <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel, on: true })}>Turn on for {ch}</button>
+                  : <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-expanded={noticeOff === channel} onClick={() => setNoticeOff(noticeOff === channel ? null : channel)}>Turn off for {ch}…</button>}
+              </li>
+            )
+          })}
+        </ul>
+        {noticeOff && (
+          <Note tone="warn" role="alert">
+            Turning this off removes the record of each backup's sha256 that is kept outside this server on the {noticeOff}. Without it you have no independent value to check a file against before you restore.
+            <div className="mt-2"><button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel: noticeOff, on: false })}>Turn off the notice on the {noticeOff}</button></div>
+          </Note>
+        )}
       </div>
 
       <div className="card p-5">
@@ -469,4 +497,5 @@ const SAVED: Record<BackupChange['kind'], (c: BackupChange) => string> = {
   run_now: () => 'Backing up',
   keep_raise: () => 'Requested. The server applies this within a minute.',
   restore_test: () => 'Restore drill recorded',
+  notice: c => (c.kind === 'notice' && c.on ? 'The Backup made notice is on' : 'The Backup made notice is off'),
 }

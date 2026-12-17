@@ -4631,8 +4631,8 @@ class Handler(SimpleHTTPRequestHandler):
             return 403, {"error": "Admin access required to change backups."}
         body = params.get("body") or {}
         kind = body.get("kind")
-        if kind not in ("schedule", "run_now", "keep_raise", "restore_test"):
-            return 400, {"error": "kind must be schedule, run_now, keep_raise or restore_test."}
+        if kind not in ("schedule", "run_now", "keep_raise", "restore_test", "notice"):
+            return 400, {"error": "kind must be schedule, run_now, keep_raise, restore_test or notice."}
         b = _backups()
         try:
             if kind == "schedule":
@@ -4654,6 +4654,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return None, None
                 return 200, {**b.request_keep_raise(body.get("keep"), actor_email or actor_sub, lambda n, who: upgrade_service.request_backup_keep_raise(n, who), via_step_up=via_step_up),
                              **b.view()}
+            elif kind == "notice":
+                if dry_run:
+                    return None, None
+                b.set_notice(body.get("channel"), body.get("on"), actor_email or actor_sub, via_step_up=via_step_up)
             else:
                 if dry_run:
                     return None, None
@@ -7794,7 +7798,7 @@ def _make_storage_state():
         engine.log_event("WARN", "storage", "op.warning", text)
 
     state = storage_status.install(storage_status.StorageState(
-        engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir()),
+        engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir(), backups_dir=_storage_backups_dir()),
         audit_fn=audit, alert_fn=alert, root_check_fn=lambda: upgrade_service.request_storage_check()))
     monitor = obs_health.get()
     if monitor is not None:
@@ -7834,9 +7838,9 @@ def _backups():
             def audit(action, details, actor_email=None, actor_sub=None):
                 engine.log_audit_event(actor_email, actor_sub, action, details)
 
-            def notify(text, severity, condition, reference=None, caps=True):
+            def notify(text, severity, condition, reference=None, caps=True, skip=()):
                 try:
-                    _alert_manager().notify_direct(text, severity, condition, reference)
+                    _alert_manager().notify_direct(text, severity, condition, reference, skip=skip)
                 except Exception:  # noqa: BLE001  an alert that cannot be queued never stops a backup
                     pass
 
@@ -7879,6 +7883,17 @@ def _backup_cover_sheet():
     """5.72.0: the cover sheet's "Encrypted backups" row from cached state (None when unavailable)."""
     try:
         return _backups().cover_sheet()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _storage_backups_dir():
+    """5.72.0: the folder root named for encrypted backups, read without side effects (None when none is set or the file can't be read)."""
+    try:
+        updater = os.environ.get("OCW_UPDATER_DIR") or ocw_backup.DEFAULT_UPDATER_DIR
+        view, _seen = ocw_backup.backup_keys.load(os.path.join(updater, ocw_backup.backup_keys.FILE_NAME), None,
+                                                  int(os.environ.get("OCW_ROOT_UID", "0")), validate=False)
+        return view.destination if view.ok else None
     except Exception:  # noqa: BLE001
         return None
 

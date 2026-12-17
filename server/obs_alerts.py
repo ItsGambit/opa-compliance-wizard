@@ -1090,8 +1090,10 @@ class AlertManager(object):
         self._queue(p, now, check=_check_of(alert.get("key")))
         return True
 
-    def _queue(self, payload, now, check=None):
+    def _queue(self, payload, now, check=None, skip=()):
         for ch in self.channels_configured():
+            if ch in skip:
+                continue
             pending = sum(1 for r in self.outbox if r["state"] == "pending")
             rec = {"id": _secrets.token_hex(8), "channel": ch, "payload": payload, "attempts": 0, "next_at": now,
                    "state": "pending", "created": now}
@@ -1103,7 +1105,7 @@ class AlertManager(object):
         self._save_outbox()
         self._wake.set()
 
-    def notify_direct(self, text, severity, condition, reference=None):
+    def notify_direct(self, text, severity, condition, reference=None, skip=()):
         """5.72.0 (backups): one message to every configured channel now, outside the per-hour and per-day caps and quiet hours. Used by the
         "Backup made" notice (C9: it must not use up the alert budget) and by the backup key alerts (they go to every channel). The text is
         built by the caller from fingerprints, names and hashes (never labels or codes); it keeps its hashes, so the pattern scrub that
@@ -1118,7 +1120,7 @@ class AlertManager(object):
         with self._lock:
             if not self.channels_configured():
                 return False
-            self._queue(self._payload(s[:MAX_TEXT], severity, condition, "open", now, reference, now), now)
+            self._queue(self._payload(s[:MAX_TEXT], severity, condition, "open", now, reference, now), now, skip=tuple(skip))
         return True
 
     def _flush_quiet(self, now):

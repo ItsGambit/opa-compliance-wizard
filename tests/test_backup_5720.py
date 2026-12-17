@@ -529,3 +529,18 @@ def test_env_allow_and_exclude_lists_cover_every_key_the_installer_writes():
     keys = {l.split("=", 1)[0] for l in text.splitlines() if l and not l.startswith("#")}
     assert keys <= set(backup.ENV_ALLOW) | set(backup.ENV_EXCLUDE), keys - set(backup.ENV_ALLOW) - set(backup.ENV_EXCLUDE)
     assert not set(backup.ENV_ALLOW) & set(backup.ENV_EXCLUDE)
+
+
+def test_notice_switch_is_per_channel_and_skips_only_that_channel(env):
+    seen = []
+    env.ctx.notify = lambda text, sev, cond, ref=None, caps=True, **kw: seen.append((cond, kw))
+    seed = env.add_key("one")
+    env.check(seed)
+    with pytest.raises(backup.Refused):
+        env.b.set_notice("pager", False)
+    env.b.set_notice("webhook", False, "admin@example.com", via_step_up=True)
+    assert env.b.state()["notice_off"] == ["webhook"] and any(a == "backup.settings_changed" and d.get("notice") == "off" for a, d in env.events)
+    assert env.b.run_backup("manual")["ok"]
+    assert [kw for c, kw in seen if c == "backup.made"] == [{"skip": ("webhook",)}]
+    env.b.set_notice("webhook", True)
+    assert env.b.state()["notice_off"] == []

@@ -474,6 +474,20 @@ class Backups(object):
                                 "Warning", "backup.schedule_off", "schedule", True)
             self.save()
 
+    def set_notice(self, channel, on, actor_email=None, via_step_up=False):
+        """The "Backup made" notice, per channel (default on). Turning it off removes the off-server record of each backup's sha256 on that channel."""
+        if channel not in ("webhook", "email") or not isinstance(on, bool):
+            raise Refused("Give a channel (webhook or email) and on as true or false.", 400, "invalid")
+        with self._lock:
+            off = [c for c in self.state()["notice_off"] if c != "all"]
+            if on:
+                off = [c for c in off if c != channel]
+            elif channel not in off:
+                off.append(channel)
+            self.state()["notice_off"] = sorted(off)
+            self.save()
+        self.ctx.audit("backup.settings_changed", {"notice_channel": channel, "notice": "on" if on else "off", **_sv(via_step_up)}, actor_email)
+
     def request_keep_raise(self, n, actor_email, send, via_step_up=False):
         """Raise only. `send(n, actor)` writes the inbox request. A value that is not higher than root's file says is refused here."""
         view = self.refresh_keys()
@@ -669,9 +683,11 @@ class Backups(object):
             self.save()
         ctx.audit("backup.created", {"name": name, "bytes": size, "sha256": digest, "recipients": fps, "stanzas": info["stanzas"], "keys_used": len(recipients),
                                      "keys_listed": len(view.keys), "integrity": "ok", "readback_ok": True, "trigger": trigger, "seconds": seconds})
-        if "all" not in self.state()["notice_off"]:
+        off = tuple(self.state()["notice_off"])
+        if "all" not in off:
+            extra = {"skip": off} if off else {}
             ctx.notify("Backup made: %s, %s, sha256 %s, encrypted to %d %s." % (name, human(size), digest, len(recipients), "key" if len(recipients) == 1 else "keys"),
-                       "Informational", "backup.made", name, False)
+                       "Informational", "backup.made", name, False, **extra)
         try:
             self.prune(view)
         except Exception:      # noqa: BLE001  a pruning problem never fails a finished backup
