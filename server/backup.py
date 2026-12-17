@@ -340,14 +340,17 @@ class Backups(object):
     def usable_recipients(self, view):
         return [k for k in view.keys if k["usable"] and k["fingerprint_matches"] and self.is_checked(k)]
 
-    def _limit(self, kind, per_minute):
+    def _limit(self, kind, per_minute, who=None):
+        """A per-minute cap, kept per kind and per administrator (L12), under the lock."""
         now = self.ctx.clock()
-        hits = [t for t in self.limit_hits.get(kind, []) if now - t < 60]
-        if len(hits) >= per_minute:
-            self.limit_hits[kind] = hits
-            raise Refused("Too many check requests. Wait a minute and try again.", 429, "rate_limited", retry_after=60)
-        hits.append(now)
-        self.limit_hits[kind] = hits
+        slot = (kind, who or "")
+        with self._lock:
+            hits = [t for t in self.limit_hits.get(slot, []) if now - t < 60]
+            if len(hits) >= per_minute:
+                self.limit_hits[slot] = hits
+                raise Refused("Too many check requests. Wait a minute and try again.", 429, "rate_limited", retry_after=60)
+            hits.append(now)
+            self.limit_hits[slot] = hits
 
     def _key_by_fp(self, fp):
         view = self.refresh_keys()
@@ -361,8 +364,11 @@ class Backups(object):
     def make_challenge(self, fp, actor_email=None):
         """A new check file for a waiting key: a code encrypted to that key alone. Returns (file name, bytes). Each call replaces the last
         challenge of that key (only a MAC of the code is kept)."""
-        self._limit("challenge", 12)
+        self._limit("challenge", 12, actor_email)
         key = self._key_by_fp(fp)
+        if self.is_checked(key):
+            raise Refused("This key is already checked. A new check file is only for a key that is waiting; to check it again, root removes the key and adds it again.",
+                          409, "already_checked")
         if not key["usable"]:
             raise Refused("This key is not usable: %s" % (key["unusable_reason"] or "it is not a valid post-quantum key."), 409, "not_usable")
         try:
@@ -375,11 +381,12 @@ class Backups(object):
         with self._lock:
             self.state()["checks"][fp] = {"add_serial": key["add_serial"], "challenge_salt": salt.hex(), "code_mac": self._mac(salt, code),
                                           "expires_at": self.ctx.clock() + CHALLENGE_TTL_S, "attempts": 0, "checked_at": None}
+            self.ctx.audit("backup.check_file_created", {"fingerprint": fp, "add_serial": key["add_serial"]}, actor_email)
             self.save()
         return "ocw-key-check-%s.age" % fp[:8], data
 
     def confirm_key(self, fp, code, actor_email=None):
-        self._limit("confirm", 20)
+        self._limit("confirm", 20, actor_email)
         key = self._key_by_fp(fp)
         with self._lock:
             c = self.state()["checks"].get(fp)
@@ -406,7 +413,7 @@ class Backups(object):
         return {"message": "Checked. Backups from now on are encrypted to this key too."}
 
     def record_real_check(self, name, fp, code, variant, actor_email=None):
-        self._limit("real", 20)
+        self._limit("real", 20, actor_email)
         if variant not in ("full", "quick"):
             raise Refused("Choose Full or Quick.", 400, "bad_variant")
         if not NAME_RE.match(str(name)):

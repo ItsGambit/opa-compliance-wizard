@@ -574,3 +574,23 @@ def test_the_soak_tool_requests_every_backup_route():
     routes = set(re.findall(r'path == "(/api/backups/[a-z_]+)"', open(os.path.join(root, "server", "serve.py")).read()))
     soak = open(os.path.join(root, "tools", "soak.py")).read()
     assert routes and all('"%s"' % r in soak for r in routes), [r for r in routes if '"%s"' % r not in soak]
+
+
+# -- R1 review fixes (Fable G10) ---------------------------------------------------------------------------------------------------------
+def test_h1_checked_key_cannot_be_unchecked_and_check_files_are_audited(env):
+    seed = env.add_key("Cabinet")
+    fp = env.check(seed)
+    n_before = env.actions().count("backup.check_file_created")
+    assert n_before == 1                                                         # the check file made by env.check() was audited
+    with pytest.raises(backup.Refused) as e:
+        env.b.make_challenge(fp, "admin@example.com")
+    assert e.value.status == 409 and e.value.reason == "already_checked" and "already checked" in str(e.value)
+    assert env.b.usable_recipients(env.b.refresh_keys())                         # still checked
+    assert env.b.view()["keys"][0]["state"] == "checked"
+    assert env.actions().count("backup.check_file_created") == n_before
+    # root removes and re-adds the key: a new add_serial, so a new check file is allowed, and audited with the actor and the fingerprint
+    env.store.remove_key(fp, ACTOR, {"checked": [], "schedule_on": False})
+    env.store.add_key(al.recipient_from_seed(seed), "Cabinet", ACTOR)
+    env.b.make_challenge(fp, "admin@example.com")
+    ev = [d for a, d in env.events if a == "backup.check_file_created"][-1]
+    assert ev["fingerprint"] == fp and ev["add_serial"] == env.b.refresh_keys().serial
