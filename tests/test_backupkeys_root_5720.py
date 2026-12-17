@@ -292,3 +292,36 @@ def test_cli_changes_need_root_outside_test_mode(m, monkeypatch, capsys):
     for argv in (["backup-key", "add", rec(), "--label", "x"], ["backup", "keep", "20"], ["backup-destination", "set", "/tmp"], ["backup", "delete", "ocw-backup-20260101T000000Z.tar.gz.age"]):
         assert ocw_cli.main(argv, cfg, m.host) == 2
     assert "must run as root" in capsys.readouterr().err
+
+
+# -- the inbox: the web can only raise how many backups are kept --------------------------------------------------------------------------
+def _request(m, keep, **extra):
+    import time as _t
+    body = {"schema": 1, "action": "backup_keep_raise", "correlation_id": "upg-0a1b2c3d", "requested_at": _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(m.host.now())),
+            "origin": "app", "actor": "admin@example.com", "keep": keep}
+    body.update(extra)
+    return body
+
+
+def test_inbox_raise_lands_and_lower_or_equal_is_refused_and_audited(m):
+    up = m.updater()
+    assert up.app_action(_request(m, 40)) == "keep_raised"
+    f = json.loads(open(os.path.join(m.cfg().updater_dir, "backup-keys.json")).read())
+    assert f["retention"]["keep"] == 40 and f["serial"] == 1
+    for n in (40, 20, 3):
+        assert up.app_action(_request(m, n)) == "keep_raise_refused"
+    assert json.loads(open(os.path.join(m.cfg().updater_dir, "backup-keys.json")).read())["retention"]["keep"] == 40
+    audit = [json.loads(l) for l in open(m.cfg().audit_log)]
+    acts = [a["action"] for a in audit if a["action"].startswith("backup.")]
+    assert acts == ["backup.keep_changed"] + ["backup.keep_raise_refused"] * 3
+    assert audit[-1]["details"]["reason"] == "not_higher" and audit[-1]["details"]["current"] == 40 and audit[0]["details"]["via"] == "web_request"
+    hist = [json.loads(l) for l in open(os.path.join(m.cfg().updater_dir, "backup-keys-history.jsonl"))]
+    assert len(hist) == 1 and hist[0]["via"] == "web_request"
+
+
+def test_inbox_raise_rejects_bad_numbers_and_extra_fields(m):
+    up = m.updater()
+    for bad in (2, 366, "50", True, None, 50.5):
+        assert up.app_action(_request(m, bad)) == "rejected"
+    assert up.app_action(_request(m, 50, confirm="x")) == "rejected"
+    assert not os.path.exists(os.path.join(m.cfg().updater_dir, "backup-keys.json"))

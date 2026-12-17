@@ -292,10 +292,11 @@ def describe_reason(code, result=None, detail=None, installed=None, switched=Fal
 
 # What the web application may ask for through the request inbox (5.48.0). Each is advisory: the application has checked the
 # administrator's step-up approval, root re-validates everything here. Scheduling stays in the application (it never sends a time).
-APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle", "storage_check")
+APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle", "storage_check", "backup_keep_raise")
 _COMMON_FIELDS = {"schema", "action", "correlation_id", "requested_at", "action_id", "origin", "actor", "trigger_kind", "_file"}
 _ACTION_FIELDS = {"apply": {"version", "sha256", "not_before", "entered"}, "rollback": {"confirm"}, "restore": {"confirm", "backup"},
-                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}, "storage_check": set()}
+                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}, "storage_check": set(),
+                  "backup_keep_raise": {"keep"}}
 _STR_LIMITS = {"actor": 120, "trigger_kind": 80, "entered": 80, "origin": 8, "confirm": 16, "not_before": 24, "requested_at": 24}
 ROLLBACK_WINDOW = 24 * 3600
 QUIESCE_SECONDS = 600
@@ -1384,6 +1385,8 @@ class Updater:
             raise StepFailed("request_invalid", "bad correlation id")
         if action == "apply" and (not _VER.match(str(req.get("version", ""))) or not _SHA.match(str(req.get("sha256", "")))):
             raise StepFailed("request_invalid", "bad version or sha256")
+        if action == "backup_keep_raise" and (type(req.get("keep")) is not int or not 3 <= req["keep"] <= 365):
+            raise StepFailed("request_invalid", "keep must be a whole number from 3 to 365")
         aid = req.get("action_id")
         if aid is not None and not _ACTION_ID.match(str(aid)):
             raise StepFailed("request_invalid", "bad action id")
@@ -3693,6 +3696,23 @@ class Updater:
                                                      "actor_is": "the application's claim, not verified by the updater"}, actor_email=actor)
                 self.st = None
                 return "failure_cleared"
+            if action == "backup_keep_raise":  # 5.72.0: the web can only RAISE how many backups are kept; lowering is `ocw-updater backup keep N`
+                import ocw_backupkeys as bkeys
+                store = bkeys.Store(c.updater_dir, now=self.host.now, owner=(0, 0) if os.geteuid() == 0 else None)
+                who = {"actor": "web:" + (actor or "an administrator"), "actor_uid": None, "loginuid": None}
+                self.st = {"correlation_id": cid}
+                try:
+                    old_keep = store.read()["retention"].get("keep")
+                    new = store.raise_keep_from_request(req["keep"], actor, who)
+                except bkeys.BackupKeyError as exc:
+                    self.audit("backup.keep_raise_refused", {"requested": req.get("keep"), "current": (store.read()["retention"].get("keep")
+                               if exc.kind != "bad_file" else None), "reason": exc.kind, "via": "web_request", "requested_by": actor}, actor_email=actor)
+                    self.st = None
+                    return "keep_raise_refused"
+                self.audit("backup.keep_changed", {"from": old_keep, "to": new["retention"]["keep"],
+                           "serial": new["serial"], "via": "web_request", "requested_by": actor}, actor_email=actor)
+                self.st = None
+                return "keep_raised"
             if action == "storage_check":      # 5.69.0: "Check now" in the application asks root to look again
                 self.run_storage_check()
                 return "storage_checked"
