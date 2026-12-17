@@ -1854,7 +1854,7 @@ def run_app_command(argv, cfg, run=None):
     return 128 - rc if rc < 0 else rc    # a child killed by a signal exits like a shell would (128 + n)
 
 
-JSON_SELF = ("status", "log", "addon")
+JSON_SELF = ("status", "log", "addon", "backup-key")
 
 
 def main(argv, cfg, host):
