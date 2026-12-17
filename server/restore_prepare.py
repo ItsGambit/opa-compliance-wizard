@@ -304,6 +304,92 @@ def check_keyring(staging):
     return good, other
 
 
+_KEYRING_PROBE = (
+    "import json, secretstorage\n"
+    "out = {'locked': True, 'entries': 0}\n"
+    "try:\n"
+    "    bus = secretstorage.dbus_init()\n"
+    "    col = secretstorage.get_default_collection(bus)\n"
+    "    out['locked'] = bool(col.is_locked())\n"
+    "    if not out['locked']:\n"
+    "        out['entries'] = len(list(col.get_all_items()))\n"
+    "except Exception as exc:\n"
+    "    out['error'] = type(exc).__name__\n"
+    "print('RESULT ' + json.dumps(out))\n")
+
+
+def _kill_keyring_daemons(scratch):
+    """Stops only the daemons started for this test: those whose environment names this scratch folder. The server's own daemon is never touched."""
+    needle = ("XDG_RUNTIME_DIR=%s" % os.path.join(scratch, "rt")).encode()
+    for pid in [p for p in os.listdir("/proc") if p.isdigit()]:
+        try:
+            with open("/proc/%s/environ" % pid, "rb") as fh:
+                env = fh.read()
+            with open("/proc/%s/cmdline" % pid, "rb") as fh:
+                cmd = fh.read()
+        except OSError:
+            continue
+        if needle in env.split(b"\0") and (b"gnome-keyring" in cmd or b"dbus-daemon" in cmd):
+            with contextlib.suppress(OSError):
+                os.kill(int(pid), 15)
+
+
+def test_unlock_keyring(staging, password, timeout=60):
+    """ADR 10.4: opens the staged keyring with the merged password in a private, throwaway session (its own message bus and runtime folder, a
+    copy of the staged files, the application's own keyring daemon and its Secret Service client), read-only, and counts the stored entries
+    (no names, no values). Returns {"tested": True, "entries": n}, {"tested": False, "why": text} when the tools are missing, or raises
+    Refused when the password does not open it or the keyring is damaged. The staged files are not changed."""
+    import subprocess
+    import tempfile
+    src = os.path.join(staging, "keyring")
+    if not os.path.isdir(src) or not any(f.endswith(".keyring") for _d, _n, fs in os.walk(src) for f in fs):
+        return {"tested": False, "why": "the backup holds no keyring file"}
+    daemon, runner = shutil.which("gnome-keyring-daemon"), shutil.which("dbus-run-session")
+    if not daemon or not runner:
+        return {"tested": False, "why": "gnome-keyring-daemon or dbus-run-session is not installed on this machine"}
+    if not password:
+        raise Refused("keyring", "The merged settings have no KEYRING_UNLOCK_PASSWORD, so the staged keyring can't be opened.")
+    scratch = tempfile.mkdtemp(prefix="ocw-kr-")              # short path: the keyring daemon's control socket has a length limit
+    try:
+        os.chmod(scratch, 0o700)
+        os.makedirs(os.path.join(scratch, "rt"), mode=0o700)
+        shutil.copytree(src, os.path.join(scratch, "xdg", "keyrings"), symlinks=False)
+        for dp, dn, fns in os.walk(os.path.join(scratch, "xdg")):
+            os.chmod(dp, 0o700)
+            for fn in fns:
+                os.chmod(os.path.join(dp, fn), 0o600)
+        kdir = os.path.join(scratch, "xdg", "keyrings")
+        digest = lambda: {f: hashlib.sha256(open(os.path.join(kdir, f), "rb").read()).hexdigest() for f in sorted(os.listdir(kdir)) if os.path.isfile(os.path.join(kdir, f))}
+        before = digest()
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "XDG_DATA_HOME": os.path.join(scratch, "xdg"),
+               "XDG_RUNTIME_DIR": os.path.join(scratch, "rt"), "PYTHONDONTWRITEBYTECODE": "1"}
+        script = 'gnome-keyring-daemon --unlock --login --components=secrets >/dev/null 2>&1; exec "$1" -I -c "$2"'
+        try:
+            p = subprocess.run([runner, "--", "sh", "-c", script, "sh", sys.executable, _KEYRING_PROBE], input=(password + "\n").encode("utf-8"),
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=scratch, timeout=timeout)
+            out = p.stdout.decode("utf-8", "replace")
+        except subprocess.TimeoutExpired:
+            out = ""
+        res = None
+        for line in out.splitlines():
+            if line.startswith("RESULT "):
+                with contextlib.suppress(ValueError):
+                    res = json.loads(line[7:])
+        after = digest()
+        if set(after) != set(before) or any(after.get(f) != h for f, h in before.items()):
+            # a daemon that cannot read a keyring moves it aside and starts an empty one: that would "open" with no entries, so it is refused
+            raise Refused("keyring", "The staged keyring is damaged: the keyring daemon could not read it as it is. Nothing was changed on this server.")
+        if not isinstance(res, dict) or res.get("error"):
+            raise Refused("keyring", "The staged keyring could not be opened for the test (it may be damaged). Nothing was changed on this server.")
+        if res.get("locked"):
+            raise Refused("keyring", "The staged keyring did not open with the password from the backup's settings (KEYRING_UNLOCK_PASSWORD). "
+                                     "Nothing was changed on this server; the staging folder was removed.")
+        return {"tested": True, "entries": int(res.get("entries") or 0)}
+    finally:
+        _kill_keyring_daemons(scratch)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def check_modes(staging):
     uid = os.geteuid()
     for dp, dn, fns in os.walk(staging):
@@ -396,6 +482,7 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
         keyrings, keyrings_other = check_keyring(staging)
         with open(os.path.join(staging, "settings", "restore.env"), "r", encoding="utf-8", errors="replace") as fh:
             merged, taken, differ = merge_env(current_env, fh.read(1 << 20))
+        unlock = test_unlock_keyring(staging, dict((k, v) for k, v in parse_env(merged) if k).get("KEYRING_UNLOCK_PASSWORD"))
         fd = os.open(os.path.join(staging, "merged.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(merged)
@@ -404,7 +491,7 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
         result = {"name": os.path.basename(enc_path) if enc_path else None, "created_at": manifest.get("created_at"),
                   "source_server": manifest.get("server_name"), "ocw_version": manifest.get("ocw_version"), "sha256": enc_sha,
                   "sha256_confirmed": confirmed, "path": kind, "staging": staging, "members": n_members, "schema": schema, "chain_heads": heads,
-                  "keyring_files": keyrings, "keyring_other": keyrings_other, "env_taken": taken, "env_differs": differ, "prepared_at": _iso(now)}
+                  "keyring_files": keyrings, "keyring_other": keyrings_other, "keyring_unlock": unlock, "env_taken": taken, "env_differs": differ, "prepared_at": _iso(now)}
         rp = os.path.join(staging, "restore-prepared.json")
         fd = os.open(rp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -431,7 +518,9 @@ def steps(result, data_dir):
         "  5. Start the services and check /healthz and the integrity check of each environment (docs/hosting.md, Restore drill).",
         "  6. Add and check the backup keys on this server (they are not part of a backup): sudo ocw-updater backup-key add --file key.pub "
         "--label TEXT, then open the check file in Settings > Backups.",
-        "  7. Remove the staging folder when you are done: sudo rm -rf %s" % s,
+        "  7. If this server has a different name from the one that made the backup, set DASHBOARD_ORIGIN in %s to this server's address before you "
+        "start the service (the value from the backup is what the merged settings carry)." % DEFAULT_ENV_FILE,
+        "  8. Remove the staging folder when you are done: sudo rm -rf %s" % s,
     ]
 
 
@@ -445,8 +534,13 @@ def report(result, out):
     for env_id in sorted(result["chain_heads"]):
         out("    %s  %s" % (env_id, result["chain_heads"][env_id]))
     out("  checks        every file's size and sha256 match the manifest; PRAGMA integrity_check says ok; modes are 0600 and 0700")
-    out("  keyring       %d keyring file(s) with the expected header%s; it was NOT opened with the password: check /healthz after you start the service"
-        % (result["keyring_files"], (", %d with another header" % result["keyring_other"]) if result["keyring_other"] else ""))
+    ku = result.get("keyring_unlock") or {}
+    if ku.get("tested"):
+        out("  keyring       %d keyring file(s); opened read-only with the password from the backup's settings in a throwaway session: %d stored %s (no names or values read)"
+            % (result["keyring_files"], ku["entries"], "entry" if ku["entries"] == 1 else "entries"))
+    else:
+        out("  keyring       %d keyring file(s) with the expected header%s; NOT opened (%s): check /healthz after you start the service"
+            % (result["keyring_files"], (", %d with another header" % result["keyring_other"]) if result["keyring_other"] else "", ku.get("why", "no test was run")))
     out("  settings      merged.env keeps this server's own proxy secret, internal secret and session keys; taken from the backup: %s%s"
         % (", ".join(result["env_taken"]) or "nothing",
            ("; different from this server's: " + ", ".join(result["env_differs"])) if result["env_differs"] else ""))

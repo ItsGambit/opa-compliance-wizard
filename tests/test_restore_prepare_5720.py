@@ -18,6 +18,28 @@ from server import restore_prepare as rp
 HEADS = {"env-1": "a" * 64, "env-2": "b" * 64}
 
 
+_KR = []
+
+
+def _shutil_copy(a, b):
+    import shutil
+    shutil.copy(a, b)
+
+
+def _real_keyring_for_backup_pw():
+    """One real keyring (password backup-pw, two entries) made once per test process when the daemon is installed, so the subprocess tests that
+    do not stub the unlock open a real one."""
+    import shutil
+    import tempfile
+    if not _KR:
+        _KR.append(None)
+        if shutil.which("gnome-keyring-daemon") and shutil.which("dbus-run-session"):
+            from pathlib import Path
+            d = Path(tempfile.mkdtemp(prefix="ocw-krcache-"))
+            _KR[0] = _make_real_keyring(d, "backup-pw", 2)
+    return _KR[0]
+
+
 class RestoreEnv(tb.Env):
     def __init__(self, tmp):
         super().__init__(tmp)
@@ -30,8 +52,13 @@ class RestoreEnv(tb.Env):
         c.close()
         self.ctx.chain_heads = lambda: dict(HEADS)
         self.ctx.env = {"KEYRING_UNLOCK_PASSWORD": "backup-pw", "DEPLOYMENT_MODE": "hosted", "DASHBOARD_ORIGIN": "https://old.example.com", "NGINX_PROXY_SECRET": "x"}
-        with open(os.path.join(self.keyring, "login.keyring"), "wb") as fh:
-            fh.write(rp.KEYRING_MAGIC + b"rest")
+        real = _real_keyring_for_backup_pw()
+        if real:
+            for f in os.listdir(real):
+                _shutil_copy(os.path.join(real, f), os.path.join(self.keyring, f))
+        else:
+            with open(os.path.join(self.keyring, "login.keyring"), "wb") as fh:
+                fh.write(rp.KEYRING_MAGIC + b"rest")
         self.seed = self.add_key("one")
         self.check(self.seed)
         res = self.b.run_backup("manual")
@@ -342,3 +369,101 @@ def test_a_keyring_file_with_another_header_is_reported_not_refused(renv):
     open(p, "wb").write(plain)
     res = renv.run(from_tar=p, sha256=b["sha256"])
     assert res["keyring_files"] == 1 and res["keyring_other"] == 1
+
+
+# -- the keyring test unlock (ADR 10.4, R1) ---------------------------------------------------------------------------------------------
+import shutil as _shutil
+import subprocess as _subprocess
+import textwrap as _textwrap
+
+needs_daemon = pytest.mark.skipif(not (_shutil.which("gnome-keyring-daemon") and _shutil.which("dbus-run-session")),
+                                  reason="needs gnome-keyring-daemon and dbus-run-session (the build boxes have them)")
+
+
+_REAL_UNLOCK = rp.test_unlock_keyring
+
+
+@pytest.fixture(autouse=True)
+def _stub_unlock(monkeypatch):
+    """The ordinary prepare tests use a fake keyring file; only the tests below run the real daemon."""
+    monkeypatch.setattr(rp, "test_unlock_keyring", lambda staging, password, timeout=60: {"tested": False, "why": "stubbed in this test"})
+
+
+def _make_real_keyring(tmp_path, password, entries):
+    """A real login.keyring written by the real daemon through the app's keyring package, in a throwaway session; returns its folder."""
+    import tempfile
+    scratch = tempfile.mkdtemp(prefix="ocw-krt-")
+    try:
+        os.makedirs(os.path.join(scratch, "rt"), mode=0o700)
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": scratch, "XDG_DATA_HOME": os.path.join(scratch, "xdg"), "XDG_RUNTIME_DIR": os.path.join(scratch, "rt")}
+        code = "import keyring\n" + "".join("keyring.set_password('svc','u%d','v%d')\n" % (i, i) for i in range(entries))
+        script = 'gnome-keyring-daemon --unlock --login --components=secrets >/dev/null 2>&1; exec "$1" -I -c "$2"'
+        _subprocess.run(["dbus-run-session", "--", "sh", "-c", script, "sh", sys.executable, code], input=(password + "\n").encode(), env=env, cwd=scratch,
+                        stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL, timeout=60, check=True)
+        rp._kill_keyring_daemons(scratch)
+        out = str(tmp_path / "krfiles")
+        _shutil.copytree(os.path.join(scratch, "xdg", "keyrings"), out)
+        return out
+    finally:
+        rp._kill_keyring_daemons(scratch)
+        _shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _staged(tmp_path, keyring_src):
+    st = tmp_path / "stg"
+    (st / "keyring").mkdir(parents=True)
+    for f in os.listdir(keyring_src):
+        _shutil.copy(os.path.join(keyring_src, f), str(st / "keyring" / f))
+    return str(st)
+
+
+@needs_daemon
+def test_keyring_test_unlock_counts_entries_and_refuses_a_wrong_password_or_a_damaged_keyring(tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "test_unlock_keyring", _REAL_UNLOCK)
+    src = _make_real_keyring(tmp_path, "right-pw", 3)
+    st = _staged(tmp_path, src)
+    before = {f: open(os.path.join(st, "keyring", f), "rb").read() for f in os.listdir(os.path.join(st, "keyring"))}
+    res = rp.test_unlock_keyring(st, "right-pw")
+    assert res == {"tested": True, "entries": 3}
+    assert {f: open(os.path.join(st, "keyring", f), "rb").read() for f in os.listdir(os.path.join(st, "keyring"))} == before      # staged files untouched
+    with pytest.raises(rp.Refused) as e:
+        rp.test_unlock_keyring(st, "wrong-pw")
+    assert e.value.step == "keyring" and "did not open" in e.value.message
+    for f in os.listdir(os.path.join(st, "keyring")):
+        if f.endswith(".keyring"):
+            data = bytearray(open(os.path.join(st, "keyring", f), "rb").read())
+            data[len(data) // 2:len(data) // 2 + 64] = os.urandom(64)
+            open(os.path.join(st, "keyring", f), "wb").write(bytes(data))
+    with pytest.raises(rp.Refused) as e:
+        rp.test_unlock_keyring(st, "right-pw")
+    assert e.value.step == "keyring"
+    import glob
+    assert not [d for d in glob.glob("/tmp/ocw-kr-*") if os.path.isdir(d)]       # the throwaway session folder is always removed
+
+
+@needs_daemon
+def test_prepare_with_a_wrong_keyring_password_stops_and_removes_the_staging_folder(renv, tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "test_unlock_keyring", _REAL_UNLOCK)
+    src = _make_real_keyring(tmp_path, "other-pw", 1)                           # the backup's settings say backup-pw: it does not open this keyring
+    for f in os.listdir(src):
+        _shutil.copy(os.path.join(src, f), os.path.join(renv.keyring, f))
+    renv.clock_now += 3600
+    assert renv.b.run_backup("manual")["ok"]
+    name = renv.names()[-1]
+    plain = al.decrypt_bytes(open(os.path.join(renv.dest, name), "rb").read(), [renv.seed], strict=True)
+    p = tmp_path / "plain2.tar.gz"
+    p.write_bytes(plain)
+    with pytest.raises(rp.Refused) as e:
+        renv.run(from_tar=str(p), sha256=hashlib.sha256(plain).hexdigest())
+    assert e.value.step == "keyring" and not _staging(renv)
+
+
+def test_keyring_test_unlock_says_so_when_it_cannot_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "test_unlock_keyring", _REAL_UNLOCK)
+    st = tmp_path / "s"
+    (st / "keyring").mkdir(parents=True)
+    (st / "keyring" / "login.keyring").write_bytes(rp.KEYRING_MAGIC + b"x")
+    monkeypatch.setattr(rp.shutil, "which", lambda n: None)
+    res = rp.test_unlock_keyring(str(st), "pw")
+    assert res["tested"] is False and "not installed" in res["why"]
+    assert rp.test_unlock_keyring(str(tmp_path), "pw")["tested"] is False                  # no keyring file at all
