@@ -28,6 +28,22 @@ CAP_RULE = "none in a package"
 FOUR = "These files are an index built from sealed configuration snapshots kept on the server."   # the first words of limit 1 (also in the catalogue)
 
 
+# The screen's wording of limits 1, 2 and 5 (spec 7.3.3 gives the package wording, which the catalogue holds; limit 4 already has a screen wording in the
+# catalogue). The groupings view and its exports are not a file or a package, so they use these, chosen by `screen_limits`.
+SCREEN_LIMITS = {
+    0: ("Change history is an index built from sealed configuration snapshots kept on the server. An evidence package does not include the snapshots, "
+        "and its checking program does not check the changes against them."),
+    1: ("A change is dated 'seen between A and B'. B is the time of the sealed snapshot that first showed the new state. A is the last earlier read that showed "
+        "the old state; where the window basis is 'read', A comes from OCW's own log of reads, which is not sealed. The index does not show the moment of the change."),
+    4: "The index does not say who made a change. It lists System Log events that name the object.",
+}
+
+
+def screen_limits(limits):
+    """The catalogue's Change history limits with limits 1, 2 and 5 in their screen wording (the other three read the same on screen and in a package)."""
+    return [SCREEN_LIMITS.get(i, x) for i, x in enumerate(limits)]
+
+
 def _limits():
     """The six limits (the catalogue's text), with the package variant of limit 4 filled in by the caller."""
     ev = [e for e in audit_store.load_control_catalogue()["framework_evidence"] if e["source"] == "change_history"][0]

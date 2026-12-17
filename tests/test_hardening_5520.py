@@ -134,7 +134,7 @@ def test_a_refresh_does_not_adopt_a_system_log_sync_that_was_told_to_stop_it_wai
     def where(job=None):
         """Why a step failed: the part's state, the sync job slot's status, the adopted flag and the seconds since the test began."""
         view = job.status_view()["parts"].get("log") if job is not None else None
-        return (f"part_state={job.part_state('log') if job is not None else None!r} sync_job_status={rig.serve._sync_jobs.get(rig.env, {}).get('status')!r} "
+        return (f"part_state={job.part_state('log') if job is not None else None!r} sync_job_status={rig.serve._sync_jobs.get(rig.env, {}).get('status')!r} sync_job={rig.serve._sync_jobs.get(rig.env)!r} "
                 f"adopted={(view or {}).get('adopted')!r} view={view!r} elapsed={time.monotonic() - t0:.3f}s")
 
     audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_synced_at=_ts(30), last_sync_completed_at=_ts(25 * 60),
