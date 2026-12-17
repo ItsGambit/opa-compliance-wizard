@@ -48,7 +48,12 @@ def _select(environment_id, period):
         rows = conn.execute(sql + " ORDER BY v.seen_at, v.object_id, v.version_id LIMIT ?", (*args, BATCH)).fetchall()
         if not rows:
             return
-        yield [rd._row_dict(r) for r in rows]
+        page = []
+        for r in rows:
+            d = rd._row_dict(r)
+            d["_snapshot_id"] = r["snapshot_id"]
+            page.append(d)
+        yield page
         last = (rows[-1]["seen_at"], rows[-1]["object_id"], rows[-1]["version_id"])
         if len(rows) < BATCH:
             return
@@ -116,7 +121,7 @@ def collect(environment_id, period, snap, built_at):
                 _recount(r, period, snap, event_cache)
                 cov = r.get("coverage") or {"state": "unknown", "read_until": None}
                 state = cov["state"]
-                evidence = rd._snapshot_evidence(environment_id, r.get("snapshot_id") or _snapshot_of(environment_id, r["version_id"]), snapshots) or {}
+                evidence = rd._snapshot_evidence(environment_id, r["_snapshot_id"], snapshots) or {}
                 cw.write_row(rd.csv_row(r) + [r["version_id"], evidence.get("snapshot_id", ""), evidence.get("snapshot_sha256", ""), state, cov.get("read_until") or "",
                                               r["events_total"], r["events_margin_total"], r["events_elsewhere_total"]])
                 files.changes += 1
@@ -147,11 +152,6 @@ def collect(environment_id, period, snap, built_at):
     except BaseException:
         files.close()
         raise
-
-
-def _snapshot_of(environment_id, version_id):
-    row = audit_store._get_connection().execute("SELECT snapshot_id FROM history_versions WHERE version_id = ? AND environment_id = ?", (version_id, environment_id)).fetchone()
-    return row["snapshot_id"] if row else 0
 
 
 def readme_text(summary, pruned_total, pruned_objects, versions_kept, period):

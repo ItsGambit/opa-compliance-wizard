@@ -48,6 +48,9 @@ CHUNK = 1024 * 1024
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 NAME_OK = re.compile(r"^[A-Za-z0-9._ -]+$")
 EVENT_UUID_COLUMN = "event_uuid"
+# 5.71.0: the grouping a package states (additive: packages built before 5.71.0 are SOC 2 and do not say so).
+FRAMEWORK_NAMES = {"soc2": "SOC 2", "iso27001_2022": "ISO/IEC 27001:2022", "sox_itgc": "SOX ITGC"}
+CHANGE_HISTORY_EVENTS = "change-history/events.csv"
 
 NOT_PROVED = (
     "A PASS means the files in this package are the files its manifest lists, the exported events match the hashes sealed in\n"
@@ -657,6 +660,69 @@ def check_csvs(zf, by_name, uuids, report):
     return rows_blank
 
 
+def grouping_line(manifest):
+    """The sentence naming the grouping of the package (5.71.0). A package without a `framework` field is SOC 2, and says so."""
+    value = manifest.get("framework")
+    if value is None:
+        name = "SOC 2 (not stated in this package)"
+    elif isinstance(value, str) and value in FRAMEWORK_NAMES:
+        name = FRAMEWORK_NAMES[value]
+    else:
+        name = shown(repr(value)) + " (not a grouping this program knows)"
+    return "Grouping: %s. Proposed by the project, not reviewed by an auditor, and not checked by this program." % name
+
+
+def check_change_history(zf, by_name, uuids, period, report):
+    """5.71.0: when the package has change-history/events.csv, every event it names that was published inside the period must be in events.ndjson.
+    Only this file is read for event ids; an event named from a margin outside the period is counted, not checked. Counts are printed as information."""
+    info = by_name.get(CHANGE_HISTORY_EVENTS)
+    if info is None:
+        return
+    start = period["start"] + "T00:00:00.000Z"
+    end = (datetime.strptime(period["end"], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00.000Z")
+    named = inside = outside = 0
+    missing = []
+    try:
+        with zf.open(info, "r") as raw:
+            reader = csv.reader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+            header = next(reader, None)
+            if header is None or EVENT_UUID_COLUMN not in header or "Published (UTC)" not in header:
+                report.fail("%s has no %s and Published (UTC) columns" % (CHANGE_HISTORY_EVENTS, EVENT_UUID_COLUMN))
+                return
+            ucol, pcol = header.index(EVENT_UUID_COLUMN), header.index("Published (UTC)")
+            for rec in reader:
+                if not rec:
+                    continue
+                named += 1
+                uuid = rec[ucol] if ucol < len(rec) else ""
+                published = rec[pcol] if pcol < len(rec) else ""
+                if start <= published < end:
+                    if uuid in uuids or (uuid.startswith("'") and uuid[1:] in uuids):
+                        inside += 1
+                    else:
+                        missing.append(uuid)
+                else:
+                    outside += 1
+    except (csv.Error, UnicodeDecodeError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+        report.fail("%s could not be read as CSV" % CHANGE_HISTORY_EVENTS)
+        return
+    if missing:
+        report.fail("%d Change history event(s) published inside the period are not in events.ndjson (first: %s)" % (len(missing), shown(missing[0])))
+    changes = 0
+    info = by_name.get("change-history/changes.csv")
+    if info is not None:
+        try:
+            with zf.open(info, "r") as raw:
+                reader = csv.reader(io.TextIOWrapper(raw, encoding="utf-8-sig", newline=""))
+                next(reader, None)
+                changes = sum(1 for rec in reader if rec)
+        except (csv.Error, UnicodeDecodeError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+            pass
+    report.info("  Change history: %d change(s) listed; %d event(s) named, %d inside the period tie to an event in events.ndjson, %d named from a margin "
+                "outside the period (not checked). The changes themselves are not checked against sealed snapshots: those are not in this package."
+                % (changes, named, inside, outside))
+
+
 def read_completeness(zf, by_name, report):
     try:
         data = load_json_bytes(read_bytes(zf, by_name["completeness.json"], MAX_COMPLETENESS_BYTES))
@@ -703,6 +769,7 @@ def verify(path, out):
                         % (shown(manifest["built_at"]), shown(manifest["app_version"]),
                            shown(manifest["environment_label_ascii"]), shown(period["start"]), shown(period["end"]),
                            shown(manifest["data_as_of"])))
+            report.info(grouping_line(manifest))
             report.info("Checks:")
             files_ok = check_file_list(zf, by_name, manifest, report)
             present = all(n in by_name for n in REQUIRED_FILES)
@@ -740,6 +807,7 @@ def verify(path, out):
                 blank = 0
                 if uuids is not None:
                     blank = check_csvs(zf, by_name, uuids, report)
+                    check_change_history(zf, by_name, uuids, manifest["period"], report)
                 completeness = read_completeness(zf, by_name, report)
                 if stats is not None and seal_info is not None and counts is not None:
                     report.info("Not verified (stated, never counted as verified):")
