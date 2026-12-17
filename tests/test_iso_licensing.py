@@ -8,14 +8,15 @@ Two kinds of check.
    no COSO principle number and no COBIT anywhere in shipped text.
 2. The title check: tests/data/iso_title_hashes.txt holds only hashes of phrases (produced by tools/hash_phrases.py from standard input; the
    titles are never written down). Every tracked text file is normalised and every run of words of a hashed length is hashed and compared. A hit
-   FAILS when it sits in the catalogue's ISO fields or within 80 characters of an ISO number written in the cite form or next to "Annex A"; anywhere
-   else it is a warning in the output (several titles are ordinary phrases, and a number paired with its title is what reproduces the Annex A table).
+   FAILS when it sits in the catalogue's ISO fields or within 80 characters of an ISO number written in the cite form, next to "Annex A" or (for a
+   phrase of two words or more) as a bare approved number; anywhere else it is a warning in the output (several titles are ordinary phrases, and a number paired with its title is what reproduces the Annex A table).
    It finds an exact title after normalisation. It does not find a paraphrase or a title spelled differently in the public listing used to build the
    file, and hashes of short phrases can be reversed by guessing; the review of the ISO labels is the guard against paraphrase. It checks titles only,
    never the control sentences.
 
-   STATUS: the hash file has to be produced by the manager session from a public listing (the builder holds no titles). While the file is absent the
-   title check does not run and says so; the structural guards and the self-test of the scanner run regardless.
+   STATUS: the hash file is in the repository and the title check is required: if tests/data/iso_title_hashes.txt is missing the test FAILS (it never
+   skips). The file holds digests only and was produced from a public listing of the ten Annex A titles; the listing is a secondary source, not a
+   licensed copy of the standard, and the five extra numbers the spec names (5.3, 5.28, 5.33, 8.1, 8.17) are not hashed because no source for them is held.
 """
 import json
 import os
@@ -32,6 +33,8 @@ import hash_phrases  # noqa: E402
 HASH_FILE = os.path.join(ROOT, "tests", "data", "iso_title_hashes.txt")
 CATALOGUE = os.path.join(ROOT, "server", "control_catalogue.json")
 ISO_CONTEXT = re.compile(r"ISO/IEC 27001:2022, Annex A, [58]\.\d|Annex A\W.{0,60}?\b[58]\.\d{1,2}\b|\b[58]\.\d{1,2}\b.{0,60}?Annex A", re.S)
+# a bare approved number beside a phrase of two words or more: a table row of number and title with "Annex A" further away
+BARE_NUMBER = re.compile(r"(?<![\d.])(5\.15|5\.16|5\.17|5\.18|8\.2|8\.5|8\.9|8\.15|8\.16|8\.32)(?!\d|\.\d)")
 TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 APPROVED = ("5.15", "5.16", "5.17", "5.18", "8.2", "8.5", "8.9", "8.15", "8.16", "8.32")
 
@@ -108,6 +111,35 @@ def tracked_text_files():
         yield rel, raw.decode("utf-8", "replace")
 
 
+def is_failure(text, a, b):
+    """A hit at text[a:b] fails when it sits near an ISO number in the cite form or beside "Annex A", or (phrases of two words or more) beside a bare approved number."""
+    near = text[max(0, a - 80):b + 80]
+    multi_word = len(TOKEN.findall(text[a:b])) >= 2
+    return bool(ISO_CONTEXT.search(near) or (multi_word and BARE_NUMBER.search(near)))
+
+
+def test_a_bare_approved_number_beside_a_listed_phrase_fails_but_a_one_word_phrase_does_not():
+    two = hash_phrases.build(["zebra quartz"])
+    one = hash_phrases.build(["lantern"])
+    tmp = os.path.join(os.environ.get("TMPDIR", "/tmp"), "iso_bare_%d.txt" % os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(two)
+        h2 = load_hashes(tmp)
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(one)
+        h1 = load_hashes(tmp)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    row = "| 8.9 | Zebra quartz |"
+    (a, b), = scan(row, h2)
+    assert is_failure(row, a, b)
+    assert not is_failure("| 18.95 | Zebra quartz |", *scan("| 18.95 | Zebra quartz |", h2)[0])      # not an approved number
+    (c, d), = scan("| 8.9 | lantern |", h1)
+    assert not is_failure("| 8.9 | lantern |", c, d)
+
+
 def test_the_scanner_finds_a_planted_phrase_next_to_an_iso_cite():
     hashes_text = hash_phrases.build(["zebra quartz harbor lantern"])
     tmp = os.path.join(os.environ.get("TMPDIR", "/tmp"), "iso_selftest_hashes_%d.txt" % os.getpid())
@@ -136,7 +168,7 @@ def test_the_hash_tool_writes_only_digests():
 def test_no_tracked_file_holds_an_iso_title():
     hashes = load_hashes()
     if hashes is None:
-        pytest.skip("tests/data/iso_title_hashes.txt is not produced yet: the title check is absent (see the module docstring)")
+        pytest.fail("tests/data/iso_title_hashes.txt is missing: the ISO title check cannot run. Restore the file from version control (see the module docstring); do not regenerate it by typing titles into a command.")
     failures, warnings = [], []
     for s in iso_strings(_catalogue()):
         if scan(s, hashes):
@@ -145,8 +177,7 @@ def test_no_tracked_file_holds_an_iso_title():
         if rel == "tests/data/iso_title_hashes.txt":
             continue
         for a, b in scan(text, hashes):
-            near = text[max(0, a - 80):b + 80]
-            (failures if ISO_CONTEXT.search(near) else warnings).append(f"{rel}:{text.count(chr(10), 0, a) + 1}")
+            (failures if is_failure(text, a, b) else warnings).append(f"{rel}:{text.count(chr(10), 0, a) + 1}")
     if warnings:
         print("title phrases away from an ISO number (not failures):", sorted(set(warnings)))
     assert not failures, failures
