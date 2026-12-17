@@ -23,7 +23,7 @@ def test_the_step_up_executor_has_no_kind_for_keys_folder_lowering_or_deletion()
     tree = ast.parse(_src())
     fn = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_exec_backup_update"][0]
     body = ast.unparse(fn)
-    assert "('schedule', 'run_now', 'keep_raise', 'restore_test')" in body
+    assert "('schedule', 'run_now', 'keep_raise', 'restore_test', 'notice')" in body
     for word in ("delete_backups", "plan_delete", "unlink", "set_keep", "add_key", "remove_key", "set_destination", "prune"):
         assert word not in body, word
 
@@ -41,3 +41,11 @@ def test_the_raise_request_is_the_only_backup_message_the_app_sends_root():
         up = fh.read()
     assert up.count('"backup_keep_raise"') == 1
     assert "def request_backup_keep_raise" in up and "3 <= keep <= 365" in up
+
+
+def test_no_web_route_or_app_module_runs_restore_prepare():
+    assert "restore_prepare" not in _src()
+    for fn in os.listdir(os.path.dirname(SERVE)):
+        if fn.endswith(".py") and fn not in ("restore_prepare.py",):
+            with open(os.path.join(os.path.dirname(SERVE), fn), encoding="utf-8") as fh:
+                assert "restore_prepare" not in fh.read() or fn == "backup_keys.py" and False, fn

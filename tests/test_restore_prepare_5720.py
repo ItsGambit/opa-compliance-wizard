@@ -256,3 +256,59 @@ def test_c7_keys_are_re_added_and_re_checked_after_a_restore(renv):
     assert renv.b.usable_recipients(view) == []                                  # Waiting for its check until checked again
     renv.check(renv.seed)
     assert len(renv.b.usable_recipients(renv.b.refresh_keys())) == 1
+
+
+def _runner(renv, monkeypatch):
+    import ocw_cli
+
+    def runner(module, argv, cfg_, run):
+        assert module == "server.restore_prepare"
+        e = dict(os.environ, PYTHONPATH=os.getcwd())
+        return run([sys.executable, "-m", module] + list(argv) + ["--data-dir", renv.new, "--env-file", renv.envfile], env=e, cwd=os.getcwd()).returncode
+    monkeypatch.setattr(ocw_cli, "run_app_command_module", runner)
+    return ocw_cli
+
+
+def test_root_wrapper_passes_standard_input_through_and_records_the_event(renv, monkeypatch, tmp_path, capsys):
+    import updater_fakes as uf
+    cli = _runner(renv, monkeypatch)
+    m = uf.Machine(tmp_path / "machine")
+    cfg = m.cfg()
+    audits = []
+    monkeypatch.setattr(cli.act, "audit_append", lambda c, action, d: audits.append((action, d)))
+    monkeypatch.setattr("sys.stdin", open(renv.tarfile, "rb"))
+    rc = cli.main(["restore-prepare", "--from-tar", renv.tarfile, "--sha256", renv.sha], cfg, m.host)
+    assert rc == 0, capsys.readouterr()
+    out = capsys.readouterr().out
+    assert audits and audits[0][0] == "backup.restore_prepared" and audits[0][1]["sha256_confirmed"] == "operator_stated" and audits[0][1]["sha256"] == renv.sha
+    assert len(_staging(renv)) == 1
+
+
+def test_two_session_form_receives_the_tar_through_a_named_pipe_and_cleans_up(renv, monkeypatch, tmp_path, capsys):
+    import threading
+    import time
+    import updater_fakes as uf
+    cli = _runner(renv, monkeypatch)
+    m = uf.Machine(tmp_path / "machine")
+    cfg = m.cfg()
+    monkeypatch.setattr(cli.act, "audit_append", lambda c, action, d: None)
+    pdir = str(tmp_path / "pipes")
+    os.mkdir(pdir)
+
+    def writer():
+        for _ in range(200):
+            found = [os.path.join(pdir, d, "tar.pipe") for d in os.listdir(pdir) if os.path.exists(os.path.join(pdir, d, "tar.pipe"))]
+            if found:
+                with open(found[0], "wb") as fh:
+                    fh.write(renv.plain)
+                return
+            time.sleep(0.05)
+    t = threading.Thread(target=writer)
+    t.start()
+    rc = cli.main(["restore-prepare", "--from-pipe", "--pipe-dir", pdir, "--sha256", renv.sha], cfg, m.host)
+    t.join()
+    out = capsys.readouterr().out
+    assert rc == 0 and "Waiting for the backup on the pipe" in out and "cat > " in out and len(_staging(renv)) == 1
+    assert os.listdir(pdir) == []                                           # the pipe's folder is gone
+    assert cli.main(["restore-prepare", "--from-pipe", "--pipe-dir", pdir], cfg, m.host) == 2     # no sha256: refused before any pipe is made
+    assert os.listdir(pdir) == []

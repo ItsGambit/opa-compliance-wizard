@@ -31,6 +31,7 @@ import getpass
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -1437,7 +1438,7 @@ def cmd_restore_prepare(a, cfg, host):
     """5.72.0: stages an encrypted backup into a private folder (the application account does the work: `python -m server.restore_prepare`).
     Standard input goes straight to it (the primary path pipes the plain tar in); nothing live is touched. Root records the event."""
     argv = []
-    if a.from_tar:
+    if a.from_tar and not a.from_pipe:
         argv += ["--from-tar", a.from_tar]
     if a.sha256:
         argv += ["--sha256", a.sha256]
@@ -1446,9 +1447,34 @@ def cmd_restore_prepare(a, cfg, host):
     if a.file:
         argv.append(a.file)
     result = {}
+    pipe = {"fh": None, "dir": None}
+    if a.from_pipe:
+        # The two-session form: no sudoers entry, no `sudo -S`, no stored password. This session (where sudo could ask) makes a named pipe the
+        # operator's own account can write to; root opens the read end and hands it to the application account's child as standard input.
+        if not a.sha256:
+            print("refused: --sha256 is required with --from-pipe: it is the value the one-liner checks the file against.", file=sys.stderr)
+            return EXIT_REFUSED
+        import tempfile
+        uid = int(os.environ.get("SUDO_UID") or os.getuid())
+        d = tempfile.mkdtemp(prefix="ocw-restore-", dir=a.pipe_dir or "/var/tmp")
+        os.chmod(d, 0o700)
+        fifo = os.path.join(d, "tar.pipe")
+        os.mkfifo(fifo, 0o600)
+        if os.geteuid() == 0:
+            os.chown(d, uid, -1)
+            os.chown(fifo, uid, -1)
+        pipe["dir"] = d
+        print("Waiting for the backup on the pipe %s" % fifo)
+        print("In a second session on your own computer, run the one-liner with its last part ending:  ... | ssh <server> 'cat > %s'" % fifo, flush=True)
+        argv += ["--from-tar", "-"]
+        try:
+            pipe["fh"] = open(fifo, "rb")
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
 
     def run(cmd, env=None, cwd=None):
-        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stdin=None)
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stdin=pipe["fh"])
         for raw in p.stdout:
             line = raw.decode("utf-8", "replace")
             if line.startswith("RESULT "):
@@ -1461,7 +1487,13 @@ def cmd_restore_prepare(a, cfg, host):
             sys.stdout.flush()
         p.wait()
         return p
-    rc = run_app_command_module("server.restore_prepare", argv, cfg, run)
+    try:
+        rc = run_app_command_module("server.restore_prepare", argv, cfg, run)
+    finally:
+        if pipe["fh"]:
+            pipe["fh"].close()
+        if pipe["dir"]:
+            shutil.rmtree(pipe["dir"], ignore_errors=True)
     if rc == 0 and result:
         actor = bk.actor_fields()
         d = {"via": "cli"}
@@ -1785,6 +1817,8 @@ def build_parser():
     s.add_argument("--from-tar", dest="from_tar")
     s.add_argument("--sha256")
     s.add_argument("--identity-from-tty", action="store_true", dest="identity_from_tty")
+    s.add_argument("--from-pipe", action="store_true", dest="from_pipe")
+    s.add_argument("--pipe-dir", dest="pipe_dir")
     s.set_defaults(fn=cmd_restore_prepare)
     s = sub.add_parser("storage-check")
     s.add_argument("--json", action="store_true")
