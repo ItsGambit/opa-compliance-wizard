@@ -9,7 +9,7 @@ import re
 CLAIM_WORDS = re.compile(
     r"audit[- ]ready|\bcompliant\b|\bcertified\b|\bmeets\b|\bsatisf(?:y|ies|ied)\b|\bensur(?:es?|ing)\b|\bachiev(?:es?|ed|ing)\b|\bguarantee(?:s|d|ing)?\b"
     r"|\bprov(?:es?|en)\b|\b(?:is|as|the|a|of)\s+proof\b|compliance score|\bpass(?:es|ed)?\s+(?:an?\s+|the\s+|your\s+)?(?:audit|SOC|control|review)"
-    r"|tamper[- ]?proof|tamper[- ]?evident|auditor[- ]accepted|quantum[- ](?:safe|proof)|future[- ]proof|\bunbreakable\b", re.I)
+    r"|tamper[- ]?proof|tamper[- ]?evident|auditor[- ]accepted|quantum[- ](?:safe|proof|resistant|secure)|future[- ]proof|\bunbreakable\b", re.I)
 
 NEW_PHRASES = re.compile(
     r"\bdemonstrat(?:es?|ing)\b(?:\W+\w+){0,5}?\W+controls?\b"

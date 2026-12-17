@@ -53,6 +53,7 @@ CHANGE_SHOW_S = 7 * 86400
 MIN_AGE_PRUNE_S = 24 * 3600
 KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 3, 365, 14
 MANUAL_PER_DAY = 3
+NOTICE_CHANNELS = ("webhook", "email")
 CODES_KEEP = 400
 RUN_RETRY_S = 3600
 MISSED_AFTER_S = 2 * 86400 + 2 * 3600
@@ -534,10 +535,10 @@ class Backups(object):
 
     def set_notice(self, channel, on, actor_email=None, via_step_up=False):
         """The "Backup made" notice, per channel (default on). Turning it off removes the off-server record of each backup's sha256 on that channel."""
-        if channel not in ("webhook", "email") or not isinstance(on, bool):
+        if channel not in NOTICE_CHANNELS or not isinstance(on, bool):
             raise Refused("Give a channel (webhook or email) and on as true or false.", 400, "invalid")
         with self._lock:
-            off = [c for c in self.state()["notice_off"] if c != "all"]
+            off = list(NOTICE_CHANNELS) if "all" in self.state()["notice_off"] else list(self.state()["notice_off"])      # R2 L9: `all` means every channel
             if on:
                 off = [c for c in off if c != channel]
             elif channel not in off:

@@ -4656,6 +4656,8 @@ class Handler(SimpleHTTPRequestHandler):
                              **b.view()}
             elif kind == "notice":
                 if dry_run:
+                    if body.get("channel") not in ocw_backup.NOTICE_CHANNELS or not isinstance(body.get("on"), bool):
+                        return 400, {"error": "Give a channel (webhook or email) and on as true or false."}      # fails before the step-up prompt (R2 M4)
                     return None, None
                 b.set_notice(body.get("channel"), body.get("on"), actor_email or actor_sub, via_step_up=via_step_up)
             else:

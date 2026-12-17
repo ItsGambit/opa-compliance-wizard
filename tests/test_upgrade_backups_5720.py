@@ -15,6 +15,7 @@ ACTOR = {"actor": "cli:admin", "actor_uid": 1000, "loginuid": "1000"}
 START_VERSIONS = ["5.71.0", "5.70.0", "5.69.0"]
 CHECK_SECRET = b"check-secret-0123456789abcdef-0123456789abcdef"
 CODE = "ABCDE-FGHJK"
+MAC = hashlib.sha256(CHECK_SECRET + CODE.encode()).hexdigest()      # what the app keeps in its state for a code (R2 L10: a real value to look for)
 
 
 def _recipient():
@@ -53,8 +54,8 @@ def machine(request, tmp_path):
     json.dump({"schema": 1, "backups": [{"name": n, "bytes": 2048, "sha256": "0" * 64, "created": "2026-12-01T02:00:00Z", "fingerprints": [], "stanzas": 1,
                                          "readback_ok": True, "result": "ok"} for n in m.names]}, open(os.path.join(m.dest, "backups-index.json"), "w"))
     open(str(m.data / "backup-check.key"), "wb").write(CHECK_SECRET)
-    open(str(m.data / "backup-app-state.json"), "w").write(json.dumps({"schema": 1, "real_check_codes": {m.names[0]: {"salt": "00", "mac": "11", "attempts": 0}}}))
-    m.guarded = [updater + "/backup-keys.json", m.dest]
+    open(str(m.data / "backup-app-state.json"), "w").write(json.dumps({"schema": 1, "real_check_codes": {m.names[0]: {"salt": "00", "mac": MAC, "attempts": 0}}}))
+    m.guarded = [updater + "/backup-keys.json", updater + "/backup-keys-history.jsonl", str(m.data / "backup-check.key"), str(m.data / "backup-app-state.json")]
     m.build_release("5.72.0")
     m.put_artifacts("5.72.0")
     m.host.schema_on_start["5.72.0"] = 18
@@ -64,7 +65,10 @@ def machine(request, tmp_path):
 def _snapshot(m):
     keys = str(m.opt / "updater" / "backup-keys.json")
     out = _tree_hashes(m.dest)
-    out[keys] = hashlib.sha256(open(keys, "rb").read()).hexdigest()
+    for g in m.guarded + [keys]:                      # the key file, its history, the check secret and the app's state: none may change in an upgrade
+        assert os.path.exists(g), g
+        if os.path.isfile(g):
+            out[g] = hashlib.sha256(open(g, "rb").read()).hexdigest()
     return out
 
 
@@ -76,7 +80,7 @@ def _nothing_secret_outside_the_app_state(m):
                 if f in ("backup-check.key", "backup-app-state.json") or f.startswith("backup-app-state.json."):
                     raise AssertionError("%s found in %s" % (f, dp))
                 blob = open(os.path.join(dp, f), "rb").read()
-                assert CHECK_SECRET not in blob and CODE.encode() not in blob, os.path.join(dp, f)
+                assert CHECK_SECRET not in blob and CODE.encode() not in blob and MAC.encode() not in blob, os.path.join(dp, f)
 
 
 def test_upgrade_to_5720_leaves_the_key_file_the_backups_and_the_index_untouched(machine):
