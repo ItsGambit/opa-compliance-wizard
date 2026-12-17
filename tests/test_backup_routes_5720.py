@@ -48,4 +48,4 @@ def test_no_web_route_or_app_module_runs_restore_prepare():
     for fn in os.listdir(os.path.dirname(SERVE)):
         if fn.endswith(".py") and fn not in ("restore_prepare.py",):
             with open(os.path.join(os.path.dirname(SERVE), fn), encoding="utf-8") as fh:
-                assert "restore_prepare" not in fh.read() or fn == "backup_keys.py" and False, fn
+                assert "restore_prepare" not in fh.read(), fn
