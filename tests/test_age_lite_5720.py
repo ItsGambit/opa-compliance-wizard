@@ -222,7 +222,7 @@ def test_inspect_rejects_cut_files():
     _s, rec = _id()
     blob = al.encrypt_bytes(os.urandom(70000), [rec])
     assert al.inspect(io.BytesIO(blob))["chunks"] == 2
-    for cut in (len(blob) - 1 - al.TAG, len(blob) - (len(blob) - blob.index(b"\n--- ")) + 5):
+    for cut in (len(blob) - 4475, blob.index(b"\n--- ") + 5, 10):     # the last chunk shorter than a tag; a cut header
         with pytest.raises(al.AgeError):
             al.inspect(io.BytesIO(blob[:cut]))
 
