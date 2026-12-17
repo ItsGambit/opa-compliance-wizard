@@ -163,9 +163,16 @@ def test_g5_pqc_required_opens_ocw_files(tmp_path):
         p = _run([_tool("age", ver), "-d", "-i", str(idf), str(f)], env={"AGE_PQC_REQUIRED": "YES"})
         print("AGE_PQC_REQUIRED=YES age %s -> exit %d stdout=%r stderr=%r" % (ver, p.returncode, p.stdout[:40], p.stderr[:160]))
         assert p.returncode == 0 and p.stdout == b"post-quantum only"
-    # and it refuses a classic X25519 file made by age itself (the variable does what it says)
+    # recorded, not asserted as a rule: what the variable does to a classic X25519 file (age 1.4.0), so G5's text says what was seen
     k = _run([_tool("age-keygen", "1.4.0"), "-pq=false"])
-    classic = [l for l in k.stderr.decode().split("\n") + k.stdout.decode().split("\n") if l.lower().startswith("# public key: ")][0].split(": ")[1]
-    enc = _run([_tool("age", "1.4.0"), "-r", classic], stdin=b"x")
-    p = _run([_tool("age", "1.4.0"), "-d", "-i", "-"], stdin=k.stdout, env={"AGE_PQC_REQUIRED": "YES"}) if False else None
+    ident = tmp_path / "classic.txt"
+    ident.write_bytes(k.stdout)
+    pub = [l.split(": ")[1].strip() for l in (k.stdout + b"\n" + k.stderr).decode().split("\n") if l.lower().startswith("# public key: ") or l.lower().startswith("public key: ")][0]
+    enc = _run([_tool("age", "1.4.0"), "-r", pub], stdin=b"classic")
     assert enc.returncode == 0
+    cf = tmp_path / "classic.age"
+    cf.write_bytes(enc.stdout)
+    plain = _run([_tool("age", "1.4.0"), "-d", "-i", str(ident), str(cf)])
+    req = _run([_tool("age", "1.4.0"), "-d", "-i", str(ident), str(cf)], env={"AGE_PQC_REQUIRED": "YES"})
+    print("classic file, age 1.4.0 without the variable: exit %d; with AGE_PQC_REQUIRED=YES: exit %d stderr=%r" % (plain.returncode, req.returncode, req.stderr[:200]))
+    assert plain.returncode == 0
