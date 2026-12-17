@@ -140,12 +140,15 @@ def test_a_refresh_does_not_adopt_a_system_log_sync_that_was_told_to_stop_it_wai
     audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_synced_at=_ts(30), last_sync_completed_at=_ts(25 * 60),
                                    last_sync_status="success", ingestion_scope="all",
                                    poll_cursor="/api/v1/logs?after=c1&limit=1000&sortOrder=ASCENDING&since=x")
-    monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", 0.2)
+    # The deadline is read on every poll. It starts long and shrinks once the stuck page is being fetched: a deadline of 0.2 s from the start expired
+    # before the sync thread reached its first page on a loaded machine (30 of 80 parallel runs on Python 3.14 stopped the sync before page 1).
+    monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", 600)
     monkeypatch.setattr(rj, "KILL_GRACE_SECS", 0.1)
     release, started = threading.Event(), threading.Event()
     rig.okta = _StuckThenFastPages(release, started)
     assert rig.start(["log"])["started"], "the first refresh did not start: " + where()
-    assert started.wait(30), "the first page was never requested: " + where()  # a loaded CI machine can take longer than 10 s to reach the first page
+    assert started.wait(60), "the first page was never requested: " + where()  # the wait ends the moment it is
+    monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", 0.2)
     first = _wait_job(rig)
     assert first.part_state("log") == "timed_out", "first job: " + where(first)
     assert rig.serve._sync_jobs[rig.env]["status"] == "running", "the stopped sync's slot is not running: " + where(first)
