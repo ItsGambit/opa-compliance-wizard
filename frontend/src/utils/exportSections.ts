@@ -347,29 +347,6 @@ export function serviceAccountsReportExportSections(rows: ServiceAccountReportRo
 
 // ── Compliance Reports ─────────────────────────────────────────────────────
 
-/** The "four-field standard" the audit-requirements guide calls for on
- * every exported row: User, Action, Timestamp, Affected Resource. */
-export function complianceReportRow(row: ComplianceReportRow): Record<string, string> {
-  return {
-    User: row.user,
-    'User Email/ID': row.actor_alternate_id || '',
-    'Client IP': row.client_ip || '',
-    'Client Location': row.client_geo || '',
-    Action: row.action,
-    Timestamp: formatDateTime(row.timestamp),
-    'Request ID': row.request_id || '',
-    'Affected Resource': row.resource || '—',
-    'Resource Email/ID': [row.resource_alternate_id, row.resource_id].filter(v => v && v !== 'unknown').join(' / '),
-    'Resource Type': resourceTypeLabel(row),
-    Relation: row.related_label || '',
-    'Related Resource': row.related_resource || '',
-    'Related Email/ID': [row.related_alternate_id, row.related_id].filter(v => v && v !== 'unknown').join(' / '),
-    Outcome: row.outcome || '',
-    'Outcome Reason': row.outcome_reason || '',
-    'Event Type': row.event_type,
-  }
-}
-
 /** What the Markdown file holds, so its sheet can say so: the table filters that were applied and how many rows the screen had loaded (the table lists at most
  * 1,000, newest first). */
 export interface MarkdownFile { filters: string[]; onScreen: number }
@@ -391,6 +368,29 @@ export function markdownFileSentences(sheet: ReportSheet, rowsInFile: number, fi
     selection: `${sheet.selection.period_sentence} ${applied}`,
     rows: `This file holds ${rowsWord(rowsInFile)}: ${what}. The selection above describes all ${rowsWord(total)} of the period. Use Export CSV and sheet (zip) for every row.`,
     partial: true,
+  }
+}
+
+/** The "four-field standard" the audit-requirements guide calls for on
+ * every exported row: User, Action, Timestamp, Affected Resource. */
+export function complianceReportRow(row: ComplianceReportRow): Record<string, string> {
+  return {
+    User: row.user,
+    'User Email/ID': row.actor_alternate_id || '',
+    'Client IP': row.client_ip || '',
+    'Client Location': row.client_geo || '',
+    Action: row.action,
+    Timestamp: formatDateTime(row.timestamp),
+    'Request ID': row.request_id || '',
+    'Affected Resource': row.resource || '—',
+    'Resource Email/ID': [row.resource_alternate_id, row.resource_id].filter(v => v && v !== 'unknown').join(' / '),
+    'Resource Type': resourceTypeLabel(row),
+    Relation: row.related_label || '',
+    'Related Resource': row.related_resource || '',
+    'Related Email/ID': [row.related_alternate_id, row.related_id].filter(v => v && v !== 'unknown').join(' / '),
+    Outcome: row.outcome || '',
+    'Outcome Reason': row.outcome_reason || '',
+    'Event Type': row.event_type,
   }
 }
 
