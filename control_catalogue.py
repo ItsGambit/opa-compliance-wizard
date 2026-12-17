@@ -199,6 +199,14 @@ def cite(data, fid, item_id):
     return data["frameworks"][fid]["cite"].replace("{id}", item_id)
 
 
+def item_display_label(data, fid, label):
+    """The text every place that shows an item's label uses. SOX objectives are sentences in this project's own wording; they never appear without the
+    prefix that says they are this project's wording (the screen, both CSV files, the cover sheet, the Markdown export and the README)."""
+    if fid == "sox_itgc":
+        return f"{data['texts']['sox_objective_prefix']} {label}"
+    return label
+
+
 def relation_word(confidence):
     return RELATION_WORDS[confidence]
 

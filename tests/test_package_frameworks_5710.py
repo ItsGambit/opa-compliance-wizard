@@ -95,7 +95,7 @@ def test_sox_ids_become_folder_names_and_the_groupings_file_lists_the_non_report
     files, _ = read_zip(dest)
     assert any(n.startswith("controls/APD-1/") for n in files) and not any(n.startswith("controls/APD-4/") for n in files)
     rows = _csv(files, "framework-groupings.csv")
-    assert rows[0] == ["framework", "item_id", "label", "area", "source", "reports", "rows_in_period", "relation", "mapping_status", "reason"]
+    assert rows[0] == ["framework", "item_id", "label", "area", "source", "report", "rows_in_period", "relation", "mapping_status", "reason"]
     body = [dict(zip(rows[0], r)) for r in rows[1:]]
     assert all(b["mapping_status"] == "proposed" and b["framework"] == "sox_itgc" for b in body)
     none = {b["item_id"]: b["reason"] for b in body if b["source"] == "none"}
@@ -132,6 +132,8 @@ def test_the_cover_and_readme_carry_the_disclaimer_the_note_and_the_relabelled_c
     assert "Days the archive read" in cover and re.search(r"Days the archive read \.+ \d+ of \d+ days \(\d+(\.\d+)? percent\)", files["README-FOR-AUDITORS.txt"].decode())
     assert "percent of the days" not in files["README-FOR-AUDITORS.txt"].decode()
     assert "Also in this grouping" in cover and "Relation" in cover
+    assert "Reports with no proposed SOX objective" in cover and "Reports with no proposed SOX objective" in readme
+    assert "Events can have happened" not in cover and "Events can have happened" not in readme
     assert "Proposed mapping, not reviewed by an auditor." in readme
 
 
@@ -154,6 +156,13 @@ def test_the_methodology_note_is_the_full_sheet_for_the_package_framework(store,
         assert len(_csv(files, n)) - 1 == sheet["counts"]["total"]
     unmapped = json.loads(files["how-produced.json"])["device_management"]
     assert unmapped["files"] == [] and "Not mapped." in files["methodology/device_management.txt"].decode()
+    # review R1 (Fable H3): a report with no file says so, and never "this file holds all N rows"
+    text = files["methodology/device_management.txt"].decode()
+    assert unmapped["has_file"] is False and unmapped["counts"]["rows_in_file"] == 0
+    assert "This package holds no report file for this report: it has no proposed control under ISO/IEC 27001:2022, Annex A. Its events are in events.ndjson." in text
+    assert "This file holds all" not in text and "Rows in this file" not in text
+    mapped = json.loads(files["how-produced.json"])["provisioning"]
+    assert mapped["has_file"] is True and mapped["truncation"].startswith("This file holds all")
 
 
 def test_the_control_id_check_accepts_sox_ids_and_refuses_unsafe_ones():
@@ -245,3 +254,61 @@ def test_the_packages_shipped_texts_make_no_claims_and_no_hedges(store, tmp_path
             text = files[name].decode()
             for pat in (cp.CLAIM_WORDS, cp.NEW_PHRASES, cp.GUESS_WORDS):
                 assert not pat.search(text), (fw, name, pat.search(text).group(0))
+
+
+# ---------------------------------------------------------------------------
+# Review R1: the same objective label everywhere, one row per (item, report), and the reports with no proposal listed
+# ---------------------------------------------------------------------------
+def test_a_sox_objective_never_appears_without_its_prefix_in_any_file(store, tmp_path):
+    build_archive(ENV)
+    cat = audit_store.load_control_catalogue()
+    prefix = cat["texts"]["sox_objective_prefix"]
+    labels = {i["id"]: i["label"] for i in cat["frameworks"]["sox_itgc"]["items"]}
+    dest, _ = build(tmp_path, framework="sox_itgc")
+    files, _ = read_zip(dest)
+    import html as _h
+    cover = _h.unescape(re.sub(r"<[^>]+>", " ", files["cover-sheet.html"].decode()))
+    cover = " ".join(cover.split())
+    body = [dict(zip(_csv(files, "framework-groupings.csv")[0], r)) for r in _csv(files, "framework-groupings.csv")[1:]]
+    for b in body:
+        assert b["label"] == f"{prefix} {labels[b['item_id']]}", b["item_id"]
+    for item_id, label in labels.items():
+        assert f"{prefix} {label}" in cover, item_id
+        assert label not in cover.replace(f"{prefix} {label}", ""), item_id          # the bare sentence is never there on its own
+    # the other two frameworks have no prefix
+    dest2, _ = build(tmp_path, framework="iso27001_2022", name="iso.zip")
+    iso, _ = read_zip(dest2)
+    assert all(not dict(zip(_csv(iso, "framework-groupings.csv")[0], r))["label"].startswith(prefix) for r in _csv(iso, "framework-groupings.csv")[1:])
+
+
+def test_the_groupings_file_has_one_row_per_item_and_report_with_that_reports_own_relation_and_rows(store, tmp_path):
+    build_archive(ENV)
+    dest, _ = build(tmp_path, framework="iso27001_2022")
+    files, _ = read_zip(dest)
+    rows = _csv(files, "framework-groupings.csv")
+    body = [dict(zip(rows[0], r)) for r in rows[1:]]
+    reports = [b for b in body if b["source"] == "report"]
+    assert all(";" not in b["report"] and b["report"] and b["relation"] for b in reports)
+    cat = audit_store.load_control_catalogue()
+    want = {(m["id"], key) for key, r in cat["reports"].items() for m in r["controls"] if m["framework"] == "iso27001_2022"}
+    assert {(b["item_id"], b["report"]) for b in reports} == want and len(reports) == len(want)
+    counts = json.loads(files["completeness.json"])["reports"]
+    for b in reports:
+        assert int(b["rows_in_period"]) == counts[b["report"]]["rows"]
+
+
+def test_the_cover_and_readme_list_the_reports_with_no_proposal_and_their_reasons(store, tmp_path):
+    build_archive(ENV)
+    cat = audit_store.load_control_catalogue()
+    dest, _ = build(tmp_path, framework="iso27001_2022")
+    files, _ = read_zip(dest)
+    import html as _h
+    cover = _h.unescape(re.sub(r"<[^>]+>", " ", files["cover-sheet.html"].decode()))
+    cover = " ".join(cover.split())
+    readme = " ".join(files["README-FOR-AUDITORS.txt"].decode().split())
+    reasons = {k: [n["reason"] for n in r.get("not_mapped", []) if n["framework"] == "iso27001_2022"] for k, r in cat["reports"].items()}
+    reasons = {k: v[0] for k, v in reasons.items() if v}
+    assert set(reasons) == {"device_management", "pam_client_enrollment"}
+    for key, reason in reasons.items():
+        assert reason in cover and reason in readme and key in cover and key in readme
+    assert "These reports have no file under controls/" in readme

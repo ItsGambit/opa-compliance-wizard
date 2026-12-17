@@ -59,7 +59,7 @@ def write_csv_and_sheet(environment_id, environment_name, report_key, period, ou
 def build_report_zip(zip_fp, csv_fp, report_key, period, sheet):
     """Packs the CSV (read from `csv_fp`, positioned at 0) and the sheet into the zip file object `zip_fp`. Returns the zip's size in bytes."""
     with zipfile.ZipFile(zip_fp, "w", zipfile.ZIP_DEFLATED) as zf:
-        with zf.open(csv_name(report_key, period), "w", force_zip64=False) as dst:
+        with zf.open(csv_name(report_key, period), "w", force_zip64=True) as dst:
             while True:
                 block = csv_fp.read(1024 * 1024)
                 if not block:

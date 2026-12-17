@@ -69,7 +69,7 @@
 
 <h2>Items with reports (proposed mapping)</h2>
 <table>
-<tr><th>Item</th><th>Reports</th><th>Relation</th><th class="num">Rows in the period</th><th>Mapping</th></tr>
+<tr><th>Item</th><th>Report</th><th>Relation</th><th class="num">Rows in the period</th><th>Mapping</th></tr>
 @@MATRIX_ROWS@@
 </table>
 <p>A report that relates to two items appears under both, so rows are not added up across items.</p>
@@ -78,6 +78,12 @@
 <table>
 <tr><th>Item</th><th>What</th><th>Relation</th><th>Detail</th></tr>
 @@ALSO_ROWS@@
+</table>
+
+<h2>@@NOT_MAPPED_HEADING@@</h2>
+<table>
+<tr><th>Report</th><th>Why it has no proposed @@ITEM_WORD@@ here</th></tr>
+@@NOT_MAPPED_ROWS@@
 </table>
 
 <h2>Checking this package</h2>

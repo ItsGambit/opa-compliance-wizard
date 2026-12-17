@@ -248,5 +248,5 @@ def test_a_package_stops_with_a_named_error_if_the_failsafe_is_ever_reached(db, 
 def test_the_readme_says_every_event_is_named_and_there_is_no_cap(db):
     _history()
     files = _collect()
-    assert "There is no cap in a package." in files.readme and "every event" in files.readme.lower()
+    assert "There is no cap in a package." in files.readme and "None is left out" in files.readme
     files.close()

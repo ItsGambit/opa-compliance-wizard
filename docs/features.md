@@ -73,9 +73,9 @@ see [Hosting on a server](hosting.md#hosting-on-a-server-optional) for why that
 choice, not a bigger database, is the right one here), then serving
 pre-built reports on top of that archive.
 
-**The reports, under three proposed groupings** (each report maps to a
-specific, live-verified set of real Okta/OPA event types: nothing here is a
-guess or a report card that will silently always read zero). The groupings
+**The reports, under three proposed groupings** (each report lists a named
+set of Okta and OPA event types; its limits say which of them were seen in a
+real org). The groupings
 are **proposed** by this project and not reviewed by an auditor; none is a
 statement that any control is met. The three are SOC 2 (criteria CC6, CC7 and
 CC8), ISO/IEC 27001:2022 (ten Annex A numbers, with this project's own
@@ -101,8 +101,7 @@ why it relates and what the mapping cannot show, or, for a framework where the
 report proposes nothing, why not. It also holds a plain-text methodology note
 and the report's known limits. The **Reports > Framework groupings** view
 shows every item with its reports and the rows each holds for a UTC period,
-including the items OCW has no report for ("No OCW report. Outside what OCW
-collects."), the archive as a whole and Change history. A report's page has a
+including the items OCW has no report for (each with its own reason), the archive as a whole and Change history. A report's page has a
 section **How this report was produced**: the exact selection, the counts, the
 coverage, the seals and the System Log query that repeats the count at the
 source. **Export CSV and sheet (zip)** downloads the same CSV with that sheet.

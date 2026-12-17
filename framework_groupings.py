@@ -4,10 +4,12 @@ One builder, from one evidence_core snapshot, serves the Framework groupings scr
 (`framework-groupings.csv`, the cover sheet's second table and the groupings preview), so they cannot disagree. It never adds rows across items,
 never scores, never reads Okta or OPA. A grouping is a proposal by this project, not reviewed by an auditor."""
 import audit_store
+import change_history_package
 import control_catalogue
+import evidence_core as core
 import report_sheet
 
-CSV_COLUMNS = ("framework", "item_id", "label", "area", "source", "reports", "rows_in_period", "relation", "mapping_status", "reason")
+CSV_COLUMNS = ("framework", "item_id", "label", "area", "source", "report", "rows_in_period", "relation", "mapping_status", "reason")
 
 
 def archive_numbers(snap):
@@ -23,6 +25,15 @@ def archive_text(a):
             f"Not sealed: {a['not_sealed']:,}.")
 
 
+def coverage_line(cov):
+    """The coverage the disclaimer and the zero-rows text point at: the sheet's own sentence from the same snapshot, with the gap days and the data-as-of time."""
+    n = len(cov["days"])
+    gap = cov["counts"][core.DAY_NOT_COVERED]
+    return {"sentence": f"Days the archive read: {cov['covered_days']:,} of {n:,} days.", "gap_days": gap, "data_as_of": cov["data_as_of"],
+            "text": (f"Days the archive read: {cov['covered_days']:,} of {n:,} days. Gap days: {gap:,}. "
+                     f"Data as of {cov['data_as_of'].replace('T', ' ')[:19] + ' UTC' if cov['data_as_of'] else 'no successful sync recorded'}.")}
+
+
 def build(snap, framework, *, changes_seen=0, catalogue=None):
     """The groupings of `framework` for the snapshot's period, as a plain dict ready for json.dumps. `changes_seen` is Change history's count of
     changes seen in the period (change_history_package.count_changes)."""
@@ -32,7 +43,6 @@ def build(snap, framework, *, changes_seen=0, catalogue=None):
     fw = cat["frameworks"][framework]
     counts = snap.report_counts()
     archive = archive_numbers(snap)
-    kept = {}
     items_out = []
     mapped_reports = set()
     for item in control_catalogue.item_list(cat, framework):
@@ -50,10 +60,13 @@ def build(snap, framework, *, changes_seen=0, catalogue=None):
                     rows, text, title = archive["events"], archive_text(archive), "The archive as a whole"
                 else:
                     rows, text, title = changes_seen, f"Changes seen in period: {changes_seen:,}", "Change history"
+                # Change history's limits 1, 2 and 5 are worded for a file in the catalogue; this view is a screen (and its exports are not a package)
+                limits = change_history_package.screen_limits(e["limits"]) if e["source"] == "change_history" else list(e["limits"])
                 evidence.append({"source": e["source"], "title": title, "rows": rows, "text": text, "relation": control_catalogue.relation_word(e["confidence"]),
-                                 "confidence": e["confidence"], "rationale": e["rationale"], "limits": list(e["limits"])})
+                                 "confidence": e["confidence"], "rationale": e["rationale"], "limits": limits})
         no_report = item.get("no_report")
         items_out.append({"id": item["id"], "cite": control_catalogue.cite(cat, framework, item["id"]), "label": item["label"], "area": item["area"], "area_name": item["area_name"],
+                          "display_label": control_catalogue.item_display_label(cat, framework, item["label"]),
                           "reports": reports, "evidence": evidence, "no_report": no_report["reason"] if no_report else None})
     areas = []
     for a in fw["areas"]:
@@ -70,7 +83,7 @@ def build(snap, framework, *, changes_seen=0, catalogue=None):
     return {
         "framework": {"id": framework, "name": fw["name"], "short": fw["short"], "item_word": fw["item_word"], "cite": fw["cite"]},
         "period": snap.period.as_dict(), "has_coverage": bool(cov["has_coverage"]), "scope": report_sheet.scope_badge(snap.scope()),
-        "data_as_of": cov["data_as_of"], "label": texts["label"], "disclaimer": texts["disclaimer"], "notes": list(fw["note"]),
+        "data_as_of": cov["data_as_of"], "coverage": coverage_line(cov), "label": texts["label"], "disclaimer": texts["disclaimer"], "notes": list(fw["note"]),
         "repeat_note": texts["repeat_note"], "zero_rows": texts["zero_rows"], "no_report": texts["no_report"], "objective_prefix": texts["sox_objective_prefix"],
         "archive": archive, "areas": areas, "not_mapped": not_mapped, "not_mapped_heading": {"iso27001_2022": "Reports with no proposed ISO control", "sox_itgc": "Reports with no proposed SOX objective",
                                                                           "soc2": "Reports with no proposed SOC 2 criterion"}[framework],
@@ -79,15 +92,15 @@ def build(snap, framework, *, changes_seen=0, catalogue=None):
 
 
 def flat_rows(groupings):
-    """The rows of framework-groupings.csv and of the CSV export: one per (item, source), in catalogue item order."""
+    """The rows of framework-groupings.csv and of the CSV export: one per (item, report), then one per framework-level source (the archive, Change history),
+    then one for an item OCW has no report for, in catalogue item order. A row never holds two reports and no count is a sum over reports."""
     fw = groupings["framework"]
     out = []
     for area in groupings["areas"]:
         for it in area["items"]:
-            base = [fw["id"], it["id"], it["label"], area["name"]]
-            if it["reports"]:
-                out.append(base + ["report", ";".join(r["key"] for r in it["reports"]), sum(r["rows"] for r in it["reports"]),
-                                   ";".join(r["relation"] for r in it["reports"]), "proposed", ""])
+            base = [fw["id"], it["id"], it["display_label"], area["name"]]
+            for r in it["reports"]:
+                out.append(base + ["report", r["key"], r["rows"], r["relation"], "proposed", ""])
             for e in it["evidence"]:
                 out.append(base + [e["source"], "", e["rows"], e["relation"], "proposed", ""])
             if it["no_report"]:
@@ -100,14 +113,13 @@ def to_markdown(groupings):
     fw, p = groupings["framework"], groupings["period"]
     out = [f"# {fw['name']}: reports grouped under its items", "", f"**{groupings['label']}**", "", groupings["disclaimer"], ""]
     out += [n for note in groupings["notes"] for n in (note, "")]
-    out += [f"Period: {p['start']} to {p['end']} (UTC, both days included). {groupings['scope']['text']}.", ""]
+    out += [f"Period: {p['start']} to {p['end']} (UTC, both days included). {groupings['scope']['text']}.", groupings["coverage"]["text"], ""]
     for area in groupings["areas"]:
         out += [f"## {area['name']}", ""]
         for it in area["items"]:
-            label = f"{groupings['objective_prefix']} {it['label']}" if fw["id"] == "sox_itgc" else it["label"]
-            out += [f"### {it['cite']}: {label}", ""]
+            out += [f"### {it['cite']}: {it['display_label']}", ""]
             if it["no_report"]:
-                out += [groupings["no_report"], it["no_report"], ""]
+                out += [it["no_report"] or groupings["no_report"], ""]
             if it["reports"]:
                 out += ["| Report | Relation | Rows in period | Why it relates |", "| --- | --- | ---: | --- |"]
                 for r in it["reports"]:
@@ -126,9 +138,8 @@ def to_markdown(groupings):
 def to_csv(groupings):
     """The grouping as CSV bytes: a few lines before the header that carry the label, the disclaimer, the framework note, the period and the scope (so the
     file never travels without them), a blank line, then the same columns as framework-groupings.csv in the evidence package."""
-    import evidence_core as core
     p = groupings["period"]
     pre = [[groupings["label"]], [groupings["disclaimer"]]] + [[n] for n in groupings["notes"]]
-    pre += [[f"Period: {p['start']} to {p['end']} (UTC, both days included)"], [groupings["scope"]["text"] + ". " + groupings["scope"]["description"]],
+    pre += [[f"Period: {p['start']} to {p['end']} (UTC, both days included)"], [groupings["scope"]["text"] + ". " + groupings["scope"]["description"]], [groupings["coverage"]["text"]],
             [groupings["repeat_note"]], []]
     return b"".join(core.csv_line(r) for r in pre + [list(CSV_COLUMNS)] + flat_rows(groupings))

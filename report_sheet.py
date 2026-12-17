@@ -8,6 +8,7 @@ The sheet states how a listing was selected and what the archive read. It does n
 Nothing here reads Okta or OPA; every number comes from the one snapshot it is handed.
 """
 import json
+from urllib.parse import quote
 from datetime import datetime, timezone
 
 import audit_store
@@ -16,7 +17,7 @@ import evidence_core as core
 
 SOURCE_SENTENCE = "The Okta System Log of this environment's Okta org. OPA events reach it as pam.* event types."
 STATEMENT = ("OCW states how this listing was selected and what the archive read. It does not state that the listing is complete. "
-             "OCW is itself a system your auditor can test.")
+             "OCW is itself a system; your auditor decides whether to test it.")
 CHAIN_SENTENCE = ("The chain is unkeyed. Checked against a chain head recorded elsewhere, it shows whether sealed records changed, not who changed them; "
                   "someone able to rewrite the whole archive can recompute it.")
 NINETY_DAYS = "Okta returns only the last 90 days; for an older period this count cannot be repeated at the source."
@@ -46,7 +47,7 @@ def count_text(n, what="rows"):
 def kept_since_lines(event_type, n, since, period_start_ts):
     """The per-type lines of spec 6.3: a count with its 'kept since' date, and the warning when the period begins before that date."""
     date = since[:10] if since else None
-    lines = [f"{event_type}: {n:,} row{'' if n == 1 else 's'}. Kept by this archive since {date or 'the archive began'}."]
+    lines = [f"{event_type}: {n:,} row{'' if n == 1 else 's'}. Kept since {date or 'the archive began'}."]
     if since and period_start_ts < since:
         lines.append(f"This period begins before this archive kept {event_type}. A zero or low count before {date} does not show that no such event happened.")
     return lines
@@ -56,15 +57,19 @@ def independent_count(types, period):
     """The System Log API query and the Admin Console search that repeat this count at the source."""
     flt = " or ".join(f'eventType eq "{t}"' for t in types)
     return {
-        "api": f"GET /api/v1/logs?since={period.start.isoformat()}T00:00:00.000Z&until={period.end.isoformat()}T23:59:59.999Z&filter={flt}&sortOrder=ASCENDING",
+        "api": (f"GET /api/v1/logs?since={period.start.isoformat()}T00:00:00.000Z&until={period.end.isoformat()}T23:59:59.999Z"
+                f"&filter={quote(flt, safe='')}&sortOrder=ASCENDING&limit=1000"),
         "console": (f"Okta Admin Console, Reports, System Log: set the range to {period.start.isoformat()} 00:00 through {period.end.isoformat()} 23:59:59 UTC "
                     "and search for the same event types, one at a time or together."),
-        "note": ("Count the events the query returns and compare it with the total above. Okta decides how a range is cut at the exact millisecond, so an "
-                 "event published at the very start or end of the range can fall on either side. " + NINETY_DAYS),
+        "note": ("Results come in pages: follow the `next` link in the response until none is left, then count the events and compare the count with the total "
+                 "above. Okta decides how a range is cut at the exact millisecond, so an event published at the very start or end of the range can fall on either "
+                 "side. " + NINETY_DAYS),
     }
 
 
-def _truncation(kind, shown, total):
+def _truncation(kind, shown, total, none_text=""):
+    if kind == "no_file":
+        return none_text
     if kind == "screen":
         if shown == total:
             return f"The table on screen shows all {total:,} rows."
@@ -106,7 +111,7 @@ def build_sheet(snap, report_key, *, framework=None, app_version="", environment
     kept = snap.kept_since()
     seal = snap.seal_split(types)
     total = bd["total"]
-    shown = total if rows_in_file is None else rows_in_file
+    shown = 0 if kind == "no_file" else (total if rows_in_file is None else rows_in_file)
     days = cov["days"]
     n_days = len(days)
     counts = cov["counts"]
@@ -124,7 +129,10 @@ def build_sheet(snap, report_key, *, framework=None, app_version="", environment
                    "kept_since": {t: kept.get(t) for t in types},
                    "kept_since_lines": [line for t in types for line in kept_since_lines(t, bd["by_type"].get(t, 0), kept.get(t), snap.period.start_ts)],
                    "zero_event_types": zero_types},
-        "truncation": _truncation(kind, shown, total),
+        "truncation": _truncation(kind, shown, total, none_text=(
+            f"This package holds no report file for this report: it has no proposed {catalogue['frameworks'][framework]['item_word']} under "
+            f"{catalogue['frameworks'][framework]['name']}. Its events are in events.ndjson." if kind == "no_file" else "")),
+        "has_file": kind != "no_file",
         "coverage": {"days_in_period": n_days, "days_the_archive_read": cov["covered_days"], "gap_days": counts[core.DAY_NOT_COVERED],
                      "zero_event_days": counts[core.DAY_COVERED_ZERO], "pruned_days": counts[core.DAY_PRUNED],
                      "before_the_archive_began_days": counts[core.DAY_BEFORE_ARCHIVE], "after_data_as_of_days": counts[core.DAY_AFTER_DATA_AS_OF],
@@ -163,7 +171,9 @@ def render_text(sheet):
     out += ["1. Identity", f"  Report: {i['report']} ({i['report_key']})", f"  OCW version: {i['ocw_version']}", f"  Catalogue version: {i['catalogue_version']}",
             f"  Environment: {i['environment']}", f"  Source: {i['source']}", f"  Generated at (UTC): {i['generated_at']}", ""]
     out += ["2. Exact selection", "  Event types:"] + [f"    {t}" for t in sel["event_types"]] + [f"  {sel['period_sentence']}", f"  {sel['no_other_filter']}", f"  {sel['order']}", ""]
-    out += ["3. Counts", f"  Total rows for the period: {c['total']:,}", f"  Rows in this file: {c['rows_in_file']:,}", "  Rows per event type:"]
+    out += ["3. Counts", f"  Total rows for the period: {c['total']:,}",
+            (f"  Rows in this file: {c['rows_in_file']:,}" if sheet.get("has_file", True) else "  Rows in a report file of this package: none (this package holds no file for this report)"),
+            "  Rows per event type:"]
     out += [f"    {t}: {n:,}" for t, n in c["by_type"].items()] + ["  Rows per outcome:"] + _fmt_outcomes(c["by_outcome"])
     out += [f"  First event: {c['first_event'] or 'none'}", f"  Last event: {c['last_event'] or 'none'}",
             f"  Rows read through the API: {c['by_source']['read_through_the_api']:,}", f"  Rows imported from a System Log CSV: {c['by_source']['imported_from_a_system_log_csv']:,}",

@@ -121,7 +121,7 @@ describe('the steps', () => {
   it('the framework chosen in step 1 goes to the coverage check and the build, and step 4 shows its items in its own words', async () => {
     const iso: EvidenceCoverage = { ...NO_GAPS, framework: 'iso27001_2022', controls: [
       { framework: 'iso27001_2022', control_id: '5.15', label: 'Logged changes to Okta policies', relations: ['Partly related'], mapping_status: 'proposed', reports: ['policy_modifications'], rows: 4, status: 'events_present' }] ,
-      groupings: { archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 }, no_report: 'No OCW report. Outside what OCW collects.', areas: [{ id: '8', name: 'Annex A, section 8', items: [
+      groupings: { archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 }, no_report: 'No OCW report for this item.', areas: [{ id: '8', name: 'Annex A, section 8', items: [
         { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
           evidence: [{ source: 'archive', title: 'The archive as a whole', rows: 1200, text: 'x', relation: 'Partly related', confidence: 'medium', rationale: 'r', limits: [] }] }] }] } as never }
     vi.mocked(checkEvidencePackage).mockResolvedValue(iso)

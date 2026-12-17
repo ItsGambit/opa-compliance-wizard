@@ -4,7 +4,7 @@ import type { FrameworksResponse, ReportSheet } from '../types'
 const TEXTS = {
   "disclaimer": "OCW collects and organizes records from Okta and Okta Privileged Access. It does not assess whether your organization conforms to any standard, law or framework, and it does not test whether a control is designed well or working. The groupings are proposed by this project and have not been reviewed by an auditor. The records can fall short of what an audit needs: they hold only what Okta logged and what this archive read (see the coverage statement). OCW is not a substitute for your auditor, your compliance team or legal advice. This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO.",
   "label": "Proposed mapping, not reviewed by an auditor",
-  "no_report": "No OCW report. Outside what OCW collects.",
+  "no_report": "No OCW report for this item.",
   "non_affiliation": "This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO.",
   "repeat_note": "A report can appear under more than one item, so rows are not added up across items.",
   "sox_objective_prefix": "Objective (this project's wording):",

@@ -122,9 +122,37 @@ def test_the_sheet_states_selection_period_filter_and_order(store):
     assert sel["order"] == "Rows are sorted oldest first, ties by event id."
     assert sel["event_types"] == audit_store._event_types_for_report("provisioning")
     ic = sheet["independent_count"]
-    assert ic["api"].startswith("GET /api/v1/logs?since=2026-03-01T00:00:00.000Z&until=2026-03-31T23:59:59.999Z&filter=eventType eq ")
+    assert ic["api"].startswith("GET /api/v1/logs?since=2026-03-01T00:00:00.000Z&until=2026-03-31T23:59:59.999Z&filter=eventType%20eq%20%22")
     assert "Okta returns only the last 90 days; for an older period this count cannot be repeated at the source." in ic["note"]
     assert sheet["statement"].startswith("OCW states how this listing was selected and what the archive read. It does not state that the listing is complete.")
+
+
+def test_the_independent_count_is_url_encoded_asks_for_a_full_page_and_says_to_follow_next(store):
+    from urllib.parse import parse_qs, urlsplit
+    _seed_every_report(store)
+    sheet = _sheet("provisioning", "2026-03-01", "2026-03-31")
+    ic = sheet["independent_count"]
+    assert " " not in ic["api"].split(" ", 1)[1] and '"' not in ic["api"]                  # no raw space or quote in the address
+    q = parse_qs(urlsplit(ic["api"].split(" ", 1)[1]).query)
+    assert q["limit"] == ["1000"] and q["sortOrder"] == ["ASCENDING"]
+    assert q["filter"][0] == " or ".join(f'eventType eq "{t}"' for t in sheet["selection"]["event_types"])         # decodes back to the exact selection
+    assert "follow the `next` link in the response until none is left" in ic["note"] and "exact millisecond" in ic["note"]
+
+
+def test_the_statement_leaves_testing_the_system_to_the_auditor(store):
+    _seed_every_report(store)
+    st = _sheet("provisioning", "2026-03-01", "2026-03-31")["statement"]
+    assert st.endswith("OCW is itself a system; your auditor decides whether to test it.") and "can test" not in st
+
+
+def test_a_package_sheet_for_a_report_with_no_file_says_so(store):
+    _seed_every_report(store)
+    sheet = _sheet("provisioning", "2026-03-01", "2026-03-31", framework="iso27001_2022", kind="no_file")
+    assert sheet["has_file"] is False and sheet["counts"]["rows_in_file"] == 0
+    assert sheet["truncation"] == ("This package holds no report file for this report: it has no proposed control under ISO/IEC 27001:2022, Annex A. "
+                                   "Its events are in events.ndjson.")
+    text = report_sheet.render_text(sheet)
+    assert "This file holds all" not in text and "Rows in this file" not in text and "Rows in a report file of this package: none" in text
 
 
 def test_truncation_sentences(store):
@@ -149,9 +177,9 @@ def test_kept_since_lines(store):
     conn.commit()
     sheet = _sheet("admin_privilege_grants", "2026-03-01", "2026-03-31")
     lines = sheet["counts"]["kept_since_lines"]
-    assert any(l.startswith("user.account.privilege.revoke: ") and l.endswith("Kept by this archive since 2026-03-20.") for l in lines)
+    assert any(l.startswith("user.account.privilege.revoke: ") and l.endswith("Kept since 2026-03-20.") for l in lines)
     assert "This period begins before this archive kept user.account.privilege.revoke. A zero or low count before 2026-03-20 does not show that no such event happened." in lines
-    assert any(l.startswith("user.account.privilege.grant: ") and l.endswith("since the archive began.") for l in lines)
+    assert any(l.startswith("user.account.privilege.grant: ") and l.endswith("Kept since the archive began.") for l in lines)
     later = _sheet("admin_privilege_grants", "2026-03-25", "2026-03-31")["counts"]["kept_since_lines"]
     assert not any(l.startswith("This period begins before") for l in later)
 

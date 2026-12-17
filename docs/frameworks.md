@@ -1,6 +1,6 @@
 # Framework groupings: SOC 2, ISO/IEC 27001:2022 and SOX ITGC
 
-Added in 5.71.0. OCW groups its 18 reports under three frameworks so that you can find the records an audit of that framework is likely to ask about. Every grouping is a **proposed mapping, not reviewed by an auditor**. This page lists the three groupings, what each report relates to and what it cannot show.
+Added in 5.71.0. OCW groups its 18 reports under three frameworks so that you can find records by the framework item they relate to. Every grouping is a **proposed mapping, not reviewed by an auditor**. This page lists the three groupings, what each report relates to and what it cannot show.
 
 ## Read this first
 
@@ -25,7 +25,7 @@ Three things follow from that.
 
 Criteria numbers refer to the AICPA Trust Services Criteria. Proposed by this project, not reviewed by an auditor.
 
-| Id | Label (this project's words, describing OCW's records) |
+| Id | Objective (this project's wording) |
 |---|---|
 | CC6.1 | Logged MFA, credential, secret, device and administrator-grant events |
 | CC6.2 | Logged Okta user account creation and lifecycle events |
@@ -40,7 +40,7 @@ Numbers refer to Annex A of ISO/IEC 27001:2022. The descriptions are this projec
 
 OCW lists exactly ten Annex A numbers. The labels below are this project's own descriptions of OCW's records; they are not the standard's wording.
 
-| Id | Label (this project's words, describing OCW's records) |
+| Id | Objective (this project's wording) |
 |---|---|
 | 5.15 | Logged changes to Okta policies and policy rules and to OPA security policies |
 | 5.16 | Logged Okta user account events: creation, profile changes, suspension and removal |
@@ -63,7 +63,7 @@ The identifiers (APD-1 and so on) are this project's own labels, not references 
 
 Each objective is shown with the prefix "Objective (this project's wording):". Four of the eleven have no OCW report, and the groupings say so rather than leave a gap unmarked.
 
-| Id | Label (this project's words, describing OCW's records) |
+| Id | Objective (this project's wording) |
 |---|---|
 | APD-1 | New or added access to in-scope systems is requested and approved before it is given |
 | APD-2 | Access is removed or reduced promptly when a person leaves or no longer needs it |
@@ -152,7 +152,7 @@ Change history is OCW's record of what Okta policies, device assurance policies 
 
 Every listing OCW produces carries a sheet, "How this report was produced": the exact event types and the period, the counts per event type and outcome, how many rows were read through the API and how many were imported, since when each type has been kept, the coverage, the seals, the report's known limits, what each column comes from, the System Log query that repeats the count at the source, and the size and SHA-256 of the file. It states how the listing was selected and what the archive read. It does not state that the listing is complete.
 
-A SOX auditor tests a listing a company produces before drawing a sample from it. PCAOB staff describe the test of the accuracy and completeness of company-produced information in their Spotlight on the use of data and reports (restating AS 1105, paragraph 10): [Inspection Observations Related to Auditor Use of Data and Reports](https://assets.pcaobus.org/pcaob-dev/docs/default-source/documents/data-and-reports-spotlight.pdf). The sheet gives an auditor what is needed to run that test; OCW does not run it.
+A SOX auditor tests a listing a company produces before drawing a sample from it. PCAOB staff describe the test of the accuracy and completeness of company-produced information in their Spotlight on the use of data and reports (restating AS 1105, paragraph 10): [Inspection Observations Related to Auditor Use of Data and Reports](https://assets.pcaobus.org/pcaob-dev/docs/default-source/documents/data-and-reports-spotlight.pdf). The sheet states the selection, the counts and the coverage an auditor can use in that test; OCW does not run it.
 
 ## Revocations
 
@@ -164,7 +164,7 @@ A badge on the Overview, the groupings, a report's page and every sheet says wha
 
 ## Licensing and sources
 
-- Numbers only for ISO/IEC 27001:2022: the ten Annex A numbers above, with this project's own descriptions. No ISO titles or text appear anywhere in this project, and a test checks that.
+- Numbers only for ISO/IEC 27001:2022: the ten Annex A numbers above, with this project's own descriptions. A test looks for the ten titles as a public listing gives them (it holds their hashes, never the titles) and fails the build if one is found; it cannot find a paraphrase.
 - SOX: the four areas are the four examples the SEC gives in its 2007 interpretive guidance for management (Release 33-8810, section II.A.1.d); the objectives under them are this project's own wording. [Federal Register notice](https://www.govinfo.gov/content/pkg/FR-2007-06-27/html/E7-12299.htm).
 - COSO is named only. PCAOB standards are cited by standard and paragraph, with a link, and paraphrased.
 - This project checked the ten ISO numbers against public listings of Annex A, not against a licensed copy of the standard. Check each number against your own copy. The standard is published by ISO and IEC and is available from them or from national standards bodies.

@@ -55,6 +55,10 @@ mapping_status column.
 
 @@FRAMEWORK_NOTE_TEXT@@
 
+@@NOT_MAPPED_HEADING@@
+
+@@NOT_MAPPED_TEXT@@
+
 HOW EACH REPORT WAS PRODUCED. The methodology/ folder has one plain-text sheet
 per report (how-produced.json holds all of them in one file): the exact event
 types and the period, the counts per event type and per outcome, how many rows

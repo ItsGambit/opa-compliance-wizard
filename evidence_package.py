@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 import audit_store
 import change_history_package
+import change_history_read
 import control_catalogue
 import evidence_core as core
 import framework_groupings
@@ -267,7 +268,7 @@ def _coverage_text(summary, gaps_acknowledged):
     ]
     if c[core.DAY_NOT_COVERED]:
         lines.append(_wrap("Gap days: the archive has no record that these days were read from the source system. "
-                           "Events can have happened on them and be missing from this package."))
+                           "The archive cannot say whether events happened on these days. Any that did are missing from this package."))
         lines.append(_wrap(_ranges_text([tuple(r) for r in summary["gap_ranges"]], MAX_RANGES_SHOWN), "  "))
         lines.append(_wrap("The person who built this package was shown these days and confirmed that the package should be built "
                            "with them." if gaps_acknowledged else "These days were not acknowledged."))
@@ -453,12 +454,17 @@ def _html_paragraphs(texts):
     return "\n".join("<p>%s</p>" % html.escape(t, quote=True) for t in texts)
 
 
-def _matrix_html(controls, framework_name_word):
-    return "\n".join(
-        "<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td>%s</td><td class=\"num\">%d</td><td>%s</td></tr>" % (
-            html.escape(m["control_id"]), html.escape(m["label"]), html.escape(", ".join(m["reports"])), html.escape(", ".join(m["relations"])),
-            m["rows"], html.escape(m["mapping_status"]))
-        for m in controls)
+def _matrix_html(groupings):
+    """The cover sheet's first table: one row per (item, report), each with the report's own relation and rows. Nothing is added across reports or
+    items, so a relation word always sits beside the report it describes. The item's label shows on its first row; a SOX objective carries its prefix."""
+    rows = []
+    for area in groupings["areas"]:
+        for it in area["items"]:
+            for i, r in enumerate(it["reports"]):
+                head = (f"{html.escape(it['id'])}<br><span class=\"label\">{html.escape(it['display_label'])}</span>" if i == 0 else html.escape(it["id"]))
+                rows.append("<tr><td>%s</td><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td class=\"num\">%d</td><td>%s</td></tr>" % (
+                    head, html.escape(r["label"]), html.escape(r["key"]), html.escape(r["relation"]), r["rows"], "proposed"))
+    return "\n".join(rows) or "<tr><td colspan=\"5\">None.</td></tr>"
 
 
 def _also_html(groupings):
@@ -467,12 +473,28 @@ def _also_html(groupings):
     for area in groupings["areas"]:
         for it in area["items"]:
             for e in it["evidence"]:
-                rows.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                    html.escape(it["cite"]), html.escape(e["title"]), html.escape(e["relation"]), html.escape(e["text"])))
+                rows.append("<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                    html.escape(it["id"]), html.escape(it["display_label"]), html.escape(e["title"]), html.escape(e["relation"]), html.escape(e["text"])))
             if it["no_report"]:
-                rows.append("<tr><td>%s</td><td>%s</td><td></td><td>%s</td></tr>" % (
-                    html.escape(it["cite"]), html.escape(groupings["no_report"]), html.escape(it["no_report"])))
+                rows.append("<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td></td><td>%s</td></tr>" % (
+                    html.escape(it["id"]), html.escape(it["display_label"]), html.escape(groupings["no_report"]), html.escape(it["no_report"])))
     return "\n".join(rows) or "<tr><td colspan=\"4\">None.</td></tr>"
+
+
+def _not_mapped_html(groupings):
+    """The cover sheet's third table: the reports with no proposed item under this framework, each with its reason."""
+    rows = ["<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td></tr>" % (html.escape(n["label"]), html.escape(n["key"]), html.escape(n["reason"]))
+            for n in groupings["not_mapped"]]
+    return "\n".join(rows) or "<tr><td colspan=\"2\">None.</td></tr>"
+
+
+def _not_mapped_text(groupings):
+    """README-FOR-AUDITORS: the reports that have no file under controls/ because they have no proposed item under this framework."""
+    if not groupings["not_mapped"]:
+        return "None. Every report has at least one proposed item under this grouping."
+    lines = [f"  - {n['label']} ({n['key']}): {n['reason']}" for n in groupings["not_mapped"]]
+    return ("These reports have no file under controls/ in this package. Their events are in events.ndjson and each has a sheet in methodology/.\n\n"
+            + "\n".join(lines))
 
 
 def _wrapped_paragraphs(texts):
@@ -524,7 +546,10 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
             report_counts = snap.report_counts()
             controls = summary["controls"]
             say("Reading Change history", 0.04)
-            ch_files = change_history_package.collect(environment_id, period, snap, built_at)
+            try:
+                ch_files = change_history_package.collect(environment_id, period, snap, built_at)
+            except change_history_read.CapReached as exc:
+                raise PackageError("change_history_cap", str(exc)) from None
             groupings = framework_groupings.build(snap, framework, changes_seen=ch_files.changes, catalogue=catalogue)
             data_as_of = summary["data_as_of"]
             tokens = {
@@ -537,22 +562,23 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "COVERAGE_TEXT": _coverage_text(summary, gaps_acknowledged),
                 "FRAMEWORK_NAME": fw["name"], "FRAMEWORK_SHORT": fw["short"], "PROPOSED_LABEL": texts["label"],
                 "DISCLAIMER_TEXT": _wrap(texts["disclaimer"]), "FRAMEWORK_NOTE_TEXT": _wrapped_paragraphs(fw["note"]),
-                "ITEM_WORD": fw["item_word"],
+                "ITEM_WORD": fw["item_word"], "NOT_MAPPED_HEADING": groupings["not_mapped_heading"], "NOT_MAPPED_TEXT": _not_mapped_text(groupings),
             }
             c = summary["counts"]
-            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". Events can have happened on them and be missing. "
+            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". The archive cannot say whether events happened on them. Any that did are missing. "
                         + ("The builder confirmed the package should be built with them." if gaps_acknowledged else "")) if c[core.DAY_NOT_COVERED] else "No gap days."
             cover = _fill(_template("cover-sheet.html"), {
                 **tokens, "DAYS_TOTAL": summary["days"], "COVERAGE_PCT": summary["coverage_pct"], "DAYS_READ": summary["covered_days"],
                 "DAYS_WITH_EVENTS": c[core.DAY_COVERED_EVENTS], "DAYS_ZERO": c[core.DAY_COVERED_ZERO], "DAYS_PRUNED": c[core.DAY_PRUNED],
                 "DAYS_GAP": c[core.DAY_NOT_COVERED], "DAYS_BEFORE": c[core.DAY_BEFORE_ARCHIVE], "DAYS_AFTER": c[core.DAY_AFTER_DATA_AS_OF],
-                "GAP_TEXT": gap_text, "MATRIX_ROWS": _matrix_html(controls, fw["item_word"]), "ALSO_ROWS": _also_html(groupings), "VERIFIER_SHA256": verifier_sha,
+                "GAP_TEXT": gap_text, "MATRIX_ROWS": _matrix_html(groupings), "ALSO_ROWS": _also_html(groupings),
+                "NOT_MAPPED_ROWS": _not_mapped_html(groupings), "NOT_MAPPED_HEADING": groupings["not_mapped_heading"], "VERIFIER_SHA256": verifier_sha,
                 "FRAMEWORK_NOTE_HTML": _html_paragraphs(fw["note"]),
                 "ACCESS_RULES_TEXT": _access_rules_text(snap.access_naming_versions()),
                 "STORAGE_STATUS": ascii_text((storage or _NO_STORAGE)["status"], 200, "Can't tell"),
                 "STORAGE_SOURCE": ascii_text((storage or _NO_STORAGE)["source"], 1200, ""),
                 "STORAGE_NOTE": ascii_text((storage or _NO_STORAGE)["note"], 800, ""),
-            }, escape=True, trusted=("MATRIX_ROWS", "ALSO_ROWS", "FRAMEWORK_NOTE_HTML"))
+            }, escape=True, trusted=("MATRIX_ROWS", "ALSO_ROWS", "NOT_MAPPED_ROWS", "FRAMEWORK_NOTE_HTML"))
             readme = _fill(_template("README-FOR-AUDITORS.txt"), tokens)
             reads = _template("what-this-tool-reads.txt")
 
@@ -624,9 +650,11 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
             completeness["framework"] = framework                         # 5.71.0, additive
             sheets = {}
             for key in audit_store.COMPLIANCE_REPORTS:
+                # a report with no proposed item under this framework has no report file: its sheet says so instead of "this file holds all N rows"
                 sheet = report_sheet.build_sheet(
                     snap, key, framework=framework, app_version=ascii_text(app_version, 40, "unknown"), environment_label=ascii_label(environment_name),
-                    generated_at=built_at, order="oldest first", rows_in_file=report_counts[key], files=report_files[key], catalogue=catalogue)
+                    generated_at=built_at, order="oldest first", rows_in_file=report_counts[key], files=report_files[key], catalogue=catalogue,
+                    kind="file" if report_files[key] else "no_file")
                 sheets[key] = sheet
                 r = completeness["reports"][key]
                 r.update({"event_type_counts": sheet["counts"]["by_type"], "outcome_counts": sheet["counts"]["by_outcome"],

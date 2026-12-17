@@ -8,7 +8,7 @@ from config import (ADVISORY, ASSET, BASE_URL, DOCS, DOWNLOAD_URL, FEEDBACK_LIVE
                     RELEASE_DATE, RELEASE_NOTES, REPO, VERSION)
 
 H1 = "Audit evidence and compliance reporting for Okta Privileged Access."
-SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped under SOC 2, ISO/IEC 27001:2022 and SOX ITGC, and an evidence package your auditor can check for changes."
+SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC mappings, and an evidence package your auditor can check for changes."
 # The honest line that travels with the headline wherever SOC 2 and checking a package are said prominently.
 HONEST = ("The SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings are proposed mappings, not reviewed by an auditor. "
           "Checking a package shows whether its files changed since it was built, not that a control is met.")

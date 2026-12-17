@@ -117,6 +117,70 @@ def test_a_period_with_no_events_still_builds_with_has_coverage_false(store):
 
 
 # ---------------------------------------------------------------------------
+# Review R1
+# ---------------------------------------------------------------------------
+def test_flat_rows_are_one_per_item_and_report_and_a_sox_label_carries_its_prefix(store):
+    _seed()
+    cat = audit_store.load_control_catalogue()
+    prefix = cat["texts"]["sox_objective_prefix"]
+    g = _groupings("sox_itgc")
+    rows = fg.flat_rows(g)
+    assert all(r[2].startswith(prefix + " ") for r in rows)
+    assert not any(";" in str(r[5]) for r in rows)
+    reports = [r for r in rows if r[4] == "report"]
+    assert len(reports) == sum(len(it["reports"]) for a in g["areas"] for it in a["items"])
+    by_item = {}
+    for r in reports:
+        by_item.setdefault(r[1], []).append(r)
+    for a in g["areas"]:
+        for it in a["items"]:
+            for rep, row in zip(it["reports"], by_item.get(it["id"], [])):
+                assert (row[5], row[6], row[7]) == (rep["key"], rep["rows"], rep["relation"])
+    md = fg.to_markdown(g)
+    csv_text = fg.to_csv(g).decode()
+    for it in (it for a in g["areas"] for it in a["items"]):
+        assert it["display_label"] == f"{prefix} {it['label']}"
+        assert f"{it['cite']}: {prefix} {it['label']}" in md
+        assert it["label"] not in md.replace(f"{prefix} {it['label']}", "") and it["label"] not in csv_text.replace(f"{prefix} {it['label']}", "")
+    iso = _groupings("iso27001_2022")
+    assert all(it["display_label"] == it["label"] for a in iso["areas"] for it in a["items"])
+
+
+def test_an_item_with_no_report_shows_its_own_reason_and_the_generic_text_is_only_the_fallback(store):
+    _seed()
+    g = _groupings("sox_itgc")
+    md = fg.to_markdown(g)
+    items = {it["id"]: it for a in g["areas"] for it in a["items"]}
+    assert items["PC-2"]["no_report"].startswith("OCW keeps a history of policy and app changes")
+    assert items["PC-2"]["no_report"] in md and g["no_report"] not in md
+    assert g["no_report"] == "No OCW report for this item."
+
+
+def test_change_history_limits_on_screen_are_worded_for_a_screen_and_not_for_a_file(store):
+    _seed()
+    cat = audit_store.load_control_catalogue()
+    catalogue_limits = [e for e in cat["framework_evidence"] if e["source"] == "change_history" and e["id"] == "8.9"][0]["limits"]
+    for fw in ("iso27001_2022", "soc2", "sox_itgc"):
+        g = _groupings(fw)
+        ch = [e for a in g["areas"] for it in a["items"] for e in it["evidence"] if e["source"] == "change_history"]
+        assert ch
+        text = " ".join(x for e in ch for x in e["limits"])
+        for banned in ("These files", "this package", "The checking program", "events.ndjson", "The file does not", "Window basis says"):
+            assert banned not in text.replace("An evidence package does not include", "").replace("its checking program does not check", ""), (fw, banned)
+        assert "The index does not say who made a change." in text and "The index does not show the moment of the change." in text
+        assert len(ch[0]["limits"]) in (6, 7) and ch[0]["limits"][2] == catalogue_limits[2] and ch[0]["limits"][5] == catalogue_limits[5]
+
+
+def test_the_payload_carries_the_coverage_line_the_disclaimer_points_at(store):
+    _seed()
+    g = _groupings("soc2")
+    c = g["coverage"]
+    assert c["text"].startswith("Days the archive read: ") and " of 31 days." in c["text"] and "Gap days: " in c["text"] and "Data as of " in c["text"]
+    assert c["sentence"] in c["text"] and isinstance(c["gap_days"], int)
+    assert c["text"] in fg.to_markdown(g) and c["text"] in fg.to_csv(g).decode()
+
+
+# ---------------------------------------------------------------------------
 # The routes
 # ---------------------------------------------------------------------------
 def _seed_route(serve):

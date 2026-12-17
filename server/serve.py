@@ -3647,14 +3647,19 @@ class Handler(SimpleHTTPRequestHandler):
             period = evidence_core.parse_period((qs.get("since") or [""])[0], (qs.get("until") or [""])[0])
         except evidence_core.PeriodError as exc:
             return self._send_json(400, {"error": str(exc), "reason": "bad_period"})
+        fmt = (qs.get("format") or ["json"])[0]
+        if fmt not in ("json", "csv", "md"):
+            return self._send_json(400, {"error": "format must be json, csv or md", "reason": "bad_format"})
+        # the same at-once limit as the package's coverage check: the groupings read the archive's counts for the whole period
+        if not _evidence_checks.acquire(blocking=False):
+            return self._send_json(429, {"error": "The archive is busy with other checks. Try again in a moment.", "reason": "busy"})
         try:
             with evidence_core.open_snapshot(meta["environment_id"], period) as snap:
                 body = framework_groupings.build(snap, framework, changes_seen=change_history_package.count_changes(meta["environment_id"], period))
         except evidence_core.EvidenceError:
             return self._send_json(409, {"error": "This environment has no archive yet.", "reason": "no_archive"})
-        fmt = (qs.get("format") or ["json"])[0]
-        if fmt not in ("json", "csv", "md"):
-            return self._send_json(400, {"error": "format must be json, csv or md", "reason": "bad_format"})
+        finally:
+            _evidence_checks.release()
         _o, _e, actor_email, actor_sub = self._caller()
         self._log_audit_event(actor_email, actor_sub, "framework.groupings_read" if fmt == "json" else "framework.groupings_exported", {
             "name": name, "framework": framework, "since": period.start.isoformat(), "until": period.end.isoformat(), **({} if fmt == "json" else {"format": fmt})})
@@ -3679,11 +3684,15 @@ class Handler(SimpleHTTPRequestHandler):
             limit = max(1, min(int((qs.get("limit") or [1000])[0]), 5000))
         except ValueError:
             return self._send_json(400, {"error": "limit must be an integer"})
+        if not _evidence_checks.acquire(blocking=False):
+            return self._send_json(429, {"error": "The archive is busy with other checks. Try again in a moment.", "reason": "busy"})
         try:
             sheet = report_exports.production(meta["environment_id"], name, report_key, period, app_version=engine.SCRIPT_VERSION, limit=limit)
         except evidence_core.EvidenceError as exc:
             engine.log_error("http", "op.warning", "Report sheet failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this sheet."})
+        finally:
+            _evidence_checks.release()
         _o, _e, actor_email, actor_sub = self._caller()
         self._log_audit_event(actor_email, actor_sub, "report.sheet_read", {
             "name": name, "report": report_key, "since": period.start.isoformat(), "until": period.end.isoformat()})
