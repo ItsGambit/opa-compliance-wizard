@@ -7,6 +7,7 @@ import io
 import json
 import os
 import subprocess
+import zlib
 
 import pytest
 
@@ -56,6 +57,8 @@ def _vector(name):
     for line in head.decode().split("\n"):
         k, _s, v = line.partition(": ")
         meta.setdefault(k, []).append(v)
+    if meta.get("compressed") == ["zlib"]:
+        body = zlib.decompress(body)
     return meta, body
 
 
