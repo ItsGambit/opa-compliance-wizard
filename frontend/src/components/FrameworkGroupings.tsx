@@ -180,7 +180,7 @@ export function FrameworkGroupings({ framework, initialRange, onChange, onOpenRe
 
       <div role="status" aria-live="polite">
         {!environment && <p className="text-sm text-text-dim">Choose an environment to see its groupings.</p>}
-        {environment && q.isLoading && <p className="text-sm text-text-dim">Loading the groupings…</p>}
+        {environment && q.isLoading && <p className="text-sm text-text-dim">{isBusy(q.failureReason) ? 'Busy, trying again…' : 'Loading the groupings…'}</p>}
       </div>
       {noArchive && <p className="text-sm text-text-dim">The archive holds no events for this period. Groupings appear after a sync covers it.</p>}
       {q.isError && !noArchive && <ErrorNotice title="Could not load the groupings" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />}

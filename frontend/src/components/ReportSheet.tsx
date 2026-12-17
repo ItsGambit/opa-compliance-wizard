@@ -83,7 +83,7 @@ export function ReportSheetSection({ q }: { q: ReturnType<typeof useReportSheet>
   return (
     <section className="card flex flex-col gap-2 p-3" aria-labelledby="report-sheet-h" data-testid="report-sheet">
       <h2 id="report-sheet-h" className="m-0 text-sm font-semibold text-text">How this report was produced</h2>
-      <div role="status" aria-live="polite">{q.isLoading && <p className="m-0 text-sm text-text-dim">Loading how this report was produced…</p>}</div>
+      <div role="status" aria-live="polite">{q.isLoading && <p className="m-0 text-sm text-text-dim">{isBusy(q.failureReason) ? 'Busy, trying again…' : 'Loading how this report was produced…'}</p>}</div>
       {q.isError && <ErrorNotice title="Could not load how this report was produced" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />}
       {q.data && <SheetBody sheet={q.data} />}
     </section>

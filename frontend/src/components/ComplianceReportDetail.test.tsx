@@ -125,7 +125,7 @@ describe('ComplianceReportDetail', () => {
     expect(sections[1].rows.some(r => r.Item === 'Statement' && r.Detail.includes('does not state that the listing is complete'))).toBe(true)
   })
 
-  it('has no CC6 badge on the title, and puts "How this report was produced" before the date range and the table', async () => {
+  it('has no CC6 badge on the title, puts the date range above the mappings, and "How this report was produced" before the table', async () => {
     vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
     const mapped = { ...def, controls: [{ framework: 'soc2', id: 'CC6.2', status: 'proposed', confidence: 'medium' }], mapping_status: 'proposed' } as ComplianceReportDef
     const { container } = renderWithClient(<ComplianceReportDetail def={mapped} environment="dev" onBack={() => {}} />)
@@ -133,8 +133,8 @@ describe('ComplianceReportDetail', () => {
     await screen.findByText('alice')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MFA')
     const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(screen.getByLabelText('From (UTC day)'), screen.getByTestId('mapped-controls'))).toBe(true)     // review R2 (design N4): the range is set before anything reports on it
     expect(after(screen.getByTestId('mapped-controls'), sheet)).toBe(true)
-    expect(after(sheet, screen.getByLabelText('From (UTC day)'))).toBe(true)
     expect(after(sheet, container.querySelector('table')!)).toBe(true)
   })
 
