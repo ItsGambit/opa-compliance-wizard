@@ -241,6 +241,28 @@ a sync. Build the lab archive with the previous release's code and seed that cas
 the types the new version curates and a recorded head per environment; the updater's `chain_heads` check must pass on the way up and after
 a rollback. Without it the lab sees no moved head and the check is never exercised.
 
+## The CI mirror (developer tooling, not a product change)
+
+Before a push, the whole of `.github/workflows/ci.yml` can be run on a build box for one exact commit, so a failure is found
+before GitHub finds it. This is developer tooling only: nothing here ships, and the user-facing change log does not mention it.
+
+- **Recipe:** `tools/bt-recipes/mirror.toml` (job list, 30-minute limit, heavy, what comes back). **Script:** `tools/bt-mirror.sh`.
+  Run it from a checkout of the commit with its tags: `bash tools/bt-mirror.sh` (all jobs), `--only a,b` (a partial run, which
+  cannot allow a push), `--plan`, `--check-tools`.
+- **What it does:** checks every interpreter (uv-managed CPython 3.9 to 3.14), Node version (24, 20.19.0, 22.12.0) and tool
+  (git, nginx, shellcheck, php 8.2+, curl) first and stops, naming each one that is missing. Then it runs the CI jobs side by
+  side, each in its own clone, venv and temp folder, pytest with 4 workers, nothing hidden: every job's full log is kept in the
+  work folder, and the tail of a failed one is in the result. It also runs the project website's build and its tests that need no
+  browser or Apache (`website`), which CI does not.
+- **Result:** `~/bt-results/ocw/<sha>.json` on the box: the jobs with pass or fail and seconds, the box, the box's
+  `manifest_fingerprint`, whether the run was complete, and the GitHub-only jobs with their reasons. Exit 0 only if every job passed.
+- **Not mirrored:** pip-audit on Windows (no Windows box). It is listed in the recipe as GitHub only, with its reason.
+- **Kept equal to CI:** `tests/test_ci_mirror_parity.py` reads `ci.yml` and fails when the recipe's job list differs, so adding
+  a job to CI means deciding here what the mirror does about it.
+- **Push check (not installed):** `tools/pre-push-mirror-check` refuses a push of a branch whose tip has no passing, complete
+  result file for that exact sha. Install it yourself with `ln -s ../../tools/pre-push-mirror-check "$(git rev-parse --git-path hooks)/pre-push"`.
+  `BT_SKIP_MIRROR="reason" git push` goes through and appends the reason to `~/bt-results/ocw/skipped.log`.
+
 ## What the updater needs from a release (5.47.0)
 
 * **Declare every schema migration.** `server/schema_migrations.json` lists each migration in `audit_store.MIGRATIONS` with the

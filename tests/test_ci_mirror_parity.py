@@ -1,0 +1,205 @@
+"""The CI mirror (tools/bt-mirror.sh, recipe tools/bt-recipes/mirror.toml) runs exactly the jobs of .github/workflows/ci.yml.
+
+A job added to or removed from ci.yml makes this fail until the recipe says what the mirror does about it. The one CI job the
+mirror cannot run (pip-audit on Windows) is listed as GitHub-only, with its reason. Also tested: the recipe's reader agrees
+with a real TOML parser where one exists, the script's plan covers every job, the up-front tool check names what is missing,
+and tools/pre-push-mirror-check (not installed anywhere) refuses what it should.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
+RECIPE = os.path.join(ROOT, "tools", "bt-recipes", "mirror.toml")
+SCRIPT = os.path.join(ROOT, "tools", "bt-mirror.sh")
+HOOK = os.path.join(ROOT, "tools", "pre-push-mirror-check")
+ZERO = "0" * 40
+
+
+def ci_jobs():
+    """CI job names as the mirror spells them: <job id>, or <job id>-<matrix value>; an include entry on Windows is
+    <job id>-windows-<python>. Fails loudly on a matrix shape it does not understand, rather than missing a job."""
+    names, job, in_matrix, axis_seen = [], None, False, True
+    with open(CI, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    in_jobs = False
+    for line in lines:
+        if line.startswith("jobs:"):
+            in_jobs = True
+            continue
+        if not in_jobs or not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            assert axis_seen, "job %s has a matrix this test cannot read" % job
+            job, in_matrix, axis_seen = m.group(1), False, True
+            ids = [job]
+            names.append(ids)
+            continue
+        if job is None:
+            continue
+        if re.match(r"^      matrix:\s*$", line):
+            in_matrix, axis_seen = True, False
+            names.pop()
+            continue
+        m = re.match(r"^        (python-version|node-version): \[(.*)\]\s*(#.*)?$", line)
+        if in_matrix and m:
+            axis_seen = True
+            names.extend([[job + "-" + v.strip().strip('"')] for v in m.group(2).split(",")])
+            continue
+        m = re.match(r"^          - \{os: ([a-z0-9.-]+), python-version: \"([0-9.]+)\"\}", line)
+        if in_matrix and m:
+            axis_seen = True
+            win = "-windows" if m.group(1).startswith("windows") else ""
+            names.append([job + win + "-" + m.group(2)])
+    assert axis_seen, "job %s has a matrix this test cannot read" % job
+    return sorted(n[0] for n in names)
+
+
+def read_recipe():
+    """The recipe's lists and tables, read the way the script reads them (one quoted string per line)."""
+    lists, github_only, section, cur = {}, {}, None, None
+    for line in open(RECIPE, encoding="utf-8").read().splitlines():
+        if line.startswith("["):
+            section, cur = line.strip("[]"), None
+        elif section is None and re.match(r"^[a-z_]+ = \[\s*$", line):
+            cur = line.split(" = ")[0]
+            lists[cur] = []
+        elif cur and line.startswith("]"):
+            cur = None
+        elif cur and '"' in line:
+            lists[cur].append(line.split('"')[1])
+        elif section == "github_only" and line.startswith('"'):
+            k, v = line[1:].split('" = "', 1)
+            github_only[k] = v.rstrip('"')
+    return lists, github_only
+
+
+def test_the_ci_job_reader_sees_the_known_jobs():
+    # the reader itself: if this fails the parity test below proves nothing
+    names = ci_jobs()
+    for must in ("backend-3.9", "backend-random-order", "shell", "frontend", "npm-audit", "pip-audit-3.9",
+                 "pip-audit-windows-3.12", "frontend-build-min-node-20.19.0"):
+        assert must in names, (must, names)
+
+
+def test_mirror_job_list_equals_ci():
+    lists, github_only = read_recipe()
+    ci = set(ci_jobs())
+    mirror = set(lists["jobs"])
+    assert len(lists["jobs"]) == len(mirror), "a job is listed twice in the recipe"
+    assert not (mirror & set(github_only)), "a job is both mirrored and GitHub-only"
+    assert mirror | set(github_only) == ci, (
+        "ci.yml and tools/bt-recipes/mirror.toml disagree. Only in CI: %s. Only in the recipe: %s."
+        % (sorted(ci - mirror - set(github_only)), sorted((mirror | set(github_only)) - ci)))
+    assert not (set(lists["mirror_only"]) & ci), "a mirror-only job is also a CI job: list it under jobs"
+
+
+def test_windows_pip_audit_is_github_only_with_a_reason():
+    _, github_only = read_recipe()
+    assert set(github_only) == {"pip-audit-windows-3.12"}
+    assert len(github_only["pip-audit-windows-3.12"]) > 20
+
+
+def test_recipe_reader_agrees_with_a_real_toml_parser():
+    tomllib = pytest.importorskip("tomllib")           # Python 3.11+
+    real = tomllib.load(open(RECIPE, "rb"))
+    lists, github_only = read_recipe()
+    assert lists["jobs"] == real["jobs"] and lists["mirror_only"] == real["mirror_only"]
+    assert github_only == real["github_only"]
+    assert real["limit_min"] > 0 and real["weight"] == "heavy"
+
+
+def test_script_plan_covers_every_job_and_names_github_only():
+    r = subprocess.run(["bash", SCRIPT, "--plan"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    lists, github_only = read_recipe()
+    planned = [l.split(":")[0] for l in r.stdout.splitlines() if "GitHub only" not in l]
+    assert planned == lists["jobs"] + lists["mirror_only"]
+    assert "pip-audit-windows-3.12: GitHub only" in r.stdout
+
+
+def test_missing_tools_are_named_up_front_and_nothing_starts(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home)}
+    r = subprocess.run(["bash", SCRIPT, "--check-tools"], capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 2
+    for name in ("python 3.9", "python 3.14", "node 24", "node 20.19.0", "node 22.12.0"):
+        assert name + ":" in r.stderr, (name, r.stderr)
+    assert "tool nginx:" in r.stderr and "tool shellcheck:" in r.stderr         # tools are named as "tool <name>:"
+    assert not (home / "bt-results").exists(), "nothing may start (or write results) before the check passes"
+
+
+def test_an_unknown_only_job_is_refused():
+    r = subprocess.run(["bash", SCRIPT, "--only", "no-such-job", "--plan"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "no-such-job" in r.stderr
+
+
+def test_script_has_no_stderr_hiding():
+    for path in (SCRIPT, HOOK):
+        assert "2>/dev/null" not in open(path).read(), path
+
+
+# ---- tools/pre-push-mirror-check ----
+
+def result(sha, **kw):
+    d = {"format": "bt-mirror/1", "project": "ocw", "sha": sha, "complete": True, "passed": True, "box": "boxa",
+         "manifest_fingerprint": "f" * 64, "duration_s": 5,
+         "jobs": [{"name": "shell", "kind": "ci", "status": "pass", "rc": 0, "seconds": 1}]}
+    d.update(kw)
+    return d
+
+
+def hook(tmp_path, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=None):
+    res = tmp_path / "bt-results" / "ocw"
+    res.mkdir(parents=True, exist_ok=True)
+    if doc is not None:
+        (res / (sha + ".json")).write_text(json.dumps(doc))
+    if raw is not None:
+        (res / (sha + ".json")).write_text(raw)
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BT_RESULTS": str(tmp_path / "bt-results")}
+    env.update(env_extra or {})
+    line = "%s %s refs/heads/main %s\n" % (ref, sha, ZERO)
+    return subprocess.run([HOOK], input=line, capture_output=True, text=True, env=env, timeout=60)
+
+
+SHA = "a1b2c3d4e5f6" + "0" * 28
+
+
+def test_hook_allows_a_passing_complete_result_for_the_exact_sha(tmp_path):
+    assert hook(tmp_path, SHA, result(SHA)).returncode == 0
+
+
+def test_hook_refuses_when_there_is_no_result(tmp_path):
+    r = hook(tmp_path, SHA)
+    assert r.returncode == 1 and SHA[:12] in r.stderr and "BT_SKIP_MIRROR" in r.stderr
+
+
+def test_hook_refuses_a_failed_job_a_partial_run_a_wrong_sha_and_garbage(tmp_path):
+    bad_job = result(SHA, passed=False, jobs=[{"name": "frontend", "status": "fail", "rc": 1, "seconds": 1}])
+    assert "frontend" in hook(tmp_path, SHA, bad_job).stderr
+    assert "partial" in hook(tmp_path, SHA, result(SHA, complete=False)).stderr
+    assert "not this commit" in hook(tmp_path, SHA, result("b" * 40)).stderr
+    assert "cannot be read" in hook(tmp_path, SHA, raw="{not json").stderr
+    assert hook(tmp_path, SHA, result(SHA, passed=False)).returncode == 1       # passed=false alone is enough
+    for d in (bad_job, result(SHA, complete=False), result("b" * 40)):
+        assert hook(tmp_path, SHA, d).returncode == 1
+
+
+def test_hook_skip_needs_a_reason_and_logs_it(tmp_path):
+    r = hook(tmp_path, SHA, env_extra={"BT_SKIP_MIRROR": "docs only\nsecond line"})
+    assert r.returncode == 0
+    log = (tmp_path / "bt-results" / "ocw" / "skipped.log").read_text().splitlines()
+    assert len(log) == 1 and SHA in log[0] and "docs only second line" in log[0]
+    assert hook(tmp_path, SHA).returncode == 1                                   # without the variable it still refuses
+
+
+def test_hook_ignores_tags_and_deletions(tmp_path):
+    assert hook(tmp_path, SHA, ref="refs/tags/v5.1.0").returncode == 0
+    assert hook(tmp_path, ZERO).returncode == 0
