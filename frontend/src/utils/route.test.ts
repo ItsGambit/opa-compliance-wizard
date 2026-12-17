@@ -148,3 +148,27 @@ describe('report range (5.64.0)', () => {
     expect(sameRoute(r, { ...r, reportRange: { from: '2026-12-09', to: '2026-12-10' } })).toBe(false)
   })
 })
+
+describe('framework and groupings routes (5.71.0)', () => {
+  const v = { tabs: ['overview', 'reports', 'access'], reportsSubTabs: ['browse', 'groupings', 'evidence_package'], accessSubTabs: ['users'] }
+  it('reads a framework only against the three ids; SOC 2 is the default and is not written', () => {
+    expect(parseRoute('#/reports/browse?framework=iso27001_2022&criterion=8', v)).toMatchObject({ framework: 'iso27001_2022', criterion: '8' })
+    expect(parseRoute('#/reports/browse?framework=sox_itgc&criterion=APD', v)).toMatchObject({ framework: 'sox_itgc', criterion: 'APD' })
+    for (const bad of ['framework=cobit', 'framework=', 'framework=ISO27001_2022', 'framework=<b>', 'framework=soc2']) expect(parseRoute(`#/reports/browse?${bad}`, v).framework ?? null, bad).toBeNull()
+    const r = { ...defaultRoute(v), tab: 'reports', framework: 'iso27001_2022', criterion: '5' }
+    expect(routeToHash(r, v)).toBe('#/reports/browse?framework=iso27001_2022&criterion=5')
+    expect(parseRoute(routeToHash(r, v), v)).toEqual(r)
+    expect(routeToHash({ ...defaultRoute(v), tab: 'reports', framework: 'soc2', criterion: 'CC6' }, v)).toBe('#/reports/browse?criterion=CC6')
+    expect(routeToHash({ ...defaultRoute(v), tab: 'reports', criterion: '<b>' }, v)).toBe('#/reports/browse')
+  })
+
+  it('the groupings address carries the framework and the two days, each read against a pattern', () => {
+    const r = parseRoute('#/reports/groupings?framework=sox_itgc&from=2026-10-01&to=2026-12-15', v)
+    expect(r).toMatchObject({ reportsSubTab: 'groupings', framework: 'sox_itgc', reportRange: { from: '2026-10-01', to: '2026-12-15' } })
+    expect(routeToHash(r, v)).toBe('#/reports/groupings?framework=sox_itgc&from=2026-10-01&to=2026-12-15')
+    expect(parseRoute('#/reports/groupings?from=2026-02-31&to=2026-03-01', v).reportRange).toBeUndefined()
+    expect(parseRoute('#/reports/groupings?from=2026-12-15&to=2026-10-01', v).reportRange).toBeUndefined()
+    expect(routeToHash(parseRoute('#/reports/groupings', v), v)).toBe('#/reports/groupings')
+    expect(sameRoute(r, { ...r, framework: 'iso27001_2022' })).toBe(false)
+  })
+})

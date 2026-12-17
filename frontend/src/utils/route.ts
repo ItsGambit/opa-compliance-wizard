@@ -229,11 +229,13 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     if (route.reportsSubTab === 'change_history') route.history = pickHistoryRoute(queryOf(hash))
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) {
       route.criterion = pickEnumerated(queryOf(hash).get('criterion'), AREAS)[0] ?? null
-      route.framework = pickFramework(queryOf(hash).get('framework'))
+      const fw = pickFramework(queryOf(hash).get('framework'))
+      if (fw) route.framework = fw
     }
     if (route.reportsSubTab === 'groupings') {
       const q = queryOf(hash); const from = q.get('from'); const to = q.get('to')
-      route.framework = pickFramework(q.get('framework'))
+      const fw = pickFramework(q.get('framework'))
+      if (fw) route.framework = fw
       if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to }
     }
   } else if (tab === 'access') {

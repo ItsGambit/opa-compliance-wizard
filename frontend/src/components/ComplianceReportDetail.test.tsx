@@ -2,19 +2,22 @@
  * rows as "loading" forever. */
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchReportCsv, runReport } from '../api/client'
+import { fetchFrameworks, fetchReportCsv, fetchReportSheet, fetchReportZip, runReport } from '../api/client'
+import { FRAMEWORKS, SHEET } from '../test/frameworksFixtures'
 import { renderWithClient } from '../test/renderWithClient'
 import type { ComplianceReportDef } from '../types'
 import { downloadBlob, exportSections } from '../utils/export'
 import { ComplianceReportDetail } from './ComplianceReportDetail'
 
-vi.mock('../api/client', () => ({ runReport: vi.fn(), fetchReportCsv: vi.fn() }))
+vi.mock('../api/client', () => ({ runReport: vi.fn(), fetchReportCsv: vi.fn(), fetchFrameworks: vi.fn(), fetchReportSheet: vi.fn(), fetchReportZip: vi.fn() }))
 vi.mock('../utils/export', () => ({ exportSections: vi.fn(), downloadBlob: vi.fn() }))
 const toastSpy = vi.fn()
 vi.mock('../hooks/useToast', () => ({ toast: (m: unknown) => toastSpy(m) }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(fetchFrameworks).mockResolvedValue(FRAMEWORKS)
+  vi.mocked(fetchReportSheet).mockResolvedValue(SHEET)
 })
 
 const row = { uuid: 'u1', user: 'alice', actor_alternate_id: null, action: 'did', event_type: 'e', timestamp: '2026-10-01T00:00:00Z', resource: '', resource_type: '', resource_type_detail: '', resource_id: '', resource_alternate_id: '', outcome: 'SUCCESS', outcome_reason: '', client_ip: '', client_geo: '', request_id: '' }
@@ -32,17 +35,73 @@ describe('ComplianceReportDetail', () => {
     expect(runReport).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the proposed mappings, in words', () => {
+  it('shows the proposed mappings, in words', async () => {
     vi.mocked(runReport).mockResolvedValue({ rows: [], total: 0, truncated: false } as never)
     const mapped = {
       ...def, controls: [{ framework: 'soc2', id: 'CC6.2', status: 'proposed' }, { framework: 'soc2', id: 'CC6.3', status: 'proposed' }],
       mapping_status: 'proposed',
     } as ComplianceReportDef
     renderWithClient(<ComplianceReportDetail def={mapped} environment="dev" onBack={() => {}} />)
-    expect(screen.getByText('Proposed mapping')).toBeTruthy()
-    expect(screen.getByText('SOC 2 CC6.2')).toBeTruthy()
-    expect(screen.getByText('SOC 2 CC6.3')).toBeTruthy()
-    expect(screen.getByText('Suggested by this project; not reviewed by an auditor.')).toBeTruthy()
+    expect(await screen.findByText('Proposed mapping, not reviewed by an auditor')).toBeTruthy()
+    const line = screen.getByTestId('mapping-soc2')
+    expect(line.textContent).toContain('SOC 2:')
+    expect(screen.getByText('CC6.2')).toBeTruthy()
+    expect(screen.getByText('CC6.3')).toBeTruthy()
+    expect(await screen.findByTestId('report-disclaimer')).toBeTruthy()
+  })
+
+  it('shows each framework with its Relation in the accessible name, the reason a framework is not mapped, and the disclaimer and notes', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [], total: 0, truncated: false } as never)
+    const mapped = {
+      ...def, key: 'device_management',
+      controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed', confidence: 'low', rationale: 'Device events.', limits: ['Not a roster.'] },
+                 { framework: 'iso27001_2022', id: '5.16', status: 'proposed', confidence: 'medium', rationale: 'Account events.', limits: [] }],
+      not_mapped: [{ framework: 'sox_itgc', reason: 'Device enrollment relates only weakly to access to in-scope systems.' }], mapping_status: 'proposed',
+    } as ComplianceReportDef
+    renderWithClient(<ComplianceReportDetail def={mapped} environment="dev" onBack={() => {}} />)
+    expect(await screen.findByLabelText('5.16, Partly related')).toBeTruthy()
+    expect(screen.getByLabelText('CC6.1, Loosely related')).toBeTruthy()
+    expect(screen.getByTestId('mapping-sox_itgc').textContent).toContain('Not mapped. Device enrollment relates only weakly')
+    expect((await screen.findByTestId('report-disclaimer')).textContent).toBe(FRAMEWORKS.texts.disclaimer)
+    fireEvent.click(screen.getByText('About these groupings'))
+    expect(screen.getByText(FRAMEWORKS.frameworks[2].note[2])).toBeTruthy()          // the identifier sentence, in the disclosure
+  })
+
+  it('has a "How this report was produced" section with the counts and the Selection details disclosure, and the scope badge', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
+    renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+    const section = await screen.findByTestId('report-sheet')
+    await waitFor(() => expect(section.textContent).toContain('Published between 2026-09-17 00:00:00.000'))
+    expect(section.textContent).toContain('Days the archive read: 90 of 91 days.')
+    expect(section.textContent).toContain('2 read through the API, 1 imported from a System Log CSV')
+    expect(screen.getByText('Selection details')).toBeTruthy()
+    expect(screen.getByTestId('scope-badge').textContent).toContain('Archive keeps: curated events')
+    expect(fetchReportSheet).toHaveBeenCalledWith('dev', 'mfa', expect.any(String), expect.any(String), 1000)
+  })
+
+  it('the zip button downloads the report with its sheet', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
+    const blob = new Blob(['z'])
+    vi.mocked(fetchReportZip).mockResolvedValue({ blob, rows: 1 })
+    renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+    await screen.findByText('alice')
+    const btn = await screen.findByRole('button', { name: 'Export CSV and sheet (zip)' })
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false))
+    expect(btn.getAttribute('title')).toMatch(/^Every event from \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d \(UTC\), with how the listing was produced\. The table filters are not applied\.$/)
+    fireEvent.click(btn)
+    await waitFor(() => expect(downloadBlob).toHaveBeenCalledWith(expect.stringMatching(/^opa-report-mfa-.*\.zip$/), blob))
+  })
+
+  it('the Markdown export carries the sheet as a section', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
+    renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+    await screen.findByText('alice')
+    await screen.findByTestId('report-sheet')
+    await waitFor(() => expect(screen.getByTestId('report-sheet').textContent).toContain('Published between'))
+    fireEvent.click(screen.getByRole('button', { name: /Markdown/ }))
+    const [sections] = vi.mocked(exportSections).mock.calls[0]
+    expect(sections.map(x => x.title)).toEqual(['MFA', 'How this report was produced'])
+    expect(sections[1].rows.some(r => r.Item === 'Statement' && r.Detail.includes('does not state that the listing is complete'))).toBe(true)
   })
 
   it('shows the methodology under "How this is calculated" and the known limits in view', () => {
@@ -74,7 +133,7 @@ describe('ComplianceReportDetail', () => {
       await screen.findByText('alice')
       fireEvent.change(screen.getByLabelText('From (UTC day)'), { target: { value: '2026-01-05' } })
       fireEvent.change(screen.getByLabelText('To (UTC day, inclusive)'), { target: { value: '2026-02-06' } })
-      const btn = await screen.findByRole('button', { name: /Export CSV/ })
+      const btn = await screen.findByRole('button', { name: 'Export CSV (whole range)' })
       await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false))
       expect(btn.getAttribute('title')).toContain('every event from 2026-01-05 to 2026-02-06 (UTC)')
       fireEvent.click(btn)
@@ -87,7 +146,7 @@ describe('ComplianceReportDetail', () => {
       vi.mocked(fetchReportCsv).mockRejectedValue(new Error('The end date is in the future (dates are UTC)'))
       renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
       await screen.findByText('alice')
-      fireEvent.click(await screen.findByRole('button', { name: /Export CSV/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Export CSV (whole range)' }))
       await waitFor(() => expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({
         title: 'Could not export "MFA"', description: 'The end date is in the future (dates are UTC)', variant: 'error',
       })))
@@ -99,7 +158,7 @@ describe('ComplianceReportDetail', () => {
       renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
       await screen.findByText('alice')
       fireEvent.change(screen.getByLabelText('From (UTC day)'), { target: { value: '2999-01-01' } })
-      const btn = (await screen.findByRole('button', { name: /Export CSV/ })) as HTMLButtonElement
+      const btn = (await screen.findByRole('button', { name: 'Export CSV (whole range)' })) as HTMLButtonElement
       expect(btn.disabled).toBe(true)
       expect(btn.getAttribute('title')).toBe('Fix the date range first')
     })

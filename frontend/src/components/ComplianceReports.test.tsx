@@ -2,14 +2,15 @@
 import { useState } from 'react'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchEnvironments, fetchReportCsv, fetchReportDefs, fetchSyncStatus, runReport } from '../api/client'
+import { fetchEnvironments, fetchFrameworks, fetchReportCsv, fetchReportDefs, fetchSyncStatus, runReport } from '../api/client'
+import { FRAMEWORKS } from '../test/frameworksFixtures'
 import { utcDaysAgo, utcToday } from '../hooks/useReportDateRange'
 import { renderWithClient } from '../test/renderWithClient'
 import { downloadBlob, exportSections } from '../utils/export'
 import { ComplianceReports } from './ComplianceReports'
 
 vi.mock('../api/client', () => ({
-  fetchEnvironments: vi.fn(), fetchReportDefs: vi.fn(), fetchSyncStatus: vi.fn(), runReport: vi.fn(), fetchReportCsv: vi.fn(),
+  fetchEnvironments: vi.fn(), fetchReportDefs: vi.fn(), fetchSyncStatus: vi.fn(), runReport: vi.fn(), fetchReportCsv: vi.fn(), fetchFrameworks: vi.fn(),
 }))
 vi.mock('../utils/export', () => ({ exportSections: vi.fn(), downloadBlob: vi.fn() }))
 const toastSpy = vi.fn()
@@ -24,6 +25,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(fetchEnvironments).mockResolvedValue({ environments: [], active: 'dev', active_id: 'e1' })
   vi.mocked(fetchSyncStatus).mockResolvedValue({ status: 'idle', steps: [], error: null, sync_state: null, is_first_sync: false })
+  vi.mocked(fetchFrameworks).mockResolvedValue(FRAMEWORKS)
 })
 
 describe('ComplianceReports', () => {
@@ -211,5 +213,61 @@ describe('Saved views on the reports list (5.57.0)', () => {
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: '<B ID="X">BOLD</B>' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
     expect(JSON.parse(localStorage.getItem('ocw-views') as string).views).toHaveLength(2)
+  })
+})
+
+describe('Framework picker on the reports list (5.71.0)', () => {
+  const MAPPED = [
+    { key: 'provisioning', label: 'Provisioning', description: 'd1', control: 'CC6', count: 1, mapping_status: 'proposed',
+      controls: [{ framework: 'soc2', id: 'CC6.2', status: 'proposed', confidence: 'medium' }, { framework: 'iso27001_2022', id: '5.16', status: 'proposed', confidence: 'high' },
+                 { framework: 'sox_itgc', id: 'APD-2', status: 'proposed', confidence: 'medium' }] },
+    { key: 'policy_modifications', label: 'Policy Modifications', description: 'd2', control: 'CC8', count: 2, mapping_status: 'proposed',
+      controls: [{ framework: 'soc2', id: 'CC8.1', status: 'proposed', confidence: 'low' }, { framework: 'iso27001_2022', id: '8.32', status: 'proposed', confidence: 'low' },
+                 { framework: 'sox_itgc', id: 'PC-1', status: 'proposed', confidence: 'low' }] },
+    { key: 'device_management', label: 'Device Management', description: 'd3', control: 'CC6', count: 3, mapping_status: 'proposed',
+      controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed', confidence: 'low' }],
+      not_mapped: [{ framework: 'iso27001_2022', reason: 'No ISO control proposed in this release.' }, { framework: 'sox_itgc', reason: 'Device enrollment relates only weakly.' }] },
+  ]
+
+  it('SOC 2 is the default; ISO shows the disclaimer and its note, the Annex A column and the section tabs; a report with no proposal says why', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: MAPPED as never })
+    renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
+    await screen.findByText('Events, all time')
+    expect((screen.getByRole('radio', { name: 'SOC 2' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.queryByTestId('grouping-notes')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'ISO/IEC 27001:2022' }))
+    const notes = await screen.findByTestId('grouping-notes')
+    expect(notes.textContent).toContain(FRAMEWORKS.texts.disclaimer)
+    expect(notes.textContent).toContain('This project checked these ten numbers against public listings of Annex A')
+    expect(screen.getByRole('columnheader', { name: 'Annex A' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Annex A, section 5/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Annex A, section 8/ })).toBeTruthy()
+    expect(screen.getByLabelText('5.16, Closely related')).toBeTruthy()
+    expect(screen.getAllByText('Not mapped').length).toBe(1)
+    expect(screen.getByText('No ISO control proposed in this release.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /Annex A, section 8/ }))
+    expect(screen.queryByText('Provisioning')).toBeNull()
+    expect(screen.getByText('Policy Modifications')).toBeTruthy()
+  })
+
+  it('SOX shows the scoping, grouping and identifier notes and one tab per area', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: MAPPED as never })
+    renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} framework="sox_itgc" />)
+    await screen.findByText('Events, all time')
+    const notes = await screen.findByTestId('grouping-notes')
+    for (const p of FRAMEWORKS.frameworks[2].note) expect(notes.textContent).toContain(p)
+    expect(screen.getByRole('columnheader', { name: 'Objectives' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Access to programs and data/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /Program changes/ })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: /Computer operations/ })).toBeNull()                      // no report under it, so no tab
+  })
+
+  it('the choice goes to the address through onFrameworkChange', async () => {
+    vi.mocked(fetchReportDefs).mockResolvedValue({ reports: MAPPED as never })
+    const change = vi.fn()
+    renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} framework={null} onFrameworkChange={change} />)
+    await screen.findByText('Events, all time')
+    fireEvent.click(screen.getByRole('radio', { name: 'SOX ITGC' }))
+    expect(change).toHaveBeenCalledWith('sox_itgc')
   })
 })

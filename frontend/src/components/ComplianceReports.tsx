@@ -33,7 +33,7 @@ function criteriaOf(def: ComplianceReportDef, framework: FrameworkId): string[] 
 
 /** The tabs a report belongs to under one framework: the family of "CC6.1", an Annex A section, a SOX area. A report mapped to two groups is in both. */
 function familiesOf(def: ComplianceReportDef, framework: FrameworkId, info: FrameworkInfo | undefined): string[] {
-  if (framework === 'soc2' && !info) return [...new Set(criteriaOf(def, framework).map(id => id.split('.')[0]))]
+  if (framework === 'soc2' && (!info || !def.controls?.length)) return [...new Set(criteriaOf(def, framework).map(id => id.split('.')[0]))]
   return areasOf(def, info, framework)
 }
 

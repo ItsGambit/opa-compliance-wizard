@@ -1,7 +1,8 @@
 /** 5.53.0: the Evidence package page, step by step, and the MFA round trip that keeps the period and the acknowledgement. */
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkEvidencePackage, fetchEnvironments, fetchEvidencePackage, prepareEvidencePackage } from '../api/client'
+import { checkEvidencePackage, fetchEnvironments, fetchEvidencePackage, fetchFrameworks, prepareEvidencePackage } from '../api/client'
+import { FRAMEWORKS } from '../test/frameworksFixtures'
 import { renderWithClient } from '../test/renderWithClient'
 import type { EvidenceCoverage, EvidenceJob } from '../types'
 import { readPendingStepUp } from '../utils/stepUp'
@@ -9,7 +10,7 @@ import { EvidencePackage } from './EvidencePackage'
 
 vi.mock('../api/client', async importOriginal => {
   const actual = await importOriginal<typeof import('../api/client')>()
-  return { ...actual, fetchEnvironments: vi.fn(), checkEvidencePackage: vi.fn(), prepareEvidencePackage: vi.fn(), fetchEvidencePackage: vi.fn() }
+  return { ...actual, fetchEnvironments: vi.fn(), checkEvidencePackage: vi.fn(), prepareEvidencePackage: vi.fn(), fetchEvidencePackage: vi.fn(), fetchFrameworks: vi.fn() }
 })
 vi.mock('../utils/stepUp', async importOriginal => {
   const actual = await importOriginal<typeof import('../utils/stepUp')>()
@@ -47,20 +48,27 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(fetchEnvironments).mockResolvedValue(env() as never)
   vi.mocked(checkEvidencePackage).mockResolvedValue(COV)
+  vi.mocked(fetchFrameworks).mockResolvedValue(FRAMEWORKS)
 })
 
 async function toCoverage() {
   fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))                       // framework -> period
   fireEvent.click(screen.getByRole('button', { name: 'Check coverage' }))                         // period -> coverage
-  await screen.findByText(/Coverage: 97.8% of 92 days/)
+  await screen.findByText(/Days the archive read: 90 of 92 days/)
 }
 
 describe('the steps', () => {
-  it('step 1 offers SOC 2, with ISO 27001 and SOX shown disabled as not available yet; the step heading takes focus on each step', async () => {
+  it('step 1 offers SOC 2, ISO/IEC 27001:2022 and SOX ITGC, each a proposed mapping, with the disclaimer; the step heading takes focus on each step', async () => {
     renderWithClient(<EvidencePackage />)
     expect((await screen.findByRole('radio', { name: /SOC 2/ }) as HTMLInputElement).checked).toBe(true)
-    for (const name of ['ISO 27001', 'SOX']) expect((screen.getByRole('radio', { name: new RegExp(name) }) as HTMLInputElement).disabled).toBe(true)
-    expect(screen.getAllByText('Not available yet').length).toBe(2)
+    for (const name of ['ISO/IEC 27001:2022', 'SOX ITGC']) expect((screen.getByRole('radio', { name: new RegExp(name) }) as HTMLInputElement).disabled).toBe(false)
+    expect(screen.queryByText('Not available yet')).toBeNull()
+    expect(screen.getAllByText('Proposed mapping').length).toBe(3)
+    expect((await screen.findByTestId('grouping-notes')).textContent).toContain(FRAMEWORKS.texts.disclaimer)
+    expect(screen.queryByTestId('ep-sox-scoping')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: /SOX ITGC/ }))
+    expect(screen.getByTestId('ep-sox-scoping').textContent).toBe(FRAMEWORKS.frameworks[2].note[0])
+    fireEvent.click(screen.getByRole('radio', { name: /SOC 2/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     const h = await screen.findByRole('heading', { name: /Step 2 of 6: Period/ })
     await waitFor(() => expect(document.activeElement).toBe(h))
@@ -110,12 +118,32 @@ describe('the steps', () => {
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
+  it('the framework chosen in step 1 goes to the coverage check and the build, and step 4 shows its items in its own words', async () => {
+    const iso: EvidenceCoverage = { ...NO_GAPS, framework: 'iso27001_2022', controls: [
+      { framework: 'iso27001_2022', control_id: '5.15', label: 'Logged changes to Okta policies', relations: ['Partly related'], mapping_status: 'proposed', reports: ['policy_modifications'], rows: 4, status: 'events_present' }] ,
+      groupings: { archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 }, no_report: 'No OCW report. Outside what OCW collects.', areas: [{ id: '8', name: 'Annex A, section 8', items: [
+        { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
+          evidence: [{ source: 'archive', title: 'The archive as a whole', rows: 1200, text: 'x', relation: 'Partly related', confidence: 'medium', rationale: 'r', limits: [] }] }] }] } as never }
+    vi.mocked(checkEvidencePackage).mockResolvedValue(iso)
+    renderWithClient(<EvidencePackage />)
+    fireEvent.click(await screen.findByRole('radio', { name: /ISO\/IEC 27001:2022/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check coverage' }))
+    await screen.findByText(/Days the archive read/)
+    expect(vi.mocked(checkEvidencePackage).mock.calls[0][3]).toBe('iso27001_2022')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('heading', { name: /Step 4 of 6: What the package holds/ })
+    expect(screen.getByRole('table').textContent).toContain('ISO/IEC 27001:2022, Annex A, 5.15')
+    expect(screen.getByText(/per control, in the framework's own order/)).toBeTruthy()
+    expect(screen.getByTestId('ep-also').textContent).toContain('The archive as a whole')
+  })
+
   it('step 4 previews the control matrix with the proposed label', async () => {
     renderWithClient(<EvidencePackage />)
     await toCoverage()
     fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    await screen.findByRole('heading', { name: /Step 4 of 6: Control matrix/ })
+    await screen.findByRole('heading', { name: /Step 4 of 6: What the package holds/ })
     const table = screen.getByRole('table')
     expect(table.textContent).toContain('SOC 2 CC6.1')
     expect(table.textContent).toContain('mfa_enforcement, pam_secrets')
@@ -188,7 +216,7 @@ describe('hosted mode: the MFA step-up keeps the period, the acknowledgement and
     await waitFor(() => expect(readPendingStepUp()).not.toBeNull())
     const pending = readPendingStepUp()
     expect(pending).toMatchObject({ kind: 'evidence_package', environmentId: 'env-1', gapsAcknowledged: true, period: { start: expect.any(String), end: expect.any(String) } })
-    expect(prepareEvidencePackage).toHaveBeenCalledWith('dev', expect.any(Object), true, 'env-1')
+    expect(prepareEvidencePackage).toHaveBeenCalledWith('dev', expect.any(Object), true, 'env-1', 'soc2')
     expect(fetchEvidencePackage).not.toHaveBeenCalled()
   })
 
@@ -201,8 +229,8 @@ describe('hosted mode: the MFA step-up keeps the period, the acknowledgement and
 
   it('when the save did not start a build, the page reopens at the coverage check with the same period and the acknowledgement kept', async () => {
     renderWithClient(<EvidencePackage resume={{ environmentId: 'env-1', period: COV.period, gapsAcknowledged: true, error: 'This approval was already used or abandoned.' }} />)
-    await screen.findByText(/Coverage: 97.8% of 92 days/)
-    expect(checkEvidencePackage).toHaveBeenCalledWith('dev', COV.period, 'env-1')
+    await screen.findByText(/Days the archive read: 90 of 92 days/)
+    expect(checkEvidencePackage).toHaveBeenCalledWith('dev', COV.period, 'env-1', 'soc2')
     expect(screen.getByText(/Period 2026-07-01 to 2026-09-30 \(UTC\)/)).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toMatch(/was not built: This approval was already used or abandoned/)
   })
@@ -217,7 +245,7 @@ describe('hosted mode: the MFA step-up keeps the period, the acknowledgement and
     rerender(<EvidencePackage resume={null} onResumeConsumed={consumed} />)         // App cleared it
     expect(checkEvidencePackage).not.toHaveBeenCalled()
     release(env())
-    await screen.findByText(/Coverage: 97.8% of 92 days/)
+    await screen.findByText(/Days the archive read: 90 of 92 days/)
     expect(checkEvidencePackage).toHaveBeenCalledTimes(1)
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true)     // the acknowledgement came back too
   })
