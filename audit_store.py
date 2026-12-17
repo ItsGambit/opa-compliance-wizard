@@ -1469,6 +1469,30 @@ def _migration_017_system_log_read_through(conn):
         conn.execute("ALTER TABLE sync_state ADD COLUMN read_through TEXT")
 
 
+# 5.71.0: the event types this archive kept as curated from a later date than the archive's own start, and when. The 5.65.0 policy and rule types
+# take their date from Change history's own record (history_settings.curated_since); the revocation type is dated by the first start of 5.71.0.
+_KEPT_SINCE_5650_TYPES = ("policy.lifecycle.update", "policy.lifecycle.delete", "policy.lifecycle.activate", "policy.lifecycle.deactivate",
+                          "policy.lifecycle.overwrite", "policy.rule.delete", "policy.rule.activate", "policy.rule.deactivate")
+KEPT_SINCE_REVOKE_TYPE = "user.account.privilege.revoke"
+
+
+def _migration_018_curated_type_since(conn):
+    """5.71.0: when this server first kept each later-added curated event type, so a sheet can say "kept since" and warn that a zero before that date
+    shows nothing. One new table the previous release ignores (a code rollback is safe). It is filled here, at the first start of this version, for the
+    environments that exist then: the revocation type with the time of the upgrade, and the 5.65.0 types from Change history's curated_since. An
+    environment with no row for a type was started with it kept ("the archive began")."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS curated_type_since (
+        environment_id TEXT NOT NULL, event_type TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (environment_id, event_type))""")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    envs = [r[0] for r in conn.execute("SELECT environment_id FROM sync_state UNION SELECT DISTINCT environment_id FROM events")]
+    for env in envs:
+        conn.execute("INSERT OR IGNORE INTO curated_type_since (environment_id, event_type, since) VALUES (?, ?, ?)", (env, KEPT_SINCE_REVOKE_TYPE, now))
+        row = conn.execute("SELECT curated_since FROM history_settings WHERE environment_id = ?", (env,)).fetchone()
+        if row and row[0]:
+            for t in _KEPT_SINCE_5650_TYPES:
+                conn.execute("INSERT OR IGNORE INTO curated_type_since (environment_id, event_type, since) VALUES (?, ?, ?)", (env, t, row[0]))
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1487,6 +1511,7 @@ MIGRATIONS = {
     15: _migration_015_heat_map_rollup,
     16: _migration_016_change_history,
     17: _migration_017_system_log_read_through,
+    18: _migration_018_curated_type_since,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -3964,7 +3989,7 @@ def list_orphaned_archives():
 
 # Every table holding one environment's archive, in purge order (children first).
 ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history",
-                  "history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings")
+                  "history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings", "curated_type_since")
 
 
 def archive_has_rows(environment_id):
