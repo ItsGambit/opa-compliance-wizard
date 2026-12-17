@@ -21,21 +21,21 @@ function groupings(framework: 'soc2' | 'iso27001_2022' | 'sox_itgc', over: Parti
   const sox = framework === 'sox_itgc'
   return {
     framework: { id: framework, name: 'N', short: 'S', item_word: sox ? 'objective' : 'control', cite: '{id}' },
-    period: { start: '2026-09-17', end: '2026-12-16' }, has_coverage: true, scope: SCOPE, data_as_of: '2026-12-16T02:00:00.000Z', label: T.label, disclaimer: T.disclaimer,
+    period: { start: '2026-09-17', end: '2026-12-16' }, has_coverage: true, scope: SCOPE, data_as_of: '2026-12-16T02:00:00.000Z', coverage: { sentence: 'Days the archive read: 88 of 91 days.', gap_days: 3, data_as_of: '2026-12-16T02:00:00.000Z', text: 'Days the archive read: 88 of 91 days. Gap days: 3. Data as of 2026-12-16 02:00:00 UTC.' }, label: T.label, disclaimer: T.disclaimer,
     notes: FRAMEWORKS.frameworks.find(f => f.id === framework)!.note, repeat_note: T.repeat_note, zero_rows: T.zero_rows, no_report: T.no_report, objective_prefix: T.sox_objective_prefix,
     archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 },
     areas: sox ? [
       { id: 'APD', name: 'Access to programs and data', items: [
-        { id: 'APD-2', cite: 'SOX ITGC APD-2', label: 'Access is removed or reduced promptly', area: 'APD', area_name: 'Access to programs and data',
+        { id: 'APD-2', cite: 'SOX ITGC APD-2', label: 'Access is removed or reduced promptly', display_label: `${T.sox_objective_prefix} Access is removed or reduced promptly`, area: 'APD', area_name: 'Access to programs and data',
           reports: [{ key: 'provisioning', label: 'Provisioning', relation: 'Partly related', confidence: 'medium', rows: 12, rationale: 'Deactivation events.', limits: ['Okta accounts only.'], known_limits: [] },
                     { key: 'role_group_changes', label: 'Role/Group Changes', relation: 'Partly related', confidence: 'medium', rows: 0, rationale: 'Adds and removes.', limits: [], known_limits: [] }], evidence: [], no_report: null },
-        { id: 'APD-4', cite: 'SOX ITGC APD-4', label: 'Access is reviewed at set intervals', area: 'APD', area_name: 'Access to programs and data', reports: [], evidence: [], no_report: 'OCW does not record access reviews or their sign-off.' },
+        { id: 'APD-4', cite: 'SOX ITGC APD-4', label: 'Access is reviewed at set intervals', display_label: `${T.sox_objective_prefix} Access is reviewed at set intervals`, area: 'APD', area_name: 'Access to programs and data', reports: [], evidence: [], no_report: 'OCW does not record access reviews or their sign-off.' },
       ] },
     ] : [
       { id: '8', name: 'Annex A, section 8', items: [
-        { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
+        { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', display_label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
           evidence: [{ source: 'archive', title: 'The archive as a whole', rows: 1200, text: 'unused', relation: 'Partly related', confidence: 'medium', rationale: 'The archive keeps a copy.', limits: ['The chain is unkeyed.'] }] },
-        { id: '8.9', cite: 'ISO/IEC 27001:2022, Annex A, 8.9', label: 'Logged changes', area: '8', area_name: 'Annex A, section 8', reports: [],
+        { id: '8.9', cite: 'ISO/IEC 27001:2022, Annex A, 8.9', label: 'Logged changes', display_label: 'Logged changes', area: '8', area_name: 'Annex A, section 8', reports: [],
           evidence: [{ source: 'change_history', title: 'Change history', rows: 7, text: 'Changes seen in period: 7', relation: 'Loosely to partly related', confidence: 'low_medium', rationale: 'Sealed snapshots.', limits: ['Okta policies only.'] }], no_report: null },
       ] },
     ],
@@ -78,8 +78,8 @@ describe('FrameworkGroupings', () => {
     vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc'))
     show('sox_itgc')
     await screen.findByRole('heading', { level: 2, name: 'Access to programs and data' })
-    expect(screen.getByText(T.no_report)).toBeTruthy()
     expect(screen.getByText('OCW does not record access reviews or their sign-off.')).toBeTruthy()
+    expect(screen.queryByText(T.no_report)).toBeNull()                 // the item's own reason, never the generic wording beside it
     expect(screen.getAllByText(T.zero_rows).length).toBe(1)
     expect(screen.getByRole('heading', { level: 2, name: 'Reports with no proposed SOX objective' })).toBeTruthy()
     expect(screen.getByText(/A reason\./)).toBeTruthy()
@@ -117,6 +117,53 @@ describe('FrameworkGroupings', () => {
     vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc', { has_coverage: false, areas: [] }))
     show('sox_itgc')
     expect(await screen.findByText('The archive holds no events for this period. Groupings appear after a sync covers it.')).toBeTruthy()
+  })
+
+  it('under the scope badge it shows the coverage statement the disclaimer points at', async () => {
+    vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc'))
+    show('sox_itgc')
+    const line = await screen.findByTestId('grouping-coverage')
+    expect(line.textContent).toBe('Coverage statement. Days the archive read: 88 of 91 days. Gap days: 3. Data as of 2026-12-16 02:00:00 UTC.')
+  })
+
+  it('Change in Settings is offered only when the page is given a way to open Settings (administrators)', async () => {
+    vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc'))
+    const { unmount } = show('sox_itgc')
+    await screen.findByTestId('scope-badge')
+    expect(screen.queryByRole('button', { name: 'Change in Settings' })).toBeNull()
+    unmount()
+    const open = vi.fn()
+    show('sox_itgc', { onOpenSettings: open })
+    fireEvent.click(await screen.findByRole('button', { name: 'Change in Settings' }))
+    expect(open).toHaveBeenCalled()
+  })
+
+  it('with no coverage the exports are off with the reason, and the icon is information, not a warning', async () => {
+    vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc', { has_coverage: false, areas: [] }))
+    const { container } = show('sox_itgc')
+    await screen.findByText('The archive holds no events for this period. Groupings appear after a sync covers it.')
+    for (const name of ['Export Markdown', 'Export CSV']) {
+      const b = screen.getByRole('button', { name }) as HTMLButtonElement
+      expect(b.disabled).toBe(true)
+      expect(b.title).toBe('No events in this period to export')
+    }
+    expect(container.querySelector('.lucide-info')).toBeTruthy()
+    expect(container.querySelector('.lucide-triangle-alert, .lucide-alert-triangle')).toBeNull()
+  })
+
+  it('a narrow screen stacks each report as a short list with its count and reason, instead of a table that scrolls sideways', async () => {
+    vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc'))
+    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    try {
+      show('sox_itgc')
+      const list = await screen.findByRole('list', { name: 'Reports under SOX ITGC APD-2' })
+      expect(screen.queryByRole('table', { name: 'Reports under SOX ITGC APD-2' })).toBeNull()
+      const first = within(list).getAllByRole('listitem')[0]
+      expect(within(first).getByText('Rows in period')).toBeTruthy()
+      expect(within(first).getByText('Why it relates')).toBeTruthy()
+      expect(first.textContent).toContain('12')
+      expect(first.textContent).toContain('Deactivation events.')
+    } finally { spy.mockRestore() }
   })
 
   it('a failed read is an error with Retry', async () => {

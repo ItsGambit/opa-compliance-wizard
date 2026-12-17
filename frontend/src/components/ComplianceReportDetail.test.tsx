@@ -1,6 +1,6 @@
 /** Review finding 9: an invalid range says so; it does not show the old
  * rows as "loading" forever. */
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchFrameworks, fetchReportCsv, fetchReportSheet, fetchReportZip, runReport } from '../api/client'
 import { FRAMEWORKS, SHEET } from '../test/frameworksFixtures'
@@ -50,17 +50,22 @@ describe('ComplianceReportDetail', () => {
     expect(await screen.findByTestId('report-disclaimer')).toBeTruthy()
   })
 
-  it('shows each framework with its Relation in the accessible name, the reason a framework is not mapped, and the disclaimer and notes', async () => {
+  it('shows each id beside its own Relation word, in the framework\'s own item order, the reason a framework is not mapped, and the disclaimer and notes', async () => {
     vi.mocked(runReport).mockResolvedValue({ rows: [], total: 0, truncated: false } as never)
     const mapped = {
       ...def, key: 'device_management',
       controls: [{ framework: 'soc2', id: 'CC6.1', status: 'proposed', confidence: 'low', rationale: 'Device events.', limits: ['Not a roster.'] },
+                 { framework: 'iso27001_2022', id: '8.16', status: 'proposed', confidence: 'low', rationale: 'Monitoring.', limits: [] },
                  { framework: 'iso27001_2022', id: '5.16', status: 'proposed', confidence: 'medium', rationale: 'Account events.', limits: [] }],
       not_mapped: [{ framework: 'sox_itgc', reason: 'Device enrollment relates only weakly to access to in-scope systems.' }], mapping_status: 'proposed',
     } as ComplianceReportDef
     renderWithClient(<ComplianceReportDetail def={mapped} environment="dev" onBack={() => {}} />)
-    expect(await screen.findByLabelText('5.16, Partly related')).toBeTruthy()
-    expect(screen.getByLabelText('CC6.1, Loosely related')).toBeTruthy()
+    await screen.findByTestId('mapping-iso27001_2022')
+    await screen.findByTestId('report-disclaimer')                                                   // the framework data has arrived
+    const chips = (id: string) => within(screen.getByTestId(`mapping-${id}`)).getAllByTestId('mapping-chip').map(c => c.textContent)
+    expect(chips('iso27001_2022')).toEqual(['5.16·Partly related', '8.16·Loosely related'])      // each id with its own word; the catalogue's order, not the server's
+    expect(chips('soc2')).toEqual(['CC6.1·Loosely related'])
+    expect(screen.queryByLabelText(/5\.16, /)).toBeNull()                                          // no name that only some readers get
     expect(screen.getByTestId('mapping-sox_itgc').textContent).toContain('Not mapped. Device enrollment relates only weakly')
     expect((await screen.findByTestId('report-disclaimer')).textContent).toBe(FRAMEWORKS.texts.disclaimer)
     fireEvent.click(screen.getByText('About these groupings'))
@@ -103,6 +108,30 @@ describe('ComplianceReportDetail', () => {
     const [sections] = vi.mocked(exportSections).mock.calls[0]
     expect(sections.map(x => x.title)).toEqual(['MFA', 'How this report was produced'])
     expect(sections[1].rows.some(r => r.Item === 'Statement' && r.Detail.includes('does not state that the listing is complete'))).toBe(true)
+  })
+
+  it('has no CC6 badge on the title, and puts "How this report was produced" before the date range and the table', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
+    const mapped = { ...def, controls: [{ framework: 'soc2', id: 'CC6.2', status: 'proposed', confidence: 'medium' }], mapping_status: 'proposed' } as ComplianceReportDef
+    const { container } = renderWithClient(<ComplianceReportDetail def={mapped} environment="dev" onBack={() => {}} />)
+    const sheet = await screen.findByTestId('report-sheet')
+    await screen.findByText('alice')
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('MFA')
+    const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(screen.getByTestId('mapped-controls'), sheet)).toBe(true)
+    expect(after(sheet, screen.getByLabelText('From (UTC day)'))).toBe(true)
+    expect(after(sheet, container.querySelector('table')!)).toBe(true)
+  })
+
+  it('the sheet shows times as UTC text and its sub-headings are third level', async () => {
+    vi.mocked(runReport).mockResolvedValue({ rows: [], total: 0, truncated: false } as never)
+    renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+    const section = await screen.findByTestId('report-sheet')
+    await waitFor(() => expect(section.textContent).toContain('2026-10-01 00:00:00 UTC to 2026-12-01 00:00:00 UTC'))
+    expect(section.textContent).toContain('Data as of 2026-12-16 02:00:00 UTC.')
+    expect(section.textContent).not.toContain('2026-10-01T00:00:00.000Z')
+    expect(within(section).getAllByRole('heading', { level: 3 }).map(h => h.textContent)).toEqual(['Seals', 'What each column comes from', 'Repeat the count at the source'])
+    expect(within(section).queryAllByRole('heading', { level: 4 })).toHaveLength(0)
   })
 
   it('shows the methodology under "How this is calculated" and the known limits in view', () => {
@@ -175,6 +204,50 @@ describe('ComplianceReportDetail', () => {
       const [sections, format] = vi.mocked(exportSections).mock.calls[0]
       expect(format).toBe('md')
       expect(sections[0].title).toBe('MFA (newest 1 of 4,812 events in the range)')
+    })
+
+    it('a Markdown file that holds the whole selection says it holds all the rows and that no other filter applies', async () => {
+      vi.mocked(runReport).mockResolvedValue({ rows: [row, { ...row, uuid: 'u2', user: 'bob' }, { ...row, uuid: 'u3', user: 'carol' }], total: 3, truncated: false } as never)
+      renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+      await screen.findByText('alice')
+      await waitFor(() => expect(screen.getByTestId('report-sheet').textContent).toContain('Published between'))
+      fireEvent.click(screen.getByRole('button', { name: /Markdown/ }))
+      const [sections] = vi.mocked(exportSections).mock.calls[0]
+      const rows = Object.fromEntries(sections[1].rows.map(r => [r.Item, r.Detail]))
+      expect(rows.Rows).toBe('3 rows for the period. This file holds all 3 rows.')
+      expect(rows.Selection).toContain('No other filter: every outcome, every actor, every target.')
+    })
+
+    it('a filtered Markdown file states the filter and the rows it holds, and never says "no other filter", "all N rows" or "the table on screen"', async () => {
+      const second = { ...row, uuid: 'u2', user: 'bob' }
+      vi.mocked(runReport).mockResolvedValue({ rows: [row, second, { ...row, uuid: 'u3', user: 'carol' }], total: 3, truncated: false } as never)
+      renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+      await screen.findByText('alice')
+      await waitFor(() => expect(screen.getByTestId('report-sheet').textContent).toContain('Published between'))
+      fireEvent.change(screen.getByLabelText(/^Filter by user/i), { target: { value: 'alice' } })
+      await waitFor(() => expect(screen.queryByText('bob')).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: /Markdown/ }))
+      const [sections] = vi.mocked(exportSections).mock.calls[0]
+      const rows = Object.fromEntries(sections[1].rows.map(r => [r.Item, r.Detail]))
+      expect(rows.Rows).toBe('This file holds 1 row: the rows on screen after the table filters. The selection above describes all 3 rows of the period. Use Export CSV and sheet (zip) for every row.')
+      expect(rows.Selection).toContain('Table filters on screen, applied to the rows below: User: "alice".')
+      expect(rows['About the counts']).toBe('The counts below are for all 3 rows of the period, not for this file.')
+      const all = JSON.stringify(sections[1].rows)
+      expect(all).not.toMatch(/No other filter|holds all|the table on screen|The table on screen/i)
+    })
+
+    it('a capped Markdown file says it holds the newest rows on screen, not every row', async () => {
+      vi.mocked(fetchReportSheet).mockResolvedValue({ ...SHEET, counts: { ...SHEET.counts, total: 4812 } })
+      vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 4812, truncated: true } as never)
+      renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+      await screen.findByText('alice')
+      await waitFor(() => expect(screen.getByTestId('report-sheet').textContent).toContain('Published between'))
+      fireEvent.click(screen.getByRole('button', { name: /Markdown/ }))
+      const [sections] = vi.mocked(exportSections).mock.calls[0]
+      const rows = Object.fromEntries(sections[1].rows.map(r => [r.Item, r.Detail]))
+      expect(rows.Rows).toContain('This file holds 1 row: the newest rows on screen.')
+      expect(rows.Rows).toContain('describes all 4,812 rows of the period')
+      expect(rows.Selection).not.toContain('No other filter')
     })
 
     it('no capped-list CSV path is left: the page never writes a CSV from its own rows', async () => {

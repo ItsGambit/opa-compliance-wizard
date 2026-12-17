@@ -2,11 +2,10 @@ import { useMemo, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useFrameworks, useReport, useReportSheet } from '../api/hooks'
 import { useReportDateRange } from '../hooks/useReportDateRange'
-import type { ComplianceReportDef, ComplianceReportRow } from '../types'
+import type { ComplianceReportDef, ComplianceReportRow, FrameworkId } from '../types'
 import { DateRangeFields } from './DateRangeFields'
-import { Badge } from './ui/Badge'
 import { PageHeader } from './ui/PageHeader'
-import { mappingsOf, relationLabel, RELATION_WORD } from '../utils/frameworks'
+import { frameworkOf, mappingsOf, RELATION_WORD } from '../utils/frameworks'
 import { ReportExportButtons } from './ReportExportButtons'
 import { ReportSheetSection } from './ReportSheet'
 import { ScopeBadge } from './ScopeBadge'
@@ -20,12 +19,10 @@ interface Props {
   initialRange?: { from: string; to: string } | null
 }
 
-const CONTROL_LABEL: Record<string, string> = { CC6: 'CC6', CC7: 'CC7', CC8: 'CC8' }
-
 const FRAMEWORK_LABEL: Record<string, string> = { soc2: 'SOC 2', iso27001_2022: 'ISO/IEC 27001:2022', sox_itgc: 'SOX ITGC' }
 const PROPOSED_LABEL = 'Proposed mapping, not reviewed by an auditor'
 
-/** The mappings of this report under each framework, in text. Each id carries its Relation in its accessible name; a framework with no proposal says why. */
+/** The mappings of this report under each framework, in text. Each id sits beside its own Relation word, in the framework's item order; a framework with no proposal says why. */
 function MappedControls({ def }: { def: ComplianceReportDef }) {
   const { data: frameworks } = useFrameworks()
   const controls = def.controls ?? []
@@ -38,16 +35,18 @@ function MappedControls({ def }: { def: ComplianceReportDef }) {
       <div className="flex flex-col gap-1">
         <span className="font-medium text-text">{reviewed ? 'Auditor-reviewed mapping' : label}</span>
         {ids.map(fid => {
-          const mapped = mappingsOf(def, fid)
+          const mapped = mappingsOf(def, fid, frameworkOf(frameworks, fid as FrameworkId))
           const nm = (def.not_mapped ?? []).find(n => n.framework === fid)
           if (!mapped.length && !nm) return null
           return (
             <div key={fid} className="flex flex-wrap items-center gap-1.5" data-testid={`mapping-${fid}`}>
               <span className="font-medium text-text-dim">{FRAMEWORK_LABEL[fid]}:</span>
               {mapped.map(c => (
-                <span key={c.id} aria-label={relationLabel(c)} className="font-mono text-xs border border-border rounded px-1.5 py-0.5">{c.id}</span>
+                <span key={c.id} data-testid="mapping-chip" className="inline-flex items-baseline gap-1 rounded border border-border px-1.5 py-0.5 text-xs">
+                  <span className="font-mono">{c.id}</span>
+                  {c.confidence && <><span aria-hidden="true">·</span><span>{RELATION_WORD[c.confidence]}</span></>}
+                </span>
               ))}
-              {mapped.length > 0 && <span>{[...new Set(mapped.map(c => c.confidence && RELATION_WORD[c.confidence]).filter(Boolean))].join(', ')}</span>}
               {!mapped.length && nm && <span>Not mapped. {nm.reason}</span>}
             </div>
           )
@@ -64,7 +63,7 @@ function MappedControls({ def }: { def: ComplianceReportDef }) {
       <details>
         <summary className="cursor-pointer">Why these items, and what each cannot show</summary>
         <ul className="mt-1.5 m-0 list-disc pl-5">
-          {controls.map(c => (
+          {ids.flatMap(fid => mappingsOf(def, fid, frameworkOf(frameworks, fid as FrameworkId))).map(c => (
             <li key={`${c.framework}:${c.id}`}>
               <span className="font-medium text-text-dim">{FRAMEWORK_LABEL[c.framework] ?? c.framework} {c.id}</span>
               {c.confidence ? ` (${RELATION_WORD[c.confidence]})` : ''}: {c.rationale}
@@ -117,6 +116,7 @@ export function ComplianceReportDetail({ def, environment, onBack, initialRange 
   // convention this table always had, now just reported back up via this
   // callback since the filter state itself moved into ReportRowsTable.
   const [filteredRows, setFilteredRows] = useState<ComplianceReportRow[]>(rows)
+  const [tableFilters, setTableFilters] = useState<string[]>([])
 
   return (
     <div className="flex flex-col gap-4">
@@ -126,18 +126,20 @@ export function ComplianceReportDetail({ def, environment, onBack, initialRange 
         </button>
         <ReportExportButtons
           environment={environment} reportKey={def.key} reportLabel={def.label} range={dateRange.range}
-          rows={rows} filteredRows={filteredRows} total={data?.total} truncated={data?.truncated} sheet={sheetQuery.data}
+          rows={rows} filteredRows={filteredRows} tableFilters={tableFilters} total={data?.total} truncated={data?.truncated} sheet={sheetQuery.data}
           disabledReason={isPlaceholderData ? 'Loading the new date range…' : isError ? 'The report did not load' : undefined}
         />
       </div>
 
       <PageHeader
         group="Evidence › Compliance Reports"
-        title={<>{def.label} <Badge tone="info">{CONTROL_LABEL[def.control] ?? def.control}</Badge></>}
+        title={def.label}
         subtitle={def.description}
       />
       {sheetQuery.data && <div><ScopeBadge id="detail-scope" scope={sheetQuery.data.coverage.scope.kind} /></div>}
       <MappedControls def={def} />
+
+      <ReportSheetSection q={sheetQuery} />
 
       <DateRangeFields range={dateRange} idPrefix={`report-${def.key}`} />
 
@@ -149,13 +151,11 @@ export function ComplianceReportDetail({ def, environment, onBack, initialRange 
         retrying={isFetching}
         stale={isPlaceholderData}
         emptyMessage={dateRange.error ? 'Fix the date range to see events.' : 'No events found in this date range.'}
-        onFilteredRowsChange={setFilteredRows}
+        onFilteredRowsChange={(r, f) => { setFilteredRows(r); setTableFilters(f) }}
         total={data?.total}
         truncated={data?.truncated}
         completeCsvAbove
       />
-
-      <ReportSheetSection q={sheetQuery} />
     </div>
   )
 }

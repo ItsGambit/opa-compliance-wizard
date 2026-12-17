@@ -420,7 +420,7 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'groupings' && (
             <FrameworkGroupings framework={asFramework(route.framework)} initialRange={route.reportRange ?? null}
               onChange={(framework, range) => navigate({ tab: 'reports', reportsSubTab: 'groupings', framework: framework === 'soc2' ? null : framework, reportRange: range })}
-              onOpenReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })} onOpenSettings={() => openSettings('environments')} />
+              onOpenReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })} onOpenSettings={canAdmin && environments?.active_id ? () => openSettings('environments', environments.active_id!) : undefined} />
           )}
           {activeTab === 'reports' && reportsSubTab === 'evidence_package' && (
             <EvidencePackage resume={evidenceResume} onResumeConsumed={() => setEvidenceResume(null)} />

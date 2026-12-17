@@ -1,5 +1,5 @@
 /** 5.53.0: the Evidence package page, step by step, and the MFA round trip that keeps the period and the acknowledgement. */
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkEvidencePackage, fetchEnvironments, fetchEvidencePackage, fetchFrameworks, prepareEvidencePackage } from '../api/client'
 import { FRAMEWORKS } from '../test/frameworksFixtures'
@@ -122,7 +122,7 @@ describe('the steps', () => {
     const iso: EvidenceCoverage = { ...NO_GAPS, framework: 'iso27001_2022', controls: [
       { framework: 'iso27001_2022', control_id: '5.15', label: 'Logged changes to Okta policies', relations: ['Partly related'], mapping_status: 'proposed', reports: ['policy_modifications'], rows: 4, status: 'events_present' }] ,
       groupings: { archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 }, no_report: 'No OCW report for this item.', areas: [{ id: '8', name: 'Annex A, section 8', items: [
-        { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
+        { id: '8.15', cite: 'ISO/IEC 27001:2022, Annex A, 8.15', label: 'The archive itself', display_label: 'The archive itself', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
           evidence: [{ source: 'archive', title: 'The archive as a whole', rows: 1200, text: 'x', relation: 'Partly related', confidence: 'medium', rationale: 'r', limits: [] }] }] }] } as never }
     vi.mocked(checkEvidencePackage).mockResolvedValue(iso)
     renderWithClient(<EvidencePackage />)
@@ -133,9 +133,46 @@ describe('the steps', () => {
     expect(vi.mocked(checkEvidencePackage).mock.calls[0][3]).toBe('iso27001_2022')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     await screen.findByRole('heading', { name: /Step 4 of 6: What the package holds/ })
-    expect(screen.getByRole('table').textContent).toContain('ISO/IEC 27001:2022, Annex A, 5.15')
+    expect(screen.getByRole('table').textContent).toContain('ISO/IEC 27001:2022, Annex A, 8.15')
     expect(screen.getByText(/per control, in the framework's own order/)).toBeTruthy()
-    expect(screen.getByTestId('ep-also').textContent).toContain('The archive as a whole')
+    expect(screen.getByRole('table').textContent).toContain('The archive as a whole')
+    expect(screen.getByRole('table').textContent).toContain('1,200 events stored')
+  })
+
+  it('step 4 gives one row per item and report, each with its own relation and rows, SOX objectives with their prefix, and items with no report with their own reason', async () => {
+    const T = FRAMEWORKS.texts
+    const report = (key: string, label: string, relation: string, rows: number) => ({ key, label, relation, confidence: 'medium', rows, rationale: 'r', limits: [], known_limits: [] })
+    const sox: EvidenceCoverage = { ...NO_GAPS, framework: 'sox_itgc', controls: [], groupings: { archive: { events: 5, sealed_when_read: 5, sealed_later: 0, not_sealed: 0 }, no_report: T.no_report, areas: [{ id: 'APD', name: 'Access to programs and data', items: [
+      { id: 'APD-2', cite: 'SOX ITGC APD-2', label: 'Access is removed promptly', display_label: `${T.sox_objective_prefix} Access is removed promptly`, area: 'APD', area_name: 'Access to programs and data', evidence: [], no_report: null,
+        reports: [report('provisioning', 'Provisioning', 'Closely related', 144), report('ad_sync_activity', 'AD Sync Activity', 'Loosely related', 0)] },
+      { id: 'APD-4', cite: 'SOX ITGC APD-4', label: 'Access is reviewed', display_label: `${T.sox_objective_prefix} Access is reviewed`, area: 'APD', area_name: 'Access to programs and data', reports: [], evidence: [], no_report: 'OCW does not record access reviews or their sign-off.' },
+    ] }] } as never }
+    vi.mocked(checkEvidencePackage).mockResolvedValue(sox)
+    renderWithClient(<EvidencePackage />)
+    fireEvent.click(await screen.findByRole('radio', { name: /SOX ITGC/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Check coverage' }))
+    await screen.findByText(/Days the archive read/)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByRole('heading', { name: /Step 4 of 6: What the package holds/ })
+    const table = screen.getByRole('table')
+    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['Item', 'Report', 'Relation', 'Rows in period', 'Mapping'])
+    const row = (name: string) => within(table).getByText(name).closest('tr')!
+    expect(Array.from(row('Provisioning').querySelectorAll('td')).map(c => c.textContent)).toEqual(['Provisioning', 'Closely related', '144', 'Proposed'])
+    expect(Array.from(row('AD Sync Activity').querySelectorAll('td')).map(c => c.textContent)).toEqual(['AD Sync Activity', 'Loosely related', '0 (none in the period)', 'Proposed'])
+    const rowgroups = within(table).getAllByRole('rowheader')
+    expect(rowgroups.map(r => r.textContent)).toEqual([`SOX ITGC APD-2${T.sox_objective_prefix} Access is removed promptly`, `SOX ITGC APD-4${T.sox_objective_prefix} Access is reviewed`])
+    expect(table.textContent).toContain('OCW does not record access reviews or their sign-off.')
+    expect(table.textContent).not.toContain(T.no_report)
+    expect(table.textContent).not.toContain('Closely related, Loosely related')                    // a relation always sits beside its own report
+    expect(screen.queryByTestId('ep-also')).toBeNull()
+  })
+
+  it('step 1 names each grouping as proposed once and repeats no sentence under every option', async () => {
+    renderWithClient(<EvidencePackage />)
+    await screen.findByRole('radio', { name: /SOX ITGC/ })
+    expect(screen.getAllByText('Proposed mapping')).toHaveLength(3)
+    expect(screen.queryByText(/The grouping is suggested by this project/)).toBeNull()
   })
 
   it('step 4 previews the control matrix with the proposed label', async () => {

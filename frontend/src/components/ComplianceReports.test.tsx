@@ -242,7 +242,8 @@ describe('Framework picker on the reports list (5.71.0)', () => {
     expect(screen.getByRole('columnheader', { name: 'Annex A' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /Annex A, section 5/ })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /Annex A, section 8/ })).toBeTruthy()
-    expect(screen.getByLabelText('5.16, Closely related')).toBeTruthy()
+    const chip = screen.getByText('5.16').parentElement!
+    expect(chip.textContent).toBe('5.16, Closely related')                  // the word is text a screen reader reads, in the list as on the page
     expect(screen.getAllByText('Not mapped').length).toBe(1)
     expect(screen.getByText('No ISO control proposed in this release.')).toBeTruthy()
     fireEvent.click(screen.getByRole('tab', { name: /Annex A, section 8/ }))

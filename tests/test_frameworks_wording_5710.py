@@ -113,3 +113,10 @@ def test_every_hedge_and_claim_pattern_also_holds_in_the_frontend_fixture_texts(
         text = fh.read()
     for pat in (cp.CLAIM_WORDS, cp.NEW_PHRASES, cp.GUESS_WORDS):
         assert not pat.search(text), pat.search(text).group(0)
+
+
+def test_the_apps_footer_and_about_line_carries_the_catalogues_non_affiliation_sentence():
+    """Review R1 (Fable L7): the screens' own line names the same bodies as every page above it."""
+    cat = json.load(open(os.path.join(ROOT, "server", "control_catalogue.json"), encoding="utf-8"))
+    with open(os.path.join(ROOT, "frontend/src/utils/brand.ts"), encoding="utf-8") as fh:
+        assert cat["texts"]["non_affiliation"] in " ".join(fh.read().split())

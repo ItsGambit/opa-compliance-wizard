@@ -12,7 +12,7 @@ import { PageHeader } from './ui/PageHeader'
 import { Tabs } from './ui/Tabs'
 import { ViewBar } from './ui/ViewBar'
 import { CRITERIA } from '../utils/route'
-import { FRAMEWORK_OPTIONS, FRAMEWORK_WORDS, areasOf, asFramework, frameworkOf, mappingsOf, relationLabel } from '../utils/frameworks'
+import { FRAMEWORK_OPTIONS, FRAMEWORK_WORDS, RELATION_WORD, areasOf, asFramework, frameworkOf, mappingsOf } from '../utils/frameworks'
 import { GroupingNotes } from './FrameworkGroupings'
 import { pageMeta } from '../utils/pageMeta'
 import { CARD_EXPORT_DAYS, cardExportRange, downloadReportCsv, eventCount } from '../utils/reportExports'
@@ -38,7 +38,7 @@ function familiesOf(def: ComplianceReportDef, framework: FrameworkId, info: Fram
 }
 
 /** One report as a table row. The CSV button is always visible (it used to appear on hover only, which a keyboard or a touch screen never saw). */
-function ReportRow({ def, environment, onClick, framework }: { def: ComplianceReportDef; environment: string | undefined; onClick: () => void; framework: FrameworkId }) {
+function ReportRow({ def, environment, onClick, framework, info }: { def: ComplianceReportDef; environment: string | undefined; onClick: () => void; framework: FrameworkId; info: FrameworkInfo | undefined }) {
   // UI-14 (external review, 2026-10-05): a pending state (no duplicate downloads from impatient clicks) and an error toast (a failed
   // export used to be a silent unhandled rejection).
   // 5.53.0: the file comes from the server (every event of the range, no 1,000-row cut) for the report's default range, the last 90 UTC
@@ -51,7 +51,7 @@ function ReportRow({ def, environment, onClick, framework }: { def: ComplianceRe
     },
     onError: (err: Error) => toast({ title: `Could not export "${def.label}"`, description: err.message, variant: 'error' }),
   })
-  const mapped = mappingsOf(def, framework)
+  const mapped = mappingsOf(def, framework, info)
   const notMapped = (def.not_mapped ?? []).find(n => n.framework === framework)
 
   return (
@@ -62,8 +62,8 @@ function ReportRow({ def, environment, onClick, framework }: { def: ComplianceRe
       <TD>
         {mapped.length > 0 || !def.controls?.length ? (
           <span className="flex flex-wrap gap-1">
-            {(mapped.length ? mapped : criteriaOf(def, framework).map(id => ({ id, framework, status: 'proposed' as const }))).map(m => (
-              <span key={m.id} aria-label={relationLabel(m)}><Badge tone="outline">{m.id}</Badge></span>
+            {(mapped.length ? mapped.map(m => ({ id: m.id, word: m.confidence ? RELATION_WORD[m.confidence] : '' })) : criteriaOf(def, framework).map(id => ({ id, word: '' }))).map(m => (
+              <span key={m.id}><Badge tone="outline">{m.id}</Badge>{m.word && <span className="sr-only">, {m.word}</span>}</span>
             ))}
           </span>
         ) : <span className="text-xs text-text-faint">Not mapped</span>}
@@ -170,7 +170,7 @@ export function ComplianceReports({ selectedReport, initialRange, onSelectReport
       <fieldset className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1 border-0 p-0" data-testid="list-framework">
         <legend className="section-label mb-1 p-0">Framework</legend>
         {FRAMEWORK_OPTIONS.map(o => (
-          <label key={o.id} className="flex items-center gap-1.5 text-sm text-text">
+          <label key={o.id} className="flex items-center gap-1.5 text-sm text-text max-[759px]:min-h-11">
             <input type="radio" name="list-framework" checked={framework === o.id} onChange={() => setFramework(o.id)} /> {o.label}
           </label>
         ))}
@@ -218,7 +218,7 @@ export function ComplianceReports({ selectedReport, initialRange, onSelectReport
                 </thead>
                 <tbody>
                   {shown.map(def => (
-                    <ReportRow key={def.key} def={def} environment={activeEnv} framework={framework} onClick={() => onSelectReport(def.key)} />
+                    <ReportRow key={def.key} def={def} environment={activeEnv} framework={framework} info={info} onClick={() => onSelectReport(def.key)} />
                   ))}
                 </tbody>
               </Table>

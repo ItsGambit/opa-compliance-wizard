@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { AlertTriangle, Download } from 'lucide-react'
+import { Download, Info } from 'lucide-react'
 import { fetchGroupingsFile } from '../api/client'
 import { useEnvironments, useFrameworks, useGroupings } from '../api/hooks'
+import { useContainerNarrow } from '../hooks/useContainerNarrow'
 import { useReportDateRange } from '../hooks/useReportDateRange'
 import { toast } from '../hooks/useToast'
 import type { FrameworkGroupings as Groupings, FrameworkId, GroupingItem } from '../types'
@@ -12,7 +13,6 @@ import { DateRangeFields } from './DateRangeFields'
 import { ErrorNotice } from './ErrorNotice'
 import { ScopeBadge } from './ScopeBadge'
 import { Badge } from './ui/Badge'
-import { Table, TD, TH, TR } from './ui/DataTable'
 
 interface Props {
   framework: FrameworkId
@@ -35,42 +35,69 @@ export function GroupingNotes({ label, disclaimer, notes }: { label: string; dis
   )
 }
 
+/** Below this width the reports under an item stack as small lists: the count and the reason would otherwise sit off-screen to the right. */
+const STACK_BELOW = 680
+const LINK = 'btn-link text-left text-[0.8125rem] font-semibold max-[759px]:inline-flex max-[759px]:min-h-11 max-[759px]:items-center'
+
+function ReportsTable({ item, g, onOpenReport }: { item: GroupingItem; g: Groupings; onOpenReport?: (key: string) => void }) {
+  const { ref, narrow } = useContainerNarrow<HTMLDivElement>(STACK_BELOW)
+  const open = (r: GroupingItem['reports'][number]) => (onOpenReport ? <button type="button" className={LINK} onClick={() => onOpenReport(r.key)}>{r.label}</button> : r.label)
+  return (
+    <div ref={ref}>
+      {narrow ? (
+        <ul aria-label={`Reports under ${item.cite}`} className="m-0 flex list-none flex-col gap-2 p-0">
+          {item.reports.map(r => (
+            <li key={r.key} className="rounded-[var(--radius)] border border-border-sub p-2.5">
+              <dl className="m-0 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-[0.8125rem]">
+                <dt className="text-text-faint">Report</dt><dd className="m-0 min-w-0">{open(r)}</dd>
+                <dt className="text-text-faint">Relation</dt><dd className="m-0">{r.relation}</dd>
+                <dt className="text-text-faint">Rows in period</dt><dd className="m-0 tabular-nums">{r.rows.toLocaleString()}</dd>
+                <dt className="text-text-faint">Why it relates</dt>
+                <dd className="m-0">{r.rationale}{r.rows === 0 && <span className="mt-1 block text-xs text-text-faint">{g.zero_rows}</span>}</dd>
+              </dl>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="overflow-x-auto rounded-[var(--radius)] border border-border bg-bg-card">
+          <table aria-label={`Reports under ${item.cite}`} className="w-full table-fixed border-collapse text-left text-sm text-text-dim" style={{ minWidth: 560 }}>
+            <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '10%' }} /><col style={{ width: '46%' }} /></colgroup>
+            <thead>
+              <tr className="bg-bg-subtle text-[0.8125rem] font-semibold text-text-faint">
+                <th scope="col" className="px-3.5 py-2.5 text-left">Report</th><th scope="col" className="px-3.5 py-2.5 text-left">Relation</th>
+                <th scope="col" className="px-3.5 py-2.5 text-right">Rows in period</th><th scope="col" className="px-3.5 py-2.5 text-left">Why it relates</th>
+              </tr>
+            </thead>
+            <tbody>
+              {item.reports.map(r => (
+                <tr key={r.key} className="border-t border-border-sub align-top">
+                  <td className="px-3.5 py-3">{open(r)}</td>
+                  <td className="px-3.5 py-3">{r.relation}</td>
+                  <td className="px-3.5 py-3 text-right tabular-nums">{r.rows.toLocaleString()}</td>
+                  <td className="px-3.5 py-3">
+                    <span className="text-[0.8125rem]">{r.rationale}</span>
+                    {r.rows === 0 && <span className="mt-1 block text-xs text-text-faint">{g.zero_rows}</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ItemBlock({ item, g, onOpenReport }: { item: GroupingItem; g: Groupings; onOpenReport?: (key: string) => void }) {
-  const sox = g.framework.id === 'sox_itgc'
   const limits = [...item.reports.flatMap(r => r.limits.map(l => ({ who: r.label, text: l }))), ...item.evidence.flatMap(e => e.limits.map(l => ({ who: e.title, text: l })))]
   return (
     <section className="card flex flex-col gap-2 p-3" aria-labelledby={`item-${item.id}`}>
       <h3 id={`item-${item.id}`} className="m-0 text-sm font-semibold text-text">
-        {item.cite}{': '}
-        {sox && <span className="font-normal text-text-dim">{g.objective_prefix} </span>}
-        <span className="font-normal">{item.label}</span>
+        {item.cite}{': '}<span className="font-normal">{item.display_label}</span>
       </h3>
-      {item.no_report && (
-        <div className="text-[0.8125rem] text-text-dim">
-          <p className="m-0 font-medium text-text">{g.no_report}</p>
-          <p className="m-0">{item.no_report}</p>
-        </div>
-      )}
-      {item.reports.length > 0 && (
-        <Table aria-label={`Reports under ${item.cite}`} compact="scroll" minWidth={640}>
-          <thead><tr><TH keep scope="col">Report</TH><TH scope="col">Relation</TH><TH scope="col" align="right">Rows in period</TH><TH scope="col">Why it relates</TH></tr></thead>
-          <tbody>
-            {item.reports.map(r => (
-              <TR key={r.key}>
-                <TD keep>
-                  {onOpenReport ? <button type="button" className="btn-link text-left text-[0.8125rem] font-semibold" onClick={() => onOpenReport(r.key)}>{r.label}</button> : r.label}
-                </TD>
-                <TD><span className="inline-block min-w-[9rem]">{r.relation}</span></TD>
-                <TD align="right" num>{r.rows.toLocaleString()}</TD>
-                <TD>
-                  <span className="text-[0.8125rem]">{r.rationale}</span>
-                  {r.rows === 0 && <span className="mt-1 block text-xs text-text-faint">{g.zero_rows}</span>}
-                </TD>
-              </TR>
-            ))}
-          </tbody>
-        </Table>
-      )}
+      {/* The item's own reason; the generic wording is only the fallback for an item that gives none. */}
+      {item.no_report !== null && <p className="m-0 text-[0.8125rem] text-text-dim">{item.no_report || g.no_report}</p>}
+      {item.reports.length > 0 && <ReportsTable item={item} g={g} onOpenReport={onOpenReport} />}
       {item.evidence.map(e => (
         <div key={e.source} className="flex flex-col gap-0.5 text-[0.8125rem]" data-testid={`evidence-${e.source}`}>
           <p className="m-0 font-semibold text-text">{e.title} <span className="font-normal text-text-dim">({e.relation})</span></p>
@@ -92,6 +119,8 @@ function archiveLine(g: Groupings): string {
   const a = g.archive
   return `Events stored in the period: ${a.events.toLocaleString()}. Sealed when read: ${a.sealed_when_read.toLocaleString()}. Sealed later: ${a.sealed_later.toLocaleString()}. Not sealed: ${a.not_sealed.toLocaleString()}.`
 }
+
+const NO_EXPORT = 'No events in this period to export'
 
 /** 5.71.0: the Framework groupings view. Reports grouped under one framework's items, with the rows each holds for the period and what OCW cannot
  * show. It reads the stored archive only (no Okta or OPA call). It never adds rows across items, never shows a percentage, a tick, a cross or a status
@@ -124,19 +153,22 @@ export function FrameworkGroupings({ framework, initialRange, onChange, onOpenRe
         <fieldset className="m-0 flex flex-wrap items-center gap-x-5 gap-y-2 border-0 p-0">
           <legend className="section-label mb-1 p-0">Framework</legend>
           {FRAMEWORK_OPTIONS.map(o => (
-            <label key={o.id} className="flex items-center gap-1.5 text-sm text-text">
+            <label key={o.id} className="flex items-center gap-1.5 text-sm text-text max-[759px]:min-h-11">
               <input type="radio" name="grouping-framework" checked={framework === o.id} onChange={() => pickFramework(o.id)} /> {o.label}
             </label>
           ))}
         </fieldset>
-        <DateRangeFields range={dateRange} idPrefix="groupings" />
+        <DateRangeFields range={dateRange} idPrefix="groupings" bare />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <ScopeBadge id="groupings-scope" scope={g?.scope.kind} onChange={onOpenSettings} />
+          <div className="flex min-w-0 flex-col gap-1">
+            <ScopeBadge id="groupings-scope" scope={g?.scope.kind} onChange={onOpenSettings} />
+            {g && g.has_coverage && <p className="m-0 text-xs tabular-nums text-text-dim" data-testid="grouping-coverage"><span className="font-medium text-text">Coverage statement.</span> {g.coverage.text}</p>}
+          </div>
           <span className="flex flex-wrap gap-1.5">
-            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || !!exportBusy} onClick={() => exportFile.mutate('md')}>
+            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('md')}>
               <Download size={12} aria-hidden="true" /> {exportBusy === 'md' ? 'Exporting…' : 'Export Markdown'}
             </button>
-            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || !!exportBusy} onClick={() => exportFile.mutate('csv')}>
+            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('csv')}>
               <Download size={12} aria-hidden="true" /> {exportBusy === 'csv' ? 'Exporting…' : 'Export CSV'}
             </button>
           </span>
@@ -152,7 +184,7 @@ export function FrameworkGroupings({ framework, initialRange, onChange, onOpenRe
       {noArchive && <p className="text-sm text-text-dim">The archive holds no events for this period. Groupings appear after a sync covers it.</p>}
       {q.isError && !noArchive && <ErrorNotice title="Could not load the groupings" error={q.error} onRetry={() => q.refetch()} retrying={q.isFetching} />}
       {noCoverage && (
-        <p className="flex items-start gap-2 text-sm text-text-dim"><AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+        <p className="flex items-start gap-2 text-sm text-text-dim"><Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           The archive holds no events for this period. Groupings appear after a sync covers it.</p>
       )}
 

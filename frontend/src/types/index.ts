@@ -401,6 +401,8 @@ export interface GroupingReport { key: string; label: string; relation: string; 
 export interface GroupingEvidence { source: 'archive' | 'change_history'; title: string; rows: number; text: string; relation: string; confidence: MappingConfidence; rationale: string; limits: string[] }
 export interface GroupingItem {
   id: string; cite: string; label: string; area: string; area_name: string
+  /** The label every screen and file shows: SOX objectives carry their prefix ("Objective (this project's wording): ..."). */
+  display_label: string
   reports: GroupingReport[]; evidence: GroupingEvidence[]; no_report: string | null
 }
 /** 5.71.0: GET /api/environments/<name>/groupings. Never carries a total across items, a percentage or a status. */
@@ -410,6 +412,8 @@ export interface FrameworkGroupings {
   has_coverage: boolean
   scope: ScopeBadgeInfo
   data_as_of: string | null
+  /** The coverage the disclaimer points at: the sheet's own sentence from the same snapshot. */
+  coverage: { sentence: string; gap_days: number; data_as_of: string | null; text: string }
   label: string
   disclaimer: string
   notes: string[]
@@ -435,6 +439,8 @@ export interface ReportSheet {
     kept_since: Record<string, string | null>; kept_since_lines: string[]; zero_event_types: string[]
   }
   truncation: string
+  /** False for a package sheet of a report that has no report file in that package. */
+  has_file?: boolean
   coverage: {
     days_in_period: number; days_the_archive_read: number; gap_days: number; zero_event_days: number; pruned_days: number; before_the_archive_began_days: number
     after_data_as_of_days: number; archive_start: string | null; data_as_of: string | null; scope: ScopeBadgeInfo; sentence: string

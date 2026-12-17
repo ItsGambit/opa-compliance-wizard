@@ -33,12 +33,35 @@ function renderNav(flags: { canAdmin?: boolean; canViewOverview?: boolean } = {}
 }
 const labels = () => screen.getAllByRole('button').map(b => b.textContent)
 
+describe('Framework groupings in the menu (5.71.0)', () => {
+  it('has its own item under Compliance Reports, which opens the view and is the current page while it is open', () => {
+    const onReportsSubTabChange = vi.fn()
+    renderNav({ canAdmin: true }, { onReportsSubTabChange })
+    const item = screen.getByRole('button', { name: 'Framework groupings' })
+    expect(item.getAttribute('aria-current')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Compliance Reports' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.click(item)
+    expect(onReportsSubTabChange).toHaveBeenCalledWith('groupings')
+  })
+
+  it('is the only item marked as the current page when the groupings are open', () => {
+    renderNav({ canAdmin: true }, { reportsSubTab: 'groupings' })
+    expect(screen.getByRole('button', { name: 'Framework groupings' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: 'Compliance Reports' }).getAttribute('aria-current')).toBeNull()
+  })
+
+  it('is there for an administrator and for a viewer without the Overview', () => {
+    renderNav({})
+    expect(screen.getByRole('button', { name: 'Framework groupings' })).toBeTruthy()
+  })
+})
+
 describe('SideNav groups', () => {
   it('lists Monitor, Evidence, Build and Admin as headings, with the items under them in that order', () => {
     renderNav({ canAdmin: true }, { folderBuilder: true })
     expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Monitor', 'Evidence', 'Build', 'Admin'])
     const l = labels()
-    const order = ['Overview', 'Audit Log', 'Compliance Reports', 'Access Explorer', 'Secrets Access', 'Service Accounts', 'Okta Admins', 'AD account changes', 'Cross-checks', 'Evidence package', 'Folder Builder', 'Updates', 'Settings']
+    const order = ['Overview', 'Audit Log', 'Compliance Reports', 'Framework groupings', 'Access Explorer', 'Secrets Access', 'Service Accounts', 'Okta Admins', 'AD account changes', 'Cross-checks', 'Evidence package', 'Folder Builder', 'Updates', 'Settings']
     expect(order.map(o => l.indexOf(o))).toEqual([...order.map(o => l.indexOf(o))].sort((a, b) => a - b))
     for (const o of order) expect(l).toContain(o)
   })

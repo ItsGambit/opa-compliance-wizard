@@ -370,16 +370,43 @@ export function complianceReportRow(row: ComplianceReportRow): Record<string, st
   }
 }
 
-/** 5.71.0: "How this report was produced" as a table of item and detail, for the Markdown export. It comes from the server's own sheet. */
-export function reportSheetSection(sheet: ReportSheet): ExportSection {
+/** What the Markdown file holds, so its sheet can say so: the table filters that were applied and how many rows the screen had loaded (the table lists at most
+ * 1,000, newest first). */
+export interface MarkdownFile { filters: string[]; onScreen: number }
+
+const rowsWord = (n: number) => `${n.toLocaleString()} row${n === 1 ? '' : 's'}`
+
+/** The sentences a file's sheet uses for its own rows. A file that is not the whole selection never says "no other filter" or "all N rows", and never
+ * says "the table on screen": a file is not a screen. Exported for the tests. */
+export function markdownFileSentences(sheet: ReportSheet, rowsInFile: number, file: MarkdownFile): { selection: string; rows: string; partial: boolean } {
+  const total = sheet.counts.total
+  const filtered = file.filters.length > 0
+  const capped = file.onScreen < total
+  if (!filtered && !capped && rowsInFile === total) {
+    return { selection: `${sheet.selection.period_sentence} ${sheet.selection.no_other_filter}`, rows: `${rowsWord(total)} for the period. This file holds all ${rowsWord(total)}.`, partial: false }
+  }
+  const what = filtered ? (capped ? 'the newest rows on screen, after the table filters' : 'the rows on screen after the table filters') : 'the newest rows on screen'
+  const applied = filtered ? `Table filters on screen, applied to the rows below: ${file.filters.join('; ')}.` : 'No table filter was applied; the table lists at most 1,000 rows, newest first.'
+  return {
+    selection: `${sheet.selection.period_sentence} ${applied}`,
+    rows: `This file holds ${rowsWord(rowsInFile)}: ${what}. The selection above describes all ${rowsWord(total)} of the period. Use Export CSV and sheet (zip) for every row.`,
+    partial: true,
+  }
+}
+
+/** 5.71.0: "How this report was produced" as a table of item and detail, for the Markdown export. It comes from the server's own sheet, with the
+ * file's own statement of what it holds. */
+export function reportSheetSection(sheet: ReportSheet, rowsInFile?: number, file: MarkdownFile = { filters: [], onScreen: sheet.counts.total }): ExportSection {
   const c = sheet.counts, cov = sheet.coverage
+  const words = markdownFileSentences(sheet, rowsInFile ?? c.total, file)
   const rows: [string, string][] = [
     ['Report', `${sheet.identity.report} (${sheet.identity.report_key})`],
     ['Source', sheet.identity.source],
     ['Versions', `OCW ${sheet.identity.ocw_version}, catalogue ${sheet.identity.catalogue_version}`],
-    ['Selection', `${sheet.selection.period_sentence} ${sheet.selection.no_other_filter}`],
+    ['Selection', words.selection],
     ['Event types', sheet.selection.event_types.join(', ')],
-    ['Rows', `${c.total.toLocaleString()} rows for the period. ${sheet.truncation}`],
+    ['Rows', words.rows],
+    ...(words.partial ? [['About the counts', `The counts below are for all ${rowsWord(c.total)} of the period, not for this file.`] as [string, string]] : []),
     ['Rows per event type', c.kept_since_lines.join(' ')],
     ['Rows per outcome', Object.entries(c.by_outcome).map(([k, v]) => `${k || '(no outcome recorded)'}: ${v.toLocaleString()}`).join('; ') || 'None.'],
     ['How rows arrived', `${c.by_source.read_through_the_api.toLocaleString()} read through the API, ${c.by_source.imported_from_a_system_log_csv.toLocaleString()} imported from a System Log CSV.`],
@@ -392,6 +419,6 @@ export function reportSheetSection(sheet: ReportSheet): ExportSection {
   return { title: 'How this report was produced', rows: rows.map(([Item, Detail]) => ({ Item, Detail })) }
 }
 
-export function complianceReportExportSections(reportLabel: string, rows: ComplianceReportRow[], sheet?: ReportSheet): ExportSection[] {
-  return [{ title: reportLabel, rows: rows.map(complianceReportRow) }, ...(sheet ? [reportSheetSection(sheet)] : [])]
+export function complianceReportExportSections(reportLabel: string, rows: ComplianceReportRow[], sheet?: ReportSheet, file?: MarkdownFile): ExportSection[] {
+  return [{ title: reportLabel, rows: rows.map(complianceReportRow) }, ...(sheet ? [reportSheetSection(sheet, rows.length, file)] : [])]
 }

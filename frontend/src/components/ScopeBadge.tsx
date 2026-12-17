@@ -27,7 +27,7 @@ export function ScopeBadge({ scope, onChange, id }: { scope: string | null | und
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5" data-testid="scope-badge">
       <Badge tone="neutral">{SCOPE_TEXT[kind]}</Badge>
       <span id={`${id}-desc`} className="text-xs text-text-faint max-w-xl">{SCOPE_DESCRIPTION[kind]}</span>
-      {onChange && <button type="button" className="btn-link text-xs" onClick={onChange}>Change in Settings</button>}
+      {onChange && <button type="button" className="btn-link text-xs max-[759px]:inline-flex max-[759px]:min-h-11 max-[759px]:items-center" onClick={onChange}>Change in Settings</button>}
     </span>
   )
 }

@@ -6,6 +6,7 @@ import {
   FolderTree,
   HeartPulse,
   KeyRound,
+  Layers,
   LayoutDashboard,
   FileText,
   History,
@@ -261,6 +262,7 @@ export function SideNav({
 
         <Group label="Evidence" collapsed={collapsed}>
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'browse'} label="Compliance Reports" icon={ClipboardCheck} onClick={go(() => onTabChange('reports'))} collapsed={collapsed} />
+          <NavItem active={activeTab === 'reports' && reportsSubTab === 'groupings'} label="Framework groupings" icon={Layers} onClick={reports('groupings')} collapsed={collapsed} />
           <NavItem active={activeTab === 'access'} label="Access Explorer" icon={Search} onClick={go(() => onTabChange('access'))} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'secrets_access'} label="Secrets Access" icon={KeyRound} onClick={reports('secrets_access')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'service_accounts'} label="Service Accounts" icon={UserCog} onClick={reports('service_accounts')} collapsed={collapsed} />

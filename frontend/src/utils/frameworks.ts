@@ -32,9 +32,13 @@ export function frameworkOf(data: FrameworksResponse | undefined, id: FrameworkI
   return data?.frameworks.find(f => f.id === id)
 }
 
-/** A report's mappings under one framework, in catalogue order. */
-export function mappingsOf(def: ComplianceReportDef, framework: string): ComplianceControlMapping[] {
-  return (def.controls ?? []).filter(c => c.framework === framework)
+/** A report's mappings under one framework, in the framework's own item order when the framework's items are known (the order the groupings and the
+ * package use), otherwise in the order the server sent them. */
+export function mappingsOf(def: ComplianceReportDef, framework: string, info?: FrameworkInfo): ComplianceControlMapping[] {
+  const own = (def.controls ?? []).filter(c => c.framework === framework)
+  if (!info?.items.length) return own
+  const index = new Map(info.items.map((i, n) => [i.id, n]))
+  return [...own].sort((a, b) => (index.get(a.id) ?? 1e9) - (index.get(b.id) ?? 1e9))
 }
 
 /** The area ids (tabs) a report belongs to under one framework: the SOC 2 family of "CC6.1", an ISO Annex A section, a SOX area. */
@@ -49,7 +53,7 @@ export function citeOf(info: FrameworkInfo | undefined, framework: string, id: s
   return info ? info.cite.replace('{id}', id) : `${framework} ${id}`
 }
 
-/** The ids a framework shows for a report, with each one's relation in words for an accessible name: "5.15, Partly related". */
+/** One id with its own relation in words: "5.15 Partly related". The word is text, never only an accessible name, so every reader gets it. */
 export function relationLabel(m: ComplianceControlMapping): string {
-  return m.confidence ? `${m.id}, ${RELATION_WORD[m.confidence]}` : m.id
+  return m.confidence ? `${m.id} ${RELATION_WORD[m.confidence]}` : m.id
 }

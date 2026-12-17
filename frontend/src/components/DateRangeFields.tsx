@@ -4,9 +4,10 @@ import type { useReportDateRange } from '../hooks/useReportDateRange'
  * (they were copy-pasted). Labelled as UTC days because that is how the
  * server filters (UI-18); the table beside them shows times in the
  * viewer's own zone, which the Timestamp column says. */
-export function DateRangeFields({ range, idPrefix }: { range: ReturnType<typeof useReportDateRange>; idPrefix: string }) {
+/** `bare`: no card around the pickers, for a page that already sits them inside a card of its own. */
+export function DateRangeFields({ range, idPrefix, bare }: { range: ReturnType<typeof useReportDateRange>; idPrefix: string; bare?: boolean }) {
   return (
-    <div className="card p-3 flex flex-col gap-2">
+    <div className={bare ? 'flex flex-col gap-2' : 'card p-3 flex flex-col gap-2'}>
       <div className="flex flex-wrap items-end gap-3">
         <div className="field">
           <label htmlFor={`${idPrefix}-from`} className="section-label block mb-1">From (UTC day)</label>

@@ -15,6 +15,8 @@ interface Props {
   /** The rows loaded on screen and the ones left after the table's own filters. */
   rows: ComplianceReportRow[]
   filteredRows: ComplianceReportRow[]
+  /** The table's active filters in words ("User: \"ann\""), so the Markdown's sheet can say what the file was filtered by. */
+  tableFilters?: string[]
   /** The server's count for the range and whether the on-screen list was cut at its limit. */
   total: number | undefined
   truncated: boolean | undefined
@@ -32,7 +34,7 @@ interface Props {
  * Markdown is still made here from the rows on screen (the table's filtered rows). It states its limit in plain words
  * next to the buttons and in the file's own heading whenever the list on screen was cut or filtered, so it is never
  * mistaken for the whole range. */
-export function ReportExportButtons({ environment, reportKey, reportLabel, range, rows, filteredRows, total, truncated, sheet, disabledReason }: Props) {
+export function ReportExportButtons({ environment, reportKey, reportLabel, range, rows, filteredRows, tableFilters = [], total, truncated, sheet, disabledReason }: Props) {
   const csv = useMutation({
     mutationFn: () => downloadReportCsv(environment as string, reportKey, range!.from, range!.to),
     onSuccess: ({ rows: written }) => {
@@ -96,7 +98,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
           type="button"
           className="btn-secondary !px-2 text-xs"
           disabled={!!mdBlocked}
-          onClick={() => exportSections(complianceReportExportSections(mdTitle, filteredRows, sheet), 'md', `opa-report-${reportKey}`)}
+          onClick={() => exportSections(complianceReportExportSections(mdTitle, filteredRows, sheet, { filters: tableFilters, onScreen: rows.length }), 'md', `opa-report-${reportKey}`)}
           title={mdBlocked ?? 'Export the rows on screen as Markdown'}
         >
           <Download size={12} aria-hidden="true" /> Markdown (rows on screen)

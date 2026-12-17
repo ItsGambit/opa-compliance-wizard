@@ -577,7 +577,7 @@ function EvidenceReadiness({ o, onOpenReports, onOpenEvidencePackage }: { o: Ove
         <div className="text-xs text-text-dim">
           <div className="section-label mb-1">What the pack contains</div>
           <ul className="list-disc pl-4 flex flex-col gap-1">
-            <li>An evidence package: a zip of the archived events of an audit period under proposed SOC 2 criteria, with what an auditor needs to check it offline. It holds people's names and activity, is not encrypted and is not signed.</li>
+            <li>An evidence package: a zip of the archived events of an audit period, grouped under a proposed SOC 2, ISO/IEC 27001:2022 or SOX ITGC mapping, with what an auditor needs to check it offline. It holds people's names and activity, is not encrypted and is not signed.</li>
             <li>Every report as CSV for the date range you set on the report, formulas neutralised.</li>
             <li>Each Okta configuration snapshot can be exported as JSON with its sha256 from the Okta Admins page.</li>
             <li>A methodology note per report is in each report's "How this is calculated".</li>
@@ -609,7 +609,8 @@ export function revokesNote(keptSince: string | null | undefined, weeks: string[
   if (!keptSince) return null
   const day = keptSince.slice(0, 10)
   if (!weeks.some(w => w.slice(0, 10) < day)) return null
-  return `Revocations have been kept since this server was upgraded to 5.71.0 on ${day}. Earlier weeks read zero for revocations unless this archive kept every event type.`
+  const shown = new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  return `Revocations have been kept since this server was upgraded to 5.71.0 on ${shown}. Earlier weeks read zero for revocations unless this archive kept every event type.`
 }
 
 export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts, onOpenUserLifecycle, afterHeader }: OverviewPageProps) {

@@ -42,6 +42,56 @@ function inferPreset(period: EvidencePeriod): PeriodPreset {
   return 'custom'
 }
 
+/** Step 4's table: one row for each report under an item, with that report's own relation and rows, so a relation word always sits beside the report it
+ * describes and nothing is added up across reports or items. The archive, Change history and the items OCW has no report for follow in the same order. */
+function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
+  const items = g.areas.flatMap(a => a.items)
+  const th = 'py-1 pr-2 font-medium'
+  return (
+    <div className="overflow-x-auto" data-testid="ep-items">
+      <table className="w-full min-w-[34rem] text-xs">
+        <caption className="sr-only">Items, the report or source under each, relation, rows in the period and mapping status</caption>
+        <thead><tr className="border-b border-border text-left text-text-faint">
+          <th scope="col" className={th}>Item</th><th scope="col" className={th}>Report</th><th scope="col" className={th}>Relation</th>
+          <th scope="col" className={`${th} text-right`}>Rows in period</th><th scope="col" className="py-1 font-medium">Mapping</th>
+        </tr></thead>
+        {items.map(it => {
+          const lines: { key: string; what: string; relation: string; rows: string }[] = [
+            ...it.reports.map(r => ({ key: r.key, what: r.label, relation: r.relation, rows: `${r.rows.toLocaleString()}${r.rows === 0 ? ' (none in the period)' : ''}` })),
+            ...it.evidence.map(e => ({ key: e.source, what: e.title, relation: e.relation, rows: e.source === 'archive' ? `${g.archive.events.toLocaleString()} events stored` : `${e.rows.toLocaleString()} changes seen` })),
+          ]
+          const none = it.no_report !== null
+          const span = lines.length + (none ? 1 : 0)
+          return (
+            <tbody key={it.id} className="border-b border-border-sub align-top">
+              {lines.map((l, i) => (
+                <tr key={l.key}>
+                  {i === 0 && (
+                    <th scope="rowgroup" rowSpan={span} className="py-1.5 pr-3 text-left font-medium text-text">{it.cite}
+                      <span className="block font-normal text-text-faint">{it.display_label}</span></th>
+                  )}
+                  <td className="py-1.5 pr-2 text-text-dim">{l.what}</td>
+                  <td className="py-1.5 pr-2 text-text-dim">{l.relation}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-text">{l.rows}</td>
+                  <td className="py-1.5 text-text-dim">Proposed</td>
+                </tr>
+              ))}
+              {none && (
+                <tr>
+                  {lines.length === 0 && (
+                    <th scope="rowgroup" className="py-1.5 pr-3 text-left font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></th>
+                  )}
+                  <td colSpan={4} className="py-1.5 text-text-dim">{it.no_report || g.no_report}</td>
+                </tr>
+              )}
+            </tbody>
+          )
+        })}
+      </table>
+    </div>
+  )
+}
+
 /** The evidence package page (5.53.0): framework, period, coverage check, control matrix, build, result. One step at a time;
  * every step heading takes focus when the step changes, progress is announced in a live region, and every state is text. */
 export function EvidencePackage({ resume, onResumeConsumed }: Props) {
@@ -186,10 +236,9 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Framework</legend>
             {FRAMEWORK_OPTIONS.map(o => (
-              <label key={o.id} className="flex items-start gap-2 text-sm text-text">
+              <label key={o.id} className="flex items-start gap-2 text-sm text-text max-[759px]:min-h-11">
                 <input type="radio" name="framework" checked={framework === o.id} onChange={() => { setFramework(o.id); setCoverage(null) }} className="mt-1" />
                 <span>{o.label} <StatusBadge label="Proposed mapping" variant="neutral" />
-                  <span className="block text-xs text-text-faint">Reports are grouped under {o.label}. The grouping is suggested by this project and has not been reviewed by an auditor.</span>
                   {framework === o.id && o.id === 'sox_itgc' && frameworkOf(frameworks, 'sox_itgc') && (
                     <span className="block text-xs text-text-dim" data-testid="ep-sox-scoping">{frameworkOf(frameworks, 'sox_itgc')!.note[0]}</span>
                   )}
@@ -285,40 +334,31 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
         <section className="card p-4 flex flex-col gap-3" aria-labelledby="ep-s4">
           <div id="ep-s4">{heading('What the package holds')}</div>
           <p className="text-xs text-text-faint">
-            What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order. A report that relates to two items appears under both. Items OCW has no report for,
-            the archive and Change history are listed too. Every mapping is proposed, not reviewed by an auditor.
+            What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order: one row for each report under an item, then the archive, Change history and the items OCW has no
+            report for. A report that relates to two items appears under both, so rows are not added up across items. Every mapping is proposed, not reviewed by an auditor.
           </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <caption className="sr-only">Items, their reports, relation, rows in the period and mapping status</caption>
-              <thead><tr className="text-left text-text-faint border-b border-border">
-                <th scope="col" className="py-1 pr-2 font-medium">Item</th><th scope="col" className="py-1 pr-2 font-medium">Reports</th><th scope="col" className="py-1 pr-2 font-medium">Relation</th>
-                <th scope="col" className="py-1 pr-2 font-medium text-right">Rows</th><th scope="col" className="py-1 font-medium">Mapping</th>
-              </tr></thead>
-              <tbody>
-                {coverage.controls.map(c => (
-                  <tr key={c.control_id} className="border-b border-border-sub align-top">
-                    <th scope="row" className="py-1.5 pr-2 text-left font-medium text-text">{info ? info.cite.replace('{id}', c.control_id) : c.control_id}
-                      {c.label && <span className="block font-normal text-text-faint">{c.label}</span>}</th>
-                    <td className="py-1.5 pr-2 text-text-dim">{c.reports.join(', ')}</td>
-                    <td className="py-1.5 pr-2 text-text-dim">{c.relations?.join(', ') ?? ''}</td>
-                    <td className="py-1.5 pr-2 text-right text-text">{c.rows.toLocaleString()}{c.rows === 0 ? ' (none in the period)' : ''}</td>
-                    <td className="py-1.5 text-text-dim">{c.mapping_status === 'proposed' ? 'Proposed' : 'Auditor-reviewed'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {coverage.groupings && (
-            <>
-              <h3 className="m-0 text-xs font-semibold text-text">Also in this grouping</h3>
-              <ul className="m-0 list-disc pl-5 text-xs text-text-dim" data-testid="ep-also">
-                {coverage.groupings.areas.flatMap(a => a.items).flatMap(it => [
-                  ...it.evidence.map(e => <li key={`${it.id}-${e.source}`}>{it.cite}: {e.title} ({e.relation}). {e.source === 'archive' ? `Events stored in the period: ${coverage.groupings!.archive.events.toLocaleString()}.` : e.text}</li>),
-                  ...(it.no_report ? [<li key={`${it.id}-none`}>{it.cite}: {coverage.groupings!.no_report} {it.no_report}</li>] : []),
-                ])}
-              </ul>
-            </>
+          {coverage.groupings ? <PackageItems g={coverage.groupings} /> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <caption className="sr-only">Items, their reports, relation, rows in the period and mapping status</caption>
+                <thead><tr className="text-left text-text-faint border-b border-border">
+                  <th scope="col" className="py-1 pr-2 font-medium">Item</th><th scope="col" className="py-1 pr-2 font-medium">Reports</th><th scope="col" className="py-1 pr-2 font-medium">Relation</th>
+                  <th scope="col" className="py-1 pr-2 font-medium text-right">Rows</th><th scope="col" className="py-1 font-medium">Mapping</th>
+                </tr></thead>
+                <tbody>
+                  {coverage.controls.map(c => (
+                    <tr key={c.control_id} className="border-b border-border-sub align-top">
+                      <th scope="row" className="py-1.5 pr-2 text-left font-medium text-text">{info ? info.cite.replace('{id}', c.control_id) : c.control_id}
+                        {c.label && <span className="block font-normal text-text-faint">{c.label}</span>}</th>
+                      <td className="py-1.5 pr-2 text-text-dim">{c.reports.join(', ')}</td>
+                      <td className="py-1.5 pr-2 text-text-dim">{c.relations?.join(', ') ?? ''}</td>
+                      <td className="py-1.5 pr-2 text-right text-text">{c.rows.toLocaleString()}{c.rows === 0 ? ' (none in the period)' : ''}</td>
+                      <td className="py-1.5 text-text-dim">{c.mapping_status === 'proposed' ? 'Proposed' : 'Auditor-reviewed'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           <div className="flex justify-between">
             <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Back</button>
