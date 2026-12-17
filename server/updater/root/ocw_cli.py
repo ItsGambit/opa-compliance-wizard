@@ -1463,7 +1463,7 @@ def _human(n):
 def cmd_restore_prepare(a, cfg, host):
     """5.72.0: stages an encrypted backup into a private folder (the application account does the work: `python -m server.restore_prepare`).
     Standard input goes straight to it (the primary path pipes the plain tar in); nothing live is touched. Root records the event."""
-    argv = []
+    argv = ["--env-file", cfg.env_file]           # R2 M3: the child merges against THIS server's configured settings file, never a default
     if a.from_tar and not a.from_pipe:
         argv += ["--from-tar", a.from_tar]
     if a.sha256:
@@ -1471,7 +1471,8 @@ def cmd_restore_prepare(a, cfg, host):
     if a.identity_from_tty:
         argv.append("--identity-from-tty")
     if a.file:
-        argv.append(a.file)
+        # R2 M2: the child runs in the release folder, so a relative name is made absolute against the operator's own folder here
+        argv += ["--", os.path.abspath(a.file)]
     result = {}
     pipe = {"fh": None, "dir": None}
     if a.from_pipe:
@@ -1480,38 +1481,57 @@ def cmd_restore_prepare(a, cfg, host):
         if not a.sha256:
             print("refused: --sha256 is required with --from-pipe: it is the value the one-liner checks the file against.", file=sys.stderr)
             return EXIT_REFUSED
-        import tempfile
-        uid = int(os.environ.get("SUDO_UID") or os.getuid())
-        d = tempfile.mkdtemp(prefix="ocw-restore-", dir=a.pipe_dir or "/var/tmp")
-        os.chmod(d, 0o700)
-        fifo = os.path.join(d, "tar.pipe")
-        os.mkfifo(fifo, 0o600)
-        if os.geteuid() == 0:
-            os.chown(d, uid, -1)
-            os.chown(fifo, uid, -1)
-        pipe["dir"] = d
-        print("Waiting for the backup on the pipe %s" % fifo)
-        print("In a second session on your own computer, run the one-liner with its last part ending:  ... | ssh <server> 'cat > %s'" % fifo, flush=True)
-        argv += ["--from-tar", "-"]
         try:
-            pipe["fh"] = open(fifo, "rb")
+            uid = _pipe_operator(os.environ)
+        except ValueError as exc:
+            print("refused: %s" % exc, file=sys.stderr)
+            return EXIT_REFUSED
+        import tempfile
+        d = tempfile.mkdtemp(prefix="ocw-restore-", dir=a.pipe_dir or "/var/tmp")
+        pipe["dir"] = d
+        fifo = os.path.join(d, "tar.pipe")
+        try:
+            os.chmod(d, 0o711)                       # root's folder: the operator can pass through it but can not add, remove or replace anything in it
+            os.mkfifo(fifo, 0o600)
+            if os.geteuid() == 0:
+                os.chown(fifo, uid, -1)              # only the pipe is the operator's, so the second session's `cat >` works
+            print("Waiting for the backup on the pipe %s" % fifo)
+            print("In a second session on your own computer, run the one-liner with its last part ending:  ... | ssh <server> 'cat > %s'" % fifo, flush=True)
+            print("(If the one-liner stops before it opens the pipe, for example on a sha256 that does not match, press Ctrl-C here.)", flush=True)
+            argv += ["--from-tar", "-"]
+            with _pipe_signals():
+                pipe["fh"] = _open_pipe_for_read(fifo)
         except BaseException:
             shutil.rmtree(d, ignore_errors=True)
             raise
 
     def run(cmd, env=None, cwd=None):
         p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stdin=pipe["fh"])
+        lines = []
         for raw in p.stdout:
-            line = raw.decode("utf-8", "replace")
-            if line.startswith("RESULT "):
-                try:
-                    result.update(json.loads(line[7:]))
-                except ValueError:
-                    pass
-                continue
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
+            if len(lines) > 2000:
+                lines = lines[-2000:]
+            # R2 M5: what the application account's child prints reaches root's terminal only as plain text. A line that looks like the result marker is
+            # held back; only the LAST line of the output can be the result, and only the named fields, as short plain strings, are used.
+            if not lines[-1].startswith("RESULT "):
+                sys.stdout.write(_plain(lines[-1], 400) + "\n")
+                sys.stdout.flush()
         p.wait()
+        if lines and lines[-1].startswith("RESULT "):
+            try:
+                doc = json.loads(lines[-1][7:])
+            except ValueError:
+                doc = None
+            if isinstance(doc, dict):
+                for k in ("name", "created_at", "source_server", "sha256", "sha256_confirmed", "path"):
+                    v = doc.get(k)
+                    if v is None or (isinstance(v, str) and len(v) <= 300):
+                        result[k] = None if v is None else _plain(v, 300)
+                st = doc.get("staging")
+                result["path"] = result.get("path") if result.get("path") in ("from_tar", "identity") else None
+                if isinstance(st, str) and len(st) <= 300:
+                    result["staging"] = _plain(st, 300)
         return p
     try:
         rc = run_app_command_module("server.restore_prepare", argv, cfg, run)
@@ -1563,9 +1583,58 @@ def _bk_child(cfg, argv):
     return out
 
 
-def _plain(text):
+def _plain(text, limit=300):
     """Printable ASCII and ordinary letters only: control characters and escapes from the application account's output are dropped."""
-    return "".join(ch if (ch >= " " and ch != "\x7f" and ch.isprintable()) else "?" for ch in str(text or ""))[:300]
+    return "".join(ch if (ch >= " " and ch != "\x7f" and ch.isprintable()) else "?" for ch in str(text or ""))[:limit]
+
+
+def _pipe_operator(environ):
+    """R2 H1: the person who ran sudo, from SUDO_USER (the one name the installed trampoline passes on after `env -i`), resolved with pwd.
+    Refuses a missing, unknown or root name. Without root (the test suite, a direct run) the pipe stays the caller's own."""
+    import pwd
+    if os.geteuid() != 0:
+        return os.getuid()
+    name = environ.get("SUDO_USER", "")
+    if not name or name == "root":
+        raise ValueError("the two-session form needs to know who ran sudo (SUDO_USER is missing or root). Log in as your own account and run `sudo ocw-updater restore-prepare --from-pipe ...`.")
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        raise ValueError("the account named by SUDO_USER is not known on this server.")
+    if pw.pw_uid == 0:
+        raise ValueError("the two-session form can not hand the pipe to root.")
+    return pw.pw_uid
+
+
+def _open_pipe_for_read(fifo):
+    """R2 H1: opens the pipe for reading without following a link, waits for the writer, then checks that what was opened is a FIFO."""
+    fd = os.open(fifo, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise ValueError("the pipe was replaced by something that is not a pipe")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class _pipe_signals(object):
+    """R2 L6: a dropped ssh session (SIGHUP) or a termination while waiting removes the pipe's folder like any other failure."""
+
+    def __enter__(self):
+        import signal
+        self.old = {}
+        try:
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                self.old[sig] = signal.signal(sig, lambda n, f: (_ for _ in ()).throw(SystemExit(128 + n)))
+        except ValueError:
+            self.old = {}
+
+    def __exit__(self, *exc):
+        import signal
+        for sig, h in self.old.items():
+            signal.signal(sig, h)
+        return False
 
 
 def run_app_command_module(module, argv, cfg, run):

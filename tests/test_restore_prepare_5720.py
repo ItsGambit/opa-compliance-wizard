@@ -130,7 +130,7 @@ def test_primary_path_stages_checks_and_merges(renv):
     merged = open(os.path.join(st, "merged.env")).read()
     assert "KEYRING_UNLOCK_PASSWORD=backup-pw" in merged and "DASHBOARD_ORIGIN=https://old.example.com" in merged
     assert "NGINX_PROXY_SECRET=new-proxy" in merged and "INTERNAL_API_SHARED_SECRET=new-internal" in merged and "NGINX_PROXY_SECRET=x" not in merged
-    assert res["env_differs"] == ["DASHBOARD_ORIGIN", "DEPLOYMENT_MODE", "KEYRING_UNLOCK_PASSWORD"]
+    assert res["env_differs"] == ["DASHBOARD_ORIGIN", "KEYRING_UNLOCK_PASSWORD"]      # DEPLOYMENT_MODE is never taken (R2 M3)
     assert oct(os.stat(os.path.join(st, "merged.env")).st_mode & 0o777) == "0o600"
     assert not os.path.exists(os.path.join(renv.new, "audit_store.db"))                                  # never the live archive
 
@@ -147,7 +147,7 @@ def test_identity_path_hashes_the_file_itself_and_refuses_a_wrong_sha(renv):
 def test_identity_path_wrong_key_stages_nothing(renv):
     other = al.encode_identity(os.urandom(32))
     with pytest.raises(rp.Refused) as e:
-        renv.run(enc_path=renv.path, identity=other)
+        renv.run(enc_path=renv.path, identity=other, sha256=renv.sha)
     assert e.value.step == "decrypt" and not _staging(renv)
 
 
@@ -276,20 +276,20 @@ def test_cli_primary_path_reads_the_tar_from_standard_input(renv):
     assert p.returncode == 0, p.stderr.decode()
     assert "Next steps" in out and "backup-key add" in out and "chain heads   2" in out and "operator_stated" in out
     bad = subprocess.run(cmd[:-6] + ["--data-dir", renv.new, "--env-file", renv.envfile], input=b"nope", stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=60)
-    assert bad.returncode == 2 or "staging" in bad.stderr.decode()
+    assert bad.returncode == 2 and "refused at tar" in bad.stderr.decode() and "Nothing live was changed" in bad.stderr.decode()
 
 
 def test_cli_identity_from_stdin_is_read_not_taken_from_argv(renv):
     root = os.path.dirname(os.path.dirname(os.path.abspath(rp.__file__)))
     ident = al.encode_identity(renv.seed)
-    cmd = [sys.executable, "-m", "server.restore_prepare", renv.path, "--identity-stdin", "--data-dir", renv.new, "--env-file", renv.envfile]
+    cmd = [sys.executable, "-m", "server.restore_prepare", renv.path, "--identity-stdin", "--sha256", renv.sha, "--data-dir", renv.new, "--env-file", renv.envfile]
     p = subprocess.run(cmd, input=(ident + "\n").encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=120)
     assert p.returncode == 0, p.stderr.decode()
     assert "Treat the backup key you typed as exposed" in p.stdout.decode() and ident not in p.stdout.decode() + p.stderr.decode()
     for dp, _d, fs in os.walk(renv.new):
         for f in fs:
             assert ident.encode() not in open(os.path.join(dp, f), "rb").read()
-    assert subprocess.run(cmd[:3] + ["--identity-from-tty", "--identity-stdin"] + cmd[4:], input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    assert subprocess.run(cmd[:3] + ["--identity-from-tty", "--identity-stdin"] + cmd[5:], input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           cwd=root, timeout=30).returncode == 2
 
 

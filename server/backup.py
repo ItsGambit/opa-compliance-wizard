@@ -32,7 +32,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from server import age_lite, backup_keys
+from server import age_lite, backup_format, backup_keys
 
 NAME_RE = re.compile(r"^ocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age\Z")
 FP_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -56,9 +56,8 @@ MANUAL_PER_DAY = 3
 CODES_KEEP = 400
 RUN_RETRY_S = 3600
 MISSED_AFTER_S = 2 * 86400 + 2 * 3600
-ENV_ALLOW = ("KEYRING_UNLOCK_PASSWORD", "DEPLOYMENT_MODE", "EXTRA_ALLOWED_ORIGINS", "DASHBOARD_ORIGIN", "OPA_BACKEND_PORT", "OPA_REVOCATION_URL",
-             "OKTA_ORG_URL", "OKTA_OIDC_CLIENT_ID", "OKTA_ADMIN_GROUP_ID", "OKTA_ENV_NAME")
-ENV_EXCLUDE = ("OPA_DATA_DIR", "NGINX_PROXY_SECRET", "INTERNAL_API_SHARED_SECRET")
+ENV_ALLOW = backup_format.ENV_ALLOW        # R2 M3: the one list the writer and the restore reader share (DEPLOYMENT_MODE is never carried)
+ENV_EXCLUDE = ("DEPLOYMENT_MODE", "OPA_DATA_DIR", "NGINX_PROXY_SECRET", "INTERNAL_API_SHARED_SECRET")
 SMALL_DATA = ("access_control.json", "banner_config.json", "release_keys.local.json", "storage_policy.json")
 NOT_INCLUDED = ["session keys and every login gate's session key", "NGINX_PROXY_SECRET", "INTERNAL_API_SHARED_SECRET", "other environment settings",
                 "the TLS key and the web server site", "the backup key file", "backup-check.key", "pre-upgrade copies", "support bundles"]
@@ -66,7 +65,8 @@ REASONS = {"pq_unavailable": "this server's cryptography library can't make post
            "no_checked_key": "no backup key has passed its check", "no_space": "there is not enough free space", "readback_failed": "the file written did not read back whole",
            "busy": "a sync, an evidence build or an upgrade was running", "destination": "the backup folder can't be used", "paused": "backups are paused",
            "error": "an unexpected error stopped it", "state_unreadable": "the backup settings file on the server could not be read",
-           "secret_unreadable": "the backup check secret could not be read", "running": "a backup was already running"}
+           "secret_unreadable": "the backup check secret could not be read", "running": "a backup was already running", "member_refused": "a file in the backup set is one a restore would refuse",
+           "password_unwritable": "the keyring password in this server's settings can't be written into a backup exactly"}
 
 _running = threading.Lock()
 _running_flag = [False]
@@ -697,6 +697,12 @@ class Backups(object):
         final, part = os.path.join(dest, name), os.path.join(dest, name + ".partial")
         if os.path.lexists(final):
             raise BackupError("error", "A backup with this name exists.", "name")
+        self._step = "members"
+        try:     # R2 M1: the same rules the restore reader applies; a file it would refuse fails the backup now, with the file named and nothing written
+            keyring_files = backup_format.keyring_members(ctx.keyring_dir)
+        except backup_format.MemberRefused as exc:
+            raise BackupError("member_refused", exc.text, "members")
+        env_bytes = filtered_env(ctx.env)       # R2 M3: refuses a password that would not come back exactly
         self._step = "write"
         copy = os.path.join(work, "audit_store.db")
         fps = [k["fingerprint"] for k in recipients]
@@ -721,14 +727,9 @@ class Backups(object):
                     if os.path.isfile(p) and not os.path.islink(p):
                         with open(p, "rb") as fh:
                             self._add_bytes(tar, members, "data/" + fn, fh.read(16 << 20), created)
-                if ctx.keyring_dir and os.path.isdir(ctx.keyring_dir):
-                    for root, dirs, files in os.walk(ctx.keyring_dir):
-                        dirs[:] = [d for d in sorted(dirs) if not os.path.islink(os.path.join(root, d))]
-                        for fn in sorted(files):
-                            p = os.path.join(root, fn)
-                            if stat.S_ISREG(os.lstat(p).st_mode):
-                                self._add_path(tar, members, "keyring/" + os.path.relpath(p, ctx.keyring_dir), p, created)
-                self._add_bytes(tar, members, "settings/restore.env", filtered_env(ctx.env), created)
+                for mname, mpath in keyring_files:
+                    self._add_path(tar, members, mname, mpath, created)
+                self._add_bytes(tar, members, "settings/restore.env", env_bytes, created)
                 manifest = {"format": 1, "ocw_version": ctx.version, "created_at": _iso(created), "server_name": ctx.server_name,
                             "schema_version": schema_version, "chain_heads": _safe(ctx.chain_heads), "members": members, "recipient_fingerprints": fps,
                             "stanzas": w.stanzas, "not_included": NOT_INCLUDED}
@@ -1081,7 +1082,9 @@ def filtered_env(env):
     lines = ["# Written by OCW's backup. Only these settings are kept; every other secret on this server is made again by the installer."]
     for k in ENV_ALLOW:
         v = env.get(k)
-        if v and "\n" not in v and "\r" not in v:
+        if k == "KEYRING_UNLOCK_PASSWORD" and v and not backup_format.password_ok(v):
+            raise BackupError("password_unwritable", None, "settings")
+        if v and backup_format.env_value_ok(k, v):
             lines.append("%s=%s" % (k, v))
     return ("\n".join(lines) + "\n").encode("utf-8")
 
