@@ -62,11 +62,11 @@ function ReportsTable({ item, g, onOpenReport }: { item: GroupingItem; g: Groupi
       ) : (
         <div role="region" tabIndex={0} aria-label={`Reports under ${item.cite}, scrolls sideways if needed`} className="overflow-x-auto rounded-[var(--radius)] border border-border bg-bg-card">
           <table aria-label={`Reports under ${item.cite}`} className="w-full table-fixed border-collapse text-left text-sm text-text-dim" style={{ minWidth: 560 }}>
-            <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '12%' }} /><col style={{ width: '44%' }} /></colgroup>
+            <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '8.5rem' }} /><col /></colgroup>
             <thead>
               <tr className="bg-bg-subtle text-[0.8125rem] font-semibold text-text-faint">
                 <th scope="col" className="px-3.5 py-2.5 text-left">Report</th><th scope="col" className="px-3.5 py-2.5 text-left">Relation</th>
-                <th scope="col" className="px-3.5 py-2.5 text-right">Rows in period</th><th scope="col" className="px-3.5 py-2.5 text-left">Why it relates</th>
+                <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right">Rows in period</th><th scope="col" className="px-3.5 py-2.5 text-left">Why it relates</th>
               </tr>
             </thead>
             <tbody>
