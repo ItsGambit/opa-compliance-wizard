@@ -221,7 +221,10 @@ def check_database(staging, manifest):
     path = os.path.join(staging, "archive", "audit_store.db")
     conn = sqlite3.connect("file:%s?immutable=1" % path.replace("?", "%3f").replace("#", "%23"), uri=True, timeout=30)
     try:
-        rows = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
+        try:
+            rows = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
+        except sqlite3.DatabaseError as exc:
+            raise Refused("integrity", "The staged archive can't be read as a database (%s)." % exc)
         if rows != ["ok"]:
             raise Refused("integrity", "PRAGMA integrity_check on the staged archive did not say ok: %s" % "; ".join(str(r) for r in rows[:3]))
         try:
