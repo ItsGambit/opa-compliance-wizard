@@ -559,7 +559,8 @@ def test_the_job_and_the_read_paths_leave_no_files_or_threads_behind(env):
     fds0, threads0 = _fds(), threading.active_count()
     for i in range(4):
         env.clock_now += 3600
-        assert env.b.run_backup("manual")["ok"]
+        res = env.b.run_backup("manual")
+        assert res["ok"], res
         env.b.view()
         env.b.health_items()
         fp = al.fingerprint(al.recipient_from_seed(seed))
