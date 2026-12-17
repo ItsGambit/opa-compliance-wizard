@@ -230,3 +230,23 @@ def test_inspect_rejects_cut_files():
 def test_module_has_no_fallback_recipient_types():
     src = open(al.__file__).read()
     assert "X25519Recipient" not in src and 'b"-> X25519' not in src.split("def _header")[1].split("class Writer")[0]
+
+
+def test_l8_reader_loops_over_short_reads_inspect_refuses_an_empty_last_chunk_and_the_writer_has_no_pinning_hooks():
+    import inspect as pyinspect
+    seed = os.urandom(32)
+    rec = al.recipient_from_seed(seed)
+    assert list(pyinspect.signature(al.Writer.__init__).parameters) == ["self", "fileobj", "recipients"]
+    data = al.encrypt_bytes(os.urandom(200000), [rec])
+
+    class Trickle(io.BytesIO):
+        def read(self, n=-1):
+            return super().read(min(n, 7) if n and n > 0 else n)
+    assert al.decrypt_bytes(data, [seed], strict=True)
+    r = al.Reader(Trickle(data), [seed]) if hasattr(al, "Reader") else None
+    if r is not None:
+        assert b"".join(r.iter_chunks()) == al.decrypt_bytes(data, [seed], strict=True)
+    full = al.encrypt_bytes(b"x" * al.CHUNK, [rec])                             # exactly one full chunk, then craft an extra empty final chunk
+    assert al.inspect(io.BytesIO(full))["chunks"] == 1
+    with pytest.raises(al.PayloadError):
+        al.inspect(io.BytesIO(full + b"\x00" * al.TAG))

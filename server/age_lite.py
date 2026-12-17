@@ -343,9 +343,9 @@ def _header(file_key, recipients):
 class Writer(object):
     """`w = Writer(fileobj, [recipient_text, ...]); w.write(b"..."); w.close()`. Writes the header at once, then 64 KiB STREAM chunks
     with one chunk of lookahead (the last chunk is never empty unless the whole payload is). `close()` does not close `fileobj`.
-    `file_key` and `nonce` exist so tests can pin them; production leaves both to the operating system's CSPRNG."""
+    The file key and the nonce always come from the operating system's CSPRNG (there is no way to pin them)."""
 
-    def __init__(self, fileobj, recipients, file_key=None, nonce=None):
+    def __init__(self, fileobj, recipients):
         recipients = list(recipients)
         if not 1 <= len(recipients) <= MAX_KEYS:
             raise AgeError("between 1 and %d recipients are needed" % MAX_KEYS)
@@ -354,8 +354,8 @@ class Writer(object):
             raise AgeError("a recipient is listed twice")
         probe()
         self._fp = fileobj
-        self._key = file_key if file_key is not None else os.urandom(FILE_KEY_BYTES)
-        nonce = nonce if nonce is not None else os.urandom(16)
+        self._key = os.urandom(FILE_KEY_BYTES)
+        nonce = os.urandom(16)
         self.stanzas = len(raws)
         self._fp.write(_header(self._key, raws))
         self._fp.write(nonce)
@@ -496,7 +496,7 @@ class Reader(object):
         want = hmac.new(_hkdf(self._key, b"", b"header"), head, hashlib.sha256).digest()
         if not hmac.compare_digest(want, mac):
             raise MacError("The header MAC does not match.")
-        nonce = fileobj.read(16)
+        nonce = _read_full(fileobj, 16)
         if len(nonce) != 16:
             raise PayloadError("The payload is cut off before its nonce.")
         self._aead = _chacha(_hkdf(self._key, nonce, b"payload"))
@@ -518,11 +518,12 @@ class Reader(object):
 
     def iter_chunks(self):
         fp, n = self._fp, 0
-        cur = fp.read(CHUNK + TAG)
+        read = lambda size: _read_full(fp, size)       # a pipe can return short reads; a chunk is only short at the end of the file
+        cur = read(CHUNK + TAG)
         if len(cur) < TAG:
             raise PayloadError("The payload has no final chunk.")
         while True:
-            nxt = fp.read(CHUNK + TAG) if len(cur) == CHUNK + TAG else b""
+            nxt = read(CHUNK + TAG) if len(cur) == CHUNK + TAG else b""
             last = not nxt
             try:
                 plain = self._aead.decrypt(_chunk_nonce(n, last), cur, b"")
@@ -547,6 +548,16 @@ def decrypt_bytes(data, identities, strict=False):
 
 
 # -- inspection without decrypting (the job's read-back) -------------------------------------------------------------------------------
+def _read_full(fp, size):
+    buf = b""
+    while len(buf) < size:
+        part = fp.read(size - len(buf))
+        if not part:
+            break
+        buf += part
+    return buf
+
+
 def inspect(fileobj):
     """Checks a finished file's structure without any key: the header parses, the stanza list, and that the STREAM sizes are those of a
     complete file (a nonce, whole chunks, a last chunk of 16 to 65,552 bytes). Returns {"stanzas": n, "types": [...], "bytes": total,
@@ -565,5 +576,7 @@ def inspect(fileobj):
     full, rest = divmod(size, CHUNK + TAG)
     if rest and rest < TAG:
         raise PayloadError("The last chunk is cut off.")
+    if rest == TAG and full > 0:
+        raise PayloadError("The final chunk is empty.")             # the writer never makes one and the reader refuses it (R1 L8)
     chunks = full + (1 if rest else 0)
     return {"stanzas": len(stanzas), "types": [s[0] for s in stanzas], "bytes": total, "chunks": chunks}
