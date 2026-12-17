@@ -129,6 +129,14 @@ class _StuckThenFastPages(SyncOkta):
 
 
 def test_a_refresh_does_not_adopt_a_system_log_sync_that_was_told_to_stop_it_waits_and_runs_a_fresh_one(rig, monkeypatch):  # noqa: F811
+    t0 = time.monotonic()
+
+    def where(job=None):
+        """Why a step failed: the part's state, the sync job slot's status, the adopted flag and the seconds since the test began."""
+        view = job.status_view()["parts"].get("log") if job is not None else None
+        return (f"part_state={job.part_state('log') if job is not None else None!r} sync_job_status={rig.serve._sync_jobs.get(rig.env, {}).get('status')!r} "
+                f"adopted={(view or {}).get('adopted')!r} view={view!r} elapsed={time.monotonic() - t0:.3f}s")
+
     audit_store._upsert_sync_state(audit_store._get_connection(), rig.env, last_synced_at=_ts(30), last_sync_completed_at=_ts(25 * 60),
                                    last_sync_status="success", ingestion_scope="all",
                                    poll_cursor="/api/v1/logs?after=c1&limit=1000&sortOrder=ASCENDING&since=x")
@@ -136,17 +144,17 @@ def test_a_refresh_does_not_adopt_a_system_log_sync_that_was_told_to_stop_it_wai
     monkeypatch.setattr(rj, "KILL_GRACE_SECS", 0.1)
     release, started = threading.Event(), threading.Event()
     rig.okta = _StuckThenFastPages(release, started)
-    assert rig.start(["log"])["started"]
-    assert started.wait(30)  # a loaded CI machine can take longer than 10 s to reach the first page; the wait ends the moment it does
+    assert rig.start(["log"])["started"], "the first refresh did not start: " + where()
+    assert started.wait(30), "the first page was never requested: " + where()  # a loaded CI machine can take longer than 10 s to reach the first page
     first = _wait_job(rig)
-    assert first.part_state("log") == "timed_out"
-    assert rig.serve._sync_jobs[rig.env]["status"] == "running"
+    assert first.part_state("log") == "timed_out", "first job: " + where(first)
+    assert rig.serve._sync_jobs[rig.env]["status"] == "running", "the stopped sync's slot is not running: " + where(first)
     monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", 30)
     threading.Timer(0.5, release.set).start()
-    assert rig.start(["log"])["started"]
+    assert rig.start(["log"])["started"], "the second refresh did not start: " + where(first)
     second = _wait_job(rig)
     view = second.status_view()["parts"]["log"]
-    assert view["state"] == "ok" and not view.get("adopted"), view
+    assert view["state"] == "ok" and not view.get("adopted"), "second job: " + where(second)
 
 
 def test_a_scan_started_elsewhere_without_a_stop_is_still_adopted(rig):  # noqa: F811
