@@ -1,7 +1,7 @@
 """5.72.0: the rules the backup WRITER and the restore READER share, in one place (R2 M1, M3, M5).
 
-Standard library only, so the root updater's child (`server.restore_prepare`) and the application (`server.backup`) can both import it. A name,
-size or value that the reader would refuse is refused by the writer first, so a backup that was made can always be read back by restore-prepare.
+Standard library only, so the root updater's child (the root updater's child) and the application (`server.backup`) can both import it. A name,
+size or value that the reader would refuse is refused by the writer first, so a backup that was made can always be read back by a restore.
 """
 import os
 import re
