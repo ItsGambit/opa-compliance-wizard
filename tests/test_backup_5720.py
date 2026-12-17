@@ -11,6 +11,7 @@ import time
 
 import pytest
 
+import updater_fakes  # noqa: F401  (puts the root updater modules on sys.path)
 import ocw_backupkeys as bk
 from server import backup, backup_keys
 
