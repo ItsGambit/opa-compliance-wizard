@@ -2,6 +2,7 @@
 of those texts and fields. Synthetic data only."""
 import csv
 import io
+import json
 from datetime import date
 
 import pytest
@@ -180,4 +181,72 @@ def test_the_events_named_in_a_margin_outside_the_period_are_named_but_flagged_b
     ev = _read(files.events_fp)
     row = [r for r in ev[1:] if r[1] == "edge"]
     assert row and row[0][3] == "2026-12-03T06:03:00.000Z"
+    files.close()
+
+
+# ---------------------------------------------------------------------------
+# No cap in a package (review R1, Fable H2): every event of a window, however many, is attributed; a failsafe stops the build instead of truncating.
+# ---------------------------------------------------------------------------
+def _bulk_events(n, etype="policy.rule.add", target=P1, base="2026-12-03T00:00:00.000Z", tie_every=0):
+    """n events of one type on one target, inside P1's third window (day 2 to day 3). With tie_every, groups of that many share one millisecond."""
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 12, 3, 0, 0, 0, tzinfo=timezone.utc)
+    rows = []
+    for i in range(n):
+        step = (i // tie_every) if tie_every else i
+        published = (t0 + timedelta(seconds=step)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        uuid = f"bulk{i:06d}"
+        raw = {"uuid": uuid, "eventType": etype, "published": published, "target": [{"id": target}]}
+        rows.append((uuid, etype, published, "00uAdmin", "Example Admin", "admin@example.com", "SUCCESS", json.dumps(raw), None, None, None,
+                     [{"id": target, "alternateId": None, "displayName": "x"}]))
+    conn = audit_store._get_connection()
+    audit_store._insert_rows(conn, ENV, rows, "all")
+    conn.commit()
+
+
+def test_a_package_names_every_event_of_a_window_past_the_screens_cap(db):
+    _history()
+    _watermark("2026-12-20T00:00:00.000Z")
+    n = rd.EVENT_CAP + 700
+    _bulk_events(n, tie_every=3)                                                # 5,700 events of one type, three to a millisecond
+    screen = {r["object_id"] + r["seen_at"]: r for r in rd.feed(ENV, frm="2026-12-01", to="2026-12-31", limit=100)["rows"]}[P1 + day(3)]
+    assert screen["events_capped"] is True and screen["events_total"] < n       # the screen is capped, and says so
+    files = _collect()
+    d = {(r[5], r[1]): dict(zip(chp.CHANGES_COLUMNS, r)) for r in _read(files.changes_fp)[1:]}[(P1, day(3))]
+    assert int(d["Events in window"]) == n
+    ev = [r for r in _read(files.events_fp)[1:] if r[0] == d["Version id"] and r[5] == "in_window"]
+    assert len(ev) == n and len({r[1] for r in ev}) == n                        # every event, each once, none dropped
+    assert files.summary["events_capped_in_a_read"] is False
+    files.close()
+
+
+def test_the_event_pages_cover_every_event_once_including_ties_and_stay_small(db):
+    _history()
+    _bulk_events(2500, tie_every=500)                                           # five milliseconds with 500 events each: pages split inside a tie
+    pages = list(rd._event_pages(ENV, ("policy.rule.add",), "2026-12-01T00:00:00.000Z", "2026-12-31T00:00:00.000Z", page=700))
+    assert [len(p) for p in pages] == [700, 700, 700, 400]
+    got = [e["uuid"] for p in pages for e in p]
+    assert len(got) == len(set(got)) == 2500
+    assert all(P1 in e["targets"] for p in pages for e in p)
+
+
+def test_the_event_page_query_walks_the_index_with_no_sort(db):
+    conn = audit_store._get_connection()
+    plan = " ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + rd.EVENTS_PAGE_SQL, (ENV, "policy.rule.add", "a", "b", "", -1, 10)))
+    assert "idx_events_env_type_published" in plan and "TEMP B-TREE" not in plan.upper()
+
+
+def test_a_package_stops_with_a_named_error_if_the_failsafe_is_ever_reached(db, monkeypatch):
+    _history()
+    _bulk_events(40)
+    monkeypatch.setattr(rd, "PACKAGE_EVENT_CEILING", 25)
+    with pytest.raises(rd.CapReached) as e:
+        _collect()
+    assert "policy.rule.add" in str(e.value) and "was not built" in str(e.value)
+
+
+def test_the_readme_says_every_event_is_named_and_there_is_no_cap(db):
+    _history()
+    files = _collect()
+    assert "There is no cap in a package." in files.readme and "every event" in files.readme.lower()
     files.close()

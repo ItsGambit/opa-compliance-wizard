@@ -106,6 +106,21 @@ EVENTS_SQL = ("SELECT uuid, event_type, published, actor_display_name, actor_alt
               "WHERE environment_id = ? AND event_type IN ({ph}) AND published >= ? AND published <= ? ORDER BY published DESC LIMIT ?")
 
 
+def _targets_for(conn, environment_id, rows):
+    targets = {}
+    uuids = [r["uuid"] for r in rows]
+    for i in range(0, len(uuids), 500):
+        chunk = uuids[i:i + 500]
+        for t in conn.execute(f"SELECT uuid, target_id FROM event_targets WHERE environment_id = ? AND uuid IN ({','.join('?' for _ in chunk)})", (environment_id, *chunk)):
+            targets.setdefault(t["uuid"], set()).add(t["target_id"])
+    return targets
+
+
+def _event_dicts(rows, targets):
+    return [{"uuid": r["uuid"], "event_type": r["event_type"], "published": r["published"], "actor": r["actor_display_name"], "actor_login": r["actor_alternate_id"],
+             "outcome": r["outcome_result"], "targets": targets.get(r["uuid"], set())} for r in rows]
+
+
 def _events_in(environment_id, types, start, end):
     """Config-change events of these types published in [start, end], newest first, at most EVENT_CAP, with their target ids."""
     if not types or not start or not end:
@@ -115,14 +130,42 @@ def _events_in(environment_id, types, start, end):
     rows = conn.execute(EVENTS_SQL.format(ph=ph), (environment_id, *types, start, end, EVENT_CAP + 1)).fetchall()
     capped = len(rows) > EVENT_CAP
     rows = rows[:EVENT_CAP]
-    targets = {}
-    uuids = [r["uuid"] for r in rows]
-    for i in range(0, len(uuids), 500):
-        chunk = uuids[i:i + 500]
-        for t in conn.execute(f"SELECT uuid, target_id FROM event_targets WHERE environment_id = ? AND uuid IN ({','.join('?' for _ in chunk)})", (environment_id, *chunk)):
-            targets.setdefault(t["uuid"], set()).add(t["target_id"])
-    return [{"uuid": r["uuid"], "event_type": r["event_type"], "published": r["published"], "actor": r["actor_display_name"], "actor_login": r["actor_alternate_id"],
-             "outcome": r["outcome_result"], "targets": targets.get(r["uuid"], set())} for r in rows], capped
+    return _event_dicts(rows, _targets_for(conn, environment_id, rows)), capped
+
+
+# 5.71.0: the evidence package reads every event of the window, never the newest EVENT_CAP only. One query per event type, in pages by (published, rowid) so
+# each page is an index range scan and only one page of events is in memory at a time. PACKAGE_EVENT_CEILING is a failsafe, not a cap that truncates: a type
+# with more events than this in one window stops the build (CapReached) instead of leaving some out.
+EVENT_PAGE = 2000
+PACKAGE_EVENT_CEILING = 20_000_000
+EVENTS_PAGE_SQL = ("SELECT rowid AS rid, uuid, event_type, published, actor_display_name, actor_alternate_id, outcome_result FROM events "
+                   "INDEXED BY idx_events_env_type_published WHERE environment_id = ? AND event_type = ? AND published >= ? AND published <= ? "
+                   "AND (published, rowid) > (?, ?) ORDER BY published, rowid LIMIT ?")
+
+
+class CapReached(Exception):
+    """A read that must be complete reached its failsafe ceiling. The caller stops; nothing is left out silently."""
+
+
+def _event_pages(environment_id, types, start, end, page=EVENT_PAGE, ceiling=None):
+    """Yields lists of event dicts (the shape _events_in returns) that together hold every config-change event of these types in [start, end]."""
+    if not types or not start or not end:
+        return
+    ceiling = PACKAGE_EVENT_CEILING if ceiling is None else ceiling
+    conn = _conn()
+    for etype in types:
+        last_pub, last_rid, seen = "", -1, 0
+        while True:
+            rows = conn.execute(EVENTS_PAGE_SQL, (environment_id, etype, start, end, last_pub, last_rid, page)).fetchall()
+            if not rows:
+                break
+            seen += len(rows)
+            if seen > ceiling:
+                raise CapReached(f"More than {ceiling:,} events of type {etype} fall in one Change history window; the package was not built.")
+            yield _event_dicts(rows, _targets_for(conn, environment_id, rows))
+            last_pub, last_rid = rows[-1]["published"], rows[-1]["rid"]
+            if len(rows) < page:
+                break
 
 
 def _shift(iso, delta):
@@ -167,14 +210,15 @@ def _neighbours(environment_id, object_type, object_id, cache):
     return cache[key]
 
 
-def _attribute(environment_id, rows, per_row=EVENTS_PER_ROW, variant="screen"):
+def _attribute(environment_id, rows, per_row=EVENTS_PER_ROW, variant="screen", uncapped=False):
     """Adds "events" (core and margin events, up to EVENTS_PER_ROW, then the ones that belong to a neighbouring change), "events_total" (events inside the
     window only), "events_margin_total", "events_elsewhere_total", "events_reason", "events_capped" and "coverage" to each row dict (needs object_type,
     object_id, version_id, window_from, seen_at). One event query per object type for the page's widest window, then matched in memory.
     Each event carries "position": in_window, margin_before or margin_after (5 minutes either side: Okta's event time and OCW's read time can differ).
     A margin event that lies inside another change's window of the same object carries "belongs_to" and is counted for that change only.
     5.71.0: `per_row` is how many events a row lists (None: all of them, which the evidence package uses); `variant` "file" words the read-state texts
-    for a file ("when this package was built ...") instead of a screen ("Sync ... now")."""
+    for a file ("when this package was built ...") instead of a screen ("Sync ... now"). `uncapped` (the package): read every event of each
+    window in pages instead of the newest EVENT_CAP; the returned "capped" is then always False and CapReached is raised if the failsafe is hit."""
     by_type = {}
     for r in rows:
         by_type.setdefault(r["object_type"], []).append(r)
@@ -184,28 +228,37 @@ def _attribute(environment_id, rows, per_row=EVENTS_PER_ROW, variant="screen"):
     for otype, group in by_type.items():
         start = _shift(min(r["window_from"] for r in group), -EVENT_MARGIN)
         end = _shift(max(r["seen_at"] for r in group), EVENT_MARGIN)
-        events, capped = _events_in(environment_id, EVENT_TYPES.get(otype, ()), start, end)
+        capped = False
+        acc = {id(r): ([], [], []) for r in group}
+        if uncapped:
+            chunks = ((events, False) for events in _event_pages(environment_id, EVENT_TYPES.get(otype, ()), start, end))
+        else:
+            chunks = iter([_events_in(environment_id, EVENT_TYPES.get(otype, ()), start, end)])
+        for events, was_capped in chunks:
+            capped = capped or was_capped
+            for r in group:
+                core, margin, elsewhere = acc[id(r)]
+                for e in events:
+                    if r["object_id"] not in e["targets"]:
+                        continue
+                    pos = _position(r, e["published"])
+                    if pos is None:
+                        continue
+                    item = {k: v for k, v in e.items() if k != "targets"}
+                    item["position"] = pos
+                    if pos == "in_window":
+                        core.append(item)
+                        continue
+                    other = next((n for n in _neighbours(environment_id, otype, r["object_id"], neighbours)
+                                  if n[1] != r.get("version_id") and _in_core(n[2], n[3], e["published"])), None)
+                    if other is not None:
+                        item["belongs_to"] = {"number": other[0], "version_id": other[1]}
+                        elsewhere.append(item)
+                    else:
+                        margin.append(item)
         capped_any = capped_any or capped
         for r in group:
-            core, margin, elsewhere = [], [], []
-            for e in events:
-                if r["object_id"] not in e["targets"]:
-                    continue
-                pos = _position(r, e["published"])
-                if pos is None:
-                    continue
-                item = {k: v for k, v in e.items() if k != "targets"}
-                item["position"] = pos
-                if pos == "in_window":
-                    core.append(item)
-                    continue
-                other = next((n for n in _neighbours(environment_id, otype, r["object_id"], neighbours)
-                              if n[1] != r.get("version_id") and _in_core(n[2], n[3], e["published"])), None)
-                if other is not None:
-                    item["belongs_to"] = {"number": other[0], "version_id": other[1]}
-                    elsewhere.append(item)
-                else:
-                    margin.append(item)
+            core, margin, elsewhere = acc[id(r)]
             shown = (core + margin)[:per_row]
             r["events_total"] = len(core)
             r["events_margin_total"] = len(margin)

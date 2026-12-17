@@ -44,6 +44,11 @@ def screen_limits(limits):
     return [SCREEN_LIMITS.get(i, x) for i, x in enumerate(limits)]
 
 
+# The two notes above are the screen export's own words, which name the fields of that JSON export. In these files the same facts have other names.
+FIELD_MAP = ("In these files: events_total is the column 'Events in window', events_margin_total is 'Events in margin', system_log_coverage is "
+             "'System Log read state', and events_nearby are the rows of events.csv whose Position is margin_before or margin_after.")
+
+
 def _limits():
     """The six limits (the catalogue's text), with the package variant of limit 4 filled in by the caller."""
     ev = [e for e in audit_store.load_control_catalogue()["framework_evidence"] if e["source"] == "change_history"][0]
@@ -129,10 +134,14 @@ def collect(environment_id, period, snap, built_at):
     try:
         cw, ew = core.CsvWriter(files.changes_fp, CHANGES_COLUMNS), core.CsvWriter(files.events_fp, EVENTS_COLUMNS)
         by_kind, by_change, by_state, capped_any = {}, {}, {}, False
+        # A package never leaves events out. `uncapped` reads every event of each window, in pages; if a cap were ever reached anyway the build stops with a
+        # named error (CapReached from the failsafe, or the check below) and no file is written.
         snapshots = {}
         event_cache = {}
         for page in _select(environment_id, period):
-            capped_any = rd._attribute(environment_id, page, per_row=None, variant="file") or capped_any
+            capped_any = rd._attribute(environment_id, page, per_row=None, variant="file", uncapped=True) or capped_any
+            if capped_any:
+                raise rd.CapReached("Change history reached a cap while it was read for this package; the package was not built.")
             for r in page:
                 _recount(r, period, snap, event_cache)
                 cov = r.get("coverage") or {"state": "unknown", "read_until": None}
@@ -160,7 +169,7 @@ def collect(environment_id, period, snap, built_at):
             "changes": files.changes, "attributed_events": files.events, "by_kind": by_kind, "by_change": by_change, "by_system_log_read_state": by_state,
             "versions_kept_setting": settings["versions_kept"], "versions_pruned": {ch.OBJECT_TYPES.get(k, k): v[0] for k, v in sorted(pruned.items())},
             "objects_with_pruned_versions": k_total, "object_kinds_covered": sorted(ch.OBJECT_TYPES.values()), "curated_since": settings.get("curated_since"),
-            "cap_rule": CAP_RULE, "events_capped_in_a_read": bool(capped_any), "built_at": built_at,
+            "cap_rule": CAP_RULE, "events_capped_in_a_read": False, "built_at": built_at,
             "period": period.as_dict(), "selection": SELECTION_SENTENCE,
         }
         files.readme = readme_text(files.summary, p_total, k_total, settings["versions_kept"], period)
@@ -181,7 +190,11 @@ def readme_text(summary, pruned_total, pruned_objects, versions_kept, period):
         SELECTION_SENTENCE, f"Period: {period.start.isoformat()} to {period.end.isoformat()} (UTC, both days included).",
         f"Changes in this package: {summary['changes']:,}. Events named: {summary['attributed_events']:,}.", "", "LIMITS", ""]
     lines += [f"{i}. {x}" for i, x in enumerate(limits, 1)]
-    lines += ["", "HOW EVENTS ARE ATTACHED", "", rd.EXPORT_EVENTS_NOTE.strip(), "", rd.EXPORT_COVERAGE_NOTE.strip(), "",
+    lines += ["", "HOW EVENTS ARE ATTACHED", "",
+              "Every System Log event of the supported types that names a change's object inside the change's window, or up to 5 minutes outside it, is listed in "
+              "events.csv. None is left out: this package has no cap, and a build that reached a limit would have stopped instead of leaving events out.", "",
+              rd.EXPORT_EVENTS_NOTE.strip(), "", rd.EXPORT_COVERAGE_NOTE.strip(), "",
+              FIELD_MAP, "",
               "An event in a margin that falls outside this package's period is named in events.csv but is not in events.ndjson.", "",
               "READ STATES", "", rd.read_state_text("not_read", "<time>", "<time>", "file"), rd.read_state_text("partial", "<time>", "<time>", "file"), "",
               "FILES", "",
