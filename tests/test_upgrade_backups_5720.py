@@ -62,7 +62,10 @@ def machine(request, tmp_path):
 
 
 def _snapshot(m):
-    return _tree_hashes(m.dest, str(m.opt / "updater" / "backup-keys.json")) if os.path.isdir(m.dest) else {}
+    keys = str(m.opt / "updater" / "backup-keys.json")
+    out = _tree_hashes(m.dest)
+    out[keys] = hashlib.sha256(open(keys, "rb").read()).hexdigest()
+    return out
 
 
 def _nothing_secret_outside_the_app_state(m):
