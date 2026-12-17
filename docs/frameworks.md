@@ -164,7 +164,7 @@ A badge on the Overview, the groupings, a report's page and every sheet says wha
 
 ## Licensing and sources
 
-- Numbers only for ISO/IEC 27001:2022: the ten Annex A numbers above, with this project's own descriptions. A test looks for the ten titles as a public listing gives them (it holds their hashes, never the titles) and fails the build if one is found; it cannot find a paraphrase.
+- Numbers only for ISO/IEC 27001:2022: the ten Annex A numbers above, with this project's own descriptions. The test's list is `tests/data/iso_title_hashes.txt` (digests only); it was made from a public listing, not a licensed copy, and covers the ten numbers, not the five extra numbers considered during design. A test looks for the ten titles as a public listing gives them (it holds their hashes, never the titles) and fails the build if one is found; it cannot find a paraphrase.
 - SOX: the four areas are the four examples the SEC gives in its 2007 interpretive guidance for management (Release 33-8810, section II.A.1.d); the objectives under them are this project's own wording. [Federal Register notice](https://www.govinfo.gov/content/pkg/FR-2007-06-27/html/E7-12299.htm).
 - COSO is named only. PCAOB standards are cited by standard and paragraph, with a link, and paraphrased.
 - This project checked the ten ISO numbers against public listings of Annex A, not against a licensed copy of the standard. Check each number against your own copy. The standard is published by ISO and IEC and is available from them or from national standards bodies.

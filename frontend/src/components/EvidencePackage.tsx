@@ -13,6 +13,7 @@ import { REPO_EVIDENCE_FORMAT_URL, REPO_EVIDENCE_GUIDE_URL } from '../utils/link
 import { beginStepUp } from '../utils/stepUp'
 import { ErrorNotice } from './ErrorNotice'
 import { StatusBadge } from './StatusBadge'
+import { useContainerNarrow } from '../hooks/useContainerNarrow'
 import { GroupingNotes } from './FrameworkGroupings'
 import { FRAMEWORK_OPTIONS, frameworkOf } from '../utils/frameworks'
 
@@ -47,8 +48,37 @@ function inferPreset(period: EvidencePeriod): PeriodPreset {
 function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
   const items = g.areas.flatMap(a => a.items)
   const th = 'py-1 pr-2 font-medium'
+  const { ref, narrow } = useContainerNarrow<HTMLDivElement>(600)
+  const lineOf = (it: typeof items[number]) => [
+    ...it.reports.map(r => ({ key: r.key, what: r.label, relation: r.relation, rows: `${r.rows.toLocaleString()}${r.rows === 0 ? ' (none in the period)' : ''}` })),
+    ...it.evidence.map(e => ({ key: e.source, what: e.title, relation: e.relation, rows: e.source === 'archive' ? `${g.archive.events.toLocaleString()} events stored` : `${e.rows.toLocaleString()} change${e.rows === 1 ? '' : 's'} seen` })),
+  ]
+  if (narrow) {
+    return (
+      <div ref={ref} className="flex flex-col gap-2" data-testid="ep-items">
+        {items.map(it => (
+          <section key={it.id} aria-label={it.cite} className="rounded-[var(--radius)] border border-border-sub p-2.5 text-xs">
+            <h4 className="m-0 text-xs font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></h4>
+            {it.no_report !== null && <p className="m-0 mt-1.5 text-text-dim">{it.no_report || g.no_report}</p>}
+            <ul className="m-0 mt-1.5 flex list-none flex-col gap-2 p-0">
+              {lineOf(it).map(l => (
+                <li key={l.key}>
+                  <dl className="m-0 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+                    <dt className="text-text-faint">Report</dt><dd className="m-0 text-text-dim">{l.what}</dd>
+                    <dt className="text-text-faint">Relation</dt><dd className="m-0 text-text-dim">{l.relation}</dd>
+                    <dt className="text-text-faint">Rows in period</dt><dd className="m-0 tabular-nums text-text">{l.rows}</dd>
+                    <dt className="text-text-faint">Mapping</dt><dd className="m-0 text-text-dim">Proposed</dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    )
+  }
   return (
-    <div className="overflow-x-auto" data-testid="ep-items">
+    <div ref={ref} role="region" tabIndex={0} aria-label="What the package holds, scrolls sideways if needed" className="overflow-x-auto" data-testid="ep-items">
       <table className="w-full min-w-[34rem] text-xs">
         <caption className="sr-only">Items, the report or source under each, relation, rows in the period and mapping status</caption>
         <thead><tr className="border-b border-border text-left text-text-faint">
@@ -56,10 +86,7 @@ function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) 
           <th scope="col" className={`${th} text-right`}>Rows in period</th><th scope="col" className="py-1 font-medium">Mapping</th>
         </tr></thead>
         {items.map(it => {
-          const lines: { key: string; what: string; relation: string; rows: string }[] = [
-            ...it.reports.map(r => ({ key: r.key, what: r.label, relation: r.relation, rows: `${r.rows.toLocaleString()}${r.rows === 0 ? ' (none in the period)' : ''}` })),
-            ...it.evidence.map(e => ({ key: e.source, what: e.title, relation: e.relation, rows: e.source === 'archive' ? `${g.archive.events.toLocaleString()} events stored` : `${e.rows.toLocaleString()} changes seen` })),
-          ]
+          const lines = lineOf(it)
           const none = it.no_report !== null
           const span = lines.length + (none ? 1 : 0)
           return (

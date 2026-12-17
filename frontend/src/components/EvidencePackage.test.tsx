@@ -168,6 +168,27 @@ describe('the steps', () => {
     expect(screen.queryByTestId('ep-also')).toBeNull()
   })
 
+  it('on a narrow screen step 4 stacks each item with its reports as short lists, and says "1 change seen" for one', async () => {
+    const T = FRAMEWORKS.texts
+    const g = { archive: { events: 5, sealed_when_read: 5, sealed_later: 0, not_sealed: 0 }, no_report: T.no_report, areas: [{ id: '8', name: 'Annex A, section 8', items: [
+      { id: '8.9', cite: 'ISO/IEC 27001:2022, Annex A, 8.9', label: 'Logged changes', display_label: 'Logged changes', area: '8', area_name: 'Annex A, section 8', reports: [], no_report: null,
+        evidence: [{ source: 'change_history', title: 'Change history', rows: 1, text: 'x', relation: 'Loosely to partly related', confidence: 'low_medium', rationale: 'r', limits: [] }] }] }] }
+    vi.mocked(checkEvidencePackage).mockResolvedValue({ ...NO_GAPS, framework: 'iso27001_2022', controls: [], groupings: g } as never)
+    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360)
+    try {
+      renderWithClient(<EvidencePackage />)
+      fireEvent.click(await screen.findByRole('radio', { name: /ISO\/IEC 27001:2022/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Check coverage' }))
+      await screen.findByText(/Days the archive read/)
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+      const items = await screen.findByTestId('ep-items')
+      expect(screen.queryByRole('table')).toBeNull()
+      expect(within(items).getByText('Rows in period')).toBeTruthy()
+      expect(items.textContent).toContain('1 change seen')
+    } finally { spy.mockRestore() }
+  })
+
   it('step 1 names each grouping as proposed once and repeats no sentence under every option', async () => {
     renderWithClient(<EvidencePackage />)
     await screen.findByRole('radio', { name: /SOX ITGC/ })

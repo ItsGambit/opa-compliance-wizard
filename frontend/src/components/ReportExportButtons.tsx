@@ -72,7 +72,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          className="btn-secondary !px-2 text-xs"
+          className="btn-secondary !px-2 text-xs max-[759px]:min-h-11"
           disabled={!!csvBlocked || csv.isPending}
           onClick={() => csv.mutate()}
           title={csvBlocked ?? `Download every event from ${range!.from} to ${range!.to} (UTC) as CSV. The table filters are not applied.`}
@@ -84,7 +84,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
         </button>
         <button
           type="button"
-          className="btn-secondary !px-2 text-xs"
+          className="btn-secondary !px-2 text-xs max-[759px]:min-h-11"
           disabled={!!csvBlocked || zip.isPending}
           onClick={() => zip.mutate()}
           title={csvBlocked ?? `Every event from ${range!.from} to ${range!.to} (UTC), with how the listing was produced. The table filters are not applied.`}
@@ -96,7 +96,7 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
         </button>
         <button
           type="button"
-          className="btn-secondary !px-2 text-xs"
+          className="btn-secondary !px-2 text-xs max-[759px]:min-h-11"
           disabled={!!mdBlocked}
           onClick={() => exportSections(complianceReportExportSections(mdTitle, filteredRows, sheet, { filters: tableFilters, onScreen: rows.length }), 'md', `opa-report-${reportKey}`)}
           title={mdBlocked ?? 'Export the rows on screen as Markdown'}

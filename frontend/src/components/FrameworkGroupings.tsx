@@ -59,7 +59,7 @@ function ReportsTable({ item, g, onOpenReport }: { item: GroupingItem; g: Groupi
           ))}
         </ul>
       ) : (
-        <div className="overflow-x-auto rounded-[var(--radius)] border border-border bg-bg-card">
+        <div role="region" tabIndex={0} aria-label={`Reports under ${item.cite}, scrolls sideways if needed`} className="overflow-x-auto rounded-[var(--radius)] border border-border bg-bg-card">
           <table aria-label={`Reports under ${item.cite}`} className="w-full table-fixed border-collapse text-left text-sm text-text-dim" style={{ minWidth: 560 }}>
             <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '10%' }} /><col style={{ width: '46%' }} /></colgroup>
             <thead>
@@ -165,10 +165,10 @@ export function FrameworkGroupings({ framework, initialRange, onChange, onOpenRe
             {g && g.has_coverage && <p className="m-0 text-xs tabular-nums text-text-dim" data-testid="grouping-coverage"><span className="font-medium text-text">Coverage statement.</span> {g.coverage.text}</p>}
           </div>
           <span className="flex flex-wrap gap-1.5">
-            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('md')}>
+            <button type="button" className="btn-secondary !px-2 text-xs max-[759px]:min-h-11" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('md')}>
               <Download size={12} aria-hidden="true" /> {exportBusy === 'md' ? 'Exporting…' : 'Export Markdown'}
             </button>
-            <button type="button" className="btn-secondary !px-2 text-xs" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('csv')}>
+            <button type="button" className="btn-secondary !px-2 text-xs max-[759px]:min-h-11" disabled={!g || noCoverage || !!exportBusy} title={noCoverage ? NO_EXPORT : undefined} onClick={() => exportFile.mutate('csv')}>
               <Download size={12} aria-hidden="true" /> {exportBusy === 'csv' ? 'Exporting…' : 'Export CSV'}
             </button>
           </span>
