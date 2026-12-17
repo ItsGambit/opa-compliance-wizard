@@ -41,6 +41,8 @@ The build stops with a list of problems if any page has an inline style or scrip
 project's repository, uses a banned word ("audit-ready", "compliant", "certified"), has an em dash, a duplicate id, a dead anchor,
 or a color pair under the WCAG AA minimum. The same rules apply to the guides: if a guide trips one, fix the guide.
 
+The list of banned words is shared with the application's tests: the build reads `tests/claims_patterns.py` from the repository root, so the site cannot be built from a copy of `website/` alone.
+
 ## The install guides
 
 The pages under `/install/<name>/` are not written in `pages.py`. The build renders them from the repository's own

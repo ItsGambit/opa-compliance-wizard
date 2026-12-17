@@ -8,11 +8,11 @@ from config import (ADVISORY, ASSET, BASE_URL, DOCS, DOWNLOAD_URL, FEEDBACK_LIVE
                     RELEASE_DATE, RELEASE_NOTES, REPO, VERSION)
 
 H1 = "Audit evidence and compliance reporting for Okta Privileged Access."
-SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped by SOC 2 criteria, and an evidence package your auditor can check for changes."
+SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC mappings, and an evidence package your auditor can check for changes."
 # The honest line that travels with the headline wherever SOC 2 and checking a package are said prominently.
-HONEST = ("The SOC 2 grouping is a proposed mapping, not reviewed by an auditor; ISO 27001 and SOX are planned. "
+HONEST = ("The SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings are proposed mappings, not reviewed by an auditor. "
           "Checking a package shows whether its files changed since it was built, not that a control is met.")
-DISCLAIMER = "An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of Okta, Inc."
+DISCLAIMER = "This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta Privileged Access are trademarks of Okta, Inc."
 PRIVACY = "This site sets no cookies and uses no trackers or analytics. Your theme choice is stored only in your browser. As with any website, the web host keeps standard access logs."
 OG_ALT = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access."
 
@@ -260,13 +260,13 @@ WINDOW = f"""<figure class="window" aria-labelledby="win-t">
 FACTS = """<dl class="facts">
     <div><dt>90 days</dt><dd>is how long Okta keeps its System Log.</dd></div>
     <div><dt>12 months</dt><dd>is a common audit period.</dd></div>
-    <div><dt>18 reports</dt><dd>ready to open, grouped under proposed SOC 2 criteria.</dd></div>
+    <div><dt>18 reports</dt><dd>ready to open, grouped under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC mappings.</dd></div>
     <div><dt>1 zip</dt><dd>for the auditor, with a program to check its integrity offline.</dd></div>
   </dl>"""
 
 LIMITS = f"""<dl class="limits">
-  <div><dt>It does not write your audit report</dt><dd>It supplies the underlying evidence. It does not produce a finished SOC 2, SOX or ISO 27001 report, and it does not show that a control operated effectively.</dd></div>
-  <div><dt>The SOC 2 grouping is proposed</dt><dd>Reports are grouped under criteria CC6, CC7 and CC8 as this project's suggestion. No auditor has reviewed the mapping. ISO 27001 and SOX are planned, not mapped.</dd></div>
+  <div><dt>It does not write your audit report</dt><dd>It supplies the underlying evidence. It does not produce a finished SOC 2, SOX or ISO/IEC 27001 report, and it does not show that a control operated effectively.</dd></div>
+  <div><dt>The groupings are proposed</dt><dd>Reports are grouped under SOC 2 criteria, ten ISO/IEC 27001:2022 Annex A numbers and SOX IT general controls objectives as this project's suggestion. No auditor has reviewed any mapping.</dd></div>
   <div><dt>It cannot recover what Okta has already dropped</dt><dd>Days from before the first backfill cannot be recovered. If the tool stops running for longer than Okta's 90 days, the days Okta has since dropped are gaps.</dd></div>
   <div><dt>The archive and evidence packages are not encrypted</dt><dd>They hold names, email addresses and activity. Keep the data folder on an encrypted disk. A package is also not signed, so send it over a channel you trust.</dd></div>
   <div><dt>No third-party security audit</dt><dd>The code has had internal review and several AI-assisted security passes. No independent third-party audit has been performed. Start with a preview or disposable org.</dd></div>
@@ -323,9 +323,10 @@ def what_you_get():
     </div>
     <div class="feature flip">
       <div class="copy">
-        <h3>18 ready-made reports, grouped under SOC 2 criteria</h3>
+        <h3>18 ready-made reports, under three proposed groupings</h3>
         <p>MFA enforcement, provisioning, admin privilege grants, PAM sessions, policy changes and more. Each report is a table of user, action, timestamp and affected resource, with the outcome, and exports to CSV.</p>
-        <p class="note"><b>The SOC 2 grouping is a proposed mapping.</b> It is this project's suggestion for CC6, CC7 and CC8, and no auditor has reviewed it. ISO 27001 and SOX are planned, not mapped.</p>
+        <p>Each report relates to items of SOC 2, ISO/IEC 27001:2022 and SOX IT general controls, with a word for how closely (never a score) and what the mapping cannot show. Every listing carries a sheet that says how it was produced.</p>
+        <p class="note"><b>The groupings are proposed mappings, not reviewed by an auditor.</b> OCW collects and organizes records from Okta and Okta Privileged Access. It does not assess whether your organization conforms to any standard, law or framework, and it does not test whether a control is designed well or working. This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO.</p>
         <a class="more" href="/features/#reports">See the reports</a>
       </div>
       {shot("reports", "The Compliance Reports list: 18 reports with their proposed SOC 2 criteria, what each covers, the number of archived events and CSV export buttons.", "Reports with their proposed criteria and event counts. " + LAB)}
@@ -454,7 +455,7 @@ features = f"""
       <div class="cat"><h3>CC8, change management <small>2 reports</small> <span class="tag">Proposed mapping</span></h3>
         <ul><li>Policy Modifications</li><li>PAM Policy Modifications</li></ul></div>
     </div>
-    <p class="small dim mt-16 measure-wide">Each report is grouped here by the first criterion it lists. The app's CC6 tab shows 13, because Threat Detection also maps to CC6.6. The mapping ships as a versioned data file with every release, with a methodology note and the known limits of each report. ISO 27001 and SOX are planned, not mapped.</p>
+    <p class="small dim mt-16 measure-wide">Each report is grouped here by the first criterion it lists. The app's CC6 tab shows 13, because Threat Detection also maps to CC6.6. The mapping ships as a versioned data file with every release, with a methodology note and the known limits of each report. The ISO/IEC 27001:2022 and SOX ITGC groupings are described on the <a href="{REPO}/blob/main/docs/frameworks.md">frameworks page</a>; they are proposed too.</p>
     <div class="feature top mt-fluid">
       <div class="copy">
         <h3>One report, in the shape audit requests use</h3>
@@ -479,10 +480,10 @@ features = f"""
     </div>
     <div class="feature flip top">
       <div class="copy">
-        <h3>The control matrix</h3>
-        <p>What each SOC 2 criterion will hold: its reports and the number of rows. A report that maps to two criteria appears under both. Every mapping is labelled proposed.</p>
+        <h3>What the package holds</h3>
+        <p>Pick SOC 2, ISO/IEC 27001:2022 or SOX ITGC, one per package. The page lists what each item of that framework will hold: its reports, how closely they relate and the number of rows. A report that relates to two items appears under both, and items OCW has no report for, the archive and Change history are listed too. Every mapping is labelled proposed.</p>
       </div>
-      {shot("evidence-matrix", "Step 4 of the evidence package page: a control matrix listing SOC 2 criteria with the reports and row counts each will hold, labelled as a proposed mapping.", "Step 4, the control matrix. " + LAB)}
+      {shot("evidence-matrix", "Step 4 of the evidence package page: the items of the chosen framework with the reports and row counts each will hold, labelled as a proposed mapping.", "Step 4, what the package holds. " + LAB)}
     </div>
     <div class="feature top">
       <div class="copy">
@@ -1244,7 +1245,7 @@ not_found = """
 """
 
 HOME_TITLE = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access"
-HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days, with reports under a proposed SOC 2 grouping "
+HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days, with reports under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings "
              "and an evidence package whose integrity your auditor can check. Open source.")
 
 # (output file, public path, title, meta description, body, extra scripts, noindex)

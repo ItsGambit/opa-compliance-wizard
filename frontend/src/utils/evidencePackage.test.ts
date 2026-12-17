@@ -75,7 +75,7 @@ describe('the coverage check is worded as text', () => {
 
   it('says plainly when nothing is covered', () => {
     expect(coverageHeadline(cov({ has_coverage: false }))).toMatch(/^No coverage/)
-    expect(coverageHeadline(cov())).toBe('Coverage: 81.8% of 11 days. 2 days not covered (gaps).')
+    expect(coverageHeadline(cov())).toBe('Days the archive read: 9 of 11 days. 2 days not covered (gaps).')
     expect(coverageHeadline(cov({ gap_days_total: 0 }))).toContain('No gap days.')
   })
 

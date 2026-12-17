@@ -108,7 +108,7 @@ export function coverageLines(cov: EvidenceCoverage): { key: string; label: stri
 export function coverageHeadline(cov: EvidenceCoverage): string {
   if (!cov.has_coverage) return 'No coverage: the archive has no record of reading any day of this period, so there is nothing to put in a package.'
   const gaps = cov.gap_days_total
-  return `Coverage: ${cov.coverage_pct}% of ${plural(cov.days, 'day', 'days')}. `
+  return `Days the archive read: ${cov.covered_days.toLocaleString()} of ${plural(cov.days, 'day', 'days')}. `
     + (gaps ? `${plural(gaps, 'day', 'days')} not covered (gaps).` : 'No gap days.')
 }
 

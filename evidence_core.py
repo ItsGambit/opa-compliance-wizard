@@ -228,6 +228,29 @@ def report_csv_cells(row):
     ]
 
 
+# 5.71.0: for each REPORT_CSV_COLUMNS column, the System Log field it comes from and the rule (the "How this report was produced" sheet prints
+# this table; a test names every column). Kept beside report_csv_cells so the two change together.
+COLUMN_DERIVATIONS = {
+    "User": "actor.displayName; when Okta logged none, actor.alternateId, then actor.id, then the word unknown.",
+    "User Email/ID": "actor.alternateId.",
+    "Client IP": "client.ipAddress.",
+    "Client Location": "client.geographicalContext: city, state and country, joined with commas, leaving out any that Okta did not log.",
+    "Action": "displayMessage, Okta's own text for the event; when there is none, the event type.",
+    "Timestamp": "published, in UTC to the millisecond.",
+    "Request ID": "The request id Okta logged for the event; empty when there is none.",
+    "Affected Resource": "The displayName of the event's main target: the first target that is not a Team, except for the event types that name one by type (privilege grants: the role; credential issuance: the user; gateway credentials: the gateway; session starts: the app). A dash when the event has no such target.",
+    "Resource Email/ID": "That target's alternateId and id, joined with a slash; the word unknown is left out.",
+    "Resource Type": "That target's type, or its detail label for service accounts and authenticators.",
+    "Relation": "For the event types that name a second target: what the second target is (Granted to, Added to group, Removed from group, On server). Empty for the others.",
+    "Related Resource": "The displayName of that second target.",
+    "Related Email/ID": "That second target's alternateId and id, joined with a slash.",
+    "Outcome": "outcome.result.",
+    "Outcome Reason": "outcome.reason.",
+    "Event Type": "eventType.",
+    EVENT_UUID_COLUMN: "The event's uuid. It names the same event in events.ndjson, the stored copy of the event as Okta sent it.",
+}
+
+
 def write_report_csv(fp, rows):
     """Streams report rows (an iterable of dicts shaped by audit_store._four_field_row, e.g. Snapshot.report_rows())
     into `fp`. Returns the number of data rows written. The header is always written, so a report with no rows is a
@@ -672,6 +695,87 @@ class Snapshot:
             return out
         return self._cached("seal_by_type", make)
 
+    def sealed_later_by_type(self):
+        """5.71.0: {event_type: rows of the period whose seal is a recovery seal (source "sync_recovery")}: a row sealed after it was stored, as an
+        upgrade does for a type that became curated, or a run that was cut short leaves. The rest of the sealed rows were sealed when read."""
+        def make():
+            out = {}
+            for r in self._conn.execute(
+                """SELECT e.event_type AS t, COUNT(*) AS n FROM events e
+                   WHERE e.environment_id = ? AND e.is_curated = 1 AND e.published >= ? AND e.published < ?
+                     AND EXISTS (SELECT 1 FROM manifest_entries me JOIN ingestion_manifests m ON m.id = me.manifest_id AND m.environment_id = me.environment_id
+                                 WHERE me.environment_id = e.environment_id AND me.uuid = e.uuid AND m.source = 'sync_recovery')
+                     AND NOT EXISTS (SELECT 1 FROM manifest_entries me JOIN ingestion_manifests m ON m.id = me.manifest_id AND m.environment_id = me.environment_id
+                                     WHERE me.environment_id = e.environment_id AND me.uuid = e.uuid AND m.source <> 'sync_recovery')
+                   GROUP BY e.event_type""", (self.environment_id, *self._range())):
+                out[r["t"]] = r["n"]
+            return out
+        return self._cached("sealed_later", make)
+
+    def seal_split(self, event_types=None):
+        """5.71.0: {"rows", "sealed_when_read", "sealed_later", "not_sealed"} for the curated rows of the period (all curated types, or the ones named).
+        Not sealed holds the rows of a pre-5.40.4 archive no seal names and any curated row no seal names."""
+        by_type, later = self._seal_counts_by_type(), self.sealed_later_by_type()
+        types = list(by_type) if event_types is None else [t for t in event_types if t in by_type]
+        rows = sealed = unsealed = lat = 0
+        for t in types:
+            n, sl, legacy, other = by_type[t]
+            rows += n
+            sealed += sl
+            unsealed += legacy + other
+            lat += min(later.get(t, 0), sl)
+        return {"rows": rows, "sealed_when_read": sealed - lat, "sealed_later": lat, "not_sealed": unsealed}
+
+    def kept_since(self):
+        """5.71.0: {event_type: ISO time this server first kept the type as curated} for the types that have a record; a type with no entry was kept
+        from the day the archive began."""
+        def make():
+            try:
+                return {r["event_type"]: r["since"] for r in self._conn.execute(
+                    "SELECT event_type, since FROM curated_type_since WHERE environment_id = ?", (self.environment_id,))}
+            except sqlite3.OperationalError:    # an archive that has not been opened by this version yet has no such table
+                return {}
+        return self._cached("kept_since", make)
+
+    def report_breakdown(self, report_key):
+        """5.71.0: what a report's listing holds for the period, by one grouped read of the same rows report_rows() yields:
+        {"total", "by_type", "by_outcome", "by_source" ({"api", "csv_import"}), "first", "last"}. Every event type of the report is in by_type, zero included."""
+        def make():
+            types = self.report_event_types(report_key)
+            out = {"total": 0, "by_type": {t: 0 for t in types}, "by_outcome": {}, "by_source": {"api": 0, "csv_import": 0}, "first": None, "last": None}
+            if not types:
+                return out
+            marks = ",".join("?" for _ in types)
+            sql = ("SELECT event_type AS t, outcome_result AS o, {src} AS s, COUNT(*) AS n, MIN(published) AS lo, MAX(published) AS hi FROM events "
+                   "WHERE environment_id = ? AND event_type IN (" + marks + ") AND published >= ? AND published < ? GROUP BY 1, 2, 3")
+            args = (self.environment_id, *types, *self._range())
+            try:
+                cur = self._conn.execute(sql.format(src="json_extract(raw_json, '$._source')"), args)
+                rows = [(r["t"], r["o"], r["s"], r["n"], r["lo"], r["hi"]) for r in cur]
+            except sqlite3.OperationalError:    # a SQLite built without the JSON functions: read the rows one by one
+                cur = self._conn.execute("SELECT event_type, outcome_result, raw_json, published FROM events WHERE environment_id = ? AND event_type IN ("
+                                         + marks + ") AND published >= ? AND published < ?", args)
+                agg = {}
+                for r in _chunks(cur):
+                    try:
+                        src = json.loads(r["raw_json"]).get("_source")
+                    except ValueError:
+                        src = None
+                    k = (r["event_type"], r["outcome_result"], src)
+                    n, lo, hi = agg.get(k, (0, r["published"], r["published"]))
+                    agg[k] = (n + 1, min(lo, r["published"]), max(hi, r["published"]))
+                rows = [(k[0], k[1], k[2], v[0], v[1], v[2]) for k, v in agg.items()]
+            for t, o, src, n, lo, hi in rows:
+                out["total"] += n
+                out["by_type"][t] = out["by_type"].get(t, 0) + n
+                key = o or ""
+                out["by_outcome"][key] = out["by_outcome"].get(key, 0) + n
+                out["by_source"]["csv_import" if src == "csv_import" else "api"] += n
+                out["first"] = lo if out["first"] is None or lo < out["first"] else out["first"]
+                out["last"] = hi if out["last"] is None or hi > out["last"] else out["last"]
+            return out
+        return self._cached(("breakdown", report_key), make)
+
     def completeness_counts(self):
         """Archive-wide counts for the period: events (all stored), curated_sealed, legacy_v1 (curated, no seal, in
         the legacy range), curated_unsealed (curated, no seal, NOT explained by a legacy manifest: the archive's
@@ -940,7 +1044,7 @@ class Snapshot:
             limits.append(
                 "Pruned days not covered by a recorded run (older prunes) use " + (
                     "the retention runs the caller supplied from the application's audit log (audit_log basis)." if basis == "audit_log" else
-                    "the current retention setting (inferred; a run may never have happened)."))
+                    "the current retention setting (inferred; whether a run ever happened is not recorded)."))
         limits.append("sync_runs and prune_history are not trimmed; they stay small (one row per run).")
         return {
             "days": days,

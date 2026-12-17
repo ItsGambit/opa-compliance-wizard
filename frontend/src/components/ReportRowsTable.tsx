@@ -76,7 +76,7 @@ interface Props {
   /** Lets a caller (e.g. ComplianceReportDetail) read the currently
    * filtered set back out, e.g. for ExportButtons -- "export what's on
    * screen", same convention this table already established. */
-  onFilteredRowsChange?: (rows: ComplianceReportRow[]) => void
+  onFilteredRowsChange?: (rows: ComplianceReportRow[], filters: string[]) => void
   /** UI-03/DATA-07 (external review, 2026-10-05): the real, uncapped
    * count for the current filters (ComplianceReportResponse/
    * ResourceHistoryResponse's own `total`) and whether `rows` is a
@@ -156,10 +156,14 @@ export function ReportRowsTable({ rows, isLoading, emptyMessage, onFilteredRowsC
   // ExportButtons) in an effect, not inline during the render above --
   // calling a parent's setState mid-render is a React anti-pattern (it
   // works today but isn't a supported pattern going forward).
+  // 5.71.0: the filters are named too, so a Markdown export can say what it was filtered by.
+  const activeFilters = [userFilter && `User: "${userFilter}"`, actionFilter && `Action: "${actionFilter}"`, resourceFilter && `Affected resource: "${resourceFilter}"`,
+    outcomeFilter && `Outcome: ${outcomeFilter}`].filter(Boolean) as string[]
+  const filtersKey = activeFilters.join('\n')
   useEffect(() => {
-    onFilteredRowsChange?.(filteredRows)
+    onFilteredRowsChange?.(filteredRows, activeFilters)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredRows])
+  }, [filteredRows, filtersKey])
 
   const hasActiveFilter = !!(userFilter || actionFilter || resourceFilter || outcomeFilter)
   const clearFilters = () => {

@@ -25,7 +25,12 @@ import zipfile
 from datetime import datetime, timezone
 
 import audit_store
+import change_history_package
+import change_history_read
+import control_catalogue
 import evidence_core as core
+import framework_groupings
+import report_sheet
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.join(ROOT, "server", "evidence_templates")
@@ -40,7 +45,8 @@ FREE_SPACE_FACTOR = 0.5
 FREE_SPACE_MARGIN = 256 * 1024 * 1024
 MAX_RANGES_SHOWN = 40
 _NAME_RE = re.compile(r"^[A-Za-z0-9._/-]{1,160}$", re.ASCII)
-_CONTROL_ID_RE = re.compile(r"^[A-Za-z0-9.]{1,16}$", re.ASCII)
+# 5.71.0: letters, digits, "." and "-" (APD-1 is a SOX id), no leading "." or "-", no "..", 16 characters at most (the id is a zip path segment).
+_CONTROL_ID_RE = re.compile(r"^(?![.-])(?!.*\.\.)[A-Za-z0-9.-]{1,16}$", re.ASCII)
 _REPORT_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$", re.ASCII)
 _TOKEN_RE = re.compile(r"@@([A-Z0-9_]+)@@")
 
@@ -151,31 +157,33 @@ def _fill(template, values, escape=False, trusted=()):
 # ---------------------------------------------------------------------------
 # The control matrix (from the catalogue and the snapshot's counts)
 # ---------------------------------------------------------------------------
-def _control_sort_key(cid):
-    return [int(p) if p.isdigit() else p for p in re.findall(r"\d+|[A-Za-z]+", cid)]
-
-
-def control_matrix(report_counts):
-    """[{framework, control_id, mapping_status, reports: [keys], rows, status}] ordered by control id. `rows` is the number
-    of data rows the control's report files hold: the sum of its reports' counts. A report that maps to two controls is
-    in both, so a row can appear under two criteria."""
-    controls = {}
-    for key in audit_store.COMPLIANCE_REPORTS:
-        if not _REPORT_KEY_RE.match(key):
-            raise PackageError("internal", "A report key is not a fixed ASCII key.")
-        for c in audit_store.report_controls(key):
-            if not _CONTROL_ID_RE.match(c["id"]):
-                raise PackageError("internal", "A control id is not a fixed ASCII id.")
-            e = controls.setdefault((c["framework"], c["id"]), {"reports": [], "statuses": []})
-            e["reports"].append(key)
-            e["statuses"].append(c["status"])
+def control_matrix(report_counts, framework="soc2", catalogue=None):
+    """[{framework, control_id, label, area, mapping_status, reports: [keys], relations: [words], confidence: [enum], rows, status}] for the items of one
+    framework that have a report, in the catalogue's item order (not sorted by id). `rows` is the number of data rows the item's report files hold: the
+    sum of its reports' counts. A report that maps to two items is in both, so a row can appear under two items. Items with no report (the archive, Change
+    history, objectives OCW has nothing for) are in framework_groupings, never here: the checking program ties these rows to the report files."""
+    cat = catalogue or audit_store.load_control_catalogue()
     out = []
-    for (framework, cid), e in sorted(controls.items(), key=lambda kv: (kv[0][0], _control_sort_key(kv[0][1]))):
-        rows = sum(report_counts[k] for k in e["reports"])
+    for item in control_catalogue.item_list(cat, framework):
+        reports, relations, confidence, statuses = [], [], [], []
+        for key in audit_store.COMPLIANCE_REPORTS:
+            if not _REPORT_KEY_RE.match(key):
+                raise PackageError("internal", "A report key is not a fixed ASCII key.")
+            for m in cat["reports"][key]["controls"]:
+                if m["framework"] == framework and m["id"] == item["id"]:
+                    reports.append(key)
+                    relations.append(control_catalogue.relation_word(m["confidence"]))
+                    confidence.append(m["confidence"])
+                    statuses.append(m["status"])
+        if not reports:
+            continue
+        if not _CONTROL_ID_RE.match(item["id"]):
+            raise PackageError("internal", "A control id is not a fixed ASCII id.")
+        rows = sum(report_counts[k] for k in reports)
         out.append({
-            "framework": framework, "control_id": cid,
-            "mapping_status": "auditor-reviewed" if set(e["statuses"]) == {"auditor-reviewed"} else "proposed",
-            "reports": e["reports"], "rows": rows,
+            "framework": framework, "control_id": item["id"], "label": item["label"], "area": item["area_name"],
+            "mapping_status": "auditor-reviewed" if set(statuses) == {"auditor-reviewed"} else "proposed",
+            "reports": reports, "relations": relations, "confidence": confidence, "rows": rows,
             "status": "events_present" if rows else "zero_events_in_period",
         })
     return out
@@ -184,7 +192,7 @@ def control_matrix(report_counts):
 # ---------------------------------------------------------------------------
 # Coverage summary (the prepare step and the README/cover sheet)
 # ---------------------------------------------------------------------------
-def coverage_summary(snap, cap=MAX_RANGES_SHOWN):
+def coverage_summary(snap, cap=MAX_RANGES_SHOWN, framework="soc2"):
     """What the person building a package must see first: the day states of the period as counts and date ranges, the
     gap acknowledgement rule, and the control matrix preview. Plain JSON-able dict. `cap` bounds how many date ranges
     of each kind are listed (the totals are always given); None lists all of them (the package's own text)."""
@@ -220,7 +228,8 @@ def coverage_summary(snap, cap=MAX_RANGES_SHOWN):
         "limits": cov["limits"],
         "events_in_period": snap.events_in_period(),
         "chain_head": snap.chain_head["head_hash"] if snap.chain_head else None,
-        "controls": control_matrix(counts),
+        "framework": framework,
+        "controls": control_matrix(counts, framework),
     }
 
 
@@ -248,7 +257,7 @@ def _coverage_text(summary, gaps_acknowledged):
     c = summary["counts"]
     lines = [
         f"  Days in the period ........ {summary['days']}",
-        f"  Coverage .................. {summary['coverage_pct']} percent of the days",
+        f"  Days the archive read ..... {summary['covered_days']} of {summary['days']} days",
         f"  Covered, with events ...... {c[core.DAY_COVERED_EVENTS]}",
         f"  Covered, zero events ...... {c[core.DAY_COVERED_ZERO]}",
         f"  Pruned by retention ....... {c[core.DAY_PRUNED]}",
@@ -259,7 +268,7 @@ def _coverage_text(summary, gaps_acknowledged):
     ]
     if c[core.DAY_NOT_COVERED]:
         lines.append(_wrap("Gap days: the archive has no record that these days were read from the source system. "
-                           "Events may have happened on them and be missing from this package."))
+                           "The archive cannot say whether events happened on these days. Any that did are missing from this package."))
         lines.append(_wrap(_ranges_text([tuple(r) for r in summary["gap_ranges"]], MAX_RANGES_SHOWN), "  "))
         lines.append(_wrap("The person who built this package was shown these days and confirmed that the package should be built "
                            "with them." if gaps_acknowledged else "These days were not acknowledged."))
@@ -441,28 +450,88 @@ def _csv_bytes(header, rows):
     return b"".join(core.csv_line(r) for r in [header] + rows)
 
 
+def _html_paragraphs(texts):
+    return "\n".join("<p>%s</p>" % html.escape(t, quote=True) for t in texts)
+
+
+def _matrix_html(groupings):
+    """The cover sheet's first table: one row per (item, report), each with the report's own relation and rows. Nothing is added across reports or
+    items, so a relation word always sits beside the report it describes. The item's label shows on its first row; a SOX objective carries its prefix."""
+    rows = []
+    for area in groupings["areas"]:
+        for it in area["items"]:
+            for i, r in enumerate(it["reports"]):
+                head = (f"{html.escape(it['id'])}<br><span class=\"label\">{html.escape(it['display_label'])}</span>" if i == 0 else html.escape(it["id"]))
+                rows.append("<tr><td>%s</td><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td class=\"num\">%d</td><td>%s</td></tr>" % (
+                    head, html.escape(r["label"]), html.escape(r["key"]), html.escape(r["relation"]), r["rows"], "proposed"))
+    return "\n".join(rows) or "<tr><td colspan=\"5\">None.</td></tr>"
+
+
+def _also_html(groupings):
+    """The cover sheet's second table: the items that are not report-backed (the archive, Change history, objectives OCW has no report for)."""
+    rows = []
+    for area in groupings["areas"]:
+        for it in area["items"]:
+            for e in it["evidence"]:
+                rows.append("<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                    html.escape(it["id"]), html.escape(it["display_label"]), html.escape(e["title"]), html.escape(e["relation"]), html.escape(e["text"])))
+            if it["no_report"]:
+                rows.append("<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td><td></td><td>%s</td></tr>" % (
+                    html.escape(it["id"]), html.escape(it["display_label"]), html.escape(groupings["no_report"]), html.escape(it["no_report"])))
+    return "\n".join(rows) or "<tr><td colspan=\"4\">None.</td></tr>"
+
+
+def _not_mapped_html(groupings):
+    """The cover sheet's third table: the reports with no proposed item under this framework, each with its reason."""
+    rows = ["<tr><td>%s<br><span class=\"label\">%s</span></td><td>%s</td></tr>" % (html.escape(n["label"]), html.escape(n["key"]), html.escape(n["reason"]))
+            for n in groupings["not_mapped"]]
+    return "\n".join(rows) or "<tr><td colspan=\"2\">None.</td></tr>"
+
+
+def _not_mapped_text(groupings):
+    """README-FOR-AUDITORS: the reports that have no file under controls/ because they have no proposed item under this framework."""
+    if not groupings["not_mapped"]:
+        return "None. Every report has at least one proposed item under this grouping."
+    lines = [f"  - {n['label']} ({n['key']}): {n['reason']}" for n in groupings["not_mapped"]]
+    return ("These reports have no file under controls/ in this package. Their events are in events.ndjson and each has a sheet in methodology/.\n\n"
+            + "\n".join(lines))
+
+
+def _wrapped_paragraphs(texts):
+    return "\n\n".join(_wrap(t) for t in texts)
+
+
 def build_package(dest_path, environment_id, environment_name, period, *, builder, app_version, gaps_acknowledged,
-                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True, storage=None):
+                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True, storage=None, framework="soc2"):
     """Writes the package to `dest_path` (created owner-only, must not exist) and returns a result dict:
     {sha256, bytes, chain_head, events, report_rows, controls, files, coverage_pct, gap_days, ...}. Raises PackageError
     on a refusal (no coverage, unacknowledged gaps, an archive whose own chain check fails, no space, size limit) and
-    leaves no partial file behind. `progress(stage, fraction)` is called as the build moves along."""
+    leaves no partial file behind. `progress(stage, fraction)` is called as the build moves along. 5.71.0: one framework per package
+    (`framework`: soc2, iso27001_2022 or sox_itgc), its Change history files included."""
     started = time.monotonic()
     now = now or datetime.now(timezone.utc)
     built_at = utc_stamp(now)
     max_bytes = max_bytes or configured_max_bytes()
     say = progress or (lambda stage, fraction: None)
+    if framework not in control_catalogue.FRAMEWORK_IDS:
+        raise PackageError("bad_framework", "The grouping must be SOC 2, ISO/IEC 27001:2022 or SOX ITGC.")
     verifier = verifier_bytes()
     verifier_sha = hashlib.sha256(verifier).hexdigest()
-    catalogue = audit_store.load_control_catalogue()
+    try:
+        catalogue = audit_store.load_control_catalogue()
+    except control_catalogue.CatalogueError as exc:
+        raise PackageError("catalogue_failed_check", exc.message()) from None
+    fw = catalogue["frameworks"][framework]
+    texts = catalogue["texts"]
     writer = None
+    ch_files = None
     try:
         with core.open_snapshot(environment_id, period, now=now, prune_records=prune_records) as snap:
             say("Checking coverage", 0.02)
             if not snap.head_consistent():
                 raise PackageError("chain_inconsistent", "The archive's own chain check does not hold (its last record does not match the recorded head). "
                                    "Run the integrity check on the environment and resolve it before building a package.")
-            summary = coverage_summary(snap, cap=None)
+            summary = coverage_summary(snap, cap=None, framework=framework)
             if not summary["has_coverage"]:
                 raise PackageError("no_coverage", "The archive has no coverage at all for this period, so there is nothing to put in a package.")
             if summary["needs_acknowledgement"] and not gaps_acknowledged:
@@ -476,6 +545,12 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                                        "Free some space or choose a shorter period." % (need // (1024 * 1024), free // (1024 * 1024)))
             report_counts = snap.report_counts()
             controls = summary["controls"]
+            say("Reading Change history", 0.04)
+            try:
+                ch_files = change_history_package.collect(environment_id, period, snap, built_at)
+            except change_history_read.CapReached as exc:
+                raise PackageError("change_history_cap", str(exc)) from None
+            groupings = framework_groupings.build(snap, framework, changes_seen=ch_files.changes, catalogue=catalogue)
             data_as_of = summary["data_as_of"]
             tokens = {
                 "ENVIRONMENT": ascii_text(environment_name, 120, "environment"),
@@ -485,37 +560,39 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "DATA_AS_OF": data_as_of or "no successful sync recorded", "ARCHIVE_START": summary["archive_start_date"] or "unknown",
                 "EVENT_COUNT": summary["events_in_period"], "CHAIN_HEAD": summary["chain_head"] or "none",
                 "COVERAGE_TEXT": _coverage_text(summary, gaps_acknowledged),
+                "FRAMEWORK_NAME": fw["name"], "FRAMEWORK_SHORT": fw["short"], "PROPOSED_LABEL": texts["label"],
+                "DISCLAIMER_TEXT": _wrap(texts["disclaimer"]), "FRAMEWORK_NOTE_TEXT": _wrapped_paragraphs(fw["note"]),
+                "ITEM_WORD": fw["item_word"], "NOT_MAPPED_HEADING": groupings["not_mapped_heading"], "NOT_MAPPED_TEXT": _not_mapped_text(groupings),
             }
             c = summary["counts"]
-            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". Events may have happened on them and be missing. "
+            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". The archive cannot say whether events happened on them. Any that did are missing. "
                         + ("The builder confirmed the package should be built with them." if gaps_acknowledged else "")) if c[core.DAY_NOT_COVERED] else "No gap days."
-            matrix_rows = "\n".join(
-                "<tr><td>%s %s</td><td>%s</td><td class=\"num\">%d</td><td>%s</td></tr>" % (
-                    html.escape(m["framework"].upper()), html.escape(m["control_id"]), html.escape(", ".join(m["reports"])),
-                    m["rows"], html.escape(m["mapping_status"]))
-                for m in controls)
             cover = _fill(_template("cover-sheet.html"), {
-                **tokens, "DAYS_TOTAL": summary["days"], "COVERAGE_PCT": summary["coverage_pct"],
+                **tokens, "DAYS_TOTAL": summary["days"], "DAYS_READ": summary["covered_days"],
                 "DAYS_WITH_EVENTS": c[core.DAY_COVERED_EVENTS], "DAYS_ZERO": c[core.DAY_COVERED_ZERO], "DAYS_PRUNED": c[core.DAY_PRUNED],
                 "DAYS_GAP": c[core.DAY_NOT_COVERED], "DAYS_BEFORE": c[core.DAY_BEFORE_ARCHIVE], "DAYS_AFTER": c[core.DAY_AFTER_DATA_AS_OF],
-                "GAP_TEXT": gap_text, "MATRIX_ROWS": matrix_rows, "VERIFIER_SHA256": verifier_sha,
+                "GAP_TEXT": gap_text, "MATRIX_ROWS": _matrix_html(groupings), "ALSO_ROWS": _also_html(groupings),
+                "NOT_MAPPED_ROWS": _not_mapped_html(groupings), "NOT_MAPPED_HEADING": groupings["not_mapped_heading"], "VERIFIER_SHA256": verifier_sha,
+                "FRAMEWORK_NOTE_HTML": _html_paragraphs(fw["note"]),
                 "ACCESS_RULES_TEXT": _access_rules_text(snap.access_naming_versions()),
                 "STORAGE_STATUS": ascii_text((storage or _NO_STORAGE)["status"], 200, "Can't tell"),
                 "STORAGE_SOURCE": ascii_text((storage or _NO_STORAGE)["source"], 1200, ""),
                 "STORAGE_NOTE": ascii_text((storage or _NO_STORAGE)["note"], 800, ""),
-            }, escape=True, trusted=("MATRIX_ROWS",))
+            }, escape=True, trusted=("MATRIX_ROWS", "ALSO_ROWS", "NOT_MAPPED_ROWS", "FRAMEWORK_NOTE_HTML"))
             readme = _fill(_template("README-FOR-AUDITORS.txt"), tokens)
             reads = _template("what-this-tool-reads.txt")
 
             writer = _ZipWriter(dest_path, max_bytes, now)
             writer.add_bytes("README-FOR-AUDITORS.txt", readme.encode("utf-8"))
             writer.add_bytes("cover-sheet.html", cover.encode("utf-8"))
-            matrix_header = ["control_id", "framework", "mapping_status", "reports", "rows_in_period", "status"]
+            matrix_header = ["control_id", "framework", "mapping_status", "reports", "rows_in_period", "status", "confidence"]
             writer.add_bytes("control-matrix.csv", _csv_bytes(matrix_header, [
-                [m["control_id"], m["framework"], m["mapping_status"], ";".join(m["reports"]), m["rows"], m["status"]] for m in controls]))
+                [m["control_id"], m["framework"], m["mapping_status"], ";".join(m["reports"]), m["rows"], m["status"], ";".join(m["confidence"])] for m in controls]))
+            writer.add_bytes("framework-groupings.csv", _csv_bytes(list(framework_groupings.CSV_COLUMNS), framework_groupings.flat_rows(groupings)))
 
             # controls/<control_id>/<report_key>.csv
             written = {}
+            report_files = {key: [] for key in audit_store.COMPLIANCE_REPORTS}
             total_pairs = sum(len(m["reports"]) for m in controls) or 1
             done_pairs = 0
             for m in controls:
@@ -526,6 +603,8 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                     if n != report_counts[key]:
                         raise PackageError("internal_mismatch", "A report file's row count differs from the snapshot's count; the package was not completed.")
                     written[(m["control_id"], key)] = n
+                    f = writer.files[-1]
+                    report_files[key].append({"name": f["path"], "bytes": f["bytes"], "sha256": f["sha256"]})
                     done_pairs += 1
             for m in controls:
                 if sum(written[(m["control_id"], k)] for k in m["reports"]) != m["rows"]:
@@ -539,6 +618,16 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                     n_events += 1
             if n_events != summary["events_in_period"]:
                 raise PackageError("internal_mismatch", "The events written differ from the snapshot's count; the package was not completed.")
+
+            say("Writing Change history", 0.8)
+            writer.add_bytes("change-history/README.txt", ch_files.readme.encode("utf-8"))
+            with writer.open("change-history/changes.csv") as sink:
+                for block in iter(lambda: ch_files.changes_fp.read(1024 * 1024), b""):
+                    sink.write(block)
+            with writer.open("change-history/events.csv") as sink:
+                for block in iter(lambda: ch_files.events_fp.read(1024 * 1024), b""):
+                    sink.write(block)
+            writer.add_bytes("change-history/summary.json", change_history_package.summary_bytes(ch_files))
 
             say("Writing the chain", 0.85)
             n_manifests = 0
@@ -558,11 +647,30 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 m["control_id"]: {"framework": m["framework"], "mapping_status": m["mapping_status"], "reports": m["reports"],
                                   "rows": m["rows"], "truncated": False}
                 for m in controls}
+            completeness["framework"] = framework                         # 5.71.0, additive
+            sheets = {}
+            for key in audit_store.COMPLIANCE_REPORTS:
+                # a report with no proposed item under this framework has no report file: its sheet says so instead of "this file holds all N rows"
+                sheet = report_sheet.build_sheet(
+                    snap, key, framework=framework, app_version=ascii_text(app_version, 40, "unknown"), environment_label=ascii_label(environment_name),
+                    generated_at=built_at, order="oldest first", rows_in_file=report_counts[key], files=report_files[key], catalogue=catalogue,
+                    kind="file" if report_files[key] else "no_file")
+                sheets[key] = sheet
+                r = completeness["reports"][key]
+                r.update({"event_type_counts": sheet["counts"]["by_type"], "outcome_counts": sheet["counts"]["by_outcome"],
+                          "source_counts": sheet["counts"]["by_source"], "kept_since": sheet["counts"]["kept_since"],
+                          "first_event": sheet["counts"]["first_event"], "last_event": sheet["counts"]["last_event"],
+                          "sealed_when_read": sheet["integrity"]["sealed_when_read"], "sealed_later": sheet["integrity"]["sealed_later"]})
+            completeness["framework_evidence"] = {
+                "archive": groupings["archive"],
+                "change_history": {"changes_seen": ch_files.changes, "by_system_log_read_state": ch_files.summary["by_system_log_read_state"]},
+            }
             completeness["built_at"] = built_at
             writer.add_bytes("completeness.json", json.dumps(completeness, sort_keys=True, indent=1).encode("utf-8"))
             writer.add_bytes("what-this-tool-reads.txt", reads.encode("utf-8"))
-            for key in audit_store.COMPLIANCE_REPORTS:
-                writer.add_bytes(f"methodology/{key}.txt", _methodology_text(key, audit_store.report_catalogue_entry(key)).encode("utf-8"))
+            for key, sheet in sheets.items():
+                writer.add_bytes(f"methodology/{key}.txt", report_sheet.render_text(sheet).encode("utf-8"))
+            writer.add_bytes("how-produced.json", json.dumps(sheets, indent=1, sort_keys=True, ensure_ascii=False).encode("utf-8"))
             writer.add_bytes("tools/verify_evidence_package.py", verifier)
 
             say("Finishing", 0.97)
@@ -580,16 +688,19 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "change_history_event_types": list(snap.change_history_event_types),   # 5.65.0, additive: older verifiers ignore it
                 "period_manifest_ids": snap.period_manifest_ids(),
                 "storage": (storage or _NO_STORAGE)["manifest"],        # 5.69.0, additive: older verifiers ignore it; a statement, not evidence
+                "framework": framework,                                  # 5.71.0, additive: older verifiers ignore it
             }
             writer.add_bytes("package-manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))
             result = {
-                "chain_head": summary["chain_head"], "events": n_events, "report_rows": sum(written.values()),
+                "chain_head": summary["chain_head"], "events": n_events, "report_rows": sum(written.values()), "framework": framework,
                 "controls": {m["control_id"]: m["rows"] for m in controls}, "files": len(writer.files),
                 "manifests": n_manifests, "coverage_pct": summary["coverage_pct"], "gap_days": summary["gap_days_total"],
                 "zero_days": summary["zero_days_total"], "pruned_days": summary["pruned_days_total"],
-                "before_archive_days": summary["before_archive_days"], "data_as_of": data_as_of,
+                "before_archive_days": summary["before_archive_days"], "data_as_of": data_as_of, "changes": ch_files.changes,
                 "archive_start_date": summary["archive_start_date"], "verifier_sha256": verifier_sha,
             }
+        ch_files.close()
+        ch_files = None
         writer.close()
         writer = None
         sha = hashlib.sha256()
@@ -603,6 +714,8 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
         say("Done", 1.0)
         return result
     except BaseException:
+        if ch_files is not None:
+            ch_files.close()
         if writer is not None:
             writer.abort()
         try:
@@ -612,9 +725,13 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
         raise
 
 
-def preview(environment_id, period, prune_records=None, now=None):
-    """The prepare step's read: coverage summary and control matrix preview, from a short snapshot."""
+def preview(environment_id, period, prune_records=None, now=None, framework="soc2"):
+    """The prepare step's read: coverage summary and control matrix preview, from a short snapshot. 5.71.0: for one framework, with the groupings
+    (items without a report, the archive, Change history) the build's step 4 shows under the matrix."""
+    if framework not in control_catalogue.FRAMEWORK_IDS:
+        raise PackageError("bad_framework", "The grouping must be SOC 2, ISO/IEC 27001:2022 or SOX ITGC.")
     with core.open_snapshot(environment_id, period, now=now, prune_records=prune_records) as snap:
-        out = coverage_summary(snap)
+        out = coverage_summary(snap, framework=framework)
         out["estimated_event_bytes"] = snap.estimate_event_bytes()
+        out["groupings"] = framework_groupings.build(snap, framework, changes_seen=change_history_package.count_changes(environment_id, period))
         return out

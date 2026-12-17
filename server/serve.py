@@ -992,7 +992,7 @@ def _run_evidence_build(job_id, ctx):
     import evidence_package
     started = time.monotonic()
     base = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"],
-            "gaps_acknowledged": ctx["gaps_acknowledged"], "mode": ctx["mode"]}
+            "gaps_acknowledged": ctx["gaps_acknowledged"], "mode": ctx["mode"], "framework": ctx.get("framework") or "soc2"}
     try:
         refusal = _evidence_caller_refusal(ctx["environment_id"], ctx["engine_owner"], ctx.get("issuer"))
         if refusal:
@@ -1004,7 +1004,7 @@ def _run_evidence_build(job_id, ctx):
         result = evidence_package.build_package(
             _evidence.package_path(job_id), ctx["environment_id"], ctx["environment_name"], period,
             builder=ctx.get("builder") or "unknown", app_version=engine.SCRIPT_VERSION, gaps_acknowledged=ctx["gaps_acknowledged"],
-            progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
+            framework=ctx.get("framework") or "soc2", progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
             prune_records=evidence_core.prune_records_from_audit_log(ctx["environment_name"]),
             storage=_storage_cover_sheet())
         filename = evidence_package.download_filename(ctx["environment_name"], period, result["built_at"])
@@ -3476,10 +3476,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return True
         return False
 
-    def _report_csv_target(self, path, engine_owner):
-        """(environment name, report key, meta) for /api/environments/<name>/reports/<report_key>/export.csv, or None after
-        sending the 404. Visibility only; the route checks view_archive itself afterwards (never an existence oracle)."""
-        middle = path[len("/api/environments/"):-len("/export.csv")]
+    def _catalogue_refused(self):
+        """5.71.0: True after answering 503 with the named error when the control catalogue shipped with this version fails its check. Only the
+        routes that read the catalogue call it; collection, the archive, Change history, Settings and the updater do not."""
+        import audit_store
+        err = audit_store.catalogue_error()
+        if err is None:
+            return False
+        self._send_json(503, {"error": err.message(), "reason": "catalogue_failed_check"})
+        return True
+
+    def _report_csv_target(self, path, engine_owner, suffix="/export.csv"):
+        """(environment name, report key, meta) for /api/environments/<name>/reports/<report_key>/export.csv (or another report suffix: 5.71.0
+        export.zip and production), or None after sending the 404. Visibility only; the route checks view_archive itself afterwards (never an
+        existence oracle)."""
+        middle = path[len("/api/environments/"):-len(suffix)]
         env_part, sep, report_key = middle.rpartition("/reports/")
         if not (sep and env_part and report_key):
             self._send_json(404, {"error": "Not found."})
@@ -3542,6 +3553,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("X-Report-Rows", str(rows))
+                self.send_header("X-Report-Total", str(rows))                                   # 5.71.0: the file is never capped, so the total is the rows
+                self.send_header("X-Report-Period", f"{period.start.isoformat()}/{period.end.isoformat()}")
                 self.end_headers()
                 while True:
                     chunk = out.read(1024 * 1024)
@@ -3551,6 +3564,139 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_core.EvidenceError as exc:
             engine.log_error("http", "op.warning", "Report CSV export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
+
+    def _report_export_period(self, report_key, qs):
+        """The UTC period of a report export or sheet read, or None after answering 400/404."""
+        import audit_store
+        import evidence_core
+        if report_key not in audit_store.COMPLIANCE_REPORTS:
+            self._send_json(404, {"error": "Unknown report."})
+            return None
+        try:
+            return evidence_core.parse_period((qs.get("since") or [""])[0], (qs.get("until") or [""])[0])
+        except evidence_core.PeriodError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return None
+
+    def _serve_report_zip(self, name, report_key, meta, qs):
+        """5.71.0: GET /api/environments/<name>/reports/<report_key>/export.zip?since=&until=. The report CSV (byte for byte what export.csv serves)
+        with its "How this report was produced" sheet as text and JSON, from ONE snapshot, built on disk first and sent with a Content-Length like
+        the CSV. Same permission as the CSV (view_archive). The audit entry names who, the report, the range and the row count; no event content."""
+        import audit_store
+        import evidence_core
+        import report_exports
+        import tempfile
+        if self._catalogue_refused():
+            return
+        period = self._report_export_period(report_key, qs)
+        if period is None:
+            return
+        tmp_dir = os.path.join(os.path.dirname(audit_store._audit_db_path()), "tmp")
+        try:
+            os.makedirs(tmp_dir, mode=0o700, exist_ok=True)
+            free = _free_bytes(tmp_dir)
+        except OSError as exc:
+            engine.log_error("http", "op.warning", "Report export: the temporary folder is unusable.", exc, level="WARN")
+            return self._send_json(507, {"error": "The server has no usable temporary space for this export."})
+        if free < EXPORT_MIN_FREE_BYTES:
+            return self._send_json(507, {"error": (
+                f"The server has only {free // (1024 * 1024)} MB of free disk space; an export needs at least "
+                f"{EXPORT_MIN_FREE_BYTES // (1024 * 1024)} MB. Free some space and try again.")})
+        try:
+            with tempfile.TemporaryFile(dir=tmp_dir) as csv_fp, tempfile.TemporaryFile(dir=tmp_dir) as zip_fp:
+                rows, sheet = report_exports.write_csv_and_sheet(meta["environment_id"], name, report_key, period, csv_fp, app_version=engine.SCRIPT_VERSION)
+                csv_fp.seek(0)
+                size = report_exports.build_report_zip(zip_fp, csv_fp, report_key, period, sheet)
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "report.zip_exported", {
+                    "name": name, "report": report_key, "since": period.start.isoformat(), "until": period.end.isoformat(), "rows": rows})
+                zip_fp.seek(0)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition", f'attachment; filename="{report_exports.zip_name(report_key, period)}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Report-Rows", str(rows))
+                self.send_header("X-Report-Total", str(rows))
+                self.send_header("X-Report-Period", f"{period.start.isoformat()}/{period.end.isoformat()}")
+                self.end_headers()
+                while True:
+                    chunk = zip_fp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (evidence_core.EvidenceError, ValueError) as exc:
+            engine.log_error("http", "op.warning", "Report zip export failed.", exc, level="WARN")
+            return self._send_json(409, {"error": "The archive could not be read for this export."})
+
+    def _serve_groupings(self, name, meta, qs):
+        """5.71.0: GET /api/environments/<name>/groupings?framework=&since=&until=. One framework's items with the reports under them and the rows each
+        holds for a UTC period, from ONE snapshot of the stored archive (no Okta or OPA call). view_archive; the read is audited. Never carries a total
+        across items, a percentage or a status."""
+        import audit_store
+        import change_history_package
+        import evidence_core
+        import framework_groupings
+        if self._catalogue_refused():
+            return
+        framework = (qs.get("framework") or ["soc2"])[0]
+        if framework not in ("soc2", "iso27001_2022", "sox_itgc"):
+            return self._send_json(400, {"error": "framework must be soc2, iso27001_2022 or sox_itgc", "reason": "bad_framework"})
+        try:
+            period = evidence_core.parse_period((qs.get("since") or [""])[0], (qs.get("until") or [""])[0])
+        except evidence_core.PeriodError as exc:
+            return self._send_json(400, {"error": str(exc), "reason": "bad_period"})
+        fmt = (qs.get("format") or ["json"])[0]
+        if fmt not in ("json", "csv", "md"):
+            return self._send_json(400, {"error": "format must be json, csv or md", "reason": "bad_format"})
+        # the same at-once limit as the package's coverage check: the groupings read the archive's counts for the whole period
+        if not _evidence_checks.acquire(blocking=False):
+            return self._send_json(429, {"error": "The archive is busy with other checks. Try again in a moment.", "reason": "busy"})
+        try:
+            with evidence_core.open_snapshot(meta["environment_id"], period) as snap:
+                body = framework_groupings.build(snap, framework, changes_seen=change_history_package.count_changes(meta["environment_id"], period))
+        except evidence_core.EvidenceError:
+            return self._send_json(409, {"error": "This environment has no archive yet.", "reason": "no_archive"})
+        finally:
+            _evidence_checks.release()
+        _o, _e, actor_email, actor_sub = self._caller()
+        self._log_audit_event(actor_email, actor_sub, "framework.groupings_read" if fmt == "json" else "framework.groupings_exported", {
+            "name": name, "framework": framework, "since": period.start.isoformat(), "until": period.end.isoformat(), **({} if fmt == "json" else {"format": fmt})})
+        if fmt == "json":
+            return self._send_json(200, body)
+        base = f"opa-groupings-{framework}-{period.start.isoformat()}-to-{period.end.isoformat()}"
+        if fmt == "csv":
+            return self._send_download(framework_groupings.to_csv(body), "text/csv; charset=utf-8", base + ".csv")
+        return self._send_download(framework_groupings.to_markdown(body).encode("utf-8"), "text/markdown; charset=utf-8", base + ".md")
+
+    def _serve_report_production(self, name, report_key, meta, qs):
+        """5.71.0: GET /api/environments/<name>/reports/<report_key>/production?since=&until=&limit=. The "How this report was produced" sheet for the
+        range on screen (framework-neutral), read-only, from the stored archive. view_archive; audited."""
+        import evidence_core
+        import report_exports
+        if self._catalogue_refused():
+            return
+        period = self._report_export_period(report_key, qs)
+        if period is None:
+            return
+        try:
+            limit = max(1, min(int((qs.get("limit") or [1000])[0]), 5000))
+        except ValueError:
+            return self._send_json(400, {"error": "limit must be an integer"})
+        if not _evidence_checks.acquire(blocking=False):
+            return self._send_json(429, {"error": "The archive is busy with other checks. Try again in a moment.", "reason": "busy"})
+        try:
+            sheet = report_exports.production(meta["environment_id"], name, report_key, period, app_version=engine.SCRIPT_VERSION, limit=limit)
+        except evidence_core.EvidenceError as exc:
+            engine.log_error("http", "op.warning", "Report sheet failed.", exc, level="WARN")
+            return self._send_json(409, {"error": "The archive could not be read for this sheet."})
+        finally:
+            _evidence_checks.release()
+        _o, _e, actor_email, actor_sub = self._caller()
+        self._log_audit_event(actor_email, actor_sub, "report.sheet_read", {
+            "name": name, "report": report_key, "since": period.start.isoformat(), "until": period.end.isoformat()})
+        return self._send_json(200, sheet)
 
     def _serve_change_history(self, op, name, meta, qs):
         """5.65.0: the Change history routes. The client names an object (type and id) and version ids only; snapshot ids, item keys and hashes
@@ -3603,7 +3749,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if rows >= rd.EXPORT_MAX_VERSIONS:
                     note = rd.csv_cap_note(rd.feed_total(env_id, q("type"), q("change"), q("q"), q("from"), q("to")), rows)
                 if note:
-                    writer.writerow([evidence_core.neutralize_formula(note)] + [""] * (len(rd.CSV_COLUMNS) - 1))
+                    writer.writerow([evidence_core.neutralize_formula(c) for c in rd.csv_note_row(note)])
                 self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "truncated": bool(note), "type": q("type"), "change": q("change")})
                 return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
         except rd.BadRequest as exc:
@@ -4469,10 +4615,16 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_core.PeriodError as exc:
             return 400, {"error": str(exc), "reason": "bad_period"}
         gaps_ack = body.get("gaps_acknowledged") is True
+        framework = body.get("framework") or "soc2"            # 5.71.0: one grouping per package; soc2 when the request says nothing
+        if framework not in ("soc2", "iso27001_2022", "sox_itgc"):
+            return 400, {"error": "framework must be soc2, iso27001_2022 or sox_itgc", "reason": "bad_framework"}
+        import audit_store
+        if audit_store.catalogue_error() is not None:
+            return 503, {"error": audit_store.catalogue_error().message(), "reason": "catalogue_failed_check"}
         if not _evidence_checks.acquire(blocking=False):
             return 429, {"error": "The archive is busy with other coverage checks. Try again in a moment.", "reason": "busy"}
         try:
-            summary = evidence_package.preview(meta["environment_id"], period,
+            summary = evidence_package.preview(meta["environment_id"], period, framework=framework,
                                                prune_records=evidence_core.prune_records_from_audit_log(meta.get("name") or name))
         except evidence_core.EvidenceError:
             return 409, {"error": "This environment has no archive yet, so there is nothing to put in a package.", "reason": "no_coverage"}
@@ -4500,7 +4652,7 @@ class Handler(SimpleHTTPRequestHandler):
         local = not _step_up_required_for_changes()
         ctx = {
             "environment_id": meta["environment_id"], "environment_name": meta.get("name") or name, "period": period.as_dict(),
-            "gaps_acknowledged": gaps_ack, "mode": "local mode, no MFA" if local else "hosted, MFA step-up",
+            "gaps_acknowledged": gaps_ack, "mode": "local mode, no MFA" if local else "hosted, MFA step-up", "framework": framework,
             "engine_owner": engine_owner, "actor_email": actor_email, "actor_sub": actor_sub,
             "issuer": _issuer_from_headers(self.headers), "client_ip": self._request_client_ip(),
             "user_agent": self.headers.get("User-Agent"), "correlation_id": engine.CORRELATION_ID.get(),
@@ -4517,7 +4669,7 @@ class Handler(SimpleHTTPRequestHandler):
             engine.log_error("evidence", "op.warning", "The evidence package was not started: the packages folder cannot be used.", exc, level="WARN")
             return 500, {"error": "The packages folder could not be created. Check the data folder's permissions and free space.", "reason": "packages_dir"}
         ctx["job_id"] = job_id
-        details = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"],
+        details = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"], "framework": framework,
                    "gaps_acknowledged": gaps_ack, "mode": ctx["mode"], "outcome": "started", "job_id": job_id}
         if via_step_up:
             details["step_up_verified"] = True
@@ -5500,6 +5652,37 @@ class Handler(SimpleHTTPRequestHandler):
                     return
                 return self._serve_report_csv(name, report_key, meta, qs)
 
+            if path.startswith("/api/environments/") and path.endswith("/export.zip"):
+                # 5.71.0: one report's events for a period with its "How this report was produced" sheet:
+                # GET /api/environments/<name>/reports/<key>/export.zip?since=&until=
+                found = self._report_csv_target(path, engine_owner, "/export.zip")
+                if found is None:
+                    return
+                name, report_key, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_report_zip(name, report_key, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/production"):
+                # 5.71.0: the sheet for the range on screen: GET /api/environments/<name>/reports/<key>/production?since=&until=
+                found = self._report_csv_target(path, engine_owner, "/production")
+                if found is None:
+                    return
+                name, report_key, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_report_production(name, report_key, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/groupings"):
+                # 5.71.0: the framework groupings: GET /api/environments/<name>/groupings?framework=&since=&until=
+                found = self._environment_from_tail(path, "/groupings", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_groupings(name, meta, qs)
+
             if path.startswith("/api/environments/") and path.endswith("/okta_admins"):
                 # 5.50.0: the Okta Admins report, computed from the stored snapshot (never a live Okta call).
                 # view_archive (the snapshot is archive evidence) + live_read (the separation-of-duties column
@@ -5858,6 +6041,8 @@ class Handler(SimpleHTTPRequestHandler):
                     environment_id = meta["environment_id"]
                     if self._capability_refused(engine_owner, environment_id, ("view_archive",)):
                         return
+                if self._catalogue_refused():
+                    return
                 reports = audit_store.list_reports()
                 if environment_id:
                     since = (qs.get("from") or [None])[0]
@@ -5865,6 +6050,13 @@ class Handler(SimpleHTTPRequestHandler):
                     for r in reports:
                         r["count"] = audit_store.count_events(environment_id, event_types=r["event_types"], since=since, until=until)
                 return self._send_json(200, {"reports": reports})
+
+            if path == "/api/frameworks":
+                # 5.71.0: the three framework groupings' items, notes, fixed texts and framework-level evidence (static data shipped with this version).
+                import audit_store
+                if self._catalogue_refused():
+                    return
+                return self._send_json(200, audit_store.list_frameworks())
 
             if path.startswith("/api/reports/"):
                 import audit_store
@@ -6621,7 +6813,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # nothing. The environment is named in the query (?environment=) or the body.
                 env_names = parse_qs(urlparse(self.path).query).get("environment")
                 evidence_params = {"name": env_names[0] if env_names else payload.get("environment"),
-                                   "body": {k: payload.get(k) for k in ("start", "end", "gaps_acknowledged", "environment_id")}}
+                                   "body": {k: payload.get(k) for k in ("start", "end", "gaps_acknowledged", "environment_id", "framework")}}
                 if payload.get("check_only") is True:
                     status, body = self._exec_evidence_package_build({**evidence_params, "check_only": True}, dry_run=True, via_step_up=False)
                     return self._send_json(status, body)

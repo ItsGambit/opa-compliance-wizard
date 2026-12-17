@@ -44,6 +44,8 @@ export type PendingStepUp =
       /** UTC calendar dates, inclusive. */
       period: { start: string; end: string }
       gapsAcknowledged: boolean
+      /** 5.71.0: the grouping chosen in step 1 (SOC 2 when absent: a build started before 5.71.0). */
+      framework?: 'soc2' | 'iso27001_2022' | 'sox_itgc'
     }
   | {
       kind: 'environment_change'
@@ -120,6 +122,7 @@ export function readPendingStepUp(now = Date.now(), includeStale = false): Pendi
       if (typeof parsed.startedAt !== 'number' || typeof parsed.environmentId !== 'string' || typeof parsed.gapsAcknowledged !== 'boolean') return null
       if (!period || typeof period.start !== 'string' || typeof period.end !== 'string') return null
       if (!includeStale && now - parsed.startedAt > MAX_AGE_MS) return null
+      if (parsed.framework !== undefined && !['soc2', 'iso27001_2022', 'sox_itgc'].includes(parsed.framework)) delete parsed.framework   // a value read from storage is checked, never trusted
       return parsed
     }
     if (parsed?.kind !== 'environment_change' || typeof parsed.action !== 'string') return null

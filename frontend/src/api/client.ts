@@ -12,6 +12,10 @@ import type {
   AuditLogEntry,
   BannerConfig,
   ComplianceReportDef,
+  FrameworkGroupings,
+  FrameworkId,
+  FrameworksResponse,
+  ReportSheet,
   ConfigSnapshotDiff,
   ConfigSnapshotListEntry,
   CrossChecksResponse,
@@ -562,6 +566,38 @@ export function fetchReportDefs(environment?: string, from?: string, to?: string
   return apiFetch(`/api/reports${qs ? `?${qs}` : ''}`)
 }
 
+/** 5.71.0: the three framework groupings, the fixed texts and the framework-level evidence (static data shipped with the version). */
+export function fetchFrameworks(): Promise<FrameworksResponse> {
+  return apiFetch('/api/frameworks')
+}
+
+/** 5.71.0: the reports grouped under one framework's items for a UTC period, with the rows each holds (stored data only). */
+export function fetchGroupings(environment: string, framework: string, since: string, until: string): Promise<FrameworkGroupings> {
+  const qs = new URLSearchParams({ framework, since, until })
+  return apiFetch(`/api/environments/${encodeURIComponent(environment)}/groupings?${qs.toString()}`)
+}
+
+/** 5.71.0: the groupings as a file (Markdown or CSV), with the disclaimer, the framework note, the range and the scope inside it. */
+export async function fetchGroupingsFile(environment: string, framework: string, since: string, until: string, format: 'csv' | 'md'): Promise<Blob> {
+  const qs = new URLSearchParams({ framework, since, until, format })
+  const res = await apiRequest(`/api/environments/${encodeURIComponent(environment)}/groupings?${qs.toString()}`)
+  return res.blob()
+}
+
+/** 5.71.0: the "How this report was produced" sheet for the range on screen. `limit` is the table's own row limit. */
+export function fetchReportSheet(environment: string, reportKey: string, since: string, until: string, limit = 1000): Promise<ReportSheet> {
+  const qs = new URLSearchParams({ since, until, limit: String(limit) })
+  return apiFetch(`/api/environments/${encodeURIComponent(environment)}/reports/${encodeURIComponent(reportKey)}/production?${qs.toString()}`)
+}
+
+/** 5.71.0: one report's CSV with its sheet, as a zip. The CSV inside is the file export.csv writes. */
+export async function fetchReportZip(environment: string, reportKey: string, since: string, until: string): Promise<{ blob: Blob; rows: number | null }> {
+  const qs = new URLSearchParams({ since, until })
+  const res = await apiRequest(`/api/environments/${encodeURIComponent(environment)}/reports/${encodeURIComponent(reportKey)}/export.zip?${qs.toString()}`)
+  const header = res.headers.get('X-Report-Rows')
+  return { blob: await res.blob(), rows: header !== null && /^\d+$/.test(header) ? Number(header) : null }
+}
+
 export function runReport(
   reportKey: string,
   environment?: string,
@@ -849,19 +885,19 @@ function evidencePrepareUrl(environment: string): string {
 }
 
 /** The coverage check of a period: gap, zero-event, pruned and before-archive days, and the control matrix preview. Starts nothing. */
-export function checkEvidencePackage(environment: string, period: EvidencePeriod, environmentId?: string): Promise<EvidenceCoverage> {
+export function checkEvidencePackage(environment: string, period: EvidencePeriod, environmentId?: string, framework?: FrameworkId): Promise<EvidenceCoverage> {
   return apiFetch(evidencePrepareUrl(environment), {
-    method: 'POST', body: JSON.stringify({ ...period, environment_id: environmentId, check_only: true }),
+    method: 'POST', body: JSON.stringify({ ...period, environment_id: environmentId, check_only: true, ...(framework ? { framework } : {}) }),
   })
 }
 
 /** Starts a build. Local mode answers 202 with the job; hosted mode answers 202 StepUpRequired first (nothing is built until the
  * MFA approval returns and the save runs). The server refuses unacknowledged gap days and a period with no coverage. */
 export function prepareEvidencePackage(
-  environment: string, period: EvidencePeriod, gapsAcknowledged: boolean, environmentId?: string,
+  environment: string, period: EvidencePeriod, gapsAcknowledged: boolean, environmentId?: string, framework?: FrameworkId,
 ): Promise<EvidenceJobStarted | StepUpRequired> {
   return apiFetch(evidencePrepareUrl(environment), {
-    method: 'POST', body: JSON.stringify({ ...period, gaps_acknowledged: gapsAcknowledged, environment_id: environmentId }),
+    method: 'POST', body: JSON.stringify({ ...period, gaps_acknowledged: gapsAcknowledged, environment_id: environmentId, ...(framework ? { framework } : {}) }),
   })
 }
 

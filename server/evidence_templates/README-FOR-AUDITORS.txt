@@ -9,9 +9,9 @@ you decide where you trust it from (see "How to check this package").
 
 This package was made by the OPA Compliance Wizard, a tool that copies audit
 events from an Okta organization's System Log (which also carries the events of
-Okta Privileged Access) into a local archive and reports on them. The tool is
-an independent project. It is not affiliated with, endorsed by or supported by
-Okta.
+Okta Privileged Access) into a local archive and reports on them.
+
+@@DISCLAIMER_TEXT@@
 
 The package holds the events of one audit period, grouped into report files,
 together with the data needed to check that those events match the archive's
@@ -24,6 +24,7 @@ own hash chain as it stood when the package was built.
   Built at (UTC) ............ @@BUILT_AT@@
   Built by .................. @@BUILDER@@
   Application version ....... @@APP_VERSION@@
+  Grouping .................. @@FRAMEWORK_NAME@@ (proposed, not reviewed by an auditor)
   Control catalogue version . @@CATALOGUE_VERSION@@
   Data as of (UTC) .......... @@DATA_AS_OF@@
   Archive starts (UTC date) . @@ARCHIVE_START@@
@@ -43,12 +44,38 @@ checking program prints it and does not check it.
 
 4. WHAT "PROPOSED" MEANS
 
-control-matrix.csv and the files under controls/ group the reports under SOC 2
-criteria. Every such grouping is labelled "proposed": it is a suggestion made by
-the project that wrote the tool, it has not been reviewed by an auditor, and
-you should treat it as a starting point for your own mapping, not as a
-conclusion. The methodology/ folder has one plain-text note per report: what
-it lists, how rows are chosen, and its known limits.
+@@PROPOSED_LABEL@@.
+
+control-matrix.csv, framework-groupings.csv and the files under controls/ group
+the reports under @@FRAMEWORK_NAME@@. Every such grouping is labelled "proposed":
+it is a suggestion made by the project that wrote the tool, it has not been
+reviewed by an auditor, and you should treat it as a starting point for your
+own mapping, not as a conclusion. Each row of the two CSV files says so in its
+mapping_status column.
+
+@@FRAMEWORK_NOTE_TEXT@@
+
+@@NOT_MAPPED_HEADING@@
+
+@@NOT_MAPPED_TEXT@@
+
+HOW EACH REPORT WAS PRODUCED. The methodology/ folder has one plain-text sheet
+per report (how-produced.json holds all of them in one file): the exact event
+types and the period, the counts per event type and per outcome, how many rows
+were read through the API and how many were imported, since when each type has
+been kept, the coverage, the seals, the report's known limits, what each column
+comes from, the System Log query that repeats the count at the source, and the
+size and SHA-256 of each report file. The sort order of every report file is
+oldest first, ties by event id. The sheets state how a listing was selected and
+what the archive read. They do not state that the listing is complete.
+
+CHANGE HISTORY. The change-history/ folder lists the changes OCW saw to Okta
+policies, device assurance policies and apps in this period, and the System Log
+events that name them. It is an index built from sealed configuration
+snapshots that are not in this package; its README.txt gives its six limits.
+The checking program checks that these files are the files the manifest lists
+and that the events they name inside the period are in events.ndjson. It does
+not check the changes against the snapshots.
 
 A row in a report file shows that an event was recorded by the source system
 and archived. It does not show that a control operated effectively.
@@ -57,8 +84,10 @@ and archived. It does not show that a control operated effectively.
 
   README-FOR-AUDITORS.txt     this file
   cover-sheet.html            a one-page summary (static page, no scripts)
-  control-matrix.csv          criteria, reports, row counts and status
-  controls/<id>/<report>.csv  the report rows, one file per criterion and report
+  control-matrix.csv          items, reports, relations, row counts and status
+  framework-groupings.csv     every item of the grouping, with the archive,
+                              Change history and the items OCW has no report for
+  controls/<id>/<report>.csv  the report rows, one file per item and report
   events.ndjson               every archived event of the period, one per line,
                               exactly as stored; the authoritative copy
   chain/manifests.ndjson      the archive's chain of manifest records
@@ -66,7 +95,9 @@ and archived. It does not show that a control operated effectively.
   completeness.json           the builder's statement of rows, scope, coverage,
                               pruned days and event types with no events
   what-this-tool-reads.txt    what the tool reads from the source systems
-  methodology/<report>.txt    a note per report
+  methodology/<report>.txt    how each report was produced, one sheet per report
+  how-produced.json           the same sheets in one file
+  change-history/             README.txt, changes.csv, events.csv, summary.json
   tools/verify_evidence_package.py   a convenience copy of the checking program
   package-manifest.json       the list of every file with its sha256 and size
 
@@ -89,7 +120,7 @@ memory per million events in the package.
           program; (c) conveniences: the copy inside this package
           (tools/verify_evidence_package.py) and the value on the cover sheet.
           The copy and the cover-sheet value came from the same place as
-          this package, so they prove nothing about themselves. Compute the
+          this package, so they show nothing about themselves. Compute the
           sha256 of the file you will run and compare it with value (a):
             Linux:    sha256sum verify_evidence_package.py
             macOS:    shasum -a 256 verify_evidence_package.py

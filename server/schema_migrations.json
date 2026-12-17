@@ -86,6 +86,11 @@
       "since": "5.67.0",
       "rollback_safe": true,
       "description": "Adds the time up to which the System Log was last read, so Change history can tell a quiet period from one not yet read"
+    },
+    "18": {
+      "since": "5.71.0",
+      "rollback_safe": true,
+      "description": "Adds the dates each later-added event type was first kept, so reports can say since when a count is reliable"
     }
   }
 }

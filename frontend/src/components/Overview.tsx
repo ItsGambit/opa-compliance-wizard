@@ -25,6 +25,7 @@ import { RefreshControl } from './RefreshControl'
 import { RefreshProgressCard } from './RefreshProgressCard'
 import { Select } from './Select'
 import { StatusBadge } from './StatusBadge'
+import { ScopeBadge } from './ScopeBadge'
 import { Badge } from './ui/Badge'
 import { ExpandableRow, Table, TD, TH } from './ui/DataTable'
 import { EvidenceStrip, type StripCell } from './ui/EvidenceStrip'
@@ -283,7 +284,8 @@ function SourcesTable({ o, chain, canAdmin }: { o: OverviewData; canAdmin: boole
                 <span>
                   {s.archive.days_held} days held{s.archive.oldest ? `, ${formatDayYear(s.archive.oldest)} to ${formatDateTimeZone(s.archive.newest)}` : ''} (Okta keeps 90) · {s.archive.events?.toLocaleString()} events · last sync {formatDateTime(s.archive.last_sync_completed_at)} ({relative(s.archive.last_sync_completed_at)})
                 </span>
-              ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}</>}
+              ) : <span>No archive yet: select <strong>Refresh</strong> to read the System Log.</span>}
+              {s.archive.has_archive && <span className="mt-1 block"><ScopeBadge id="overview-scope" scope={o.archive.ingestion_scope} /></span>}</>}
             status={<>{!s.archive.has_archive ? <Badge tone="neutral">None yet</Badge> : s.archive.last_sync_status === 'error' ? <Badge tone="bad">Sync failed</Badge> : <Badge tone="ok">Current</Badge>}</>} open={open} setOpen={setOpen} />
           <SRow id="src-schedule" name="Scheduled refresh" sub="what runs on its own" when={when(lastRun)}
             detail={<ScheduleRow o={o} />}
@@ -313,10 +315,11 @@ function Trends({ o }: { o: OverviewData }) {
         </>)}
       </ChartCard>
       <ChartCard title="Okta admin privilege grants and revokes" subtitle="Per week, last 13 weeks, from the archive"
-        how={`Successful user.account.privilege.grant and user.account.privilege.revoke events in the archive, counted by the week they were published. OPA role changes arrive as group-role edits and are not counted here.${o.trends.revokes_archived ? '' : ' Revoke events are archived only with the "all events" ingestion scope, so revokes read zero here until that scope is used.'}`}>
+        how={`Successful user.account.privilege.grant and user.account.privilege.revoke events in the archive, counted by the week they were published. OPA role changes arrive as group-role edits and are not counted here.`}>
         <Legend items={[{ name: 'Granted', color: 'var(--color-s1)' }, { name: 'Revoked', color: 'var(--color-s2)' }]} />
         <TimeChart title="Okta admin privilege grants and revokes per week" kind="bar" stacked labels={weeks} axisLabel={dayLabel} readoutLabel={weekReadout}
           series={[{ name: 'Granted', color: 'var(--color-s1)', values: o.trends.privilege_events.map(w => w.granted) }, { name: 'Revoked', color: 'var(--color-s2)', values: o.trends.privilege_events.map(w => w.revoked) }]} />
+        {revokesNote(o.trends.revokes_kept_since, weeks) && <p className="m-0 mt-1 text-xs text-text-dim" data-testid="revokes-note">{revokesNote(o.trends.revokes_kept_since, weeks)}</p>}
       </ChartCard>
       <ChartCard title="OPA access requests per week" subtitle="Per week, last 13 weeks, from the archive"
         how="OPA access-request events in the archive (access.request.create, .resolve and .expire), counted by the week published. Okta's log does not record whether a request was approved or denied, so this chart does not claim an outcome: it shows requests created, resolved and expired.">
@@ -574,7 +577,7 @@ function EvidenceReadiness({ o, onOpenReports, onOpenEvidencePackage }: { o: Ove
         <div className="text-xs text-text-dim">
           <div className="section-label mb-1">What the pack contains</div>
           <ul className="list-disc pl-4 flex flex-col gap-1">
-            <li>An evidence package: a zip of the archived events of an audit period under proposed SOC 2 criteria, with what an auditor needs to check it offline. It holds people's names and activity, is not encrypted and is not signed.</li>
+            <li>An evidence package: a zip of the archived events of an audit period, grouped under a proposed SOC 2, ISO/IEC 27001:2022 or SOX ITGC mapping, with what an auditor needs to check it offline. It holds people's names and activity, is not encrypted and is not signed.</li>
             <li>Every report as CSV for the date range you set on the report, formulas neutralised.</li>
             <li>Each Okta configuration snapshot can be exported as JSON with its sha256 from the Okta Admins page.</li>
             <li>A methodology note per report is in each report's "How this is calculated".</li>
@@ -599,6 +602,15 @@ interface OverviewPageProps {
   onOpenUserLifecycle?: (day: string) => void
   /** 5.57.0: shown right under the page header (the setup card), so the title always comes first. */
   afterHeader?: ReactNode
+}
+
+/** 5.71.0: shown while any charted week is older than the day this server began to keep revocations. Null when there is nothing to say. */
+export function revokesNote(keptSince: string | null | undefined, weeks: string[]): string | null {
+  if (!keptSince) return null
+  const day = keptSince.slice(0, 10)
+  if (!weeks.some(w => w.slice(0, 10) < day)) return null
+  const shown = new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  return `Revocations have been kept since this server was upgraded to 5.71.0 on ${shown}. Earlier weeks read zero for revocations unless this archive kept every event type.`
 }
 
 export function OverviewPage({ onOpenReports, onOpenEvidencePackage, onOpenOktaAdmins, onOpenAccessUsers, onOpenServiceAccounts, onOpenUserLifecycle, afterHeader }: OverviewPageProps) {

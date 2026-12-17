@@ -560,3 +560,14 @@ describe('Overview trends: events heat map (5.58.0)', () => {
     expect(within(region).queryByText('Archived events by weekday and hour')).toBeNull()
   })
 })
+
+describe('revocations note and scope badge (5.71.0)', () => {
+  it('says since when revocations are kept only while a charted week is older', async () => {
+    const { revokesNote } = await import('./Overview')
+    const note = revokesNote('2026-12-16T09:00:00.000Z', ['2026-12-07', '2026-12-14'])
+    expect(note).toBe('Revocations have been kept since this server was upgraded to 5.71.0 on Dec 16, 2026. Earlier weeks read zero for revocations unless this archive kept every event type.')
+    expect(revokesNote('2026-12-01T00:00:00.000Z', ['2026-12-07', '2026-12-14'])).toBeNull()
+    expect(revokesNote(null, ['2026-12-07'])).toBeNull()
+    expect(revokesNote(undefined, ['2026-12-07'])).toBeNull()
+  })
+})

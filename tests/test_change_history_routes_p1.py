@@ -189,11 +189,14 @@ def test_a_csv_that_stops_at_the_cap_ends_with_a_padded_note_row_and_the_audit_s
     monkeypatch.setattr(rd, "EXPORT_MAX_VERSIONS", 1)
     resp = get(base, "/api/environments/dev/change_history/feed.csv?from=2026-12-01")
     records = list(csv.reader(io.StringIO(resp.text, newline="")))
-    assert len(records) == 3 and records[-1][0].startswith("Note: this file holds the newest 1 of 2 rows")
-    assert len(records[-1]) == len(rd.CSV_COLUMNS) and not any(records[-1][1:])
+    note = records[-1]
+    assert len(records) == 3 and note[rd.CSV_COLUMNS.index("What changed")].startswith("Note: this file holds the newest 1 of 2 rows")
+    # 5.71.0: the note sits in "What changed" with the kind "(note)", so a filter on the kind finds it; every other cell is empty
+    assert len(note) == len(rd.CSV_COLUMNS) and note[rd.CSV_COLUMNS.index("Kind of object")] == "(note)"
+    assert not [c for i, c in enumerate(note) if c and i not in (rd.CSV_COLUMNS.index("Kind of object"), rd.CSV_COLUMNS.index("What changed"))]
     events = [json.loads(l) for l in open(tmp_audit_log, encoding="utf-8") if l.strip()]
     exp = [e for e in events if e.get("action") == "change_history.export"][-1]
     assert exp["details"]["truncated"] is True and exp["details"]["rows"] == 1
     monkeypatch.setattr(rd, "EXPORT_MAX_VERSIONS", 100)                       # under the cap: no note, no count query
     full = list(csv.reader(io.StringIO(get(base, "/api/environments/dev/change_history/feed.csv?from=2026-12-01").text, newline="")))
-    assert len(full) == 3 and not full[-1][0].startswith("Note:")
+    assert len(full) == 3 and full[-1][rd.CSV_COLUMNS.index("Kind of object")] != "(note)"

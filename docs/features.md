@@ -73,31 +73,39 @@ see [Hosting on a server](hosting.md#hosting-on-a-server-optional) for why that
 choice, not a bigger database, is the right one here), then serving
 pre-built reports on top of that archive.
 
-**The reports, grouped by SOC 2 Trust Services Criteria** (each maps
-to a specific, live-verified set of real Okta/OPA event types — nothing
-here is a guess or a report card that will silently always read zero).
-The grouping is a **proposed** mapping to SOC 2 criteria CC6, CC7 and CC8; it
-is not a statement that any control is met. ISO 27001 and SOX are planned,
-not mapped yet:
+**The reports, under three proposed groupings** (each report lists a named
+set of Okta and OPA event types; its limits say which of them were seen in a
+real org). The groupings
+are **proposed** by this project and not reviewed by an auditor; none is a
+statement that any control is met. The three are SOC 2 (criteria CC6, CC7 and
+CC8), ISO/IEC 27001:2022 (ten Annex A numbers, with this project's own
+descriptions, never the standard's wording) and SOX IT general controls (the
+four areas the SEC gives as examples, with objectives in this project's own
+wording). [frameworks.md](frameworks.md) lists every item and what each report
+relates to. The SOC 2 view of the 18 reports:
 
-- **CC6 — Access Controls:** MFA Enforcement, Provisioning &
-  De-provisioning, Role/Group Changes, Admin Privilege Grants, JIT
-  Access Requests, API Token Lifecycle, PAM Secrets, PAM JIT Access
-  (Checkout/Checkin), PAM Credential Reveals, Client Enrollment, Device
-  Management, Credential Rotation
-- **CC7 — System Operations:** Session Activity, Threat Detection, PAM
+- **CC6 - Access Controls:** MFA Enforcement, Provisioning &
+  De-provisioning, Role/Group Changes, Admin Privilege Grants and
+  Revocations, JIT Access Requests, API Token Lifecycle, PAM Secrets, PAM JIT
+  Access (Checkout/Checkin), PAM Credential Reveals, Client Enrollment,
+  Device Management, Credential Rotation
+- **CC7 - System Operations:** Session Activity, Threat Detection, PAM
   Sessions, Active Directory Sync Activity
-- **CC8 — Change Management:** Policy Modifications, PAM Policy
+- **CC8 - Change Management:** Policy Modifications, PAM Policy
   Modifications
 
-The mappings live in a versioned data file, `server/control_catalogue.json`,
-which ships with each release. For every report it names the specific SOC 2
-criteria (for example CC6.1), a plain-text methodology note (what the report
-shows and does not show, and how rows are chosen) and its known limits. Every
-mapping is labelled **Proposed**: it is suggested by this project and has not
-been reviewed by an auditor, and the report's detail view says so next to the
-criteria it lists. The three groups above come from the first criterion
-listed for each report.
+The mappings live in a versioned data file, `server/control_catalogue.json`
+(format 2), which ships with each release. For every report it names the items
+of each framework it relates to, with a **Relation** (a word, never a score),
+why it relates and what the mapping cannot show, or, for a framework where the
+report proposes nothing, why not. It also holds a plain-text methodology note
+and the report's known limits. The **Reports > Framework groupings** view
+shows every item with its reports and the rows each holds for a UTC period,
+including the items OCW has no report for (each with its own reason), the archive as a whole and Change history. A report's page has a
+section **How this report was produced**: the exact selection, the counts, the
+coverage, the seals and the System Log query that repeats the count at the
+source. **Export CSV and sheet (zip)** downloads the same CSV with that sheet.
+A badge says whether the archive keeps curated events or every event.
 
 Two reports are easy to misread, so they are spelled out here (5.66.1):
 

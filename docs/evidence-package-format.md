@@ -71,7 +71,10 @@ Entries are ASCII names built from fixed keys. Order in the zip is as listed; th
 |---|---|
 | `README-FOR-AUDITORS.txt` | plain text for the reader |
 | `cover-sheet.html` | static page, no scripts, no external loads |
-| `control-matrix.csv` | `control_id`, `framework`, `mapping_status` (`proposed` or `auditor-reviewed`), `reports`, `rows_in_period`, `status` |
+| `control-matrix.csv` | `control_id`, `framework`, `mapping_status` (`proposed` or `auditor-reviewed`), `reports`, `rows_in_period`, `status`, `confidence` (5.71.0, additive: the enum of each report's relation, joined with `;` in the order of `reports`). Items that have a report only, in the catalogue's item order |
+| `framework-groupings.csv` | 5.71.0: every item of the package's framework, one row per item and report (or source): `framework`, `item_id`, `label` (a SOX objective carries the prefix "Objective (this project's wording):"), `area`, `source` (`report`, `archive`, `change_history` or `none`), `report` (one report key, empty for the other sources), `rows_in_period` (that report's own rows), `relation` (that report's own relation word), `mapping_status`, `reason`. A row never holds two reports and no count is a sum |
+| `change-history/README.txt`, `changes.csv`, `events.csv`, `summary.json` | 5.71.0: Change history in the package; see below |
+| `how-produced.json` | 5.71.0: the "How this report was produced" sheet of all 18 reports |
 | `controls/<control_id>/<report_key>.csv` | one per control and report; see the `event_uuid` column contract below |
 | `events.ndjson` | every event of the period in scope, one per line, oldest first (ties by uuid) |
 | `tools/verify_evidence_package.py` | convenience copy of the verifier; listed in `package-manifest.json` like every file; not a trusted source (see above) |
@@ -79,7 +82,7 @@ Entries are ASCII names built from fixed keys. Order in the zip is as listed; th
 | `chain/seals.ndjson` | for each manifest holding an event of the period, its sealed entries |
 | `completeness.json` | the builder's statement of rows, scope, counts, coverage and pruned days (`pruned_basis` says what the pruned days rest on: records the server wrote when it pruned, or, for older prunes, the server's audit log or the current retention setting; a builder without administrator rights sees only prune times and counts there, not who ran them) |
 | `what-this-tool-reads.txt` | static statement of what the tool reads |
-| `methodology/<report_key>.txt` | method notes per report |
+| `methodology/<report_key>.txt` | method notes per report; from 5.71.0 the full "How this report was produced" sheet for the package's period and framework (same path) |
 | `package-manifest.json` | the file list and package facts, below |
 
 `package-manifest.json`:
@@ -92,7 +95,8 @@ Entries are ASCII names built from fixed keys. Order in the zip is as listed; th
  "data_as_of": "...", "chain_head": "<64 hex> or null", "catalogue_version": "...",
  "curated_event_types": ["<event type the archive seals>", ...],
  "change_history_event_types": ["<extra event type the archive also seals, for Change history>", ...],
- "period_manifest_ids": [<id of every manifest that holds an event of the period>, ...]}
+ "period_manifest_ids": [<id of every manifest that holds an event of the period>, ...],
+ "storage": {...}, "framework": "soc2" | "iso27001_2022" | "sox_itgc"}
 ```
 
 `files` lists every entry except `package-manifest.json` itself, exactly once each. `curated_event_types` is the sorted list of event types the archive content-seals for the compliance reports. `change_history_event_types` (added in 5.65.0, optional for a reader) is the sorted list of further event types, about changes to apps and app group assignments (from 5.66.1; in 5.65.0 it also held the policy and rule types, which from 5.66.1 are listed in `curated_event_types` because the Policy Modifications report uses them), that the archive also seals and never prunes; the verifier checks only `curated_event_types` and ignores this key, so a package that carries it verifies as before. `period_manifest_ids` lists, in ascending order, every manifest in the chain that holds an event of the period, including legacy and older-format ones.
@@ -152,6 +156,26 @@ Golden values (the test suite asserts them against both the application and the 
 ## Limits and memory
 
 The verifier holds the uuids of the sealed entries and of the exported events in memory (about 250 bytes per event). The verifier needs about 650 MB of memory per million events (streaming it is planned for 5.54.0). Files are streamed and hashed in chunks.
+
+## Additions in 5.71.0 (the format stays 1)
+
+Every addition below is a new file or a new field. No required file, no manifest key the verifier requires and no hash formula changed, so a verifier from 5.70.0 passes a 5.71.0 package (the new files are listed and hashed like every file) and the 5.71.0 verifier passes a package built before.
+
+- **One framework per package.** `framework` in `package-manifest.json` and in `completeness.json` is `soc2`, `iso27001_2022` or `sox_itgc`. A package without it is SOC 2, and the verifier prints "SOC 2 (not stated in this package)". The verifier prints "Grouping: {framework}. Proposed by the project, not reviewed by an auditor, and not checked by this program."
+- **Control ids** are letters, digits, `.` and `-` (for example `5.15` and `APD-1`), at most 16 characters, never starting with `.` or `-` and never holding `..`. They are folder names under `controls/`.
+- **`framework-groupings.csv`** lists every item of the framework in the catalogue's order, one row for each report under an item, including the archive (ISO 8.15), Change history and the items OCW has no report for. `control-matrix.csv` keeps only the report-backed items, so the verifier's rule that its rows equal the rows of the report files still holds.
+- **`completeness.json`** gains `framework`, `framework_evidence` (`archive`: events, sealed when read, sealed later, not sealed; `change_history`: changes seen, by System Log read state) and, per report, `event_type_counts`, `outcome_counts`, `source_counts`, `kept_since`, `first_event`, `last_event`, `sealed_when_read` and `sealed_later`.
+- **`change-history/`** (never under `controls/`):
+  - `changes.csv`: one row per change seen in the period (no cap; every event that names a change's object inside its window or margin is listed in `events.csv`, and a build that reached a limit stops with an error instead of leaving events out): the ten columns of the Change history export in the application, then `Version id`, `Snapshot id`, `Snapshot sha256`, `System Log read state` (read, partial, not_read or unknown), `Read until (UTC)`, `Events in window`, `Events in margin`, `Events counted under another change`.
+  - `events.csv`: `Version id`, `event_uuid`, `Event type`, `Published (UTC)`, `Actor`, `Position` (`in_window`, `margin_before`, `margin_after`), `Belongs to version`.
+  - `summary.json` and `README.txt`: counts, the versions-kept setting, the cap rule and the six limits. The files are an index built from sealed configuration snapshots that are not in the package.
+- **Verifier rules.** The new files never join the required files. The verifier reads `event_uuid` from `change-history/events.csv` only, and checks that every event it names that was published inside the period is in `events.ndjson`; an event named from a margin outside the period is counted, not checked. It does not check the changes against the snapshots. It stays standard-library only and runs on Python 3.9.
+
+### The control catalogue, format 2
+
+The mappings ship in `server/control_catalogue.json` (`format` 2), read only by the release that ships it. Top level: `format`, `version`, `texts` (the fixed wording), `frameworks`, `framework_evidence` and `reports`. A framework has `name`, `short`, `cite` (containing `{id}`), `note` (a list of paragraphs), `item_word`, `areas` and `items` (`id`, `label`, `area`, optional `no_report` with a `reason`). A mapping has `framework`, `id`, `status` (exactly `proposed`), `confidence` (`high`, `medium`, `low_medium` or `low`, shown as a Relation word), `rationale` and `limits`; framework-level evidence adds `source` (`archive` or `change_history`). Every report maps or has one `not_mapped` entry with a reason, per framework, never both; every item is reached by a mapping, framework-level evidence, or is marked `no_report`.
+
+The file is checked as a whole when first read, by the same validator the tests and `tools/release.py` run. A file that fails makes the report list, report pages and exports, the groupings, the sheets and package builds answer with "The control catalogue shipped with this version failed its check: {rule}. Reports and packages are unavailable until it is fixed." Collection, the archive, integrity checks, Change history, Settings and the updater carry on.
 
 ## Versioning
 

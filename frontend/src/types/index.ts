@@ -361,11 +361,100 @@ export interface AuditLogEntry {
 
 export type ComplianceControl = 'CC6' | 'CC7' | 'CC8'
 
-/** 5.53.0: one mapped control from the server's control catalogue. */
+/** 5.71.0: how closely a report's records relate to an item. Shown as a word (Closely, Partly, Loosely to partly, Loosely related), never as a score. */
+export type MappingConfidence = 'high' | 'medium' | 'low_medium' | 'low'
+
+/** 5.53.0: one mapped control from the server's control catalogue. 5.71.0: the three frameworks, with the relation, the rationale and the limits of each mapping. */
 export interface ComplianceControlMapping {
   framework: string
   id: string
   status: 'proposed' | 'auditor-reviewed'
+  confidence?: MappingConfidence
+  rationale?: string
+  limits?: string[]
+}
+
+export type FrameworkId = 'soc2' | 'iso27001_2022' | 'sox_itgc'
+
+export interface FrameworkInfo {
+  id: FrameworkId
+  name: string
+  short: string
+  cite: string
+  /** The framework's own notes, one paragraph each (SOX: the scoping sentence, the grouping note and the identifier sentence). */
+  note: string[]
+  item_word: string
+  areas: { id: string; name: string }[]
+  items: { id: string; label: string; area: string; no_report?: { reason: string } }[]
+}
+
+/** 5.71.0: GET /api/frameworks, static data shipped with the version. */
+export interface FrameworksResponse {
+  version: string
+  texts: { label: string; disclaimer: string; non_affiliation: string; no_report: string; zero_rows: string; repeat_note: string; sox_objective_prefix: string }
+  frameworks: FrameworkInfo[]
+}
+
+export interface ScopeBadgeInfo { kind: 'curated' | 'everything'; text: string; description: string }
+
+export interface GroupingReport { key: string; label: string; relation: string; confidence: MappingConfidence; rows: number; rationale: string; limits: string[]; known_limits: string[] }
+export interface GroupingEvidence { source: 'archive' | 'change_history'; title: string; rows: number; text: string; relation: string; confidence: MappingConfidence; rationale: string; limits: string[] }
+export interface GroupingItem {
+  id: string; cite: string; label: string; area: string; area_name: string
+  /** The label every screen and file shows: SOX objectives carry their prefix ("Objective (this project's wording): ..."). */
+  display_label: string
+  reports: GroupingReport[]; evidence: GroupingEvidence[]; no_report: string | null
+}
+/** 5.71.0: GET /api/environments/<name>/groupings. Never carries a total across items, a percentage or a status. */
+export interface FrameworkGroupings {
+  framework: { id: FrameworkId; name: string; short: string; item_word: string; cite: string }
+  period: { start: string; end: string }
+  has_coverage: boolean
+  scope: ScopeBadgeInfo
+  data_as_of: string | null
+  /** The coverage the disclaimer points at: the sheet's own sentence from the same snapshot. */
+  coverage: { sentence: string; gap_days: number; before_the_archive_began_days: number; after_data_as_of_days: number; data_as_of: string | null; text: string }
+  label: string
+  disclaimer: string
+  notes: string[]
+  repeat_note: string
+  zero_rows: string
+  no_report: string
+  objective_prefix: string
+  archive: { events: number; sealed_when_read: number; sealed_later: number; not_sealed: number }
+  areas: { id: string; name: string; items: GroupingItem[] }[]
+  not_mapped: { key: string; label: string; reason: string; rows: number }[]
+  not_mapped_heading: string
+  catalogue_version: string
+}
+
+/** 5.71.0: GET /api/environments/<name>/reports/<key>/production, the "How this report was produced" sheet. */
+export interface ReportSheet {
+  title: string
+  identity: { report: string; report_key: string; ocw_version: string; catalogue_version: string; environment: string; source: string; generated_at: string }
+  selection: { event_types: string[]; period: { start: string; end: string }; period_sentence: string; no_other_filter: string; order: string }
+  counts: {
+    total: number; rows_in_file: number; by_type: Record<string, number>; by_outcome: Record<string, number>; first_event: string | null; last_event: string | null
+    by_source: { read_through_the_api: number; imported_from_a_system_log_csv: number }
+    kept_since: Record<string, string | null>; kept_since_lines: string[]; zero_event_types: string[]
+  }
+  truncation: string
+  /** False for a package sheet of a report that has no report file in that package. */
+  has_file?: boolean
+  coverage: {
+    days_in_period: number; days_the_archive_read: number; gap_days: number; zero_event_days: number; pruned_days: number; before_the_archive_began_days: number
+    after_data_as_of_days: number; archive_start: string | null; data_as_of: string | null; scope: ScopeBadgeInfo; sentence: string
+    /** The coverage statement: days read, gap days, the days before the archive began and after the newest data (only when there are some) and the data-as-of time. */
+    text: string
+  }
+  integrity: { chain_head: string | null; rows: number; sealed_when_read: number; sealed_later: number; not_sealed: number; sentence: string }
+  exclusions: { known_limits: string[]; mappings: { framework: string; short: string; name: string; mappings: { id: string; cite: string; relation: string; rationale: string; limits: string[] }[]; not_mapped: string | null; note: string[] }[] }
+  columns: Record<string, string>
+  independent_count: { api: string; console: string; note: string }
+  statement: string
+  disclaimer: { label: string; text: string }
+  methodology: string
+  sox_scoping?: string
 }
 
 export interface ComplianceReportDef {
@@ -378,6 +467,8 @@ export interface ComplianceReportDef {
   /** 5.53.0: plain-text note on what the report shows and how rows are chosen, and its known limits. */
   methodology?: string
   known_limits?: string[]
+  /** 5.71.0: the frameworks this report proposes nothing under, and why. */
+  not_mapped?: { framework: string; reason: string }[]
   description: string
   event_types: string[]
   count?: number
@@ -1905,6 +1996,8 @@ export interface Overview {
     admin_holders: { okta: { t: string; count: number }[]; opa: { t: string; count: number }[] }
     privilege_events: { week: string; granted: number; revoked: number }[]
     revokes_archived: boolean
+    /** 5.71.0: when this server began to keep revocations (the upgrade to 5.71.0); null when the archive began with them. */
+    revokes_kept_since?: string | null
     access_requests: { week: string; created: number; resolved: number; expired: number }[]
     /** 5.57.0: the last 30 refresh runs of this environment, oldest first (time, length, outcome, trigger; nothing else). Absent on an older server. */
     refresh_history?: RefreshHistoryRun[]
@@ -1919,7 +2012,7 @@ export interface Overview {
   lifecycle_c1: { state: OverviewBlockState; message: string | null; inactive_in_okta: number | null; absent_in_okta: number | null; unreadable: number | null; checked: number | null; snapshot: SnapshotSummary | null }
   opa_service_accounts: { state: OverviewBlockState; count: number | null }
   archive: { has_archive: boolean; coverage_days: number | null; oldest_event: string | null; last_sync_completed_at: string | null; last_sync_status: string | null; ingestion_scope: string | null; chain: IntegrityResult | null }
-  weekly_privilege_events: { grants: number; revokes: number; since: string; revokes_archived: boolean }
+  weekly_privilege_events: { grants: number; revokes: number; since: string; revokes_archived: boolean; revokes_kept_since?: string | null }
   snapshot_dates: { snapshot_id: number; captured_at: string; status: string }[]
   /** 5.64.0: Okta users created and deleted per UTC day, from the archive's System Log events (counts only). not_synced: no archive yet, so nothing is shown. Absent on an older server. */
   user_churn?: { state: 'not_synced' } | { state: 'ok'; today: string; created: number; deleted: number; days: { day: string; created: number; deleted: number }[] }
@@ -1955,6 +2048,9 @@ export interface EvidencePeriod {
 export interface EvidenceControlRow {
   framework: string
   control_id: string
+  /** 5.71.0: our own label of the item and the Relation words of its reports, in the order of `reports`. Absent on an older server. */
+  label?: string
+  relations?: string[]
   mapping_status: 'proposed' | 'auditor-reviewed'
   reports: string[]
   rows: number
@@ -1995,6 +2091,9 @@ export interface EvidenceCoverage {
   events_in_period: number
   chain_head: string | null
   controls: EvidenceControlRow[]
+  /** 5.71.0: the framework the check was made for and its groupings (the archive, Change history and the items OCW has no report for). */
+  framework?: FrameworkId
+  groupings?: FrameworkGroupings
 }
 
 export interface EvidenceJobResult {

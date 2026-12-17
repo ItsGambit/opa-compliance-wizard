@@ -6,6 +6,7 @@ import {
   FolderTree,
   HeartPulse,
   KeyRound,
+  Layers,
   LayoutDashboard,
   FileText,
   History,
@@ -62,6 +63,7 @@ export interface AccessSubTab {
 // SaaS / Okta roster + history view read from the same archive.
 export const REPORTS_SUB_TABS = [
   { value: 'browse', label: 'Browse Reports' },
+  { value: 'groupings', label: 'Framework groupings' },
   { value: 'secrets_access', label: 'Secrets Access' },
   { value: 'service_accounts', label: 'Service Accounts' },
   { value: 'okta_admins', label: 'Okta Admins' },
@@ -260,6 +262,7 @@ export function SideNav({
 
         <Group label="Evidence" collapsed={collapsed}>
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'browse'} label="Compliance Reports" icon={ClipboardCheck} onClick={go(() => onTabChange('reports'))} collapsed={collapsed} />
+          <NavItem active={activeTab === 'reports' && reportsSubTab === 'groupings'} label="Framework groupings" icon={Layers} onClick={reports('groupings')} collapsed={collapsed} />
           <NavItem active={activeTab === 'access'} label="Access Explorer" icon={Search} onClick={go(() => onTabChange('access'))} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'secrets_access'} label="Secrets Access" icon={KeyRound} onClick={reports('secrets_access')} collapsed={collapsed} />
           <NavItem active={activeTab === 'reports' && reportsSubTab === 'service_accounts'} label="Service Accounts" icon={UserCog} onClick={reports('service_accounts')} collapsed={collapsed} />

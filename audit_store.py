@@ -76,6 +76,7 @@ COMPLIANCE_EVENT_TYPES = {
     "group.user_membership.add": "role_group_changes",
     "group.user_membership.remove": "role_group_changes",
     "user.account.privilege.grant": "admin_privilege_grants",
+    "user.account.privilege.revoke": "admin_privilege_grants",   # 5.71.0: kept (curated, sealed, never pruned) from the upgrade on
     "access.request.create": "jit_access_requests",
     "access.request.update": "jit_access_requests",
     "access.request.resolve": "jit_access_requests",
@@ -207,82 +208,75 @@ INGESTION_SCOPES = ("curated", "all")
 COMPLIANCE_REPORTS = {
     "mfa_enforcement": {
         "label": "MFA Enforcement",
-        "description": "Archived MFA challenge events, with every outcome (see the Outcome column), plus the sign-on policy evaluation events.",
+        "description": "MFA challenges of every outcome, plus sign-on policy evaluations.",
     },
     "session_activity": {
         "label": "Session Activity",
-        "description": "Okta sign-in session starts (user.session.start) with every outcome, failed sign-ins included, plus OPA web-session token issuance. See the Outcome column.",
+        "description": "Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session token issuance.",
     },
     "provisioning": {
         "label": "Provisioning & De-provisioning",
-        "description": "Okta user account events (not assignment to apps): user lifecycle events (create, activate, suspend, unsuspend, deactivate, delete), profile/name changes, password expiry, MFA factor reset, realm change, session clear, and the per-user events of an Active Directory or app import.",
+        "description": "Okta user account events: creation, activation, suspension, deactivation, deletion, profile changes, password expiry, MFA factor resets and imports of users from Active Directory or an app.",
     },
     "role_group_changes": {
         "label": "Role/Group Changes",
-        "description": "Group membership add/remove — RBAC drift over time.",
+        "description": "Users added to and removed from groups.",
     },
     "admin_privilege_grants": {
-        "label": "Admin Privilege Grants",
-        "description": "Administrator privilege grants to user accounts, as Okta logs them under user.account.privilege.grant. Revocations are not included.",
+        "label": "Admin Privilege Grants and Revocations",
+        "description": "Administrator privilege changes and revocations for user accounts, as Okta records them.",
     },
     "jit_access_requests": {
         "label": "JIT Access Requests",
-        "description": (
-            "Access-request lifecycle (create/update/resolve/expire) -- shows an access request was "
-            "made and resolved. Known limitation, confirmed live 2026-09-30 against a real denied "
-            "request: Okta's own System Log does not capture the actual approve/deny DECISION anywhere "
-            "on the resolve event (debugContext.debugData.decisions is always the literal string \"[]\", "
-            "and outcome.result is always SUCCESS regardless of the decision -- this is a real gap in "
-            "Okta's own audit trail, not something this tool can surface by picking a different field)."
-        ),
+        "description": "Access requests as they are created, updated, resolved and expired.",
     },
     "threat_detection": {
         "label": "Threat Detection",
-        "description": "Blocked requests and protected-action attempts flagged by Okta's own security controls. ThreatInsight detections and account lockouts are not included.",
+        "description": "Blocked requests and protected-action attempts flagged by Okta's security controls; ThreatInsight detections and account lockouts are not included.",
     },
     "api_token_lifecycle": {
         "label": "API Token Lifecycle",
-        "description": "Okta API token create and revoke.",
+        "description": "Okta API token creation and revocation.",
     },
     "policy_modifications": {
         "label": "Policy Modifications",
-        "description": "Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite; rule add, update, delete, activate and deactivate; and policy mapping create. Several of these event types have not been seen in a real org yet and may have no rows until one occurs.",
+        "description": "Changes to Okta policies and policy rules: creation, update, deletion, activation, deactivation and overwrite, and policy mapping creation.",
     },
     "pam_secrets": {
         "label": "PAM Secrets",
-        "description": "Vaulted secret and secret-folder create/update/delete/reveal.",
+        "description": "Vaulted secret and secret-folder creation, update, deletion and reveal.",
     },
     "pam_jit_access": {
         "label": "PAM JIT Access (Checkout/Checkin)",
-        "description": "Resource checkout and checkin.",
+        "description": "Resource checkouts and checkins.",
     },
     "pam_sessions": {
         "label": "PAM Sessions",
-        "description": "Credential issuance and SSH logins to privileged servers (SSH logins only; no other login type is recorded here). Note: SSH login actor is the OS-level username, not the Okta identity — correlate with a nearby credential-issuance row to attribute a session to a real person.",
+        "description": "Credential issuance and SSH logins to privileged servers (SSH logins only; no other login type is recorded here).",
     },
     "pam_credential_reveals": {
         "label": "PAM Credential Reveals",
-        "description": "Service-account/shared-credential password reveals. Vaulted secret reveals are in PAM Secrets, not here. The resource column names the account family (SaaS app, Okta, Database, Active Directory, Server). For a per-account roster with status and full history of SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Reveals of service-account and shared-credential passwords.",
     },
     "pam_policy_modifications": {
         "label": "PAM Policy Modifications",
-        "description": "OPA security policy create and update. Deletions are not included.",
+        "description": "OPA security policy creation and update (deletions are not included).",
     },
     "pam_client_enrollment": {
         "label": "Client Enrollment",
-        "description": "A user's local OPA client (laptop/workstation) enrolling to connect to privileged resources. See also the Access Explorer's Resources tab for the current live roster of enrolled clients.",
+        "description": "A user's local OPA client enrolling to connect to privileged resources.",
     },
     "device_management": {
         "label": "Device Management",
-        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet. See also the Access Explorer's Resources tab for the current live device inventory.",
+        "description": "Okta-managed device enrollment, activation and user association.",
     },
     "ad_sync_activity": {
         "label": "Active Directory Sync Activity",
-        "description": "Recurring, automated Active Directory account discovery -- shows that discovery runs completed.",
+        "description": "Recurring, automated Active Directory account discovery runs.",
     },
     "credential_rotation": {
         "label": "Credential Rotation",
-        "description": "Service-account password rotation lifecycle (scheduled and manual), the Active Directory agent's directory commands (including failed ones) and the password push to the target app. The resource column names the account family (SaaS app, Okta, Database, Active Directory); the outcome column is the real result (SUCCESS / FAILURE / DEFERRED). For per-account rotation totals on SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Service-account password rotations, scheduled and manual, with the Active Directory agent's directory commands and the password push to the target app.",
     },
 }
 
@@ -293,51 +287,107 @@ def _event_types_for_report(report_key):
 
 CONTROL_CATALOGUE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server", "control_catalogue.json")
 _CONTROL_CATALOGUE = None
+_CONTROL_CATALOGUE_ERROR = None
+_catalogue_logged = False
 
 
 def load_control_catalogue(path=None):
     """5.53.0: the control catalogue (framework mappings, methodology notes and known limits per report) is versioned data
-    in server/control_catalogue.json, not code. Cached after the first read of the default file."""
-    global _CONTROL_CATALOGUE
-    if path is None and _CONTROL_CATALOGUE is not None:
-        return _CONTROL_CATALOGUE
-    with open(path or CONTROL_CATALOGUE_PATH, encoding="utf-8") as fh:
-        data = json.load(fh)
+    in server/control_catalogue.json, not code. 5.71.0: format 2, checked as a whole by control_catalogue.validate() the first time it is
+    read. Cached after the first read of the default file, a failed check included. A catalogue that fails raises
+    control_catalogue.CatalogueError, which the routes that need it answer with its named message; the server keeps running."""
+    global _CONTROL_CATALOGUE, _CONTROL_CATALOGUE_ERROR, _catalogue_logged
+    import control_catalogue
+    if path is None:
+        if _CONTROL_CATALOGUE_ERROR is not None:
+            raise _CONTROL_CATALOGUE_ERROR
+        if _CONTROL_CATALOGUE is not None:
+            return _CONTROL_CATALOGUE
+    try:
+        with open(path or CONTROL_CATALOGUE_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        control_catalogue.validate(data, list(COMPLIANCE_REPORTS))
+    except (OSError, ValueError) as exc:   # a missing or unreadable file, or text that is not JSON, is a failed check too
+        err = control_catalogue.CatalogueError(f"the file cannot be read ({type(exc).__name__})")
+        if path is None:
+            _CONTROL_CATALOGUE_ERROR = err
+        _log_catalogue_failure(err)
+        raise err from None
+    except control_catalogue.CatalogueError as err:
+        if path is None:
+            _CONTROL_CATALOGUE_ERROR = err
+        _log_catalogue_failure(err)
+        raise
     if path is None:
         _CONTROL_CATALOGUE = data
     return data
+
+
+def _log_catalogue_failure(err):
+    """Logged once at ERROR, so System health shows it; never raises."""
+    global _catalogue_logged
+    if _catalogue_logged:
+        return
+    _catalogue_logged = True
+    try:
+        import create_secret_folders
+        create_secret_folders.log_event("ERROR", "catalogue", "op.error", err.message())
+    except Exception:
+        pass
+
+
+def catalogue_error():
+    """The named CatalogueError when the shipped catalogue fails its check, else None. Never raises."""
+    try:
+        load_control_catalogue()
+    except Exception as exc:
+        import control_catalogue
+        return exc if isinstance(exc, control_catalogue.CatalogueError) else control_catalogue.CatalogueError("the catalogue cannot be loaded")
+    return None
 
 
 def report_catalogue_entry(report_key):
     return load_control_catalogue()["reports"][report_key]
 
 
-def report_controls(report_key):
-    """The report's mapped controls, in catalogue order ([{framework, id, status}, ...])."""
-    return list(report_catalogue_entry(report_key)["controls"])
+def report_controls(report_key, framework=None):
+    """The report's mappings, in catalogue order (every framework, SOC 2 first), or those of one framework."""
+    return [c for c in report_catalogue_entry(report_key)["controls"] if framework in (None, c["framework"])]
+
+
+def report_not_mapped(report_key):
+    return list(report_catalogue_entry(report_key).get("not_mapped", []))
 
 
 def report_control(report_key):
-    """Coarse grouping ('CC6', 'CC7', 'CC8') derived from the first mapped control ('CC6.1' -> 'CC6')."""
-    return report_controls(report_key)[0]["id"].split(".")[0]
+    """Coarse grouping ('CC6', 'CC7', 'CC8') derived from the first SOC 2 mapping ('CC6.1' -> 'CC6')."""
+    return report_controls(report_key, "soc2")[0]["id"].split(".")[0]
 
 
 def report_mapping_status(report_key):
-    """'proposed' unless every mapped control is auditor-reviewed. Nothing is auditor-reviewed in 5.53.0."""
+    """'proposed' unless every mapping is auditor-reviewed. Nothing is auditor-reviewed."""
     statuses = {c["status"] for c in report_controls(report_key)}
     return "auditor-reviewed" if statuses == {"auditor-reviewed"} else "proposed"
 
 
 def list_reports():
-    """Returns every report definition plus its derived event_types list, its mapped controls and mapping status
-    -- the frontend's report picker renders directly from this, grouped by `control` (derived from the first
-    mapped control)."""
+    """Returns every report definition plus its derived event_types list, its mappings (all three frameworks, with relation, rationale and limits),
+    the frameworks it is not mapped under and why, and the mapping status -- the frontend's report picker renders directly from this, grouped by
+    `control` (the coarse SOC 2 family)."""
     return [
         {"key": key, "event_types": _event_types_for_report(key), **meta,
-         "control": report_control(key), "controls": report_controls(key), "mapping_status": report_mapping_status(key),
+         "control": report_control(key), "controls": report_controls(key), "not_mapped": report_not_mapped(key), "mapping_status": report_mapping_status(key),
          "methodology": report_catalogue_entry(key)["methodology"], "known_limits": list(report_catalogue_entry(key)["known_limits"])}
         for key, meta in COMPLIANCE_REPORTS.items()
     ]
+
+
+def list_frameworks():
+    """The three frameworks (items in catalogue order, areas, notes), the fixed texts and the framework-level evidence."""
+    import control_catalogue
+    data = load_control_catalogue()
+    return {"version": data["version"], "texts": dict(data["texts"]), "frameworks": control_catalogue.framework_summaries(data),
+            "framework_evidence": [dict(e) for e in data["framework_evidence"]]}
 
 
 def _audit_db_path():
@@ -1412,6 +1462,30 @@ def _migration_017_system_log_read_through(conn):
         conn.execute("ALTER TABLE sync_state ADD COLUMN read_through TEXT")
 
 
+# 5.71.0: the event types this archive kept as curated from a later date than the archive's own start, and when. The 5.65.0 policy and rule types
+# take their date from Change history's own record (history_settings.curated_since); the revocation type is dated by the first start of 5.71.0.
+_KEPT_SINCE_5650_TYPES = ("policy.lifecycle.update", "policy.lifecycle.delete", "policy.lifecycle.activate", "policy.lifecycle.deactivate",
+                          "policy.lifecycle.overwrite", "policy.rule.delete", "policy.rule.activate", "policy.rule.deactivate")
+KEPT_SINCE_REVOKE_TYPE = "user.account.privilege.revoke"
+
+
+def _migration_018_curated_type_since(conn):
+    """5.71.0: when this server first kept each later-added curated event type, so a sheet can say "kept since" and warn that a zero before that date
+    shows nothing. One new table the previous release ignores (a code rollback is safe). It is filled here, at the first start of this version, for the
+    environments that exist then: the revocation type with the time of the upgrade, and the 5.65.0 types from Change history's curated_since. An
+    environment with no row for a type was started with it kept ("the archive began")."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS curated_type_since (
+        environment_id TEXT NOT NULL, event_type TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (environment_id, event_type))""")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    envs = [r[0] for r in conn.execute("SELECT environment_id FROM sync_state UNION SELECT DISTINCT environment_id FROM events")]
+    for env in envs:
+        conn.execute("INSERT OR IGNORE INTO curated_type_since (environment_id, event_type, since) VALUES (?, ?, ?)", (env, KEPT_SINCE_REVOKE_TYPE, now))
+        row = conn.execute("SELECT curated_since FROM history_settings WHERE environment_id = ?", (env,)).fetchone()
+        if row and row[0]:
+            for t in _KEPT_SINCE_5650_TYPES:
+                conn.execute("INSERT OR IGNORE INTO curated_type_since (environment_id, event_type, since) VALUES (?, ?, ?)", (env, t, row[0]))
+
+
 MIGRATIONS = {
     1: _migration_001_unified_schema,
     2: _migration_002_ingestion_manifests,
@@ -1430,6 +1504,7 @@ MIGRATIONS = {
     15: _migration_015_heat_map_rollup,
     16: _migration_016_change_history,
     17: _migration_017_system_log_read_through,
+    18: _migration_018_curated_type_since,
 }
 
 # DATA-08: migration 4 needs ALTER TABLE ... DROP COLUMN (SQLite 3.35.0,
@@ -3149,6 +3224,16 @@ def environment_has_archive(environment_id):
     return bool(state and (state.get("last_sync_completed_at") or state.get("last_import_at")))
 
 
+def curated_type_since(environment_id, event_type):
+    """5.71.0: when this server first kept the event type as curated (ISO time), or None when it was kept from the day the archive began."""
+    conn = _get_connection()
+    try:
+        row = conn.execute("SELECT since FROM curated_type_since WHERE environment_id = ? AND event_type = ?", (environment_id, event_type)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row[0] if row else None
+
+
 def archive_coverage(environment_id):
     """What this environment's archive can vouch for, for the Access
     Explorer's evidence layer: whether it has an archive at all, the stored
@@ -3907,7 +3992,7 @@ def list_orphaned_archives():
 
 # Every table holding one environment's archive, in purge order (children first).
 ARCHIVE_TABLES = ("event_targets", "events", "sync_state", "config_snapshot_items", "config_snapshots", "mfa_week_user", "mfa_week_totals", "mfa_agg_state", "heat_hour_counts", "heat_rollup_state", "manifest_entries", "chain_heads", "ingestion_manifests", "opa_model_cache", "sync_runs", "prune_history",
-                  "history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings")
+                  "history_versions", "history_items", "history_objects", "history_state", "history_reads", "history_erasures", "history_settings", "curated_type_since")
 
 
 def archive_has_rows(environment_id):

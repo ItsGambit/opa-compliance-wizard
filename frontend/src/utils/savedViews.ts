@@ -6,7 +6,7 @@
 // is checked: the shape, the page, the name's length and characters, the query against the enumerations, and the counts. A bad entry is
 // dropped on its own; a bad document is ignored whole. Names are only ever rendered as React text, never as HTML.
 
-import { CRITERIA, USER_STATUSES, pickEnumerated } from './route'
+import { AREAS, USER_STATUSES, pickEnumerated } from './route'
 
 export type ViewPage = 'reports' | 'users'
 export interface SavedView { page: ViewPage; name: string; query: string }
@@ -19,7 +19,7 @@ const MAX_STORED_BYTES = 20_000
 
 /** The filter values each page may save, in canonical order. */
 const ENUMS: Record<ViewPage, { param: string; values: readonly string[]; single: boolean }> = {
-  reports: { param: 'criterion', values: CRITERIA, single: true },
+  reports: { param: 'criterion', values: AREAS, single: true },
   users: { param: 'status', values: USER_STATUSES, single: false },
 }
 

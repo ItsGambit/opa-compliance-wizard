@@ -117,7 +117,7 @@ def test_sibling_wording_fixes():
     assert "service-account" not in cat("api_token_lifecycle") and "okta api token" in cat("api_token_lifecycle")
     assert "deletions are not included" in cat("pam_policy_modifications")
     assert "group" in cat("admin_privilege_grants") and "custom role" in cat("admin_privilege_grants")
-    assert "grants to user accounts" in audit_store.COMPLIANCE_REPORTS["admin_privilege_grants"]["description"].lower()
+    assert "privilege changes and revocations for user accounts" in audit_store.COMPLIANCE_REPORTS["admin_privilege_grants"]["description"].lower()
     assert "threatinsight" in cat("threat_detection") and "lockouts" in cat("threat_detection")
     assert "okta user accounts only" in cat("provisioning")
     assert "ssh logins only" in cat("pam_sessions")
@@ -128,7 +128,7 @@ def test_sibling_wording_fixes():
 
 
 def test_catalogue_version_is_bumped():
-    assert audit_store.load_control_catalogue()["version"] == "5.66.1-1"
+    assert audit_store.load_control_catalogue()["version"] == "5.71.0-1"
 
 
 def test_policy_modifications_limit_names_5_65_0_and_no_false_earlier_claim():

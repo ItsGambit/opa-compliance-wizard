@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, Download, Info } from 'lucide-react'
 import { checkEvidencePackage, evidencePackageDownloadUrl, fetchEvidencePackage, isStepUpRequired, prepareEvidencePackage } from '../api/client'
-import { useEnvironments } from '../api/hooks'
-import type { EvidenceCoverage, EvidenceJobStarted, EvidencePeriod } from '../types'
+import { useEnvironments, useFrameworks } from '../api/hooks'
+import type { EvidenceCoverage, EvidenceJobStarted, EvidencePeriod, FrameworkId } from '../types'
 import { activeRow, can, permissionReason } from '../utils/environmentRows'
 import {
   coverageHeadline, coverageLines, dayCount, gapAcknowledgementLabel, minutesLeftText, periodError, presetPeriod, utcToday,
@@ -13,6 +13,9 @@ import { REPO_EVIDENCE_FORMAT_URL, REPO_EVIDENCE_GUIDE_URL } from '../utils/link
 import { beginStepUp } from '../utils/stepUp'
 import { ErrorNotice } from './ErrorNotice'
 import { StatusBadge } from './StatusBadge'
+import { useContainerNarrow } from '../hooks/useContainerNarrow'
+import { GroupingNotes } from './FrameworkGroupings'
+import { FRAMEWORK_OPTIONS, frameworkOf } from '../utils/frameworks'
 
 /** What App.tsx hands back after the MFA round trip: the inputs the person had (period, acknowledgement), the build the approved
  * save started (jobId), or why it did not start (error). */
@@ -20,6 +23,8 @@ export interface EvidenceResume {
   environmentId: string
   period: EvidencePeriod
   gapsAcknowledged: boolean
+  /** 5.71.0: the grouping chosen before the MFA round trip. */
+  framework?: FrameworkId
   jobId?: string
   error?: string
 }
@@ -29,13 +34,103 @@ interface Props {
   onResumeConsumed?: () => void
 }
 
-const STEPS = ['Framework', 'Period', 'Coverage check', 'Control matrix', 'Build', 'Result'] as const
+const STEPS = ['Framework', 'Period', 'Coverage check', 'What it holds', 'Build', 'Result'] as const
 type Step = 1 | 2 | 3 | 4 | 5 | 6
 
 function inferPreset(period: EvidencePeriod): PeriodPreset {
   if (period.start === presetPeriod('last_quarter').start && period.end === presetPeriod('last_quarter').end) return 'last_quarter'
   if (period.start === presetPeriod('last_12_months').start && period.end === presetPeriod('last_12_months').end) return 'last_12_months'
   return 'custom'
+}
+
+/** Step 4's table: one row for each report under an item, with that report's own relation and rows, so a relation word always sits beside the report it
+ * describes and nothing is added up across reports or items. The archive, Change history and the items OCW has no report for follow in the same order. */
+function PackageLeftOut({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
+  const left = g.not_mapped ?? []
+  if (left.length === 0) return null
+  return (
+    <section aria-labelledby="ep-left-out-h" className="mt-3 flex flex-col gap-1 text-xs" data-testid="ep-left-out">
+      <h4 id="ep-left-out-h" className="m-0 text-xs font-medium text-text">{g.not_mapped_heading}</h4>
+      <p className="m-0 text-text-dim">The package holds no file for these reports. Their events are in events.ndjson.</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-text-dim">
+        {left.map(n => <li key={n.key}><span className="font-medium text-text">{n.label}</span>: {n.reason}</li>)}
+      </ul>
+    </section>
+  )
+}
+
+function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
+  const items = g.areas.flatMap(a => a.items)
+  const th = 'py-1 pr-2 font-medium'
+  const { ref, narrow } = useContainerNarrow<HTMLDivElement>(600)
+  const lineOf = (it: typeof items[number]) => [
+    ...it.reports.map(r => ({ key: r.key, what: r.label, relation: r.relation, rows: `${r.rows.toLocaleString()}${r.rows === 0 ? ' (none in the period)' : ''}` })),
+    ...it.evidence.map(e => ({ key: e.source, what: e.title, relation: e.relation, rows: e.source === 'archive' ? `${g.archive.events.toLocaleString()} events stored` : `${e.rows.toLocaleString()} change${e.rows === 1 ? '' : 's'} seen` })),
+  ]
+  if (narrow) {
+    return (
+      <div ref={ref} className="flex flex-col gap-2" data-testid="ep-items">
+        {items.map(it => (
+          <section key={it.id} aria-label={it.cite} className="rounded-[var(--radius)] border border-border-sub p-2.5 text-xs">
+            <h4 className="m-0 text-xs font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></h4>
+            {it.no_report !== null && <p className="m-0 mt-1.5 text-text-dim">{it.no_report ? `${g.no_report} ${it.no_report}` : g.no_report}</p>}
+            <ul className="m-0 mt-1.5 flex list-none flex-col gap-2 p-0">
+              {lineOf(it).map(l => (
+                <li key={l.key} className="border-t border-border-sub pt-2 first:border-t-0 first:pt-0">
+                  <dl className="m-0 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+                    <dt className="text-text-faint">Report</dt><dd className="m-0 text-text-dim">{l.what}</dd>
+                    <dt className="text-text-faint">Relation</dt><dd className="m-0 text-text-dim">{l.relation}</dd>
+                    <dt className="text-text-faint">Rows in period</dt><dd className="m-0 tabular-nums text-text">{l.rows}</dd>
+                    <dt className="text-text-faint">Mapping</dt><dd className="m-0 text-text-dim">Proposed</dd>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    )
+  }
+  return (
+    <div ref={ref} role="region" tabIndex={0} aria-label="What the package holds, scrolls sideways if needed" className="overflow-x-auto" data-testid="ep-items">
+      <table className="w-full min-w-[34rem] text-xs">
+        <caption className="sr-only">Items, the report or source under each, relation, rows in the period and mapping status</caption>
+        <thead><tr className="border-b border-border text-left text-text-faint">
+          <th scope="col" className={th}>Item</th><th scope="col" className={th}>Report</th><th scope="col" className={th}>Relation</th>
+          <th scope="col" className={`${th} text-right`}>Rows in period</th><th scope="col" className="py-1 font-medium">Mapping</th>
+        </tr></thead>
+        {items.map(it => {
+          const lines = lineOf(it)
+          const none = it.no_report !== null
+          const span = lines.length + (none ? 1 : 0)
+          return (
+            <tbody key={it.id} className="border-b border-border-sub align-top">
+              {lines.map((l, i) => (
+                <tr key={l.key}>
+                  {i === 0 && (
+                    <th scope="rowgroup" rowSpan={span} className="py-1.5 pr-3 text-left font-medium text-text">{it.cite}
+                      <span className="block font-normal text-text-faint">{it.display_label}</span></th>
+                  )}
+                  <td className="py-1.5 pr-2 text-text-dim">{l.what}</td>
+                  <td className="py-1.5 pr-2 text-text-dim">{l.relation}</td>
+                  <td className="py-1.5 pr-2 text-right tabular-nums text-text">{l.rows}</td>
+                  <td className="py-1.5 text-text-dim">Proposed</td>
+                </tr>
+              ))}
+              {none && (
+                <tr>
+                  {lines.length === 0 && (
+                    <th scope="rowgroup" className="py-1.5 pr-3 text-left font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></th>
+                  )}
+                  <td colSpan={4} className="py-1.5 text-text-dim">{it.no_report ? `${g.no_report} ${it.no_report}` : g.no_report}</td>
+                </tr>
+              )}
+            </tbody>
+          )
+        })}
+      </table>
+    </div>
+  )
 }
 
 /** The evidence package page (5.53.0): framework, period, coverage check, control matrix, build, result. One step at a time;
@@ -51,6 +146,9 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
   const [step, setStep] = useState<Step>(resume?.jobId ? 5 : resume ? 3 : 1)
   const [preset, setPreset] = useState<PeriodPreset>(resume ? inferPreset(resume.period) : 'last_quarter')
   const [period, setPeriod] = useState<EvidencePeriod>(initialPeriod)
+  const [framework, setFramework] = useState<FrameworkId>(resume?.framework ?? 'soc2')
+  const { data: frameworks } = useFrameworks()
+  const info = frameworkOf(frameworks, framework)
   const [acknowledged, setAcknowledged] = useState(resume?.gapsAcknowledged ?? false)
   const [jobId, setJobId] = useState<string | null>(resume?.jobId ?? null)
   const [buildError, setBuildError] = useState<string | null>(resume?.error ?? null)
@@ -68,7 +166,7 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
   const periodProblem = periodError(period)
 
   const check = useMutation({
-    mutationFn: () => checkEvidencePackage(environment!, period, row?.id),
+    mutationFn: () => checkEvidencePackage(environment!, period, row?.id, framework),
     onSuccess: cov => { setCoverage(cov); setAcknowledged(a => (cov.needs_acknowledgement ? a : false)) },
   })
 
@@ -82,13 +180,13 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
   }, [environment])
 
   const build = useMutation({
-    mutationFn: () => prepareEvidencePackage(environment!, period, acknowledged, row?.id),
+    mutationFn: () => prepareEvidencePackage(environment!, period, acknowledged, row?.id, framework),
     onSuccess: resp => {
       setBuildError(null)
       if (isStepUpRequired(resp)) {
         // Hosted mode: nothing is built until the MFA approval returns. The period and the acknowledgement go with the browser.
         beginStepUp(resp.action_id, {
-          kind: 'evidence_package', startedAt: Date.now(), environmentId: row?.id ?? '', period, gapsAcknowledged: acknowledged,
+          kind: 'evidence_package', startedAt: Date.now(), environmentId: row?.id ?? '', period, gapsAcknowledged: acknowledged, framework,
         })
         return
       }
@@ -175,18 +273,17 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
       {step === 1 && (
         <section className="card p-4 flex flex-col gap-3" aria-labelledby="ep-s1">
           <div id="ep-s1">{heading('Framework')}</div>
+          {frameworks && <GroupingNotes label={frameworks.texts.label} disclaimer={frameworks.texts.disclaimer} notes={[]} />}
           <fieldset className="flex flex-col gap-2">
             <legend className="sr-only">Framework</legend>
-            <label className="flex items-start gap-2 text-sm text-text">
-              <input type="radio" name="framework" checked readOnly className="mt-1" />
-              <span>SOC 2 <StatusBadge label="Proposed mapping" variant="neutral" />
-                <span className="block text-xs text-text-faint">Reports are grouped under SOC 2 criteria. The grouping is suggested by this project and has not been reviewed by an auditor.</span>
-              </span>
-            </label>
-            {['ISO 27001', 'SOX'].map(name => (
-              <label key={name} className="flex items-start gap-2 text-sm text-text-faint">
-                <input type="radio" name="framework" disabled className="mt-1" aria-describedby={`ep-na-${name.replace(/\s/g, '')}`} />
-                <span>{name} <span id={`ep-na-${name.replace(/\s/g, '')}`}>Not available yet</span></span>
+            {FRAMEWORK_OPTIONS.map(o => (
+              <label key={o.id} className="flex items-start gap-2 text-sm text-text max-[759px]:min-h-11">
+                <input type="radio" name="framework" checked={framework === o.id} onChange={() => { setFramework(o.id); setCoverage(null) }} className="mt-1" />
+                <span>{o.label} <StatusBadge label="Proposed mapping" variant="neutral" />
+                  {framework === o.id && o.id === 'sox_itgc' && frameworkOf(frameworks, 'sox_itgc') && (
+                    <span className="block text-xs text-text-dim" data-testid="ep-sox-scoping">{frameworkOf(frameworks, 'sox_itgc')!.note[0]}</span>
+                  )}
+                </span>
               </label>
             ))}
           </fieldset>
@@ -276,27 +373,34 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
 
       {step === 4 && coverage && (
         <section className="card p-4 flex flex-col gap-3" aria-labelledby="ep-s4">
-          <div id="ep-s4">{heading('Control matrix')}</div>
-          <p className="text-xs text-text-faint">What the package will hold, per SOC 2 criterion. A report that maps to two criteria appears under both. Every mapping is proposed, not reviewed by an auditor.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <caption className="sr-only">Criteria, their reports, rows in the period and mapping status</caption>
-              <thead><tr className="text-left text-text-faint border-b border-border">
-                <th scope="col" className="py-1 pr-2 font-medium">Criterion</th><th scope="col" className="py-1 pr-2 font-medium">Reports</th>
-                <th scope="col" className="py-1 pr-2 font-medium text-right">Rows</th><th scope="col" className="py-1 font-medium">Mapping</th>
-              </tr></thead>
-              <tbody>
-                {coverage.controls.map(c => (
-                  <tr key={c.control_id} className="border-b border-border-sub align-top">
-                    <th scope="row" className="py-1.5 pr-2 text-left font-medium text-text">SOC 2 {c.control_id}</th>
-                    <td className="py-1.5 pr-2 text-text-dim">{c.reports.join(', ')}</td>
-                    <td className="py-1.5 pr-2 text-right text-text">{c.rows.toLocaleString()}{c.rows === 0 ? ' (none in the period)' : ''}</td>
-                    <td className="py-1.5 text-text-dim">{c.mapping_status === 'proposed' ? 'Proposed' : 'Auditor-reviewed'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <div id="ep-s4">{heading('What the package holds')}</div>
+          <p className="text-xs text-text-faint">
+            What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order: one row for each report, the archive or Change history under an item. A report that relates to
+            two items appears under both, so rows are not added up across items. Every mapping is proposed, not reviewed by an auditor.
+          </p>
+          {coverage.groupings ? <><PackageItems g={coverage.groupings} /><PackageLeftOut g={coverage.groupings} /></> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <caption className="sr-only">Items, their reports, relation, rows in the period and mapping status</caption>
+                <thead><tr className="text-left text-text-faint border-b border-border">
+                  <th scope="col" className="py-1 pr-2 font-medium">Item</th><th scope="col" className="py-1 pr-2 font-medium">Reports</th><th scope="col" className="py-1 pr-2 font-medium">Relation</th>
+                  <th scope="col" className="py-1 pr-2 font-medium text-right">Rows</th><th scope="col" className="py-1 font-medium">Mapping</th>
+                </tr></thead>
+                <tbody>
+                  {coverage.controls.map(c => (
+                    <tr key={c.control_id} className="border-b border-border-sub align-top">
+                      <th scope="row" className="py-1.5 pr-2 text-left font-medium text-text">{info ? info.cite.replace('{id}', c.control_id) : c.control_id}
+                        {c.label && <span className="block font-normal text-text-faint">{c.label}</span>}</th>
+                      <td className="py-1.5 pr-2 text-text-dim">{c.reports.join(', ')}</td>
+                      <td className="py-1.5 pr-2 text-text-dim">{c.relations?.join(', ') ?? ''}</td>
+                      <td className="py-1.5 pr-2 text-right text-text">{c.rows.toLocaleString()}{c.rows === 0 ? ' (none in the period)' : ''}</td>
+                      <td className="py-1.5 text-text-dim">{c.mapping_status === 'proposed' ? 'Proposed' : 'Auditor-reviewed'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="flex justify-between">
             <button type="button" className="btn-secondary" onClick={() => setStep(3)}>Back</button>
             <button type="button" className="btn-primary" onClick={() => setStep(5)}>Continue</button>
@@ -361,7 +465,7 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
                 <dt className="text-text-faint">Package sha256</dt><dd><code className="break-all text-text">{jobData.result.sha256}</code></dd>
                 <dt className="text-text-faint">Chain head</dt><dd><code className="break-all text-text">{jobData.result.chain_head ?? 'none'}</code></dd>
                 <dt className="text-text-faint">Built at (UTC)</dt><dd className="text-text">{jobData.result.built_at}</dd>
-                <dt className="text-text-faint">Coverage</dt><dd className="text-text">{jobData.result.coverage_pct}% of the days; {jobData.result.gap_days} gap days, {jobData.result.zero_days} zero-event days, {jobData.result.pruned_days} pruned days</dd>
+                <dt className="text-text-faint">Coverage</dt><dd className="text-text">{jobData.result.gap_days} gap days, {jobData.result.zero_days} zero-event days, {jobData.result.pruned_days} pruned days</dd>
               </dl>
               <p className="text-xs text-text-dim">
                 Compare these two values with the server's build log (Audit Log, the <code>evidence_package.build_finished</code> entry). The auditor's check prints

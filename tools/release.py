@@ -643,6 +643,23 @@ def sign_addon_file(tar_path, signer, keys_path, mini=None, require_minisign=Fal
 
 
 
+def check_control_catalogue(files):
+    """5.71.0: the control catalogue (format 2) is checked with the validator the tag itself ships, so a bad file never reaches a tarball. A tree
+    with no catalogue (a test tree) is skipped."""
+    cat, mod = files.get("server/control_catalogue.json"), files.get("control_catalogue.py")
+    if not cat or not mod:
+        return
+    ns = {"__name__": "control_catalogue_from_tag"}
+    exec(compile(mod[1], "control_catalogue.py", "exec"), ns)   # the tag's own validator, a plain-Python file with no imports beyond re
+    try:
+        data = json.loads(cat[1].decode("utf-8"))
+        ns["validate"](data, list(data.get("reports", {})))
+    except ns["CatalogueError"] as exc:
+        raise ReleaseError(f"the control catalogue fails its check: {exc.rule}")
+    except ValueError as exc:
+        raise ReleaseError(f"the control catalogue is not valid JSON ({type(exc).__name__})")
+
+
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
                   downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None, first_release=False, deny_list_checked=None):
     if not VERSION_RE.match(version):
@@ -669,6 +686,7 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
         excerpt = excerpt.rstrip() + "\n\n" + verifier_notes_line(verifier_sha256)
     if any(n.startswith("frontend/dist/") for n in files):
         raise ReleaseError("frontend/dist is tracked in git; it must not be (it is built into the release)")
+    check_control_catalogue(files)
     # 5.62.0: add-ons. Their sources are not in `files` (export-ignore); they are read from the tag here, the frontend is built WITH
     # them (one build, so the chunk hashes agree), and the built chunks are then taken out of the core download.
     addon_sources, addon_frontend = {}, {}

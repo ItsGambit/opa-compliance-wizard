@@ -8,15 +8,15 @@
 and an evidence package for your auditor.**
 
 Okta keeps its System Log for only 90 days, and most audits ask for 12 months or more. This tool reads the log (and what OPA holds)
-on a schedule, keeps it for as long as you choose, and gives you ready-made reports grouped under SOC 2 criteria. The grouping is
-labelled *proposed*; ISO 27001 and SOX are planned, not mapped. It supplies the underlying evidence; it does not produce a finished
-SOC 2, SOX or ISO 27001 report. Reports and the archive only **read** from your tenant, so create the Okta API token from a dedicated Read-only Administrator account; OPA has no read-only role today ([What to get before you start](docs/what-you-need.md)). The download contains no code that creates,
+on a schedule, keeps it for as long as you choose, and gives you ready-made reports grouped under SOC 2 criteria, ISO/IEC 27001:2022 Annex A
+numbers and SOX IT general controls objectives. Each grouping is a *proposed mapping, not reviewed by an auditor* ([the three groupings](docs/frameworks.md)).
+It supplies the underlying evidence; it does not produce a finished SOC 2, SOX or ISO/IEC 27001 report. Reports and the archive only **read** from your tenant, so create the Okta API token from a dedicated Read-only Administrator account; OPA has no read-only role today ([What to get before you start](docs/what-you-need.md)). The download contains no code that creates,
 changes or deletes anything in OPA or Okta. **Folder Builder** is a separate, signed
 [add-on](docs/folder-builder-addon.md) that you install only if you want it: it creates OPA vault folders, resource groups, projects and
 access policies (from a CSV file or a visual tree), with a credential of its own (environments that used it before 5.62.0 keep their reporting credential until one is entered) and, on a server, a fresh second factor at most 10 minutes old before any change.
 
-*An independent open-source tool. Not affiliated with or endorsed by Okta, Inc. Okta and Okta Privileged Access are trademarks of
-Okta, Inc.*
+*This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta
+Privileged Access are trademarks of Okta, Inc.*
 
 ## Choose how to run it
 

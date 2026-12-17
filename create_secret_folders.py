@@ -39,7 +39,7 @@
 #               metadata + OS keychain secrets via `keyring`). No secrets are
 #               ever written to disk in plaintext by this script.
 #
-# Version     : 5.70.0
+# Version     : 5.71.0
 # =============================================================================
 
 import contextlib
@@ -67,7 +67,7 @@ import okta_oidc
 from server import ocwlog as _ocwlog
 from server import obs_vendor as _obs_vendor
 
-SCRIPT_VERSION = "5.70.0"
+SCRIPT_VERSION = "5.71.0"
 
 
 

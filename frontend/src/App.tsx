@@ -19,6 +19,8 @@ import { ObsErrorBoundary } from './components/ObsErrorBoundary'
 import { setViewerIsAdmin } from './utils/viewerRole'
 import { plainErrorText } from './utils/oktaKey'
 import { ComplianceReports } from './components/ComplianceReports'
+import { FrameworkGroupings } from './components/FrameworkGroupings'
+import { asFramework } from './utils/frameworks'
 import { EnvironmentScope } from './components/EnvironmentScope'
 import { Footer } from './components/Footer'
 import { FolderBuilderRoute } from './components/FolderBuilderRoute'
@@ -298,7 +300,7 @@ export default function App() {
       // never mistaken for the Access Control save, and it never opens Settings. The Evidence package page gets the period and the
       // acknowledgement back, with the build (or the reason there is none).
       clearPendingStepUp()
-      const base = { environmentId: pending.environmentId, period: pending.period, gapsAcknowledged: pending.gapsAcknowledged }
+      const base = { environmentId: pending.environmentId, period: pending.period, gapsAcknowledged: pending.gapsAcknowledged, framework: pending.framework }
       navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })
       if (next === 'finish_evidence_package') {
         finishEvidencePackage.mutate(base)
@@ -412,7 +414,13 @@ export default function App() {
           {activeTab === 'reports' && reportsSubTab === 'browse' && (
             <ComplianceReports selectedReport={route.reportKey} initialRange={route.reportRange} onSelectReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })}
               criterion={route.criterion} onCriterionChange={criterion => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: null, criterion })}
+              framework={route.framework ?? null} onFrameworkChange={framework => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: null, criterion: null, framework: framework === 'soc2' ? null : framework })}
               onOpenEvidencePackage={() => navigate({ tab: 'reports', reportsSubTab: 'evidence_package' })} />
+          )}
+          {activeTab === 'reports' && reportsSubTab === 'groupings' && (
+            <FrameworkGroupings framework={asFramework(route.framework)} initialRange={route.reportRange ?? null}
+              onChange={(framework, range) => navigate({ tab: 'reports', reportsSubTab: 'groupings', framework: framework === 'soc2' ? null : framework, reportRange: range })}
+              onOpenReport={key => navigate({ tab: 'reports', reportsSubTab: 'browse', reportKey: key })} onOpenSettings={canAdmin && environments?.active_id ? () => openSettings('environments', environments.active_id!) : undefined} />
           )}
           {activeTab === 'reports' && reportsSubTab === 'evidence_package' && (
             <EvidencePackage resume={evidenceResume} onResumeConsumed={() => setEvidenceResume(null)} />

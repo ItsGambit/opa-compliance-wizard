@@ -139,7 +139,7 @@ describe('the resource page once the checks pass', () => {
     expect(footer.textContent).not.toContain('lab-linux-example')
     expect(footer.textContent).not.toContain('short code')
     expect(screen.getByRole('button', { name: /^Next resource:/ })).toBeTruthy()
-    expect(screen.getByText(/Not affiliated with or endorsed by Okta/)).toBeTruthy()
+    expect(screen.getByText(/not affiliated with or endorsed by Okta/)).toBeTruthy()
     noScanStarted()
   })
 

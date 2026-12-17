@@ -31,7 +31,7 @@ that a control operated effectively.
 Open **Compliance Reports** and choose **Build an evidence package…** (or **Build evidence package** on the Overview's evidence
 card). The page has six steps; each heading takes keyboard focus when you arrive, and progress is announced to screen readers.
 
-1. **Framework.** SOC 2 (proposed mapping). ISO 27001 and SOX are shown as "Not available yet".
+1. **Framework.** SOC 2, ISO/IEC 27001:2022 or SOX ITGC, each a proposed mapping, not reviewed by an auditor. A package holds one framework. The step shows the disclaimer; with SOX ITGC chosen it also shows the scoping sentence (your company decides which systems are in SOX scope, and OCW does not know it). The three groupings are described in [frameworks.md](frameworks.md).
 2. **Period.** *Last quarter*, *Last 12 months* or custom dates. All dates are **UTC calendar days, both included**; the end date
    cannot be in the future. Events of the last day are in the package only if they were synced; "Data as of" in the package is the
    last successful sync.
@@ -40,8 +40,7 @@ card). The page has six steps; each heading takes keyboard focus when you arrive
    (a **gap**), *before the archive began* and *after the last successful sync* (not a gap). If there are gap days you must tick
    the box that says the archive has no record of reading those days, so events from them may be missing, and that the package
    will list them as gaps. A period with no coverage at all is refused. The wording of every state is text, not colour.
-4. **Control matrix.** What each SOC 2 criterion will hold: its reports and the number of rows. A report that maps to two criteria
-   appears under both. Every mapping is labelled proposed.
+4. **What the package holds.** What each item of the chosen framework will hold, in the framework's own order: its reports, their Relation and the number of rows. A report that relates to two items appears under both. Items OCW has no report for, the archive and Change history are listed too. Every mapping is labelled proposed. Under the table, "Reports with no proposed {ISO control | SOX objective}" names the reports this framework leaves out, with the same reasons as the cover sheet, and says the package holds no file for them. The coverage line reads "Days the archive read": a count of days, not a rating.
 5. **Build.** On a hosted server the page sends you through your Okta step-up (fresh MFA) and back; the period and the
    acknowledgement are kept. On a computer without a login gate (local mode) there is no MFA: the build starts at once and the
    build log says "local mode, no MFA". Only one package can be built at a time on a server.
@@ -111,3 +110,11 @@ less, build a package for a shorter period; there is no redaction.
 ## Storage of the archive (5.69.0)
 
 The cover sheet has a section "Storage of the archive": whether the storage was Encrypted, Not encrypted, Can't tell or Declared encrypted when the package was built, how that was established (detected, with the date and who checked, or declared, with the administrator, the review date and their note), and a note that it shows the state at build time, protects only a disk that is switched off, removed or copied, and is a statement by the application that the checking program does not check. The manifest has a matching additive `storage` object.
+
+## What is new in 5.71.0
+
+- **ISO/IEC 27001:2022 and SOX ITGC** packages, one framework per package, with `framework-groupings.csv` (every item, including the archive, Change history and the objectives OCW has no report for) beside `control-matrix.csv` (the items that have a report). The matrix follows the framework's own order and gains a `confidence` column.
+- **How each report was produced.** `methodology/<report>.txt` is now the full sheet for the package's period and framework, and `how-produced.json` holds all of them. The sort order of every report file is oldest first, ties by event id.
+- **Change history** in a `change-history/` folder: every change seen in the period with the System Log events that name it, an index over sealed snapshots that are not in the package. Its six limits are in `change-history/README.txt`.
+- **Cover sheet:** it opens with the grouping, carries the disclaimer and the framework note, and relabels the coverage line "Days the archive read: n of m days". It carries counts only, no percentage, and the table under it lists the gap days, the days before the archive began and the days after the data-as-of time, so the parts add up.
+- **Non-affiliation:** the cover, the README and these docs end the disclaimer with "This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO."
