@@ -10,6 +10,7 @@ vi.mock('../../api/hooks', () => ({ useSystemHealth: () => ({ data: {
     item('backups.last', 'ok', 'Last encrypted backup 2026-12-17 02:00 UTC (1.2 GB), encrypted to 2 of 2 keys.', null),
     item('backups.one_key', 'warning', 'Only one checked backup key. If it is lost, no one can open the backups.', 'Add a second key on the server and keep it somewhere else.'),
     item('backups.no_channel', 'warning', "No alert channel is set up, so no record of each backup's sha256 leaves this server.", 'Add a channel in Settings > Alerting.'),
+    item('storage.backups.setup', 'off', 'Not set up. Backup keys are added on the server.', 'Open Settings > Backups: it shows the command to run on the server.'),
     item('backups.file', 'critical', 'The backup key file went back to an older version. Backups are paused, and nothing is pruned.', 'Check the key history.')] }],
 }, isLoading: false, isError: false, refetch: vi.fn(), isFetching: false }) }))
 vi.mock('../../api/observability', () => ({ checkHealthNow: vi.fn() }))
@@ -25,5 +26,10 @@ describe('System health: the Backups rows (5.72.0)', () => {
     expect(text).toContain("No alert channel is set up")
     expect(text).toContain('Backups are paused, and nothing is pruned')
     expect(text).not.toMatch(/restorable|can be restored/)
+  })
+  it('an off backup row still shows what to do and a link to Settings > Backups (design M6)', () => {
+    renderWithClient(<HealthPage />)
+    expect(document.body.textContent).toContain('Open Settings > Backups: it shows the command to run on the server.')
+    expect(document.querySelector('a[href="#/settings/backups"]')).toBeTruthy()
   })
 })

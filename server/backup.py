@@ -917,7 +917,7 @@ class Backups(object):
                 "running": is_running(), "channels": self.ctx.channels(), "notice_off": st["notice_off"], "tampered": v.tampered,
                 "real_check_due": self._full_check_due(now), "updater": self.updater_state(),
                 "refresh_command": "sudo bash get-ocw.sh --refresh-updater --version %s" % (self.ctx.version or ""),
-                "paused": self._paused_view(v), "last_run_info": failure_info(st["last_run"], st["schedule"]["on"]),
+                "version": self.ctx.version, "paused": self._paused_view(v), "last_run_info": failure_info(st["last_run"], st["schedule"]["on"]),
                 "schedule_never_on": bool(not st["schedule"]["on"] and not st["schedule_off"] and any(k["state"] == "checked" for k in keys))}
 
     def _paused_view(self, v):

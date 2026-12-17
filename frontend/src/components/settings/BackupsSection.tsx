@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardCopy } from 'lucide-react'
+import { ClipboardCopy, Clock } from 'lucide-react'
 import { isStepUpRequired } from '../../api/client'
 import { confirmKeyCheck, fetchBackups, recordBackupCheck, requestKeyCheck, saveBackupChange } from '../../api/backups'
 import { toast } from '../../hooks/useToast'
-import { BACKUP_COVERS, BACKUP_FIXED_LINE, checkPastedKey, LABEL_RE, type BackupChange, type BackupEntry, type BackupKey, type BackupsView } from '../../types/backups'
+import { actorText, BACKUP_FIXED_LINE, checkPastedKey, docsUrl, LABEL_RE, type BackupChange, type BackupEntry, type BackupKey, type BackupsView } from '../../types/backups'
 import { formatDateOnly, formatDateTimeZone } from '../../utils/format'
 import { beginStepUp } from '../../utils/stepUp'
 import { ErrorNotice } from '../ErrorNotice'
@@ -64,7 +64,7 @@ function download(name: string, b64: string) {
   URL.revokeObjectURL(url)
 }
 
-function KeyRow({ k, onChanged }: { k: BackupKey; onChanged: () => void }) {
+function KeyRow({ k, onChanged, onlyChecked }: { k: BackupKey; onChanged: () => void; onlyChecked: boolean }) {
   const [code, setCode] = useState('')
   const [removing, setRemoving] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -84,13 +84,13 @@ function KeyRow({ k, onChanged }: { k: BackupKey; onChanged: () => void }) {
     <li className="border-t border-border-sub py-4 first:border-t-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="text-sm font-semibold text-text">{k.label}</h4>
-        <span className={`text-[0.8125rem] font-semibold ${k.state === 'checked' ? 'text-text' : k.state === 'not_usable' ? 'text-loss' : 'text-text-dim'}`}>
-          {KEY_STATE_WORD[k.state]}{k.state === 'checked' && k.checked_at ? ` on ${formatDateOnly(k.checked_at)}` : ''}
+        <span className={`inline-flex items-center gap-1 text-[0.8125rem] font-semibold ${k.state === 'not_usable' ? 'text-loss' : 'text-text'}`}>
+          {k.state === 'waiting' && <Clock size={13} aria-hidden="true" />}{KEY_STATE_WORD[k.state]}{k.state === 'checked' && k.checked_at ? ` on ${formatDateOnly(k.checked_at)}` : ''}
         </span>
       </div>
       <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim"><span className="sr-only">Fingerprint of {k.label}: </span>{groups4(k.fingerprint)}</p>
       <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">
-        Added on the server by {k.added_by ?? 'an unknown account'}{k.added_at ? ` on ${formatDateOnly(k.added_at)}` : ''}.
+        Added on the server by {actorText(k.added_by)}{k.added_at ? ` on ${formatDateOnly(k.added_at)}` : ''}.
         {' '}{k.real_check ? `Last full read check: ${formatDateOnly(k.real_check.at)} (as stated by ${k.real_check.stated_by ?? 'an administrator'}).` : 'No full read check recorded for this key.'}
       </p>
       {k.state === 'not_usable' && <p className="mb-0 mt-1 text-[0.8125rem] text-text">Not usable: {k.unusable_reason ?? 'not a valid post-quantum key'}. Backups never use it.</p>}
@@ -110,7 +110,7 @@ function KeyRow({ k, onChanged }: { k: BackupKey; onChanged: () => void }) {
             </div>
             <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={confirm.isPending || !code.trim()} onClick={e => { if (confirm.isPending || !code.trim()) e.preventDefault() }}>Confirm key</button>
           </form>
-          {problem && <p id={`${idBase}-problem`} role="alert" className="mb-0 mt-2 text-[0.8125rem] text-loss">{problem}</p>}
+          <p id={`${idBase}-problem`} aria-live="polite" className="mb-0 mt-2 text-[0.8125rem] text-loss empty:hidden">{problem}</p>
         </div>
       )}
       <div className="mt-3">
@@ -123,7 +123,7 @@ function KeyRow({ k, onChanged }: { k: BackupKey; onChanged: () => void }) {
             <AlertDialog.Title className="text-sm font-semibold text-text">Remove {k.label} on the server</AlertDialog.Title>
             <AlertDialog.Description className="mt-2 text-xs leading-relaxed text-text-dim">
               Run this on the server. Backups made from then on won't open with this key. Older backups still do. Don't destroy the private key while you keep backups that need it.
-              If this is the last checked key and backups are scheduled, the server refuses: add and check another key first, or add <code>--stop-backups</code> to turn backups off.
+              {onlyChecked && <> This is the last checked key and backups are scheduled, so the server refuses: add and check another key first, or add <code>--stop-backups</code> to turn backups off.</>}
             </AlertDialog.Description>
             <CopyBlock label="Command to remove this key" text={`sudo ocw-updater backup-key remove ${k.fingerprint}`} />
             <div className="mt-4 flex justify-end"><AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Close</button></AlertDialog.Cancel></div>
@@ -150,23 +150,26 @@ function CommandBuilder({ view }: { view: BackupsView }) {
   const trimmed = pub.trim()
   return (
     <details className="card p-5" open={view.keys.length === 0 || undefined}>
-      <summary className="cursor-pointer text-[0.9375rem] font-semibold text-text max-sm:flex max-sm:min-h-11 max-sm:items-center">Add a backup key</summary>
-      <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">
-        Make the key on your own computer, never on this server, with age 1.4 or newer (<code>age-keygen -o backup-key.txt</code>), then print its public half with <code>age-keygen -y backup-key.txt</code>.
-        This builds the command to run on the server; nothing you type here is saved.
-      </p>
+      <summary className="cursor-pointer text-[0.9375rem] font-semibold text-text max-sm:py-3">Add a backup key</summary>
       {view.updater !== 'ready' && (
         <div className="mt-3"><Note tone="info">
-          {view.updater === 'old' ? <>This server's updater can't manage backup keys yet. Refresh it first: <code>{view.refresh_command}</code></> : "This server has no updater, so backup keys can't be managed on it."}
+          {view.updater === 'old'
+            ? <>This server's updater can't manage backup keys yet. Run this on the server to refresh it, then come back here:<CopyBlock label="Command that refreshes the updater" text={view.refresh_command} /></>
+            : "This server has no updater, so backup keys can't be managed on it."}
         </Note></div>
       )}
+      {view.updater === 'ready' && (<>
+      <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">
+        On your own computer, make the key with age 1.4 or newer: <code>age-keygen -o backup-key.txt</code> (with age 1.3, add <code>-pq</code>; rage 0.13 or newer also works).
+        Print its public half with <code>age-keygen -y backup-key.txt</code> and paste it here. Nothing you type here is saved.
+      </p>
       <SettingsRow title="Public key (starts with age1pq1)" htmlFor="bk-pub" description="Paste the whole line. It is about 1,960 characters long.">
         <textarea id="bk-pub" rows={4} className="text-input w-full max-w-xl font-mono text-xs" value={pub} spellCheck={false} autoComplete="off" aria-describedby="bk-pub-problem" onChange={e => setPub(e.target.value)} />
-        <p id="bk-pub-problem" role={pubProblem ? 'alert' : undefined} className={`mt-1 text-[0.8125rem] ${pubProblem ? 'text-loss' : 'text-text-faint'}`}>{pubProblem ?? (trimmed ? `${trimmed.length} characters.` : '')}</p>
+        <p id="bk-pub-problem" aria-live="polite" className={`mt-1 text-[0.8125rem] ${pubProblem ? 'text-loss' : 'text-text-faint'}`}>{pubProblem ?? (trimmed ? `${trimmed.length} characters.` : '')}</p>
       </SettingsRow>
       <SettingsRow title="Label" htmlFor="bk-label" description="For example, Security team cabinet. Labels stay on the server and this page; they never go into alerts or backups.">
         <input id="bk-label" className="text-input w-full max-w-xl" value={label} maxLength={80} aria-describedby="bk-label-problem" onChange={e => setLabel(e.target.value)} />
-        <p id="bk-label-problem" role={labelProblem ? 'alert' : undefined} className="mt-1 text-[0.8125rem] text-loss">{labelProblem}</p>
+        <p id="bk-label-problem" aria-live="polite" className={`mt-1 text-[0.8125rem] ${labelProblem ? 'text-loss' : 'text-text-faint'} empty:hidden`}>{labelProblem ?? (trimmed && !pubProblem && !label.trim() ? 'Add a label to build the command.' : '')}</p>
       </SettingsRow>
       {ready && (
         <div className="mt-2 max-w-[78ch]">
@@ -178,10 +181,12 @@ function CommandBuilder({ view }: { view: BackupsView }) {
             The server shows the key's fingerprint and asks you to type ADD. Compare it with the one you work out on the computer that holds the private key:
           </p>
           <CopyBlock label="Command that prints the fingerprint on your own computer" text="age-keygen -y backup-key.txt | tr -d '\n' | sha256sum" />
+          <p className="mb-0 mt-1 text-xs text-text-faint">On macOS use <code>shasum -a 256</code> in place of <code>sha256sum</code>.</p>
           {fp && <p className="mb-0 mt-2 break-all font-mono text-xs text-text-dim">This page worked out: {groups4(fp)}</p>}
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">The key then appears above as <strong className="text-text">Waiting for its check</strong>.</p>
         </div>
       )}
+      </>)}
     </details>
   )
 }
@@ -194,7 +199,7 @@ function BackupRow({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
       <td className="px-2 py-2.5 text-[0.8125rem]"><time dateTime={e.created}>{formatDateTimeZone(e.created)}</time></td>
       <td className="px-2 py-2.5 text-[0.8125rem] whitespace-nowrap">{sizeText(e.bytes)}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]"><span className="break-all font-mono text-xs">{e.sha256}</span></td>
-      <td className="px-2 py-2.5 text-[0.8125rem]">{e.fingerprints.length} of {keys.length}<span className="block text-xs text-text-dim">{names.join(', ')}</span></td>
+      <td className="px-2 py-2.5 text-[0.8125rem]">{e.fingerprints.length}<span className="block text-xs text-text-dim">{names.join(', ')}</span></td>
       <td className="px-2 py-2.5 text-[0.8125rem]">{e.on_server === false ? 'Not on this server' : e.readback_ok ? 'Written, then read back from disk' : 'Read-back failed'}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]">
         <button type="button" className="btn-secondary btn-sm max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
@@ -220,7 +225,7 @@ function BackupCard({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
     <li className="border-t border-border-sub py-3 first:border-t-0">
       <p className="m-0 text-sm font-semibold text-text"><time dateTime={e.created}>{formatDateTimeZone(e.created)}</time>, {sizeText(e.bytes)}</p>
       <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim"><span className="sr-only">sha256: </span>{e.sha256}</p>
-      <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">Encrypted to {e.fingerprints.length} of {keys.length} keys. {e.on_server === false ? 'Not on this server.' : e.readback_ok ? 'Written, then read back from disk.' : 'Read-back failed.'}</p>
+      <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">Encrypted to {e.fingerprints.length} {e.fingerprints.length === 1 ? 'key' : 'keys'}. {e.on_server === false ? 'Not on this server.' : e.readback_ok ? 'Written, then read back from disk.' : 'Read-back failed.'}</p>
       <button type="button" className="btn-secondary btn-sm mt-2 max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
       <AlertDialog.Root open={deleting} onOpenChange={setDeleting}>
         <AlertDialog.Portal>
@@ -330,7 +335,9 @@ export function BackupsSection() {
   if (isLoading) return <div className="py-4 text-xs text-text-faint">Loading…</div>
   if (isError || !data) return <ErrorNotice title="Could not load the backup settings" error={error} onRetry={() => void refetch()} retrying={isFetching} />
 
-  const paused = !data.ok && data.reason !== 'missing'
+  const paused = !!data.paused
+  const pausedHint = 'Backups are paused until the key file is fixed (see above).'
+  const recentChange = !!data.changed_at && Date.now() - new Date(data.changed_at).getTime() < 7 * 86400 * 1000
   const keep = data.keep ?? 14
   const raiseTo = Number(keepTo)
   const raiseProblem = !keepTo ? 'Enter a number.' : !Number.isInteger(raiseTo) || raiseTo <= keep || raiseTo > 365 ? `Enter a whole number above ${keep}, at most 365.` : null
@@ -343,19 +350,26 @@ export function BackupsSection() {
         <strong>A backup key opens everything in the backup, including the stored Okta and OPA credentials.</strong> Keep private keys off this server.
         {' '}<strong>If every key that opens a backup is lost, no one can open that backup: not you, not OCW, not its makers.</strong> Keep two keys in different places.
       </Note>
-      {paused && <Note tone="bad" role="alert">{data.reason_text} Backups are paused. <code>sudo ocw-updater backup-key list</code> shows what to fix.</Note>}
+      {data.paused && (
+        <Note tone="bad" role="alert">
+          {data.paused.reading} {data.paused.todo}
+          {data.paused.command && <CopyBlock label="Command that fixes it" text={data.paused.command} />}
+        </Note>
+      )}
+      {recentChange && <Note tone="warn">Backup keys changed on the server {formatDateTimeZone(data.changed_at as string)} by {actorText(data.changed_by)} (key file version {data.serial}). If you didn't expect this, check the key history on the server: <code>sudo ocw-updater backup-key list</code></Note>}
+      {data.keys.length > 0 && <p className="m-0 text-[0.8125rem] text-text-dim">{last ? <>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>. </> : 'No backup has been made yet. '}{data.schedule.on ? `Next: daily at ${data.schedule.time} UTC.` : 'Scheduled backups are not turned on.'}</p>}
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup keys</h3>
         {data.keys.length === 0 ? (
           <div className="mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">
-            <p className="m-0"><strong className="text-text">No backup key yet.</strong> A backup key lets OCW encrypt backups that only its holders can open. Make the key on your own computer, never on this server, with age 1.4 or newer (<code>age-keygen -o backup-key.txt</code>). Then add its public half <strong className="text-text">on the server</strong>: copy the public half to the server and run the command below.</p>
-            <p className="mb-0 mt-2"><a className="text-accent-text underline" href="https://github.com/ItsGambit/opa-compliance-wizard/blob/main/docs/hosting.md">How to make a key</a>: age 1.3.0 or newer, or rage 0.13.0 or newer, from the upstream download page, because most Linux distributions ship an older age. Keep the age program you used and its checksum with the private key.</p>
+            <p className="m-0"><strong className="text-text">No backup key yet.</strong> A backup key lets OCW encrypt backups that only its holders can open. Make one on your own computer, never on this server, then add its public half on the server with the command that Add a backup key builds for you.</p>
+            <p className="mb-0 mt-2"><a className="inline-flex items-center text-accent-text underline max-sm:min-h-11" href={`${docsUrl(data.version)}`}>How to make a key</a>: age 1.3.0 or newer (with the -pq option on 1.3) or rage 0.13.0 or newer, from the upstream download page, because most Linux packages are older.</p>
           </div>
         ) : (
           <>
-            <ul className="m-0 mt-2 list-none p-0">{data.keys.map(k => <KeyRow key={k.fingerprint} k={k} onChanged={refresh} />)}</ul>
-            <p className="mb-0 mt-3 text-xs text-text-faint">Key file version {data.serial}{data.changed_at ? `. Changed on the server ${formatDateTimeZone(data.changed_at)} by ${data.changed_by ?? 'an unknown account'}.` : '.'}</p>
+            <ul className="m-0 mt-2 list-none p-0">{data.keys.map(k => <KeyRow key={k.fingerprint} k={k} onChanged={refresh} onlyChecked={checked.length === 1 && k.state === 'checked' && data.schedule.on} />)}</ul>
+            <p className="mb-0 mt-3 text-xs text-text-faint">Key file version {data.serial}{data.changed_at ? `. Changed on the server ${formatDateTimeZone(data.changed_at)} by ${actorText(data.changed_by)}.` : '.'}</p>
           </>
         )}
       </div>
@@ -367,12 +381,13 @@ export function BackupsSection() {
         <p className="mb-0 mt-1 break-all font-mono text-[0.8125rem] text-text">{data.destination ?? 'Not set on the server yet.'}</p>
         <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">To change it, run on the server:</p>
         <CopyBlock label="Command to change the backup folder" text="sudo ocw-updater backup-destination set <folder>" />
-        <p className="mb-0 mt-3 max-w-[78ch] text-[0.8125rem] text-text-dim">Backups here are readable only with a backup key. The storage can still delete or replace them, so keep copies somewhere that keeps old versions. {BACKUP_COVERS}</p>
+        <p className="mb-0 mt-3 max-w-[78ch] text-[0.8125rem] text-text-dim">Backups here are readable only with a backup key. The storage can still delete or replace them, so keep copies somewhere that keeps old versions.</p>
       </div>
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Schedule</h3>
         {data.schedule_off && !data.schedule.on && <div className="mt-2"><Note tone="warn">Scheduled backups are off (turned off by {data.schedule_off.by} on {formatDateOnly(data.schedule_off.at)}). The kept backups stay.</Note></div>}
+        {data.schedule_never_on && <div className="mt-2"><Note tone="warn">Scheduled backups are not turned on. No backup is made unless someone chooses Back up now. Turn the schedule on below.</Note></div>}
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="bk-time" className="block text-sm font-semibold text-text">Daily at (UTC)</label>
@@ -384,11 +399,11 @@ export function BackupsSection() {
               <button type="button" className="btn-danger-outline max-sm:min-h-11" disabled={save.isPending} onClick={() => setOffPrompt(true)}>Turn off…</button>
             </>
           ) : (
-            <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || checked.length === 0} aria-describedby="bk-sched-hint"
-              onClick={e => { if (checked.length === 0 || save.isPending) e.preventDefault(); else save.mutate({ kind: 'schedule', on: true, time }) }}>Turn on</button>
+            <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || checked.length === 0 || paused} aria-describedby="bk-sched-hint"
+              onClick={e => { if (checked.length === 0 || save.isPending || paused) e.preventDefault(); else save.mutate({ kind: 'schedule', on: true, time }) }}>Turn on</button>
           )}
         </div>
-        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${data.schedule.time} UTC.` : checked.length === 0 ? 'Turning it on needs a checked key.' : 'Scheduled backups are off.'}</p>
+        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${data.schedule.time} UTC.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? 'Scheduled backups have not been turned on.' : 'Scheduled backups are off.'}</p>
       </div>
 
       <div className="card p-5">
@@ -431,7 +446,8 @@ export function BackupsSection() {
         <h3 className="text-[0.9375rem] font-semibold text-text">Kept backups</h3>
         <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Keeps the newest {keep} days of backups. The newest backup of each UTC day is that day's restore point; other backups made the same day are removed once they are 24 hours old. Back up now can run 3 times a day from this page.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending || !data.ok} onClick={() => setRaising(r => !r)} aria-expanded={raising}>Raise…</button>
+          <button type="button" className="btn-secondary max-sm:min-h-11" aria-disabled={save.isPending || !data.ok} aria-describedby="bk-raise-hint" onClick={() => { if (save.isPending || !data.ok) return; setRaising(r => !r) }} aria-expanded={raising}>Raise…</button>
+          <span id="bk-raise-hint" className="text-xs text-text-faint">{!data.ok ? pausedHint : ''}</span>
         </div>
         {raising && (
           <form className="mt-3 flex flex-wrap items-end gap-2" noValidate onSubmit={e => { e.preventDefault(); if (!raiseProblem) save.mutate({ kind: 'keep_raise', keep: raiseTo }) }}>
@@ -450,9 +466,18 @@ export function BackupsSection() {
       <div className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-[0.9375rem] font-semibold text-text">Backups</h3>
-          <button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending || data.running || checked.length === 0 || !data.ok} onClick={() => save.mutate({ kind: 'run_now' })}>{data.running ? 'Backing up…' : 'Back up now'}</button>
+          <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || data.running || checked.length === 0 || !data.ok} aria-describedby="bk-run-hint"
+            onClick={e => { if (save.isPending || data.running || checked.length === 0 || !data.ok) { e.preventDefault(); return } save.mutate({ kind: 'run_now' }) }}>{data.running ? 'Backing up…' : 'Back up now'}</button>
         </div>
-        {data.last_run && !data.last_run.ok && <div className="mt-2"><Note tone="warn">Last backup failed at {formatDateTimeZone(data.last_run.at)}: {data.last_run.text || 'it did not finish'}.{last ? ` The previous one is from ${formatDateTimeZone(last.at)}.` : ''}</Note></div>}
+        <p id="bk-run-hint" className="mb-0 mt-1 text-xs text-text-faint empty:hidden">{data.running ? 'A backup is running.' : !data.ok ? pausedHint : checked.length === 0 ? 'Back up now needs a checked key.' : ''}</p>
+        {data.last_run_info && (
+          <div className="mt-2">
+            <Note tone={data.last_run_info.kind === 'skipped' ? 'info' : 'warn'}>
+              {data.last_run_info.reading}{data.last_run_info.kind === 'failed' && last ? ` The previous one is from ${formatDateTimeZone(last.at)}.` : ''}
+              {data.last_run_info.todo && <> {data.last_run_info.todo}</>}
+            </Note>
+          </div>
+        )}
         {data.backups.length === 0 ? (
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
         ) : (
@@ -461,7 +486,7 @@ export function BackupsSection() {
           <div className="mt-2 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">Backups made by OCW: time, size, sha256, keys, read-back result</caption>
-              <thead><tr className="text-xs text-text-dim"><th scope="col" className="px-2 py-1.5 font-semibold">Made</th><th scope="col" className="px-2 py-1.5 font-semibold">Size</th><th scope="col" className="px-2 py-1.5 font-semibold">sha256</th><th scope="col" className="px-2 py-1.5 font-semibold">Keys</th><th scope="col" className="px-2 py-1.5 font-semibold">Result</th><th scope="col" className="px-2 py-1.5 font-semibold"><span className="sr-only">Delete</span></th></tr></thead>
+              <thead><tr className="text-xs text-text-dim"><th scope="col" className="px-2 py-1.5 font-semibold">Made</th><th scope="col" className="px-2 py-1.5 font-semibold">Size</th><th scope="col" className="px-2 py-1.5 font-semibold">sha256</th><th scope="col" className="px-2 py-1.5 font-semibold">Keys used</th><th scope="col" className="px-2 py-1.5 font-semibold">Result</th><th scope="col" className="px-2 py-1.5 font-semibold"><span className="sr-only">Delete</span></th></tr></thead>
               <tbody>{data.backups.map(b => <BackupRow key={b.name} e={b} keys={data.keys} />)}</tbody>
             </table>
           </div>

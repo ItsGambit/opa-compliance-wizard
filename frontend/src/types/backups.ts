@@ -52,6 +52,13 @@ export interface BackupsView {
   real_check_due: boolean
   updater: 'ready' | 'old' | 'none'
   refresh_command: string
+  version: string
+  /** one source for Settings and System health: why backups are paused and the command that fixes it (design M1) */
+  paused: { reading: string; todo: string; command: string | null } | null
+  /** the last attempt that did not make a backup: a failure, or a start that was deferred because something else was running (design M3) */
+  last_run_info: { kind: 'failed' | 'skipped'; reading: string; todo: string | null } | null
+  /** a key is checked, the schedule is off and was never turned off by anyone: it was never turned on (design H1) */
+  schedule_never_on: boolean
 }
 
 export type BackupChange =
@@ -64,9 +71,9 @@ export type BackupChange =
 export const BACKUP_FIXED_LINE = "Backup keys, the backup folder, deleting backups and lowering how many are kept are changed on the server, not from this page, so a signed-in account can't change who can read backups or remove them."
 export const BACKUP_COVERS = 'Backups made by OCW are encrypted to the backup keys and readable only with one of them. The storage they are on can still delete or replace them.'
 
-export const MSG_X25519 = 'This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer (`age-keygen`), or age 1.3 with `age-keygen -pq`, and paste its public half (it starts with age1pq1).'
+export const MSG_X25519 = 'This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer, or with age 1.3 and the -pq option, and paste its public half (it starts with age1pq1).'
 export const MSG_SSH = 'This is an SSH key. OCW backups use age post-quantum keys only (they start with age1pq1).'
-export const MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that `age-keygen -y` prints."
+export const MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that age-keygen -y prints."
 export const MSG_TOO_MANY = 'The server holds the most backup keys it allows (8). Remove one on the server first.'
 
 /** The checks the server makes on a pasted key, as far as a browser can (the form; the server decides whether the key is usable). */
@@ -81,3 +88,13 @@ export function checkPastedKey(raw: string, keyCount: number, max: number): stri
 }
 
 export const LABEL_RE = /^[A-Za-z0-9 \-_.,()]{1,60}$/
+
+/** "cli:admin" is an internal actor id: the page says who, and where (design L5). */
+export function actorText(by: string | null | undefined): string {
+  if (!by) return 'an unknown account'
+  return by.startsWith('cli:') ? `${by.slice(4) || 'an administrator'} (on the server)` : by
+}
+
+export function docsUrl(version: string | undefined): string {
+  return `https://github.com/ItsGambit/opa-compliance-wizard/blob/${version && /^\d+\.\d+\.\d+$/.test(version) ? `v${version}` : 'main'}/docs/hosting.md`
+}

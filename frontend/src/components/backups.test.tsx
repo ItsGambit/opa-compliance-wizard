@@ -20,7 +20,7 @@ function view(over: Partial<BackupsView> = {}): BackupsView {
       { label: 'Offsite', fingerprint: FP2, fingerprint_groups: '', added_at: '2026-12-01T10:00:00Z', added_by: 'cli:admin', add_serial: 2, state: 'waiting', checked_at: null, unusable_reason: null, real_check: null, challenge_open: false },
     ],
     max_keys: 8, schedule: { on: false, time: '02:00' }, schedule_off: null, last_run: null, last_success: null, backups: [], restore_test: null, running: false,
-    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', ...over,
+    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', version: '5.72.0', paused: null, last_run_info: null, schedule_never_on: false, ...over,
   }
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(fetchBackups).mockResolvedValue(view()) })
@@ -63,7 +63,7 @@ describe('Settings > Backups', () => {
     expect(screen.getByLabelText('Command to open the check file').textContent).toBe('age -d -i backup-key.txt ocw-key-check-bbbbbbbb.age')
     fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'AAAAA-AAAAA' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm key' }))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/4 tries left/)
+    expect((await screen.findByText(/4 tries left/)).getAttribute('aria-live')).toBe('polite')      // a stable live region, not a role that appears later (design L9)
     fireEvent.click(screen.getByRole('button', { name: 'Confirm key' }))
     await waitFor(() => expect(confirmKeyCheck).toHaveBeenCalledTimes(2))
   })
@@ -118,11 +118,79 @@ describe('Settings > Backups', () => {
   })
 
   it('shows the paused state when root\'s file is refused, and the refresh command when the updater is old', async () => {
-    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'writable', reason_text: 'The backup key file can be changed by accounts other than root.', keys: [], updater: 'old' }))
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'writable', reason_text: 'The backup key file can be changed by accounts other than root.', keys: [], updater: 'old',
+      paused: { reading: 'The backup key file, or a folder above it, can be changed by accounts other than root. Backups are paused.', todo: 'Run this on the server to see what to fix:', command: 'sudo ocw-updater backup-key list' } }))
     renderWithClient(<BackupsSection />)
     expect((await screen.findAllByRole('alert'))[0].textContent).toMatch(/Backups are paused/)
     expect(screen.getByText(/updater can't manage backup keys yet/)).toBeTruthy()
-    expect(screen.getByText(/get-ocw.sh --refresh-updater --version 5.72.0/)).toBeTruthy()
+    expect(screen.getByLabelText('Command that refreshes the updater').textContent).toContain('get-ocw.sh --refresh-updater --version 5.72.0')   // a command with a Copy button
+    expect(screen.getByLabelText('Command that fixes it').textContent).toBe('sudo ocw-updater backup-key list')
+    expect(screen.queryByLabelText(/Public key/)).toBeNull()                                  // the key form is hidden while the updater is too old
+  })
+})
+
+describe('R2 design fixes', () => {
+  const rollback = { reading: 'The backup key file went back to an older version. Backups are paused, and nothing is pruned.', todo: 'Check the key history on the server, then acknowledge it:', command: 'sudo ocw-updater backup-key list --ack-serial' }
+
+  it('M1/M2: a paused page shows the reason-specific command and its buttons are aria-disabled with a reason, not removed from the tab order', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'serial_rollback', paused: rollback, keep: 14 }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByLabelText('Command that fixes it')).toBeTruthy()
+    expect(screen.getByLabelText('Command that fixes it').textContent).toBe('sudo ocw-updater backup-key list --ack-serial')
+    const turnOn = screen.getByRole('button', { name: 'Turn on' })
+    expect(turnOn.getAttribute('aria-disabled')).toBe('true')
+    expect(turnOn.getAttribute('aria-describedby')).toBe('bk-sched-hint')
+    expect(document.getElementById('bk-sched-hint')?.textContent).toBe('Backups are paused until the key file is fixed (see above).')
+    const run = screen.getByRole('button', { name: 'Back up now' })
+    expect(run.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById('bk-run-hint')?.textContent).toMatch(/paused until the key file is fixed/)
+    fireEvent.click(run)
+    fireEvent.click(turnOn)
+    expect(saveBackupChange).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Raise…' }).getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById('bk-raise-hint')?.textContent).toMatch(/paused/)
+  })
+
+  it('M2: Back up now says why it is unavailable when no key is checked and while a backup runs', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ keys: [] }))
+    const { unmount } = renderWithClient(<BackupsSection />)
+    await screen.findByText(/No backup key yet/)
+    expect(document.getElementById('bk-run-hint')?.textContent).toBe('Back up now needs a checked key.')
+    unmount()
+    vi.mocked(fetchBackups).mockResolvedValue(view({ running: true }))
+    renderWithClient(<BackupsSection />)
+    await waitFor(() => expect(document.getElementById('bk-run-hint')?.textContent).toBe('A backup is running.'))
+  })
+
+  it('H1: a schedule that was never turned on shows a warning, not a faint hint', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule_never_on: true }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/Scheduled backups are not turned on\. No backup is made unless someone chooses Back up now/)).toBeTruthy()
+  })
+
+  it('M3: a deferred start is a neutral note, a failure keeps its reason-specific next step', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ last_run_info: { kind: 'skipped', reading: "The backup at Dec 17, 2026, 02:00 UTC didn't start because a sync is running. It runs at the next scheduled time, or choose Back up now.", todo: null } }))
+    const { unmount } = renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/didn't start because a sync is running/)).toBeTruthy()
+    expect(screen.queryByText(/failed/i)).toBeNull()
+    unmount()
+    vi.mocked(fetchBackups).mockResolvedValue(view({ last_run_info: { kind: 'failed', reading: 'Last backup failed at Dec 17, 2026, 02:00 UTC: there is not enough free space.', todo: 'Free space in the backup folder, then choose Back up now.' } }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/there is not enough free space/)).toBeTruthy()
+    expect(screen.getByText(/Free space in the backup folder/)).toBeTruthy()
+  })
+
+  it('L5/L8/L11: the actor reads as a person, the last-key sentence shows only for the last checked key, and a recent key change has a note', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule: { on: true, time: '02:00' }, changed_at: new Date().toISOString() }))
+    renderWithClient(<BackupsSection />)
+    expect((await screen.findAllByText(/Added on the server by admin \(on the server\)/)).length).toBe(2)
+    expect(screen.queryByText(/cli:admin/)).toBeNull()
+    expect(screen.getByText(/Backup keys changed on the server/)).toBeTruthy()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove…' })[0])
+    expect((await screen.findByRole('alertdialog')).textContent).toMatch(/This is the last checked key and backups are scheduled/)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove…' })[1])
+    expect((await screen.findByRole('alertdialog')).textContent).not.toMatch(/last checked key/)
   })
 })
 

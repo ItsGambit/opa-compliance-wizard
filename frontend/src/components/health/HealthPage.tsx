@@ -28,7 +28,8 @@ function logsLinkFor(filter: string | null | undefined): string | null {
 
 function ItemRow({ item }: { item: HealthItem }) {
   const link = logsLinkFor(item.logs_filter)
-  const showTodo = item.state !== 'ok' && item.state !== 'off' && item.what_to_do
+  const isBackup = item.key.startsWith('storage.backups.')
+  const showTodo = item.state !== 'ok' && (item.state !== 'off' || isBackup) && item.what_to_do      // a backup row that is off still says what to do next (design M6)
   return (
     <tr className="border-t border-border-sub align-top first:border-t-0 max-sm:flex max-sm:flex-col max-sm:gap-1 max-sm:px-1 max-sm:py-2">
       <th scope="row" className="w-56 px-3.5 py-3 text-left align-top text-sm font-semibold text-text max-sm:w-auto max-sm:py-0">{item.label}</th>
@@ -53,6 +54,7 @@ function ItemRow({ item }: { item: HealthItem }) {
         {showTodo && (
           <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
+        {isBackup && item.state !== 'ok' && <a href="#/settings/backups" className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3">Open Settings &gt; Backups</a>}
         {item.key === 'storage.encryption' && <StorageDetail />}
         {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline">View in Logs</a>}
       </TD>
