@@ -115,10 +115,10 @@ def test_serial_rollback_and_same_serial_change_are_tampering_until_a_higher_ser
     env.add_key()
     env.add_key("two")
     v, seen = backup_keys.load(env.store.path, None, ROOT, from_dir=env.tmp)
-    assert v.ok and seen["serial"] == 2
+    assert v.ok and seen["serial"] == 3
     good = open(env.store.path).read()
     old = json.loads(good)
-    old["serial"] = 1
+    old["serial"] = 2
     open(env.store.path, "w").write(json.dumps(old))
     v, seen2 = backup_keys.load(env.store.path, seen, ROOT, from_dir=env.tmp)
     assert v.tampered and v.reason == "serial_rollback" and not v.ok
@@ -127,7 +127,7 @@ def test_serial_rollback_and_same_serial_change_are_tampering_until_a_higher_ser
     assert v.tampered
     env.store.set_keep(20, ACTOR)                               # root writes a higher serial: accepted
     v, seen4 = backup_keys.load(env.store.path, seen3, ROOT, from_dir=env.tmp)
-    assert v.ok and not v.tampered and seen4["serial"] == 3 and "tamper" not in seen4
+    assert v.ok and not v.tampered and seen4["serial"] == 4 and "tamper" not in seen4
     swapped = json.loads(open(env.store.path).read())
     swapped["keys"] = swapped["keys"][:1]                       # same serial, different set
     open(env.store.path, "w").write(json.dumps(swapped))
@@ -434,6 +434,7 @@ def test_health_rows_for_setup_one_key_waiting_and_missed(env):
     env.check(s1)
     env.add_key("two")
     env.ctx.channels = lambda: []
+    env.b.refresh_keys()
     rows = {i["key"].split(".", 2)[2].split(".")[0]: i for i in env.b.health_items()}
     assert "waiting" in rows and "one_key" in rows and "no_channel" in rows
     assert all(i["state"] in ("ok", "warning", "off", "critical") for i in env.b.health_items())

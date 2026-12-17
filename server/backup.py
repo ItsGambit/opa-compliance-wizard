@@ -630,7 +630,11 @@ class Backups(object):
             _unlink(part)
             _unlink(copy)
             raise
-        digest, size, info = _read_back(part)
+        try:
+            digest, size, info = _read_back(part)
+        except BaseException:
+            _unlink(part)
+            raise
         if info["stanzas"] != len(recipients) or set(info["types"]) != {age_lite.STANZA_TYPE}:
             _unlink(part)
             raise BackupError("readback_failed", None, "readback")
