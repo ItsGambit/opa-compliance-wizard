@@ -262,6 +262,17 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 - The scan reads one more list (the team's servers) to count servers that the project lists did not show. A service key that cannot read it is
   named in the scan's warnings, and label rules then say "the latest scan could not read the team's full server list".
 
+### After upgrading to 5.72.0 or newer
+
+- **Encrypted backups are new and off until you set them up.** Nothing changes on an upgraded server until an administrator adds a backup key on the server's command line
+  (`sudo ocw-updater backup-key add --file key.pub --label TEXT`) and turns the schedule on in Settings > Backups. See [Backups and restore](hosting.md#backups-and-restore). They
+  are separate from the updater's own pre-upgrade copies of the archive, which work as before.
+- **The updater must have refreshed its own files first.** A server whose updater has not done so shows the command to run in Settings > Backups
+  (`sudo bash get-ocw.sh --refresh-updater --version 5.72.0`), because the backup key commands live in the updater.
+- **No database change.** Rolling back to 5.71.x works the same way as before: the root-owned backup key file, the backup folder and the backups stay where they are, unused, and the
+  older version starts as it did. Upgrading again picks them up. A backup made by 5.72.0 is a plain file in the backup folder; the older version ignores it.
+- Backups are tested on x86_64 Linux servers only.
+
 ### After upgrading to 5.71.0 or newer
 
 - **One small database change** (a table that records since when each later-added event type has been kept). A rollback to 5.70.0 or 5.69.0 keeps the

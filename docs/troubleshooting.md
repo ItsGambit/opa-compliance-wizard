@@ -149,6 +149,20 @@ sudo ocw-updater bundle                 # build the redacted support bundle (it 
    takes the maintenance page down when the application answers `/healthz`; the command says which it did.
 4. Check: `systemctl is-active opa-compliance-wizard`, `curl -s http://127.0.0.1:8766/api/version`, then System health.
 
+## Encrypted backups (5.72.0)
+
+| What you see | What it means | What to do |
+|---|---|---|
+| System health: "The backup key file went back to an older version" or "can be changed by accounts other than root" | The app refuses root's key file and pauses backups; nothing is pruned | `sudo ocw-updater backup-key list` names the fault. After a deliberate restore of an older file: `sudo ocw-updater backup-key list --ack-serial` |
+| A key is "Waiting for its check" | The key is listed but nobody has opened its check file; backups do not use it | Settings > Backups: download its check file, open it with `age -d -i backup-key.txt ocw-key-check-<8 characters>.age`, type the code. A key that was removed and added again needs the check again |
+| "Not usable: not a valid post-quantum key" | The listed key is not a complete ML-KEM-768 and X25519 public key | Remove it (`sudo ocw-updater backup-key remove <fingerprint>`) and add a key made with age-keygen |
+| "This is an older age key (X25519)" when adding | OCW backups take post-quantum keys only (`age1pq1...`) | Make a new key with age 1.4 or newer (`age-keygen`) or age 1.3 (`age-keygen -pq`) |
+| Last backup failed | The reason is on the line: no checked key, not enough free space, the file did not read back whole, a sync or upgrade was running, or the folder cannot be used | Fix the named reason and use **Back up now** |
+| `restore-prepare` says "refused at ..." | The named step failed (the file list, a size or sha256, the integrity check, the schema, the chain heads) and the staging folder was removed. Nothing live was changed | Use the next older backup. A `sha256sum` mismatch before decrypting means the file is not the one the Backup made notice named |
+| "A staging folder from an earlier run is still there" | A previous `restore-prepare` left its folder | Look at it, then remove it with the command the message prints |
+
+A restore that does not start the service: see the restore drill in [Backups and restore](hosting.md#backups-and-restore). For a damaged archive after an upgrade, use [Restore a backup by hand](#restore-a-backup-by-hand).
+
 ## Restore a backup by hand
 
 Use this when the archive no longer opens and you have a good copy: the updater's pre-upgrade copy

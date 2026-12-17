@@ -436,13 +436,64 @@ pre-upgrade copies and bundles; large; not a substitute for the backup above), t
 (evidence packages are temporary; see "Evidence packages on the server") and
 `/var/lib/ocw-updater` (downloads).
 
-A backup holds people's names and e-mails (the archive) and secrets (the keyring, the settings
-file): keep it on an encrypted disk or encrypt it, and give it the same access list as the
-server.
+**Encrypted backups (5.72.0).** OCW makes its own backups on a schedule, and every file is encrypted before it is written. The file
+(`ocw-backup-<UTC time>.tar.gz.age`) holds one consistent copy of the archive (checked by SQLite first), the audit log, the access-control,
+banner, key-list and storage-policy files, the keyring and a filtered copy of the settings file. It leaves out the session keys, the proxy
+and internal secrets, the TLS key and the nginx site (the installer makes new ones), the backup key file and the check secret. It is
+readable only with a backup key. The storage can still delete or replace the file, and OCW cannot see whether a copy was made off the server.
 
-**Taking a backup** (as a user with `sudo`; `ocw` is the application account, and `sqlite3` the
-command-line tool, `sudo apt-get install sqlite3`). The database is copied as the application
-account so SQLite's `-wal` and `-shm` files keep their owner:
+- **Keys, the folder and how many backups are kept are changed on the server's command line, as root.** The web page shows them, builds the
+  commands, runs the two checks and holds the schedule, but it cannot add a reader, change the folder, keep fewer backups or delete one: a
+  signed-in account then cannot change who can read the backups or remove them. A web request can only raise how many are kept.
+- **A backup key opens everything in the backup, including every stored Okta and OPA credential and the keyring password.** Keep private keys off this server and off any machine that does not need them.
+- **If every key that opens a backup is lost, no one can open that backup: not you, not OCW, not its makers.** Keep two keys in different places.
+- The strength of a backup is bounded by the 128-bit file key that age uses, whatever the key type. The keys are post-quantum hybrid keys (ML-KEM-768 with X25519, `age1pq1...`); older age keys (X25519) and SSH keys are refused.
+
+**Making a backup key** (on your own computer, never on the server). You need age 1.3.0 or newer, or rage 0.13.0 or newer. Debian and Ubuntu
+packages are older (Debian 13 ships age 1.2.1, Ubuntu 24.04 ships 1.1.1), so download a release from the age project's GitHub releases page
+(`https://github.com/FiloSottile/age/releases`, signed release binaries) or rage's (`https://github.com/str4d/rage/releases`), and check its sha256 against the
+value on the release page. Then, with `age --version` showing 1.3.0 or newer:
+
+```bash
+age-keygen -o backup-key.txt          # age 1.4.0 or newer: a post-quantum key is the default
+age-keygen -pq -o backup-key.txt      # age 1.3.x: -pq asks for it
+rage-keygen -o backup-key.txt         # rage 0.13.0 or newer
+age-keygen -y backup-key.txt > key.pub
+age-keygen -y backup-key.txt | tr -d '\n' | sha256sum
+```
+
+Run the one command that matches your tool. `backup-key.txt` is the private key: keep it where only the people who may open backups can. `key.pub` is the public half
+(it starts with `age1pq1`) and the last command prints its fingerprint. Copy `key.pub` to the server, then:
+
+```bash
+sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'
+```
+
+The command shows the start and end of the key and its full fingerprint and asks you to type `ADD` once the fingerprint is the one you computed yourself.
+The key is then Waiting for its check: open **Settings > Backups**, download its check file, open it on your own computer with
+`age -d -i backup-key.txt ocw-key-check-<first 8 characters of the fingerprint>.age` and type the code. Backups use a key only once that check has passed.
+OCW has no key tool of its own: the keys come from age or rage. Keep two keys.
+
+**The disaster-recovery kit.** With each private key, keep the exact age (or rage) program you used and its checksum and version, on the same media. A restore
+then does not depend on finding a post-quantum-capable age later. Test the kit on a second computer before you need it.
+
+**The folder, how many are kept, deleting.** `sudo ocw-updater backup-destination set /path` names the folder (it must belong to the application account and be
+writable by no one else); `sudo ocw-updater backup keep <N>` keeps the newest N (3 to 365; a lower number asks you to type `LOWER` and alerts every admin);
+`sudo ocw-updater backup delete <file names>` or `--key <fingerprint>` asks you to type `DELETE`. Copies outside this server are not touched. Settings > Backups
+turns the schedule on once a key is checked; each finished backup sends a **Backup made** notice with its name, size and sha256 to every alert channel,
+outside the alert limits. That notice is the record of the file kept outside the server: write it down or keep the message.
+
+**Where to keep copies.** OCW writes to one folder on this server. Copy the files to storage that is write-once or versioned (object lock, a versioned bucket,
+append-only snapshots), so a planted or deleted file does not replace the earlier copies. Anyone who has a public key can make a file that looks like a backup, so
+always check a file's sha256 against the Backup made notice before you open it. A system administrator who can write the folder can delete files there.
+
+**Checking that a backup opens.** Every 180 days, open a whole recent backup on your own computer (Settings > Backups shows the command for Linux and for
+macOS, and takes the code it prints). On Linux: `age -d -i backup-key.txt <file> | tar -xzOf - backup-check.json`.
+
+**Taking a backup by hand (fallback).** Use it only when OCW's own backups are not set up. The commands below make plain files, so encrypt the
+folder with a public key before it leaves the server (the last command; it needs age on the server) and delete the plain files. `sqlite3` is the
+command-line tool (`sudo apt-get install sqlite3`) and `ocw` the application account. The database is copied as the application account so
+SQLite's `-wal` and `-shm` files keep their owner:
 
 ```bash
 B=/var/backups/opa-compliance-wizard/$(date +%F)
@@ -452,15 +503,49 @@ sudo tar -C /var/lib/opa-compliance-wizard -czpf "$B/data-files.tar.gz" \
   --exclude=./upgrade --exclude=./packages --exclude=./audit_store.db --exclude='./audit_store.db-*' --exclude=./.audit_log.jsonl.lock .
 sudo tar -czpf "$B/etc-files.tar.gz" /etc/opa-compliance-wizard.env /etc/opa-secrets-wizard-session.key \
   /etc/nginx/sites-available/opa-secrets-wizard /etc/nginx/ssl/opa-secrets-wizard.crt /etc/nginx/ssl/opa-secrets-wizard.key
-sudo sh -c 'chmod 0600 "$1"/*' _ "$B"
+sudo sh -c 'tar -C "$1" -cf - . | age -R key.pub -o "$1.tar.age" && rm -r "$1"' _ "$B"
 ```
 
-The second command is SQLite's online backup, safe while the app runs (`VACUUM INTO '<file>'`
-makes a compacted copy instead). The first `tar` takes the audit log, the access-control and banner files,
-`release_keys.local.json` and the whole `home/` folder with the keyring. Add the files of any
-additional login gate to the second `tar`. Then move `$B` off the server.
+The second command is SQLite's online backup, safe while the app runs (`VACUUM INTO '<file>'` makes a compacted copy instead). The first `tar` takes
+the audit log, the access-control and banner files, `release_keys.local.json` and the whole `home/` folder with the keyring. Add the files of any additional
+login gate to the second `tar`. Then move `$B.tar.age` off the server.
 
-**Restore drill.** Do it once on a spare server before you need it. Restore into the same
+**Restore drill, from an encrypted backup.** Do it once on a spare server before you need it, with the release the backup came from or a newer one (a newer
+release migrates the archive when it starts; an older one is refused). `restore-prepare` never overwrites the live archive: it stages the backup in a private
+folder, checks it and prints the remaining steps.
+
+1. **Install a new server** as in [Install on a server](install-server.md) with the same `--server-name`, so the proxy secret and session keys are new and the application account exists.
+2. **Get the file and its sha256** from where you kept them, and the private key and the age program from your disaster-recovery kit.
+3. **Run the one-liner on your own computer** (macOS: `shasum -a 256 -c -` in place of `sha256sum -c -`):
+
+   ```bash
+   echo '<sha256>  ocw-backup-<UTC time>.tar.gz.age' | sha256sum -c - && age -d -i backup-key.txt ocw-backup-<UTC time>.tar.gz.age | ssh admin@new-server 'sudo ocw-updater restore-prepare --from-tar - --sha256 <sha256>'
+   ```
+
+   The check comes first: if the file's sha256 is not the one you wrote down, `sha256sum` says so and nothing is decrypted. The private key stays on your computer and the
+   plain tar crosses the ssh connection only. The server sees only the tar, so it records the sha256 as stated by you.
+   - If `sudo` on the new server asks for a password, the pipe cannot carry it. Use two sessions instead. In the first, an ordinary ssh session, run `sudo ocw-updater restore-prepare --from-pipe --sha256 <sha256>`:
+     it prints the name of a named pipe and waits. In the second, on your own computer, run the same one-liner with the last part replaced by `ssh admin@new-server 'cat > <the pipe>'`.
+   - Second choice: copy the encrypted file to the server and run `sudo ocw-updater restore-prepare <file> --identity-from-tty --sha256 <sha256>`. You type the private key with echo off. It is held in memory and never written, but it has been on the server, so **treat that key as exposed** afterwards (see below).
+4. **Read what it printed.** It checks every file against the manifest, runs `PRAGMA integrity_check`, compares the archive's chain heads with the manifest's and prints them,
+   refuses an archive newer than this release, merges the settings and prints the exact remaining steps. Any failure removes the staging folder and says which step failed.
+   It looks at the keyring's header but does not open it with the password: step 6 checks that.
+5. **Finish the restore** with the steps it printed: stop the services, put the current archive and keyring aside, copy the staged files in with their owner and modes, put `merged.env` in place
+   (it keeps this server's own proxy secret, internal secret and session keys and takes the keyring password and the non-secret settings from the backup), start the services.
+6. **Check it.** `curl -s https://<your-host>/healthz` answers `"status": "ok"` (a keyring that does not open shows here). In the app run **Sync now** on an environment and an integrity check, and compare each `head_hash` with the chain heads `restore-prepare` printed.
+7. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
+8. Record the drill in Settings > Backups. Remove the staging folder (`sudo rm -rf <the folder it printed>`) and `/root/ocw-before-restore` once you are satisfied.
+
+Okta and OPA tokens in a backup can have expired or been rotated, so enter them again where the app asks. Days between the backup and the restore that are now older than Okta's
+90-day System Log window cannot be fetched again: that gap stays.
+
+**A lost key.** If one key is lost and another is not, add a new key (above), check it, then remove the lost one: `sudo ocw-updater backup-key remove <fingerprint>`. Older backups still open with the keys they were made for. If every key
+that opens a backup is lost, that backup cannot be opened by anyone; make a new key and let the next backup be encrypted to it.
+
+**An exposed key.** If a private key was copied, typed on a server or seen by someone who should not have it, treat every backup made for it as readable by that person, including the credentials inside. Add a new key and check it, remove the exposed one,
+rotate the Okta and OPA credentials the backups held, and delete or move the old backups that the exposed key opens (`sudo ocw-updater backup delete --key <fingerprint>`; copies outside the server are yours to deal with).
+
+**Restoring a hand-made backup.** Do it once on a spare server before you need it. Restore into the same
 release or a newer one: the app migrates the database forward when it starts. (Restoring into an older
 release than the backup came from is a different matter: see "Rolling back past 5.40.4" below.)
 
