@@ -2,7 +2,7 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-5.70.0 — unreleased — **Access Explorer answers "what can this person reach?" one row at a time: a person view with a details panel, a page for each resource a person can reach, and an export of every way in.**
+5.70.0 — 2026-12-16 — **Access Explorer answers "what can this person reach?" one row at a time: a person view with a details panel, a page for each resource a person can reach, and an export of every way in.**
 No database change. Access Explorer's other views (Groups, Projects, Resource Groups, Policies) keep their current layout.
 - **Changed (the Users view).** The person's header is now one line of counts ("<n> groups, <n> policies (<m> in effect), <k> named resources"; what could not be read says so in words, never as 0) and a Groups list. The policy table moved to a Policies tab, with inactive policies behind "Show <n> inactive". "Resource evidence" is gone: the list below it is the evidence. A row is selected, not opened in place: its details show in a panel beside the list (a drawer below 900 px), and the list keeps focus. A row shows the verbs as short words, one conditions button, and what all rows of a section share once in a caption ("All 8 named: Not used up to last sync (163 days)").
 - **Added (Needs a look).** Four toggles above the list: No MFA or approval, Not used up to last sync, Not named, Rows not in effect. The count is in the name; a chip with nothing behind it is dimmed and not a button, and while last-used data loads or could not be read the chip says so instead of showing 0.
