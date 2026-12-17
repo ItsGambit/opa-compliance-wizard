@@ -14,3 +14,6 @@
 /addon-folder-builder export-ignore
 /frontend/src/addons/folder-builder export-ignore
 /tests/addon_folder_builder export-ignore
+
+# 5.71.0: frozen test packages must stay byte for byte as built.
+/tests/fixtures/package_5700/package.zip binary
