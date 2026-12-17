@@ -64,6 +64,16 @@ def independent_count(types, period):
     }
 
 
+def _truncation(kind, shown, total):
+    if kind == "screen":
+        if shown == total:
+            return f"The table on screen shows all {total:,} rows."
+        return f"The table on screen shows the newest {shown:,} of {total:,} rows. The CSV export holds all {total:,}."
+    if shown == total:
+        return f"This file holds all {total:,} rows."
+    return f"This file holds the newest {shown:,} of {total:,} rows."
+
+
 def _mappings(catalogue, report_key, framework):
     entry = catalogue["reports"][report_key]
     out = []
@@ -82,10 +92,11 @@ def _mappings(catalogue, report_key, framework):
 
 
 def build_sheet(snap, report_key, *, framework=None, app_version="", environment_label="", generated_at="", order="oldest first",
-                rows_in_file=None, files=None, catalogue=None):
+                rows_in_file=None, files=None, catalogue=None, kind="file"):
     """The sheet for one report and the snapshot's period, as a plain dict (ready for json.dumps and for render_text / render_markdown).
     `rows_in_file`: how many data rows the listing this sheet sits in holds (None: the file holds every row the period has).
-    `files`: [{"name", "bytes", "sha256"}] of the CSV file(s) the sheet describes."""
+    `files`: [{"name", "bytes", "sha256"}] of the CSV file(s) the sheet describes.
+    `kind`: "file" (a CSV in a zip or package) or "screen" (the table on screen, which is capped; the exports are not)."""
     catalogue = catalogue or audit_store.load_control_catalogue()
     meta = audit_store.COMPLIANCE_REPORTS[report_key]
     entry = catalogue["reports"][report_key]
@@ -113,7 +124,7 @@ def build_sheet(snap, report_key, *, framework=None, app_version="", environment
                    "kept_since": {t: kept.get(t) for t in types},
                    "kept_since_lines": [line for t in types for line in kept_since_lines(t, bd["by_type"].get(t, 0), kept.get(t), snap.period.start_ts)],
                    "zero_event_types": zero_types},
-        "truncation": ("This file holds all %s rows." % f"{total:,}") if shown == total else f"This file holds the newest {shown:,} of {total:,} rows.",
+        "truncation": _truncation(kind, shown, total),
         "coverage": {"days_in_period": n_days, "days_the_archive_read": cov["covered_days"], "gap_days": counts[core.DAY_NOT_COVERED],
                      "zero_event_days": counts[core.DAY_COVERED_ZERO], "pruned_days": counts[core.DAY_PRUNED],
                      "before_the_archive_began_days": counts[core.DAY_BEFORE_ARCHIVE], "after_data_as_of_days": counts[core.DAY_AFTER_DATA_AS_OF],
@@ -171,10 +182,11 @@ def render_text(sheet):
                 out.append(f"    {m['cite']} ({m['relation']}): {m['rationale']}" + "".join(f" Limit: {x}" for x in m["limits"]))
         else:
             out.append(f"    Not mapped. {g['not_mapped']}")
-        if g["framework"] == "sox_itgc" and scoping:
-            out.append(f"    {scoping}")
-        if g["framework"] != "sox_itgc" or not scoping:
-            out += [f"    {x}" for x in g["note"][:1]]
+        if scoping:
+            if g["framework"] == "sox_itgc":
+                out.append(f"    {scoping}")
+        else:
+            out += [f"    {x}" for x in g["note"]]
     out += ["", "8. Column derivations"] + [f"  {k}: {v}" for k, v in sheet["columns"].items()] + [""]
     ic = sheet["independent_count"]
     out += ["9. Independent count", f"  System Log API: {ic['api']}", f"  {ic['console']}", f"  {ic['note']}", "", "10. Statement", f"  {sheet['statement']}", ""]
