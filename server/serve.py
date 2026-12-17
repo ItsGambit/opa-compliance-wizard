@@ -3476,6 +3476,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return True
         return False
 
+    def _catalogue_refused(self):
+        """5.71.0: True after answering 503 with the named error when the control catalogue shipped with this version fails its check. Only the
+        routes that read the catalogue call it; collection, the archive, Change history, Settings and the updater do not."""
+        import audit_store
+        err = audit_store.catalogue_error()
+        if err is None:
+            return False
+        self._send_json(503, {"error": err.message(), "reason": "catalogue_failed_check"})
+        return True
+
     def _report_csv_target(self, path, engine_owner):
         """(environment name, report key, meta) for /api/environments/<name>/reports/<report_key>/export.csv, or None after
         sending the 404. Visibility only; the route checks view_archive itself afterwards (never an existence oracle)."""
@@ -5858,6 +5868,8 @@ class Handler(SimpleHTTPRequestHandler):
                     environment_id = meta["environment_id"]
                     if self._capability_refused(engine_owner, environment_id, ("view_archive",)):
                         return
+                if self._catalogue_refused():
+                    return
                 reports = audit_store.list_reports()
                 if environment_id:
                     since = (qs.get("from") or [None])[0]
@@ -5865,6 +5877,13 @@ class Handler(SimpleHTTPRequestHandler):
                     for r in reports:
                         r["count"] = audit_store.count_events(environment_id, event_types=r["event_types"], since=since, until=until)
                 return self._send_json(200, {"reports": reports})
+
+            if path == "/api/frameworks":
+                # 5.71.0: the three framework groupings' items, notes, fixed texts and framework-level evidence (static data shipped with this version).
+                import audit_store
+                if self._catalogue_refused():
+                    return
+                return self._send_json(200, audit_store.list_frameworks())
 
             if path.startswith("/api/reports/"):
                 import audit_store
