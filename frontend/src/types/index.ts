@@ -413,7 +413,7 @@ export interface FrameworkGroupings {
   scope: ScopeBadgeInfo
   data_as_of: string | null
   /** The coverage the disclaimer points at: the sheet's own sentence from the same snapshot. */
-  coverage: { sentence: string; gap_days: number; data_as_of: string | null; text: string }
+  coverage: { sentence: string; gap_days: number; before_the_archive_began_days: number; after_data_as_of_days: number; data_as_of: string | null; text: string }
   label: string
   disclaimer: string
   notes: string[]
@@ -444,6 +444,8 @@ export interface ReportSheet {
   coverage: {
     days_in_period: number; days_the_archive_read: number; gap_days: number; zero_event_days: number; pruned_days: number; before_the_archive_began_days: number
     after_data_as_of_days: number; archive_start: string | null; data_as_of: string | null; scope: ScopeBadgeInfo; sentence: string
+    /** The coverage statement: days read, gap days, the days before the archive began and after the newest data (only when there are some) and the data-as-of time. */
+    text: string
   }
   integrity: { chain_head: string | null; rows: number; sealed_when_read: number; sealed_later: number; not_sealed: number; sentence: string }
   exclusions: { known_limits: string[]; mappings: { framework: string; short: string; name: string; mappings: { id: string; cite: string; relation: string; rationale: string; limits: string[] }[]; not_mapped: string | null; note: string[] }[] }

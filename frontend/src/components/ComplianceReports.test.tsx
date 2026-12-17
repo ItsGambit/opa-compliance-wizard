@@ -73,7 +73,7 @@ describe('ComplianceReports', () => {
     vi.mocked(fetchReportCsv).mockResolvedValue({ blob, rows: 4812 })
     renderWithClient(<ComplianceReports selectedReport={null} onSelectReport={() => {}} />)
     const btn = await screen.findByRole('button', { name: 'Export MFA as CSV' })
-    const from = utcDaysAgo(90)
+    const from = utcDaysAgo(89)
     const to = utcToday()
     expect(btn.getAttribute('title')).toContain(`every event from ${from} to ${to} (UTC, the last 90 days)`)
     fireEvent.click(btn)

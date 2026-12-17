@@ -1,4 +1,5 @@
 import { useReportSheet } from '../api/hooks'
+import { isBusy } from '../api/queryClient'
 import type { ReportSheet as Sheet } from '../types'
 import { ErrorNotice } from './ErrorNotice'
 import { ScopeBadge } from './ScopeBadge'
@@ -44,8 +45,8 @@ export function SheetBody({ sheet }: { sheet: Sheet }) {
           {num(c.by_source.read_through_the_api)} read through the API, {num(c.by_source.imported_from_a_system_log_csv)} imported from a System Log CSV.
         </Row>
         <Row label="Coverage">
-          <span className="block tabular-nums">{cov.sentence} Gap days: {num(cov.gap_days)}. Zero-event days: {num(cov.zero_event_days)}. Pruned days: {num(cov.pruned_days)}.</span>
-          <span className="block text-text-dim">Archive starts {cov.archive_start ?? 'unknown'}. Data as of {cov.data_as_of ? utcText(cov.data_as_of) : 'no successful sync recorded'}.</span>
+          <span className="block tabular-nums">{cov.text} Zero-event days: {num(cov.zero_event_days)}. Pruned days: {num(cov.pruned_days)}.</span>
+          <span className="block text-text-dim">Archive starts {cov.archive_start ?? 'unknown'}.</span>
           <span className="mt-1 block"><ScopeBadge id="sheet-scope" scope={cov.scope.kind} /></span>
         </Row>
       </dl>

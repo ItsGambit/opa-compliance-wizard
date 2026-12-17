@@ -26,12 +26,13 @@ def archive_text(a):
 
 
 def coverage_line(cov):
-    """The coverage the disclaimer and the zero-rows text point at: the sheet's own sentence from the same snapshot, with the gap days and the data-as-of time."""
+    """The coverage the disclaimer and the zero-rows text point at: the sheet's own statement from the same snapshot (report_sheet.coverage_statement)."""
     n = len(cov["days"])
-    gap = cov["counts"][core.DAY_NOT_COVERED]
+    counts = cov["counts"]
+    gap = counts[core.DAY_NOT_COVERED]
     return {"sentence": f"Days the archive read: {cov['covered_days']:,} of {n:,} days.", "gap_days": gap, "data_as_of": cov["data_as_of"],
-            "text": (f"Days the archive read: {cov['covered_days']:,} of {n:,} days. Gap days: {gap:,}. "
-                     f"Data as of {cov['data_as_of'].replace('T', ' ')[:19] + ' UTC' if cov['data_as_of'] else 'no successful sync recorded'}.")}
+            "before_the_archive_began_days": counts[core.DAY_BEFORE_ARCHIVE], "after_data_as_of_days": counts[core.DAY_AFTER_DATA_AS_OF],
+            "text": report_sheet.coverage_statement(cov["covered_days"], n, gap, counts[core.DAY_BEFORE_ARCHIVE], counts[core.DAY_AFTER_DATA_AS_OF], cov["data_as_of"])}
 
 
 def build(snap, framework, *, changes_seen=0, catalogue=None):
@@ -119,7 +120,7 @@ def to_markdown(groupings):
         for it in area["items"]:
             out += [f"### {it['cite']}: {it['display_label']}", ""]
             if it["no_report"]:
-                out += [it["no_report"] or groupings["no_report"], ""]
+                out += [f"{groupings['no_report']} {it['no_report']}" if it["no_report"] != "" else groupings["no_report"], ""]
             if it["reports"]:
                 out += ["| Report | Relation | Rows in period | Why it relates |", "| --- | --- | ---: | --- |"]
                 for r in it["reports"]:

@@ -40,6 +40,24 @@ def period_sentence(period):
     return f"Published between {period.start.isoformat()} 00:00:00.000 and {period.end.isoformat()} 23:59:59.999 UTC, both days included."
 
 
+def utc_text(iso):
+    """An archive timestamp as the screens show it: "2026-12-16 02:00:00 UTC"."""
+    return iso.replace("T", " ")[:19] + " UTC"
+
+
+def coverage_statement(covered, n_days, gap, before, after, data_as_of):
+    """The coverage statement every place shows (review R2, design N1): the days read, then the days that are not in it, so the parts add up. Gap days is
+    always stated; the days before the archive began and after the newest data only when there are some. One function, so the screens, the exports,
+    the zip and the package say the same."""
+    parts = [f"Days the archive read: {covered:,} of {n_days:,} days.", f"Gap days: {gap:,}."]
+    if before:
+        parts.append(f"Before the archive began: {before:,}.")
+    if after:
+        parts.append(f"After the newest data: {after:,}.")
+    parts.append(f"Data as of {utc_text(data_as_of) if data_as_of else 'no successful sync recorded'}.")
+    return " ".join(parts)
+
+
 def count_text(n, what="rows"):
     return f"{n:,} {what}" if n != 1 else f"1 {what[:-1] if what.endswith('s') else what}"
 
@@ -61,7 +79,7 @@ def independent_count(types, period):
                 f"&filter={quote(flt, safe='')}&sortOrder=ASCENDING&limit=1000"),
         "console": (f"Okta Admin Console, Reports, System Log: set the range to {period.start.isoformat()} 00:00 through {period.end.isoformat()} 23:59:59 UTC "
                     "and search for the same event types, one at a time or together."),
-        "note": ("Results come in pages: follow the `next` link in the response until none is left, then count the events and compare the count with the total "
+        "note": ("Results come in pages: follow the `next` link in the response's Link header until none is left, then count the events and compare the count with the total "
                  "above. Okta decides how a range is cut at the exact millisecond, so an event published at the very start or end of the range can fall on either "
                  "side. " + NINETY_DAYS),
     }
@@ -137,7 +155,9 @@ def build_sheet(snap, report_key, *, framework=None, app_version="", environment
                      "zero_event_days": counts[core.DAY_COVERED_ZERO], "pruned_days": counts[core.DAY_PRUNED],
                      "before_the_archive_began_days": counts[core.DAY_BEFORE_ARCHIVE], "after_data_as_of_days": counts[core.DAY_AFTER_DATA_AS_OF],
                      "archive_start": cov["archive_start_date"], "data_as_of": cov["data_as_of"],
-                     "scope": scope_badge(scope), "sentence": f"Days the archive read: {cov['covered_days']:,} of {n_days:,} days."},
+                     "scope": scope_badge(scope), "sentence": f"Days the archive read: {cov['covered_days']:,} of {n_days:,} days.",
+                     "text": coverage_statement(cov["covered_days"], n_days, counts[core.DAY_NOT_COVERED], counts[core.DAY_BEFORE_ARCHIVE],
+                                               counts[core.DAY_AFTER_DATA_AS_OF], cov["data_as_of"])},
         "integrity": {"chain_head": snap.chain_head["head_hash"] if snap.chain_head else None, "rows": seal["rows"],
                       "sealed_when_read": seal["sealed_when_read"], "sealed_later": seal["sealed_later"], "not_sealed": seal["not_sealed"],
                       "sentence": CHAIN_SENTENCE},
@@ -178,8 +198,8 @@ def render_text(sheet):
     out += [f"  First event: {c['first_event'] or 'none'}", f"  Last event: {c['last_event'] or 'none'}",
             f"  Rows read through the API: {c['by_source']['read_through_the_api']:,}", f"  Rows imported from a System Log CSV: {c['by_source']['imported_from_a_system_log_csv']:,}",
             "  Kept since:"] + [f"    {line}" for line in c["kept_since_lines"]] + ["", "4. Truncation", f"  {sheet['truncation']}", ""]
-    out += ["5. Coverage", f"  {cov['sentence']}", f"  Gap days (not read): {cov['gap_days']:,}", f"  Zero-event days: {cov['zero_event_days']:,}", f"  Pruned days: {cov['pruned_days']:,}",
-            f"  Archive start: {cov['archive_start'] or 'unknown'}", f"  Data as of: {cov['data_as_of'] or 'no successful sync recorded'}",
+    out += ["5. Coverage", f"  {cov['text']}", f"  Zero-event days: {cov['zero_event_days']:,}", f"  Pruned days: {cov['pruned_days']:,}",
+            f"  Archive start: {cov['archive_start'] or 'unknown'}",
             f"  {cov['scope']['text']}. {cov['scope']['description']}", ""]
     out += ["6. Integrity", f"  Chain head: {integ['chain_head'] or 'none'}", f"  Rows of this report: {integ['rows']:,}", f"  Sealed when read: {integ['sealed_when_read']:,}",
             f"  Sealed later (a recovery seal, for example at an upgrade): {integ['sealed_later']:,}", f"  Not sealed: {integ['not_sealed']:,}", f"  {integ['sentence']}", ""]

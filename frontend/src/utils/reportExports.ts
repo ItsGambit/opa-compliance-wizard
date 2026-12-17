@@ -5,7 +5,7 @@ import { downloadBlob } from './export'
 /** The range a report card exports: the report's default window, the last 90 UTC days, today included. */
 export const CARD_EXPORT_DAYS = 90
 export function cardExportRange(now: number = Date.now()): { from: string; to: string } {
-  return { from: utcDaysAgo(CARD_EXPORT_DAYS, now), to: utcToday(now) }
+  return { from: utcDaysAgo(CARD_EXPORT_DAYS - 1, now), to: utcToday(now) }
 }
 
 /** "5 events" / "1 event". */

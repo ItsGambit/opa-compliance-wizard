@@ -8,9 +8,18 @@ afterEach(() => { vi.useRealTimers() })
 describe('useReportDateRange', () => {
   it('defaults to the last 90 UTC days', () => {
     const { result } = renderHook(() => useReportDateRange())
-    expect(result.current.from).toBe(utcDaysAgo(90))
+    expect(result.current.from).toBe(utcDaysAgo(89))
     expect(result.current.to).toBe(utcToday())
-    expect(result.current.range).toEqual({ from: utcDaysAgo(90), to: utcToday() })
+    expect(result.current.range).toEqual({ from: utcDaysAgo(89), to: utcToday() })
+  })
+
+  it('the default range holds exactly 90 days, both days included (review R2, design N2)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-16T10:00:00Z'))
+    const { result } = renderHook(() => useReportDateRange())
+    expect(result.current.from).toBe('2026-09-18')
+    expect(result.current.to).toBe('2026-12-16')
+    expect((Date.parse(result.current.to) - Date.parse(result.current.from)) / 86_400_000 + 1).toBe(90)
   })
 
   it('rejects From after To and runs no query', () => {

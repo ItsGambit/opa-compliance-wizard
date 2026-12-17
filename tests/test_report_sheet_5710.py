@@ -136,7 +136,7 @@ def test_the_independent_count_is_url_encoded_asks_for_a_full_page_and_says_to_f
     q = parse_qs(urlsplit(ic["api"].split(" ", 1)[1]).query)
     assert q["limit"] == ["1000"] and q["sortOrder"] == ["ASCENDING"]
     assert q["filter"][0] == " or ".join(f'eventType eq "{t}"' for t in sheet["selection"]["event_types"])         # decodes back to the exact selection
-    assert "follow the `next` link in the response until none is left" in ic["note"] and "exact millisecond" in ic["note"]
+    assert "follow the `next` link in the response's Link header until none is left" in ic["note"] and "exact millisecond" in ic["note"]
 
 
 def test_the_statement_leaves_testing_the_system_to_the_auditor(store):
@@ -221,3 +221,27 @@ def test_the_migration_records_the_revoke_type_and_backfills_the_5650_types(tmp_
     assert "policy.lifecycle.create" not in got
     audit_store.run_migrations()                                      # a second start changes nothing
     assert dict(conn.execute("SELECT event_type, since FROM curated_type_since WHERE environment_id = ?", (ENV,)).fetchall()) == got
+
+
+def test_the_coverage_statement_adds_up_and_shows_the_outside_parts_only_when_there_are_some():
+    """Review R2 (design N1): days read, gap days, then the days before the archive began and after the newest data (each only when non-zero), then data as of."""
+    full = report_sheet.coverage_statement(89, 91, 0, 1, 1, "2026-12-17T12:00:00.000Z")
+    assert full == "Days the archive read: 89 of 91 days. Gap days: 0. Before the archive began: 1. After the newest data: 1. Data as of 2026-12-17 12:00:00 UTC."
+    assert report_sheet.coverage_statement(90, 91, 1, 0, 0, "2026-12-17T12:00:00.000Z") == (
+        "Days the archive read: 90 of 91 days. Gap days: 1. Data as of 2026-12-17 12:00:00 UTC.")
+    assert "After the newest data" not in report_sheet.coverage_statement(88, 90, 0, 2, 0, None) and "Before the archive began: 2." in report_sheet.coverage_statement(88, 90, 0, 2, 0, None)
+    assert report_sheet.coverage_statement(1, 1, 0, 0, 0, None).endswith("Data as of no successful sync recorded.")
+
+
+def test_the_sheet_and_the_groupings_carry_the_same_statement_with_the_outside_days(store):
+    import framework_groupings as fg
+    _seed_every_report(store)
+    p = core.parse_period("2026-02-25", "2026-04-05", today=date(2026, 12, 1))
+    with core.open_snapshot(ENV, p) as snap:
+        sheet = report_sheet.build_sheet(snap, "mfa_enforcement", app_version="5.71.0", environment_label="Synthetic", generated_at="2026-12-01T00:00:00Z")
+        line = fg.coverage_line(snap.coverage())
+    cov = sheet["coverage"]
+    assert cov["before_the_archive_began_days"] > 0
+    assert f"Before the archive began: {cov['before_the_archive_began_days']}." in cov["text"]
+    assert cov["text"] == line["text"] and cov["text"] in report_sheet.render_text(sheet)
+    assert "percent" not in cov["text"]

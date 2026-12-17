@@ -363,7 +363,7 @@ export function markdownFileSentences(sheet: ReportSheet, rowsInFile: number, fi
     return { selection: `${sheet.selection.period_sentence} ${sheet.selection.no_other_filter}`, rows: `${rowsWord(total)} for the period. This file holds all ${rowsWord(total)}.`, partial: false }
   }
   const what = filtered ? (capped ? 'the newest rows on screen, after the table filters' : 'the rows on screen after the table filters') : 'the newest rows on screen'
-  const applied = filtered ? `Table filters on screen, applied to the rows below: ${file.filters.join('; ')}.` : 'No table filter was applied; the table lists at most 1,000 rows, newest first.'
+  const applied = filtered ? `Table filters on screen, applied to the rows in this file: ${file.filters.join('; ')}.` : 'No table filter was applied; the table lists at most 1,000 rows, newest first.'
   return {
     selection: `${sheet.selection.period_sentence} ${applied}`,
     rows: `This file holds ${rowsWord(rowsInFile)}: ${what}. The selection above describes all ${rowsWord(total)} of the period. Use Export CSV and sheet (zip) for every row.`,
@@ -410,7 +410,7 @@ export function reportSheetSection(sheet: ReportSheet, rowsInFile?: number, file
     ['Rows per event type', c.kept_since_lines.join(' ')],
     ['Rows per outcome', Object.entries(c.by_outcome).map(([k, v]) => `${k || '(no outcome recorded)'}: ${v.toLocaleString()}`).join('; ') || 'None.'],
     ['How rows arrived', `${c.by_source.read_through_the_api.toLocaleString()} read through the API, ${c.by_source.imported_from_a_system_log_csv.toLocaleString()} imported from a System Log CSV.`],
-    ['Coverage', `${cov.sentence} Gap days: ${cov.gap_days}. ${cov.scope.text}.`],
+    ['Coverage', `${cov.text} ${cov.scope.text}.`],
     ['Seals', `Sealed when read: ${sheet.integrity.sealed_when_read.toLocaleString()}. Sealed later: ${sheet.integrity.sealed_later.toLocaleString()}. Not sealed: ${sheet.integrity.not_sealed.toLocaleString()}. ${sheet.integrity.sentence}`],
     ['Repeat the count at the source', `${sheet.independent_count.api} ${sheet.independent_count.note}`],
     ['Statement', sheet.statement],

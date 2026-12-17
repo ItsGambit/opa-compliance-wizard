@@ -257,7 +257,7 @@ def _coverage_text(summary, gaps_acknowledged):
     c = summary["counts"]
     lines = [
         f"  Days in the period ........ {summary['days']}",
-        f"  Days the archive read ..... {summary['covered_days']} of {summary['days']} days ({summary['coverage_pct']} percent)",
+        f"  Days the archive read ..... {summary['covered_days']} of {summary['days']} days",
         f"  Covered, with events ...... {c[core.DAY_COVERED_EVENTS]}",
         f"  Covered, zero events ...... {c[core.DAY_COVERED_ZERO]}",
         f"  Pruned by retention ....... {c[core.DAY_PRUNED]}",
@@ -568,7 +568,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
             gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". The archive cannot say whether events happened on them. Any that did are missing. "
                         + ("The builder confirmed the package should be built with them." if gaps_acknowledged else "")) if c[core.DAY_NOT_COVERED] else "No gap days."
             cover = _fill(_template("cover-sheet.html"), {
-                **tokens, "DAYS_TOTAL": summary["days"], "COVERAGE_PCT": summary["coverage_pct"], "DAYS_READ": summary["covered_days"],
+                **tokens, "DAYS_TOTAL": summary["days"], "DAYS_READ": summary["covered_days"],
                 "DAYS_WITH_EVENTS": c[core.DAY_COVERED_EVENTS], "DAYS_ZERO": c[core.DAY_COVERED_ZERO], "DAYS_PRUNED": c[core.DAY_PRUNED],
                 "DAYS_GAP": c[core.DAY_NOT_COVERED], "DAYS_BEFORE": c[core.DAY_BEFORE_ARCHIVE], "DAYS_AFTER": c[core.DAY_AFTER_DATA_AS_OF],
                 "GAP_TEXT": gap_text, "MATRIX_ROWS": _matrix_html(groupings), "ALSO_ROWS": _also_html(groupings),

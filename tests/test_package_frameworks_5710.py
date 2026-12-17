@@ -129,8 +129,8 @@ def test_the_cover_and_readme_carry_the_disclaimer_the_note_and_the_relabelled_c
         for para in audit_store.load_control_catalogue()["frameworks"]["sox_itgc"]["note"]:
             assert " ".join(para.split()) in text, (place, para[:40])
     assert "Built by the OPA Compliance Wizard, an independent project. This package groups reports under SOX IT general controls (grouping proposed by this project)." in cover
-    assert "Days the archive read" in cover and re.search(r"Days the archive read \.+ \d+ of \d+ days \(\d+(\.\d+)? percent\)", files["README-FOR-AUDITORS.txt"].decode())
-    assert "percent of the days" not in files["README-FOR-AUDITORS.txt"].decode()
+    assert "Days the archive read" in cover and re.search(r"Days the archive read \.+ \d+ of \d+ days\n", files["README-FOR-AUDITORS.txt"].decode())
+    assert "percent" not in files["README-FOR-AUDITORS.txt"].decode() and "percent" not in cover      # review R2 (design N7): counts only, no percentage
     assert "Also in this grouping" in cover and "Relation" in cover
     assert "Reports with no proposed SOX objective" in cover and "Reports with no proposed SOX objective" in readme
     assert "Events can have happened" not in cover and "Events can have happened" not in readme
