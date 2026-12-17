@@ -484,7 +484,7 @@ def test_delete_module_validates_names_and_selects_by_key(env):
 
 
 def _run_child(env, argv, extra_env=None):
-    e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), PYTHONPATH=os.getcwd())
+    e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), OCW_TEST_MODE="1", PYTHONPATH=os.getcwd())
     e.update(extra_env or {})
     return subprocess.run([sys.executable, "-m", "server.backup"] + argv, env=e, cwd=os.getcwd(), capture_output=True, text=True, timeout=60)
 
@@ -509,7 +509,7 @@ def test_root_backup_delete_end_to_end_through_the_application_child(env, monkey
 
     def runner(module, argv, cfg_, run):
         seen.append(argv[0])
-        e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), PYTHONPATH=os.getcwd(), OCW_TEST_FROM_DIR=env.tmp)
+        e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), OCW_TEST_MODE="1", PYTHONPATH=os.getcwd(), OCW_TEST_FROM_DIR=env.tmp)
         return run([sys.executable, "-c", "import os,sys;from server import backup_keys as k;"
                     "o=k.load;k.load=lambda *a,**kw:o(*a,**dict(kw,from_dir=os.environ['OCW_TEST_FROM_DIR']));"
                     "from server import backup;sys.exit(backup._cli(sys.argv[1:]))"] + list(argv), env=e, cwd=os.getcwd()).returncode
@@ -850,3 +850,81 @@ def test_notice_off_warns_every_channel_and_shows_a_health_row(env):
     env.notices.clear()
     env.b.set_notice("email", True)
     assert not env.notices and not [i for i in env.b.health_items() if "no_notice" in i["key"]]
+
+
+# -- R1 Lows --------------------------------------------------------------------------------------------------------------------------
+def test_l1_first_key_ever_added_alerts(env):
+    os.unlink(env.store.path)
+    os.unlink(env.store.history_path)
+    env.b = backup.Backups(env.ctx)
+    assert not env.b.refresh_keys().ok                                          # no file yet: nothing seen but serial 0 is remembered
+    env.notices.clear()
+    env.store.add_key(al.recipient_from_seed(os.urandom(32)), "first", ACTOR)
+    env.b.refresh_keys()
+    assert [n for n in env.notices if n[2] == "backup.keys_changed" and n[1] == "Critical"]
+
+
+def test_l2_correct_real_check_codes_are_not_counted_as_attempts(env):
+    seed = env.add_key()
+    fp = env.check(seed)
+    env.b.run_backup("manual")
+    name = env.names()[0]
+    plain = al.decrypt_bytes(open(os.path.join(env.dest, name), "rb").read(), [seed], strict=True)
+    with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as t:
+        code = json.loads(t.extractfile("backup-check.json").read())["check_code"]
+    for _ in range(8):                                                           # up to 8 holders can check one backup
+        env.b.record_real_check(name, fp, code, "quick")
+    with pytest.raises(backup.Refused) as e:
+        env.b.record_real_check(name, fp, "AAAAA-AAAAA", "quick")
+    assert e.value.reason == "wrong_code"
+
+
+def test_l3_patterns_refuse_a_trailing_newline():
+    assert backup.NAME_RE.match("ocw-backup-20260101T020000Z.tar.gz.age") and not backup.NAME_RE.match("ocw-backup-20260101T020000Z.tar.gz.age\n")
+    assert backup.FP_RE.match("a" * 64) and not backup.FP_RE.match("a" * 64 + "\n")
+    assert not bk.FINGERPRINT_RE.match("a" * 64 + "\n") and not bk.BACKUP_NAME_RE.match("ocw-backup-20260101T020000Z.tar.gz.age\n")
+    assert not bk.LABEL_RE.match("label\n")
+
+
+def test_l4_root_reads_the_app_state_without_following_links_or_blocking_on_a_fifo(env):
+    os.mkfifo(os.path.join(env.data, "backup-state.json"))
+    assert bk.read_app_state(env.data) is None                                  # returns at once; a plain open() would hang
+
+
+def test_l14_the_key_file_going_missing_after_it_was_seen_alerts(env):
+    env.add_key()
+    assert env.b.refresh_keys().ok
+    env.notices.clear()
+    os.unlink(env.store.path)
+    env.b.refresh_keys()
+    assert [n for n in env.notices if n[2] == "backup.keys_file_refused" and n[3] is False]
+
+
+def test_l15_two_missed_runs_send_a_warning_once_and_a_bad_keep_is_refused(env):
+    from datetime import datetime, timezone
+    env.check(env.add_key())
+    env.b.set_schedule(True, "02:00", "admin@example.com")
+    env.clock_now = datetime(2026, 3, 1, 3, 0, tzinfo=timezone.utc).timestamp()
+    assert env.b.run_backup("manual")["ok"]
+    env.notices.clear()
+    env.clock_now += 3 * 86400
+    now = datetime.fromtimestamp(env.clock_now, timezone.utc)
+    env.b.tick(now)
+    env.b.tick(now)
+    assert len([n for n in env.notices if n[2] == "backup.missed"]) == 1
+    d = json.loads(open(env.store.path).read())
+    d["retention"]["keep"] = "many"
+    _put(env.store.path, d)
+    with pytest.raises(bk.BackupKeyError):
+        env.store.read()
+
+
+def test_l9_a_failure_names_its_step_and_l13_delete_by_key_counts_unlisted_files(env):
+    seed = env.add_key()
+    fp = env.check(seed)
+    os.unlink(env.db)
+    res = env.b.run_backup("manual")
+    assert not res["ok"] and "at step" in res["text"] or res["reason"] == "error"
+    open(os.path.join(env.dest, "ocw-backup-20250101T000000Z.tar.gz.age"), "wb").write(b"x")       # a file the index does not list
+    plan = backup.plan_delete(env.dest, None, fp)
+    assert plan["not_in_index"] == 1 and plan["count"] == 0

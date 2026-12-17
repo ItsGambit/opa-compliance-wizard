@@ -36,6 +36,11 @@ def store(tmp_path):
     return bk.Store(str(d), owner=None)
 
 
+@pytest.fixture(autouse=True)
+def _typed_confirm_from_the_test_input(monkeypatch):
+    monkeypatch.setenv("OCW_TEST_TYPED_CONFIRM", "1")          # the suite has no terminal; the real command refuses piped confirmations (R1 L5)
+
+
 def cli(m, *argv):
     return ocw_cli.main(list(argv), m.cfg(), m.host)
 
@@ -325,3 +330,12 @@ def test_inbox_raise_rejects_bad_numbers_and_extra_fields(m):
         assert up.app_action(_request(m, bad)) == "rejected"
     assert up.app_action(_request(m, 50, confirm="x")) == "rejected"
     assert not os.path.exists(os.path.join(m.cfg().updater_dir, "backup-keys.json"))
+
+
+def test_l5_typed_confirmations_for_keys_need_a_terminal(monkeypatch, capsys):
+    monkeypatch.delenv("OCW_TEST_TYPED_CONFIRM", raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "ADD")               # piped input is not a terminal
+    assert ocw_cli._confirm_from_terminal("Type ADD: ", "ADD") is False
+    assert "terminal" in capsys.readouterr().err
+    monkeypatch.setenv("OCW_TEST_TYPED_CONFIRM", "1")
+    assert ocw_cli._confirm_from_terminal("Type ADD: ", "ADD") is True

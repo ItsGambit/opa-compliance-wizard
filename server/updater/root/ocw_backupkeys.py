@@ -27,9 +27,9 @@ KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 3, 365, 14
 MAX_KEYS = 8
 RECIPIENT_HRP = "age1pq"
 RECIPIENT_BYTES = 1216
-LABEL_RE = re.compile(r"^[A-Za-z0-9 \-_.,()]{1,60}$")
-BACKUP_NAME_RE = re.compile(r"^ocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age$")
-FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
+LABEL_RE = re.compile(r"^[A-Za-z0-9 \-_.,()]{1,60}\Z")
+BACKUP_NAME_RE = re.compile(r"^ocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age\Z")
+FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}\Z")
 FORBIDDEN_DESTINATIONS = ("/etc", "/opt/opa-compliance-wizard", "/proc", "/sys", "/dev", "/boot", "/run")
 
 # The same sentences as server/age_lite.py (a test keeps them equal).
@@ -211,6 +211,9 @@ class Store(object):
         if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("keys"), list) \
                 or not isinstance(data.get("serial"), int) or not isinstance(data.get("retention"), dict):
             raise BackupKeyError("%s is not a backup key file this version understands." % self.path, "bad_file")
+        keep = data["retention"].get("keep", KEEP_DEFAULT)
+        if type(keep) is not int or not KEEP_MIN <= keep <= KEEP_MAX:
+            raise BackupKeyError("%s holds a number of backups to keep that is not %d to %d. Fix it by hand or run `backup keep N` after repairing the file." % (self.path, KEEP_MIN, KEEP_MAX), "bad_file")
         return data
 
     # writing
@@ -392,8 +395,13 @@ def validate_destination(path, app_uid, data_dir=None):
 def read_app_state(data_dir):
     """The application's check state for root, or None when missing or unreadable: <data>/backup-state.json (written by the application)."""
     try:
-        with open(os.path.join(data_dir, "backup-state.json"), "rb") as fh:
-            data = json.loads(fh.read(1 << 20).decode("utf-8"))
+        fd = os.open(os.path.join(data_dir, "backup-state.json"), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):          # a FIFO or device there would hang or mislead root's command (R1 L4)
+                return None
+            data = json.loads(os.read(fd, 1 << 20).decode("utf-8"))
+        finally:
+            os.close(fd)
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None

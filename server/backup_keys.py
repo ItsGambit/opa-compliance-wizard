@@ -100,8 +100,11 @@ def read_file(path, root_uid=0, from_dir="/"):
     """The parsed file after the location checks. Raises FileRefused."""
     check_location(path, root_uid, from_dir)
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         try:
+            fst = os.fstat(fd)                       # the opened file, not the path: nothing can be swapped in between (L10; ACLs are not considered, see the hosting guide)
+            if not stat.S_ISREG(fst.st_mode) or fst.st_uid != root_uid or fst.st_mode & 0o022:
+                raise FileRefused("not_root_owned" if fst.st_uid != root_uid else "writable" if fst.st_mode & 0o022 else "not_regular")
             raw = os.read(fd, MAX_BYTES + 1)
         finally:
             os.close(fd)
@@ -150,6 +153,8 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
     except FileRefused as exc:
         v.reason = exc.reason
         v.reason_text = "The backup key file %s." % refusal_words(exc.reason)
+        if exc.reason == "missing" and not isinstance(seen.get("serial"), int):
+            seen.update({"serial": 0, "set_hash": None, "keep": None, "destination": None, "fingerprints": []})      # L1: the first key ever added alerts too
         return v, seen
     v.serial = data["serial"]
     v.destination = data.get("destination") if isinstance(data.get("destination"), str) else None

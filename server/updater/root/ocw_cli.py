@@ -615,6 +615,19 @@ def _confirm(a, prompt, expected):
     return typed.strip() == expected
 
 
+def _confirm_from_terminal(prompt, expected):
+    """C6 (R1 L5): adding or removing a backup key is typed by a person at a terminal. `--confirm-text` and piped input are not accepted
+    (the environment variable is for the test suite only)."""
+    if not sys.stdin.isatty() and os.environ.get("OCW_TEST_TYPED_CONFIRM") != "1":
+        print("refused: this needs you to type %s at a terminal. Run the command in an interactive session." % expected, file=sys.stderr)
+        return False
+    try:
+        typed = input(prompt)
+    except EOFError:
+        return False
+    return typed.strip() == expected
+
+
 def cmd_refresh_apply(a, cfg, host):
     """What ocw-refresh.service runs (no arguments): recover an interrupted refresh, or apply the plan the upgrade run left. Writes its outcome to
     result.json for the caller, whatever happens. It writes only inside the refresh folder, the unit directory and the bin directory."""
@@ -1295,7 +1308,7 @@ def cmd_backup_key(a, cfg, host):
         print("Label:       %s" % a.label)
         print("Compare this fingerprint with the one you computed yourself on the computer that holds the private key "
               "(`age-keygen -y backup-key.txt | tr -d '\\n' | sha256sum`). Type ADD only if they match.")
-        if not _confirm(a, "Type ADD to continue: ", "ADD"):
+        if not _confirm_from_terminal("Type ADD to continue: ", "ADD"):
             print("not added", file=sys.stderr)
             return EXIT_REFUSED
 
@@ -1305,15 +1318,18 @@ def cmd_backup_key(a, cfg, host):
             except bk.BackupKeyError as exc:
                 print("refused: " + exc.message, file=sys.stderr)
                 return EXIT_REFUSED
-            _bk_audit(cfg, "backup.key_added", new, actor, {"fingerprint": fp, "label": a.label})
+            _bk_audit(cfg, "backup.key_added", new, actor, {"fingerprint": fp})
             print("Added (serial %d). OCW checks that this is a usable post-quantum key when it reads the file. The key is Waiting for its check: "
                   "backups don't use it until its holder opens a check file in the app (Settings > Backups)." % new["serial"])
             return EXIT_OK
         return _locked(cfg, go)
     if a.bk_cmd == "remove":
+        if not bk.FINGERPRINT_RE.match(a.fingerprint or "") or not any(k.get("fingerprint") == a.fingerprint for k in cur["keys"]):
+            print("refused: no backup key has that fingerprint. Give the full 64-character fingerprint that `backup-key list` shows.", file=sys.stderr)
+            return EXIT_REFUSED
         print("Remove backup key %s" % bk.fingerprint_groups(a.fingerprint))
         print("Backups made from then on won't open with this key. Older backups still do. Don't destroy the private key while you keep backups that need it.")
-        if not _confirm(a, "Type REMOVE to continue: ", "REMOVE"):
+        if not _confirm_from_terminal("Type REMOVE to continue: ", "REMOVE"):
             print("not removed", file=sys.stderr)
             return EXIT_REFUSED
 
@@ -1412,6 +1428,9 @@ def cmd_backup(a, cfg, host):
         if plan is None:
             return EXIT_REFUSED
         print("Delete %d backups (%s) from %s? Copies outside this server are not touched." % (plan["count"], _human(plan["bytes"]), plan["folder"]))
+        if a.key and type(plan.get("not_in_index")) is int and plan["not_in_index"] > 0:
+            print("Note: %d backup file(s) in that folder are not in OCW's list, so OCW can't tell whether this key can open them. They are NOT deleted by --key; "
+                  "name them yourself to delete them." % plan["not_in_index"])
         if not _confirm(a, "Type DELETE to continue: ", "DELETE"):
             print("not deleted", file=sys.stderr)
             return EXIT_REFUSED
@@ -1519,13 +1538,30 @@ def _bk_child(cfg, argv):
         return p
     rc = run_app_command_module("server.backup", argv, cfg, run)
     if rc != 0:
-        print("refused: " + (captured.get("err", "").strip().splitlines() or ["the backup tool failed"])[-1], file=sys.stderr)
+        print("refused: " + _plain((captured.get("err", "").strip().splitlines() or ["the backup tool failed"])[-1]), file=sys.stderr)
         return None
     try:
-        return json.loads(captured["out"].strip().splitlines()[-1])
+        out = json.loads(captured["out"].strip().splitlines()[-1])
     except (ValueError, IndexError, KeyError):
         print("refused: the backup tool gave no answer.", file=sys.stderr)
         return None
+    if not isinstance(out, dict):
+        print("refused: the backup tool gave no answer.", file=sys.stderr)
+        return None
+    # The child is the application account's code: what it says is checked before it reaches root's terminal (R1 L4).
+    out["folder"] = _plain(out.get("folder"))
+    out["count"] = out["count"] if type(out.get("count")) is int else 0
+    out["bytes"] = out["bytes"] if type(out.get("bytes")) is int else 0
+    out["includes_newest_good"] = out.get("includes_newest_good") is not False        # a missing flag is read as true
+    out["schedule_on"] = out.get("schedule_on") is not False
+    names = out.get("names")
+    out["names"] = [n for n in names if isinstance(n, str) and bk.BACKUP_NAME_RE.match(n)] if isinstance(names, list) else []
+    return out
+
+
+def _plain(text):
+    """Printable ASCII and ordinary letters only: control characters and escapes from the application account's output are dropped."""
+    return "".join(ch if (ch >= " " and ch != "\x7f" and ch.isprintable()) else "?" for ch in str(text or ""))[:300]
 
 
 def run_app_command_module(module, argv, cfg, run):

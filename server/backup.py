@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -33,8 +34,8 @@ from datetime import datetime, timedelta, timezone
 
 from server import age_lite, backup_keys
 
-NAME_RE = re.compile(r"^ocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age$")
-FP_RE = re.compile(r"^[0-9a-f]{64}$")
+NAME_RE = re.compile(r"^ocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age\Z")
+FP_RE = re.compile(r"^[0-9a-f]{64}\Z")
 STATE_FILE = "backup-app-state.json"
 ROOT_STATE_FILE = "backup-state.json"
 CHECK_KEY_FILE = "backup-check.key"
@@ -221,7 +222,7 @@ class Backups(object):
     def default_state(self):
         return {"schema": 1, "schedule": {"on": False, "time": "02:00"}, "schedule_off": None, "checks": {}, "real_check_codes": {}, "real_checks": {},
                 "keys_seen": {}, "restore_test": None, "last_run": None, "last_success": None, "first_backup_at": None, "notice_off": [],
-                "changes": [], "stop_handled": 0, "manual_runs": [], "state_lost": None}
+                "changes": [], "stop_handled": 0, "manual_runs": [], "state_lost": None, "missed_alerted": None}
 
     def state(self):
         with self._lock:
@@ -260,6 +261,7 @@ class Backups(object):
                         % (why, (" as " + kept) if kept else " where it is"), "Critical", "backup.state_unreadable", why, False)
 
     _no_save = False
+    _step = "preflight"
 
     def save(self):
         with self._lock:
@@ -320,6 +322,9 @@ class Backups(object):
                 self.ctx.audit("backup.keys_file_refused", {"reason": view.reason, "serial": view.serial})
                 self.ctx.notify("Backups are paused: the backup key file %s." % backup_keys.refusal_words(view.reason), "Critical", "backup.keys_file_refused",
                                 "serial %s" % view.serial, False)
+            elif view.reason == "missing" and (was.get("serial") or 0) > 0 and self._last_refusal != "missing":
+                self.ctx.audit("backup.keys_file_refused", {"reason": "missing"})
+                self.ctx.notify("Backups are paused: the backup key file that was there is gone.", "Critical", "backup.keys_file_refused", "missing", False)
             elif not view.ok and not view.tampered and view.reason != "missing" and self._last_refusal != view.reason:
                 self.ctx.audit("backup.keys_file_refused", {"reason": view.reason})
                 self.ctx.notify("Backups are paused: the backup key file %s." % backup_keys.refusal_words(view.reason), "Critical", "backup.keys_file_refused",
@@ -467,8 +472,10 @@ class Backups(object):
             if rec.get("attempts", 0) >= REAL_ATTEMPTS:
                 raise Refused("Too many wrong codes for this backup. Use the next backup.", 409, "spent")
             norm = normalise_code(code)
-            rec["attempts"] = rec.get("attempts", 0) + 1
-            if norm is None or not hmac.compare_digest(self._mac(bytes.fromhex(rec["salt"]), norm), rec["mac"]):
+            wrong = norm is None or not hmac.compare_digest(self._mac(bytes.fromhex(rec["salt"]), norm), rec["mac"])
+            if wrong:
+                rec["attempts"] = rec.get("attempts", 0) + 1       # only wrong codes count: up to 8 holders can check the same backup (L2)
+            if wrong:
                 self.ctx.audit("backup.real_check_failed", {"backup_name": name, "fingerprint": fp, "variant": variant, "attempt": rec["attempts"]}, actor_email)
                 self.save()
                 raise Refused("That code doesn't match. Check that you opened this backup (%s) with the private key for %s." % (name, key["label"]), 400, "wrong_code")
@@ -631,17 +638,18 @@ class Backups(object):
         elif not _running.acquire(blocking=False):
             _running_flag[0] = False
             return {"ok": False, "reason": "running"}
-        step = "preflight"
+        self._step = "preflight"
         self.last_attempt = self.ctx.clock()
         try:
             res = self._run(trigger, t0)
             return res
         except BackupError as exc:
-            return self._failed(exc.reason, str(exc), exc.step or step, trigger)
+            return self._failed(exc.reason, str(exc), exc.step or self._step, trigger)
         except age_lite.PQUnavailable:
-            return self._failed("pq_unavailable", REASONS["pq_unavailable"], step, trigger)
+            return self._failed("pq_unavailable", REASONS["pq_unavailable"], self._step, trigger)
         except Exception as exc:    # noqa: BLE001
-            return self._failed("error", "%s" % type(exc).__name__, step, trigger)
+            logging.getLogger("ocw.backup").exception("backup failed at step %s", self._step)      # the traceback goes to the server log only (L9)
+            return self._failed("error", "%s at step %s" % (type(exc).__name__, self._step), self._step, trigger)
         finally:
             _running_flag[0] = False
             _running.release()
@@ -665,6 +673,7 @@ class Backups(object):
         view = self.refresh_keys()
         if not view.ok:
             raise BackupError("keys_file_refused", "The backup key file can't be trusted: %s" % view.reason_text, "keys_file")
+        self._step = "keys"
         recipients = self.usable_recipients(view)
         if not recipients:
             raise BackupError("no_checked_key", None, "keys")
@@ -672,6 +681,7 @@ class Backups(object):
         busy = ctx.busy()
         if busy:
             raise BackupError("busy", "Not started: %s" % busy, "busy")
+        self._step = "space"
         work = os.path.join(ctx.data_dir, WORK_DIR)
         os.makedirs(work, mode=0o700, exist_ok=True)
         os.chmod(work, 0o700)
@@ -686,6 +696,7 @@ class Backups(object):
         final, part = os.path.join(dest, name), os.path.join(dest, name + ".partial")
         if os.path.lexists(final):
             raise BackupError("error", "A backup with this name exists.", "name")
+        self._step = "write"
         copy = os.path.join(work, "audit_store.db")
         fps = [k["fingerprint"] for k in recipients]
         code = new_code()
@@ -729,6 +740,7 @@ class Backups(object):
             _unlink(part)
             _unlink(copy)
             raise
+        self._step = "readback"
         try:
             digest, size, info = _read_back(part)
         except BaseException:
@@ -737,6 +749,7 @@ class Backups(object):
         if info["stanzas"] != len(recipients) or set(info["types"]) != {age_lite.STANZA_TYPE}:
             _unlink(part)
             raise BackupError("readback_failed", None, "readback")
+        self._step = "index"
         os.rename(part, final)
         _fsync_dir(dest)
         _atomic_write(final + ".sha256", ("%s  %s\n" % (digest, name)).encode("ascii"))
@@ -840,6 +853,11 @@ class Backups(object):
         view = self.refresh_keys()
         st = self.state()
         self._export_if_changed()
+        ls = st["last_success"]
+        if st["schedule"]["on"] and ls and (_parse(ls["at"]) or 0) and self.ctx.clock() - _parse(ls["at"]) > MISSED_AFTER_S and st.get("missed_alerted") != ls["at"]:
+            st["missed_alerted"] = ls["at"]                  # one Warning per miss (C9, R1 L15)
+            self.ctx.notify("Scheduled backups have missed 2 runs in a row. The last backup that finished was at %s." % _utc_text(ls["at"]), "Warning", "backup.missed", ls["at"], False)
+            self.save()
         if not st["schedule"]["on"] or not view.ok or is_running() or st["state_lost"]:
             return False
         hh, mm = (int(x) for x in st["schedule"]["time"].split(":"))
@@ -1185,7 +1203,8 @@ def plan_delete(dest, names=None, key=None, schedule_on=False):
         with contextlib.suppress(OSError):
             size += os.lstat(os.path.join(dest, n)).st_size
     good = next((e["name"] for e in sorted(idx["backups"], key=lambda e: e["name"], reverse=True) if e.get("readback_ok") and e["name"] in on_disk), None)
-    return {"names": chosen, "count": len(chosen), "bytes": size, "folder": dest, "includes_newest_good": bool(good and good in chosen), "schedule_on": bool(schedule_on)}
+    unindexed = len(on_disk - set(by)) if key else 0
+    return {"names": chosen, "count": len(chosen), "bytes": size, "folder": dest, "not_in_index": unindexed, "includes_newest_good": bool(good and good in chosen), "schedule_on": bool(schedule_on)}
 
 
 def delete_backups(dest, names=None, key=None, actor=None, via="cli"):
@@ -1228,7 +1247,7 @@ def _cli(argv):
     data_dir = os.environ.get("OPA_DATA_DIR") or "."
     updater = os.environ.get("OCW_UPDATER_DIR") or DEFAULT_UPDATER_DIR
     try:
-        view, _seen = backup_keys.load(os.path.join(updater, backup_keys.FILE_NAME), None, int(os.environ.get("OCW_ROOT_UID", "0")), validate=False)
+        view, _seen = backup_keys.load(os.path.join(updater, backup_keys.FILE_NAME), None, int(os.environ.get("OCW_ROOT_UID", "0")) if os.environ.get("OCW_TEST_MODE") == "1" else 0, validate=False)     # the trusted uid is 0 outside tests (L11)
         if not view.ok:
             raise BackupError("keys_file_refused", "The backup key file can't be trusted: %s" % view.reason_text)
         dest = check_destination(view.destination)
