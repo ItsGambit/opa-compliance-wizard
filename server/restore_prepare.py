@@ -719,7 +719,7 @@ def main(argv=None, out=None):
                       from_tar=a.from_tar, enc_path=a.file, identity=identity, enc=enc)
     except Refused as exc:
         print("refused at %s: %s" % (printable(exc.step, 30), exc.message), file=sys.stderr)
-        print("The staging folder was removed. Nothing live was changed.", file=sys.stderr)
+        print(("" if exc.step in ("staging", "arguments") else "The staging folder was removed. ") + "Nothing live was changed.", file=sys.stderr)
         return 2
     report(res, out)
     for line in steps(res, os.path.abspath(data_dir), env_file=a.env_file or os.environ.get("OCW_ENV_FILE") or DEFAULT_ENV_FILE):

@@ -276,7 +276,10 @@ def test_cli_primary_path_reads_the_tar_from_standard_input(renv):
     assert p.returncode == 0, p.stderr.decode()
     assert "Next steps" in out and "backup-key add" in out and "chain heads   2" in out and "operator_stated" in out
     bad = subprocess.run(cmd[:-6] + ["--data-dir", renv.new, "--env-file", renv.envfile], input=b"nope", stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=60)
-    assert bad.returncode == 2 and "refused at arguments" in bad.stderr.decode() and "Nothing live was changed" in bad.stderr.decode()
+    assert bad.returncode == 2 and "refused at arguments" in bad.stderr.decode() and "Nothing live was changed" in bad.stderr.decode() and "was removed" not in bad.stderr.decode()
+    import shutil
+    for d in _staging(renv):
+        shutil.rmtree(os.path.join(renv.new, d))
     junk = subprocess.run(cmd, input=b"nope", stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=60)
     assert junk.returncode == 2 and "refused at tar" in junk.stderr.decode() and "Nothing live was changed" in junk.stderr.decode()
 
