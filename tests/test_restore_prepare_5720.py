@@ -317,7 +317,9 @@ def test_two_session_form_receives_the_tar_through_a_named_pipe_and_cleans_up(re
 def test_a_keyring_file_with_another_header_is_reported_not_refused(renv):
     with open(os.path.join(renv.keyring, "other.keyring"), "wb") as fh:
         fh.write(b"not the legacy header")
+    renv.clock_now += 3600
     b = renv.b.run_backup("manual")
+    assert b["ok"], b
     plain = al.decrypt_bytes(open(os.path.join(renv.dest, b["name"]), "rb").read(), [renv.seed], strict=True)
     p = os.path.join(renv.tmp, "k.tar.gz")
     open(p, "wb").write(plain)

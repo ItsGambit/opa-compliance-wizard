@@ -1854,6 +1854,7 @@ ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE 
 ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted support bundle                    [root]
 ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
 ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
+ocw-updater restore-prepare --from-tar - --sha256 HEX | --from-pipe --sha256 HEX | FILE --identity-from-tty   stage and check an encrypted backup; changes nothing live
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
 ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
 ocw-updater backup-key list | add --file F --label T | remove FINGERPRINT [--stop-backups]   backup keys (public halves), root only
