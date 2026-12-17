@@ -180,3 +180,11 @@ def readme_text(summary, pruned_total, pruned_objects, versions_kept, period):
 
 def summary_bytes(files):
     return json.dumps(files.summary, indent=1, sort_keys=True).encode("utf-8")
+
+
+def count_changes(environment_id, period):
+    """Changes seen in period: how many Change history versions (not markers) of the environment have a `seen_at` on a day of the period."""
+    row = audit_store._get_connection().execute(
+        "SELECT COUNT(*) FROM history_versions WHERE environment_id = ? AND is_marker = 0 AND seen_at >= ? AND seen_at < ?",
+        (environment_id, period.start_ts, period.end_ts)).fetchone()
+    return row[0]

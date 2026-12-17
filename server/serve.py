@@ -992,7 +992,7 @@ def _run_evidence_build(job_id, ctx):
     import evidence_package
     started = time.monotonic()
     base = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"],
-            "gaps_acknowledged": ctx["gaps_acknowledged"], "mode": ctx["mode"]}
+            "gaps_acknowledged": ctx["gaps_acknowledged"], "mode": ctx["mode"], "framework": ctx.get("framework") or "soc2"}
     try:
         refusal = _evidence_caller_refusal(ctx["environment_id"], ctx["engine_owner"], ctx.get("issuer"))
         if refusal:
@@ -1004,7 +1004,7 @@ def _run_evidence_build(job_id, ctx):
         result = evidence_package.build_package(
             _evidence.package_path(job_id), ctx["environment_id"], ctx["environment_name"], period,
             builder=ctx.get("builder") or "unknown", app_version=engine.SCRIPT_VERSION, gaps_acknowledged=ctx["gaps_acknowledged"],
-            progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
+            framework=ctx.get("framework") or "soc2", progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
             prune_records=evidence_core.prune_records_from_audit_log(ctx["environment_name"]),
             storage=_storage_cover_sheet())
         filename = evidence_package.download_filename(ctx["environment_name"], period, result["built_at"])
@@ -4571,10 +4571,16 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_core.PeriodError as exc:
             return 400, {"error": str(exc), "reason": "bad_period"}
         gaps_ack = body.get("gaps_acknowledged") is True
+        framework = body.get("framework") or "soc2"            # 5.71.0: one grouping per package; soc2 when the request says nothing
+        if framework not in ("soc2", "iso27001_2022", "sox_itgc"):
+            return 400, {"error": "framework must be soc2, iso27001_2022 or sox_itgc", "reason": "bad_framework"}
+        import audit_store
+        if audit_store.catalogue_error() is not None:
+            return 503, {"error": audit_store.catalogue_error().message(), "reason": "catalogue_failed_check"}
         if not _evidence_checks.acquire(blocking=False):
             return 429, {"error": "The archive is busy with other coverage checks. Try again in a moment.", "reason": "busy"}
         try:
-            summary = evidence_package.preview(meta["environment_id"], period,
+            summary = evidence_package.preview(meta["environment_id"], period, framework=framework,
                                                prune_records=evidence_core.prune_records_from_audit_log(meta.get("name") or name))
         except evidence_core.EvidenceError:
             return 409, {"error": "This environment has no archive yet, so there is nothing to put in a package.", "reason": "no_coverage"}
@@ -4602,7 +4608,7 @@ class Handler(SimpleHTTPRequestHandler):
         local = not _step_up_required_for_changes()
         ctx = {
             "environment_id": meta["environment_id"], "environment_name": meta.get("name") or name, "period": period.as_dict(),
-            "gaps_acknowledged": gaps_ack, "mode": "local mode, no MFA" if local else "hosted, MFA step-up",
+            "gaps_acknowledged": gaps_ack, "mode": "local mode, no MFA" if local else "hosted, MFA step-up", "framework": framework,
             "engine_owner": engine_owner, "actor_email": actor_email, "actor_sub": actor_sub,
             "issuer": _issuer_from_headers(self.headers), "client_ip": self._request_client_ip(),
             "user_agent": self.headers.get("User-Agent"), "correlation_id": engine.CORRELATION_ID.get(),
@@ -4619,7 +4625,7 @@ class Handler(SimpleHTTPRequestHandler):
             engine.log_error("evidence", "op.warning", "The evidence package was not started: the packages folder cannot be used.", exc, level="WARN")
             return 500, {"error": "The packages folder could not be created. Check the data folder's permissions and free space.", "reason": "packages_dir"}
         ctx["job_id"] = job_id
-        details = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"],
+        details = {"environment": ctx["environment_name"], "environment_id": ctx["environment_id"], "period": ctx["period"], "framework": framework,
                    "gaps_acknowledged": gaps_ack, "mode": ctx["mode"], "outcome": "started", "job_id": job_id}
         if via_step_up:
             details["step_up_verified"] = True
@@ -6753,7 +6759,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # nothing. The environment is named in the query (?environment=) or the body.
                 env_names = parse_qs(urlparse(self.path).query).get("environment")
                 evidence_params = {"name": env_names[0] if env_names else payload.get("environment"),
-                                   "body": {k: payload.get(k) for k in ("start", "end", "gaps_acknowledged", "environment_id")}}
+                                   "body": {k: payload.get(k) for k in ("start", "end", "gaps_acknowledged", "environment_id", "framework")}}
                 if payload.get("check_only") is True:
                     status, body = self._exec_evidence_package_build({**evidence_params, "check_only": True}, dry_run=True, via_step_up=False)
                     return self._send_json(status, body)
