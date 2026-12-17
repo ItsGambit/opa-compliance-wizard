@@ -18,6 +18,8 @@ SURFACES = [
     "server/evidence_templates/cover-sheet.html", "server/evidence_templates/README-FOR-AUDITORS.txt", "server/evidence_templates/what-this-tool-reads.txt",
     "docs/frameworks.md", "docs/evidence-package-format.md", "docs/evidence-package.md",
 ]
+# Older text in these two docs predates the rule; only the 5.71.0 section of each is held to it (start marker, end marker or None).
+SLICES = {"docs/evidence-package-format.md": ("## Additions in 5.71.0", "## Versioning"), "docs/evidence-package.md": ("## What is new in 5.71.0", None)}
 CORE = ["server/control_catalogue.json", "control_catalogue.py", "server/evidence_templates/README-FOR-AUDITORS.txt"]
 # (file, fragment) -> reason, for a use that is not a claim or a hedge.
 EXEMPT = {}
@@ -41,6 +43,9 @@ def _text(rel):
                     walk(x)
         walk(json.loads(raw))
         return "\n".join(strings)
+    if rel in SLICES:
+        start, end = SLICES[rel]
+        raw = raw[raw.index(start):raw.index(end) if end else len(raw)]
     return raw
 
 

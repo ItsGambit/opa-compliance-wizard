@@ -108,7 +108,7 @@ class Files:
 
 
 def collect(environment_id, period, snap, built_at):
-    """Reads the selection and returns Files. `snap` is the package's evidence_core Snapshot (its events are the ones the files may name)."""
+    """Reads the selection and returns Files. `snap` is the package's evidence_core Snapshot (its events are the ones the files can name)."""
     files = Files()
     try:
         cw, ew = core.CsvWriter(files.changes_fp, CHANGES_COLUMNS), core.CsvWriter(files.events_fp, EVENTS_COLUMNS)

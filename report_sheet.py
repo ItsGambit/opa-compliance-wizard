@@ -4,7 +4,7 @@ One builder produces the sheet from an evidence_core snapshot, so the screen, th
 package cannot disagree. `framework=None` gives the framework-neutral sheet (the screen and the zip): it lists the mappings of all three
 frameworks and carries the SOX scoping sentence next to the SOX identifiers. A framework id gives the package's sheet for that grouping.
 
-The sheet states how a listing was selected and what the archive read. It does not state that a listing is complete (spec section 6, item 10).
+The sheet states how a listing was selected and what the archive read. It does not state that the listing is complete (spec section 6, item 10).
 Nothing here reads Okta or OPA; every number comes from the one snapshot it is handed.
 """
 import json
@@ -16,7 +16,7 @@ import evidence_core as core
 
 SOURCE_SENTENCE = "The Okta System Log of this environment's Okta org. OPA events reach it as pam.* event types."
 STATEMENT = ("OCW states how this listing was selected and what the archive read. It does not state that the listing is complete. "
-             "OCW is itself a system your auditor may need to test.")
+             "OCW is itself a system your auditor can test.")
 CHAIN_SENTENCE = ("The chain is unkeyed. Checked against a chain head recorded elsewhere, it shows whether sealed records changed, not who changed them; "
                   "someone able to rewrite the whole archive can recompute it.")
 NINETY_DAYS = "Okta returns only the last 90 days; for an older period this count cannot be repeated at the source."

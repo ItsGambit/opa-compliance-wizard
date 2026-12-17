@@ -63,7 +63,7 @@ been kept, the coverage, the seals, the report's known limits, what each column
 comes from, the System Log query that repeats the count at the source, and the
 size and SHA-256 of each report file. The sort order of every report file is
 oldest first, ties by event id. The sheets state how a listing was selected and
-what the archive read. They do not state that a listing is complete.
+what the archive read. They do not state that the listing is complete.
 
 CHANGE HISTORY. The change-history/ folder lists the changes OCW saw to Okta
 policies, device assurance policies and apps in this period, and the System Log

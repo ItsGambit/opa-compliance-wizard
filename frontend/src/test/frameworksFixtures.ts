@@ -258,7 +258,7 @@ export const SHEET: ReportSheet = {
   exclusions: { known_limits: ['Shows MFA events that happened.'], mappings: [] },
   columns: { User: 'actor.displayName.' },
   independent_count: { api: 'GET /api/v1/logs?since=2026-09-17T00:00:00.000Z&until=2026-12-16T23:59:59.999Z&filter=eventType eq "user.authentication.auth_via_mfa"&sortOrder=ASCENDING', console: 'Okta Admin Console, Reports, System Log.', note: 'Okta returns only the last 90 days; for an older period this count cannot be repeated at the source.' },
-  statement: 'OCW states how this listing was selected and what the archive read. It does not state that the listing is complete. OCW is itself a system your auditor may need to test.',
+  statement: 'OCW states how this listing was selected and what the archive read. It does not state that the listing is complete. OCW is itself a system your auditor can test.',
   disclaimer: { label: 'Proposed mapping, not reviewed by an auditor', text: FRAMEWORK_DISCLAIMER },
   methodology: 'What it shows: MFA events.',
 }

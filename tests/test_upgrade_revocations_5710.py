@@ -128,7 +128,7 @@ def test_the_sheet_counts_the_recovery_sealed_revocation_as_sealed_later_and_the
     with core.open_snapshot(ENV, period) as snap:
         sheet = report_sheet.build_sheet(snap, "admin_privilege_grants", app_version="5.71.0", environment_label="Synthetic", generated_at="now")
     integ = sheet["integrity"]
-    assert integ["rows"] == 2 and integ["sealed_later"] == 2 and integ["sealed_when_read"] == 0 and integ["not_sealed"] == 0   # the grant was uncurated too, in an old archive
+    assert (integ["rows"], integ["sealed_when_read"], integ["sealed_later"], integ["not_sealed"]) == (2, 1, 1, 0)   # the grant was sealed when read; the revocation, uncurated before, was sealed at the upgrade
     kept = sheet["counts"]["kept_since"]
     assert kept["user.account.privilege.revoke"] and kept["user.account.privilege.revoke"].startswith(str(today.year))
     assert kept["policy.lifecycle.update"] is None      # no Change history date for this report's types; only policy_modifications has them

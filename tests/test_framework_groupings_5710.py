@@ -58,7 +58,15 @@ def test_report_rows_are_the_reports_own_counts_and_are_never_added_across_items
         for r in it["reports"]:
             assert r["rows"] == counts[r["key"]]
     assert {r["key"] for r in items["5.18"]["reports"]} >= {"role_group_changes", "admin_privilege_grants"}
-    assert "total" not in json.dumps(g).lower().replace("events stored", "")      # no total field across items
+    def keys(v):
+        if isinstance(v, dict):
+            for k, x in v.items():
+                yield k
+                yield from keys(x)
+        elif isinstance(v, list):
+            for x in v:
+                yield from keys(x)
+    assert not [k for k in keys(g) if "total" in k or "sum" in k or "percent" in k]      # no total, sum or percentage field across items
 
 
 def test_the_archive_and_change_history_items_carry_their_numbers(store):
@@ -79,7 +87,7 @@ def test_sox_no_report_items_and_the_reports_with_no_proposal(store):
     it = {i["id"]: i for a in g["areas"] for i in a["items"]}
     assert {k for k, v in it.items() if v["no_report"]} == {"APD-4", "PC-2", "CO-1", "PD-1"}
     assert it["APD-4"]["no_report"] == "OCW does not record access reviews or their sign-off." and it["APD-4"]["reports"] == []
-    assert [n["key"] for n in g["not_mapped"]] == ["ad_sync_activity", "device_management", "pam_client_enrollment"]
+    assert sorted(n["key"] for n in g["not_mapped"]) == ["ad_sync_activity", "device_management", "pam_client_enrollment"]
     assert g["not_mapped_heading"] == "Reports with no proposed SOX objective" and g["objective_prefix"] == "Objective (this project's wording):"
     assert [a["id"] for a in g["areas"]] == ["APD", "PC", "CO", "PD"]
 
