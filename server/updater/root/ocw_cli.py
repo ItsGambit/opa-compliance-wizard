@@ -1263,7 +1263,7 @@ def cmd_backup_key(a, cfg, host):
             return EXIT_OK
         print("Backup key file: %s  (serial %d, changed %s by %s)" % (store.path, cur["serial"], cur.get("changed_at") or "never", cur.get("changed_by") or "-"))
         print("Backup folder:   %s" % cur["destination"])
-        print("Backups kept:    the newest %s" % cur["retention"].get("keep"))
+        print("Backups kept:    the newest %s days (the newest backup of each UTC day)" % cur["retention"].get("keep"))
         checked = set((state or {}).get("checked") or []) if isinstance(state, dict) else set()
         if not cur["keys"]:
             print("No backup keys yet. Add one with: sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'")
@@ -1377,7 +1377,7 @@ def cmd_backup(a, cfg, host):
             print("refused: the number of backups to keep is from %d to %d." % (bk.KEEP_MIN, bk.KEEP_MAX), file=sys.stderr)
             return EXIT_REFUSED
         if a.n < old:
-            print("This keeps the newest %d backups. At the next run, older backups will be deleted from %s. Copies outside this server are not touched. "
+            print("This keeps the newest %d days of backups (the newest backup of each day). At the next run, older backups will be deleted from %s. Copies outside this server are not touched. "
                   "Every admin is alerted." % (a.n, cur["destination"]))
             if not _confirm(a, "Type LOWER to continue: ", "LOWER"):
                 print("not changed", file=sys.stderr)

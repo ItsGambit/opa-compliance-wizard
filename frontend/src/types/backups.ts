@@ -23,6 +23,8 @@ export interface BackupEntry {
   fingerprints: string[]
   stanzas?: number
   readback_ok: boolean
+  /** false when the file is no longer in the backup folder (moved off this server): it takes no keep slot and nothing is deleted for it */
+  on_server?: boolean
   result?: string
 }
 

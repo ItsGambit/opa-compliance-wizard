@@ -195,7 +195,7 @@ function BackupRow({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
       <td className="px-2 py-2.5 text-[0.8125rem] whitespace-nowrap">{sizeText(e.bytes)}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]"><span className="break-all font-mono text-xs">{e.sha256}</span></td>
       <td className="px-2 py-2.5 text-[0.8125rem]">{e.fingerprints.length} of {keys.length}<span className="block text-xs text-text-dim">{names.join(', ')}</span></td>
-      <td className="px-2 py-2.5 text-[0.8125rem]">{e.readback_ok ? 'Written, then read back from disk' : 'Read-back failed'}</td>
+      <td className="px-2 py-2.5 text-[0.8125rem]">{e.on_server === false ? 'Not on this server' : e.readback_ok ? 'Written, then read back from disk' : 'Read-back failed'}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]">
         <button type="button" className="btn-secondary btn-sm max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
         <AlertDialog.Root open={deleting} onOpenChange={setDeleting}>
@@ -220,7 +220,7 @@ function BackupCard({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
     <li className="border-t border-border-sub py-3 first:border-t-0">
       <p className="m-0 text-sm font-semibold text-text"><time dateTime={e.created}>{formatDateTimeZone(e.created)}</time>, {sizeText(e.bytes)}</p>
       <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim"><span className="sr-only">sha256: </span>{e.sha256}</p>
-      <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">Encrypted to {e.fingerprints.length} of {keys.length} keys. {e.readback_ok ? 'Written, then read back from disk.' : 'Read-back failed.'}</p>
+      <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">Encrypted to {e.fingerprints.length} of {keys.length} keys. {e.on_server === false ? 'Not on this server.' : e.readback_ok ? 'Written, then read back from disk.' : 'Read-back failed.'}</p>
       <button type="button" className="btn-secondary btn-sm mt-2 max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
       <AlertDialog.Root open={deleting} onOpenChange={setDeleting}>
         <AlertDialog.Portal>
@@ -418,14 +418,14 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Kept backups</h3>
-        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Keep the newest {keep} backups.</p>
+        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Keeps the newest {keep} days of backups. The newest backup of each UTC day is that day's restore point; other backups made the same day are removed once they are 24 hours old. Back up now can run 3 times a day from this page.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending || !data.ok} onClick={() => setRaising(r => !r)} aria-expanded={raising}>Raise…</button>
         </div>
         {raising && (
           <form className="mt-3 flex flex-wrap items-end gap-2" noValidate onSubmit={e => { e.preventDefault(); if (!raiseProblem) save.mutate({ kind: 'keep_raise', keep: raiseTo }) }}>
             <div>
-              <label htmlFor="bk-keep" className="block text-sm font-semibold text-text">Keep the newest</label>
+              <label htmlFor="bk-keep" className="block text-sm font-semibold text-text">Days of backups to keep</label>
               <input id="bk-keep" inputMode="numeric" className="text-input w-28" value={keepTo} aria-describedby="bk-keep-hint" onChange={e => setKeepTo(e.target.value.replace(/[^0-9]/g, ''))} />
             </div>
             <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || !!raiseProblem} onClick={e => { if (raiseProblem || save.isPending) e.preventDefault() }}>Raise to this number</button>

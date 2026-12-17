@@ -50,6 +50,7 @@ RESTORE_TEST_DAYS = 365
 CHANGE_SHOW_S = 7 * 86400
 MIN_AGE_PRUNE_S = 24 * 3600
 KEEP_MIN, KEEP_MAX, KEEP_DEFAULT = 3, 365, 14
+MANUAL_PER_DAY = 3
 CODES_KEEP = 400
 RUN_RETRY_S = 3600
 MISSED_AFTER_S = 2 * 86400 + 2 * 3600
@@ -219,7 +220,7 @@ class Backups(object):
     def default_state(self):
         return {"schema": 1, "schedule": {"on": False, "time": "02:00"}, "schedule_off": None, "checks": {}, "real_check_codes": {}, "real_checks": {},
                 "keys_seen": {}, "restore_test": None, "last_run": None, "last_success": None, "first_backup_at": None, "notice_off": [],
-                "changes": [], "stop_handled": 0}
+                "changes": [], "stop_handled": 0, "manual_runs": []}
 
     def state(self):
         with self._lock:
@@ -534,16 +535,35 @@ class Backups(object):
         if not view.ok or not view.destination:
             return []
         try:
-            return sorted(read_index(view.destination)["backups"], key=lambda e: e["name"], reverse=True)
+            idx = reconcile_index(view.destination, read_index(view.destination))
+            return sorted(({k: v for k, v in e.items()} for e in idx["backups"]), key=lambda e: e["name"], reverse=True)
         except OSError:
             return []
 
     # ------------------------------------------------------------------------------------------------ the job
+    def _manual_today(self, now):
+        day = _iso(now)[:10]
+        return [t for t in self.state()["manual_runs"] if _iso(t)[:10] == day]
+
     def start(self, trigger, actor_email=None):
-        """Starts a backup on its own thread. Returns (started, message)."""
+        """Starts a backup on its own thread. Returns (started, message). From the web ("manual") the run is limited to MANUAL_PER_DAY per UTC
+        day (R1 H2): a Refused says when it can run again; the 2nd run in a day sends a Warning on every channel. Root's command line is not
+        limited (it does not come through here)."""
         with self._lock:
             if is_running() or (self._thread and self._thread.is_alive()):
                 return False, "A backup is already running."
+            if trigger == "manual":
+                now = self.ctx.clock()
+                today = self._manual_today(now)
+                if len(today) >= MANUAL_PER_DAY:
+                    tomorrow = datetime.fromtimestamp(now, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+                    raise Refused("Back up now can run %d times a day from this page, and it has. It can run again at %s UTC. Scheduled backups are not affected."
+                                  % (MANUAL_PER_DAY, tomorrow.strftime("%Y-%m-%d 00:00")), 429, "manual_limit", retry_at=tomorrow.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.state()["manual_runs"] = [t for t in self.state()["manual_runs"] if now - t < 2 * 86400] + [now]
+                self.save()
+                if len(today) + 1 == 2:
+                    self.ctx.notify("Back up now was used a second time today by an administrator. Each extra backup in a day can push an older day's backup out "
+                                    "of the kept set.", "Warning", "backup.manual_repeat", _iso(now)[:10], False)
             t = threading.Thread(target=self._thread_main, args=(trigger, actor_email), name="backup-job", daemon=True)
             self._thread = t
             _running_flag[0] = True       # claimed before the thread runs, so a sync can't slip in between
@@ -715,8 +735,10 @@ class Backups(object):
 
     # ------------------------------------------------------------------------------------------------ retention
     def prune(self, view=None):
-        """Keep the newest N (N from root's file). Never a backup younger than 24 hours, never the newest whose read-back passed. Nothing is
-        pruned when root's file is refused."""
+        """Retention (R1 H2, M1). Keep N counts distinct UTC days: for each day the newest good backup is that day's restore point, and the
+        restore points of the newest N days are kept. Any other backup is pruned only once it is older than 24 hours, and never the newest good
+        one. The index is reconciled with the folder first: an entry whose file is gone is marked `on_server: false`, never fills a keep slot,
+        and nothing is deleted that this code cannot see. Nothing is pruned when root's file is refused."""
         view = view or self.refresh_keys()
         if not view.ok or view.keep is None:
             return []
@@ -724,10 +746,18 @@ class Backups(object):
         keep = max(KEEP_MIN, min(KEEP_MAX, view.keep))
         with index_lock(dest):
             idx = read_index(dest)
-            ents = sorted(idx["backups"], key=lambda e: e["name"], reverse=True)
+            reconcile_index(dest, idx)
+            ents = sorted((e for e in idx["backups"] if e.get("on_server", True)), key=lambda e: e["name"], reverse=True)
             good = next((e["name"] for e in ents if e.get("readback_ok")), None)
             now = self.ctx.clock()
-            doomed = [e for e in ents[keep:] if e["name"] != good and now - (_parse(e["created"]) or now) >= MIN_AGE_PRUNE_S]
+            points, days = set(), []
+            for e in ents:                                        # newest first: the first good backup of a day is that day's restore point
+                day = (e.get("created") or "")[:10]
+                if e.get("readback_ok") and day not in days:
+                    days.append(day)
+                    if len(days) <= keep:
+                        points.add(e["name"])
+            doomed = [e for e in ents if e["name"] not in points and e["name"] != good and now - (_parse(e["created"]) or now) >= MIN_AGE_PRUNE_S]
             freed = 0
             gone = []
             for e in doomed:
@@ -742,13 +772,14 @@ class Backups(object):
                 gone.append(e["name"])
             if gone:
                 idx["backups"] = [e for e in idx["backups"] if e["name"] not in gone]
+            if gone or idx.pop("_changed", False):
                 write_index(dest, idx)
         if gone:
             with self._lock:
                 for n in gone:
                     self.state()["real_check_codes"].pop(n, None)
                 self.save()
-            self.ctx.audit("backup.pruned", {"via": "auto", "names": gone, "bytes_freed": freed, "keep": keep})
+            self.ctx.audit("backup.pruned", {"via": "auto", "names": gone, "bytes_freed": freed, "keep": keep, "keep_unit": "days"})
         return gone
 
     # ------------------------------------------------------------------------------------------------ the scheduler
@@ -1031,7 +1062,33 @@ def read_index(dest):
     return {"schema": 1, "backups": []}
 
 
+def reconcile_index(dest, idx):
+    """Marks each index entry `on_server` by whether its file is a regular file in the folder now (R1 M1). Sets idx["_changed"] when a mark moved."""
+    try:
+        on_disk = {fn for fn in os.listdir(dest) if NAME_RE.match(fn)}
+    except OSError:
+        on_disk = None
+    if on_disk is None:                      # the folder can't be listed: nothing is known, so nothing is marked and nothing will be deleted
+        for e in idx["backups"]:
+            e["on_server"] = False
+        return idx
+    for e in idx["backups"]:
+        here = e["name"] in on_disk and stat.S_ISREG(_lstat_mode(os.path.join(dest, e["name"])))
+        if e.get("on_server", True) != here:
+            idx["_changed"] = True
+        e["on_server"] = here
+    return idx
+
+
+def _lstat_mode(path):
+    try:
+        return os.lstat(path).st_mode
+    except OSError:
+        return 0
+
+
 def write_index(dest, idx):
+    idx = {k: v for k, v in idx.items() if k != "_changed"}
     idx["schema"] = 1
     _atomic_write(os.path.join(dest, INDEX_FILE), json.dumps(idx, sort_keys=True, indent=1).encode("utf-8"))
 

@@ -97,7 +97,7 @@ describe('Settings > Backups', () => {
   it('raise only: a number at or below the current one is not sent; lowering is a command', async () => {
     renderWithClient(<BackupsSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Raise…' }))
-    fireEvent.change(screen.getByLabelText('Keep the newest'), { target: { value: '10' } })
+    fireEvent.change(screen.getByLabelText('Days of backups to keep'), { target: { value: '10' } })
     expect(screen.getByText('Enter a whole number above 14, at most 365.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Raise to this number' }))
     expect(saveBackupChange).not.toHaveBeenCalled()

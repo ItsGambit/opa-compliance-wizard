@@ -478,7 +478,7 @@ OCW has no key tool of its own: the keys come from age or rage. Keep two keys.
 then does not depend on finding a post-quantum-capable age later. Test the kit on a second computer before you need it.
 
 **The folder, how many are kept, deleting.** `sudo ocw-updater backup-destination set /path` names the folder (it must belong to the application account and be
-writable by no one else); `sudo ocw-updater backup keep <N>` keeps the newest N (3 to 365; a lower number asks you to type `LOWER` and alerts every admin);
+writable by no one else); `sudo ocw-updater backup keep <N>` keeps the newest N days of backups (3 to 365; the newest backup of each UTC day is that day's restore point, and other backups of the same day are removed once they are 24 hours old; a lower number asks you to type `LOWER` and alerts every admin);
 `sudo ocw-updater backup delete <file names>` or `--key <fingerprint>` asks you to type `DELETE`. Copies outside this server are not touched. Settings > Backups
 turns the schedule on once a key is checked; each finished backup sends a **Backup made** notice with its name, size and sha256 to every alert channel,
 outside the alert limits. That notice is the record of the file kept outside the server: write it down or keep the message.

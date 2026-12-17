@@ -563,7 +563,7 @@ def test_the_job_and_the_read_paths_leave_no_files_or_threads_behind(env):
         assert res["ok"], res
         env.b.view()
         env.b.health_items()
-    env.b.make_challenge(al.fingerprint(al.recipient_from_seed(seed)))
+    env.b.make_challenge(al.fingerprint(al.recipient_from_seed(env.add_key("waiting"))))     # a checked key refuses a new check file (R1 H1)
     assert _fds() <= fds0 + 1 and threading.active_count() <= threads0
     assert not [f for f in os.listdir(env.dest) if f.endswith(".partial")]
 
@@ -594,3 +594,68 @@ def test_h1_checked_key_cannot_be_unchecked_and_check_files_are_audited(env):
     env.b.make_challenge(fp, "admin@example.com")
     ev = [d for a, d in env.events if a == "backup.check_file_created"][-1]
     assert ev["fingerprint"] == fp and ev["add_serial"] == env.b.refresh_keys().serial
+
+
+def _daily_backups(env, days, month_day_start=1):
+    from datetime import datetime, timezone
+    idx = backup.read_index(env.dest)
+    for i in range(month_day_start, month_day_start + days):
+        t = datetime(2026, 1, i, 2, 0, tzinfo=timezone.utc)
+        nm = "ocw-backup-%sZ.tar.gz.age" % t.strftime("%Y%m%dT%H%M%S")
+        open(os.path.join(env.dest, nm), "wb").write(b"x" * 10)
+        idx["backups"].append({"name": nm, "bytes": 10, "sha256": "0" * 64, "created": t.strftime("%Y-%m-%dT%H:%M:%SZ"), "fingerprints": ["a" * 64], "readback_ok": True})
+    backup.write_index(env.dest, idx)
+
+
+def _days_on_disk(env):
+    return sorted({n[11:19] for n in env.names()})
+
+
+def test_h2_manual_runs_cannot_push_other_days_out_of_retention(env):
+    """Fable's probe: ten daily backups, keep 3, three manual runs today: the 3 newest days stay on disk."""
+    from datetime import datetime, timezone
+    env.check(env.add_key())
+    env.store.set_keep(3, ACTOR)
+    _daily_backups(env, 10)
+    env.clock_now = datetime(2026, 1, 10, 3, 0, tzinfo=timezone.utc).timestamp()
+    env.notices.clear()
+    for i in range(3):
+        env.clock_now += 3600
+        assert env.b.start("manual", "admin@example.com")[0]
+        env.b._thread.join(120)
+        assert env.b.state()["last_run"]["ok"], env.b.state()["last_run"]
+    assert _days_on_disk(env) == ["20260108", "20260109", "20260110"]
+    assert len([n for n in env.names() if n.startswith("ocw-backup-20260110")]) == 4        # nothing of today is younger than 24 hours to prune
+    # the 2nd manual run of the day sent one Warning outside the caps; the 1st and 3rd did not
+    warns = [n for n in env.notices if n[2] == "backup.manual_repeat"]
+    assert len(warns) == 1 and warns[0][1] == "Warning" and warns[0][3] is False
+    # the 4th is refused and says when it can run again; root's own path (run_backup) is not limited
+    with pytest.raises(backup.Refused) as e:
+        env.b.start("manual", "admin@example.com")
+    assert e.value.status == 429 and e.value.reason == "manual_limit" and "2026-01-11 00:00 UTC" in str(e.value)
+    # the next day the extra copies of the 10th are pruned once 24 hours old; each kept day keeps its newest backup
+    env.clock_now = datetime(2026, 1, 11, 12, 0, tzinfo=timezone.utc).timestamp()
+    env.b.prune()
+    assert _days_on_disk(env) == ["20260108", "20260109", "20260110"]
+    assert len([n for n in env.names() if n.startswith("ocw-backup-20260110")]) == 1
+    assert env.b.start("manual", "admin@example.com")[0]                                       # a new UTC day: allowed again
+    env.b._thread.join(120)
+
+
+def test_m1_index_entries_whose_files_are_gone_do_not_fill_keep_slots(env):
+    """Fable's probe: the newest 3 entries moved off the server, keep 3: the older real files stay, none is deleted for a missing one."""
+    env.check(env.add_key())
+    env.store.set_keep(3, ACTOR)
+    _daily_backups(env, 5)
+    for n in env.names()[-3:]:                                                 # the newest three leave the server
+        os.unlink(os.path.join(env.dest, n))
+    env.clock_now = time.mktime((2026, 3, 1, 12, 0, 0, 0, 0, 0))
+    assert env.b.prune() == []
+    assert len(env.names()) == 2
+    shown = {b["name"][11:19]: b.get("on_server") for b in env.b.list_backups()}
+    assert shown == {"20260101": True, "20260102": True, "20260103": False, "20260104": False, "20260105": False}
+    # a seventh real day arrives: the 2 old files are older days than the newest 3 days, so they go, and only visible files are deleted
+    _daily_backups(env, 3, 8)
+    assert len(env.b.prune()) == 2
+    left = _days_on_disk(env)
+    assert left == ["20260108", "20260109", "20260110"]
