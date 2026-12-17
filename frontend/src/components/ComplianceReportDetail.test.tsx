@@ -2,14 +2,14 @@
  * rows as "loading" forever. */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchFrameworks, fetchReportCsv, fetchReportSheet, fetchReportZip, runReport } from '../api/client'
+import { ApiError, fetchFrameworks, fetchReportCsv, fetchReportSheet, fetchReportZip, runReport } from '../api/client'
 import { FRAMEWORKS, SHEET } from '../test/frameworksFixtures'
 import { renderWithClient } from '../test/renderWithClient'
 import type { ComplianceReportDef } from '../types'
 import { downloadBlob, exportSections } from '../utils/export'
 import { ComplianceReportDetail } from './ComplianceReportDetail'
 
-vi.mock('../api/client', () => ({ runReport: vi.fn(), fetchReportCsv: vi.fn(), fetchFrameworks: vi.fn(), fetchReportSheet: vi.fn(), fetchReportZip: vi.fn() }))
+vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../api/client')>()), runReport: vi.fn(), fetchReportCsv: vi.fn(), fetchFrameworks: vi.fn(), fetchReportSheet: vi.fn(), fetchReportZip: vi.fn() }))
 vi.mock('../utils/export', () => ({ exportSections: vi.fn(), downloadBlob: vi.fn() }))
 const toastSpy = vi.fn()
 vi.mock('../hooks/useToast', () => ({ toast: (m: unknown) => toastSpy(m) }))
@@ -72,12 +72,27 @@ describe('ComplianceReportDetail', () => {
     expect(screen.getByText(FRAMEWORKS.frameworks[2].note[2])).toBeTruthy()          // the identifier sentence, in the disclosure
   })
 
+  it('a busy answer on the sheet is tried again with "Busy, trying again" and then shows the sheet (review R2, N2)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
+      vi.mocked(fetchReportSheet).mockRejectedValueOnce(new ApiError('busy', 429)).mockResolvedValue(SHEET)
+      renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
+      const section = await screen.findByTestId('report-sheet')
+      await waitFor(() => expect(section.textContent).toContain('Busy, trying again…'))
+      expect(section.textContent).not.toContain('Could not load')
+      await vi.advanceTimersByTimeAsync(1000)
+      await waitFor(() => expect(section.textContent).toContain('Days the archive read: 89 of 91 days.'))
+      expect(fetchReportSheet).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
   it('has a "How this report was produced" section with the counts and the Selection details disclosure, and the scope badge', async () => {
     vi.mocked(runReport).mockResolvedValue({ rows: [row], total: 1, truncated: false } as never)
     renderWithClient(<ComplianceReportDetail def={def} environment="dev" onBack={() => {}} />)
     const section = await screen.findByTestId('report-sheet')
     await waitFor(() => expect(section.textContent).toContain('Published between 2026-09-17 00:00:00.000'))
-    expect(section.textContent).toContain('Days the archive read: 90 of 91 days.')
+    expect(section.textContent).toContain('Days the archive read: 89 of 91 days. Gap days: 0. Before the archive began: 1. After the newest data: 1. Data as of 2026-12-16 02:00:00 UTC.')
     expect(section.textContent).toContain('2 read through the API, 1 imported from a System Log CSV')
     expect(screen.getByText('Selection details')).toBeTruthy()
     expect(screen.getAllByTestId('scope-badge').map(b => b.textContent).every(t => t?.includes('Archive keeps: curated events'))).toBe(true)
@@ -230,7 +245,7 @@ describe('ComplianceReportDetail', () => {
       const [sections] = vi.mocked(exportSections).mock.calls[0]
       const rows = Object.fromEntries(sections[1].rows.map(r => [r.Item, r.Detail]))
       expect(rows.Rows).toBe('This file holds 1 row: the rows on screen after the table filters. The selection above describes all 3 rows of the period. Use Export CSV and sheet (zip) for every row.')
-      expect(rows.Selection).toContain('Table filters on screen, applied to the rows below: User: "alice".')
+      expect(rows.Selection).toContain('Table filters on screen, applied to the rows in this file: User: "alice".')
       expect(rows['About the counts']).toBe('The counts below are for all 3 rows of the period, not for this file.')
       const all = JSON.stringify(sections[1].rows)
       expect(all).not.toMatch(/No other filter|holds all|the table on screen|The table on screen/i)

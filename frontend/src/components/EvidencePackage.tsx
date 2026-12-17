@@ -45,6 +45,20 @@ function inferPreset(period: EvidencePeriod): PeriodPreset {
 
 /** Step 4's table: one row for each report under an item, with that report's own relation and rows, so a relation word always sits beside the report it
  * describes and nothing is added up across reports or items. The archive, Change history and the items OCW has no report for follow in the same order. */
+function PackageLeftOut({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
+  const left = g.not_mapped ?? []
+  if (left.length === 0) return null
+  return (
+    <section aria-labelledby="ep-left-out-h" className="mt-3 flex flex-col gap-1 text-xs" data-testid="ep-left-out">
+      <h4 id="ep-left-out-h" className="m-0 text-xs font-medium text-text">{g.not_mapped_heading}</h4>
+      <p className="m-0 text-text-dim">The package holds no file for these reports. Their events are in events.ndjson.</p>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-text-dim">
+        {left.map(n => <li key={n.key}><span className="font-medium text-text">{n.label}</span>: {n.reason}</li>)}
+      </ul>
+    </section>
+  )
+}
+
 function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) {
   const items = g.areas.flatMap(a => a.items)
   const th = 'py-1 pr-2 font-medium'
@@ -59,10 +73,10 @@ function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) 
         {items.map(it => (
           <section key={it.id} aria-label={it.cite} className="rounded-[var(--radius)] border border-border-sub p-2.5 text-xs">
             <h4 className="m-0 text-xs font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></h4>
-            {it.no_report !== null && <p className="m-0 mt-1.5 text-text-dim">{it.no_report || g.no_report}</p>}
+            {it.no_report !== null && <p className="m-0 mt-1.5 text-text-dim">{it.no_report ? `${g.no_report} ${it.no_report}` : g.no_report}</p>}
             <ul className="m-0 mt-1.5 flex list-none flex-col gap-2 p-0">
               {lineOf(it).map(l => (
-                <li key={l.key}>
+                <li key={l.key} className="border-t border-border-sub pt-2 first:border-t-0 first:pt-0">
                   <dl className="m-0 grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-2 gap-y-0.5">
                     <dt className="text-text-faint">Report</dt><dd className="m-0 text-text-dim">{l.what}</dd>
                     <dt className="text-text-faint">Relation</dt><dd className="m-0 text-text-dim">{l.relation}</dd>
@@ -108,7 +122,7 @@ function PackageItems({ g }: { g: NonNullable<EvidenceCoverage['groupings']> }) 
                   {lines.length === 0 && (
                     <th scope="rowgroup" className="py-1.5 pr-3 text-left font-medium text-text">{it.cite}<span className="block font-normal text-text-faint">{it.display_label}</span></th>
                   )}
-                  <td colSpan={4} className="py-1.5 text-text-dim">{it.no_report || g.no_report}</td>
+                  <td colSpan={4} className="py-1.5 text-text-dim">{it.no_report ? `${g.no_report} ${it.no_report}` : g.no_report}</td>
                 </tr>
               )}
             </tbody>
@@ -364,7 +378,7 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
             What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order: one row for each report under an item, then the archive, Change history and the items OCW has no
             report for. A report that relates to two items appears under both, so rows are not added up across items. Every mapping is proposed, not reviewed by an auditor.
           </p>
-          {coverage.groupings ? <PackageItems g={coverage.groupings} /> : (
+          {coverage.groupings ? <><PackageItems g={coverage.groupings} /><PackageLeftOut g={coverage.groupings} /></> : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <caption className="sr-only">Items, their reports, relation, rows in the period and mapping status</caption>

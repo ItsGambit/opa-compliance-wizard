@@ -137,11 +137,10 @@ export function ComplianceReportDetail({ def, environment, onBack, initialRange 
         subtitle={def.description}
       />
       {sheetQuery.data && <div><ScopeBadge id="detail-scope" scope={sheetQuery.data.coverage.scope.kind} /></div>}
+      <DateRangeFields range={dateRange} idPrefix={`report-${def.key}`} />
       <MappedControls def={def} />
 
       <ReportSheetSection q={sheetQuery} />
-
-      <DateRangeFields range={dateRange} idPrefix={`report-${def.key}`} />
 
       <ReportRowsTable
         rows={rows}

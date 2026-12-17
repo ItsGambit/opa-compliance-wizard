@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Download, Info } from 'lucide-react'
 import { fetchGroupingsFile } from '../api/client'
+import { isBusy } from '../api/queryClient'
 import { useEnvironments, useFrameworks, useGroupings } from '../api/hooks'
 import { useContainerNarrow } from '../hooks/useContainerNarrow'
 import { useReportDateRange } from '../hooks/useReportDateRange'
@@ -61,7 +62,7 @@ function ReportsTable({ item, g, onOpenReport }: { item: GroupingItem; g: Groupi
       ) : (
         <div role="region" tabIndex={0} aria-label={`Reports under ${item.cite}, scrolls sideways if needed`} className="overflow-x-auto rounded-[var(--radius)] border border-border bg-bg-card">
           <table aria-label={`Reports under ${item.cite}`} className="w-full table-fixed border-collapse text-left text-sm text-text-dim" style={{ minWidth: 560 }}>
-            <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '10%' }} /><col style={{ width: '46%' }} /></colgroup>
+            <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '12%' }} /><col style={{ width: '44%' }} /></colgroup>
             <thead>
               <tr className="bg-bg-subtle text-[0.8125rem] font-semibold text-text-faint">
                 <th scope="col" className="px-3.5 py-2.5 text-left">Report</th><th scope="col" className="px-3.5 py-2.5 text-left">Relation</th>
@@ -96,7 +97,7 @@ function ItemBlock({ item, g, onOpenReport }: { item: GroupingItem; g: Groupings
         {item.cite}{': '}<span className="font-normal">{item.display_label}</span>
       </h3>
       {/* The item's own reason; the generic wording is only the fallback for an item that gives none. */}
-      {item.no_report !== null && <p className="m-0 text-[0.8125rem] text-text-dim">{item.no_report || g.no_report}</p>}
+      {item.no_report !== null && <p className="m-0 text-[0.8125rem] text-text-dim">{item.no_report ? `${g.no_report} ${item.no_report}` : g.no_report}</p>}
       {item.reports.length > 0 && <ReportsTable item={item} g={g} onOpenReport={onOpenReport} />}
       {item.evidence.map(e => (
         <div key={e.source} className="flex flex-col gap-0.5 text-[0.8125rem]" data-testid={`evidence-${e.source}`}>

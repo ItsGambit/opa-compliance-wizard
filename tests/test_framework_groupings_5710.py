@@ -146,13 +146,13 @@ def test_flat_rows_are_one_per_item_and_report_and_a_sox_label_carries_its_prefi
     assert all(it["display_label"] == it["label"] for a in iso["areas"] for it in a["items"])
 
 
-def test_an_item_with_no_report_shows_its_own_reason_and_the_generic_text_is_only_the_fallback(store):
+def test_an_item_with_no_report_says_so_first_and_then_gives_its_own_reason(store):
     _seed()
     g = _groupings("sox_itgc")
     md = fg.to_markdown(g)
     items = {it["id"]: it for a in g["areas"] for it in a["items"]}
     assert items["PC-2"]["no_report"].startswith("OCW keeps a history of policy and app changes")
-    assert items["PC-2"]["no_report"] in md and g["no_report"] not in md
+    assert f"{g['no_report']} {items['PC-2']['no_report']}" in md          # review R2 (Fable N3): the short sentence, then the reason
     assert g["no_report"] == "No OCW report for this item."
 
 

@@ -142,7 +142,8 @@ describe('the steps', () => {
   it('step 4 gives one row per item and report, each with its own relation and rows, SOX objectives with their prefix, and items with no report with their own reason', async () => {
     const T = FRAMEWORKS.texts
     const report = (key: string, label: string, relation: string, rows: number) => ({ key, label, relation, confidence: 'medium', rows, rationale: 'r', limits: [], known_limits: [] })
-    const sox: EvidenceCoverage = { ...NO_GAPS, framework: 'sox_itgc', controls: [], groupings: { archive: { events: 5, sealed_when_read: 5, sealed_later: 0, not_sealed: 0 }, no_report: T.no_report, areas: [{ id: 'APD', name: 'Access to programs and data', items: [
+    const sox: EvidenceCoverage = { ...NO_GAPS, framework: 'sox_itgc', controls: [], groupings: { archive: { events: 5, sealed_when_read: 5, sealed_later: 0, not_sealed: 0 }, no_report: T.no_report,
+      not_mapped: [{ key: 'device_management', label: 'Device Management', reason: 'Device enrollment relates only weakly to access to in-scope systems.', rows: 3 }], not_mapped_heading: 'Reports with no proposed SOX objective', areas: [{ id: 'APD', name: 'Access to programs and data', items: [
       { id: 'APD-2', cite: 'SOX ITGC APD-2', label: 'Access is removed promptly', display_label: `${T.sox_objective_prefix} Access is removed promptly`, area: 'APD', area_name: 'Access to programs and data', evidence: [], no_report: null,
         reports: [report('provisioning', 'Provisioning', 'Closely related', 144), report('ad_sync_activity', 'AD Sync Activity', 'Loosely related', 0)] },
       { id: 'APD-4', cite: 'SOX ITGC APD-4', label: 'Access is reviewed', display_label: `${T.sox_objective_prefix} Access is reviewed`, area: 'APD', area_name: 'Access to programs and data', reports: [], evidence: [], no_report: 'OCW does not record access reviews or their sign-off.' },
@@ -162,10 +163,13 @@ describe('the steps', () => {
     expect(Array.from(row('AD Sync Activity').querySelectorAll('td')).map(c => c.textContent)).toEqual(['AD Sync Activity', 'Loosely related', '0 (none in the period)', 'Proposed'])
     const rowgroups = within(table).getAllByRole('rowheader')
     expect(rowgroups.map(r => r.textContent)).toEqual([`SOX ITGC APD-2${T.sox_objective_prefix} Access is removed promptly`, `SOX ITGC APD-4${T.sox_objective_prefix} Access is reviewed`])
-    expect(table.textContent).toContain('OCW does not record access reviews or their sign-off.')
-    expect(table.textContent).not.toContain(T.no_report)
+    expect(table.textContent).toContain(`${T.no_report} OCW does not record access reviews or their sign-off.`)
     expect(table.textContent).not.toContain('Closely related, Loosely related')                    // a relation always sits beside its own report
     expect(screen.queryByTestId('ep-also')).toBeNull()
+    const left = screen.getByTestId('ep-left-out')                                                   // review R2 (design N5): the reports this framework leaves out, with the cover's reasons
+    expect(within(left).getByRole('heading', { name: 'Reports with no proposed SOX objective' })).toBeTruthy()
+    expect(left.textContent).toContain('The package holds no file for these reports.')
+    expect(left.textContent).toContain('Device Management: Device enrollment relates only weakly to access to in-scope systems.')
   })
 
   it('on a narrow screen step 4 stacks each item with its reports as short lists, and says "1 change seen" for one', async () => {
@@ -186,6 +190,7 @@ describe('the steps', () => {
       expect(screen.queryByRole('table')).toBeNull()
       expect(within(items).getByText('Rows in period')).toBeTruthy()
       expect(items.textContent).toContain('1 change seen')
+      expect(items.querySelector('li')!.className).toContain('border-border-sub')     // review R2 (design N6): a divider between stacked reports
     } finally { spy.mockRestore() }
   })
 

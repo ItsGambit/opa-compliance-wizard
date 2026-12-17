@@ -1,7 +1,7 @@
 /** FE-07 / UI-05: query defaults and the environment-scope reset. */
 import { describe, expect, it } from 'vitest'
 import { ApiError, SessionExpiredError } from './client'
-import { createQueryClient, invalidateArchiveQueries, removeEnvironmentScopedQueries, shouldRetry } from './queryClient'
+import { busyRetryDelay, createQueryClient, invalidateArchiveQueries, isBusy, removeEnvironmentScopedQueries, shouldRetry, shouldRetryBusy } from './queryClient'
 
 describe('shouldRetry', () => {
   it('never retries a 4xx that cannot succeed', () => {
@@ -15,6 +15,20 @@ describe('shouldRetry', () => {
   it('never retries an expired session or a 501', () => {
     expect(shouldRetry(0, new SessionExpiredError())).toBe(false)
     expect(shouldRetry(0, new ApiError('x', 501))).toBe(false)
+  })
+})
+
+describe('shouldRetryBusy (5.71.0 review R2, N2)', () => {
+  it('retries a 429 three times, after about 1, 2 and 4 seconds, and then stops', () => {
+    const busy = new ApiError('busy', 429)
+    expect(isBusy(busy)).toBe(true)
+    expect([0, 1, 2, 3].map(n => shouldRetryBusy(n, busy))).toEqual([true, true, true, false])
+    expect([0, 1, 2].map(busyRetryDelay)).toEqual([1000, 2000, 4000])
+  })
+  it('keeps the app default for everything else', () => {
+    expect(shouldRetryBusy(0, new ApiError('x', 404))).toBe(false)
+    expect(shouldRetryBusy(0, new ApiError('x', 502))).toBe(true)
+    expect(shouldRetryBusy(2, new ApiError('x', 502))).toBe(false)
   })
 })
 

@@ -250,3 +250,22 @@ def test_the_readme_says_every_event_is_named_and_there_is_no_cap(db):
     files = _collect()
     assert "There is no cap in a package." in files.readme and "None is left out" in files.readme
     files.close()
+
+
+def test_a_package_build_that_reaches_the_failsafe_names_change_history_cap_and_leaves_no_file(db, monkeypatch, tmp_path):
+    """Review R2 (Fable N4): at build_package level the refusal carries the named reason, and no partial package is left behind."""
+    from datetime import datetime, timezone
+    import evidence_package as ep
+    from evidence_fixtures import evt, ingest as ingest_events
+    _history()
+    _bulk_events(40)
+    ingest_events(ENV, [evt("cap-e1", "2026-12-02T10:00:00.000Z")], since="2026-12-01T00:00:00.000Z", until="2026-12-31T23:59:59.999Z")
+    audit_store._upsert_sync_state(audit_store._get_connection(), ENV, last_sync_completed_at="2027-05-31T00:00:00.000Z", last_sync_status="success",
+                                   ingestion_scope="all", last_synced_at="2026-12-31T23:59:59.999Z")
+    monkeypatch.setattr(rd, "PACKAGE_EVENT_CEILING", 25)
+    dest = tmp_path / "package.zip"
+    with pytest.raises(ep.PackageError) as e:
+        ep.build_package(str(dest), ENV, "Example Env", _period(), builder="the owner", app_version="5.71.0", gaps_acknowledged=True, check_free_space=False,
+                         now=datetime(2027, 6, 1, tzinfo=timezone.utc), framework="iso27001_2022")
+    assert e.value.reason == "change_history_cap" and "policy.rule.add" in str(e.value) and "was not built" in str(e.value)
+    assert not dest.exists() and list(tmp_path.iterdir()) == []

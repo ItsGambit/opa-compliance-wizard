@@ -3,6 +3,7 @@ import { fetchChangeHistory, fetchChangeHistoryDiff, fetchChangeHistoryObject, f
 import type { HistoryFeed, HistoryQuery } from '../types/changeHistory'
 import { fetchAlertSettings, fetchAppStatus, fetchLogSettings, fetchSystemHealth, fetchWhatsNew } from './observability'
 import { ApiError } from './client'
+import { busyRetryDelay, shouldRetryBusy } from './queryClient'
 import { pollStreak, retryDelayMs } from '../utils/upgradeOutage'
 import { STATUS_POLL_SECONDS } from '../types/observability'
 import type { AuditLogEntry, OktaEntity } from '../types'
@@ -371,6 +372,8 @@ export function useGroupings(environment: string | undefined, framework: string,
     queryKey: ['groupings', environment, framework, from, to],
     queryFn: () => fetchGroupings(environment!, framework, from!, to!),
     enabled: enabled && !!environment && !!from && !!to,
+    retry: shouldRetryBusy,
+    retryDelay: busyRetryDelay,
   })
 }
 
@@ -380,6 +383,8 @@ export function useReportSheet(environment: string | undefined, reportKey: strin
     queryKey: ['report_sheet', environment, reportKey, from, to, limit],
     queryFn: () => fetchReportSheet(environment!, reportKey, from!, to!, limit),
     enabled: enabled && !!environment && !!from && !!to,
+    retry: shouldRetryBusy,
+    retryDelay: busyRetryDelay,
   })
 }
 

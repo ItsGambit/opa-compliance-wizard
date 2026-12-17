@@ -16,6 +16,22 @@ export function shouldRetry(failureCount: number, error: unknown): boolean {
   return error instanceof TypeError
 }
 
+/** 5.71.0 (review R2, N2): the groupings and report-sheet reads share a small at-once limit on the server, which answers 429 (busy) when it is
+ * full. A busy answer clears within seconds, so these two queries try again three times, after about 1, 2 and 4 seconds, and the screen says
+ * "Busy, trying again" while it waits. Anything else follows the app default. The server limit is not raised. */
+export const BUSY_RETRIES = 3
+export function isBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 429
+}
+export function shouldRetryBusy(failureCount: number, error: unknown): boolean {
+  if (isBusy(error)) return failureCount < BUSY_RETRIES
+  return shouldRetry(failureCount, error)
+}
+/** failureCount is 0 for the first retry: 1 s, 2 s, 4 s. */
+export function busyRetryDelay(failureCount: number): number {
+  return 1000 * 2 ** Math.min(failureCount, BUSY_RETRIES - 1)
+}
+
 /** Shared app defaults. Window-focus refetch is OFF: every alt-tab used to
  * re-run live Okta/OPA walks (secrets report, user access lookups, policy
  * lists). Views have explicit Refresh / Sync now controls, and the banner

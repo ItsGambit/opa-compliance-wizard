@@ -1,7 +1,7 @@
 /** 5.71.0: the Framework groupings view. Synthetic data only. */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchEnvironments, fetchFrameworks, fetchGroupings, fetchGroupingsFile } from '../api/client'
+import { ApiError, fetchEnvironments, fetchFrameworks, fetchGroupings, fetchGroupingsFile } from '../api/client'
 import { expectNoAxeViolations } from '../test/axe'
 import { FRAMEWORKS } from '../test/frameworksFixtures'
 import { renderWithClient } from '../test/renderWithClient'
@@ -9,7 +9,7 @@ import type { FrameworkGroupings as Groupings } from '../types'
 import { downloadBlob } from '../utils/export'
 import { FrameworkGroupings } from './FrameworkGroupings'
 
-vi.mock('../api/client', () => ({ fetchEnvironments: vi.fn(), fetchFrameworks: vi.fn(), fetchGroupings: vi.fn(), fetchGroupingsFile: vi.fn() }))
+vi.mock('../api/client', async importOriginal => ({ ...(await importOriginal<typeof import('../api/client')>()), fetchEnvironments: vi.fn(), fetchFrameworks: vi.fn(), fetchGroupings: vi.fn(), fetchGroupingsFile: vi.fn() }))
 vi.mock('../utils/export', () => ({ downloadBlob: vi.fn() }))
 const toastSpy = vi.fn()
 vi.mock('../hooks/useToast', () => ({ toast: (m: unknown) => toastSpy(m) }))
@@ -21,7 +21,7 @@ function groupings(framework: 'soc2' | 'iso27001_2022' | 'sox_itgc', over: Parti
   const sox = framework === 'sox_itgc'
   return {
     framework: { id: framework, name: 'N', short: 'S', item_word: sox ? 'objective' : 'control', cite: '{id}' },
-    period: { start: '2026-09-17', end: '2026-12-16' }, has_coverage: true, scope: SCOPE, data_as_of: '2026-12-16T02:00:00.000Z', coverage: { sentence: 'Days the archive read: 88 of 91 days.', gap_days: 3, data_as_of: '2026-12-16T02:00:00.000Z', text: 'Days the archive read: 88 of 91 days. Gap days: 3. Data as of 2026-12-16 02:00:00 UTC.' }, label: T.label, disclaimer: T.disclaimer,
+    period: { start: '2026-09-17', end: '2026-12-16' }, has_coverage: true, scope: SCOPE, data_as_of: '2026-12-16T02:00:00.000Z', coverage: { sentence: 'Days the archive read: 88 of 91 days.', gap_days: 3, before_the_archive_began_days: 0, after_data_as_of_days: 0, data_as_of: '2026-12-16T02:00:00.000Z', text: 'Days the archive read: 88 of 91 days. Gap days: 3. Data as of 2026-12-16 02:00:00 UTC.' }, label: T.label, disclaimer: T.disclaimer,
     notes: FRAMEWORKS.frameworks.find(f => f.id === framework)!.note, repeat_note: T.repeat_note, zero_rows: T.zero_rows, no_report: T.no_report, objective_prefix: T.sox_objective_prefix,
     archive: { events: 1200, sealed_when_read: 1100, sealed_later: 50, not_sealed: 50 },
     areas: sox ? [
@@ -78,8 +78,7 @@ describe('FrameworkGroupings', () => {
     vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc'))
     show('sox_itgc')
     await screen.findByRole('heading', { level: 2, name: 'Access to programs and data' })
-    expect(screen.getByText('OCW does not record access reviews or their sign-off.')).toBeTruthy()
-    expect(screen.queryByText(T.no_report)).toBeNull()                 // the item's own reason, never the generic wording beside it
+    expect(screen.getByText(`${T.no_report} OCW does not record access reviews or their sign-off.`)).toBeTruthy()      // the short sentence, then the item's own reason
     expect(screen.getAllByText(T.zero_rows).length).toBe(1)
     expect(screen.getByRole('heading', { level: 2, name: 'Reports with no proposed SOX objective' })).toBeTruthy()
     expect(screen.getByText(/A reason\./)).toBeTruthy()
@@ -124,6 +123,44 @@ describe('FrameworkGroupings', () => {
     show('sox_itgc')
     const line = await screen.findByTestId('grouping-coverage')
     expect(line.textContent).toBe('Coverage statement. Days the archive read: 88 of 91 days. Gap days: 3. Data as of 2026-12-16 02:00:00 UTC.')
+  })
+
+  it('a busy answer (429) is tried again after 1, 2 and 4 seconds with "Busy, trying again" on screen, then the groupings show', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(fetchGroupings).mockRejectedValueOnce(new ApiError('busy', 429)).mockRejectedValueOnce(new ApiError('busy', 429)).mockRejectedValueOnce(new ApiError('busy', 429))
+        .mockResolvedValue(groupings('sox_itgc'))
+      show('sox_itgc')
+      expect(await screen.findByText('Busy, trying again…')).toBeTruthy()
+      expect(fetchGroupings).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(fetchGroupings).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(fetchGroupings).toHaveBeenCalledTimes(3)
+      expect(screen.queryByText('Could not load the groupings')).toBeNull()
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(fetchGroupings).toHaveBeenCalledTimes(4)
+      expect(await screen.findByTestId('grouping-coverage')).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('after three busy retries the error shows, with Try again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.mocked(fetchGroupings).mockRejectedValue(new ApiError('The server is busy.', 429))
+      show('sox_itgc')
+      await vi.advanceTimersByTimeAsync(8000)
+      expect(fetchGroupings).toHaveBeenCalledTimes(4)
+      expect(await screen.findByText('Could not load the groupings')).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('the coverage statement adds up: the days before the archive began and after the newest data show only when there are some', async () => {
+    vi.mocked(fetchGroupings).mockResolvedValue(groupings('sox_itgc', { coverage: { sentence: 'Days the archive read: 89 of 91 days.', gap_days: 0, before_the_archive_began_days: 1, after_data_as_of_days: 1, data_as_of: '2026-12-17T12:00:00.000Z',
+      text: 'Days the archive read: 89 of 91 days. Gap days: 0. Before the archive began: 1. After the newest data: 1. Data as of 2026-12-17 12:00:00 UTC.' } }))
+    show('sox_itgc')
+    const line = await screen.findByTestId('grouping-coverage')
+    expect(line.textContent).toBe('Coverage statement. Days the archive read: 89 of 91 days. Gap days: 0. Before the archive began: 1. After the newest data: 1. Data as of 2026-12-17 12:00:00 UTC.')
   })
 
   it('Change in Settings is offered only when the page is given a way to open Settings (administrators)', async () => {
