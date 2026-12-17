@@ -3652,10 +3652,18 @@ class Handler(SimpleHTTPRequestHandler):
                 body = framework_groupings.build(snap, framework, changes_seen=change_history_package.count_changes(meta["environment_id"], period))
         except evidence_core.EvidenceError:
             return self._send_json(409, {"error": "This environment has no archive yet.", "reason": "no_archive"})
+        fmt = (qs.get("format") or ["json"])[0]
+        if fmt not in ("json", "csv", "md"):
+            return self._send_json(400, {"error": "format must be json, csv or md", "reason": "bad_format"})
         _o, _e, actor_email, actor_sub = self._caller()
-        self._log_audit_event(actor_email, actor_sub, "framework.groupings_read", {
-            "name": name, "framework": framework, "since": period.start.isoformat(), "until": period.end.isoformat()})
-        return self._send_json(200, body)
+        self._log_audit_event(actor_email, actor_sub, "framework.groupings_read" if fmt == "json" else "framework.groupings_exported", {
+            "name": name, "framework": framework, "since": period.start.isoformat(), "until": period.end.isoformat(), **({} if fmt == "json" else {"format": fmt})})
+        if fmt == "json":
+            return self._send_json(200, body)
+        base = f"opa-groupings-{framework}-{period.start.isoformat()}-to-{period.end.isoformat()}"
+        if fmt == "csv":
+            return self._send_download(framework_groupings.to_csv(body), "text/csv; charset=utf-8", base + ".csv")
+        return self._send_download(framework_groupings.to_markdown(body).encode("utf-8"), "text/markdown; charset=utf-8", base + ".md")
 
     def _serve_report_production(self, name, report_key, meta, qs):
         """5.71.0: GET /api/environments/<name>/reports/<report_key>/production?since=&until=&limit=. The "How this report was produced" sheet for the

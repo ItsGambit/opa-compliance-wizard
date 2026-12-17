@@ -121,3 +121,14 @@ def to_markdown(groupings):
         out += [f"## {groupings['not_mapped_heading']}", ""] + [f"- {n['label']}: {n['reason']}" for n in groupings["not_mapped"]] + [""]
     out += [groupings["repeat_note"], ""]
     return "\n".join(out)
+
+
+def to_csv(groupings):
+    """The grouping as CSV bytes: a few lines before the header that carry the label, the disclaimer, the framework note, the period and the scope (so the
+    file never travels without them), a blank line, then the same columns as framework-groupings.csv in the evidence package."""
+    import evidence_core as core
+    p = groupings["period"]
+    pre = [[groupings["label"]], [groupings["disclaimer"]]] + [[n] for n in groupings["notes"]]
+    pre += [[f"Period: {p['start']} to {p['end']} (UTC, both days included)"], [groupings["scope"]["text"] + ". " + groupings["scope"]["description"]],
+            [groupings["repeat_note"]], []]
+    return b"".join(core.csv_line(r) for r in pre + [list(CSV_COLUMNS)] + flat_rows(groupings))

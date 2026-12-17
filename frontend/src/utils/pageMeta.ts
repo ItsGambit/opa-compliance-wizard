@@ -10,7 +10,8 @@ export interface PageMetaInput {
 }
 
 const REPORT_META: Record<string, Omit<PageMeta, 'group'>> = {
-  browse: { title: 'Compliance Reports', subtitle: 'Audit evidence with a proposed SOC 2 mapping (other frameworks are planned), generated from OPA + core Okta audit history.' },
+  browse: { title: 'Compliance Reports', subtitle: 'Records from Okta and OPA history, with proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings.' },
+  groupings: { title: 'Framework groupings', subtitle: 'Reports grouped under a framework, with the rows each holds for the period. Proposed by this project, not reviewed by an auditor.' },
   secrets_access: { title: 'Secrets Access Dashboard', subtitle: 'See who created, updated, retrieved, or deleted each secret and folder in a resource group/project.' },
   service_accounts: { title: 'Service Accounts Dashboard', subtitle: 'Every SaaS app and Okta service account across the tenant, including ones since deleted, with who created, assigned, revealed, checked out or rotated it, and when.' },
   okta_admins: { title: 'Okta Admins', subtitle: 'Who holds an administrator role in Okta, as of any date there is a snapshot for, and which of them also hold an OPA admin role.' },
@@ -18,7 +19,7 @@ const REPORT_META: Record<string, Omit<PageMeta, 'group'>> = {
   ad_changes: { title: 'Active Directory account changes', subtitle: "Active Directory accounts that OPA dropped, re-created or un-matched. Okta logs none of this, so it is derived from OPA's own account list, recorded at each refresh." },
   okta_apps: { title: 'Okta apps and policies', subtitle: 'Every Okta app and policy (global session, app sign-in, account management, MFA and more), and how they link to groups, users and devices, as of any date there is a snapshot for.' },
   cross_checks: { title: 'Cross-checks', subtitle: 'Questions only a tool that sees both Okta and OPA can answer. Candidates for review, not findings.' },
-  evidence_package: { title: 'Evidence package', subtitle: 'A zip of the archived events of an audit period, grouped under proposed SOC 2 criteria, with the data an auditor needs to check it offline.' },
+  evidence_package: { title: 'Evidence package', subtitle: 'A zip of the archived events of an audit period, grouped under a proposed SOC 2, ISO/IEC 27001:2022 or SOX ITGC mapping, with the data an auditor needs to check it offline.' },
 }
 
 export function pageMeta({ tab, reportsSubTab, updatesSubtitle }: PageMetaInput): PageMeta {

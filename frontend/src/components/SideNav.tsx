@@ -62,6 +62,7 @@ export interface AccessSubTab {
 // SaaS / Okta roster + history view read from the same archive.
 export const REPORTS_SUB_TABS = [
   { value: 'browse', label: 'Browse Reports' },
+  { value: 'groupings', label: 'Framework groupings' },
   { value: 'secrets_access', label: 'Secrets Access' },
   { value: 'service_accounts', label: 'Service Accounts' },
   { value: 'okta_admins', label: 'Okta Admins' },

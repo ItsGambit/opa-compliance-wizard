@@ -3231,6 +3231,16 @@ def environment_has_archive(environment_id):
     return bool(state and (state.get("last_sync_completed_at") or state.get("last_import_at")))
 
 
+def curated_type_since(environment_id, event_type):
+    """5.71.0: when this server first kept the event type as curated (ISO time), or None when it was kept from the day the archive began."""
+    conn = _get_connection()
+    try:
+        row = conn.execute("SELECT since FROM curated_type_since WHERE environment_id = ? AND event_type = ?", (environment_id, event_type)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return row[0] if row else None
+
+
 def archive_coverage(environment_id):
     """What this environment's archive can vouch for, for the Access
     Explorer's evidence layer: whether it has an archive at all, the stored

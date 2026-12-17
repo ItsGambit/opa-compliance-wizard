@@ -395,7 +395,7 @@ export interface FrameworksResponse {
   frameworks: FrameworkInfo[]
 }
 
-export interface ScopeBadgeInfo { text: string; description: string }
+export interface ScopeBadgeInfo { kind: 'curated' | 'everything'; text: string; description: string }
 
 export interface GroupingReport { key: string; label: string; relation: string; confidence: MappingConfidence; rows: number; rationale: string; limits: string[]; known_limits: string[] }
 export interface GroupingEvidence { source: 'archive' | 'change_history'; title: string; rows: number; text: string; relation: string; confidence: MappingConfidence; rationale: string; limits: string[] }
@@ -1988,6 +1988,8 @@ export interface Overview {
     admin_holders: { okta: { t: string; count: number }[]; opa: { t: string; count: number }[] }
     privilege_events: { week: string; granted: number; revoked: number }[]
     revokes_archived: boolean
+    /** 5.71.0: when this server began to keep revocations (the upgrade to 5.71.0); null when the archive began with them. */
+    revokes_kept_since?: string | null
     access_requests: { week: string; created: number; resolved: number; expired: number }[]
     /** 5.57.0: the last 30 refresh runs of this environment, oldest first (time, length, outcome, trigger; nothing else). Absent on an older server. */
     refresh_history?: RefreshHistoryRun[]
@@ -2002,7 +2004,7 @@ export interface Overview {
   lifecycle_c1: { state: OverviewBlockState; message: string | null; inactive_in_okta: number | null; absent_in_okta: number | null; unreadable: number | null; checked: number | null; snapshot: SnapshotSummary | null }
   opa_service_accounts: { state: OverviewBlockState; count: number | null }
   archive: { has_archive: boolean; coverage_days: number | null; oldest_event: string | null; last_sync_completed_at: string | null; last_sync_status: string | null; ingestion_scope: string | null; chain: IntegrityResult | null }
-  weekly_privilege_events: { grants: number; revokes: number; since: string; revokes_archived: boolean }
+  weekly_privilege_events: { grants: number; revokes: number; since: string; revokes_archived: boolean; revokes_kept_since?: string | null }
   snapshot_dates: { snapshot_id: number; captured_at: string; status: string }[]
   /** 5.64.0: Okta users created and deleted per UTC day, from the archive's System Log events (counts only). not_synced: no archive yet, so nothing is shown. Absent on an older server. */
   user_churn?: { state: 'not_synced' } | { state: 'ok'; today: string; created: number; deleted: number; days: { day: string; created: number; deleted: number }[] }

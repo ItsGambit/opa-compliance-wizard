@@ -876,7 +876,9 @@ def build_overview(environment_id, as_of=None, access_model=None, service_accoun
     sync = audit_store.get_sync_state(environment_id) or {}
     snapshots = audit_store.list_config_snapshots(environment_id, kind=KIND_ADMINS, limit=200)
     week_ago = _iso(now - timedelta(days=7))
-    weekly = {"grants": 0, "revokes": 0, "since": week_ago, "revokes_archived": coverage.get("ingestion_scope") == "all"}
+    # 5.71.0: revocations are curated (kept, sealed, never pruned) in both scopes from the upgrade on, so they are always archived; the upgrade's date says from when
+    revokes_since = audit_store.curated_type_since(environment_id, "user.account.privilege.revoke")
+    weekly = {"grants": 0, "revokes": 0, "since": week_ago, "revokes_archived": True, "revokes_kept_since": revokes_since}
     for row in audit_store.query_events(environment_id, event_types=list(GRANT_EVENT_TYPES), since=week_ago, limit=PRIVILEGE_EVENTS_LIMIT):
         weekly["grants" if row["event_type"].endswith(".grant") else "revokes"] += 1
     oldest = coverage.get("oldest")
@@ -947,7 +949,8 @@ def build_overview(environment_id, as_of=None, access_model=None, service_accoun
         "trends": {
             "admin_holders": {"okta": ox.admin_holder_points(environment_id, as_of), "opa": opa_pts},
             "privilege_events": [{"week": w, "granted": weekly_priv[w].get("user.account.privilege.grant", 0), "revoked": weekly_priv[w].get("user.account.privilege.revoke", 0)} for w in weekly_priv],
-            "revokes_archived": coverage.get("ingestion_scope") == "all",
+            "revokes_archived": True,
+            "revokes_kept_since": revokes_since,
             "heat_map": __import__("heat_rollup").heat_map(environment_id, tz, end),  # 5.58.0: read from the precomputed rollup; counts only
             "access_requests": [{"week": w, "created": weekly_req[w].get("access.request.create", 0), "resolved": weekly_req[w].get("access.request.resolve", 0),
                                  "expired": weekly_req[w].get("access.request.expire", 0)} for w in weekly_req],

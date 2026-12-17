@@ -5,6 +5,8 @@ import { directionsFor } from './accessMapText'
 //   #/reports/browse                 Compliance Reports home
 //   #/reports/browse/<report_key>    one report's detail view
 //   #/reports/browse?criterion=CC6   the list narrowed to one criterion (5.57.0)
+//   #/reports/browse?framework=iso27001_2022&criterion=8   the list under another framework (5.71.0; soc2 is the default and is not written)
+//   #/reports/groupings?framework=sox_itgc&from=2026-10-01&to=2026-12-15   the Framework groupings view (5.71.0)
 //   #/reports/secrets_access         Secrets Access Dashboard
 //   #/reports/service_accounts       Service Accounts Dashboard
 //   #/reports/okta_admins            Okta Admins report (5.50.0)
@@ -50,8 +52,10 @@ export interface AppRoute {
   /** 5.56.0, only when tab === 'settings' and settingsSection === 'environments': the environment whose sync settings are open.
    * Matches SETTINGS_ENV_PATTERN; the page then looks it up in the environments list, and an unknown id falls back to the list. */
   settingsEnv: string | null
-  /** 5.57.0, only on the reports list: one of CRITERIA, or null for all. */
+  /** 5.57.0, only on the reports list: one of AREAS (a SOC 2 family, an ISO Annex A section or a SOX area), or null for all. */
   criterion: string | null
+  /** 5.71.0, only on the reports list and the Framework groupings view: one of FRAMEWORK_IDS, or null for the default (SOC 2). */
+  framework?: string | null
   /** 5.64.0, only on an opened report: the UTC days it opens on (`?from=2026-12-10&to=2026-12-10`), from a link such as the Overview's user churn. Both valid days or none. */
   reportRange?: { from: string; to: string } | null
   /** 5.57.0, only on the Access Explorer Users view: the chosen USER_STATUSES, in the fixed order. */
@@ -149,6 +153,15 @@ export function pickMapRoute(q: URLSearchParams): MapRoute {
 
 /** The reports-list criteria and the Users status chips: the only values the `?` part of a hash may carry. Anything else is dropped. */
 export const CRITERIA = ['CC6', 'CC7', 'CC8'] as const
+/** 5.71.0: every group a reports-list tab can stand for: SOC 2 families, ISO Annex A sections 5 and 8, SOX areas. */
+export const AREAS = ['CC6', 'CC7', 'CC8', '5', '8', 'APD', 'PC', 'CO', 'PD'] as const
+export const FRAMEWORK_IDS = ['soc2', 'iso27001_2022', 'sox_itgc'] as const
+export const DEFAULT_FRAMEWORK = 'soc2'
+
+/** A framework id read from a hash query: one of FRAMEWORK_IDS, or null (no choice made, which means SOC 2). */
+export function pickFramework(raw: string | null): string | null {
+  return raw && (FRAMEWORK_IDS as readonly string[]).includes(raw) && raw !== DEFAULT_FRAMEWORK ? raw : null
+}
 export const USER_STATUSES = ['privileged', 'okta_inactive', 'service'] as const
 
 /** The Settings sections, in menu order. Who sees which is decided by the page (the same flags as the old sidebar buttons); the
@@ -214,7 +227,15 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     if (second === vocab.reportsSubTabs[0] && third && REPORT_KEY_PATTERN.test(third)) route.reportKey = third
     if (route.reportKey) { const q = queryOf(hash); const from = q.get('from'); const to = q.get('to'); if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to } }
     if (route.reportsSubTab === 'change_history') route.history = pickHistoryRoute(queryOf(hash))
-    if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
+    if (route.reportsSubTab === vocab.reportsSubTabs[0]) {
+      route.criterion = pickEnumerated(queryOf(hash).get('criterion'), AREAS)[0] ?? null
+      route.framework = pickFramework(queryOf(hash).get('framework'))
+    }
+    if (route.reportsSubTab === 'groupings') {
+      const q = queryOf(hash); const from = q.get('from'); const to = q.get('to')
+      route.framework = pickFramework(q.get('framework'))
+      if (from && to && isRealDay(from) && isRealDay(to) && from <= to) route.reportRange = { from, to }
+    }
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
     if (route.accessSubTab === 'users') {
@@ -243,7 +264,16 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
       const path = route.reportKey ? `${base}/${encodeURIComponent(route.reportKey)}` : base
       const rr = route.reportKey ? route.reportRange : null
       if (rr && isRealDay(rr.from) && isRealDay(rr.to)) return `${path}?from=${rr.from}&to=${rr.to}`
-      return route.criterion && (CRITERIA as readonly string[]).includes(route.criterion) ? `${path}?criterion=${route.criterion}` : path
+      const fw = pickFramework(route.framework ?? null)
+      const area = route.criterion && (AREAS as readonly string[]).includes(route.criterion) ? route.criterion : null
+      const parts = [...(fw ? [`framework=${fw}`] : []), ...(area ? [`criterion=${area}`] : [])]
+      return parts.length ? `${path}?${parts.join('&')}` : path
+    }
+    if (route.reportsSubTab === 'groupings') {
+      const fw = pickFramework(route.framework ?? null)
+      const rr = route.reportRange && isRealDay(route.reportRange.from) && isRealDay(route.reportRange.to) ? route.reportRange : null
+      const parts = [...(fw ? [`framework=${fw}`] : []), ...(rr ? [`from=${rr.from}`, `to=${rr.to}`] : [])]
+      return parts.length ? `${base}?${parts.join('&')}` : base
     }
     if (route.reportsSubTab === 'change_history') return `${base}${historyQueryString(route.history ?? EMPTY_HISTORY_ROUTE)}`
     return base
@@ -273,7 +303,7 @@ export function sameRoute(a: AppRoute, b: AppRoute): boolean {
   return a.tab === b.tab && a.reportsSubTab === b.reportsSubTab && a.accessSubTab === b.accessSubTab && a.reportKey === b.reportKey
     && a.reportRange?.from === b.reportRange?.from && a.reportRange?.to === b.reportRange?.to
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
-    && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
+    && a.criterion === b.criterion && (a.framework ?? null) === (b.framework ?? null) && a.statuses.join(',') === b.statuses.join(',')
     && JSON.stringify(a.history ?? null) === JSON.stringify(b.history ?? null)
     && JSON.stringify(a.usersRoute ?? null) === JSON.stringify(b.usersRoute ?? null)
     && a.map.start === b.map.start && a.map.dir === b.map.dir && a.map.asOf === b.map.asOf

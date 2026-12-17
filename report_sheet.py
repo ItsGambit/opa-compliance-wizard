@@ -30,9 +30,9 @@ DISCLOSURE = ("Selection details",)
 
 
 def scope_badge(scope):
-    """{"text", "description"} for 'curated' or 'everything' (the ingestion-scope badge, spec 7.2)."""
+    """{"kind", "text", "description"} for 'curated' or 'everything' (the ingestion-scope badge, spec 7.2)."""
     key = "everything" if scope in ("everything", "all") else "curated"
-    return {"text": SCOPE_WORDS[key], "description": SCOPE_DESCRIPTION[key]}
+    return {"kind": key, "text": SCOPE_WORDS[key], "description": SCOPE_DESCRIPTION[key]}
 
 
 def period_sentence(period):

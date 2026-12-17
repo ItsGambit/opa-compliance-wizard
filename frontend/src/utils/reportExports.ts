@@ -1,4 +1,4 @@
-import { fetchReportCsv } from '../api/client'
+import { fetchReportCsv, fetchReportZip } from '../api/client'
 import { utcDaysAgo, utcToday } from '../hooks/useReportDateRange'
 import { downloadBlob } from './export'
 
@@ -24,5 +24,17 @@ export async function downloadReportCsv(
 ): Promise<{ rows: number | null }> {
   const { blob, rows } = await fetchReportCsv(environment, reportKey, from, to)
   downloadBlob(`opa-report-${reportKey}-${from}-to-${to}.csv`, blob)
+  return { rows }
+}
+
+/** 5.71.0: the same report as a zip: the CSV (every event of the range) and how the listing was produced, as text and JSON. */
+export async function downloadReportZip(
+  environment: string,
+  reportKey: string,
+  from: string,
+  to: string
+): Promise<{ rows: number | null }> {
+  const { blob, rows } = await fetchReportZip(environment, reportKey, from, to)
+  downloadBlob(`opa-report-${reportKey}-${from}-to-${to}.zip`, blob)
   return { rows }
 }

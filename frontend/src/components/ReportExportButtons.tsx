@@ -1,10 +1,10 @@
 import { useMutation } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { toast } from '../hooks/useToast'
-import type { ComplianceReportRow } from '../types'
+import type { ComplianceReportRow, ReportSheet } from '../types'
 import { exportSections } from '../utils/export'
 import { complianceReportExportSections } from '../utils/exportSections'
-import { downloadReportCsv, eventCount } from '../utils/reportExports'
+import { downloadReportCsv, downloadReportZip, eventCount } from '../utils/reportExports'
 
 interface Props {
   environment: string | undefined
@@ -18,6 +18,8 @@ interface Props {
   /** The server's count for the range and whether the on-screen list was cut at its limit. */
   total: number | undefined
   truncated: boolean | undefined
+  /** 5.71.0: "How this report was produced" for the range on screen; the Markdown export carries it as a section. */
+  sheet?: ReportSheet
   /** Why export is unavailable right now (the rows on screen belong to the previous range, the report did not load). */
   disabledReason?: string
 }
@@ -30,11 +32,19 @@ interface Props {
  * Markdown is still made here from the rows on screen (the table's filtered rows). It states its limit in plain words
  * next to the buttons and in the file's own heading whenever the list on screen was cut or filtered, so it is never
  * mistaken for the whole range. */
-export function ReportExportButtons({ environment, reportKey, reportLabel, range, rows, filteredRows, total, truncated, disabledReason }: Props) {
+export function ReportExportButtons({ environment, reportKey, reportLabel, range, rows, filteredRows, total, truncated, sheet, disabledReason }: Props) {
   const csv = useMutation({
     mutationFn: () => downloadReportCsv(environment as string, reportKey, range!.from, range!.to),
     onSuccess: ({ rows: written }) => {
       if (written !== null) toast({ title: `Exported "${reportLabel}"`, description: `${eventCount(written)}, ${range!.from} to ${range!.to} (UTC).`, variant: 'success' })
+    },
+    onError: (err: Error) => toast({ title: `Could not export "${reportLabel}"`, description: err.message, variant: 'error' }),
+  })
+
+  const zip = useMutation({
+    mutationFn: () => downloadReportZip(environment as string, reportKey, range!.from, range!.to),
+    onSuccess: ({ rows: written }) => {
+      if (written !== null) toast({ title: `Exported "${reportLabel}" with how it was produced`, description: `${eventCount(written)}, ${range!.from} to ${range!.to} (UTC).`, variant: 'success' })
     },
     onError: (err: Error) => toast({ title: `Could not export "${reportLabel}"`, description: err.message, variant: 'error' }),
   })
@@ -73,8 +83,20 @@ export function ReportExportButtons({ environment, reportKey, reportLabel, range
         <button
           type="button"
           className="btn-secondary !px-2 text-xs"
+          disabled={!!csvBlocked || zip.isPending}
+          onClick={() => zip.mutate()}
+          title={csvBlocked ?? `Every event from ${range!.from} to ${range!.to} (UTC), with how the listing was produced. The table filters are not applied.`}
+        >
+          {zip.isPending
+            ? <span className="inline-block w-3 h-3 rounded-full border-2 border-accent border-t-transparent animate-spin" aria-hidden="true" />
+            : <Download size={12} aria-hidden="true" />}{' '}
+          {zip.isPending ? 'Exporting…' : 'Export CSV and sheet (zip)'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary !px-2 text-xs"
           disabled={!!mdBlocked}
-          onClick={() => exportSections(complianceReportExportSections(mdTitle, filteredRows), 'md', `opa-report-${reportKey}`)}
+          onClick={() => exportSections(complianceReportExportSections(mdTitle, filteredRows, sheet), 'md', `opa-report-${reportKey}`)}
           title={mdBlocked ?? 'Export the rows on screen as Markdown'}
         >
           <Download size={12} aria-hidden="true" /> Markdown (rows on screen)

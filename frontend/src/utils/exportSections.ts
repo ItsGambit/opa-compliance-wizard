@@ -6,6 +6,7 @@ import type {
   ComplianceReportRow,
   FolderAccessRow,
   PolicyRule,
+  ReportSheet,
   ResolvedRow,
   RevealEntry,
   SecretAccessRow,
@@ -369,6 +370,28 @@ export function complianceReportRow(row: ComplianceReportRow): Record<string, st
   }
 }
 
-export function complianceReportExportSections(reportLabel: string, rows: ComplianceReportRow[]): ExportSection[] {
-  return [{ title: reportLabel, rows: rows.map(complianceReportRow) }]
+/** 5.71.0: "How this report was produced" as a table of item and detail, for the Markdown export. It comes from the server's own sheet. */
+export function reportSheetSection(sheet: ReportSheet): ExportSection {
+  const c = sheet.counts, cov = sheet.coverage
+  const rows: [string, string][] = [
+    ['Report', `${sheet.identity.report} (${sheet.identity.report_key})`],
+    ['Source', sheet.identity.source],
+    ['Versions', `OCW ${sheet.identity.ocw_version}, catalogue ${sheet.identity.catalogue_version}`],
+    ['Selection', `${sheet.selection.period_sentence} ${sheet.selection.no_other_filter}`],
+    ['Event types', sheet.selection.event_types.join(', ')],
+    ['Rows', `${c.total.toLocaleString()} rows for the period. ${sheet.truncation}`],
+    ['Rows per event type', c.kept_since_lines.join(' ')],
+    ['Rows per outcome', Object.entries(c.by_outcome).map(([k, v]) => `${k || '(no outcome recorded)'}: ${v.toLocaleString()}`).join('; ') || 'None.'],
+    ['How rows arrived', `${c.by_source.read_through_the_api.toLocaleString()} read through the API, ${c.by_source.imported_from_a_system_log_csv.toLocaleString()} imported from a System Log CSV.`],
+    ['Coverage', `${cov.sentence} Gap days: ${cov.gap_days}. ${cov.scope.text}.`],
+    ['Seals', `Sealed when read: ${sheet.integrity.sealed_when_read.toLocaleString()}. Sealed later: ${sheet.integrity.sealed_later.toLocaleString()}. Not sealed: ${sheet.integrity.not_sealed.toLocaleString()}. ${sheet.integrity.sentence}`],
+    ['Repeat the count at the source', `${sheet.independent_count.api} ${sheet.independent_count.note}`],
+    ['Statement', sheet.statement],
+    [sheet.disclaimer.label, sheet.disclaimer.text],
+  ]
+  return { title: 'How this report was produced', rows: rows.map(([Item, Detail]) => ({ Item, Detail })) }
+}
+
+export function complianceReportExportSections(reportLabel: string, rows: ComplianceReportRow[], sheet?: ReportSheet): ExportSection[] {
+  return [{ title: reportLabel, rows: rows.map(complianceReportRow) }, ...(sheet ? [reportSheetSection(sheet)] : [])]
 }

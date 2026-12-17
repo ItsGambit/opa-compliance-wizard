@@ -577,6 +577,13 @@ export function fetchGroupings(environment: string, framework: string, since: st
   return apiFetch(`/api/environments/${encodeURIComponent(environment)}/groupings?${qs.toString()}`)
 }
 
+/** 5.71.0: the groupings as a file (Markdown or CSV), with the disclaimer, the framework note, the range and the scope inside it. */
+export async function fetchGroupingsFile(environment: string, framework: string, since: string, until: string, format: 'csv' | 'md'): Promise<Blob> {
+  const qs = new URLSearchParams({ framework, since, until, format })
+  const res = await apiRequest(`/api/environments/${encodeURIComponent(environment)}/groupings?${qs.toString()}`)
+  return res.blob()
+}
+
 /** 5.71.0: the "How this report was produced" sheet for the range on screen. `limit` is the table's own row limit. */
 export function fetchReportSheet(environment: string, reportKey: string, since: string, until: string, limit = 1000): Promise<ReportSheet> {
   const qs = new URLSearchParams({ since, until, limit: String(limit) })
