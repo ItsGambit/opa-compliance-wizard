@@ -149,8 +149,8 @@ function CommandBuilder({ view }: { view: BackupsView }) {
   }, [pub, ready])
   const trimmed = pub.trim()
   return (
-    <div className="card p-5">
-      <h3 className="text-[0.9375rem] font-semibold text-text">Add a backup key</h3>
+    <details className="card p-5" open={view.keys.length === 0 || undefined}>
+      <summary className="cursor-pointer text-[0.9375rem] font-semibold text-text max-sm:flex max-sm:min-h-11 max-sm:items-center">Add a backup key</summary>
       <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">
         Make the key on your own computer, never on this server, with age 1.4 or newer (<code>age-keygen -o backup-key.txt</code>), then print its public half with <code>age-keygen -y backup-key.txt</code>.
         This builds the command to run on the server; nothing you type here is saved.
@@ -182,7 +182,7 @@ function CommandBuilder({ view }: { view: BackupsView }) {
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">The key then appears above as <strong className="text-text">Waiting for its check</strong>.</p>
         </div>
       )}
-    </div>
+    </details>
   )
 }
 
@@ -262,7 +262,7 @@ function RealCheck({ view, onChanged }: { view: BackupsView; onChanged: () => vo
       <CopyBlock label="Command for Linux" text={`age -d -i backup-key.txt <file> | tar -xzOf - backup-check.json`} />
       <CopyBlock label="Command for macOS" text={`age -d -i backup-key.txt <file> | bsdtar -xOf - backup-check.json`} />
       <details className="mt-3 max-w-[78ch]">
-        <summary className="cursor-pointer text-sm font-semibold text-text">Quick check (reads only the start)</summary>
+        <summary className="cursor-pointer text-sm font-semibold text-text max-sm:flex max-sm:min-h-11 max-sm:items-center">Quick check (reads only the start)</summary>
         <CopyBlock label="Quick check command" text="age -d -i backup-key.txt <file> | tar -xzO --occurrence=1 backup-check.json" />
         <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">This shows your key opens the file, not that the whole file is intact. It doesn't reset the 180-day reminder.</p>
       </details>
@@ -418,8 +418,8 @@ export function BackupsSection() {
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
         ) : (
           <>
-          <ul className="m-0 mt-2 list-none p-0 sm:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} keys={data.keys} />)}</ul>
-          <div className="mt-2 hidden overflow-x-auto sm:block">
+          <ul className="m-0 mt-2 list-none p-0 lg:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} keys={data.keys} />)}</ul>
+          <div className="mt-2 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">Backups made by OCW: time, size, sha256, keys, read-back result</caption>
               <thead><tr className="text-xs text-text-dim"><th scope="col" className="px-2 py-1.5 font-semibold">Made</th><th scope="col" className="px-2 py-1.5 font-semibold">Size</th><th scope="col" className="px-2 py-1.5 font-semibold">sha256</th><th scope="col" className="px-2 py-1.5 font-semibold">Keys</th><th scope="col" className="px-2 py-1.5 font-semibold">Result</th><th scope="col" className="px-2 py-1.5 font-semibold"><span className="sr-only">Delete</span></th></tr></thead>
