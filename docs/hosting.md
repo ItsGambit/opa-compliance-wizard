@@ -462,7 +462,7 @@ age-keygen -y backup-key.txt > key.pub
 age-keygen -y backup-key.txt | tr -d '\n' | sha256sum
 ```
 
-Run the one command that matches your tool. `backup-key.txt` is the private key: keep it where only the people who may open backups can. `key.pub` is the public half
+Run the one command that matches your tool. `backup-key.txt` is the private key: keep it where only the people who are allowed to open backups can reach it. `key.pub` is the public half
 (it starts with `age1pq1`) and the last command prints its fingerprint. Copy `key.pub` to the server, then:
 
 ```bash
@@ -506,7 +506,7 @@ sudo tar -czpf "$B/etc-files.tar.gz" /etc/opa-compliance-wizard.env /etc/opa-sec
 sudo sh -c 'tar -C "$1" -cf - . | age -R key.pub -o "$1.tar.age" && rm -r "$1"' _ "$B"
 ```
 
-The second command is SQLite's online backup, safe while the app runs (`VACUUM INTO '<file>'` makes a compacted copy instead). The first `tar` takes
+The second command is SQLite's online backup, which can run while the app is running (`VACUUM INTO '<file>'` makes a compacted copy instead). The first `tar` takes
 the audit log, the access-control and banner files, `release_keys.local.json` and the whole `home/` folder with the keyring. Add the files of any additional
 login gate to the second `tar`. Then move `$B.tar.age` off the server.
 
