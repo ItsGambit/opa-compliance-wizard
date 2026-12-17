@@ -32,7 +32,7 @@ def _seed_every_report(store, extra=()):
             for i, outcome in enumerate(("SUCCESS", "FAILURE")):
                 n += 1
                 e = evt(f"e{n:05d}", base + timedelta(days=i, minutes=n), event_type=t, outcome=outcome)
-                if i == 1 and n % 2:
+                if i == 1:
                     e["_source"] = "csv_import"
                 events.append(e)
     events.append(evt("edge-last", "2026-03-10T23:59:59.999Z", event_type="user.session.start"))
