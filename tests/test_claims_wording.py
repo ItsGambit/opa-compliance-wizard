@@ -4,7 +4,9 @@ import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-FORBIDDEN = re.compile(r"tamper[- ]?proof|tamper[- ]?evident|audit[- ]?ready|certified|auditor[- ]accepted|\bcompliant\b", re.IGNORECASE)
+import claims_patterns  # noqa: E402  (tests/ is on sys.path under pytest)
+
+FORBIDDEN = claims_patterns.NARROW_CLAIMS   # 5.71.0: the shared pattern (tests/claims_patterns.py)
 
 # Paths (relative to the repository root) that are scanned: files, or directories walked recursively.
 SCANNED = ["README.md", "SECURITY.md", "docs", ".github", "tools", "server", "frontend/src", "evidence_package.py", "evidence_core.py", "CHANGELOG.md"]

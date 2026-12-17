@@ -32,7 +32,7 @@ describe('ComplianceReportDetail', () => {
     expect(runReport).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the mapped controls as a proposed mapping, in words', () => {
+  it('shows the proposed mappings, in words', () => {
     vi.mocked(runReport).mockResolvedValue({ rows: [], total: 0, truncated: false } as never)
     const mapped = {
       ...def, controls: [{ framework: 'soc2', id: 'CC6.2', status: 'proposed' }, { framework: 'soc2', id: 'CC6.3', status: 'proposed' }],

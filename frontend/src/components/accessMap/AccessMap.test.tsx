@@ -5,6 +5,7 @@ import { renderWithClient } from '../../test/renderWithClient'
 import type { MapBuilding, MapExpandResponse, MapNode } from '../../types/accessMap'
 import { downloadTextFile } from '../../utils/export'
 import { AccessMap } from './AccessMap'
+import { CLAIM_WORDS } from '../../test/claimsPatterns'
 
 vi.mock('../../api/client', async orig => ({
   ...(await orig<typeof import('../../api/client')>()),
@@ -149,7 +150,7 @@ describe('Access map: drawing and tree', () => {
   it('says the configuration sentence, in full, on screen, and never an audit claim', async () => {
     await open()
     expect(screen.getByTestId('config-sentence').textContent).toContain('approvals, conditions and session rules are shown, not evaluated')
-    expect(document.body.textContent!.toLowerCase()).not.toMatch(/audit-ready|\bcompliant\b|\bcertified\b|\bmeets\b|\bsatisf(y|ies|ied)\b|\bensur(es?|ing)\b|\bachiev(es?|ed|ing)\b|\bguarantee(s|d|ing)?\b|\bprov(es?|en)\b|\b(is|as|the|a|of)\s+proof\b|compliance score|\bpass(es|ed)?\s+(an?\s+|the\s+|your\s+)?(audit|soc|control|review)/)
+    expect(document.body.textContent!).not.toMatch(CLAIM_WORDS)
   })
 
   it('without an Okta push it says plainly that Okta groups, rules and push are not collected yet, and draws no Okta column', async () => {
