@@ -120,3 +120,43 @@ def test_the_apps_footer_and_about_line_carries_the_catalogues_non_affiliation_s
     cat = json.load(open(os.path.join(ROOT, "server", "control_catalogue.json"), encoding="utf-8"))
     with open(os.path.join(ROOT, "frontend/src/utils/brand.ts"), encoding="utf-8") as fh:
         assert cat["texts"]["non_affiliation"] in " ".join(fh.read().split())
+
+
+def test_the_word_objective_stays_in_the_sox_parts():
+    """Review R2 (Fable N1): the label header of the SOC 2 and ISO tables says the labels describe OCW's records. Only SOX items are objectives
+    (this project's wording), so the word appears only in the SOX section of the doc, the SOX parts of the catalogue and the SOX screens."""
+    doc = _text("docs/frameworks.md")
+    sox_at = doc.index("## SOX IT general controls")
+    assert "objective" not in doc[:sox_at].lower(), "Objective outside the SOX section of docs/frameworks.md"
+    assert doc.count("Objective (this project's wording)") >= 1 and "Label (this project's words, describing OCW's records)" in doc[:sox_at]
+    with open(os.path.join(ROOT, "server/control_catalogue.json"), encoding="utf-8") as fh:
+        cat = json.load(fh)
+    hits = []
+
+    def walk(v, path, sox):
+        if isinstance(v, str):
+            if "objective" in v.lower() and not sox:
+                hits.append("/".join(map(str, path)))
+        elif isinstance(v, list):
+            for i, x in enumerate(v):
+                walk(x, path + [i], sox or (isinstance(x, dict) and x.get("framework") == "sox_itgc"))
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, path + [k], sox or k in ("sox_itgc", "sox_objective_prefix"))
+    walk(cat, [], False)
+    assert not hits, hits
+    # the screens: the only non-test source line with the word in the frontend's framework table is the SOX entry
+    with open(os.path.join(ROOT, "frontend/src/utils/frameworks.ts"), encoding="utf-8") as fh:
+        for line in fh:
+            if "bjective" in line:
+                assert "sox_itgc" in line, line
+
+
+def test_the_report_list_descriptions_are_one_plain_sentence_with_no_hedge_or_developer_note():
+    """Review R2 (design N8): the Compliance Reports list reads as product copy: one sentence about what the report holds."""
+    import audit_store
+    for key, meta in audit_store.COMPLIANCE_REPORTS.items():
+        d = meta["description"]
+        assert d.endswith(".") and ". " not in d, (key, d)
+        assert not cp.GUESS_WORDS.search(d) and not cp.CLAIM_WORDS.search(d) and not cp.NEW_PHRASES.search(d), (key, d)
+        assert not re.search(r"\b[a-z]+(?:\.[a-z_]+){2,}\b|--|confirmed live|known (?:limitation|gap)|see also|see the|have no rows|column", d, re.I), (key, d)

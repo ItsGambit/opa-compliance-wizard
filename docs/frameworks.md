@@ -17,7 +17,7 @@ Three things follow from that.
 ## Where you see the groupings
 
 - **Reports > Framework groupings:** pick a framework and a UTC range; every item is listed with its reports, the rows each holds for the period, why it relates and what OCW cannot show. The same view exports as Markdown and CSV, with the disclaimer, the framework note, the range and the archive's scope inside the file.
-- **Reports > Browse Reports:** a Framework picker changes the ids column (Criteria, Annex A, Objectives) and the tabs.
+- **Reports > Browse Reports:** a Framework picker changes the ids column (Criteria, Annex A, SOX items) and the tabs.
 - **A report's page:** its mappings under all three frameworks, with each id's relation, the reason where a framework has no proposal, and a section "How this report was produced".
 - **Reports > Evidence package:** step 1 picks one framework for the package; see [evidence-package.md](evidence-package.md).
 
@@ -25,7 +25,7 @@ Three things follow from that.
 
 Criteria numbers refer to the AICPA Trust Services Criteria. Proposed by this project, not reviewed by an auditor.
 
-| Id | Objective (this project's wording) |
+| Id | Label (this project's words, describing OCW's records) |
 |---|---|
 | CC6.1 | Logged MFA, credential, secret, device and administrator-grant events |
 | CC6.2 | Logged Okta user account creation and lifecycle events |
@@ -40,7 +40,7 @@ Numbers refer to Annex A of ISO/IEC 27001:2022. The descriptions are this projec
 
 OCW lists exactly ten Annex A numbers. The labels below are this project's own descriptions of OCW's records; they are not the standard's wording.
 
-| Id | Objective (this project's wording) |
+| Id | Label (this project's words, describing OCW's records) |
 |---|---|
 | 5.15 | Logged changes to Okta policies and policy rules and to OPA security policies |
 | 5.16 | Logged Okta user account events: creation, profile changes, suspension and removal |

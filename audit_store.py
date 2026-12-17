@@ -208,82 +208,75 @@ INGESTION_SCOPES = ("curated", "all")
 COMPLIANCE_REPORTS = {
     "mfa_enforcement": {
         "label": "MFA Enforcement",
-        "description": "Archived MFA challenge events, with every outcome (see the Outcome column), plus the sign-on policy evaluation events.",
+        "description": "MFA challenges of every outcome, plus sign-on policy evaluations.",
     },
     "session_activity": {
         "label": "Session Activity",
-        "description": "Okta sign-in session starts (user.session.start) with every outcome, failed sign-ins included, plus OPA web-session token issuance. See the Outcome column.",
+        "description": "Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session sign-ins.",
     },
     "provisioning": {
         "label": "Provisioning & De-provisioning",
-        "description": "Okta user account events (not assignment to apps): user lifecycle events (create, activate, suspend, unsuspend, deactivate, delete), profile/name changes, password expiry, MFA factor reset, realm change, session clear, and the per-user events of an Active Directory or app import.",
+        "description": "Okta user account events: creation, activation, suspension, deactivation, deletion, profile changes, password expiry, MFA factor resets and imports of users from Active Directory or an app.",
     },
     "role_group_changes": {
         "label": "Role/Group Changes",
-        "description": "Group membership add/remove — RBAC drift over time.",
+        "description": "Users added to and removed from groups.",
     },
     "admin_privilege_grants": {
         "label": "Admin Privilege Grants and Revocations",
-        "description": "Administrator privilege changes and revocations for user accounts, as Okta logs them under user.account.privilege.grant and user.account.privilege.revoke.",
+        "description": "Administrator privilege changes and revocations for user accounts, as Okta records them.",
     },
     "jit_access_requests": {
         "label": "JIT Access Requests",
-        "description": (
-            "Access-request lifecycle (create/update/resolve/expire) -- shows an access request was "
-            "made and resolved. Known limitation, confirmed live 2026-09-30 against a real denied "
-            "request: Okta's own System Log does not capture the actual approve/deny DECISION anywhere "
-            "on the resolve event (debugContext.debugData.decisions is always the literal string \"[]\", "
-            "and outcome.result is always SUCCESS regardless of the decision -- this is a real gap in "
-            "Okta's own audit trail, not something this tool can surface by picking a different field)."
-        ),
+        "description": "Access requests as they are created, updated, resolved and expired.",
     },
     "threat_detection": {
         "label": "Threat Detection",
-        "description": "Blocked requests and protected-action attempts flagged by Okta's own security controls. ThreatInsight detections and account lockouts are not included.",
+        "description": "Blocked requests and protected-action attempts flagged by Okta's security controls; ThreatInsight detections and account lockouts are not included.",
     },
     "api_token_lifecycle": {
         "label": "API Token Lifecycle",
-        "description": "Okta API token create and revoke.",
+        "description": "Okta API token creation and revocation.",
     },
     "policy_modifications": {
         "label": "Policy Modifications",
-        "description": "Okta policy and policy rule changes: policy create, update, delete, activate, deactivate and overwrite; rule add, update, delete, activate and deactivate; and policy mapping create. Several of these event types have not been seen in a real org yet and may have no rows until one occurs.",
+        "description": "Changes to Okta policies and policy rules: creation, update, deletion, activation, deactivation and overwrite, and policy mapping creation.",
     },
     "pam_secrets": {
         "label": "PAM Secrets",
-        "description": "Vaulted secret and secret-folder create/update/delete/reveal.",
+        "description": "Vaulted secret and secret-folder creation, update, deletion and reveal.",
     },
     "pam_jit_access": {
         "label": "PAM JIT Access (Checkout/Checkin)",
-        "description": "Resource checkout and checkin.",
+        "description": "Resource checkouts and checkins.",
     },
     "pam_sessions": {
         "label": "PAM Sessions",
-        "description": "Credential issuance and SSH logins to privileged servers (SSH logins only; no other login type is recorded here). Note: SSH login actor is the OS-level username, not the Okta identity — correlate with a nearby credential-issuance row to attribute a session to a real person.",
+        "description": "Credential issuance and SSH logins to privileged servers (SSH logins only; no other login type is recorded here).",
     },
     "pam_credential_reveals": {
         "label": "PAM Credential Reveals",
-        "description": "Service-account/shared-credential password reveals. Vaulted secret reveals are in PAM Secrets, not here. The resource column names the account family (SaaS app, Okta, Database, Active Directory, Server). For a per-account roster with status and full history of SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Reveals of service-account and shared-credential passwords.",
     },
     "pam_policy_modifications": {
         "label": "PAM Policy Modifications",
-        "description": "OPA security policy create and update. Deletions are not included.",
+        "description": "OPA security policy creation and update (deletions are not included).",
     },
     "pam_client_enrollment": {
         "label": "Client Enrollment",
-        "description": "A user's local OPA client (laptop/workstation) enrolling to connect to privileged resources. See also the Access Explorer's Resources tab for the current live roster of enrolled clients.",
+        "description": "A user's local OPA client enrolling to connect to privileged resources.",
     },
     "device_management": {
         "label": "Device Management",
-        "description": "Okta-managed device enrollment and user association -- device registration record, separate from OPA client enrollment above. Known gap: only enrollment/activation/user-add are covered; suspend/unsuspend/deactivate/delete exist per Okta's own device-lifecycle docs but have no live-confirmed eventType yet. See also the Access Explorer's Resources tab for the current live device inventory.",
+        "description": "Okta-managed device enrollment, activation and user association.",
     },
     "ad_sync_activity": {
         "label": "Active Directory Sync Activity",
-        "description": "Recurring, automated Active Directory account discovery -- shows that discovery runs completed.",
+        "description": "Recurring, automated Active Directory account discovery runs.",
     },
     "credential_rotation": {
         "label": "Credential Rotation",
-        "description": "Service-account password rotation lifecycle (scheduled and manual), the Active Directory agent's directory commands (including failed ones) and the password push to the target app. The resource column names the account family (SaaS app, Okta, Database, Active Directory); the outcome column is the real result (SUCCESS / FAILURE / DEFERRED). For per-account rotation totals on SaaS/Okta service accounts, see the Service Accounts dashboard.",
+        "description": "Service-account password rotations, scheduled and manual, with the Active Directory agent's directory commands and the password push to the target app.",
     },
 }
 
