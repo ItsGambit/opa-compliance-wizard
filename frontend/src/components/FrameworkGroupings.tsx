@@ -60,7 +60,7 @@ function ItemBlock({ item, g, onOpenReport }: { item: GroupingItem; g: Groupings
                 <TD keep>
                   {onOpenReport ? <button type="button" className="btn-link text-left text-[0.8125rem] font-semibold" onClick={() => onOpenReport(r.key)}>{r.label}</button> : r.label}
                 </TD>
-                <TD>{r.relation}</TD>
+                <TD><span className="inline-block min-w-[9rem]">{r.relation}</span></TD>
                 <TD align="right" num>{r.rows.toLocaleString()}</TD>
                 <TD>
                   <span className="text-[0.8125rem]">{r.rationale}</span>
