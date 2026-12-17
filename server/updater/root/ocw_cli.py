@@ -615,10 +615,14 @@ def _confirm(a, prompt, expected):
     return typed.strip() == expected
 
 
+def _stdin_is_tty():
+    return sys.stdin.isatty()
+
+
 def _confirm_from_terminal(prompt, expected):
     """C6 (R1 L5): adding or removing a backup key is typed by a person at a terminal. `--confirm-text` and piped input are not accepted
-    (the environment variable is for the test suite only)."""
-    if not sys.stdin.isatty() and os.environ.get("OCW_TEST_TYPED_CONFIRM") != "1":
+    (R2 MH1: no environment variable relaxes this; tests replace `_stdin_is_tty`)."""
+    if not _stdin_is_tty():
         print("refused: this needs you to type %s at a terminal. Run the command in an interactive session." % expected, file=sys.stderr)
         return False
     try:

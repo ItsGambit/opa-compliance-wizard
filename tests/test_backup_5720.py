@@ -483,10 +483,14 @@ def test_delete_module_validates_names_and_selects_by_key(env):
     assert os.path.exists(other)
 
 
+# R2 MH1: the trusted root uid is a module constant; the test child sets it in its own process, never through the environment
+_CHILD_BOOT = "import sys;from server import backup;backup.TRUSTED_ROOT_UID=%d;sys.exit(backup._cli(sys.argv[1:]))"
+
+
 def _run_child(env, argv, extra_env=None):
-    e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), OCW_TEST_MODE="1", PYTHONPATH=os.getcwd())
+    e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, PYTHONPATH=os.getcwd())
     e.update(extra_env or {})
-    return subprocess.run([sys.executable, "-m", "server.backup"] + argv, env=e, cwd=os.getcwd(), capture_output=True, text=True, timeout=60)
+    return subprocess.run([sys.executable, "-c", _CHILD_BOOT % ROOT] + argv, env=e, cwd=os.getcwd(), capture_output=True, text=True, timeout=60)
 
 
 def test_command_line_child_refuses_an_untrusted_key_file_and_bad_input(env):
@@ -509,10 +513,11 @@ def test_root_backup_delete_end_to_end_through_the_application_child(env, monkey
 
     def runner(module, argv, cfg_, run):
         seen.append(argv[0])
-        e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, OCW_ROOT_UID=str(ROOT), OCW_TEST_MODE="1", PYTHONPATH=os.getcwd(), OCW_TEST_FROM_DIR=env.tmp)
-        return run([sys.executable, "-c", "import os,sys;from server import backup_keys as k;"
+        e = dict(os.environ, OCW_UPDATER_DIR=env.upd, OPA_DATA_DIR=env.data, PYTHONPATH=os.getcwd(), OCW_TEST_FROM_DIR=env.tmp)
+        return run([sys.executable, "-c", ("import os,sys;from server import backup_keys as k;"
+                    "from server import backup as b;b.TRUSTED_ROOT_UID=%d;"
                     "o=k.load;k.load=lambda *a,**kw:o(*a,**dict(kw,from_dir=os.environ['OCW_TEST_FROM_DIR']));"
-                    "from server import backup;sys.exit(backup._cli(sys.argv[1:]))"] + list(argv), env=e, cwd=os.getcwd()).returncode
+                    "from server import backup;sys.exit(backup._cli(sys.argv[1:]))") % ROOT] + list(argv), env=e, cwd=os.getcwd()).returncode
     monkeypatch.setattr(ocw_cli, "run_app_command_module", runner)
     monkeypatch.setattr(ocw_cli, "_need_root", lambda c: True)
     target = env.names()[0]
@@ -928,3 +933,21 @@ def test_l9_a_failure_names_its_step_and_l13_delete_by_key_counts_unlisted_files
     open(os.path.join(env.dest, "ocw-backup-20250101T000000Z.tar.gz.age"), "wb").write(b"x")       # a file the index does not list
     plan = backup.plan_delete(env.dest, None, fp)
     assert plan["not_in_index"] == 1 and plan["count"] == 0
+
+
+def test_r2_mh1_no_environment_variable_can_change_the_root_uid_or_the_typed_confirmation():
+    """R2 MH1: nothing in server/ (app or root) reads an environment variable that decides which uid is root, whether a confirmation must be
+    typed at a terminal, or an ownership check. Test switches are module constants set by the test process. (`OCW_TEST_MODE` fault injection in
+    the updater's stage.py and ocw_activate.py is older and listed in FIX-R2.md.)"""
+    import re
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server")
+    pat = re.compile(r"(environ|getenv|env\.get)[^\n]*(ROOT_UID|TYPED_CONFIRM|ROOT_OWNER|TRUSTED_UID|SKIP_OWNER|NO_OWNER|OWNERSHIP)", re.I)
+    hits = []
+    for d, _dirs, files in os.walk(root):
+        for f in files:
+            if f.endswith(".py"):
+                for n, line in enumerate(open(os.path.join(d, f), encoding="utf-8"), 1):
+                    if pat.search(line) and not line.lstrip().startswith("#"):
+                        hits.append("%s:%d" % (os.path.join(d, f), n))
+    assert not hits, hits
+    assert backup.TRUSTED_ROOT_UID == 0

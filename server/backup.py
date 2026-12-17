@@ -42,6 +42,7 @@ CHECK_KEY_FILE = "backup-check.key"
 INDEX_FILE = "backups-index.json"
 WORK_DIR = "backup-work"
 DEFAULT_UPDATER_DIR = "/opt/opa-compliance-wizard/updater"
+TRUSTED_ROOT_UID = 0     # the only uid whose ownership of the key file is trusted; no environment variable may change it (R2 MH1)
 CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"          # Crockford base32
 CHALLENGE_TTL_S = 24 * 3600
 CHALLENGE_ATTEMPTS = 5
@@ -1247,7 +1248,7 @@ def _cli(argv):
     data_dir = os.environ.get("OPA_DATA_DIR") or "."
     updater = os.environ.get("OCW_UPDATER_DIR") or DEFAULT_UPDATER_DIR
     try:
-        view, _seen = backup_keys.load(os.path.join(updater, backup_keys.FILE_NAME), None, int(os.environ.get("OCW_ROOT_UID", "0")) if os.environ.get("OCW_TEST_MODE") == "1" else 0, validate=False)     # the trusted uid is 0 outside tests (L11)
+        view, _seen = backup_keys.load(os.path.join(updater, backup_keys.FILE_NAME), None, TRUSTED_ROOT_UID, validate=False)     # R2 MH1: a module constant, never read from the environment; tests set it in the test process
         if not view.ok:
             raise BackupError("keys_file_refused", "The backup key file can't be trusted: %s" % view.reason_text)
         dest = check_destination(view.destination)

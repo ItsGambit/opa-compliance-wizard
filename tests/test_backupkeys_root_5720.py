@@ -38,7 +38,7 @@ def store(tmp_path):
 
 @pytest.fixture(autouse=True)
 def _typed_confirm_from_the_test_input(monkeypatch):
-    monkeypatch.setenv("OCW_TEST_TYPED_CONFIRM", "1")          # the suite has no terminal; the real command refuses piped confirmations (R1 L5)
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: True)          # the suite has no terminal; the real command refuses piped confirmations (R1 L5, R2 MH1)
 
 
 def cli(m, *argv):
@@ -333,9 +333,10 @@ def test_inbox_raise_rejects_bad_numbers_and_extra_fields(m):
 
 
 def test_l5_typed_confirmations_for_keys_need_a_terminal(monkeypatch, capsys):
-    monkeypatch.delenv("OCW_TEST_TYPED_CONFIRM", raising=False)
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: False)
+    monkeypatch.setenv("OCW_TEST_TYPED_CONFIRM", "1")      # no environment variable relaxes the rule (R2 MH1)
     monkeypatch.setattr("builtins.input", lambda prompt="": "ADD")               # piped input is not a terminal
     assert ocw_cli._confirm_from_terminal("Type ADD: ", "ADD") is False
     assert "terminal" in capsys.readouterr().err
-    monkeypatch.setenv("OCW_TEST_TYPED_CONFIRM", "1")
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: True)
     assert ocw_cli._confirm_from_terminal("Type ADD: ", "ADD") is True

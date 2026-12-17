@@ -7892,7 +7892,7 @@ def _storage_backups_dir():
     try:
         updater = os.environ.get("OCW_UPDATER_DIR") or ocw_backup.DEFAULT_UPDATER_DIR
         view, _seen = ocw_backup.backup_keys.load(os.path.join(updater, ocw_backup.backup_keys.FILE_NAME), None,
-                                                  int(os.environ.get("OCW_ROOT_UID", "0")), validate=False)
+                                                  ocw_backup.TRUSTED_ROOT_UID, validate=False)
         return view.destination if view.ok else None
     except Exception:  # noqa: BLE001
         return None
