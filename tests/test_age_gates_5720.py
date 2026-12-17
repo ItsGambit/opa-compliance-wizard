@@ -24,7 +24,8 @@ def _sources():
 
 
 def _tool(name, ver):
-    return os.path.join(REF, "bin", "%s-%s" % (name, ver), name)
+    family = name.split("-")[0]
+    return os.path.join(REF, "bin", "%s-%s" % (family, ver), name)
 
 
 def _run(argv, stdin=None, env=None, timeout=120):
