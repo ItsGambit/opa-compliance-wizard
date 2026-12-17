@@ -653,6 +653,7 @@ class Backups(object):
                        "stanzas": w.stanzas, "check_code": code}
                 self._add_bytes(tar, members, "backup-check.json", json.dumps(chk, sort_keys=True).encode("utf-8"), created)
                 _sqlite_copy(ctx.db_path, copy)
+                schema_version = _schema_of(copy)
                 self._add_path(tar, members, "archive/audit_store.db", copy, created)
                 os.unlink(copy)
                 if os.path.exists(ctx.audit_log_path):
@@ -671,7 +672,7 @@ class Backups(object):
                                 self._add_path(tar, members, "keyring/" + os.path.relpath(p, ctx.keyring_dir), p, created)
                 self._add_bytes(tar, members, "settings/restore.env", filtered_env(ctx.env), created)
                 manifest = {"format": 1, "ocw_version": ctx.version, "created_at": _iso(created), "server_name": ctx.server_name,
-                            "schema_version": None, "chain_heads": _safe(ctx.chain_heads), "members": members, "recipient_fingerprints": fps,
+                            "schema_version": schema_version, "chain_heads": _safe(ctx.chain_heads), "members": members, "recipient_fingerprints": fps,
                             "stanzas": w.stanzas, "not_included": NOT_INCLUDED}
                 self._add_bytes(tar, None, "backup-manifest.json", json.dumps(manifest, sort_keys=True).encode("utf-8"), created)
                 tar.close()
@@ -1029,6 +1030,21 @@ def _sqlite_copy(src, dst):
     if not res or res[0] != "ok":
         _unlink(dst)
         raise BackupError("error", "The archive copy failed SQLite's integrity check.", "integrity")
+
+
+def _schema_of(db_path):
+    """The archive's schema version (the newest migration applied), as an integer. The manifest records it so a restore can refuse a backup
+    from a newer release (R1 M5)."""
+    conn = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=30)
+    try:
+        v = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+    except sqlite3.Error:
+        v = None
+    finally:
+        conn.close()
+    if type(v) is not int:
+        raise BackupError("error", "The archive copy has no schema version.", "schema")
+    return v
 
 
 def _read_back(path):

@@ -40,6 +40,8 @@ class Env(object):
         self.db = os.path.join(self.data, "audit_store.db")
         import sqlite3
         c = sqlite3.connect(self.db)
+        c.execute("create table schema_migrations (version integer)")
+        c.execute("insert into schema_migrations values (19)")
         c.execute("create table t (x)")
         c.executemany("insert into t values (?)", [("row %d" % i,) for i in range(200)])
         c.commit()

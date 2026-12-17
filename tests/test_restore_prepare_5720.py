@@ -22,7 +22,7 @@ class RestoreEnv(tb.Env):
     def __init__(self, tmp):
         super().__init__(tmp)
         c = sqlite3.connect(self.db)
-        c.execute("create table schema_migrations (version integer)")
+        c.execute("delete from schema_migrations")
         c.execute("insert into schema_migrations values (?)", (rp.schema_max(),))
         c.execute("create table chain_heads (environment_id text, head_hash text)")
         c.executemany("insert into chain_heads values (?, ?)", sorted(HEADS.items()))
@@ -199,6 +199,23 @@ def _with_db(renv, fn):
         if m["name"] == "archive/audit_store.db":
             m["bytes"], m["sha256"] = len(data), hashlib.sha256(data).hexdigest()
     return _bad(renv, replace={"archive/audit_store.db": data, "backup-manifest.json": json.dumps(man).encode()})
+
+
+def _manifest_with(renv, **fields):
+    man = json.loads(tarfile.open(fileobj=io.BytesIO(renv.plain), mode="r:gz").extractfile("backup-manifest.json").read())
+    man.update(fields)
+    return _bad(renv, replace={"backup-manifest.json": json.dumps(man).encode()})
+
+
+def test_m5_manifest_records_the_schema_and_restore_refuses_newer_or_missing(renv):
+    man = json.loads(tarfile.open(fileobj=io.BytesIO(renv.plain), mode="r:gz").extractfile("backup-manifest.json").read())
+    assert type(man["schema_version"]) is int and man["schema_version"] == rp.schema_max()        # the real migration number, not null
+    with pytest.raises(rp.Refused) as e:
+        renv.run(from_tar=_manifest_with(renv, schema_version=rp.schema_max() + 1), sha256=renv.sha)
+    assert e.value.step == "schema" and "newer" in e.value.message and "5.72.0-test" in e.value.message and str(rp.schema_max() + 1) in e.value.message
+    with pytest.raises(rp.Refused) as e:
+        renv.run(from_tar=_manifest_with(renv, schema_version=None), sha256=renv.sha)            # made by a build before this fix
+    assert e.value.step == "schema" and "does not record" in e.value.message
 
 
 def test_newer_schema_chain_head_mismatch_and_damaged_archive_are_refused(renv):

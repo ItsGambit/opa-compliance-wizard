@@ -194,6 +194,13 @@ def check_members(got, manifest, check):
     """Every member's size and sha256 against the manifest, in both directions; the check file against the manifest."""
     if manifest.get("format") != FORMAT or check.get("format") != FORMAT:
         raise Refused("manifest", "This backup has a format this version of OCW does not know (format %r)." % manifest.get("format"))
+    sv = manifest.get("schema_version")
+    if sv is None or type(sv) is not int:
+        raise Refused("schema", "This backup's manifest does not record the archive's schema version (it was made by a build before 5.72.0 was finished), so OCW can't tell "
+                                "whether this install is new enough to read it. Make a new backup with the final 5.72.0 and restore that.")
+    if sv > schema_max():
+        need = manifest.get("ocw_version") or "the release that made it"
+        raise Refused("schema", "This backup's archive is at schema %d, newer than this install's %d. Restore into OCW %s or newer." % (sv, schema_max(), need))
     listed = manifest.get("members")
     if not isinstance(listed, list):
         raise Refused("manifest", "The manifest has no list of files.")
