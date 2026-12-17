@@ -264,8 +264,12 @@ environment you run them in; only the proxy settings (`https_proxy`, `http_proxy
 
 ### After upgrading to 5.71.0 or newer
 
-- **One small database change** (a table that records since when each later-added event type has been kept). A rollback to 5.70.0 is safe: it ignores the table.
-- **Administrator revocations are kept from the upgrade on.** In an archive that keeps every event type, the first start of 5.71.0 seals the revocation events it already holds. This moves that environment's chain head once. The updater accepts it, and packages built afterwards verify. For a period before the upgrade, having no revocation rows does not show that none happened.
+- **One small database change** (a table that records since when each later-added event type has been kept). A rollback to 5.70.0 or 5.69.0 keeps the
+  archive, its seals and evidence packages working: the updater's checks pass and packages built after the rollback verify. The older release
+  reports **degraded mode** with a critical `database.schema` self-check, because the database is one version newer than it knows; this is
+  expected and clears when you upgrade again.
+- **Administrator revocations are kept from the upgrade on.** In an archive that keeps every event type, the first start of 5.71.0 seals the revocation events it already holds. This moves that environment's chain head once. The updater accepts it, and packages built afterwards verify. That first start
+  takes longer on a large archive (about 4 minutes on a 3.5 GB lab archive); the updater waits for it. For a period before the upgrade, having no revocation rows does not show that none happened.
 - **The report formerly called Admin Privilege Grants is now Admin Privilege Grants and Revocations.** Its key and every link are unchanged.
 - **Evidence packages and report downloads.** A package carries one framework, new files and a relabelled coverage line; a 5.70.0 checking program still passes a 5.71.0 package. A report's "Export CSV and sheet (zip)" holds the same CSV as before with how it was produced. See [frameworks.md](frameworks.md) and [evidence-package.md](evidence-package.md).
 
