@@ -325,7 +325,7 @@ def read_identity(mode):
     return line
 
 
-def prepare(*, data_dir, env_file, sha256, from_tar=None, enc_path=None, identity=None, now=None):
+def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, identity=None, now=None):
     """Runs the whole staging. Returns the result dict. Raises Refused (the staging folder is already removed)."""
     now = time.time() if now is None else now
     if sha256 is not None and not SHA_RE.match(sha256):
