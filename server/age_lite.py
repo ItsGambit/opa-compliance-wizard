@@ -35,10 +35,10 @@ MAX_HEADER_BYTES = 256 * 1024
 MAX_LINE_BYTES = 16 * 1024
 
 # What a person is told (ADR-004 section 4.2). `{verb}` is "add" on the server and "paste" on the page.
-MSG_X25519 = ("This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer "
-              "(`age-keygen`), or age 1.3 with `age-keygen -pq`, and {verb} its public half (it starts with age1pq1).")
+MSG_X25519 = ("This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer, "
+              "or with age 1.3 and the -pq option, and {verb} its public half (it starts with age1pq1).")
 MSG_SSH = "This is an SSH key. OCW backups use age post-quantum keys only (they start with age1pq1)."
-MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that `age-keygen -y` prints."
+MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that age-keygen -y prints."
 MSG_NOT_USABLE = "Not usable: not a valid post-quantum key"
 MSG_TOO_MANY = "The server holds the most backup keys it allows ({n}). Remove one on the server first."
 

@@ -1250,7 +1250,7 @@ def _bk_read_text_arg(a):
             return None
         lines = [l for l in raw.split("\n") if l.strip()]
         if len(lines) != 1:
-            print("refused: the key file must hold the one public key line that `age-keygen -y` prints.", file=sys.stderr)
+            print("refused: the key file must hold the one public key line that age-keygen -y prints.", file=sys.stderr)
             return None
         return lines[0].rstrip("\r")
     return a.recipient
@@ -1311,7 +1311,7 @@ def cmd_backup_key(a, cfg, host):
         print("Fingerprint: %s" % bk.fingerprint_groups(fp))
         print("Label:       %s" % a.label)
         print("Compare this fingerprint with the one you computed yourself on the computer that holds the private key "
-              "(`age-keygen -y backup-key.txt | tr -d '\\n' | sha256sum`). Type ADD only if they match.")
+              "(run: age-keygen -y backup-key.txt | tr -d '\\n' | sha256sum). Type ADD only if they match.")
         if not _confirm_from_terminal("Type ADD to continue: ", "ADD"):
             print("not added", file=sys.stderr)
             return EXIT_REFUSED

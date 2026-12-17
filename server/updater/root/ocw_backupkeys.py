@@ -33,10 +33,10 @@ FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}\Z")
 FORBIDDEN_DESTINATIONS = ("/etc", "/opt/opa-compliance-wizard", "/proc", "/sys", "/dev", "/boot", "/run")
 
 # The same sentences as server/age_lite.py (a test keeps them equal).
-MSG_X25519 = ("This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer "
-              "(`age-keygen`), or age 1.3 with `age-keygen -pq`, and {verb} its public half (it starts with age1pq1).")
+MSG_X25519 = ("This is an older age key (X25519). OCW backups use post-quantum keys only. Make a new key with age 1.4 or newer, "
+              "or with age 1.3 and the -pq option, and {verb} its public half (it starts with age1pq1).")
 MSG_SSH = "This is an SSH key. OCW backups use age post-quantum keys only (they start with age1pq1)."
-MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that `age-keygen -y` prints."
+MSG_MALFORMED = "This doesn't look like a complete age post-quantum public key. Copy the whole line that age-keygen -y prints."
 MSG_TOO_MANY = "The server holds the most backup keys it allows (%d). Remove one on the server first." % MAX_KEYS
 
 
