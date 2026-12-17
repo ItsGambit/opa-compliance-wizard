@@ -451,15 +451,15 @@ readable only with a backup key. The storage can still delete or replace the fil
 
 **Making a backup key** (on your own computer, never on the server). You need age 1.3.0 or newer, or rage 0.13.0 or newer. Debian and Ubuntu
 packages are older (Debian 13 ships age 1.2.1, Ubuntu 24.04 ships 1.1.1), so download a release from the age project's GitHub releases page
-(`https://github.com/FiloSottile/age/releases`, signed release binaries) or rage's (`https://github.com/str4d/rage/releases`), and check its sha256 against the
-value on the release page. Then, with `age --version` showing 1.3.0 or newer:
+(`https://github.com/FiloSottile/age/releases`) or rage's (`https://github.com/str4d/rage/releases`), and compare its sha256 with the value on the release page (the
+release page is the only check this guide can point you to). Then, with `age --version` showing 1.3.0 or newer:
 
 ```bash
 age-keygen -o backup-key.txt          # age 1.4.0 or newer: a post-quantum key is the default
 age-keygen -pq -o backup-key.txt      # age 1.3.x: -pq asks for it
 rage-keygen -o backup-key.txt         # rage 0.13.0 or newer
-age-keygen -y backup-key.txt > key.pub
-age-keygen -y backup-key.txt | tr -d '\n' | sha256sum
+age-keygen -y backup-key.txt > key.pub               # with rage: rage-keygen -y backup-key.txt > key.pub
+age-keygen -y backup-key.txt | tr -d '\n' | sha256sum        # macOS: ... | tr -d '\n' | shasum -a 256
 ```
 
 Run the one command that matches your tool. `backup-key.txt` is the private key: keep it where only the people who are allowed to open backups can reach it. `key.pub` is the public half
@@ -491,7 +491,8 @@ always check a file's sha256 against the Backup made notice before you open it. 
 macOS, and takes the code it prints). On Linux: `age -d -i backup-key.txt <file> | tar -xzOf - backup-check.json`.
 
 **Taking a backup by hand (fallback).** Use it only when OCW's own backups are not set up. The commands below make plain files, so encrypt the
-folder with a public key before it leaves the server (the last command; it needs age on the server) and delete the plain files. `sqlite3` is the
+folder with a public key before it leaves the server (the last command; it needs age on the server) and delete the plain files. The last command removes the
+plain files only when the encryption finished and left a file. `sqlite3` is the
 command-line tool (`sudo apt-get install sqlite3`) and `ocw` the application account. The database is copied as the application account so
 SQLite's `-wal` and `-shm` files keep their owner:
 
@@ -503,7 +504,7 @@ sudo tar -C /var/lib/opa-compliance-wizard -czpf "$B/data-files.tar.gz" \
   --exclude=./upgrade --exclude=./packages --exclude=./audit_store.db --exclude='./audit_store.db-*' --exclude=./.audit_log.jsonl.lock .
 sudo tar -czpf "$B/etc-files.tar.gz" /etc/opa-compliance-wizard.env /etc/opa-secrets-wizard-session.key \
   /etc/nginx/sites-available/opa-secrets-wizard /etc/nginx/ssl/opa-secrets-wizard.crt /etc/nginx/ssl/opa-secrets-wizard.key
-sudo sh -c 'tar -C "$1" -cf - . | age -R key.pub -o "$1.tar.age" && rm -r "$1"' _ "$B"
+sudo bash -c 'set -eo pipefail; tar -C "$1" -cf - . | age -R "$2" -o "$1.tar.age"; test -s "$1.tar.age"; rm -r "$1"' _ "$B" key.pub
 ```
 
 The second command is SQLite's online backup, which can run while the app is running (`VACUUM INTO '<file>'` makes a compacted copy instead). The first `tar` takes
@@ -525,19 +526,23 @@ folder, checks it and prints the remaining steps.
    The check comes first: if the file's sha256 is not the one you wrote down, `sha256sum` says so and nothing is decrypted. The private key stays on your computer and the
    plain tar crosses the ssh connection only. The server sees only the tar, so it records the sha256 as stated by you.
    - If `sudo` on the new server asks for a password, the pipe cannot carry it. Use two sessions instead. In the first, an ordinary ssh session, run `sudo ocw-updater restore-prepare --from-pipe --sha256 <sha256>`:
-     it prints the name of a named pipe and waits. In the second, on your own computer, run the same one-liner with the last part replaced by `ssh admin@new-server 'cat > <the pipe>'`.
-   - Second choice: copy the encrypted file to the server and run `sudo ocw-updater restore-prepare <file> --identity-from-tty --sha256 <sha256>`. You type the private key with echo off. It is held in memory and never written, but it has been on the server, so **treat that key as exposed** afterwards (see below).
+     it prints the name of a named pipe and waits. The pipe belongs to the account that ran `sudo` (its folder stays root's), so the second session's `cat >` can write to it. In the second, on your own computer, run the same one-liner with the last part replaced by `ssh admin@new-server 'cat > <the pipe>'`.
+     If the one-liner stops before it opens the pipe (for example because the sha256 does not match), press Ctrl-C in the first session.
+   - Second choice: copy the encrypted file to a folder the application account can read (for example `/var/tmp`; the file is encrypted) and run `sudo ocw-updater restore-prepare /var/tmp/<file> --identity-from-tty --sha256 <sha256>`. `--sha256` is required: the server hashes the file first, stops if it differs, and only then asks for the key. You type the private key with echo off. It is held in memory and never written, but it has been on the server, so **treat that key as exposed** afterwards (see below).
 4. **Read what it printed.** It checks every file against the manifest, runs `PRAGMA integrity_check`, compares the archive's chain heads with the manifest's and prints them,
    refuses an archive newer than this release, merges the settings and prints the exact remaining steps. Any failure removes the staging folder and says which step failed.
    It also opens the staged keyring, read-only, with the password from the backup's settings, in a throwaway session of the keyring daemon on a copy of the files,
    and prints how many entries it holds (no names, no values). A wrong password or a damaged keyring stops it and removes the staging folder. If the keyring
    daemon is not installed on the machine it says the keyring was not opened; step 6 checks it then.
-5. **Finish the restore** with the steps it printed: stop the services, put the current archive and keyring aside, copy the staged files in with their owner and modes, put `merged.env` in place
-   (it keeps this server's own proxy secret, internal secret and session keys and takes the keyring password and the non-secret settings from the backup), start the services.
+5. **Finish the restore** with the commands it printed, in order. Each is one line you can paste (it runs as root through `sudo`): stop the services; move only the files the restore replaces
+   (the archive with its `-wal` and `-shm` files, the data files the backup holds, the keyring files) aside, each kept beside its place with the time added to its name; copy the staged files in
+   with the application account as owner (files 0600, folders 0700); put `merged.env` in place (the old settings file is kept beside it; it keeps this server's own proxy secret, internal secret,
+   session keys and sign-in mode, and takes the keyring password and the non-secret settings from the backup, each checked against the pattern for its name); start the services and ask `/healthz`.
+   The application account's home folder is not moved.
 6. **Check it.** `curl -s https://<your-host>/healthz` answers `"status": "ok"` (a keyring that does not open shows here). In the app run **Sync now** on an environment and an integrity check, and compare each `head_hash` with the chain heads `restore-prepare` printed.
-7. **If this server has a different name, set `DASHBOARD_ORIGIN`** in the settings file to this server's address before you start the service. The merged settings carry the value from the backup, and `restore-prepare` lists it under "different from this server's".
+7. **If this server has a different name, set `DASHBOARD_ORIGIN`** in the settings file to this server's address before you start the service (the printed steps have the command; run it before the start step). The merged settings carry the value from the backup, and `restore-prepare` lists it under "different from this server's".
 8. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
-9. Record the drill in Settings > Backups. Remove the staging folder (`sudo rm -rf <the folder it printed>`) and `/root/ocw-before-restore` once you are satisfied.
+9. Record the drill in Settings > Backups. When you are satisfied, run the last printed step: it removes the staging folder and the files kept aside (`*.before-restore-<time>`).
 
 **What a restore does not bring back.** The schedule (on or off, and its time), the checked state of every backup key and the check codes stay on the server that made them, in a file that is in no backup. After a restore the schedule is off and every key waits for its check again, so re-check each key before you rely on backups. Where retention is concerned, "keep N" means the newest N UTC days: the newest backup of each day is that day's restore point, and other backups made the same day are removed once they are 24 hours old. **Back up now** from the web runs 3 times per UTC day.
 
@@ -545,10 +550,17 @@ Okta and OPA tokens in a backup can have expired or been rotated, so enter them 
 90-day System Log window cannot be fetched again: that gap stays.
 
 **A lost key.** If one key is lost and another is not, add a new key (above), check it, then remove the lost one: `sudo ocw-updater backup-key remove <fingerprint>`. Older backups still open with the keys they were made for. If every key
-that opens a backup is lost, that backup cannot be opened by anyone; make a new key and let the next backup be encrypted to it.
+that opens a backup is lost, that backup cannot be opened by anyone; make a new key and let the next backup be encrypted to it. A key lost where someone else can find it is an exposed key: follow the next section.
 
-**An exposed key.** If a private key was copied, typed on a server or seen by someone who should not have it, treat every backup made for it as readable by that person, including the credentials inside. Add a new key and check it, remove the exposed one,
-rotate the Okta and OPA credentials the backups held, and delete or move the old backups that the exposed key opens (`sudo ocw-updater backup delete --key <fingerprint>`; copies outside the server are yours to deal with).
+**An exposed key.** If a private key was copied, typed on a server or seen by someone who should not have it, every backup made for it is readable by that person, including the credentials inside. Do these in this order, so a restore point always exists:
+
+1. Make a new key (above) and add it: `sudo ocw-updater backup-key add --file key.pub --label TEXT`. Check it in Settings > Backups.
+2. In Settings > Backups choose **Back up now** and wait for the **Backup made** notice. Confirm that its fingerprints include the new key. Until this backup exists, do not delete anything.
+3. Remove the exposed key: `sudo ocw-updater backup-key remove <fingerprint>`.
+4. Rotate the Okta and OPA credentials the backups held, and the keyring password if it was in a backup.
+5. Only then delete the old backups that the exposed key opens: `sudo ocw-updater backup delete --key <fingerprint>`. This removes those restore points for every key, not only the exposed one, which is why step 2 comes first. It skips files that are not in the index and says so.
+
+Copies of those backups outside the server stay readable with the exposed key and cannot be made safe again: delete them where you can. The people's names and e-mail addresses in the archive cannot be rotated, so treat them as disclosed and follow your own incident process.
 
 **Restoring a hand-made backup.** Do it once on a spare server before you need it. Restore into the same
 release or a newer one: the app migrates the database forward when it starts. (Restoring into an older
