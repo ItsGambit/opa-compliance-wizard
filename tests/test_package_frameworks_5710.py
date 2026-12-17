@@ -243,5 +243,5 @@ def test_the_packages_shipped_texts_make_no_claims_and_no_hedges(store, tmp_path
         files, _ = read_zip(dest)
         for name in ("README-FOR-AUDITORS.txt", "cover-sheet.html", "change-history/README.txt"):
             text = files[name].decode()
-            for pat in (cp.CLAIM_WORDS, cp.NEW_PHRASES):
+            for pat in (cp.CLAIM_WORDS, cp.NEW_PHRASES, cp.GUESS_WORDS):
                 assert not pat.search(text), (fw, name, pat.search(text).group(0))

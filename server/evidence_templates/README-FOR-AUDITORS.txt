@@ -116,7 +116,7 @@ memory per million events in the package.
           program; (c) conveniences: the copy inside this package
           (tools/verify_evidence_package.py) and the value on the cover sheet.
           The copy and the cover-sheet value came from the same place as
-          this package, so they prove nothing about themselves. Compute the
+          this package, so they show nothing about themselves. Compute the
           sha256 of the file you will run and compare it with value (a):
             Linux:    sha256sum verify_evidence_package.py
             macOS:    shasum -a 256 verify_evidence_package.py

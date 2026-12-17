@@ -267,7 +267,7 @@ def _coverage_text(summary, gaps_acknowledged):
     ]
     if c[core.DAY_NOT_COVERED]:
         lines.append(_wrap("Gap days: the archive has no record that these days were read from the source system. "
-                           "Events may have happened on them and be missing from this package."))
+                           "Events can have happened on them and be missing from this package."))
         lines.append(_wrap(_ranges_text([tuple(r) for r in summary["gap_ranges"]], MAX_RANGES_SHOWN), "  "))
         lines.append(_wrap("The person who built this package was shown these days and confirmed that the package should be built "
                            "with them." if gaps_acknowledged else "These days were not acknowledged."))
@@ -540,7 +540,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "ITEM_WORD": fw["item_word"],
             }
             c = summary["counts"]
-            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". Events may have happened on them and be missing. "
+            gap_text = ("Gap days (not covered): " + _ranges_text([tuple(r) for r in summary["gap_ranges"]]) + ". Events can have happened on them and be missing. "
                         + ("The builder confirmed the package should be built with them." if gaps_acknowledged else "")) if c[core.DAY_NOT_COVERED] else "No gap days."
             cover = _fill(_template("cover-sheet.html"), {
                 **tokens, "DAYS_TOTAL": summary["days"], "COVERAGE_PCT": summary["coverage_pct"], "DAYS_READ": summary["covered_days"],
