@@ -293,51 +293,107 @@ def _event_types_for_report(report_key):
 
 CONTROL_CATALOGUE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "server", "control_catalogue.json")
 _CONTROL_CATALOGUE = None
+_CONTROL_CATALOGUE_ERROR = None
+_catalogue_logged = False
 
 
 def load_control_catalogue(path=None):
     """5.53.0: the control catalogue (framework mappings, methodology notes and known limits per report) is versioned data
-    in server/control_catalogue.json, not code. Cached after the first read of the default file."""
-    global _CONTROL_CATALOGUE
-    if path is None and _CONTROL_CATALOGUE is not None:
-        return _CONTROL_CATALOGUE
-    with open(path or CONTROL_CATALOGUE_PATH, encoding="utf-8") as fh:
-        data = json.load(fh)
+    in server/control_catalogue.json, not code. 5.71.0: format 2, checked as a whole by control_catalogue.validate() the first time it is
+    read. Cached after the first read of the default file, a failed check included. A catalogue that fails raises
+    control_catalogue.CatalogueError, which the routes that need it answer with its named message; the server keeps running."""
+    global _CONTROL_CATALOGUE, _CONTROL_CATALOGUE_ERROR, _catalogue_logged
+    import control_catalogue
+    if path is None:
+        if _CONTROL_CATALOGUE_ERROR is not None:
+            raise _CONTROL_CATALOGUE_ERROR
+        if _CONTROL_CATALOGUE is not None:
+            return _CONTROL_CATALOGUE
+    try:
+        with open(path or CONTROL_CATALOGUE_PATH, encoding="utf-8") as fh:
+            data = json.load(fh)
+        control_catalogue.validate(data, list(COMPLIANCE_REPORTS))
+    except (OSError, ValueError) as exc:   # a missing or unreadable file, or text that is not JSON, is a failed check too
+        err = control_catalogue.CatalogueError(f"the file cannot be read ({type(exc).__name__})")
+        if path is None:
+            _CONTROL_CATALOGUE_ERROR = err
+        _log_catalogue_failure(err)
+        raise err from None
+    except control_catalogue.CatalogueError as err:
+        if path is None:
+            _CONTROL_CATALOGUE_ERROR = err
+        _log_catalogue_failure(err)
+        raise
     if path is None:
         _CONTROL_CATALOGUE = data
     return data
+
+
+def _log_catalogue_failure(err):
+    """Logged once at ERROR, so System health shows it; never raises."""
+    global _catalogue_logged
+    if _catalogue_logged:
+        return
+    _catalogue_logged = True
+    try:
+        import create_secret_folders
+        create_secret_folders.log_event("ERROR", "catalogue", "op.error", err.message())
+    except Exception:
+        pass
+
+
+def catalogue_error():
+    """The named CatalogueError when the shipped catalogue fails its check, else None. Never raises."""
+    try:
+        load_control_catalogue()
+    except Exception as exc:
+        import control_catalogue
+        return exc if isinstance(exc, control_catalogue.CatalogueError) else control_catalogue.CatalogueError("the catalogue cannot be loaded")
+    return None
 
 
 def report_catalogue_entry(report_key):
     return load_control_catalogue()["reports"][report_key]
 
 
-def report_controls(report_key):
-    """The report's mapped controls, in catalogue order ([{framework, id, status}, ...])."""
-    return list(report_catalogue_entry(report_key)["controls"])
+def report_controls(report_key, framework=None):
+    """The report's mappings, in catalogue order (every framework, SOC 2 first), or those of one framework."""
+    return [c for c in report_catalogue_entry(report_key)["controls"] if framework in (None, c["framework"])]
+
+
+def report_not_mapped(report_key):
+    return list(report_catalogue_entry(report_key).get("not_mapped", []))
 
 
 def report_control(report_key):
-    """Coarse grouping ('CC6', 'CC7', 'CC8') derived from the first mapped control ('CC6.1' -> 'CC6')."""
-    return report_controls(report_key)[0]["id"].split(".")[0]
+    """Coarse grouping ('CC6', 'CC7', 'CC8') derived from the first SOC 2 mapping ('CC6.1' -> 'CC6')."""
+    return report_controls(report_key, "soc2")[0]["id"].split(".")[0]
 
 
 def report_mapping_status(report_key):
-    """'proposed' unless every mapped control is auditor-reviewed. Nothing is auditor-reviewed in 5.53.0."""
+    """'proposed' unless every mapping is auditor-reviewed. Nothing is auditor-reviewed."""
     statuses = {c["status"] for c in report_controls(report_key)}
     return "auditor-reviewed" if statuses == {"auditor-reviewed"} else "proposed"
 
 
 def list_reports():
-    """Returns every report definition plus its derived event_types list, its mapped controls and mapping status
-    -- the frontend's report picker renders directly from this, grouped by `control` (derived from the first
-    mapped control)."""
+    """Returns every report definition plus its derived event_types list, its mappings (all three frameworks, with relation, rationale and limits),
+    the frameworks it is not mapped under and why, and the mapping status -- the frontend's report picker renders directly from this, grouped by
+    `control` (the coarse SOC 2 family)."""
     return [
         {"key": key, "event_types": _event_types_for_report(key), **meta,
-         "control": report_control(key), "controls": report_controls(key), "mapping_status": report_mapping_status(key),
+         "control": report_control(key), "controls": report_controls(key), "not_mapped": report_not_mapped(key), "mapping_status": report_mapping_status(key),
          "methodology": report_catalogue_entry(key)["methodology"], "known_limits": list(report_catalogue_entry(key)["known_limits"])}
         for key, meta in COMPLIANCE_REPORTS.items()
     ]
+
+
+def list_frameworks():
+    """The three frameworks (items in catalogue order, areas, notes), the fixed texts and the framework-level evidence."""
+    import control_catalogue
+    data = load_control_catalogue()
+    return {"version": data["version"], "texts": dict(data["texts"]), "frameworks": control_catalogue.framework_summaries(data),
+            "framework_evidence": [dict(e) for e in data["framework_evidence"]]}
 
 
 def _audit_db_path():
