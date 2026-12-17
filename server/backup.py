@@ -63,7 +63,8 @@ NOT_INCLUDED = ["session keys and every login gate's session key", "NGINX_PROXY_
 REASONS = {"pq_unavailable": "this server's cryptography library can't make post-quantum backups", "keys_file_refused": "the backup key file can't be trusted",
            "no_checked_key": "no backup key has passed its check", "no_space": "there is not enough free space", "readback_failed": "the file written did not read back whole",
            "busy": "a sync, an evidence build or an upgrade was running", "destination": "the backup folder can't be used", "paused": "backups are paused",
-           "error": "an unexpected error stopped it", "running": "a backup was already running"}
+           "error": "an unexpected error stopped it", "state_unreadable": "the backup settings file on the server could not be read",
+           "secret_unreadable": "the backup check secret could not be read", "running": "a backup was already running"}
 
 _running = threading.Lock()
 _running_flag = [False]
@@ -220,7 +221,7 @@ class Backups(object):
     def default_state(self):
         return {"schema": 1, "schedule": {"on": False, "time": "02:00"}, "schedule_off": None, "checks": {}, "real_check_codes": {}, "real_checks": {},
                 "keys_seen": {}, "restore_test": None, "last_run": None, "last_success": None, "first_backup_at": None, "notice_off": [],
-                "changes": [], "stop_handled": 0, "manual_runs": []}
+                "changes": [], "stop_handled": 0, "manual_runs": [], "state_lost": None}
 
     def state(self):
         with self._lock:
@@ -228,16 +229,43 @@ class Backups(object):
                 self._st = self.default_state()
                 try:
                     with open(self.state_path, "rb") as fh:
-                        data = json.loads(fh.read(4 << 20).decode("utf-8"))
-                    if isinstance(data, dict) and data.get("schema") == 1:
-                        self._st.update({k: v for k, v in data.items() if k in self._st})
-                except (OSError, ValueError):
-                    pass
+                        raw = fh.read(4 << 20)
+                except FileNotFoundError:
+                    return self._st                      # a first run: the only case that starts from defaults silently
+                except OSError as exc:
+                    self._state_lost("it could not be read (%s)" % type(exc).__name__)
+                    return self._st
+                try:
+                    data = json.loads(raw.decode("utf-8"))
+                    if not isinstance(data, dict) or data.get("schema") != 1:
+                        raise ValueError("shape")
+                except ValueError:
+                    self._state_lost("it is damaged or not in the form this version writes")
+                    return self._st
+                self._st.update({k: v for k, v in data.items() if k in self._st})
             return self._st
+
+    def _state_lost(self, why):
+        """R1 M6: an unreadable or malformed app state file is never replaced by defaults without a trace. The file is kept aside, backups pause
+        (until an administrator turns the schedule on again after checking their keys), health shows an error and one alert goes out."""
+        kept = "%s.bad-%s" % (STATE_FILE, datetime.fromtimestamp(self.ctx.clock(), timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        try:
+            os.replace(self.state_path, os.path.join(self.ctx.data_dir, kept))
+        except OSError:
+            kept = None
+            self._no_save = True                         # could not move it aside: never write over it
+        self._st["state_lost"] = {"at": _iso(self.ctx.clock()), "kept_as": kept, "why": why}
+        self.ctx.audit("backup.state_unreadable", {"why": why, "kept_as": kept})
+        self.ctx.notify("Backups are paused: the backup settings file on the server %s. It was kept%s. Check it, then turn scheduled backups on again in Settings > Backups."
+                        % (why, (" as " + kept) if kept else " where it is"), "Critical", "backup.state_unreadable", why, False)
+
+    _no_save = False
 
     def save(self):
         with self._lock:
             st = self.state()
+            if self._no_save:
+                return
             _atomic_write(self.state_path, json.dumps(st, sort_keys=True).encode("utf-8"))
             self._export_for_root()
 
@@ -257,20 +285,28 @@ class Backups(object):
         path = os.path.join(self.ctx.data_dir, CHECK_KEY_FILE)
         try:
             fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-            try:
-                raw = os.read(fd, 64)
-            finally:
-                os.close(fd)
-            if len(raw) == 32:
-                return raw
-        except OSError:
-            pass
-        raw = secrets.token_bytes(32)
-        _atomic_write(path, raw)
+        except FileNotFoundError:
+            raw = secrets.token_bytes(32)                # only "absent" on first use makes a new secret (R1 M6)
+            _atomic_write(path, raw)
+            return raw
+        except OSError as exc:
+            raise BackupError("secret_unreadable", "The backup check secret can't be opened (%s). Nothing was changed." % type(exc).__name__)
+        try:
+            raw = os.read(fd, 64)
+        except OSError as exc:
+            raise BackupError("secret_unreadable", "The backup check secret can't be read (%s). Nothing was changed." % type(exc).__name__)
+        finally:
+            os.close(fd)
+        if len(raw) != 32:
+            raise BackupError("secret_unreadable", "The backup check secret file is damaged. It was not replaced.")
         return raw
 
     def _mac(self, salt, code):
-        return hmac.new(self.check_secret(), salt + b"\x00" + code.encode("ascii"), hashlib.sha256).hexdigest()
+        try:
+            secret = self.check_secret()
+        except BackupError as exc:
+            raise Refused(str(exc), 409, exc.reason)
+        return hmac.new(secret, salt + b"\x00" + code.encode("ascii"), hashlib.sha256).hexdigest()
 
     # ------------------------------------------------------------------------------------------------ root's file
     def refresh_keys(self):
@@ -476,6 +512,9 @@ class Backups(object):
                     raise Refused("Scheduled backups need at least one checked backup key. Check a key first.", 409, "no_checked_key")
                 st["schedule"] = {"on": True, "time": time_text or "02:00"}
                 st["schedule_off"] = None
+                if st["state_lost"]:
+                    self.ctx.audit("backup.state_unreadable_acknowledged", {"kept_as": st["state_lost"].get("kept_as")}, actor_email)
+                    st["state_lost"] = None
                 self.ctx.audit("backup.settings_changed", {"schedule": "on", "time": st["schedule"]["time"], **_sv(via_step_up)}, actor_email)
             elif st["schedule"]["on"]:
                 st["schedule"] = {"on": False, "time": st["schedule"]["time"]}
@@ -616,6 +655,9 @@ class Backups(object):
     def _run(self, trigger, t0):
         ctx = self.ctx
         age_lite.probe()
+        if self.state()["state_lost"]:
+            raise BackupError("state_unreadable", None, "state")
+        self.check_secret()
         view = self.refresh_keys()
         if not view.ok:
             raise BackupError("keys_file_refused", "The backup key file can't be trusted: %s" % view.reason_text, "keys_file")
@@ -794,7 +836,7 @@ class Backups(object):
         view = self.refresh_keys()
         st = self.state()
         self._export_if_changed()
-        if not st["schedule"]["on"] or not view.ok or is_running():
+        if not st["schedule"]["on"] or not view.ok or is_running() or st["state_lost"]:
             return False
         hh, mm = (int(x) for x in st["schedule"]["time"].split(":"))
         if (now_utc.hour, now_utc.minute) < (hh, mm):
@@ -860,10 +902,14 @@ class Backups(object):
 
         def add(key, state, reading, todo=None):
             head = key.split(".")[0]
-            label = {"setup": "Backups", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
+            label = {"setup": "Backups", "state": "Backup settings file", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
                      "missed": "Backup schedule", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
                      "keep_lowered": "Backups kept", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
             out.append({"key": "%s.%s" % (K, key), "label": label, "state": state, "reading": reading, "what_to_do": todo})
+        if st["state_lost"]:
+            sl = st["state_lost"]
+            add("state", "critical", "The backup settings file on the server %s. Backups are paused. It was kept%s." % (sl.get("why"), (" as " + sl["kept_as"]) if sl.get("kept_as") else " where it is"),
+                "Check the kept file, then turn scheduled backups on again in Settings > Backups after checking your keys.")
         if not v.ok:
             if v.reason == "missing":
                 if self.updater_state() == "old":

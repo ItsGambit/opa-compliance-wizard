@@ -751,3 +751,87 @@ def test_m4_alert_texts_carry_no_login_email_or_folder_path(env):
     texts = " ".join(n[0] for n in env.notices)
     assert "folder" in texts and "newfolder" in texts and "cli:admin" not in texts and "someone@example.com" not in texts and env.tmp not in texts
     assert all(n[3] is False for n in env.notices)
+
+
+def test_m6_unreadable_or_malformed_state_pauses_backups_and_is_kept_aside(env):
+    seed = env.add_key()
+    env.check(seed)
+    env.b.set_schedule(True, "02:00", "admin@example.com")
+    assert env.b.run_backup("manual")["ok"]
+    path = env.b.state_path
+    for label, body in (("garbage", b"{not json"), ("wrong shape", b'["x"]'), ("future schema", b'{"schema": 2}')):
+        with open(path, "wb") as fh:
+            fh.write(body)
+        env.events.clear()
+        env.notices.clear()
+        b2 = backup.Backups(env.ctx)                                              # a fresh process reads the damaged file
+        st = b2.state()
+        assert st["state_lost"] and st["state_lost"]["kept_as"], label
+        kept = os.path.join(env.data, st["state_lost"]["kept_as"])
+        assert open(kept, "rb").read() == body and not os.path.exists(path), label       # kept aside, not replaced by defaults
+        assert "backup.state_unreadable" in [a for a, _d in env.events] and [n for n in env.notices if n[2] == "backup.state_unreadable" and n[1] == "Critical"], label
+        res = b2.run_backup("manual")
+        assert not res["ok"] and res["reason"] == "state_unreadable", label
+        assert b2.tick() is False
+        health = [i for i in b2.health_items() if i["key"] == "storage.backups.state"]
+        assert health and health[0]["state"] == "critical", label
+        # the pause lasts a restart: the new state file carries the flag
+        b2.save()
+        assert backup.Backups(env.ctx).state()["state_lost"], label
+        os.unlink(path)
+        for f in os.listdir(env.data):
+            if f.startswith("backup-app-state.json.bad"):
+                os.unlink(os.path.join(env.data, f))
+    # an administrator turns the schedule on again after checking the keys: the pause ends and is audited
+    with open(env.b.state_path, "wb") as fh:
+        fh.write(b"{bad")
+    b4 = backup.Backups(env.ctx)
+    assert b4.state()["state_lost"]
+    seed2 = env.add_key("again")
+    fp2 = al.fingerprint(al.recipient_from_seed(seed2))
+    _n, data = b4.make_challenge(fp2)
+    b4.confirm_key(fp2, al.decrypt_bytes(data, [seed2], strict=True).decode().strip())
+    b4.set_schedule(True, "02:00", "admin@example.com")
+    assert b4.state()["state_lost"] is None and "backup.state_unreadable_acknowledged" in env.actions()
+
+
+def test_m6_a_first_run_is_silent_and_the_check_secret_is_never_regenerated_on_a_read_error(env):
+    assert env.b.state()["state_lost"] is None and not env.notices                  # no file: a first run, defaults, no alert
+    secret = env.b.check_secret()
+    assert len(secret) == 32 and env.b.check_secret() == secret
+    path = os.path.join(env.data, backup.CHECK_KEY_FILE)
+    good = open(path, "rb").read()
+    real = path + ".real"
+    os.rename(path, real)
+    os.symlink(real, path)                                                          # O_NOFOLLOW makes the open fail with an OSError that is not "absent"
+    with pytest.raises(backup.BackupError) as e:
+        env.b.check_secret()
+    assert e.value.reason == "secret_unreadable" and os.path.islink(path) and open(real, "rb").read() == good
+    os.unlink(path)
+    os.rename(real, path)
+    open(path, "wb").write(b"short")                                                # damaged: refused, not replaced
+    with pytest.raises(backup.BackupError):
+        env.b.check_secret()
+    assert open(path, "rb").read() == b"short"
+    env.add_key()
+    with pytest.raises(backup.Refused) as e:
+        env.b.make_challenge(al.fingerprint(env.b.refresh_keys().keys[0]["recipient"]))
+    assert e.value.reason == "secret_unreadable" and open(path, "rb").read() == b"short"
+    assert env.b.run_backup("manual")["reason"] in ("secret_unreadable", "no_checked_key")
+    os.unlink(path)
+    assert len(env.b.check_secret()) == 32                                         # only "absent" makes a new one
+
+
+def test_state_and_check_secret_are_in_no_backup_member(env):
+    seed = env.add_key()
+    env.check(seed)
+    assert env.b.run_backup("manual")["ok"]
+    env.b.save()
+    assert os.path.exists(os.path.join(env.data, "backup-app-state.json")) and os.path.exists(os.path.join(env.data, "backup-check.key"))
+    plain = al.decrypt_bytes(open(os.path.join(env.dest, env.names()[0]), "rb").read(), [seed], strict=True)
+    with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as t:
+        names = t.getnames()
+        blobs = [t.extractfile(m).read() for m in t.getmembers() if m.isfile()]
+    assert names and not [n for n in names if "backup-app-state" in n or "backup-check.key" in n or "backup-keys" in n]
+    secret = open(os.path.join(env.data, "backup-check.key"), "rb").read()
+    assert not [b for b in blobs if secret in b]

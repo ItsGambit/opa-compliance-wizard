@@ -73,8 +73,8 @@ def _nothing_secret_outside_the_app_state(m):
     for root in (m.dest, str(m.data / "upgrade")):
         for dp, _d, fs in os.walk(root):
             for f in fs:
-                if f == "backup-check.key":
-                    raise AssertionError("backup-check.key found in %s" % dp)
+                if f in ("backup-check.key", "backup-app-state.json") or f.startswith("backup-app-state.json."):
+                    raise AssertionError("%s found in %s" % (f, dp))
                 blob = open(os.path.join(dp, f), "rb").read()
                 assert CHECK_SECRET not in blob and CODE.encode() not in blob, os.path.join(dp, f)
 
@@ -117,5 +117,5 @@ def test_the_pre_upgrade_copies_never_hold_check_material(machine):
     assert m.updater().apply(m.request("5.72.0", correlation_id="upg-bb720004")) == "completed"
     up = str(m.data / "upgrade")
     found = [os.path.join(dp, f) for dp, _d, fs in os.walk(up) for f in fs]
-    assert not [p for p in found if "backup-check" in p or "backup-keys" in p or p.endswith(".age")]
+    assert not [p for p in found if "backup-check" in p or "backup-keys" in p or "backup-app-state" in p or p.endswith(".age")]
     _nothing_secret_outside_the_app_state(m)
