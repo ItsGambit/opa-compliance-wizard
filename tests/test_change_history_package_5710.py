@@ -49,7 +49,7 @@ def test_every_change_seen_in_the_period_is_listed_with_no_cap_and_in_seen_order
 def test_a_change_outside_the_period_is_not_listed(db):
     _history()
     files = _collect(_period("2026-12-03", "2026-12-03"))
-    assert files.changes == 2                                                 # the two changes seen on 3 December
+    assert files.changes == 3                                                 # the three changes seen on 3 December (two policies, one app)
     files.close()
 
 
@@ -127,7 +127,7 @@ def test_the_texts_come_from_the_same_functions_as_the_screen(db, monkeypatch):
     monkeypatch.setattr(rd, "read_state_text", lambda state, until, seen, variant="screen": f"CHANGED {state} {variant}")
     _watermark("2026-12-02T05:00:00.000Z")
     again = _collect()
-    cells = {r[3 + 6] for r in _read(again.changes_fp)[1:]}
+    cells = {r[rd.CSV_COLUMNS.index("System Log events")] for r in _read(again.changes_fp)[1:]}
     assert any(c.startswith("CHANGED not_read file") for c in cells)
     files.close()
     again.close()
