@@ -11,6 +11,7 @@
     ocw-updater clear-failure
     ocw-updater addon status | install <name> [--from-file F] | uninstall <name>     (5.62.0: add-ons, root only)
     ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest)
+    ocw-updater backup-key list | add | remove | backup-destination set | backup keep N | backup delete   (5.72.0: encrypted backups, root only)
 
 The read-only commands of the update check (check, verify, enable-check,
 audit, keys list) are `python -m server.updater ...`, run as the application
@@ -37,6 +38,7 @@ import uuid
 
 import ocw_activate as act
 import ocw_addon
+import ocw_backupkeys as bk
 import ocw_refresh
 import ocw_report
 import ocw_surface
@@ -1192,6 +1194,269 @@ def cmd_prune_backups(a, cfg, host):
     return _locked(cfg, go)
 
 
+
+# --- encrypted backups (5.72.0): keys, destination, how many are kept, deleting named backups -----------------------------------------
+# Everything here is root's. The web application only reads the file these commands write (server/backup_keys.py) and can ask root to RAISE
+# the number kept; it cannot add a reader, change the folder, lower the number or delete a backup.
+
+def _bk_store(cfg):
+    return bk.Store(cfg.updater_dir, owner=(0, 0) if os.geteuid() == 0 else None)
+
+
+def _bk_audit(cfg, action, store_file, actor, extra):
+    d = {"via": "cli", "serial": store_file.get("serial")}
+    d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+    d.update(extra)
+    try:
+        act.audit_append(cfg, action, d)
+    except Exception as exc:  # noqa: BLE001  the history file already holds the change; say so rather than lose the command
+        print("note: the change is recorded in the key history, but the audit log could not be written: %s" % type(exc).__name__, file=sys.stderr)
+
+
+def _bk_app_uid(cfg):
+    uid, _gid = cfg.ids()
+    return uid
+
+
+def _bk_read_text_arg(a):
+    if a.file:
+        try:
+            with open(a.file, "r", encoding="utf-8") as fh:
+                raw = fh.read(4096)
+        except (OSError, UnicodeDecodeError) as exc:
+            print("refused: cannot read %s: %s" % (a.file, type(exc).__name__), file=sys.stderr)
+            return None
+        lines = [l for l in raw.split("\n") if l.strip()]
+        if len(lines) != 1:
+            print("refused: the key file must hold the one public key line that `age-keygen -y` prints.", file=sys.stderr)
+            return None
+        return lines[0].rstrip("\r")
+    return a.recipient
+
+
+def cmd_backup_key(a, cfg, host):
+    store = _bk_store(cfg)
+    try:
+        cur = store.read()
+    except bk.BackupKeyError as exc:
+        print("refused: " + exc.message, file=sys.stderr)
+        return EXIT_REFUSED
+    state = bk.read_app_state(cfg.data)
+    if a.bk_cmd == "list":
+        if getattr(a, "json", False):
+            print(json.dumps({"serial": cur["serial"], "destination": cur["destination"], "keep": cur["retention"].get("keep"),
+                              "keys": [{k: v for k, v in key.items() if k != "recipient"} for key in cur["keys"]]}, indent=1))
+            return EXIT_OK
+        print("Backup key file: %s  (serial %d, changed %s by %s)" % (store.path, cur["serial"], cur.get("changed_at") or "never", cur.get("changed_by") or "-"))
+        print("Backup folder:   %s" % cur["destination"])
+        print("Backups kept:    the newest %s" % cur["retention"].get("keep"))
+        checked = set((state or {}).get("checked") or []) if isinstance(state, dict) else set()
+        if not cur["keys"]:
+            print("No backup keys yet. Add one with: sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'")
+        for k in cur["keys"]:
+            st = "checked in the app" if k["fingerprint"] in checked else ("not checked" if state is not None else "not checked (the app's state is not readable)")
+            print("- %s\n  fingerprint %s\n  added by %s on %s (serial %s), %s" % (k["label"], bk.fingerprint_groups(k["fingerprint"]), k["added_by"], k["added_at"], k["add_serial"], st))
+        return EXIT_OK
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    if a.bk_cmd == "add":
+        text = _bk_read_text_arg(a)
+        if text is None:
+            return EXIT_REFUSED
+        try:
+            bk.parse_recipient(text)
+            bk.check_label(a.label)
+            if len(cur["keys"]) >= bk.MAX_KEYS:
+                raise bk.BackupKeyError(bk.MSG_TOO_MANY, "too_many")
+        except bk.BackupKeyError as exc:
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        fp = bk.fingerprint(text)
+        print("Key:         %s ... %s" % (text[:24], text[-12:]))
+        print("Fingerprint: %s" % bk.fingerprint_groups(fp))
+        print("Label:       %s" % a.label)
+        print("Compare this fingerprint with the one you computed yourself on the computer that holds the private key "
+              "(`age-keygen -y backup-key.txt | tr -d '\\n' | sha256sum`). Type ADD only if they match.")
+        if not _confirm(a, "Type ADD to continue: ", "ADD"):
+            print("not added", file=sys.stderr)
+            return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.add_key(text, a.label, actor)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            _bk_audit(cfg, "backup.key_added", new, actor, {"fingerprint": fp, "label": a.label})
+            print("Added (serial %d). OCW checks that this is a usable post-quantum key when it reads the file. The key is Waiting for its check: "
+                  "backups don't use it until its holder opens a check file in the app (Settings > Backups)." % new["serial"])
+            return EXIT_OK
+        return _locked(cfg, go)
+    if a.bk_cmd == "remove":
+        print("Remove backup key %s" % bk.fingerprint_groups(a.fingerprint))
+        print("Backups made from then on won't open with this key. Older backups still do. Don't destroy the private key while you keep backups that need it.")
+        if not _confirm(a, "Type REMOVE to continue: ", "REMOVE"):
+            print("not removed", file=sys.stderr)
+            return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.remove_key(a.fingerprint, actor, state, stop_backups=a.stop_backups)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            extra = {"fingerprint": a.fingerprint}
+            if a.stop_backups:
+                extra["stopped_backups"] = True
+            _bk_audit(cfg, "backup.key_removed", new, actor, extra)
+            print("Removed (serial %d)." % new["serial"] + (" Scheduled backups will be turned off the next time the app reads the file." if a.stop_backups else ""))
+            return EXIT_OK
+        return _locked(cfg, go)
+    return EXIT_REFUSED
+
+
+def cmd_backup_destination(a, cfg, host):
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    uid = _bk_app_uid(cfg)
+    if uid is None:
+        print("refused: the application account is not known (config.json has no valid app_user).", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        path = bk.validate_destination(a.path, uid, cfg.data)
+    except bk.BackupKeyError as exc:
+        print("refused: " + exc.message, file=sys.stderr)
+        return EXIT_REFUSED
+    print("New backup folder: %s" % path)
+    print("Every backup from now on is written there. Backups already made stay where they are. Every admin is alerted.")
+    if not _confirm(a, "Type SET to continue: ", "SET"):
+        print("not changed", file=sys.stderr)
+        return EXIT_REFUSED
+
+    def go():
+        try:
+            new = _bk_store(cfg).set_destination(path, actor, uid, cfg.data)
+        except bk.BackupKeyError as exc:
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        _bk_audit(cfg, "backup.destination_changed", new, actor, {"path": path})
+        print("Backup folder set (serial %d)." % new["serial"])
+        return EXIT_OK
+    return _locked(cfg, go)
+
+
+def cmd_backup(a, cfg, host):
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    store = _bk_store(cfg)
+    if a.backup_cmd == "keep":
+        try:
+            cur = store.read()
+        except bk.BackupKeyError as exc:
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        old = cur["retention"].get("keep", bk.KEEP_DEFAULT)
+        if not bk.KEEP_MIN <= a.n <= bk.KEEP_MAX:
+            print("refused: the number of backups to keep is from %d to %d." % (bk.KEEP_MIN, bk.KEEP_MAX), file=sys.stderr)
+            return EXIT_REFUSED
+        if a.n < old:
+            print("This keeps the newest %d backups. At the next run, older backups will be deleted from %s. Copies outside this server are not touched. "
+                  "Every admin is alerted." % (a.n, cur["destination"]))
+            if not _confirm(a, "Type LOWER to continue: ", "LOWER"):
+                print("not changed", file=sys.stderr)
+                return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.set_keep(a.n, actor)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            _bk_audit(cfg, "backup.keep_changed", new, actor, {"from": old, "to": a.n})
+            print("Backups are kept at the newest %d (serial %d)." % (a.n, new["serial"]))
+            return EXIT_OK
+        return _locked(cfg, go)
+    if a.backup_cmd == "delete":
+        if bool(a.names) == bool(a.key):
+            print("refused: give backup names, or --key FINGERPRINT, not both and not neither.", file=sys.stderr)
+            return EXIT_REFUSED
+        for n in a.names:
+            if not bk.BACKUP_NAME_RE.match(n):
+                print("refused: %r is not the name of a backup made by OCW (ocw-backup-YYYYMMDDTHHMMSSZ.tar.gz.age)." % n, file=sys.stderr)
+                return EXIT_REFUSED
+        if a.key and not bk.FINGERPRINT_RE.match(a.key):
+            print("refused: give the full 64-character fingerprint.", file=sys.stderr)
+            return EXIT_REFUSED
+        # The application account does the deleting (root never unlinks the files itself, as with db_tool); `plan` only counts.
+        plan = _bk_child(cfg, ["delete-plan"] + (["--key", a.key] if a.key else list(a.names)))
+        if plan is None:
+            return EXIT_REFUSED
+        print("Delete %d backups (%s) from %s? Copies outside this server are not touched." % (plan["count"], _human(plan["bytes"]), plan["folder"]))
+        if not _confirm(a, "Type DELETE to continue: ", "DELETE"):
+            print("not deleted", file=sys.stderr)
+            return EXIT_REFUSED
+        if plan.get("includes_newest_good") and plan.get("schedule_on"):
+            print("This includes the newest good backup, and scheduled backups are on. Type DELETE again to confirm.")
+            if not _confirm(a, "Type DELETE again: ", "DELETE"):
+                print("not deleted", file=sys.stderr)
+                return EXIT_REFUSED
+        res = _bk_child(cfg, ["delete"] + ["--via", "cli", "--actor", actor["actor"], "--actor-uid", str(actor["actor_uid"]),
+                                                      "--loginuid", str(actor["loginuid"])] + (["--key", a.key] if a.key else list(a.names)))
+        if res is None:
+            return EXIT_REFUSED
+        _bk_audit(cfg, "backup.deleted", {"serial": None}, actor, {"names": res.get("names"), "bytes_freed": res.get("bytes_freed"), "key": a.key})
+        print("Deleted %d backups." % len(res.get("names") or []))
+        return EXIT_OK
+    return EXIT_REFUSED
+
+
+def _human(n):
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1000.0
+
+
+def _bk_child(cfg, argv):
+    """Runs `python -m server.backup <argv>` as the application account and returns its one JSON line (or None, after printing why)."""
+    captured = {}
+
+    def run(cmd, env=None, cwd=None):
+        p = subprocess.run(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3600)
+        captured["out"], captured["err"] = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+        return p
+    rc = run_app_command_module("server.backup", argv, cfg, run)
+    if rc != 0:
+        print("refused: " + (captured.get("err", "").strip().splitlines() or ["the backup tool failed"])[-1], file=sys.stderr)
+        return None
+    try:
+        return json.loads(captured["out"].strip().splitlines()[-1])
+    except (ValueError, IndexError, KeyError):
+        print("refused: the backup tool gave no answer.", file=sys.stderr)
+        return None
+
+
+def run_app_command_module(module, argv, cfg, run):
+    py = os.path.join(cfg.opt, "current", ".venv", "bin", "python")
+    name = _caller_name()
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1", "LOGNAME": name, "USER": name}
+    env.update(read_app_settings(cfg.env_file))
+    cmd = [py, "-m", module] + list(argv)
+    if os.geteuid() == 0:
+        if not cfg.app_user:
+            print("The updater's config.json has no application account: re-run server/install.sh --refresh-updater.", file=sys.stderr)
+            return EXIT_REFUSED
+        cmd = ["runuser", "-u", cfg.app_user, "--"] + cmd
+    try:
+        return run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+    except OSError as exc:
+        print("ocw-updater: could not run the backup tool: %s" % (exc.strerror or type(exc).__name__), file=sys.stderr)
+        return EXIT_REFUSED
+
+
 # --- trust -------------------------------------------------------------------------------------------------------
 
 
@@ -1429,6 +1694,37 @@ def build_parser():
     s.add_argument("--name", action="append")
     s.add_argument("--confirm")
     s.set_defaults(fn=cmd_prune_backups)
+    s = sub.add_parser("backup-key")
+    s.add_argument("--json", action="store_true")
+    bs = s.add_subparsers(dest="bk_cmd", required=True)
+    bl = bs.add_parser("list")
+    bl.add_argument("--json", action="store_true")
+    ba = bs.add_parser("add")
+    ba.add_argument("recipient", nargs="?")
+    ba.add_argument("--file")
+    ba.add_argument("--label", required=True)
+    ba.add_argument("--confirm-text", dest="confirm_text")
+    br = bs.add_parser("remove")
+    br.add_argument("fingerprint")
+    br.add_argument("--stop-backups", action="store_true", dest="stop_backups")
+    br.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup_key)
+    s = sub.add_parser("backup-destination")
+    ds = s.add_subparsers(dest="bd_cmd", required=True)
+    dset = ds.add_parser("set")
+    dset.add_argument("path")
+    dset.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup_destination)
+    s = sub.add_parser("backup")
+    bb = s.add_subparsers(dest="backup_cmd", required=True)
+    bkeep = bb.add_parser("keep")
+    bkeep.add_argument("n", type=int)
+    bkeep.add_argument("--confirm-text", dest="confirm_text")
+    bdel = bb.add_parser("delete")
+    bdel.add_argument("names", nargs="*")
+    bdel.add_argument("--key")
+    bdel.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup)
     s = sub.add_parser("storage-check")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_storage_check)
@@ -1465,6 +1761,9 @@ ocw-updater clear-failure                           allow a version that failed 
 ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
 ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
+ocw-updater backup-key list | add --file F --label T | remove FINGERPRINT [--stop-backups]   backup keys (public halves), root only
+ocw-updater backup-destination set FOLDER           where backups are written [root]
+ocw-updater backup keep N | backup delete NAME... | --key FINGERPRINT   how many backups are kept; delete named backups [root]
 ocw-updater storage-check                           look at the storage as root and record it (what System health shows)         [root]
 ocw-updater storage status | check | require on|off   the storage status, a re-check, and the break-glass switch of "Require encrypted storage" (run as the application account)
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
