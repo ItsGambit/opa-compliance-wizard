@@ -28,6 +28,7 @@ function model(): AccessModel {
       policy('p1', 'Label policy', [G1], [rule('By label', 'Servers', [labelRef, notNamed('Servers labelled tier = gold')], { conditions: [mfa(3600)] })], { resource_group: { id: 'rg2', name: 'Second Group' } }),
       policy('p2', 'Break-glass servers', [G1], [rule('Emergency', 'Servers', [srv('s3', 'host-three')], { conditions: [mfa(1800), GATEWAY] })]),
       policy('p4', 'Secrets policy', [G1], [rule('Secrets', 'Secrets', [resolved('k1', 'a-secret', 'secret') as ResolvedRow], { conditions: [mfa(3600)] })]),
+      policy('p5', 'Only retired', [G1], [rule('Gone', 'Servers', [srv('s9', 'host-nine')])], { active: false }),
       policy('p3', 'Retired policy', [G1], [rule('Old', 'Servers', [srv('s3', 'host-three')])], { active: false }),
     ],
   } as unknown as AccessModel
@@ -76,7 +77,7 @@ describe('the list (H3, H4, H14)', () => {
 
   it('says the group once in the caption when every named row shares it, and keeps it on a Not-named row', () => {
     open()
-    expect(screen.getByText(/^All 2 named: via Example-All-Users/)).toBeTruthy()
+    expect(screen.getByText(/^All 3 named: via Example-All-Users/)).toBeTruthy()
     const row = (n: RegExp) => screen.getByRole('button', { name: n }).closest('.xp-row') as HTMLElement
     expect(row(/^host-four/).textContent).not.toContain('Example-All-Users')
     const nn = row(/^Not named\s*Servers labelled tier = gold/)
@@ -91,16 +92,42 @@ describe('the list (H3, H4, H14)', () => {
 
   it('writes the section count as "n named · m not named" and has a visible "Needs a look" label and tab counts', () => {
     open()
-    expect(screen.getByRole('heading', { name: /Servers/ }).textContent).toContain('2 named · 1 not named')
+    expect(screen.getByRole('heading', { name: /Servers/ }).textContent).toContain('3 named · 1 not named')
     expect(screen.getByText('Needs a look')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: /^Access by resource\s*3 named/ })).toBeTruthy()
-    expect(screen.getByRole('tab', { name: /^Policies\s*4 · 3 in effect/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /^Access by resource\s*4 named/ })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /^Policies\s*5 · 3 in effect/ })).toBeTruthy()
   })
 
   it('has one scan line, not two: the strip does not draw the scan when the page above says it', () => {
     open()
     const strip = screen.getByTestId('freshness-strip')
     expect(strip.textContent).not.toMatch(/Access from the OPA scan/)
+  })
+})
+
+describe('review round 2', () => {
+  it('R1-N4: a row that only an inactive policy gives carries the neutral words "Not in effect", not only hatching', () => {
+    open()
+    const row = screen.getByRole('button', { name: /^host-nine/ }).closest('.xp-row') as HTMLElement
+    expect(row.dataset.hatched).toBe('true')
+    expect(within(row).getByText('Not in effect')).toBeTruthy()
+  })
+
+  it('M12: "Varies by way in" and the risk chip say what they mean in visible text linked to the chip, and the conditions are not repeated as chips', () => {
+    open()
+    fireEvent.click(screen.getByRole('button', { name: /^host-three/ }))
+    const insp = screen.getByRole('complementary', { name: 'Details' })
+    const chip = within(insp).getByText('Varies by way in')
+    const why = document.getElementById(chip.getAttribute('aria-describedby') ?? '')
+    expect(why?.textContent).toMatch(/do not all list the same conditions/)
+    expect(within(insp).queryByText('MFA · every 30–60 min')).toBeNull()
+  })
+
+  it('L9: the Clear button is not inside the live status line', () => {
+    open()
+    fireEvent.click(screen.getByRole('button', { name: /^Not named \d/ }))
+    const clear = screen.getByRole('button', { name: 'Clear' })
+    expect(clear.closest('[role="status"]')).toBeNull()
   })
 })
 

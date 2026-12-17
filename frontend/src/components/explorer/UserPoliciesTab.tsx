@@ -44,7 +44,7 @@ export function UserPoliciesTab({ user, grants, groupIds }: Props) {
       <p className="xp-note">{rows.length} polic{rows.length === 1 ? 'y' : 'ies'}, {active.length} in effect</p>
       {rows.length === 0 && <p className="xp-note">No policy in the stored scan grants access to this person's groups.</p>}
       {shown.length > 0 && (
-        <table className="xp-ptable">
+        <div className="xp-ptable-wrap"><table className="xp-ptable">
           <thead><tr>{['Policy', 'Via group', 'Conditions', 'Gives access to'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
           <tbody>
             {shown.map(r => {
@@ -60,7 +60,7 @@ export function UserPoliciesTab({ user, grants, groupIds }: Props) {
               )
             })}
           </tbody>
-        </table>
+        </table></div>
       )}
       {inactive.length > 0 && <button type="button" className="btn-secondary" aria-expanded={showInactive} onClick={() => setShowInactive(v => !v)}>{showInactive ? 'Hide inactive' : `Show ${inactive.length} inactive`}</button>}
       <p className="xp-note">Counts come from the stored OPA scan.</p>

@@ -456,7 +456,7 @@ html[data-theme="dark"] .xp-wrap, html[data-theme="bold"] .xp-wrap {
 .xp-section:first-of-type { margin-top: 0; }
 .xp-after { margin-top: 2.125rem; }
 .xp-section-h { margin: 0; }
-.xp-section-btn { display: flex; align-items: baseline; gap: 0.5rem; width: 100%; padding: 0 0 0.625rem; background: none; border: 0; text-align: left; cursor: pointer; color: var(--color-text); font: inherit; }
+.xp-section-btn { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; width: 100%; padding: 0 0 0.625rem; background: none; border: 0; text-align: left; cursor: pointer; color: var(--color-text); font: inherit; }
 .xp-section-name { font-size: 0.9375rem; font-weight: 500; white-space: nowrap; }
 .xp-section-count { font-size: 0.875rem; color: var(--xp-muted); font-variant-numeric: tabular-nums; }
 .xp-chev { margin-left: auto; align-self: center; width: 8px; height: 8px; border-right: 1.5px solid var(--xp-muted); border-bottom: 1.5px solid var(--xp-muted); transform: rotate(-135deg); transition: transform 0.15s; }
@@ -482,7 +482,7 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
 .xp-sum[data-wrap="true"] .xp-can { display: none; }
 .xp-wrap:not([data-layout="compact"]) .xp-sum[data-wrap="true"] > span.xp-name { grid-column: 1 / 3; }
 .xp-sum > span.xp-note-line { grid-column: 1 / -1; white-space: normal; overflow: visible; text-overflow: clip; color: var(--xp-muted); font-size: 0.8125rem; }
-.xp-lead { white-space: nowrap; display: inline-block; margin-right: 0.5rem; font-style: normal; font-size: 0.75rem; font-weight: 500; padding: 0.0625rem 0.375rem; border: 1px solid var(--color-border); border-radius: 0.25rem; background: var(--color-bg-hover); color: var(--color-text-dim); vertical-align: baseline; }
+.xp-lead { white-space: nowrap; display: inline-block; margin-right: 0.5rem; font-style: normal; font-size: 0.75rem; font-weight: 500; padding: 0.0625rem 0.375rem; border: 1px solid var(--color-border-input); border-radius: 0.25rem; background: var(--color-bg-hover); color: var(--color-text-dim); vertical-align: baseline; }
 .xp-name small { margin-left: 0.375rem; font-size: 0.8125rem; color: var(--xp-muted); }
 .xp-can { color: var(--color-text-dim); }
 .xp-via, .xp-used { color: var(--xp-muted); font-size: 0.875rem; }
@@ -563,29 +563,29 @@ html[data-theme="dark"] .xp-row[data-stripe="light"], html[data-theme="bold"] .x
 .xp-need[aria-pressed="true"] { border-color: var(--color-accent); background: var(--color-accent-dim); color: var(--color-accent-text); font-weight: 600; }
 .xp-need[data-static="true"] { border-style: dashed; color: var(--xp-muted); background: none; cursor: default; }
 .xp-caption { margin: 0 0 0.375rem; font-size: 0.8125rem; color: var(--xp-muted); }
-.xp-section-summary { flex: 1 1 0; min-width: 0; margin-left: 0.5rem; font-size: 0.8125rem; color: var(--xp-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-section-summary { order: 3; flex: 1 0 100%; min-width: 0; margin: 0.125rem 0 0; font-size: 0.8125rem; color: var(--xp-muted); white-space: normal; }
 /* select rows, two lines on a grid at every width: [name + project | last used] then [verbs + via | conditions]; a Not-named row adds its reason as a third.
    The name is the real button; its ::after covers the whole row, so the row is one click target and the conditions button sits above it. */
-.xp-row-select { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content); grid-template-rows: auto auto auto; column-gap: 1rem; align-items: baseline; background: var(--row); padding: 0.5rem 0.875rem 0.5rem; }
+.xp-row-select { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(9rem, 42%); grid-template-rows: auto auto auto auto auto; column-gap: 1rem; align-items: baseline; background: var(--row); padding: 0.5rem 0.875rem 0.5rem; }
 .xp-row-select:hover { background: color-mix(in srgb, var(--color-accent) 10%, var(--row)); }
 .xp-select-btn { grid-column: 1; grid-row: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: 0.9375rem; text-align: left; cursor: pointer; }
 .xp-select-btn::after { content: ""; position: absolute; inset: 0; border-radius: 0.5rem; }
 .xp-select-btn:focus-visible { outline: none; }
 .xp-select-btn:focus-visible::after { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.xp-select-btn > .xp-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.xp-select-btn > .xp-name[data-wrap="true"] { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-.xp-select-btn > .xp-name small { margin-left: 0.5rem; flex-shrink: 5; }
-.xp-row-select > .xp-used { grid-column: 2; grid-row: 1; justify-self: end; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
-.xp-row-select > .xp-meta { grid-column: 1; grid-row: 2; min-width: 0; display: flex; gap: 0.25rem 1rem; flex-wrap: wrap; color: var(--color-text-dim); font-size: 0.875rem; }
-.xp-row-select > .xp-note-line { grid-column: 1 / -1; grid-row: 3; color: var(--xp-muted); font-size: 0.8125rem; }
-.xp-row-select > .xp-goto { grid-column: 1; grid-row: 4; justify-self: start; }
+/* a name is never cut: it wraps (and the project wraps with it) before anything is hidden */
+.xp-select-btn > .xp-name { display: block; white-space: normal; overflow-wrap: break-word; }
+.xp-select-btn > .xp-name small { display: inline-block; margin-left: 0.5rem; }
+.xp-row-select > .xp-used { grid-column: 2; grid-row: 1; justify-self: end; text-align: right; white-space: normal; overflow-wrap: break-word; }
+.xp-row-select > .xp-meta { grid-column: 1 / -1; grid-row: 2; min-width: 0; display: flex; gap: 0.25rem 1rem; flex-wrap: wrap; color: var(--color-text-dim); font-size: 0.875rem; }
+.xp-row-select > .xp-note-line { grid-column: 1 / -1; grid-row: 4; color: var(--xp-muted); font-size: 0.8125rem; }
+.xp-row-select > .xp-goto { grid-column: 1; grid-row: 5; justify-self: start; }
 .xp-row-select[data-selected="true"] { background: color-mix(in srgb, var(--color-accent) 16%, var(--row)); box-shadow: inset 4px 0 0 var(--color-focus), 0 0 0 1px var(--color-border); }
-.xp-cond { position: relative; grid-column: 2; grid-row: 2; justify-self: end; z-index: 1; max-width: 16rem; }
+.xp-cond { position: relative; grid-column: 1 / -1; grid-row: 3; justify-self: end; z-index: 1; max-width: 100%; }
 .xp-cond-btn { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.25rem 0.375rem; min-height: 1.5rem; padding: 0.125rem 0.25rem; border: 0; background: none; color: var(--xp-muted); font: inherit; font-size: 0.8125rem; cursor: default; }
 .xp-cond-text { white-space: normal; text-align: right; }
 .xp-cond .xp-tag { white-space: nowrap; margin: 0; }
 .xp-tip { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; width: max-content; max-width: min(24rem, 80vw); padding: 0.5rem 0.625rem; border: 1px solid var(--color-border); border-radius: 0.5rem; background: var(--color-bg-card); color: var(--color-text); font-size: 0.8125rem; box-shadow: var(--shadow-md); }
-.xp-goto { min-height: 1.5rem; padding: 0.125rem 0; border: 0; background: none; color: var(--xp-link); font: inherit; font-size: 0.8125rem; text-decoration: underline; cursor: pointer; }
+.xp-goto { position: relative; z-index: 1; min-height: 1.5rem; padding: 0.125rem 0; border: 0; background: none; color: var(--xp-link); font: inherit; font-size: 0.8125rem; text-decoration: underline; cursor: pointer; }
 html[data-theme="dark"] .xp-goto, html[data-theme="bold"] .xp-goto { color: var(--color-accent-text); }
 .xp-row-select[data-selected="true"] .xp-goto { color: var(--color-text); }
 .xp-ptable { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
@@ -609,13 +609,10 @@ html[data-theme="dark"] .xp-goto, html[data-theme="bold"] .xp-goto { color: var(
 @media (max-width: 560px) {
   .xp-drawer { width: 100vw; border-left: 0; }
   .xp-need, .xp-drawer-nav .btn-secondary, .xp-railbar-btn, .xp-tabs [role="tab"], .xp-cond-btn, .xp-goto { min-height: 2.25rem; }
-  .xp-row-select > .xp-used { max-width: 9rem; font-size: 0.8125rem; }
-  .xp-select-btn > .xp-name small { display: none; }
+  .xp-row-select { grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 40%); }
+  .xp-row-select > .xp-used { font-size: 0.8125rem; }
   /* the conditions button takes the second line on its own, so the name keeps its width; the chip already says what the plain text would */
-  .xp-row-select > .xp-cond { grid-column: 1 / -1; grid-row: 2; justify-self: start; max-width: 100%; }
-  .xp-row-select > .xp-meta { grid-row: 3; }
-  .xp-row-select > .xp-note-line { grid-row: 4; }
-  .xp-row-select > .xp-goto { grid-row: 4; }
+  .xp-row-select > .xp-cond { justify-self: start; }
   .xp-cond-btn { flex-wrap: nowrap; justify-content: flex-start; }
   .xp-cond-btn:has(.xp-tag) .xp-cond-text { display: none; }
   .xp-cond-text { text-align: left; }
@@ -849,7 +846,7 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .amap-panel { max-width: 100%; }
 
 /* -- 5.70.0 review round 1 -------------------------------------------------------------------------------------------------------- */
-.xp-tab-count { margin-left: 0.375rem; font-size: 0.8125rem; font-weight: 400; color: var(--xp-muted); }
+.xp-tab-count { white-space: nowrap; margin-left: 0.375rem; font-size: 0.8125rem; font-weight: 400; color: var(--xp-muted); }
 .xp-needs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .xp-needs-label { font-size: 0.8125rem; font-weight: 600; color: var(--xp-muted); }
 .xp-need-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
@@ -865,3 +862,15 @@ g.amap-dim text.lab, g.amap-dim text.sub, g.amap-dim text.also, g.amap-dim text.
 .xp-crumbs a { color: var(--xp-link); }
 .xp-page-state .btn-secondary { margin-top: 0.75rem; }
 .xp-way-act { margin-left: 0.5rem; }
+
+.xp-ptable-wrap { overflow-x: auto; }
+.xp-ptable td { min-width: 6rem; }
+.xp-ptable + .btn-secondary, .xp-ptable-wrap + .btn-secondary { margin-top: 0.75rem; }
+.xp-verdict-why { margin: 0 0 0.375rem; font-size: 0.8125rem; color: var(--xp-muted); }
+.xp-lead-after { margin: 0 0 0 0.5rem; }
+.xp-meta .xp-hint { color: var(--xp-muted); }
+/* the last-used table stacks in a narrow pane (the inspector and the drawer), whatever the window width */
+.xp-inspector .xp-ev, .xp-inspector .xp-ev tbody, .xp-inspector .xp-ev tr, .xp-inspector .xp-ev td,
+.xp-drawer-body .xp-ev, .xp-drawer-body .xp-ev tbody, .xp-drawer-body .xp-ev tr, .xp-drawer-body .xp-ev td { display: block; }
+.xp-inspector .xp-ev tr, .xp-drawer-body .xp-ev tr { padding: 0.375rem 0; border-top: 1px solid var(--color-border-sub); }
+.xp-inspector .xp-ev td, .xp-drawer-body .xp-ev td { border-top: 0; padding: 0.0625rem 0; text-align: left; }

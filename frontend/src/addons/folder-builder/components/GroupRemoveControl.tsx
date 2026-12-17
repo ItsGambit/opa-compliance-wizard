@@ -3,6 +3,8 @@ import { useRef, useState } from 'react'
 interface Props {
   groupName: string
   userName: string
+  /** The name the screens show for this person (the confirm sentence uses it); the sign-in name stays in the accessible name and in the request. */
+  displayName?: string
   /** Other policies this group also backs: removal takes that access away too. */
   otherPolicyCount: number
   pending: boolean
@@ -15,7 +17,7 @@ interface Props {
  * same as every other delete in this app) and the blast-radius warning when
  * the group also backs other policies. The actual mutation is the caller's
  * (useRemoveUserFromGroup); this is only the inline control. */
-export function GroupRemoveControl({ groupName, userName, otherPolicyCount, pending, onConfirm, label = 'Remove' }: Props) {
+export function GroupRemoveControl({ groupName, userName, displayName, otherPolicyCount, pending, onConfirm, label = 'Remove' }: Props) {
   const [confirming, setConfirming] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const closeConfirm = () => { setConfirming(false); trigger.current?.focus() }
@@ -35,7 +37,7 @@ export function GroupRemoveControl({ groupName, userName, otherPolicyCount, pend
       {confirming && (
         <div className="xp-confirm" role="group" aria-label={`Confirm removing ${userName} from ${groupName}`}>
           <span>
-            Remove '{userName}' from '{groupName}'? Access that only this group gives them ends.
+            Remove '{displayName || userName}' from '{groupName}'? Access that only this group gives them ends.
             {otherPolicyCount > 0 && (
               <>
                 {' '}

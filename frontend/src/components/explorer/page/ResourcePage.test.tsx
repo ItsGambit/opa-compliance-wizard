@@ -97,6 +97,7 @@ describe('the resource page never starts a scan and shows nothing before the che
     vi.mocked(fetchAccessModel).mockRejectedValue(new ApiError('none', 404, { error: 'x', reason: 'no_scan' }))
     renderPage()
     expect(await screen.findByRole('heading', { name: 'There is no stored OPA scan yet' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Access Explorer' }).getAttribute('href')).toBe('#/access/users')
     noScanStarted()
     await new Promise(r => setTimeout(r, 30))
     noScanStarted()

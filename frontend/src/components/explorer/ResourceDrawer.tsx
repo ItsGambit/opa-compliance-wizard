@@ -5,6 +5,7 @@ import type { AccessResource } from '../../utils/accessResources'
 import { resourceRefOf } from '../../utils/resourceRef'
 import { resourceHash } from '../../utils/resourceLink'
 import { ResourceDetails, type DetailsProps } from './ResourceDetails'
+import { LiveCheckContext } from './liveCheckContext'
 
 interface Props extends Omit<DetailsProps, 'resource'> {
   resource: AccessResource
@@ -66,7 +67,7 @@ export function ResourceDrawer({ resource, personId, environmentId, neighbours, 
           {exportSlot}
           <p role="status" className="sr-only">Showing {resource.name}, row {neighbours.index + 1} of {neighbours.total}</p>
         </div>
-        <div className="xp-drawer-body"><ResourceDetails resource={resource} {...rest} /></div>
+        <div className="xp-drawer-body"><LiveCheckContext.Provider value={false}><ResourceDetails resource={resource} {...rest} /></LiveCheckContext.Provider></div>
       </section>
     </div>,
     document.body,

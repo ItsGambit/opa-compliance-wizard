@@ -39,8 +39,9 @@ export function NeedsALook({ ex }: { ex: GrantsExplorer }) {
           })}
         </div>
       </div>
-      <p className="xp-note" role="status">
-        {ex.filtering ? <>Showing {shown} of {ex.total} rows ({named} named, {shown - named} not named) · <button type="button" className="xp-linkbtn" onClick={ex.clearFilters}>Clear</button></> : ''}
+      <p className="xp-note">
+        <span role="status">{ex.filtering ? `Showing ${shown} of ${ex.total} rows (${named} named, ${shown - named} not named)` : ''}</span>
+        {ex.filtering && <> · <button type="button" className="xp-linkbtn" onClick={ex.clearFilters}>Clear</button></>}
       </p>
     </div>
   )

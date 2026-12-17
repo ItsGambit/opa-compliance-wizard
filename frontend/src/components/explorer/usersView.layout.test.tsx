@@ -118,6 +118,23 @@ describe('Needs a look', () => {
   })
 })
 
+describe('the last-sync sentence follows the button (R1-N3)', () => {
+  const archive = { s1: { resource_kind: 'individual_server_account', supported: true, complete: true, source: 'archive', live_checked: false, uses: 0, events: [], last_synced_at: '2026-12-15T10:00:00Z', coverage_from: '2026-06-20T00:00:00.000Z', event_types: ['pam.gateway_creds.issue'], window_days: 120 } }
+  const sentence = /Use the button above to check since the last sync/
+  it('the inspector (the button is above it) says it; the drawer (the button is on the inert page behind) does not', () => {
+    vi.mocked(useUserResourceAccess).mockReturnValue(lookup({ data: { results: archive, live: false } }) as never)
+    width = 1300
+    const first = open()
+    fireEvent.click(rowA())
+    expect(screen.getByRole('complementary', { name: 'Details' }).textContent).toMatch(sentence)
+    first.unmount()
+    width = 700
+    open()
+    fireEvent.click(rowA())
+    expect(screen.getByRole('dialog').textContent).not.toMatch(sentence)
+  })
+})
+
 describe('the drawer', () => {
   beforeEach(() => { width = 700 })
   const openDrawer = () => { open(); fireEvent.click(rowA()); return screen.getByRole('dialog') }

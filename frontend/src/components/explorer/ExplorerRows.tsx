@@ -63,11 +63,11 @@ export function ExplorerRows({ rows, selection }: { rows: ExplorerRowData[]; sel
                 <span className="xp-name" title={row.label} data-wrap={row.wrap ? 'true' : undefined}>
                   {row.lead && <em className="xp-lead">{row.lead}</em>}
                   {row.name ?? row.label}
-                  {row.hint && <small>{row.hint}</small>}
+                  {row.notInEffect && <em className="xp-lead xp-lead-after">Not in effect</em>}
                 </span>
               </button>
               {row.used && <span className="xp-used" title={row.usedTitle}>{row.used}</span>}
-              {(row.verbs || row.via) && <span className="xp-meta">{row.verbs && <span className="xp-can">{row.verbs}</span>}{row.via && <span className="xp-via" title={typeof row.via === 'string' ? row.via : undefined}>{row.via}</span>}</span>}
+              {(row.verbs || row.via || row.hint) && <span className="xp-meta">{row.hint && <span className="xp-hint">{row.hint}</span>}{row.verbs && <span className="xp-can">{row.verbs}</span>}{row.via && <span className="xp-via" title={typeof row.via === 'string' ? row.via : undefined}>{row.via}</span>}</span>}
               {row.verdict && <ConditionsButton verdict={row.verdict} name={row.label} />}
               {row.note && <span className="xp-note-line">{row.note}</span>}
               {selected && selection.onGoToDetails && <button type="button" className="xp-goto" onClick={() => selection.onGoToDetails?.(row.id)}>Go to details</button>}

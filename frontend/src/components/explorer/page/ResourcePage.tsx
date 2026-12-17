@@ -9,7 +9,6 @@ import { activitySentence, coverageNote } from '../../../utils/accessEvidence'
 import { AFFILIATION } from '../../../utils/brand'
 import { formatDateTimeZone } from '../../../utils/format'
 import { rulesGrantedToGroupIds } from '../../../utils/policy'
-import { setRuleModel } from '../../../utils/ruleResources'
 import { scanFreshness } from '../../../utils/refresh'
 import { resourceRefOf, resourceUsesShortCode } from '../../../utils/resourceRef'
 import { classifyModelFailure, environmentGate, modelMatchesLink, resolvePage } from '../../../utils/resourcePageState'
@@ -83,7 +82,7 @@ function ResourcePageChecks({ route, heldModel, builtAt, onBackToPerson, onHome,
         return <Message alert title="You do not have access to this page" body="Access Explorer needs a permission your account does not have. Ask an OPA Compliance Wizard administrator to give you Access Explorer access, then open the link again."
           extra="Nothing about the person or resource in the link is shown here." actions={homeBtn} />
       }
-      if (failure === 'no_scan') return <Message title="There is no stored OPA scan yet" body="Open Access Explorer and use Refresh OPA scan, then open the link again. This page does not start a scan." actions={homeBtn} />
+      if (failure === 'no_scan') return <Message title="There is no stored OPA scan yet" body="Open Access Explorer and use Refresh OPA scan, then open the link again. This page does not start a scan." actions={<><a className="btn-secondary no-underline" href="#/access/users">Open Access Explorer</a> {homeBtn}</>} />
       return <Message alert title="The stored OPA scan could not be opened" body={query.error.message} actions={homeBtn} />
     }
   }
@@ -99,17 +98,15 @@ function ResourcePageChecks({ route, heldModel, builtAt, onBackToPerson, onHome,
 interface ResolvedProps { route: Props['route']; model: AccessModel; envName: string | null; builtAt: string | null; freshness: Freshness; onBackToPerson: () => void; onHome: () => void; onOpenResource: (ref: string) => void }
 
 function Resolved({ route, model, envName, builtAt, freshness, onBackToPerson, onHome, onOpenResource }: ResolvedProps) {
-  // a label rule's servers are in the model's server sets: register the model the rows are expanded against (the Users view gets this from the model provider; this page fetches its own)
-  useMemo(() => { setRuleModel(model) }, [model])
   const user = model.users.find(u => u.id === route.userId)
   const personResources = useMemo<AccessResource[]>(() => {
     if (!user) return []
     const groupIds = new Set(user.groups.map(g => g.id))
     const grants = rulesGrantedToGroupIds(model.policies, groupIds)
-    return aggregateResources(grants, { groupsFor: p => p.principals.user_groups.filter(g => groupIds.has(g.id)), personId: user.id })
+    return aggregateResources(grants, { groupsFor: p => p.principals.user_groups.filter(g => groupIds.has(g.id)), personId: user.id, model })
   }, [model, user])
   const result = useMemo(() => resolvePage(model, route.userId, route.resourceRef, personResources,
-    () => aggregateResources(model.policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule }))))), [model, route.userId, route.resourceRef, personResources])
+    () => aggregateResources(model.policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule }))), { model })), [model, route.userId, route.resourceRef, personResources])
   const personName = user ? (user.details?.full_name || user.name) : ''
   const where = <>of <strong>{envName ?? 'this environment'}</strong> from {builtAt ? formatDateTimeZone(builtAt) : 'the latest scan'}</>
   const back = <button type="button" className="btn-secondary" onClick={onBackToPerson}>{user ? `Back to ${personName}` : 'Back to the people list'}</button>
@@ -118,7 +115,7 @@ function Resolved({ route, model, envName, builtAt, freshness, onBackToPerson, o
   if (result.kind === 'ambiguous') return <Message title="This link matches more than one resource" body="The latest scan has more than one resource with this link's code, so the page cannot tell which one is meant. Open the person's list and choose it there." actions={back} />
   if (result.kind === 'resource_gone') return <Message title="This resource is not in the latest scan" body={<>The link points to a resource that is not in the OPA scan {where}. The link holds only its id, so its name cannot be shown.</>} actions={back} />
   if (result.kind === 'no_access') {
-    const found = aggregateResources(model.policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule })))).find(r => resourceRefOf(r) === route.resourceRef)
+    const found = aggregateResources(model.policies.flatMap(policy => policy.rules.map(rule => ({ policy, rule }))), { model }).find(r => resourceRefOf(r) === route.resourceRef)
     return <Message title={`${personName} has no access to ${found?.name ?? 'this resource'} in the latest scan`} body={<>{found?.name ?? 'This resource'} is in the OPA scan {where}, but no policy gives {personName} a way in.</>} actions={back} />
   }
   return <PageBody route={route} user={user!} model={model} resource={result.resource} resources={result.resources} index={result.index} envName={envName} builtAt={builtAt} freshness={freshness} personName={personName}

@@ -3,6 +3,7 @@ import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
 import { conditionVerdict, type ConditionVerdict } from './conditionVerdict'
+import type { ModelParts } from './ruleResources'
 import { ruleNotNamed, ruleRows, ruleStanding, setServerNames, visibleToPerson } from './ruleResources'
 
 /** The Access Explorer shows access RESOURCE-first: one row per resource
@@ -202,6 +203,8 @@ export interface AggregateOptions {
   personId?: string
   /** A group's view: an individual account whose owner is not one of these people is shown marked ("Gives no access to this group's members") and not counted. */
   memberIds?: Set<string>
+  /** The model whose server sets a label rule's rows are expanded against (a page that fetched its own model passes it; the views get it from the model provider). */
+  model?: ModelParts
 }
 
 /** A resource's display name: the stored name, else its id. */
@@ -249,7 +252,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
   for (const { policy, rule } of grants) {
     const typeLabel = rule.resource_type_label || rule.resource_type || 'Other'
     const typeId = slug(typeLabel)
-    const rows = ruleRows(rule)
+    const rows = ruleRows(rule, options.model)
     const kept = rows.filter(r => !options.includeResolution || options.includeResolution(r))
     const othersCount = rows.length - kept.length
     const others: (NotNamedRow | StandingRow)[] = [...ruleNotNamed(rule), ...ruleStanding(rule)]
@@ -278,7 +281,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
       if (res.kind === 'resolved' && res.via_selector && !item.selectors.includes(res.via_selector)) item.selectors.push(res.via_selector)
       if (res.kind === 'resolved' && res.label_scope === 'team') item.labelScope = true
       addAll(item.scopes, [res.scope_text])
-      if (res.scope_set) addAll(item.scopeServers, setServerNames(res.scope_set))
+      if (res.scope_set) addAll(item.scopeServers, setServerNames(res.scope_set, options.model))
       if (res.kind === 'not_named') addAll(item.unresolvedReasons, [res.reason.text])
       if (res.kind === 'standing_name') addAll(item.unresolvedReasons, [res.note])
       if (res.kind === 'resolved') addAll(item.scopeNotes, [res.scope_reason?.text])

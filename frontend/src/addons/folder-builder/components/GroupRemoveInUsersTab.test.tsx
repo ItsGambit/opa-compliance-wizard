@@ -35,6 +35,7 @@ describe('Remove from group, supplied by the add-on', () => {
     expect(removeUserFromGroup).not.toHaveBeenCalled()
     // Example-All-Users backs two policies in the fixture: one other
     expect(within(detail).getByText(/also backs 1 other policy/)).toBeTruthy()
+    expect(within(detail).getByText(/Remove 'Example Admin' from 'Example-All-Users'\? Access that only this group gives them ends\./)).toBeTruthy()   // the confirm names the person as every screen does
     fireEvent.click(within(detail).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(removeUserFromGroup).toHaveBeenCalledWith('g1', 'admin@example.test'))
     await waitFor(() => expect(onRemoved).toHaveBeenCalledWith('u1', 'g1'))

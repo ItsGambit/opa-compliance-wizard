@@ -1,3 +1,4 @@
+import { describePrivilegeRaw } from '../utils/accessResources'
 import { useId, useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { PolicyRule, ServerSetRef } from '../types'
@@ -99,8 +100,7 @@ export function PolicyRuleCard({ rule, policyName }: Props) {
           <div className="flex flex-wrap gap-1.5">
             {rule.privileges.map((p, i) => (
               <Tag key={i}>
-                {p.privilege_type}
-                {p.flags.length > 0 ? `: ${p.flags.join(', ')}` : ''}
+                {describePrivilegeRaw(p)}
               </Tag>
             ))}
           </div>

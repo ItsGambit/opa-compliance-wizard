@@ -12,6 +12,7 @@ interface Props {
   groupId: string
   groupName: string
   userName: string
+  displayName?: string
   otherPolicyCount: number
   label: string
   onRemoved: (groupId: string) => void

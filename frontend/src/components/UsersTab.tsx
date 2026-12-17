@@ -143,7 +143,7 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
       summary={haveActivity ? (nothingRead ? unreadNote : activitySentence(Object.values(accessResults), liveHere ? liveHere.at : null)) : undefined}
       control={haveActivity ? liveControl : undefined}
       sources={haveActivity && !nothingRead ? coverageNote(Object.values(accessResults), now) : undefined}
-      serviceNote={isServiceAccount ? 'Last used does not apply to a service account.' : undefined} />
+      />
   )
 
   const ex = useGrantsExplorer({ resources, lookup: accessLookup, resetKey: user?.id ?? '' })
@@ -156,6 +156,7 @@ export function UsersTab({ model, okta, onUserGroupRemoved, statuses: statusesPr
         groupId={group.id}
         groupName={group.name}
         userName={user.name}
+        displayName={user.details?.full_name || undefined}
         label={label}
         otherPolicyCount={policiesUsingGroup(model.policies, group.id).length - 1}
         onRemoved={groupId => onUserGroupRemoved(user.id, groupId)}

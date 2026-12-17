@@ -4,7 +4,7 @@ import type { AccessAssignment, AccessModel, AccessServer, NotNamedRow, PolicyRu
  * are a ServerSetRef pointing into model.server_sets, shared between rules. Every reader goes through `ruleRows` / `ruleCounts` here, so a set is
  * never missed. src/utils/ruleResources.guard.test.ts fails on a direct read of `resolutions` or `resolved_resources` anywhere else. */
 
-type ModelParts = Pick<AccessModel, 'servers' | 'server_sets'>
+export type ModelParts = Pick<AccessModel, 'servers' | 'server_sets'>
 
 let active: ModelParts | null = null
 const cache = new WeakMap<PolicyRule, { parts: ModelParts; rows: ResolvedRow[] }>()
