@@ -46,7 +46,7 @@ def refusal_words(reason):
     return REASON_WORDS.get(reason, "cannot be trusted")
 
 
-def check_location(path, root_uid=0):
+def check_location(path, root_uid=0, from_dir="/"):
     """Raises FileRefused(reason) unless the file and every folder above it are root's alone. Nothing is followed: each step is `lstat`ed."""
     try:
         st = os.lstat(path)
@@ -68,6 +68,8 @@ def check_location(path, root_uid=0):
     for p in parts:
         cur = os.path.join(cur, p)
         folders.append(cur)
+    if from_dir != "/":                       # tests only: folders above `from_dir` are not the subject
+        folders = [f for f in folders if f == from_dir or f.startswith(from_dir.rstrip("/") + "/")]
     for f in folders:
         try:
             fst = os.lstat(f)
@@ -87,9 +89,9 @@ def key_set_hash(keys):
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def read_file(path, root_uid=0):
+def read_file(path, root_uid=0, from_dir="/"):
     """The parsed file after the location checks. Raises FileRefused."""
-    check_location(path, root_uid)
+    check_location(path, root_uid, from_dir)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         try:
@@ -131,13 +133,13 @@ class View(object):
                                               "stop_backups", "tampered")}
 
 
-def load(path, seen, root_uid=0, validate=True):
+def load(path, seen, root_uid=0, validate=True, from_dir="/"):
     """`seen` is the application's record ({serial, set_hash, keep, tamper}) or None for the first read. Returns (View, new_seen).
     `new_seen` is what the caller stores. A pause by tampering is remembered in `seen["tamper"]` until a higher serial arrives."""
     seen = dict(seen) if isinstance(seen, dict) else {}
     v = View()
     try:
-        data = read_file(path, root_uid)
+        data = read_file(path, root_uid, from_dir)
     except FileRefused as exc:
         v.reason = exc.reason
         v.reason_text = "The backup key file %s." % refusal_words(exc.reason)

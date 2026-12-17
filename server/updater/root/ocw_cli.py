@@ -1242,6 +1242,18 @@ def cmd_backup_key(a, cfg, host):
         print("refused: " + exc.message, file=sys.stderr)
         return EXIT_REFUSED
     state = bk.read_app_state(cfg.data)
+    if a.bk_cmd == "list" and getattr(a, "ack_serial", False):
+        # 5.72.0: after the application paused backups because the file went back to an older version. Writes a new, higher serial (the
+        # history keeps a line saying who acknowledged) so the application accepts the file again.
+        if not _need_root(cfg):
+            return EXIT_REFUSED
+        actor = bk.actor_fields()
+        def go_ack():
+            new = store.acknowledge_serial(actor)
+            _bk_audit(cfg, "backup.serial_acknowledged", new, actor, {})
+            print("Acknowledged (serial %d). The application accepts the key file again the next time it reads it." % new["serial"])
+            return EXIT_OK
+        return _locked(cfg, go_ack)
     if a.bk_cmd == "list":
         if getattr(a, "json", False):
             print(json.dumps({"serial": cur["serial"], "destination": cur["destination"], "keep": cur["retention"].get("keep"),
@@ -1699,6 +1711,7 @@ def build_parser():
     bs = s.add_subparsers(dest="bk_cmd", required=True)
     bl = bs.add_parser("list")
     bl.add_argument("--json", action="store_true")
+    bl.add_argument("--ack-serial", action="store_true", dest="ack_serial")
     ba = bs.add_parser("add")
     ba.add_argument("recipient", nargs="?")
     ba.add_argument("--file")

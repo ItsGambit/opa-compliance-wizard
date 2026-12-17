@@ -128,7 +128,7 @@ class Ctx(object):
     """What the module needs from its host; `serve.py` builds one from the engine. Every field has a harmless default for tests."""
 
     def __init__(self, data_dir, db_path, audit_log_path, keyring_dir=None, updater_dir=None, env=None, audit=None, notify=None, busy=None,
-                 chain_heads=None, clock=time.time, root_uid=0, version="", server_name="", channels=None):
+                 chain_heads=None, clock=time.time, root_uid=0, from_dir="/", version="", server_name="", channels=None):
         self.data_dir, self.db_path, self.audit_log_path, self.keyring_dir = data_dir, db_path, audit_log_path, keyring_dir
         self.updater_dir = updater_dir or os.environ.get("OCW_UPDATER_DIR") or DEFAULT_UPDATER_DIR
         self.env = os.environ if env is None else env
@@ -136,6 +136,7 @@ class Ctx(object):
         self.notify = notify or (lambda text, severity, condition, reference=None, caps=True: None)   # caps False: outside the alert caps
         self.busy = busy or (lambda: None)
         self.chain_heads = chain_heads or (lambda: {})
+        self.from_dir = from_dir
         self.clock, self.root_uid, self.version, self.server_name = clock, root_uid, version, server_name
         self.channels = channels or (lambda: [])
 
@@ -273,7 +274,7 @@ class Backups(object):
         """Reads root's file, applies the serial rules, writes the audit events and alerts for a change, and returns the View."""
         with self._lock:
             st = self.state()
-            view, new_seen = backup_keys.load(self.ctx.keys_path, st["keys_seen"], self.ctx.root_uid)
+            view, new_seen = backup_keys.load(self.ctx.keys_path, st["keys_seen"], self.ctx.root_uid, from_dir=self.ctx.from_dir)
             self.keys_view_cached = view
             was = st["keys_seen"]
             if view.tampered and not (was.get("tamper") or {}).get("reason"):

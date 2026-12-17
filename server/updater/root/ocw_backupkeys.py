@@ -291,6 +291,11 @@ class Store(object):
             details["stopped_backups"] = True
         return self._commit(cur, new, "key_removed", actor, details)
 
+    def acknowledge_serial(self, actor):
+        """A new, higher serial with the same content: the operator's acknowledgement after the application saw the file go back."""
+        cur = self.read()
+        return self._commit(cur, json.loads(json.dumps(cur)), "serial_acknowledged", actor)
+
     def set_destination(self, path, actor, app_uid, data_dir=None):
         path = validate_destination(path, app_uid, data_dir)
         cur = self.read()
