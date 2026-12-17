@@ -105,6 +105,12 @@ ROUTES = {
     # 5.53.0: one report's events for a period as a complete CSV; the permission of viewing the report.
     ("GET", "path.startswith('/api/environments/') and path.endswith('/export.csv')"):
         Route("GET", "/api/environments/dev/reports/session_activity/export.csv?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
+    # 5.71.0: the same report with its "How this report was produced" sheet (zip), the sheet alone for the range on screen, and the framework list.
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/export.zip')"):
+        Route("GET", "/api/environments/dev/reports/session_activity/export.zip?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/production')"):
+        Route("GET", "/api/environments/dev/reports/session_activity/production?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
+    ("GET", "path == '/api/frameworks'"): Route("GET", "/api/frameworks", "open", None, 200),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_admins')"):
         Route("GET", "/api/environments/dev/okta_admins", "env", None, 200, caps=('view_archive', 'live_read')),
     # 5.62.0: the Access map (stored snapshots only): both view_archive and live_read, like the Okta routes above.
