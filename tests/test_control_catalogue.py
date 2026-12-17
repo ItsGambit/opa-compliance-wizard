@@ -242,8 +242,9 @@ def test_list_frameworks_returns_items_texts_and_framework_evidence():
 
 def test_catalogue_and_descriptions_make_no_overclaims():
     text = open(CATALOGUE, encoding="utf-8").read().lower()
-    for phrase in ("proves", "evidence that", "zero standing", "moved from", "owner's decision", "live-confirmed"):
+    for phrase in ("proves", "evidence that", "zero standing", "owner's decision", "live-confirmed"):
         assert phrase not in text, phrase
+    assert not re.search(r"\bmoved from\b", text)
     for key, meta in audit_store.COMPLIANCE_REPORTS.items():
         d = meta["description"].lower()
         for phrase in ("proves", "evidence that", "zero standing", "device-trust evidence"):
