@@ -491,6 +491,14 @@ class Backups(object):
         return {"message": "Requested. The server applies this within a minute."}
 
     # ------------------------------------------------------------------------------------------------ index and files
+    def updater_state(self):
+        """"ready": the root updater has the backup commands; "old": it is installed but its files predate 5.72.0 (it must refresh itself);
+        "none": no updater folder at all (a desktop or hand-run server)."""
+        cur = os.path.join(self.ctx.updater_dir, "current")
+        if not os.path.isdir(self.ctx.updater_dir):
+            return "none"
+        return "ready" if os.path.exists(os.path.join(cur, "ocw_backupkeys.py")) or os.path.exists(os.path.join(self.ctx.updater_dir, "ocw_backupkeys.py")) else "old"
+
     def dest(self, view=None):
         view = view or self.keys_view_cached or self.refresh_keys()
         if not view.ok:
@@ -772,7 +780,8 @@ class Backups(object):
                 "destination": v.destination, "keep": v.keep, "keys": keys, "max_keys": age_lite.MAX_KEYS, "schedule": st["schedule"], "schedule_off": st["schedule_off"],
                 "last_run": st["last_run"], "last_success": st["last_success"], "backups": self.list_backups(), "restore_test": st["restore_test"],
                 "running": is_running(), "channels": self.ctx.channels(), "notice_off": st["notice_off"], "tampered": v.tampered,
-                "real_check_due": self._full_check_due(now)}
+                "real_check_due": self._full_check_due(now), "updater": self.updater_state(),
+                "refresh_command": "sudo bash get-ocw.sh --refresh-updater --version %s" % (self.ctx.version or "")}
 
     def _full_check_due(self, now):
         st = self.state()
@@ -793,8 +802,7 @@ class Backups(object):
             out.append({"key": "%s.%s" % (K, key), "label": "Backups", "state": state, "reading": reading, "what_to_do": todo})
         if not v.ok:
             if v.reason == "missing":
-                if os.path.isdir(self.ctx.updater_dir) and not os.path.exists(os.path.join(self.ctx.updater_dir, "ocw_backupkeys.py")) \
-                        and not os.path.isdir(os.path.join(self.ctx.updater_dir, "root")):
+                if self.updater_state() == "old":
                     add("setup", "off", "This server's updater hasn't refreshed its own files yet, so it can't manage backup keys.", "Run the command shown in Settings > Backups.")
                 else:
                     add("setup", "off", "Not set up. Backup keys are added on the server.", "See Settings > Backups for the command.")

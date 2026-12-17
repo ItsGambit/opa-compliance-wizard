@@ -438,6 +438,8 @@ def _methodology_text(report_key, entry):
     )
 
 
+_NO_BACKUP = {"text": "No encrypted backups are set up in OCW. Backups made outside OCW are not known to it.",
+              "manifest": {"last_backup_at": None, "keys_used": None, "schedule_on": False}}
 _NO_STORAGE = {"status": "Can't tell", "source": "OCW had no storage reading when this package was built. No administrator has recorded platform encryption.",
                "note": ("This shows the state when the package was built, not over the whole period. Disk encryption protects stored data on a disk "
                         "that is switched off, removed or copied; it does not protect data on a running system. This is a statement by the "
@@ -502,7 +504,7 @@ def _wrapped_paragraphs(texts):
 
 
 def build_package(dest_path, environment_id, environment_name, period, *, builder, app_version, gaps_acknowledged,
-                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True, storage=None, framework="soc2"):
+                  max_bytes=None, progress=None, now=None, prune_records=None, check_free_space=True, storage=None, framework="soc2", backup=None):
     """Writes the package to `dest_path` (created owner-only, must not exist) and returns a result dict:
     {sha256, bytes, chain_head, events, report_rows, controls, files, coverage_pct, gap_days, ...}. Raises PackageError
     on a refusal (no coverage, unacknowledged gaps, an archive whose own chain check fails, no space, size limit) and
@@ -578,6 +580,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "STORAGE_STATUS": ascii_text((storage or _NO_STORAGE)["status"], 200, "Can't tell"),
                 "STORAGE_SOURCE": ascii_text((storage or _NO_STORAGE)["source"], 1200, ""),
                 "STORAGE_NOTE": ascii_text((storage or _NO_STORAGE)["note"], 800, ""),
+                "BACKUP_ROW": ascii_text((backup or _NO_BACKUP)["text"], 400, _NO_BACKUP["text"]),
             }, escape=True, trusted=("MATRIX_ROWS", "ALSO_ROWS", "NOT_MAPPED_ROWS", "FRAMEWORK_NOTE_HTML"))
             readme = _fill(_template("README-FOR-AUDITORS.txt"), tokens)
             reads = _template("what-this-tool-reads.txt")
@@ -689,6 +692,7 @@ def build_package(dest_path, environment_id, environment_name, period, *, builde
                 "period_manifest_ids": snap.period_manifest_ids(),
                 "storage": (storage or _NO_STORAGE)["manifest"],        # 5.69.0, additive: older verifiers ignore it; a statement, not evidence
                 "framework": framework,                                  # 5.71.0, additive: older verifiers ignore it
+                "backup": (backup or _NO_BACKUP)["manifest"],            # 5.72.0, additive: older verifiers ignore it; a statement, never a claim a backup restores
             }
             writer.add_bytes("package-manifest.json", json.dumps(manifest, indent=1).encode("utf-8"))
             result = {

@@ -807,6 +807,22 @@ def request_storage_check(actor=None, now=None):
     return True
 
 
+def request_backup_keep_raise(keep, actor=None, now=None):
+    """5.72.0: ask root to RAISE the number of encrypted backups kept (the web can raise it, never lower it). Root applies it only when it is
+    higher than its file says and at most 365; a lower value is refused there and audited. It pauses nothing. True when written."""
+    if type(keep) is not int or not 3 <= keep <= 365:
+        return False
+    try:
+        if not inbox_dir().is_dir():
+            return False
+        req = _base_request("backup_keep_raise", new_correlation_id(), None, actor, "app", now or datetime.now(timezone.utc))
+        req["keep"] = keep
+        _write_inbox(req)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def quiesced(now=None):
     """No new sync starts: for ten minutes after this application handed the updater a request, or while the updater's own
     quiesce file (upgrade/quiesce.json, root-written) says so."""

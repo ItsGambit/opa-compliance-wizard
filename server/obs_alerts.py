@@ -1103,6 +1103,24 @@ class AlertManager(object):
         self._save_outbox()
         self._wake.set()
 
+    def notify_direct(self, text, severity, condition, reference=None):
+        """5.72.0 (backups): one message to every configured channel now, outside the per-hour and per-day caps and quiet hours. Used by the
+        "Backup made" notice (C9: it must not use up the alert budget) and by the backup key alerts (they go to every channel). The text is
+        built by the caller from fingerprints, names and hashes (never labels or codes); it keeps its hashes, so the pattern scrub that
+        removes token-shaped runs is not applied, only control characters and the server's own redactor."""
+        now = self.clock()
+        s = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in str(text or ""))
+        if _redact_hook is not None:
+            try:
+                s = _redact_hook(s)
+            except Exception:
+                return False
+        with self._lock:
+            if not self.channels_configured():
+                return False
+            self._queue(self._payload(s[:MAX_TEXT], severity, condition, "open", now, reference, now), now)
+        return True
+
     def _flush_quiet(self, now):
         quiet = self.in_quiet(now)
         held = self.state["held"]
