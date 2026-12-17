@@ -529,12 +529,17 @@ folder, checks it and prints the remaining steps.
    - Second choice: copy the encrypted file to the server and run `sudo ocw-updater restore-prepare <file> --identity-from-tty --sha256 <sha256>`. You type the private key with echo off. It is held in memory and never written, but it has been on the server, so **treat that key as exposed** afterwards (see below).
 4. **Read what it printed.** It checks every file against the manifest, runs `PRAGMA integrity_check`, compares the archive's chain heads with the manifest's and prints them,
    refuses an archive newer than this release, merges the settings and prints the exact remaining steps. Any failure removes the staging folder and says which step failed.
-   It looks at the keyring's header but does not open it with the password: step 6 checks that.
+   It also opens the staged keyring, read-only, with the password from the backup's settings, in a throwaway session of the keyring daemon on a copy of the files,
+   and prints how many entries it holds (no names, no values). A wrong password or a damaged keyring stops it and removes the staging folder. If the keyring
+   daemon is not installed on the machine it says the keyring was not opened; step 6 checks it then.
 5. **Finish the restore** with the steps it printed: stop the services, put the current archive and keyring aside, copy the staged files in with their owner and modes, put `merged.env` in place
    (it keeps this server's own proxy secret, internal secret and session keys and takes the keyring password and the non-secret settings from the backup), start the services.
 6. **Check it.** `curl -s https://<your-host>/healthz` answers `"status": "ok"` (a keyring that does not open shows here). In the app run **Sync now** on an environment and an integrity check, and compare each `head_hash` with the chain heads `restore-prepare` printed.
-7. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
-8. Record the drill in Settings > Backups. Remove the staging folder (`sudo rm -rf <the folder it printed>`) and `/root/ocw-before-restore` once you are satisfied.
+7. **If this server has a different name, set `DASHBOARD_ORIGIN`** in the settings file to this server's address before you start the service. The merged settings carry the value from the backup, and `restore-prepare` lists it under "different from this server's".
+8. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
+9. Record the drill in Settings > Backups. Remove the staging folder (`sudo rm -rf <the folder it printed>`) and `/root/ocw-before-restore` once you are satisfied.
+
+**What a restore does not bring back.** The schedule (on or off, and its time), the checked state of every backup key and the check codes stay on the server that made them, in a file that is in no backup. After a restore the schedule is off and every key waits for its check again, so re-check each key before you rely on backups. Where retention is concerned, "keep N" means the newest N UTC days: the newest backup of each day is that day's restore point, and other backups made the same day are removed once they are 24 hours old. **Back up now** from the web runs 3 times per UTC day.
 
 Okta and OPA tokens in a backup can have expired or been rotated, so enter them again where the app asks. Days between the backup and the restore that are now older than Okta's
 90-day System Log window cannot be fetched again: that gap stays.

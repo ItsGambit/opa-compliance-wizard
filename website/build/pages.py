@@ -603,6 +603,9 @@ features = f"""
         <p>A health page shows the server's process, archive database, disk, background jobs, Okta and OPA connections, updater and clock, each as OK, Warning, Critical, Unknown or Off, with the reading and what to do.</p>
         <p>Alerts go to a chat webhook or an email address, and are off until you set one.</p>
         <p class="note"><b>A stopped server cannot alert.</b> Add an outside check on <code>/healthz</code> as well.</p>
+        <h3 class="mt-28">Encrypted backups</h3>
+        <p>From 5.72.0 the server can make its own backups on a schedule, each one encrypted to post-quantum backup keys. The keys are added on the server's command line, and the private halves are kept off the server. A key counts only after its holder has opened a check file. Each backup sends a notice with its file name and sha256 to your alert channels, so you have a record of it outside the server.</p>
+        <p>The server also stages a backup for a restore and checks it before anything live is touched. Backups are tested on x86_64 Linux servers.</p>
       </div>
       {shot("health", "The System health page: an overall OK line, then Process, Archive database, Disk, Background jobs, Okta and OPA connections, Updater, Time, Runtime, Alerting and Last restart, each marked OK.", "System health, group by group. " + LAB)}
     </div>
@@ -1011,7 +1014,7 @@ security = f"""
       <thead><tr><th scope="col">What</th><th scope="col">Where it is kept</th><th scope="col">What to know</th></tr></thead>
       <tbody>
         <tr><th scope="row">OPA key secret and Okta API token</th><td data-l="Where">The operating system's encrypted credential store: Windows Credential Locker, macOS Keychain or the Linux Secret Service. On a server, the application's own keyring.</td><td data-l="Know">Never written to disk in plain text. This protects secrets at rest only: on an unlocked computer, any process running as you can read what your keychain holds.</td></tr>
-        <tr><th scope="row">The archive</th><td data-l="Where">A local database in the data folder, on your computer or server.</td><td data-l="Know">Not encrypted by the tool. It holds names, email addresses and activity. Keep it on an encrypted disk and back it up.</td></tr>
+        <tr><th scope="row">The archive</th><td data-l="Where">A local database in the data folder, on your computer or server.</td><td data-l="Know">Not encrypted by the tool. It holds names, email addresses and activity. Keep it on an encrypted disk. On a server, backups the server makes itself are encrypted to the backup keys you add.</td></tr>
         <tr><th scope="row">The audit log</th><td data-l="Where">A plain file in the data folder.</td><td data-l="Know">Every write action taken in the app. It has no integrity protection of its own; keep it in your backups.</td></tr>
         <tr><th scope="row">Server settings file</th><td data-l="Where">One file readable by its owner only (mode 0600).</td><td data-l="Know">It holds three generated secrets. Protect it and back it up like a password.</td></tr>
       </tbody>
