@@ -38,7 +38,7 @@ export function captionLead(namedCount: number, text: string): string {
   return `All ${namedCount} named: ${text}`
 }
 
-/** The one line a collapsed section shows: "1 of 3: Not tracked", "No MFA or approval", "2 Not named". Pieces that are zero are left out. */
+/** The one line a collapsed section shows: "1 of 3: Not tracked", "No MFA or approval", "2 not named". Pieces that are zero are left out. */
 export function collapsedSummary(rows: CaptionRow[], notNamed: number): string {
   const parts: string[] = []
   const namedRows = rows.filter(r => r.named)
@@ -47,6 +47,6 @@ export function collapsedSummary(rows: CaptionRow[], notNamed: number): string {
   if (untracked > 0 && named > 0) parts.push(`${untracked} of ${named}: Not tracked`)
   const risky = namedRows.filter(r => r.risky).length
   if (risky > 0) parts.push('No MFA or approval')
-  if (notNamed > 0) parts.push(`${notNamed} Not named`)
+  if (notNamed > 0) parts.push(`${notNamed} not named`)
   return parts.join(' · ')
 }

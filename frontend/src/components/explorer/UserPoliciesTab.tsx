@@ -44,7 +44,7 @@ export function UserPoliciesTab({ user, grants, groupIds }: Props) {
       <p className="xp-note">{rows.length} polic{rows.length === 1 ? 'y' : 'ies'}, {active.length} in effect</p>
       {rows.length === 0 && <p className="xp-note">No policy in the stored scan grants access to this person's groups.</p>}
       {shown.length > 0 && (
-        <div className="xp-ptable-wrap"><table className="xp-ptable">
+        <div className="xp-ptable-wrap" role="region" aria-label="Policies table, scrolls sideways" tabIndex={0}><table className="xp-ptable">
           <thead><tr>{['Policy', 'Via group', 'Conditions', 'Gives access to'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
           <tbody>
             {shown.map(r => {

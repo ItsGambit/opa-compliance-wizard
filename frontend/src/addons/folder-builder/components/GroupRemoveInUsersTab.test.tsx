@@ -31,7 +31,7 @@ describe('Remove from group, supplied by the add-on', () => {
     const onRemoved = open()
     fireEvent.click(screen.getByRole('button', { name: /^lab-linux-example-01/ }))
     const detail = screen.getByRole('complementary', { name: 'Details' })
-    fireEvent.click(await within(detail).findByRole('button', { name: 'Remove from group admin@example.test from Example-All-Users' }))
+    fireEvent.click(await within(detail).findByRole('button', { name: 'Remove from group Example Admin from Example-All-Users' }))
     expect(removeUserFromGroup).not.toHaveBeenCalled()
     // Example-All-Users backs two policies in the fixture: one other
     expect(within(detail).getByText(/also backs 1 other policy/)).toBeTruthy()
@@ -47,9 +47,9 @@ describe('Remove from group, supplied by the add-on', () => {
     fireEvent.click(within(rail).getByText(/^Groups \(3\)/))
     // g3 (Example-No-Policy) backs no policy: listed, but not removable here
     expect(within(rail).getByText('Example-No-Policy')).toBeTruthy()
-    await within(rail).findAllByRole('button', { name: /^Remove admin@example.test from/ })
-    expect(within(rail).getAllByRole('button', { name: /^Remove admin@example.test from/ }).length).toBe(2)
-    fireEvent.click(within(rail).getByRole('button', { name: 'Remove admin@example.test from Example-Linux-Admins' }))
+    await within(rail).findAllByRole('button', { name: /^Remove Example Admin from/ })
+    expect(within(rail).getAllByRole('button', { name: /^Remove Example Admin from/ }).length).toBe(2)
+    fireEvent.click(within(rail).getByRole('button', { name: 'Remove Example Admin from Example-Linux-Admins' }))
     fireEvent.click(within(rail).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(removeUserFromGroup).toHaveBeenCalledWith('g2', 'admin@example.test'))
     await waitFor(() => expect(onRemoved).toHaveBeenCalled())

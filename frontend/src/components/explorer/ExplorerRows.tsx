@@ -57,7 +57,7 @@ export function ExplorerRows({ rows, selection }: { rows: ExplorerRowData[]; sel
         {rows.map((row, i) => {
           const selected = selection.selectedId === row.id
           return (
-            // two lines: the name (and project) with last used, then the verbs with the conditions button; a Not-named row adds its reason as a third
+            // two lines: the name with last used, then one wrapping line with the project/group on the left and the conditions on the right; a Not-named row adds its reason as a third
             <div key={row.id} role="listitem" className="xp-row xp-row-select" data-stripe={stripeFor(i)} data-selected={selected} data-hatched={row.notInEffect ? 'true' : undefined}>
               <button type="button" id={rowButtonId(row.id)} className="xp-select-btn" aria-current={selected ? 'true' : undefined} onClick={e => selection.onSelect(row.id, e.currentTarget)}>
                 <span className="xp-name" title={row.label} data-wrap={row.wrap ? 'true' : undefined}>
@@ -67,8 +67,10 @@ export function ExplorerRows({ rows, selection }: { rows: ExplorerRowData[]; sel
                 </span>
               </button>
               {row.used && <span className="xp-used" title={row.usedTitle}>{row.used}</span>}
+              {(row.verbs || row.via || row.hint || row.verdict) && <div className="xp-line2">
               {(row.verbs || row.via || row.hint) && <span className="xp-meta">{row.hint && <span className="xp-hint">{row.hint}</span>}{row.verbs && <span className="xp-can">{row.verbs}</span>}{row.via && <span className="xp-via" title={typeof row.via === 'string' ? row.via : undefined}>{row.via}</span>}</span>}
               {row.verdict && <ConditionsButton verdict={row.verdict} name={row.label} />}
+              </div>}
               {row.note && <span className="xp-note-line">{row.note}</span>}
               {selected && selection.onGoToDetails && <button type="button" className="xp-goto" onClick={() => selection.onGoToDetails?.(row.id)}>Go to details</button>}
             </div>

@@ -15,7 +15,7 @@ describe('section captions', () => {
   it('lead with the count of named rows', () => expect(captionLead(8, 'Not used up to last sync (163 days)')).toBe('All 8 named: Not used up to last sync (163 days)'))
   it('summarise a collapsed section, leaving out what is zero', () => {
     const rows = [row({ lastUsedKind: 'untracked' }), row(), row({ risky: false })]
-    expect(collapsedSummary(rows, 2)).toBe('1 of 3: Not tracked · No MFA or approval · 2 Not named')
+    expect(collapsedSummary(rows, 2)).toBe('1 of 3: Not tracked · No MFA or approval · 2 not named')
     expect(collapsedSummary([row({ risky: false })], 0)).toBe('')
   })
 })

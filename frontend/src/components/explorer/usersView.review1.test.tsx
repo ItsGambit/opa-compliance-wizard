@@ -131,6 +131,30 @@ describe('review round 2', () => {
   })
 })
 
+describe('review round 3', () => {
+  it('R2-M1: project/group and the conditions share one line element, so a row is two or three lines, not four', () => {
+    open()
+    const row = screen.getByRole('button', { name: /^host-three/ }).closest('.xp-row') as HTMLElement
+    const line = row.querySelector('.xp-line2') as HTMLElement
+    expect(line.querySelector('.xp-meta')).toBeTruthy()
+    expect(line.querySelector('.xp-cond')).toBeTruthy()
+  })
+
+  it('R2-L1: the collapsed summary joins its parts with a separator and says not named in lower case', () => {
+    open()
+    fireEvent.click(screen.getAllByRole('button').find(b => b.getAttribute('aria-expanded') === 'true' && /^Servers/.test(b.textContent ?? '')) as HTMLElement)
+    const summary = document.querySelector('.xp-section-summary') as HTMLElement
+    expect(summary.textContent).toMatch(/Not tracked · 1 not named/)   // lower-case, same as the header; the amber chip gets the same ' · ' (seen in the boards)
+  })
+
+  it('R2-L6: the Policies table scroll region can take the keyboard and has a name', () => {
+    open()
+    fireEvent.click(screen.getByRole('tab', { name: /^Policies/ }))
+    const region = screen.getByRole('region', { name: /Policies table/ })
+    expect(region.getAttribute('tabindex')).toBe('0')
+  })
+})
+
 describe('the strip and the details (H5, H6, M2)', () => {
   it('says the activity in the agreed sentence and keeps the detail under "Sources and times"', () => {
     vi.mocked(useUserResourceAccess).mockReturnValue({ data: { results: { k1: { resource_kind: 'secret', supported: true, complete: true, source: 'archive', live_checked: false, uses: 12, events: [], last_synced_at: '2026-12-15T10:00:00Z', coverage_from: '2026-06-20T00:00:00.000Z', event_types: ['pam.secret.reveal'], window_days: 120 } }, live: false }, isError: false, error: null, refetch: vi.fn(), isFetching: false, dataUpdatedAt: 0 } as never)

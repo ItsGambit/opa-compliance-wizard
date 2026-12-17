@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 interface Props {
   groupName: string
   userName: string
-  /** The name the screens show for this person (the confirm sentence uses it); the sign-in name stays in the accessible name and in the request. */
+  /** The name the screens show for this person (the confirm sentence uses it); the accessible name uses it too; only the request carries the sign-in name. */
   displayName?: string
   /** Other policies this group also backs: removal takes that access away too. */
   otherPolicyCount: number
@@ -27,15 +27,15 @@ export function GroupRemoveControl({ groupName, userName, displayName, otherPoli
         ref={trigger}
         type="button"
         className="xp-linkbtn"
-        title={`Remove '${userName}' from '${groupName}'`}
-        aria-label={`${label} ${userName} from ${groupName}`}
+        title={`Remove '${displayName || userName}' from '${groupName}'`}
+        aria-label={`${label} ${displayName || userName} from ${groupName}`}
         aria-expanded={confirming}
         onClick={() => setConfirming(c => !c)}
       >
         {label}
       </button>
       {confirming && (
-        <div className="xp-confirm" role="group" aria-label={`Confirm removing ${userName} from ${groupName}`}>
+        <div className="xp-confirm" role="group" aria-label={`Confirm removing ${displayName || userName} from ${groupName}`}>
           <span>
             Remove '{displayName || userName}' from '{groupName}'? Access that only this group gives them ends.
             {otherPolicyCount > 0 && (

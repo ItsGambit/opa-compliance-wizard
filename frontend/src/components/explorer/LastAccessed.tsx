@@ -38,18 +38,18 @@ const MATCHED_BY: Record<string, string> = {
  * request id (copyable). */
 function RecentActivity({ events, label }: { events: ResourceAccessEvent[]; label: string }) {
   return (
-    <table className="xp-ev" aria-label={label}>
-      <tbody>
+    <table className="xp-ev" role="table" aria-label={label}>
+      <tbody role="rowgroup">
         {events.map((e, i) => (
-          <tr key={i}>
-            <td className="xp-ev-when">{formatDateTime(e.published)}</td>
-            <td>
+          <tr key={i} role="row">
+            <td role="cell" className="xp-ev-when">{formatDateTime(e.published)}</td>
+            <td role="cell">
               {eventWord(e.event_type)}
               {e.matched_by && <span className="xp-mute" title={MATCHED_BY[e.matched_by]}> · {e.matched_by === 'server' ? 'server-level' : 'by name'}</span>}
               {e.source === 'live' && <span className="xp-mute" title="Found in the live System Log"> · live</span>}
             </td>
-            <td className="xp-mute">{e.outcome ?? ''}</td>
-            <td className="xp-ev-id">{e.request_id ? <CopyId id={e.request_id} /> : null}</td>
+            <td role="cell" className="xp-mute">{e.outcome ?? ''}</td>
+            <td role="cell" className="xp-ev-id">{e.request_id ? <CopyId id={e.request_id} /> : null}</td>
           </tr>
         ))}
       </tbody>

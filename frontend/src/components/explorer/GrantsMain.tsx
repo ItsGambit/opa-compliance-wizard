@@ -33,7 +33,7 @@ interface Props {
 function summaryNode(text: string): ReactNode {
   if (!text) return undefined
   return text.split(' · ').map((part, i) => (part === 'No MFA or approval'
-    ? <span key={i} className="xp-tag xp-tag-warn"><span aria-hidden="true">⚠ </span>{part}</span> : <span key={i}>{i ? ' · ' : ''}{part}</span>))
+    ? <span key={i}>{i ? ' · ' : ' '}<span className="xp-tag xp-tag-warn"><span aria-hidden="true">⚠ </span>{part}</span></span> : <span key={i}>{i ? ' · ' : ''}{part}</span>))
 }
 
 /** The main pane of the resource-centred views: search, Expand/Collapse all,
