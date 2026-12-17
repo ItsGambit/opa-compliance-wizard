@@ -84,7 +84,7 @@ resource. Nothing about the person or the resource is shown, and no model reques
 | This link was made in another environment | The link's environment is not your active one. Switch in the environment menu and open it again. The environment is named only if it is in your own list |
 | No environment is active | Choose one in the environment menu, then open the link again |
 | You do not have access to this page | Your account lacks Access Explorer permission. Nothing from the link is shown and no further request is made |
-| There is no stored OPA scan yet | No scan was ever stored. The page does not start one: open Access Explorer and use **Refresh OPA scan** |
+| There is no stored OPA scan yet | No scan was stored, or the stored one is from an earlier minor release (after an upgrade or a rollback). The page does not start one: open Access Explorer and use **Refresh OPA scan** |
 | This person is not in the latest scan | The person is not in the scan of that environment |
 | This resource is not in the latest scan | The ref names nothing in the scan. The link holds only an id, so no name is shown |
 | <Person> has no access to <resource> in the latest scan | The resource exists, but no policy gives that person a way in |
