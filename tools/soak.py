@@ -132,6 +132,18 @@ def _read_proc(pid):
     return fds, threads, rss
 
 
+# 5.72.0: the encrypted-backup routes. The soak server has no root key file, so every answer is a refusal or a step-up request: that is the guards
+# and the rate limits working under load (a 4xx or 202 is a pass; the point is that no file, thread or memory is left behind).
+BACKUP_PATHS = ["/api/backups/status"]
+BACKUP_REQUESTS = [("POST", "/api/backups/challenge", {"fingerprint": "a" * 64}),
+                   ("POST", "/api/backups/confirm_key", {"fingerprint": "a" * 64, "code": "AAAAA-AAAAA"}),
+                   ("POST", "/api/backups/real_check", {"name": "ocw-backup-20260101T000000Z.tar.gz.age", "fingerprint": "a" * 64, "code": "AAAAA-AAAAA", "variant": "full"}),
+                   ("POST", "/api/backups/settings", {"kind": "restore_test", "date": "2026-01-01"}),
+                   ("POST", "/api/backups/settings", {"kind": "keep_raise", "keep": 30}),
+                   ("POST", "/api/backups/settings", {"kind": "notice", "channel": "webhook", "on": False}),
+                   ("POST", "/api/backups/settings", {"kind": "schedule", "on": True})]
+
+
 def addon_requests(package):
     """[(method, path, body)] the add-on says it should be soaked with, read from its own package (never imported by the server)."""
     import tarfile
@@ -228,9 +240,10 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
     if seeded.returncode != 0:
         out("soak: could not seed the Access map data: " + seeded.stderr.strip()[-300:])
         return 2
-    paths = paths + MAP_PATHS
+    paths = paths + MAP_PATHS + BACKUP_PATHS
+    extra = list(BACKUP_REQUESTS)
     if addon_package:
-        extra = addon_requests(addon_package)
+        extra = extra + addon_requests(addon_package)
         problem = install_addon(root, addon_package, Path(tmp) / "addons", tmp)
         if problem:
             out("soak: could not install the add-on package: " + problem)
