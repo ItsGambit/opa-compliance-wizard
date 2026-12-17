@@ -68,6 +68,8 @@ def test_the_patterns_detect_the_words():
     for word in ("may", "Might", "probably", "possibly", "Dormant"):
         assert cp.GUESS_WORDS.search(word), word
     assert not cp.CLAIM_WORDS.search("password") and not cp.NEW_PHRASES.search("completeness.json")
+    # the fixed statement NEGATES completeness; only an assertion of it is refused
+    assert not cp.NEW_PHRASES.search("It does not state that the listing is complete.") and cp.NEW_PHRASES.search("The listing is complete.")
 
 
 def test_the_frontend_mirror_holds_the_same_patterns():

@@ -13,7 +13,7 @@ CLAIM_WORDS = re.compile(
 
 NEW_PHRASES = re.compile(
     r"\bdemonstrat(?:es?|ing)\b(?:\W+\w+){0,5}?\W+controls?\b"
-    r"|\bcomplete\s+(?:list|listing|record)\b|\b(?:listing|list|record)s?\s+(?:is|are)\s+complete\b"
+    r"|\bcomplete\s+(?:list|listing|record)\b|(?<!state that the )\b(?:listing|list|record)s?\s+(?:is|are)\s+complete\b"
     r"|control coverage|mapped controls|\bpopulations?\b", re.I)
 
 GUESS_WORDS = re.compile(r"\b(may|might|probably|possibly|dormant)\b", re.I)

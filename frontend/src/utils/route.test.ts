@@ -154,7 +154,7 @@ describe('framework and groupings routes (5.71.0)', () => {
   it('reads a framework only against the three ids; SOC 2 is the default and is not written', () => {
     expect(parseRoute('#/reports/browse?framework=iso27001_2022&criterion=8', v)).toMatchObject({ framework: 'iso27001_2022', criterion: '8' })
     expect(parseRoute('#/reports/browse?framework=sox_itgc&criterion=APD', v)).toMatchObject({ framework: 'sox_itgc', criterion: 'APD' })
-    for (const bad of ['framework=cobit', 'framework=', 'framework=ISO27001_2022', 'framework=<b>', 'framework=soc2']) expect(parseRoute(`#/reports/browse?${bad}`, v).framework ?? null, bad).toBeNull()
+    for (const bad of ['framework=cmmi', 'framework=', 'framework=ISO27001_2022', 'framework=<b>', 'framework=soc2']) expect(parseRoute(`#/reports/browse?${bad}`, v).framework ?? null, bad).toBeNull()
     const r = { ...defaultRoute(v), tab: 'reports', framework: 'iso27001_2022', criterion: '5' }
     expect(routeToHash(r, v)).toBe('#/reports/browse?framework=iso27001_2022&criterion=5')
     expect(parseRoute(routeToHash(r, v), v)).toEqual(r)
