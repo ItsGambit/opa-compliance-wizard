@@ -187,3 +187,49 @@ def test_the_previous_release_runs_on_a_database_migrated_by_this_release(tmp_pa
     assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0] == max(audit_store.MIGRATIONS) == 18
     conn.execute("SELECT 1")
     conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Review R1 (Fable M11): after a rollback, the 5.70.0 code builds and verifies a package on a database 5.71.0 migrated and sealed
+# ---------------------------------------------------------------------------
+# audit_store.py of the same release is the file above; the engine helpers it imports come from this tree's own repository root
+TREE_5700 = Path(__file__).resolve().parent / "fixtures" / "release_5700" / "tree"          # evidence_package.py, evidence_core.py, catalogue and templates of v5.70.0
+_BUILD_5700 = r"""
+import sys
+tree, dest, env, a, b, root = sys.argv[1:7]
+sys.path.insert(0, tree)
+sys.path.append(root)        # only for the modules the frozen files do not carry (the engine's helpers); the frozen audit_store, evidence_core and evidence_package come first
+import evidence_core as core
+import evidence_package as ep
+period = core.parse_period(a, b)
+res = ep.build_package(dest, env, "Example environment", period, builder="the owner", app_version="5.70.0", gaps_acknowledged=True, check_free_space=False)
+print("BUILT", res["events"], res["report_rows"])
+"""
+
+
+def test_the_previous_release_builds_and_verifies_a_package_on_a_database_this_release_migrated_and_sealed(tmp_path, monkeypatch, tmp_audit_store, tmp_environments_file):
+    import subprocess
+    import sys
+    from evidence_fixtures import ROOT, build_archive, day, evt, ingest, run_verifier
+    audit_store.run_migrations()
+    uuids = build_archive(ENV)
+    # an "every event" archive that holds an administrator revocation: 5.71.0 keeps it as a curated, sealed event; 5.70.0's list does not name its type
+    revoke = evt("revoke1", day(-5, 11), event_type="user.account.privilege.revoke")
+    ingest(ENV, [revoke], since=None, until=None)
+    conn = audit_store._get_connection()
+    assert conn.execute("SELECT is_curated FROM events WHERE uuid = 'revoke1'").fetchone()[0] == 1
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    tree = tmp_path / "tree5700"
+    shutil.copytree(TREE_5700, tree)
+    shutil.copy(FIXTURE, tree / "audit_store.py")
+    (tree / "tools").mkdir()
+    shutil.copy(Path(ROOT) / "tests" / "fixtures" / "previous_release" / "verify_evidence_package.py", tree / "tools" / "verify_evidence_package.py")      # the 5.70.0 program
+    dest = tmp_path / "old.zip"
+    a, b = day(-11, 0).date().isoformat(), day(-1, 0).date().isoformat()
+    env = {k: v for k, v in os.environ.items() if k.startswith(("PATH", "HOME", "TMP", "LANG"))}
+    env["OPA_AUDIT_DB_PATH"] = str(tmp_audit_store)
+    proc = subprocess.run([sys.executable, "-I", "-c", _BUILD_5700, str(tree), str(dest), ENV, a, b, ROOT], capture_output=True, text=True, env=env, cwd=str(tmp_path))
+    assert proc.returncode == 0 and "BUILT" in proc.stdout, proc.stderr[-2000:]
+    for verifier in (ROOT + "/tests/fixtures/previous_release/verify_evidence_package.py", ROOT + "/tools/verify_evidence_package.py"):
+        out = subprocess.run([sys.executable, "-I", verifier, str(dest)], capture_output=True, text=True, cwd=str(tmp_path))
+        assert out.returncode == 0 and "RESULT: PASS" in out.stdout, (verifier, out.stdout[-2500:])
