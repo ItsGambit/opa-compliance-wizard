@@ -212,7 +212,7 @@ COMPLIANCE_REPORTS = {
     },
     "session_activity": {
         "label": "Session Activity",
-        "description": "Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session sign-ins.",
+        "description": "Okta sign-in session starts with every outcome, failed sign-ins included, plus OPA web-session token issuance.",
     },
     "provisioning": {
         "label": "Provisioning & De-provisioning",

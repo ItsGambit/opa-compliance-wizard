@@ -375,8 +375,8 @@ export function EvidencePackage({ resume, onResumeConsumed }: Props) {
         <section className="card p-4 flex flex-col gap-3" aria-labelledby="ep-s4">
           <div id="ep-s4">{heading('What the package holds')}</div>
           <p className="text-xs text-text-faint">
-            What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order: one row for each report under an item, then the archive, Change history and the items OCW has no
-            report for. A report that relates to two items appears under both, so rows are not added up across items. Every mapping is proposed, not reviewed by an auditor.
+            What the package will hold, per {info?.item_word ?? 'item'}, in the framework's own order: one row for each report, the archive or Change history under an item. A report that relates to
+            two items appears under both, so rows are not added up across items. Every mapping is proposed, not reviewed by an auditor.
           </p>
           {coverage.groupings ? <><PackageItems g={coverage.groupings} /><PackageLeftOut g={coverage.groupings} /></> : (
             <div className="overflow-x-auto">

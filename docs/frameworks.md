@@ -17,7 +17,7 @@ Three things follow from that.
 ## Where you see the groupings
 
 - **Reports > Framework groupings:** pick a framework and a UTC range; every item is listed with its reports, the rows each holds for the period, why it relates and what OCW cannot show. The same view exports as Markdown and CSV, with the disclaimer, the framework note, the range and the archive's scope inside the file.
-- **Reports > Browse Reports:** a Framework picker changes the ids column (Criteria, Annex A, SOX items) and the tabs.
+- **Reports > Browse Reports:** a Framework picker changes the ids column and the tabs: SOC 2 shows Criteria and ISO shows Annex A numbers; the SOX column is described in the SOX section below.
 - **A report's page:** its mappings under all three frameworks, with each id's relation, the reason where a framework has no proposal, and a section "How this report was produced".
 - **Reports > Evidence package:** step 1 picks one framework for the package; see [evidence-package.md](evidence-package.md).
 
@@ -57,7 +57,7 @@ OCW lists exactly ten Annex A numbers. The labels below are this project's own d
 
 The Sarbanes-Oxley Act concerns internal control over financial reporting. Records from Okta and Okta Privileged Access matter to it only where they guard systems your company has placed in its SOX scope; your company decides that scope, and OCW does not know it. These records show activity in Okta and OPA, not inside the financial systems themselves.
 
-There is no official list of SOX IT controls. Each company defines its own. The areas shown are the four examples the SEC gives in its 2007 guidance for management; the objectives under them are this project's own wording, offered as a way to group reports. Your auditor decides what evidence they accept and will test how each listing was produced.
+There is no official list of SOX IT controls. Each company defines its own. The areas shown are the four examples the SEC gives in its 2007 guidance for management; the objectives under them are this project's own wording, offered as a way to group reports. In Browse Reports the ids column for SOX is headed Objectives. Your auditor decides what evidence they accept and will test how each listing was produced.
 
 The identifiers (APD-1 and so on) are this project's own labels, not references to any standard.
 

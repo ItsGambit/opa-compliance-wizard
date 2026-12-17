@@ -65,7 +65,7 @@ function ReportsTable({ item, g, onOpenReport }: { item: GroupingItem; g: Groupi
             <colgroup><col style={{ width: '26%' }} /><col style={{ width: '18%' }} /><col style={{ width: '8.5rem' }} /><col /></colgroup>
             <thead>
               <tr className="bg-bg-subtle text-[0.8125rem] font-semibold text-text-faint">
-                <th scope="col" className="px-3.5 py-2.5 text-left">Report</th><th scope="col" className="px-3.5 py-2.5 text-left">Relation</th>
+                <th scope="col" className="px-3.5 py-2.5 text-left">Report</th><th scope="col" className="min-w-[11rem] px-3.5 py-2.5 text-left">Relation</th>
                 <th scope="col" className="whitespace-nowrap px-3.5 py-2.5 text-right">Rows in period</th><th scope="col" className="px-3.5 py-2.5 text-left">Why it relates</th>
               </tr>
             </thead>
