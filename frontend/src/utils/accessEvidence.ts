@@ -48,7 +48,7 @@ const ARCHIVE_NOTES: Record<string, string> = {
  * footer's full refresh (OPA and Okta): this page's own refresh reads OPA only, so it is not offered here. */
 const NOTHING_READ_NOTES: Record<string, string> = {
   no_snapshot: "No Okta lookup is stored yet, so this person's activity can't be matched in the archive. Select Sync now in the footer (it reads OPA and Okta), or check the live System Log once with the button below.",
-  not_in_snapshot: 'The stored Okta lookup has no account for this person. They may have been added since it ran, or have no Okta account. Select Sync now in the footer, or check the live System Log once with the button below.',
+  not_in_snapshot: 'The stored Okta lookup has no account for this person: the account was added after the lookup ran, or they have none. Select Sync now in the footer, or check the live System Log once with the button below.',
   no_archive: "This environment has no synced archive yet, so nothing was read. Select Sync now in the footer, or check the live 90-day System Log once with the button below.",
   not_permitted: "You don't have permission to read the archive here, so nothing was read. The button below reads the live 90-day System Log once.",
   type_not_stored: "The archive doesn't hold this event type, so nothing was read. The button below reads the live 90-day System Log once.",
@@ -114,4 +114,14 @@ export function coverageNote(infos: ResourceAccessInfo[], now: number): string |
 export function usesChip(uses: number | undefined, windowDays: number | null | undefined): string | undefined {
   if (!uses) return undefined
   return `${uses} ${uses === 1 ? 'use' : 'uses'}${windowDays ? ` · ${windowDays}d` : ''}`
+}
+
+/** The one activity sentence of the strip. "Activity read to <time>. From the archive; newer activity is not included." The detail (source, range,
+ * counts) is in "Sources and times"; a person who pressed "Check since last sync" gets the live time instead. */
+export function activitySentence(infos: ResourceAccessInfo[], liveCheckedAt: string | null): string {
+  if (liveCheckedAt) return `Activity read to ${formatDateTimeZone(liveCheckedAt)}. Includes a live check of the System Log.`
+  const synced = infos.map(i => i.last_synced_at).filter((t): t is string => !!t).sort().at(-1)
+  if (synced) return `Activity read to ${formatDateTimeZone(synced)}. From the archive; newer activity is not included.`
+  if (infos.length > 0 && infos.every(i => i.source === 'live')) return 'Activity read from the live System Log, the last 90 days.'
+  return 'Activity read from the archive and the live System Log.'
 }

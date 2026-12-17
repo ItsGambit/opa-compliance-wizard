@@ -2,21 +2,9 @@ import type { ReactNode } from 'react'
 import type { NamedRef } from '../../types'
 import { describePrivilegeRaw, trackingFor, type AccessLookup, type AccessResource } from '../../utils/accessResources'
 import { LAST_USED_MEANING } from '../../utils/accessEvidence'
-import { labelize } from '../../utils/format'
+import { kindWord } from './kindWord'
 import { Chip, DetailGrid, DetailSection } from './DetailBlocks'
 import { LastAccessed, NoTracking } from './LastAccessed'
-
-const KIND_WORD: Record<string, string> = {
-  secret: 'Secret',
-  secret_folder: 'Secret folder',
-  individual_server: 'Server',
-  individual_server_account: 'Server account',
-  individual_managed_saas_app_account: 'Managed SaaS app account',
-  individual_unmanaged_saas_app_account: 'Unmanaged SaaS app account',
-  individual_okta_account: 'Okta account',
-  individual_database_account: 'Database account',
-  individual_active_directory_account: 'Active Directory account',
-}
 
 /** What a reader can do about a Not-named row, by the kind of reason. */
 export const NEXT_STEP: Record<string, string> = {
@@ -26,10 +14,6 @@ export const NEXT_STEP: Record<string, string> = {
   owner_match_open: 'Next: in OPA, confirm which person these accounts belong to, then run Refresh OPA scan.',
 }
 
-function kindWord(kind: string): string {
-  if (kind.startsWith('relationship_assignment:')) return `${KIND_WORD[kind.slice('relationship_assignment:'.length)] ?? labelize(kind.slice('relationship_assignment:'.length))} (granted through a relationship)`
-  return KIND_WORD[kind] ?? labelize(kind)
-}
 
 interface Props {
   resource: AccessResource
@@ -43,17 +27,16 @@ interface Props {
 /** The expanded view of one resource: what it is, what the subject can do
  * with it, the conditions, how they get it (every policy rule and group
  * behind it) and, where it applies, when it was last accessed. */
-export function ResourceAccessView({ resource, lookup, now, renderGroupAction }: Props) {
+type BlockProps = Props
+
+/** What it is: kind, project, operating system, owner, selector, label scope. */
+export function AboutBlock({ resource, table }: Pick<BlockProps, 'resource'> & { table?: boolean }) {
   const res = resource.resolution
-  const tracking = trackingFor(resource)
-  const targets = tracking.targets
-  const privileges = resource.lines.flatMap(l => l.rule.privileges.map(describePrivilegeRaw))
-  const uniquePrivileges = [...new Set(privileges)]
   return (
-    <DetailGrid>
-      <DetailSection title="What it is">
+    <>
         {res.kind === 'resolved' ? (
           <>
+            {!table && (
             <p>
               {kindWord(res.resource_kind)}
               {res.project_name
@@ -63,6 +46,7 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
                 : res.resource_kind.startsWith('relationship_assignment:') ? '' : ' (project unknown)'}
               .
             </p>
+            )}
             {res.sub_label && (
               <p className="xp-mute">{res.resource_kind === 'individual_active_directory_account' ? 'Domain' : 'Connection'}: {res.sub_label}.</p>
             )}
@@ -71,10 +55,10 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             {resource.selectors.length > 0 && (
               <p className="xp-mute">Matched by the rule selector: {resource.selectors.join('; ')}.</p>
             )}
-            {resource.labelScope && (
+            {!table && resource.labelScope && (
               <p className="xp-mute">This rule matches by label across every enrolled server in the team, not only this policy's resource group.</p>
             )}
-            {(res.server_os || res.server_os_type) && (
+            {!table && (res.server_os || res.server_os_type) && (
               <p className="xp-mute">Operating system: {[res.server_os, res.server_os_type].filter(Boolean).join(' · ')}.</p>
             )}
             {resource.scopes.map(scope => (
@@ -114,28 +98,48 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             ))}
           </>
         )}
-      </DetailSection>
+      </>
+  )
+}
 
-      <DetailSection title="What they can do">
+/** What they can do: the actions, then the privileges as the policy states them. */
+export function CanDoBlock({ resource }: Pick<BlockProps, 'resource'>) {
+  const privileges = resource.lines.flatMap(l => l.rule.privileges.map(describePrivilegeRaw))
+  const uniquePrivileges = [...new Set(privileges)]
+  return (
+    <>
         {resource.actions.length > 0 ? (
           <ul>{resource.actions.map(a => <li key={a}>{a}</li>)}</ul>
         ) : (
           <p className="xp-mute">None listed.</p>
         )}
         {uniquePrivileges.length > 0 && (
-          <div aria-label="Privileges as the policy states them">{uniquePrivileges.map(p => <Chip key={p}>{p}</Chip>)}</div>
+          <>
+            <p className="xp-mute xp-priv-label">As the policy states it:</p>
+            <div aria-label="Privileges as the policy states them">{uniquePrivileges.map(p => <Chip key={p}>{p}</Chip>)}</div>
+          </>
         )}
-      </DetailSection>
+      </>
+  )
+}
 
-      <DetailSection title="Conditions">
-        {resource.conditions.length > 0 ? (
-          <ul>{resource.conditions.map(c => <li key={c}>{c}</li>)}</ul>
-        ) : (
-          <p>None. No MFA, approval or gateway is required.</p>
-        )}
-      </DetailSection>
+/** The conditions as a flat list, the way the other views show them. */
+export function ConditionsBlock({ resource }: Pick<BlockProps, 'resource'>) {
+  return (
+    <>
+      {resource.conditions.length > 0 ? (
+        <ul>{resource.conditions.map(c => <li key={c}>{c}</li>)}</ul>
+      ) : (
+        <p>None. No MFA, approval or gateway is required.</p>
+      )}
+    </>
+  )
+}
 
-      <DetailSection title="How they get it">
+/** How they get it: every policy rule and group behind the resource. */
+export function WaysInBlock({ resource, renderGroupAction }: Pick<BlockProps, 'resource' | 'renderGroupAction'>) {
+  return (
+    <>
         {resource.lines.map((line, i) => (
           <div key={`${line.policy.id}-${i}`} className="xp-grant">
             <div>
@@ -160,15 +164,35 @@ export function ResourceAccessView({ resource, lookup, now, renderGroupAction }:
             )}
           </div>
         ))}
-      </DetailSection>
+      </>
+  )
+}
 
+/** Last used, where the view has a lookup. */
+export function LastUsedBlock({ resource, lookup, now }: Pick<BlockProps, 'resource' | 'lookup' | 'now'>) {
+  const res = resource.resolution
+  const tracking = trackingFor(resource)
+  const targets = tracking.targets
+  if (!lookup) return null
+  return targets.length > 0 ? (
+    <LastAccessed lookup={lookup} targets={targets} folder={res.kind === 'resolved' && res.resource_kind.endsWith('secret_folder')} now={now} />
+  ) : (
+    <NoTracking gap={tracking.gap} />
+  )
+}
+
+export const LAST_USED_TITLE = <>Last used <span className="font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>
+
+export function ResourceAccessView({ resource, lookup, now, renderGroupAction }: Props) {
+  return (
+    <DetailGrid>
+      <DetailSection title="What it is"><AboutBlock resource={resource} /></DetailSection>
+      <DetailSection title="What they can do"><CanDoBlock resource={resource} /></DetailSection>
+      <DetailSection title="Conditions"><ConditionsBlock resource={resource} /></DetailSection>
+      <DetailSection title="How they get it"><WaysInBlock resource={resource} renderGroupAction={renderGroupAction} /></DetailSection>
       {lookup && (
-        <DetailSection title={<>Last used <span className="font-normal" title={LAST_USED_MEANING}>· reveals, checkouts and credentials issued</span></>} full>
-          {targets.length > 0 ? (
-            <LastAccessed lookup={lookup} targets={targets} folder={res.kind === 'resolved' && res.resource_kind.endsWith('secret_folder')} now={now} />
-          ) : (
-            <NoTracking gap={tracking.gap} />
-          )}
+        <DetailSection title={LAST_USED_TITLE} full>
+          <LastUsedBlock resource={resource} lookup={lookup} now={now} />
         </DetailSection>
       )}
     </DetailGrid>

@@ -204,6 +204,14 @@ def test_access_explorer_export_log_validates_and_audits_ids_only(matrix_server,
     entry = [json.loads(line) for line in open(tmp_audit_log, encoding="utf-8") if line.strip()][-1]
     assert entry["action"] == "access_explorer.exported"
     assert entry["details"]["subject_id"] == "g-1" and entry["details"]["filtered"] is True and entry["details"]["rows"] == 12 and set(entry["details"]) >= {"view", "format"}
+    assert "resource_ref" not in entry["details"]
+    # 5.70.0: a one-resource export also names the resource by its ref (an id), and a ref that is a name is refused
+    one = {**good, "view": "users", "subject_id": "u-1", "resource_ref": "sva-s1-0a1b2c3d"}
+    assert _call(base_url, "POST", url, {**one, "resource_ref": "Some Server"}, _who(OWNER_A)).status_code == 400
+    assert _call(base_url, "POST", url, {**one, "resource_ref": 5}, _who(OWNER_A)).status_code == 400
+    assert _call(base_url, "POST", url, one, _who(OWNER_A)).json() == {"logged": True}
+    entry = [json.loads(line) for line in open(tmp_audit_log, encoding="utf-8") if line.strip()][-1]
+    assert entry["details"]["resource_ref"] == "sva-s1-0a1b2c3d" and entry["details"]["subject_id"] == "u-1"
 
 
 def test_overview_is_admin_only_counts_only_and_audited(matrix_server, tmp_audit_log):

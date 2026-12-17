@@ -24,7 +24,6 @@ EXEMPT_LINES = {
     ("frontend/src/components/UpdateCheckForm.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/UpdatesPage.tsx", "release candidates"): "the update channel: release candidates are builds, not guesses",
     ("frontend/src/components/explorer/UserDetail.tsx", "candidate for review"): "the Okta lifecycle flag on a person: the cross-check's own wording",
-    ("frontend/src/utils/accessEvidence.ts", "may have been added since it ran"): "a statement about the stored Okta lookup, not a resource name",
     ("frontend/src/utils/pageMeta.ts", "Candidates for review"): "the cross-checks page subtitle",
     ("frontend/src/utils/refresh.ts", "candidates"): "a variable name in the refresh status logic",
     ("frontend/src/utils/accessStatus.ts", "inferred"): "a comment: a status is never inferred",
@@ -91,3 +90,16 @@ def test_nobody_is_called_dormant_the_words_are_no_sign_in_seen_in_ocws_archive_
     assert WORDS.search("This account is Dormant.") and not WORDS.search("No sign-in seen in OCW's archive since 3 March 2026")
     for rel in ("server/obs_copy.py", "server/storage_status.py", "server/platform_support.py", "docs/supported-platforms.md", "docs/hosting.md"):
         assert "dormant" not in (REPO / rel).read_text(encoding="utf-8").lower(), rel
+
+
+def test_the_5700_user_guide_and_upgrade_note_use_no_hedging_word():
+    """5.70.0: the user guide for the Users view and the upgrade note follow the wording rules of the screens (no may, might, probably, possibly,
+    dormant, and none of the words that claim a standard is met)."""
+    claims = re.compile(r"\b(compliant|audit-ready|certified|meets|satisfies|ensures|guarantees?|proves)\b", re.IGNORECASE)
+    hedges = re.compile(r"\b(may|might|probably|possibly|dormant)\b", re.IGNORECASE)
+    text = (REPO / "docs/access-explorer-users.md").read_text(encoding="utf-8")
+    note = (REPO / "docs/upgrading.md").read_text(encoding="utf-8")
+    note = note[note.index("### After upgrading to 5.70.0 or newer"):note.index("### A server on Python 3.9 (5.69.0)")]
+    for name, body in (("access-explorer-users.md", text), ("upgrading.md 5.70.0 note", note)):
+        assert not hedges.search(body), (name, hedges.search(body).group(0))
+        assert not claims.search(body), (name, claims.search(body).group(0))

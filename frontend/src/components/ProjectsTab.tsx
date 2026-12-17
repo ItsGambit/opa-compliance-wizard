@@ -98,7 +98,7 @@ export function ProjectsTab({ model }: Props) {
           ex={ex}
           now={now}
           searchLabel="Search this project's access"
-          emptyMessage={`No policy resolves a specific resource in this project. (Resource-group-wide rules — server labels, Active Directory, database selectors — may still apply; check the Resource Groups tab for ${rg?.name ?? 'its resource group'}.)`}
+          emptyMessage={`No policy resolves a specific resource in this project. (Rules that name no single resource — server labels, Active Directory, database selectors — can still give access here; check the Resource Groups tab for ${rg?.name ?? 'its resource group'}.)`}
           renderDetail={resource => <ResourceAccessView resource={resource} now={now} />}
           after={
             <TypeSection id="project-settings" title="Project settings" count={Object.keys(project).length} open={settingsOpen} onToggle={() => setSettingsOpen(o => !o)}>

@@ -13,7 +13,7 @@ export function exportFileBase(view: string, subjectId: string | null, filtered:
 export function useAccessExportLog(view: ExportView) {
   const { data: environments } = useEnvironments()
   const environment = environments?.active ?? undefined
-  return useCallback((o: { format: 'csv' | 'md'; subjectId: string | null; filtered: boolean; rows: number }) => {
-    if (environment) void logAccessExplorerExport(environment, { view, format: o.format, subject_id: o.subjectId, filtered: o.filtered, rows: o.rows }).catch(() => undefined)
+  return useCallback((o: { format: 'csv' | 'md'; subjectId: string | null; resourceRef?: string; filtered: boolean; rows: number }) => {
+    if (environment) void logAccessExplorerExport(environment, { view, format: o.format, subject_id: o.subjectId, ...(o.resourceRef ? { resource_ref: o.resourceRef } : {}), filtered: o.filtered, rows: o.rows }).catch(() => undefined)
   }, [environment, view])
 }

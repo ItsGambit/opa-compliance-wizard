@@ -16,7 +16,7 @@ function PolicyLastModified({ policyId }: { policyId: string }) {
   const { data: environments } = useEnvironments()
   const activeEnv = environments?.active ?? undefined  // null (no active env) -> undefined, which the hooks treat as "disabled"
   const { data, isLoading, isError } = useResourceHistory(policyId, activeEnv)
-  const latest = data?.rows.find(r => r.event_type === 'pam.security_policy.create' || r.event_type === 'pam.security_policy.update')
+  const latest = (data?.rows ?? []).find(r => r.event_type === 'pam.security_policy.create' || r.event_type === 'pam.security_policy.update')
   if (isLoading) return null
   // UI-04: a failed lookup says so instead of looking like "never modified".
   if (isError) return <p className="text-warn">Last modified: could not load the history</p>

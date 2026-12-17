@@ -15,6 +15,9 @@ export const FILTER_USED = 'used'
 export const FILTER_NEVER = 'never'
 export const FILTER_UNTRACKED = 'untracked'
 export const FILTER_IN_EFFECT = 'in_effect'
+/** 5.70.0 (Users, "Needs a look"): show only the Not-named and standing rows, or only the rows not in effect. */
+export const FILTER_NOT_NAMED = 'not_named'
+export const FILTER_NOT_IN_EFFECT = 'not_in_effect'
 
 const SEARCH_KEYS = ['name', 'hint', 'typeLabel', 'actions', 'conditions', 'viaNames', 'policyNames', 'selectors', 'scopes', 'scopeServers', 'unresolvedReasons']
 
@@ -48,6 +51,8 @@ export function useGrantsExplorer({ resources, lookup, resetKey }: { resources: 
       const lastUsed = lastUsedByKey.get(item.key) ?? { state: 'none' as const }
       if (active.has(FILTER_RISK) && !item.risky) continue
       if (active.has(FILTER_IN_EFFECT) && item.inactiveOnly) continue
+      if (active.has(FILTER_NOT_NAMED) && !item.notNamed) continue
+      if (active.has(FILTER_NOT_IN_EFFECT) && !item.inactiveOnly) continue
       if (usageSelected.length > 0) {
         const ok = usageSelected.some(f => (f === FILTER_USED ? lastUsed.state === 'used' : f === FILTER_NEVER ? lastUsed.state === 'never' : lastUsed.state === 'untracked'))
         if (!ok) continue
@@ -96,7 +101,17 @@ export function useGrantsExplorer({ resources, lookup, resetKey }: { resources: 
     return items
   }, [resources, lookup, lastUsedByKey])
 
+  /** The counts behind the "Needs a look" chips: over every row, not only the visible ones. `never` is null until the last-used lookup is ready (never 0). */
+  const needs = useMemo(() => ({
+    risk: resources.filter(r => r.risky).length,
+    notNamed: resources.filter(r => r.notNamed).length,
+    notInEffect: resources.filter(r => r.inactiveOnly).length,
+    never: !lookup ? null : lookup.status === 'ready' ? [...lastUsedByKey.values()].filter(l => l.state === 'never').length : null,
+    neverState: !lookup ? ('none' as const) : lookup.status,
+  }), [resources, lookup, lastUsedByKey])
+
   return {
+    needs,
     query, setQuery, active, toggleFilter, clearFilters, filtering,
     visible, visibleSections, countItems, filterItems, sections,
     total: resources.length,

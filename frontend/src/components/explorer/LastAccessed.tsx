@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
+import { LiveCheckContext } from './liveCheckContext'
 import type { ResourceAccessEvent, ResourceAccessInfo } from '../../types'
 import type { AccessLookup, TrackGap, TrackTarget } from '../../utils/accessResources'
 import { archiveNote, describeEventTypes, evidenceFooter, eventWord, usesChip, windowLabel } from '../../utils/accessEvidence'
@@ -37,18 +38,18 @@ const MATCHED_BY: Record<string, string> = {
  * request id (copyable). */
 function RecentActivity({ events, label }: { events: ResourceAccessEvent[]; label: string }) {
   return (
-    <table className="xp-ev" aria-label={label}>
-      <tbody>
+    <table className="xp-ev" role="table" aria-label={label}>
+      <tbody role="rowgroup">
         {events.map((e, i) => (
-          <tr key={i}>
-            <td>{formatDateTime(e.published)}</td>
-            <td>
+          <tr key={i} role="row">
+            <td role="cell" className="xp-ev-when">{formatDateTime(e.published)}</td>
+            <td role="cell">
               {eventWord(e.event_type)}
               {e.matched_by && <span className="xp-mute" title={MATCHED_BY[e.matched_by]}> · {e.matched_by === 'server' ? 'server-level' : 'by name'}</span>}
               {e.source === 'live' && <span className="xp-mute" title="Found in the live System Log"> · live</span>}
             </td>
-            <td className="xp-mute">{e.outcome ?? ''}</td>
-            <td>{e.request_id ? <CopyId id={e.request_id} /> : null}</td>
+            <td role="cell" className="xp-mute">{e.outcome ?? ''}</td>
+            <td role="cell" className="xp-ev-id">{e.request_id ? <CopyId id={e.request_id} /> : null}</td>
           </tr>
         ))}
       </tbody>
@@ -90,13 +91,14 @@ function AccountSelectorAccess({ events, now }: { events: ResourceAccessEvent[];
 
 function Footer({ info, now }: { info: ResourceAccessInfo; now: number }) {
   const note = archiveNote(info)
+  const canCheck = useContext(LiveCheckContext)
   return (
     <>
       <p className="xp-evidence-foot">{evidenceFooter(info, now)}</p>
       {note && <p className="xp-evidence-foot">{note}</p>}
       {info.newer_than_sync && <p className="xp-evidence-foot xp-flag">Includes activity newer than the last sync, found in the live System Log.</p>}
       {info.live_checked === false && info.source !== 'none' && (
-        <p className="xp-evidence-foot">Includes activity up to the last sync{info.last_synced_at ? ` (events read up to ${formatDateTimeZone(info.last_synced_at)})` : ''}. Newer activity isn't included. Use the button above to check since the last sync.</p>
+        <p className="xp-evidence-foot">Includes activity up to the last sync{info.last_synced_at ? ` (events read up to ${formatDateTimeZone(info.last_synced_at)})` : ''}. Newer activity isn't included.{canCheck ? ' Use the button above to check since the last sync.' : ''}</p>
       )}
       {info.live_error && <p className="xp-evidence-foot xp-flag">The newest events could not be checked: {info.live_error}. This is the archive only.</p>}
     </>

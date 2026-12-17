@@ -13,6 +13,8 @@ import { directionsFor } from './accessMapText'
 //   #/reports/cross_checks           Cross-checks (5.50.0)
 //   #/access/<sub_tab>               Access Explorer sub-tab
 //   #/access/users?status=privileged,okta_inactive   the Users rail narrowed by status chips (5.57.0)
+//   #/access/users/<userId>                           one person (5.70.0; ids only, never a name)
+//   #/access/users/<userId>/resource/<ref>?env=<environmentId>   one resource of that person, as a full page (5.70.0); without a valid env it is the person's list
 //   #/builder                        Folder Builder
 //   #/audit_log                      Audit Log (admin)
 //   #/logs?ref=3f9a1c2b77d0&level=ERROR&range=1h   Logs (admin, 5.59.0; the query is validated by utils/obsRoute.ts)
@@ -60,6 +62,24 @@ export interface AppRoute {
   map: MapRoute
   /** 5.65.0, only on the Change history page. */
   history?: HistoryRoute
+  /** 5.70.0, only on the Access Explorer Users view: one person, and optionally one of their resources as a full page. Ids only; every value is read against a pattern. */
+  usersRoute?: UsersRoute
+}
+
+/** 5.70.0: `#/access/users/<userId>[/resource/<ref>?env=<environmentId>]`. A resource link always carries the environment it was made in; without a valid one it is only the person. */
+export interface UsersRoute { userId: string; resourceRef: string | null; env: string | null }
+export const PERSON_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+export const RESOURCE_REF_PATTERN = /^[A-Za-z0-9_-]{1,160}$/
+export const ENVIRONMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+
+/** The people/resource part of a Users hash, read against the patterns; null when it names no person. */
+export function pickUsersRoute(parts: (string | undefined)[], q: URLSearchParams): UsersRoute | null {
+  const [userId, marker, ref] = parts
+  if (!userId || !PERSON_ID_PATTERN.test(userId)) return null
+  const env = q.get('env')
+  const goodEnv = env && ENVIRONMENT_ID_PATTERN.test(env) ? env : null
+  if (marker === 'resource' && ref && RESOURCE_REF_PATTERN.test(ref) && goodEnv) return { userId, resourceRef: ref, env: goodEnv }
+  return { userId, resourceRef: null, env: null }
 }
 
 /** 5.65.0, Change history: the feed's filters or one object (`object=<type>:<id>`). Every value is read against an enumeration or a pattern. */
@@ -197,7 +217,11 @@ export function parseRoute(hash: string, vocab: RouteVocabulary): AppRoute {
     if (route.reportsSubTab === vocab.reportsSubTabs[0]) route.criterion = pickEnumerated(queryOf(hash).get('criterion'), CRITERIA)[0] ?? null
   } else if (tab === 'access') {
     if (second && vocab.accessSubTabs.includes(second)) route.accessSubTab = second
-    if (route.accessSubTab === 'users') route.statuses = pickEnumerated(queryOf(hash).get('status'), USER_STATUSES)
+    if (route.accessSubTab === 'users') {
+      route.statuses = pickEnumerated(queryOf(hash).get('status'), USER_STATUSES)
+      const person = pickUsersRoute([third, fourth, segments(hash)[4]], queryOf(hash))
+      if (person) route.usersRoute = person
+    }
     if (route.accessSubTab === 'map') route.map = pickMapRoute(queryOf(hash))
   } else if (tab === 'logs' || tab === 'activity') {
     route.obsQuery = pickObsQuery(tab, queryOf(hash))
@@ -227,6 +251,9 @@ export function routeToHash(route: AppRoute, vocab: RouteVocabulary): string {
   if (route.tab === 'access') {
     const base = `#/access/${encodeURIComponent(route.accessSubTab)}`
     const statuses = route.accessSubTab === 'users' ? pickEnumerated(route.statuses.join(','), USER_STATUSES) : []
+    const person = route.accessSubTab === 'users' && route.usersRoute ? pickUsersRoute([route.usersRoute.userId, route.usersRoute.resourceRef ? 'resource' : undefined, route.usersRoute.resourceRef ?? undefined], new URLSearchParams(route.usersRoute.env ? { env: route.usersRoute.env } : {})) : null
+    // a person keeps the Users status chips in the address (`?status=`); a resource page has no list, so no chips
+    if (person) return person.resourceRef ? `${base}/${person.userId}/resource/${person.resourceRef}?env=${person.env}` : `${base}/${person.userId}${statuses.length ? `?status=${statuses.join(',')}` : ''}`
     if (route.accessSubTab === 'map') {
       const m = pickMapRoute(new URLSearchParams({ ...(route.map.start ? { start: route.map.start } : {}), dir: route.map.dir, ...(route.map.asOf ? { as_of: route.map.asOf } : {}) }))
       if (!m.start) return base
@@ -248,6 +275,7 @@ export function sameRoute(a: AppRoute, b: AppRoute): boolean {
     && a.settingsSection === b.settingsSection && a.settingsEnv === b.settingsEnv
     && a.criterion === b.criterion && a.statuses.join(',') === b.statuses.join(',')
     && JSON.stringify(a.history ?? null) === JSON.stringify(b.history ?? null)
+    && JSON.stringify(a.usersRoute ?? null) === JSON.stringify(b.usersRoute ?? null)
     && a.map.start === b.map.start && a.map.dir === b.map.dir && a.map.asOf === b.map.asOf
     && JSON.stringify(a.obsQuery) === JSON.stringify(b.obsQuery)
 }

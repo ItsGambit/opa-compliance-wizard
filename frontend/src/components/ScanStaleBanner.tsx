@@ -24,7 +24,7 @@ export function ScanStaleBanner({ builtAt, now, extra = '', subject, onRefresh, 
       <AlertTriangle size={14} aria-hidden="true" className="text-warn shrink-0 mt-0.5" />
       <span>
         <strong>This OPA scan is {ageDays >= 1 ? `${ageDays} day${ageDays === 1 ? '' : 's'}` : `${ageHours} hours`} old.</strong>{extra}{' '}
-        {subject} may have changed since {formatDateTimeZone(builtAt)}.{' '}
+        {subject}: shown as of {formatDateTimeZone(builtAt)}; changes since then are not included.{' '}
         <button type="button" className="text-accent-text underline underline-offset-2" onClick={onRefresh}>Refresh OPA scan</button>
         {auditLink && <> · <a className="text-accent-text underline underline-offset-2" href="#/audit_log">Open the Audit Log entry</a></>}
       </span>

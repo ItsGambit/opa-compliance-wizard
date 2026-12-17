@@ -9,7 +9,7 @@ import { formatDateOnly } from '../utils/format'
 import type { AccessModel } from '../types'
 import { UsersTab } from './UsersTab'
 
-vi.mock('../api/hooks', () => ({ useUserResourceAccess: vi.fn(), useAddons: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
+vi.mock('../api/hooks', () => ({ useEnvironments: vi.fn(() => ({ data: undefined })), useUserResourceAccess: vi.fn(), useAddons: vi.fn(), useLiveAccessCheck: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) }))
 vi.mock('./ExportButtons', () => ({ ExportButtons: ({ filenameBase }: { filenameBase: string }) => <div>export {filenameBase}</div> }))
 
 // The hook answers with the server's whole response (5.66.0): the per-resource results, and whether it was a live check.
@@ -29,46 +29,60 @@ function open(model: AccessModel = exampleModel, onRemoved = vi.fn()) {
   return onRemoved
 }
 
+/** Selects a row of the list and returns the inspector that shows it (the Users view selects rows; it does not open them in place). */
+/** The whole row (the name button and the cells beside it). */
+const rowEl = (button: HTMLElement) => button.closest('.xp-row') as HTMLElement
+
+function pick(name: RegExp) {
+  fireEvent.click(screen.getByRole('button', { name }))
+  return screen.getByRole('complementary', { name: 'Details' })
+}
+
 describe('UsersTab', () => {
   it('asks for a user first', () => {
     renderWithClient(<UsersTab model={exampleModel} onUserGroupRemoved={vi.fn()} />)
     expect(screen.getByText(/Select a user to see everything/)).toBeTruthy()
   })
 
-  it('shows the identity beside the rail, the policy table, per-type counts, groups and the sections', () => {
+  it('shows the identity and one counts line beside the rail, with the Policies tab and the sections', () => {
     open()
-    const rail = screen.getByRole('complementary')
-    const detail = screen.getByRole('region', { name: 'Selected user' })  // beside the rail, as in the approved design
+    const rail = screen.getByRole('complementary', { name: 'Choose a person and filter the list' })
+    const detail = screen.getByRole('region', { name: 'Selected user' })
     expect(within(detail).getAllByText('Example Admin').length).toBeGreaterThan(0)
-    expect(within(detail).getByText(/admin@example\.test · human · \d+ groups? → \d+ polic/)).toBeTruthy()
-    expect(within(detail).getByRole('link', { name: 'Resource evidence' })).toBeTruthy()
-    expect(within(detail).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Grants', 'Conditions'])  // no "Last accessed" column: no per-policy source
-    expect(within(detail).getByText(/→ 2 servers, 3 SaaS accounts/)).toBeTruthy()  // the counts are in the summary line
-    expect(within(rail).getByRole('button', { name: /3\s*groups/ })).toBeTruthy()
+    expect(within(detail).getByText(/admin@example\.test · human/)).toBeTruthy()
+    expect(within(detail).getByTestId('user-counts').textContent).toMatch(/^3 groups, \d+ polic(y|ies) \(\d+ in effect\), 5 named resources$/)
+    expect(within(detail).queryByRole('table')).toBeNull()   // the policy table moved to the Policies tab
+    expect(within(rail).getByRole('listbox', { name: 'Users' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /^Policies/ }))
+    expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Conditions', 'Gives access to'])
+    expect(screen.getByText(/Counts come from the stored OPA scan/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('tab', { name: /^Access by resource/ }))
     expect(screen.getByText('lab-linux-example-01')).toBeTruthy()
   })
 
-  it('a row shows what they can do, how they get it and last used, and expands inline', () => {
+  it('selecting a row shows what they can do, how they get it and last used in the inspector, and keeps focus on the list', () => {
     vi.mocked(useUserResourceAccess).mockReturnValue(lookupResult({
       s1: { resource_kind: 'x', supported: true, events: [] },
     }) as never)
     open()
-    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
-    expect(row.textContent).toContain('View the password')
-    expect(row.textContent).toContain('Example-All-Users')
-    expect(row.textContent).toContain('Never used') // tracked, no event in the lookup
-    fireEvent.click(row)
-    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
-    expect(within(detail).getByText('How they get it')).toBeTruthy()
-    expect(within(detail).getByText(/MFA required/)).toBeTruthy()
+    const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
+    expect(screen.getByText(/^All 2 named: via Example-All-Users · View/)).toBeTruthy()   // what all rows share is said once, in the section's caption
+    expect(row.getAttribute('aria-current')).toBeNull()
+    const detail = pick(/^lab-linux-example-01/)
+    expect(row.getAttribute('aria-current')).toBe('true')
+    expect(within(detail).getByRole('status').textContent).toBe('Showing lab-linux-example-01')
+    expect(within(detail).getByText(/^Ways in/)).toBeTruthy()
+    expect(within(detail).getAllByText(/MFA required/).length).toBeGreaterThan(0)
+    expect(within(detail).getByText(/Never used/)).toBeTruthy()
+    expect(document.body.contains(row)).toBe(true)   // the list keeps its row, and focus does not jump to the inspector
+    expect(document.activeElement).not.toBe(within(detail).getByRole('heading', { level: 2 }))
   })
 
   it('offers no Remove control at all while the Folder Builder add-on is off', async () => {
     open()
-    fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
-    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
+    const detail = pick(/^lab-linux-example-01/)
     await new Promise(r => setTimeout(r, 20))
-    expect(within(detail).queryByRole('button', { name: /^Remove from group/ })).toBeNull()
+    expect(within(detail).queryByRole('button', { name: /^Remove/ })).toBeNull()
   })
 
   it('a service account has no last-accessed lookup and says why', () => {
@@ -93,13 +107,10 @@ describe('UsersTab', () => {
     expect(screen.queryByText("No policy grants access via this user's groups.")).toBeNull()
   })
 
-  it('5.51.0: the rail has no count tiles, Filter menu or CSV/MD buttons, and the summary line carries the counts', () => {
+  it('the person header carries the person-level export, and there are no count tiles or Filter menu', () => {
     open()
     expect(screen.queryByRole('button', { name: /Filter/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^(CSV|MD)$/ })).toBeNull()
-    const card = screen.getByRole('region', { name: 'Selected user' })
-    expect(within(card).getByText(/\d+ groups? → \d+ polic(y|ies) → \d+ [a-z]/)).toBeTruthy()
-    expect(screen.getAllByText(/Policy grants come from the stored OPA scan/)).toHaveLength(1)
+    expect(screen.getByText(/^export opa-user-access-u1-undated$/)).toBeTruthy()   // ids only in the file name; the scan date is added when the scan time is known
   })
 
   it('shows the coverage note, the count chip and the evidence in the opened row', () => {
@@ -113,10 +124,9 @@ describe('UsersTab', () => {
     open()
     expect(screen.getByTestId('evidence-note').textContent).toContain('Last used reads archive + live')
     expect(screen.getByTestId('evidence-note').textContent).toContain(`covers ${formatDateOnly('2026-06-20T00:00:00.000Z')} to now`)
-    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
-    expect(row.textContent).toContain('12 uses · 120d')
-    fireEvent.click(row)
-    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
+    const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
+    expect(rowEl(row).textContent).toContain('12 uses · 120d')
+    const detail = pick(/^lab-linux-example-01/)
     expect(within(detail).getByRole('table', { name: 'Recent activity' })).toBeTruthy()
     expect(within(detail).getByText(/^Source: archive \+ live/)).toBeTruthy()
   })
@@ -174,8 +184,7 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     expect(within(screen.getByTestId('evidence-note')).getByRole('button', { name: 'Check since last sync' })).toBeTruthy()
     expect(screen.getByText(/Reads the Okta System Log once for this person, from the last sync onward/)).toBeTruthy()
     // opening the row says the same, and where newer activity is
-    fireEvent.click(screen.getByRole('button', { name: /lab-linux-example-01/ }))
-    const detail = screen.getByRole('region', { name: 'Details for lab-linux-example-01' })
+    const detail = pick(/^lab-linux-example-01/)
     expect(within(detail).getByText(/^Includes activity up to the last sync \(events read up to/)).toBeTruthy()
     expect(within(detail).getByText(/^Source: archive · covers /)).toBeTruthy()
   })
@@ -223,8 +232,8 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
   })
 
   it.each([
-    ['no_snapshot', /^No Okta lookup is stored yet, so this person's activity can't be matched in the archive\. Select Sync now in the footer \(it reads OPA and Okta\), or check the live System Log once with the button below\./],
-    ['not_in_snapshot', /^The stored Okta lookup has no account for this person\. They may have been added since it ran, or have no Okta account\. Select Sync now in the footer, or check the live System Log once with the button below\./],
+    ['no_snapshot', /No Okta lookup is stored yet, so this person's activity can't be matched in the archive\. Select Sync now in the footer \(it reads OPA and Okta\), or check the live System Log once with the button below\./],
+    ['not_in_snapshot', /The stored Okta lookup has no account for this person: the account was added after the lookup ran, or they have none\. Select Sync now in the footer, or check the live System Log once with the button below\./],
     ['no_archive', /no synced archive yet, so nothing was read\. Select Sync now in the footer, or check the live 90-day System Log once with the button below/],
     ['not_permitted', /You don't have permission to read the archive here, so nothing was read\. The button below reads the live 90-day System Log once\./],
   ])('when nothing could be read (%s) it says what is missing, never "never used", and offers the full live check', (note, text) => {
@@ -237,11 +246,12 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
     expect(screen.getByRole('button', { name: 'Check the live System Log' })).toBeTruthy()
     expect(screen.getByText('Reads the last 90 days of the Okta System Log once for this person.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Check since last sync' })).toBeNull()
-    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
-    expect(row.textContent).toContain('Unknown')
-    expect(row.textContent).not.toContain('Never used')
+    const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
+    expect(screen.getByText(/^All 2 named: .*Unknown/)).toBeTruthy()   // every row says the same, so the section's caption says it once
+    expect(rowEl(row).textContent).not.toContain('Never used')
+    expect(document.body.textContent).not.toContain('Never used')
     fireEvent.click(row)
-    expect(within(screen.getByRole('region', { name: 'Details for lab-linux-example-01' })).getByText(/^Unknown: not read\./)).toBeTruthy()
+    expect(within(screen.getByRole('complementary', { name: 'Details' })).getByText(/^Unknown: not read\./)).toBeTruthy()
   })
 
   it('an archive-only answer with nothing found says "Not used up to last sync", not "Never used"', () => {
@@ -249,9 +259,9 @@ describe('UsersTab: stored answer and the Check since last sync button (5.66.0)'
       s1: { ...archiveOnly.s1, events: [], uses: 0 },
     }) as never)
     open()
-    const row = screen.getByRole('button', { name: /lab-linux-example-01/ })
-    expect(row.textContent).toContain('Not used up to last sync (120 days)')
-    expect(row.textContent).not.toContain('Never used')
+    const row = screen.getByRole('button', { name: /^lab-linux-example-01/ })
+    expect(rowEl(row).textContent).toContain('Not used up to last sync (120 days)')
+    expect(rowEl(row).textContent).not.toContain('Never used')
   })
 
   it('a service account makes no lookup and shows no button', () => {
@@ -279,11 +289,12 @@ describe('UsersTab after the naming rules of 5.68.0', () => {
   it('names the servers a label rule reaches in other resource groups, counts honestly, and shows only the person\'s own individual accounts', () => {
     open(model())
     const detail = screen.getByRole('region', { name: 'Selected user' })
-    expect(within(detail).getByText(/→ 1 polic.* → 2 servers \(\+1 not-named row\), 1 Active Directory account/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /lab-label-01/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /lab-label-02/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /theirs/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /nobody/ })).toBeNull()
+    expect(within(detail).getByTestId('user-counts').textContent).toMatch(/1 polic.* \(1 in effect\), 3 named resources$/)
+    expect(screen.getByRole('heading', { name: /Servers/ }).textContent).toContain('1 not named')
+    expect(screen.getByRole('button', { name: /^lab-label-01/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^lab-label-02/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^theirs/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^nobody/ })).toBeNull()
     expect(document.body.textContent).not.toMatch(/possibly|probably|candidate|inferred|\(deleted\)/i)
   })
 })

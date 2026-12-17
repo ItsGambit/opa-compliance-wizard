@@ -49,7 +49,7 @@ describe('AccessExplorer', () => {
     renderShell()
     expect(await screen.findByText('resource groups view')).toBeTruthy()
     expect(startRefresh).not.toHaveBeenCalled()
-    expect(screen.getByText(/OPA scan as of/)).toBeTruthy()
+    expect(screen.getByText(/OPA scan of dev as of/)).toBeTruthy()
     expect(screen.getByText(/6 h ago/)).toBeTruthy()
     expect(screen.getByText('Current')).toBeTruthy()
     expect(toolbarRefresh()).toBeTruthy()
@@ -97,7 +97,7 @@ describe('AccessExplorer', () => {
     renderShell()
     await screen.findByText('Stale · 1 day')
     await act(async () => { fireEvent.click(toolbarRefresh()) })
-    expect(await screen.findByText(/Showing the OPA scan as of/)).toBeTruthy()
+    expect(await screen.findByText(/Showing the OPA scan of dev as of/)).toBeTruthy()
     expect(screen.getByText('resource groups view')).toBeTruthy()  // the old data stays while refreshing
     expect(await screen.findByText('Current', undefined, { timeout: 4000 })).toBeTruthy()  // swapped in place
     expect(screen.queryByText('Stale · 1 day')).toBeNull()
@@ -127,7 +127,7 @@ describe('AccessExplorer', () => {
     expect(panel.className).not.toMatch(/overflow-y|max-h/)  // never a scroll box that hides the message
     expect(within(panel).queryByText('Fetching projects')).toBeNull()  // steps that never started are not listed
     expect(screen.getByText('resource groups view')).toBeTruthy()
-    const label = screen.getByText(/OPA scan as of/).parentElement!
+    const label = screen.getByText(/OPA scan of dev as of/).parentElement!
     expect(within(label).getByText('Current')).toBeTruthy()
     expect(toolbarRefresh().getAttribute('aria-disabled')).toBe('false')
   })
@@ -179,7 +179,7 @@ describe('AccessExplorer', () => {
     renderShell()
     const bar = (await screen.findByText(/This OPA scan is 2 days old\./)).closest('div')!
     await waitFor(() => expect(bar.textContent).toMatch(/The scheduled refresh on .*2026 did not finish its OPA part \(Stopped after 45 minutes\)\./))
-    expect(bar.textContent).toMatch(/Policies, groups and memberships may have changed since .*2026/)
+    expect(bar.textContent).toMatch(/Policies, groups and memberships: shown as of .*2026.*; changes since then are not included/)
     expect(within(bar).getByRole('button', { name: 'Refresh OPA scan' })).toBeTruthy()
     expect(within(bar).queryByRole('link', { name: /Audit Log entry/ })).toBeNull()  // the Audit Log is for administrators
   })
@@ -198,7 +198,7 @@ describe('AccessExplorer', () => {
     renderShell()
     await screen.findByText('resource groups view')
     expect(screen.queryByText(/This OPA scan is/)).toBeNull()
-    expect(screen.getByText(/Policy grants come from the stored OPA scan \(.*2026.*\)\. "Last accessed" and "Resource evidence" come from the synced System Log archive/)).toBeTruthy()
+    expect(screen.getByText(/Policy grants come from the stored OPA scan \(.*2026.*\)\. Last-used figures come from the synced System Log archive/)).toBeTruthy()
   })
 
   it('while refreshing the bottom panel has a progress bar, Stop and the sentence that the scan stays on screen', async () => {

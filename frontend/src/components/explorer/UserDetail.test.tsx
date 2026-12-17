@@ -33,14 +33,19 @@ describe('UserDetail', () => {
   const groupIds = new Set(user.groups.map(g => g.id))
   const grants = rulesGrantedToGroupIds(exampleModel.policies, groupIds)
 
-  it('has the name, the summary line, the evidence button and a Policy / Via group / Grants / Conditions table with no invented column', () => {
-    render(<UserDetail user={user} model={exampleModel as never} grants={grants} groupIds={groupIds} reach="2 servers" evidenceTarget="x"
+  it('has the name, one counts line and a Groups disclosure, and no policy table', () => {
+    render(<UserDetail user={user} model={exampleModel as never} grants={grants} groupIds={groupIds} namedResources={2}
       okta={{ state: 'ACTIVE', flag: null, capturedAt: '2026-10-21T02:31:00.000Z' }} />)
     const card = screen.getByRole('region', { name: 'Selected user' })
-    expect(within(card).getByText(/→ .*polic.* → 2 servers/)).toBeTruthy()
-    expect(within(card).getByRole('link', { name: 'Resource evidence' })).toBeTruthy()
-    expect(within(card).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['Policy', 'Via group', 'Grants', 'Conditions'])
-    expect(within(card).getByText(/^Okta: active, read /)).toBeTruthy()
-    expect(within(card).getAllByRole('row').length).toBeGreaterThan(1)
+    expect(within(card).getByTestId('user-counts').textContent).toMatch(/^3 groups, \d+ polic(y|ies) \(\d+ in effect\), 2 named resources$/)
+    expect(within(card).getByText(/^Groups \(3\)/)).toBeTruthy()
+    expect(within(card).queryByRole('table')).toBeNull()
+    expect(within(card).queryByRole('link', { name: 'Resource evidence' })).toBeNull()
+    expect(within(card).getByText(/^Okta: active/)).toBeTruthy()
+  })
+
+  it('says what was not read in words, never as zero', () => {
+    render(<UserDetail user={{ ...user, groups_error: 'x' } as never} model={exampleModel as never} grants={[]} groupIds={new Set()} namedResources={null} />)
+    expect(screen.getByTestId('user-counts').textContent).toBe('Groups not read, Policies unknown, Resources unknown')
   })
 })

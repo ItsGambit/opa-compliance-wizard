@@ -2,6 +2,8 @@ import type { AccessPolicy, NamedRef, NotNamedRow, PolicyRule, ResolvedRow, Reso
 import { archiveNote } from './accessEvidence'
 import { labelize } from './format'
 import { describeCondition, isPolicyActive, type GrantedRule } from './policy'
+import { conditionVerdict, type ConditionVerdict } from './conditionVerdict'
+import type { ModelParts } from './ruleResources'
 import { ruleNotNamed, ruleRows, ruleStanding, setServerNames, visibleToPerson } from './ruleResources'
 
 /** The Access Explorer shows access RESOURCE-first: one row per resource
@@ -17,6 +19,8 @@ export interface GrantLine {
   rule: PolicyRule
   /** The groups through which this view's subject gets this grant. */
   groups: NamedRef[]
+  /** This line reaches the resource by label across the whole team (a label rule), not by naming it. */
+  labelScope?: boolean
   /** Resources the rule also covers that this view does not list
    * (non-zero only when the view filters resolutions, e.g. one project). */
   othersCount: number
@@ -73,6 +77,23 @@ export interface AccessResource {
   labelScope: boolean
   /** The policy's resource group (for the "How they get it" line). */
   policyResourceGroups: string[]
+  /** 5.70.0: a Not-named or standing row (no page of its own). */
+  notNamed: boolean
+  /** 5.70.0: each way in (one per policy rule), with its policy's resource group, whether the rule reaches it by label across the team, and whether the policy is active. */
+  ways: Way[]
+  /** 5.70.0: what the conditions of the active ways in add up to. */
+  verdict: ConditionVerdict
+  /** 5.70.0: in effect, not in effect (every policy behind it is inactive), not named, or not found in any project. */
+  status: 'in_effect' | 'not_in_effect' | 'not_named' | 'not_found'
+}
+
+export interface Way {
+  policy: AccessPolicy
+  rule: PolicyRule
+  groups: NamedRef[]
+  policyResourceGroup: string | null
+  labelScope: boolean
+  active: boolean
 }
 
 /** Database and Active Directory access rules are selectors (connections or
@@ -156,7 +177,8 @@ export function describeActions(rule: PolicyRule): string[] {
 
 /** "Technical" privilege text, exactly what the old rule card showed. */
 export function describePrivilegeRaw(p: { privilege_type: string; flags: string[] }): string {
-  return `${p.privilege_type}${p.flags.length > 0 ? `: ${p.flags.join(', ')}` : ''}`
+  const flags = p.flags.filter(f => f !== p.privilege_type)   // a flag that only repeats the type is said once
+  return `${p.privilege_type}${flags.length > 0 ? `: ${flags.join(', ')}` : ''}`
 }
 
 export function ruleHasApprovalOrMfa(rule: PolicyRule): boolean {
@@ -181,6 +203,8 @@ export interface AggregateOptions {
   personId?: string
   /** A group's view: an individual account whose owner is not one of these people is shown marked ("Gives no access to this group's members") and not counted. */
   memberIds?: Set<string>
+  /** The model whose server sets a label rule's rows are expanded against (a page that fetched its own model passes it; the views get it from the model provider). */
+  model?: ModelParts
 }
 
 /** A resource's display name: the stored name, else its id. */
@@ -228,7 +252,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
   for (const { policy, rule } of grants) {
     const typeLabel = rule.resource_type_label || rule.resource_type || 'Other'
     const typeId = slug(typeLabel)
-    const rows = ruleRows(rule)
+    const rows = ruleRows(rule, options.model)
     const kept = rows.filter(r => !options.includeResolution || options.includeResolution(r))
     const othersCount = rows.length - kept.length
     const others: (NotNamedRow | StandingRow)[] = [...ruleNotNamed(rule), ...ruleStanding(rule)]
@@ -246,6 +270,7 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
         item = {
           key, typeId, typeLabel, name, hint, resolution: res, lines: [], actions: [], conditions: [], risky: false, inactiveOnly: false, viaNames: [], policyNames: [], selectors: [],
           unresolvedReasons: [], scopes: [], scopeServers: [], scopeNotes: [], uncounted: res.kind === 'resolved' ? isUncounted(res) || notInGroup : true, labelScope: false, policyResourceGroups: [],
+          notNamed: res.kind !== 'resolved', ways: [], verdict: conditionVerdict([]), status: 'in_effect',
           ownerText: res.kind === 'resolved' ? ownerTextOf(res) : undefined,
           noAccess: res.kind === 'resolved' ? noAccessNote(res, options.memberIds ? !notInGroup : undefined) : undefined,
         }
@@ -256,13 +281,14 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
       if (res.kind === 'resolved' && res.via_selector && !item.selectors.includes(res.via_selector)) item.selectors.push(res.via_selector)
       if (res.kind === 'resolved' && res.label_scope === 'team') item.labelScope = true
       addAll(item.scopes, [res.scope_text])
-      if (res.scope_set) addAll(item.scopeServers, setServerNames(res.scope_set))
+      if (res.scope_set) addAll(item.scopeServers, setServerNames(res.scope_set, options.model))
       if (res.kind === 'not_named') addAll(item.unresolvedReasons, [res.reason.text])
       if (res.kind === 'standing_name') addAll(item.unresolvedReasons, [res.note])
       if (res.kind === 'resolved') addAll(item.scopeNotes, [res.scope_reason?.text])
-      if (!item.lines.some(l => l.policy === policy && l.rule === rule)) {
-        item.lines.push({ policy, rule, groups: groupsFor(policy), othersCount, inactive: !isPolicyActive(policy) })
-      }
+      const viaLabel = res.kind === 'resolved' && res.label_scope === 'team'
+      const existing = item.lines.find(l => l.policy === policy && l.rule === rule)
+      if (!existing) item.lines.push({ policy, rule, groups: groupsFor(policy), labelScope: viaLabel, othersCount, inactive: !isPolicyActive(policy) })
+      else if (viaLabel) existing.labelScope = true
       addAll(item.policyResourceGroups, [policy.resource_group?.name ?? undefined])
     }
   }
@@ -271,6 +297,9 @@ export function aggregateResources(grants: GrantedRule[], options: AggregateOpti
     item.actions = unique(item.lines.flatMap(l => describeActions(l.rule)))
     item.conditions = unique(item.lines.flatMap(l => l.rule.conditions.map(describeCondition)))
     item.inactiveOnly = item.lines.length > 0 && item.lines.every(l => l.inactive)
+    item.ways = item.lines.map(l => ({ policy: l.policy, rule: l.rule, groups: l.groups, policyResourceGroup: l.policy.resource_group?.name ?? null, labelScope: !!l.labelScope, active: !l.inactive }))
+    item.verdict = conditionVerdict(item.lines.map(l => ({ policy: l.policy, rule: l.rule, inactive: l.inactive })))
+    item.status = item.resolution.kind !== 'resolved' ? 'not_named' : item.resolution.missing ? 'not_found' : item.inactiveOnly ? 'not_in_effect' : 'in_effect'
     item.risky = item.lines.some(l => !l.inactive && !ruleHasApprovalOrMfa(l.rule))
     item.viaNames = unique(item.lines.flatMap(l => l.groups.map(g => g.name)))
     item.policyNames = unique(item.lines.map(l => l.policy.name))

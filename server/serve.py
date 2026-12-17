@@ -3463,7 +3463,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not engine.environment_owner(environment_id)[0]:
             # The session's environment was deleted under it: that is "no
             # active environment", not a permission refusal.
-            self._send_json(409, {"error": "No active environment configured. Use the gear menu to set one up."})
+            self._send_json(409, {"error": "No active environment configured. Use the gear menu to set one up.", "reason": "no_active_environment"})
             return True
         for capability in capabilities:
             if not engine.shared_capability_allowed(environment_id, engine_owner, capability,
@@ -6166,7 +6166,7 @@ class Handler(SimpleHTTPRequestHandler):
                 # 5.51.0: the stored OPA scan (memory, else the local archive) with when it was read, so the Access Explorer
                 # opens at once after a restart. 404 no_scan only when no scan has ever been stored for this environment.
                 if not local_env_id:
-                    return self._send_json(409, {"error": "No active environment."})
+                    return self._send_json(409, {"error": "No active environment.", "reason": "no_active_environment"})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 view = _access_model_view(local_env_id)
@@ -6193,13 +6193,13 @@ class Handler(SimpleHTTPRequestHandler):
 
             if path == "/api/access/bootstrap/result":
                 if not local_env_id:
-                    return self._send_json(409, {"error": "No active environment."})
+                    return self._send_json(409, {"error": "No active environment.", "reason": "no_active_environment"})
                 if self._capability_refused(engine_owner, local_env_id, ("live_read",)):
                     return
                 with _access_jobs_lock:
                     job = _access_jobs.get(local_env_id)
                     if job is None or job["status"] != "done" or job.get("result") is None:
-                        return self._send_json(409, {"error": "Job is not done yet."})
+                        return self._send_json(409, {"error": "Job is not done yet.", "reason": "job_not_done"})
                     return self._send_json(200, engine.served_model(job["result"], local_env_id))
 
             if path == "/api/csv_files":
@@ -7185,11 +7185,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if self._capability_refused(engine_owner, _meta["environment_id"], ("view_archive", "live_read")):
                     return
                 view, fmt, subject, filtered, rows = (payload.get(k) for k in ("view", "format", "subject_id", "filtered", "rows"))
+                resource_ref = payload.get("resource_ref")   # 5.70.0: a one-resource export names the resource by its ref (an id), never its name
                 if (view not in ("all", "users", "groups", "projects", "resource_groups", "policies") or fmt not in ("csv", "md")
                         or not isinstance(filtered, bool) or isinstance(rows, bool) or not isinstance(rows, int) or not 0 <= rows <= 100_000_000
-                        or (subject is not None and not (isinstance(subject, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", subject)))):
-                    return self._send_json(400, {"error": "view, format, subject_id, filtered and rows are not valid"})
-                self._log_audit_event(actor_email, actor_sub, "access_explorer.exported", {"name": name, "view": view, "format": fmt, "subject_id": subject, "filtered": filtered, "rows": rows})
+                        or (subject is not None and not (isinstance(subject, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", subject)))
+                        or (resource_ref is not None and not (isinstance(resource_ref, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,160}", resource_ref)))):
+                    return self._send_json(400, {"error": "view, format, subject_id, resource_ref, filtered and rows are not valid"})
+                details = {"name": name, "view": view, "format": fmt, "subject_id": subject, "filtered": filtered, "rows": rows}
+                if resource_ref is not None:
+                    details["resource_ref"] = resource_ref
+                self._log_audit_event(actor_email, actor_sub, "access_explorer.exported", details)
                 return self._send_json(200, {"logged": True})
 
             if path == "/api/access/bootstrap/start":

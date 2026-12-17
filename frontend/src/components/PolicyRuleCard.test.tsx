@@ -22,7 +22,7 @@ describe('PolicyRuleCard', () => {
     render(<PolicyRuleCard rule={rule} policyName="Example Policy" />)
     expect(screen.getByText('db-password — P')).toBeTruthy()
     expect(screen.getByText(/Not named: Servers labelled role = bastion\. Not listed: the scan cannot yet tell whether this rule's labels ignore letter case\./)).toBeTruthy()
-    expect(screen.getByText('reveal_password: reveal_password')).toBeTruthy()
+    expect(screen.getByText('reveal_password')).toBeTruthy()
     expect(screen.getByText(/MFA required/)).toBeTruthy()
     expect(screen.getByText('via Example Policy')).toBeTruthy()
   })

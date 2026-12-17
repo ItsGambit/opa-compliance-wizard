@@ -423,7 +423,7 @@ describe('ResourceAccessView', () => {
     render(<ResourceAccessView resource={server} now={0} />)
     expect(screen.getByText('What it is')).toBeTruthy()
     expect(screen.getByText('View the password')).toBeTruthy()
-    expect(screen.getByText('reveal_password: reveal_password')).toBeTruthy()
+    expect(screen.getByText('reveal_password')).toBeTruthy()
     expect(screen.getByText(/MFA required/)).toBeTruthy()
     expect(screen.getByText(/Rule “Server access” · policy Linux Servers Policy/)).toBeTruthy()
     expect(screen.queryByText(/Last accessed/)).toBeNull() // no lookup in this view

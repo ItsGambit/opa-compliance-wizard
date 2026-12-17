@@ -290,7 +290,7 @@ def test_bootstrap_result_route_never_leaks_another_owners_tenant_model(live_ser
     # result here (the only "done" job in the dict).
     resp = requests.get(f"{base_url}/api/access/bootstrap/result", headers=_user_headers("00uOWNERB"), timeout=5)
     assert resp.status_code == 409  # B's own job isn't done -- never A's result
-    assert resp.json()["error"] == "Job is not done yet."
+    assert resp.json()["error"] == "Job is not done yet." and resp.json()["reason"] == "job_not_done"
 
     # Owner A polls the same route and gets their OWN result.
     resp = requests.get(f"{base_url}/api/access/bootstrap/result", headers=_user_headers("00uOWNERA"), timeout=5)
