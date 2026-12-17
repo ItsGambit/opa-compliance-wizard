@@ -1,0 +1,481 @@
+"""5.72.0: `restore-prepare`, the first half of a restore from an encrypted backup (ADR-004 section 10).
+
+It stages a backup into a fresh private folder on the data volume, checks it, and prints what is left to do. It never touches the live
+archive, never installs a backup key, and never starts or stops a service.
+
+Two ways in, both ending in the same checks:
+  * `--from-tar - --sha256 HEX` (primary): the operator decrypted the file on their own computer and pipes the plain tar in over ssh. The
+    private key never reaches this server. The server sees only the tar, so the sha256 it records is the operator's statement
+    (`sha256_confirmed: "operator_stated"`): the one-liner in the docs checks the file against that value before it decrypts.
+  * `FILE --identity-from-tty` (second choice): the encrypted file is read here, the identity is typed with echo off (or, for tests and
+    automation, piped with `--identity-stdin`), held in memory only and never written. The server hashes the file itself and refuses a
+    `--sha256` that does not match (`"server_checked"`). The key is exposed afterwards and the last line says so.
+
+The tar is read as a stream with a strict allow-list: regular files only (no links, devices, FIFOs, sparse files), names from the backup
+format only, no `..` or absolute names, no duplicates, size caps, `backup-check.json` first and `backup-manifest.json` last. Any failure
+removes the staging folder and exits non-zero naming the step. Standard library plus server.age_lite (identity path only).
+"""
+import contextlib
+import getpass
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import sys
+import tarfile
+import time
+from datetime import datetime, timezone
+
+FORMAT = 1
+STAGING_PREFIX = "restore-staging-"
+DEFAULT_ENV_FILE = "/etc/opa-compliance-wizard.env"
+CHECK_NAME, MANIFEST_NAME = "backup-check.json", "backup-manifest.json"
+DB_NAME, LOG_NAME, ENV_NAME = "archive/audit_store.db", "data/audit_log.jsonl", "settings/restore.env"
+DATA_NAMES = ("access_control.json", "banner_config.json", "release_keys.local.json", "storage_policy.json")
+FIXED_NAMES = frozenset([CHECK_NAME, MANIFEST_NAME, DB_NAME, LOG_NAME, ENV_NAME] + ["data/" + n for n in DATA_NAMES])
+KEYRING_NAME_RE = re.compile(r"^keyring/[A-Za-z0-9][A-Za-z0-9._\-]{0,127}(?:/[A-Za-z0-9][A-Za-z0-9._\-]{0,127}){0,3}$")
+MAX_SMALL = 16 << 20
+MAX_LOG = 64 << 30
+MAX_DB = 4 << 40
+MAX_KEYRING_FILES = 1000
+MAX_MEMBERS = MAX_KEYRING_FILES + 16
+RESERVE = 256 << 20
+SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+ENV_ALLOW = ("KEYRING_UNLOCK_PASSWORD", "DEPLOYMENT_MODE", "EXTRA_ALLOWED_ORIGINS", "DASHBOARD_ORIGIN", "OPA_BACKEND_PORT", "OPA_REVOCATION_URL",
+             "OKTA_ORG_URL", "OKTA_OIDC_CLIENT_ID", "OKTA_ADMIN_GROUP_ID", "OKTA_ENV_NAME")
+KEYRING_MAGIC = b"GnomeKeyring\n\r\x00\n"
+
+
+class Refused(Exception):
+    """A failed step: `step` names it, `message` says what to do."""
+
+    def __init__(self, step, message):
+        super().__init__(message)
+        self.step, self.message = step, message
+
+
+def _iso(t=None):
+    return datetime.fromtimestamp(time.time() if t is None else t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def schema_max():
+    """The newest migration this install knows (server/schema_migrations.json)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema_migrations.json")
+    with open(path, "rb") as fh:
+        return max(int(k) for k in json.loads(fh.read(4 << 20).decode("utf-8"))["migrations"])
+
+
+def member_allowed(name):
+    if not isinstance(name, str) or not name or "\x00" in name or "\\" in name or name.startswith("/") or ".." in name.split("/"):
+        return False
+    return name in FIXED_NAMES or bool(KEYRING_NAME_RE.match(name))
+
+
+def _cap(name):
+    if name == DB_NAME:
+        return MAX_DB
+    if name == LOG_NAME:
+        return MAX_LOG
+    return MAX_SMALL
+
+
+class _Chunks(object):
+    """Presents an iterator of byte chunks as a stream (for tarfile's `r|gz` over a decrypting reader)."""
+
+    def __init__(self, it):
+        self.it, self.buf = iter(it), b""
+
+    def read(self, n=-1):
+        while n is None or n < 0 or len(self.buf) < n:
+            try:
+                self.buf += next(self.it)
+            except StopIteration:
+                break
+        if n is None or n < 0:
+            out, self.buf = self.buf, b""
+        else:
+            out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+
+def _mkstaging(data_dir, now):
+    existing = sorted(n for n in os.listdir(data_dir) if n.startswith(STAGING_PREFIX))
+    if existing:
+        raise Refused("staging", "A staging folder from an earlier run is still there: %s. Check it or remove it (`sudo rm -rf %s`), then run this again."
+                      % (existing[0], os.path.join(data_dir, existing[0])))
+    path = os.path.join(data_dir, STAGING_PREFIX + datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+    os.mkdir(path, 0o700)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _put(staging, name, stream, size):
+    """Writes exactly `size` bytes of `stream` to staging/name (0600, O_EXCL); returns the sha256."""
+    dest = os.path.join(staging, *name.split("/"))
+    parent = os.path.dirname(dest)
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(parent, 0o700)
+    if shutil.disk_usage(staging).free < size + RESERVE:
+        raise Refused("space", "There is not enough free space on the data volume to stage %s (%d bytes)." % (name, size))
+    h, left = hashlib.sha256(), size
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while left:
+                data = stream.read(min(left, 1 << 20))
+                if not data:
+                    raise Refused("tar", "The backup ended inside %s." % name)
+                h.update(data)
+                out.write(data)
+                left -= len(data)
+            out.flush()
+            os.fsync(out.fileno())
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(dest)
+        raise
+    return h.hexdigest()
+
+
+def extract(stream, staging):
+    """Reads the tar stream under the allow-list. Returns {name: (bytes, sha256)}."""
+    got, order = {}, []
+    try:
+        tar = tarfile.open(fileobj=stream, mode="r|gz")
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise Refused("tar", "The input is not a gzip-compressed tar (%s)." % type(exc).__name__)
+    try:
+        for ti in tar:
+            name = ti.name
+            if len(order) >= MAX_MEMBERS:
+                raise Refused("tar", "The backup has too many files.")
+            if not member_allowed(name):
+                raise Refused("tar", "The backup holds a file that is not part of the backup format: %r." % name[:80])
+            if not ti.isreg() or ti.issparse() or ti.size < 0:
+                raise Refused("tar", "%s is not an ordinary file (links, devices and special files are refused)." % name)
+            if name in got:
+                raise Refused("tar", "%s appears twice." % name)
+            if ti.size > _cap(name):
+                raise Refused("tar", "%s is larger than a backup member can be." % name)
+            if not order and name != CHECK_NAME:
+                raise Refused("tar", "The first file is not %s." % CHECK_NAME)
+            if order and order[-1] == MANIFEST_NAME:
+                raise Refused("tar", "Files follow %s: it must be last." % MANIFEST_NAME)
+            got[name] = (ti.size, _put(staging, name, tar.extractfile(ti), ti.size))
+            order.append(name)
+    except Refused:
+        raise
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise Refused("tar", "The backup could not be read (%s)." % type(exc).__name__)
+    if not order or order[-1] != MANIFEST_NAME:
+        raise Refused("tar", "The backup does not end with %s." % MANIFEST_NAME)
+    return got
+
+
+def _read_json(staging, name, limit=MAX_SMALL):
+    with open(os.path.join(staging, *name.split("/")), "rb") as fh:
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise Refused("manifest", "%s is too large." % name)
+    try:
+        v = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise Refused("manifest", "%s is not valid JSON." % name)
+    if not isinstance(v, dict):
+        raise Refused("manifest", "%s is not an object." % name)
+    return v
+
+
+def check_members(got, manifest, check):
+    """Every member's size and sha256 against the manifest, in both directions; the check file against the manifest."""
+    if manifest.get("format") != FORMAT or check.get("format") != FORMAT:
+        raise Refused("manifest", "This backup has a format this version of OCW does not know (format %r)." % manifest.get("format"))
+    listed = manifest.get("members")
+    if not isinstance(listed, list):
+        raise Refused("manifest", "The manifest has no list of files.")
+    want = {}
+    for m in listed:
+        if not isinstance(m, dict) or not isinstance(m.get("name"), str) or m["name"] in want:
+            raise Refused("manifest", "The manifest's list of files is malformed.")
+        want[m["name"]] = m
+    have = {n: v for n, v in got.items() if n != MANIFEST_NAME}
+    for n in sorted(set(want) | set(have)):
+        if n not in have:
+            raise Refused("members", "The manifest lists %s but the backup does not hold it." % n)
+        if n not in want:
+            raise Refused("members", "The backup holds %s, which the manifest does not list." % n)
+        if have[n][0] != want[n].get("bytes") or have[n][1] != want[n].get("sha256"):
+            raise Refused("members", "%s does not match the manifest (size or sha256)." % n)
+    for key in ("recipient_fingerprints", "stanzas"):
+        if check.get(key) != manifest.get(key):
+            raise Refused("manifest", "backup-check.json and the manifest disagree about %s." % key)
+    return len(want)
+
+
+def check_database(staging, manifest):
+    """integrity_check, the schema, and the chain heads against the manifest. Returns (schema, heads)."""
+    path = os.path.join(staging, "archive", "audit_store.db")
+    conn = sqlite3.connect("file:%s?immutable=1" % path.replace("?", "%3f").replace("#", "%23"), uri=True, timeout=30)
+    try:
+        rows = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
+        if rows != ["ok"]:
+            raise Refused("integrity", "PRAGMA integrity_check on the staged archive did not say ok: %s" % "; ".join(str(r) for r in rows[:3]))
+        try:
+            schema = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+        except sqlite3.Error:
+            raise Refused("schema", "The staged archive has no schema record.")
+        if not isinstance(schema, int):
+            raise Refused("schema", "The staged archive has no schema version.")
+        if schema > schema_max():
+            raise Refused("schema", "The backup's archive is at schema %d, newer than this install's %d. Restore into the same release or a newer one."
+                          % (schema, schema_max()))
+        try:
+            heads = {r[0]: r[1] for r in conn.execute("SELECT environment_id, head_hash FROM chain_heads")}
+        except sqlite3.Error:
+            heads = {}
+    finally:
+        conn.close()
+    declared = manifest.get("chain_heads")
+    if not isinstance(declared, dict):
+        declared = {}
+    if heads != declared:
+        raise Refused("chain_heads", "The chain heads in the staged archive differ from the manifest's.")
+    return schema, heads
+
+
+def parse_env(text):
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
+        out.append((m.group(1), m.group(2)) if m else (None, line))
+    return out
+
+
+def merge_env(current_text, backup_text):
+    """This server's own settings with KEYRING_UNLOCK_PASSWORD and the allow-listed settings taken from the backup. Returns
+    (text, taken, differ): the names taken from the backup, and those whose value differs from this server's (names only)."""
+    cur = parse_env(current_text)
+    src = {k: v for k, v in parse_env(backup_text) if k in ENV_ALLOW}
+    have = {k: v for k, v in cur if k}
+    out, done, differ = [], set(), []
+    for k, v in cur:
+        if k in src:
+            out.append("%s=%s" % (k, src[k]))
+            done.add(k)
+            if have[k] != src[k]:
+                differ.append(k)
+        else:
+            out.append("%s=%s" % (k, v) if k else v)
+    for k in ENV_ALLOW:
+        if k in src and k not in done:
+            out.append("%s=%s" % (k, src[k]))
+            differ.append(k)
+    return "\n".join(out).rstrip("\n") + "\n", sorted(src), sorted(set(differ))
+
+
+def check_keyring(staging):
+    """A structural check: each keyring file starts with the format's magic. A test unlock needs the keyring daemon; this does not run one."""
+    root = os.path.join(staging, "keyring")
+    n = 0
+    if os.path.isdir(root):
+        for dp, _dn, fns in os.walk(root):
+            for fn in fns:
+                if fn.endswith(".keyring"):
+                    n += 1
+                    with open(os.path.join(dp, fn), "rb") as fh:
+                        if fh.read(len(KEYRING_MAGIC)) != KEYRING_MAGIC:
+                            raise Refused("keyring", "%s is not a keyring file." % fn)
+    return n
+
+
+def check_modes(staging):
+    uid = os.geteuid()
+    for dp, dn, fns in os.walk(staging):
+        for d in dn:
+            st = os.lstat(os.path.join(dp, d))
+            if stat.S_ISLNK(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o700 or st.st_uid != uid:
+                raise Refused("modes", "The staged folder %s is not 0700 and owned by this account." % d)
+        for f in fns:
+            st = os.lstat(os.path.join(dp, f))
+            if not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o600 or st.st_uid != uid:
+                raise Refused("modes", "The staged file %s is not 0600 and owned by this account." % f)
+
+
+def read_identity(mode):
+    """The identity text, never from argv or the environment. 'tty': /dev/tty with echo off. 'stdin': one line from standard input."""
+    if mode == "stdin":
+        line = sys.stdin.readline(4096)
+    else:
+        try:
+            tty = open("/dev/tty", "r+")
+        except OSError:
+            raise Refused("identity", "There is no terminal to type the key into. Use the primary path (decrypt on your own computer).")
+        with tty:
+            line = getpass.getpass("Backup key (AGE-SECRET-KEY-PQ-1...): ", stream=tty)
+    line = line.strip()
+    if not line:
+        raise Refused("identity", "No key was entered.")
+    return line
+
+
+def prepare(*, data_dir, env_file, sha256, from_tar=None, enc_path=None, identity=None, now=None):
+    """Runs the whole staging. Returns the result dict. Raises Refused (the staging folder is already removed)."""
+    now = time.time() if now is None else now
+    if sha256 is not None and not SHA_RE.match(sha256):
+        raise Refused("arguments", "--sha256 must be the 64 lower-case hex characters of the encrypted file's sha256.")
+    if (from_tar is None) == (enc_path is None):
+        raise Refused("arguments", "Give --from-tar - (the plain tar on standard input) or the encrypted file with --identity-from-tty.")
+    if from_tar is not None and sha256 is None:
+        raise Refused("arguments", "--sha256 is required with --from-tar: it is the value the one-liner checked the file against.")
+    data_dir = os.path.abspath(data_dir)
+    if not os.path.isdir(data_dir):
+        raise Refused("arguments", "The data folder %s does not exist." % data_dir)
+    try:
+        with open(env_file, "r", encoding="utf-8") as fh:
+            current_env = fh.read(1 << 20)
+    except OSError as exc:
+        raise Refused("env", "This server's settings file %s can't be read (%s). Run this as the application account." % (env_file, type(exc).__name__))
+    kind, confirmed, enc_sha, stanzas_seen = "from_tar", "operator_stated", sha256, None
+    closer = None
+    staging = _mkstaging(data_dir, now)
+    try:
+        if from_tar is not None:
+            stream = sys.stdin.buffer if from_tar == "-" else open(from_tar, "rb")
+            closer = None if from_tar == "-" else stream
+        else:
+            from server import age_lite
+            kind, confirmed = "identity", "server_checked"
+            h = hashlib.sha256()
+            with open(enc_path, "rb") as fh:                      # first pass: hash the file before any key touches it
+                for blk in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(blk)
+            enc_sha = h.hexdigest()
+            if sha256 is not None and sha256 != enc_sha:
+                raise Refused("sha256", "The file's sha256 is %s, not %s. Nothing was decrypted." % (enc_sha, sha256))
+            with open(enc_path, "rb") as fh:
+                stanzas_seen = age_lite.inspect(fh)["stanzas"]
+            closer = open(enc_path, "rb")
+            try:
+                reader = age_lite.Reader(closer, [identity], strict=True)
+            except age_lite.AgeError as exc:
+                raise Refused("decrypt", "The key does not open this file (%s)." % type(exc).__name__)
+            stream = _Chunks(reader.iter_chunks())
+        try:
+            got = extract(stream, staging)
+        except Refused:
+            raise
+        except Exception as exc:        # a failing decrypt mid-stream, for instance
+            if type(exc).__module__.endswith("age_lite"):
+                raise Refused("decrypt", "The backup did not decrypt cleanly (%s)." % type(exc).__name__)
+            raise
+        finally:
+            if closer:
+                closer.close()
+        manifest = _read_json(staging, MANIFEST_NAME)
+        check = _read_json(staging, CHECK_NAME)
+        n_members = check_members(got, manifest, check)
+        if stanzas_seen is not None and stanzas_seen != manifest.get("stanzas"):
+            raise Refused("manifest", "The file has %d key stanzas but the manifest says %r." % (stanzas_seen, manifest.get("stanzas")))
+        schema, heads = check_database(staging, manifest)
+        keyrings = check_keyring(staging)
+        with open(os.path.join(staging, "settings", "restore.env"), "r", encoding="utf-8", errors="replace") as fh:
+            merged, taken, differ = merge_env(current_env, fh.read(1 << 20))
+        fd = os.open(os.path.join(staging, "merged.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(merged)
+            fh.flush()
+            os.fsync(fh.fileno())
+        result = {"name": os.path.basename(enc_path) if enc_path else None, "created_at": manifest.get("created_at"),
+                  "source_server": manifest.get("server_name"), "ocw_version": manifest.get("ocw_version"), "sha256": enc_sha,
+                  "sha256_confirmed": confirmed, "path": kind, "staging": staging, "members": n_members, "schema": schema, "chain_heads": heads,
+                  "keyring_files": keyrings, "env_taken": taken, "env_differs": differ, "prepared_at": _iso(now)}
+        rp = os.path.join(staging, "restore-prepared.json")
+        fd = os.open(rp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(result, fh, sort_keys=True)
+        check_modes(staging)
+        return result
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def steps(result, data_dir):
+    s = result["staging"]
+    live = os.path.join(data_dir, "audit_store.db")
+    return [
+        "Next steps (this command changed nothing that is live):",
+        "  1. Stop the services: sudo systemctl stop opa-compliance-wizard opa-auth-gate   (and every opa-auth-gate-<name>)",
+        "  2. Put the current archive and keyring aside: sudo mkdir /root/ocw-before-restore && sudo mv %s* %s /root/ocw-before-restore/"
+        % (live, os.path.join(data_dir, "home")),
+        "  3. Copy in the staged files: archive/audit_store.db to %s, data/* into %s, keyring/* into the application account's "
+        ".local/share/keyrings, keeping owner and modes (files 0600, folders 0700)." % (live, data_dir),
+        "  4. Put this server's settings in place with the merged ones: sudo install -o <application account> -m 0600 %s/merged.env %s"
+        % (s, DEFAULT_ENV_FILE),
+        "  5. Start the services and check /healthz and the integrity check of each environment (docs/hosting.md, Restore drill).",
+        "  6. Add and check the backup keys on this server (they are not part of a backup): sudo ocw-updater backup-key add --file key.pub "
+        "--label TEXT, then open the check file in Settings > Backups.",
+        "  7. Remove the staging folder when you are done: sudo rm -rf %s" % s,
+    ]
+
+
+def report(result, out):
+    out("Staged %s: %d files, %s" % (result["name"] or "the piped backup", result["members"], result["staging"]))
+    out("  made          %s by OCW %s on %s" % (result["created_at"], result["ocw_version"], result["source_server"] or "an unnamed server"))
+    out("  sha256        %s (%s)" % (result["sha256"], "stated by you; the one-liner checked the file against it before decrypting"
+                                      if result["sha256_confirmed"] == "operator_stated" else "calculated here"))
+    out("  schema        %d (this install reads up to %d)" % (result["schema"], schema_max()))
+    out("  chain heads   %d, matching the manifest" % len(result["chain_heads"]))
+    for env_id in sorted(result["chain_heads"]):
+        out("    %s  %s" % (env_id, result["chain_heads"][env_id]))
+    out("  checks        every file's size and sha256 match the manifest; PRAGMA integrity_check says ok; modes are 0600 and 0700")
+    out("  keyring       %d keyring file(s) found with the right header; it was NOT opened with the password: check /healthz after you start the service"
+        % result["keyring_files"])
+    out("  settings      merged.env keeps this server's own proxy secret, internal secret and session keys; taken from the backup: %s%s"
+        % (", ".join(result["env_taken"]) or "nothing",
+           ("; different from this server's: " + ", ".join(result["env_differs"])) if result["env_differs"] else ""))
+    out("  Okta and OPA tokens in the backup can have expired or been rotated. Days between the backup and now that are older than "
+        "Okta's 90-day log window can't be fetched again.")
+
+
+def main(argv=None, out=None):
+    import argparse
+    p = argparse.ArgumentParser(prog="restore-prepare")
+    p.add_argument("file", nargs="?", help="the encrypted backup (identity path)")
+    p.add_argument("--from-tar", dest="from_tar", help="the plain tar: - for standard input")
+    p.add_argument("--sha256")
+    p.add_argument("--identity-from-tty", action="store_true", dest="tty")
+    p.add_argument("--identity-stdin", action="store_true", dest="stdin_id")
+    p.add_argument("--data-dir", dest="data_dir")
+    p.add_argument("--env-file", dest="env_file")
+    a = p.parse_args(argv)
+    out = out or (lambda s: print(s, flush=True))
+    data_dir = a.data_dir or os.environ.get("OPA_DATA_DIR") or "."
+    try:
+        identity = None
+        if a.file or a.tty or a.stdin_id:
+            if a.from_tar or not a.file or not (a.tty or a.stdin_id) or (a.tty and a.stdin_id):
+                raise Refused("arguments", "Use either --from-tar - --sha256 HEX, or FILE with --identity-from-tty.")
+            identity = read_identity("stdin" if a.stdin_id else "tty")
+        res = prepare(data_dir=data_dir, env_file=a.env_file or os.environ.get("OCW_ENV_FILE") or DEFAULT_ENV_FILE, sha256=a.sha256,
+                      from_tar=a.from_tar, enc_path=a.file, identity=identity)
+    except Refused as exc:
+        print("refused at %s: %s" % (exc.step, exc.message), file=sys.stderr)
+        print("The staging folder was removed. Nothing live was changed.", file=sys.stderr)
+        return 2
+    report(res, out)
+    for line in steps(res, os.path.abspath(data_dir)):
+        out(line)
+    if res["path"] == "identity":
+        out("Treat the backup key you typed as exposed: add a new key, check it, then remove this one (docs/hosting.md, An exposed key).")
+    out("RESULT " + json.dumps({k: res[k] for k in ("name", "created_at", "source_server", "sha256", "sha256_confirmed", "path", "staging")},
+                               sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

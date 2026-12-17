@@ -12,6 +12,7 @@
     ocw-updater addon status | install <name> [--from-file F] | uninstall <name>     (5.62.0: add-ons, root only)
     ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest)
     ocw-updater backup-key list | add | remove | backup-destination set | backup keep N | backup delete   (5.72.0: encrypted backups, root only)
+    ocw-updater restore-prepare --from-tar - --sha256 HEX | FILE --identity-from-tty   stage an encrypted backup and check it (changes nothing live)
 
 The read-only commands of the update check (check, verify, enable-check,
 audit, keys list) are `python -m server.updater ...`, run as the application
@@ -1432,6 +1433,47 @@ def _human(n):
         n /= 1000.0
 
 
+def cmd_restore_prepare(a, cfg, host):
+    """5.72.0: stages an encrypted backup into a private folder (the application account does the work: `python -m server.restore_prepare`).
+    Standard input goes straight to it (the primary path pipes the plain tar in); nothing live is touched. Root records the event."""
+    argv = []
+    if a.from_tar:
+        argv += ["--from-tar", a.from_tar]
+    if a.sha256:
+        argv += ["--sha256", a.sha256]
+    if a.identity_from_tty:
+        argv.append("--identity-from-tty")
+    if a.file:
+        argv.append(a.file)
+    result = {}
+
+    def run(cmd, env=None, cwd=None):
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stdin=None)
+        for raw in p.stdout:
+            line = raw.decode("utf-8", "replace")
+            if line.startswith("RESULT "):
+                try:
+                    result.update(json.loads(line[7:]))
+                except ValueError:
+                    pass
+                continue
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        p.wait()
+        return p
+    rc = run_app_command_module("server.restore_prepare", argv, cfg, run)
+    if rc == 0 and result:
+        actor = bk.actor_fields()
+        d = {"via": "cli"}
+        d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+        d.update({k: result.get(k) for k in ("name", "created_at", "source_server", "sha256", "sha256_confirmed", "path")})
+        try:
+            act.audit_append(cfg, "backup.restore_prepared", d)
+        except Exception as exc:  # noqa: BLE001
+            print("note: the audit log could not be written: %s" % type(exc).__name__, file=sys.stderr)
+    return EXIT_OK if rc == 0 else EXIT_OPERATOR
+
+
 def _bk_child(cfg, argv):
     """Runs `python -m server.backup <argv>` as the application account and returns its one JSON line (or None, after printing why)."""
     captured = {}
@@ -1738,6 +1780,12 @@ def build_parser():
     bdel.add_argument("--key")
     bdel.add_argument("--confirm-text", dest="confirm_text")
     s.set_defaults(fn=cmd_backup)
+    s = sub.add_parser("restore-prepare")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--from-tar", dest="from_tar")
+    s.add_argument("--sha256")
+    s.add_argument("--identity-from-tty", action="store_true", dest="identity_from_tty")
+    s.set_defaults(fn=cmd_restore_prepare)
     s = sub.add_parser("storage-check")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_storage_check)
