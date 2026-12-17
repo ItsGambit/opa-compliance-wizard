@@ -89,6 +89,13 @@ def key_set_hash(keys):
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def state_hash(keys, destination, keep, stop_backups):
+    """R1 M3: what 'the same content' means at an unchanged serial: the key set, the folder, how many are kept and the stop marker."""
+    body = json.dumps({"keys": sorted((k.get("fingerprint", ""), k.get("recipient", "")) for k in keys), "destination": destination, "keep": keep,
+                       "stop_backups": stop_backups}, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
 def read_file(path, root_uid=0, from_dir="/"):
     """The parsed file after the location checks. Raises FileRefused."""
     check_location(path, root_uid, from_dir)
@@ -163,9 +170,11 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
                      "usable": bool(usable), "unusable_reason": why,
                      "fingerprint_matches": age_lite.fingerprint(k["recipient"]) == k["fingerprint"] if usable else False})
     v.keys = keys
-    set_hash = key_set_hash(keys)
+    set_hash = state_hash(keys, v.destination, v.keep, v.stop_backups)
     last = seen.get("serial")
     if isinstance(last, int):
+        if data["serial"] == last and seen.get("hash_v") != 2 and seen.get("set_hash") == key_set_hash(keys):
+            seen["set_hash"], seen["hash_v"] = set_hash, 2       # a record made before 5.72.0 R1 hashed the keys only: same file, adopt the new hash
         if data["serial"] < last:
             v.tampered, v.reason = True, "serial_rollback"
         elif data["serial"] == last and seen.get("set_hash") not in (None, set_hash):
@@ -186,7 +195,7 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
                         "keep_from": seen.get("keep"), "keep_to": v.keep, "destination_from": seen.get("destination"),
                         "destination_to": v.destination, "by": v.changed_by, "at": v.changed_at}
         new.pop("tamper", None)
-        new.update({"serial": data["serial"], "set_hash": set_hash, "keep": v.keep, "destination": v.destination,
+        new.update({"serial": data["serial"], "set_hash": set_hash, "hash_v": 2, "keep": v.keep, "destination": v.destination,
                     "fingerprints": [{"fingerprint": k["fingerprint"]} for k in keys]})
     v.ok = True
     return v, new

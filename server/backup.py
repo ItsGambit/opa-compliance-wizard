@@ -245,7 +245,9 @@ class Backups(object):
         """<data>/backup-state.json: what root's last-checked-key rule reads (fingerprints that are checked at their serial; no secrets)."""
         v = self.keys_view_cached
         checked = [k["fingerprint"] for k in (v.keys if v else []) if self.is_checked(k)]
-        body = {"schema": 1, "written_at": _iso(self.ctx.clock()), "checked": checked, "schedule_on": bool(self.state()["schedule"]["on"])}
+        seen = self.state()["keys_seen"].get("serial")
+        body = {"schema": 1, "written_at": _iso(self.ctx.clock()), "checked": checked, "schedule_on": bool(self.state()["schedule"]["on"]),
+                "serial_seen": seen if type(seen) is int else 0}
         _atomic_write(os.path.join(self.ctx.data_dir, ROOT_STATE_FILE), json.dumps(body, sort_keys=True).encode("utf-8"), mode=0o644)
 
     keys_view_cached = None
@@ -805,7 +807,8 @@ class Backups(object):
 
     def _export_if_changed(self):
         v = self.keys_view_cached
-        sig = (tuple(sorted(k["fingerprint"] for k in (v.keys if v else []) if self.is_checked(k))), self.state()["schedule"]["on"])
+        sig = (tuple(sorted(k["fingerprint"] for k in (v.keys if v else []) if self.is_checked(k))), self.state()["schedule"]["on"],
+               self.state()["keys_seen"].get("serial"))
         if sig != self._exported:
             self._exported = sig
             self._export_for_root()

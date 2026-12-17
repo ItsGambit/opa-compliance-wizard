@@ -214,8 +214,32 @@ class Store(object):
         return data
 
     # writing
+    app_seen_serial = 0          # the highest serial the application last saw (from its backup-state.json); set by the command line
+
+    def highest_serial(self):
+        """The highest serial root ever wrote, from the history file, never lower than the file's own or what the application saw (M2): a file
+        put back from an old copy can then never reuse a serial, and one acknowledgement clears a rollback of any size."""
+        top = 0
+        try:
+            with open(self.history_path, "rb") as fh:
+                for line in fh.read(8 << 20).decode("utf-8", "replace").splitlines():
+                    try:
+                        n = json.loads(line).get("new_serial")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(n, int) and not isinstance(n, bool) and n > top:
+                        top = n
+        except OSError:
+            pass
+        seen = self.app_seen_serial if isinstance(self.app_seen_serial, int) and not isinstance(self.app_seen_serial, bool) and 0 <= self.app_seen_serial < 1 << 31 else 0
+        return max(top, seen)
+
     def _commit(self, old, new, change, actor, details=None):
-        new["serial"] = old["serial"] + 1
+        new["serial"] = max(old["serial"], self.highest_serial()) + 1
+        if change == "key_added" and new["keys"]:
+            new["keys"][-1]["add_serial"] = new["serial"]
+        if change == "key_removed" and isinstance(new.get("stop_backups"), dict):
+            new["stop_backups"]["serial"] = new["serial"]
         new["changed_at"] = _now_iso(self._now())
         new["changed_by"] = actor["actor"]
         line = {"at": new["changed_at"], "old_serial": old["serial"], "new_serial": new["serial"], "change": change}

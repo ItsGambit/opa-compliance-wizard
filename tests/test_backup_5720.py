@@ -659,3 +659,77 @@ def test_m1_index_entries_whose_files_are_gone_do_not_fill_keep_slots(env):
     assert len(env.b.prune()) == 2
     left = _days_on_disk(env)
     assert left == ["20260108", "20260109", "20260110"]
+
+
+def test_m2_one_acknowledgement_clears_a_rollback_of_three_serials(env):
+    env.add_key()
+    env.add_key("two")
+    env.store.set_keep(20, ACTOR)
+    env.store.set_keep(21, ACTOR)
+    env.store.set_keep(22, ACTOR)
+    v = env.b.refresh_keys()
+    assert v.ok and v.serial == 6
+    good = json.loads(open(env.store.path).read())
+    old = dict(good, serial=3)                                                    # the file is put back from a copy three serials older
+    open(env.store.path, "w").write(json.dumps(old))
+    v = env.b.refresh_keys()
+    assert v.tampered and v.reason == "serial_rollback"
+    new = env.store.acknowledge_serial(ACTOR)                                     # ONE acknowledgement
+    assert new["serial"] == 7                                                     # above the highest ever written, not file serial + 1
+    v = env.b.refresh_keys()
+    assert v.ok and not v.tampered and v.serial == 7
+    # the same when the history file is gone: the serial the application saw (from backup-state.json) is the floor
+    open(env.store.path, "w").write(json.dumps(dict(good, serial=2)))
+    os.unlink(env.store.history_path)
+    env.b.refresh_keys()
+    env.b.save()                                                                  # exports serial_seen
+    assert json.load(open(os.path.join(env.data, "backup-state.json")))["serial_seen"] == 7
+    env.store.app_seen_serial = 7
+    assert env.store.acknowledge_serial(ACTOR)["serial"] == 8
+    # serials of keys added and of the stop marker follow the real new serial
+    env.store.add_key(al.recipient_from_seed(os.urandom(32)), "three", ACTOR)
+    last = json.loads(open(env.store.path).read())
+    assert last["keys"][-1]["add_serial"] == last["serial"]
+
+
+def _put(path, data):
+    with open(path, "w") as fh:
+        fh.write(json.dumps(data))
+
+
+def test_m3_any_change_at_an_unchanged_serial_pauses_backups_with_the_all_channel_alert(env):
+    env.add_key()
+    env.check(env.add_key("two"))
+    assert env.b.refresh_keys().ok
+    other = os.path.join(env.tmp, "elsewhere")
+    os.mkdir(other, 0o700)
+    for field, mutate in (("destination", lambda d: d.update(destination=other)), ("keep", lambda d: d["retention"].update(keep=3)),
+                          ("stop_backups", lambda d: d.update(stop_backups={"serial": 99, "at": "2026-01-01T00:00:00Z", "by": "cli:x"}))):
+        with open(env.store.path) as fh:
+            good = json.load(fh)
+        env.b.refresh_keys()
+        env.notices.clear()
+        env.events.clear()
+        changed = json.loads(json.dumps(good))
+        mutate(changed)
+        _put(env.store.path, changed)
+        v = env.b.refresh_keys()
+        assert v.tampered and v.reason == "set_changed_same_serial", field
+        assert [n for n in env.notices if n[2] == "backup.keys_file_refused" and n[1] == "Critical" and n[3] is True], field
+        assert "backup.keys_file_refused" in env.actions(), field
+        assert env.b.run_backup("manual")["reason"] == "keys_file_refused", field
+        _put(env.store.path, good)                                              # put back; root's next real change (higher serial) clears the pause
+        env.store.set_keep(good["retention"]["keep"] + 1, ACTOR)
+        assert env.b.refresh_keys().ok, field
+
+
+def test_m3_a_record_made_before_the_fix_is_adopted_not_flagged(env):
+    env.add_key()
+    env.b.refresh_keys()
+    seen = env.b.state()["keys_seen"]
+    data = json.loads(open(env.store.path).read())
+    seen["set_hash"] = backup_keys.key_set_hash([{"fingerprint": k["fingerprint"], "recipient": k["recipient"]} for k in data["keys"]])
+    seen.pop("hash_v", None)                                                     # the shape a 5.72.0 build before this fix stored
+    env.b._st["keys_seen"] = seen
+    v = env.b.refresh_keys()
+    assert v.ok and not v.tampered and env.b.state()["keys_seen"]["hash_v"] == 2

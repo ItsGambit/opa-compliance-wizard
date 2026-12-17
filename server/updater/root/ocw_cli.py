@@ -1202,7 +1202,10 @@ def cmd_prune_backups(a, cfg, host):
 # the number kept; it cannot add a reader, change the folder, lower the number or delete a backup.
 
 def _bk_store(cfg):
-    return bk.Store(cfg.updater_dir, owner=(0, 0) if os.geteuid() == 0 else None)
+    store = bk.Store(cfg.updater_dir, owner=(0, 0) if os.geteuid() == 0 else None)
+    seen = (bk.read_app_state(cfg.data) or {}).get("serial_seen")
+    store.app_seen_serial = seen if isinstance(seen, int) and not isinstance(seen, bool) else 0
+    return store
 
 
 def _bk_audit(cfg, action, store_file, actor, extra):
