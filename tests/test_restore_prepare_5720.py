@@ -312,3 +312,14 @@ def test_two_session_form_receives_the_tar_through_a_named_pipe_and_cleans_up(re
     assert os.listdir(pdir) == []                                           # the pipe's folder is gone
     assert cli.main(["restore-prepare", "--from-pipe", "--pipe-dir", pdir], cfg, m.host) == 2     # no sha256: refused before any pipe is made
     assert os.listdir(pdir) == []
+
+
+def test_a_keyring_file_with_another_header_is_reported_not_refused(renv):
+    with open(os.path.join(renv.keyring, "other.keyring"), "wb") as fh:
+        fh.write(b"not the legacy header")
+    b = renv.b.run_backup("manual")
+    plain = al.decrypt_bytes(open(os.path.join(renv.dest, b["name"]), "rb").read(), [renv.seed], strict=True)
+    p = os.path.join(renv.tmp, "k.tar.gz")
+    open(p, "wb").write(plain)
+    res = renv.run(from_tar=p, sha256=b["sha256"])
+    assert res["keyring_files"] == 1 and res["keyring_other"] == 1

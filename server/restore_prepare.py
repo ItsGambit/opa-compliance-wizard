@@ -281,18 +281,20 @@ def merge_env(current_text, backup_text):
 
 
 def check_keyring(staging):
-    """A structural check: each keyring file starts with the format's magic. A test unlock needs the keyring daemon; this does not run one."""
+    """Counts the keyring files and those that start with the legacy keyring header. A different header is reported, not refused (a newer
+    keyring daemon can write another format); opening the keyring with the password needs the daemon, which this does not run."""
     root = os.path.join(staging, "keyring")
-    n = 0
+    good = other = 0
     if os.path.isdir(root):
         for dp, _dn, fns in os.walk(root):
             for fn in fns:
                 if fn.endswith(".keyring"):
-                    n += 1
                     with open(os.path.join(dp, fn), "rb") as fh:
-                        if fh.read(len(KEYRING_MAGIC)) != KEYRING_MAGIC:
-                            raise Refused("keyring", "%s is not a keyring file." % fn)
-    return n
+                        if fh.read(len(KEYRING_MAGIC)) == KEYRING_MAGIC:
+                            good += 1
+                        else:
+                            other += 1
+    return good, other
 
 
 def check_modes(staging):
@@ -384,7 +386,7 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
         if stanzas_seen is not None and stanzas_seen != manifest.get("stanzas"):
             raise Refused("manifest", "The file has %d key stanzas but the manifest says %r." % (stanzas_seen, manifest.get("stanzas")))
         schema, heads = check_database(staging, manifest)
-        keyrings = check_keyring(staging)
+        keyrings, keyrings_other = check_keyring(staging)
         with open(os.path.join(staging, "settings", "restore.env"), "r", encoding="utf-8", errors="replace") as fh:
             merged, taken, differ = merge_env(current_env, fh.read(1 << 20))
         fd = os.open(os.path.join(staging, "merged.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -395,7 +397,7 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
         result = {"name": os.path.basename(enc_path) if enc_path else None, "created_at": manifest.get("created_at"),
                   "source_server": manifest.get("server_name"), "ocw_version": manifest.get("ocw_version"), "sha256": enc_sha,
                   "sha256_confirmed": confirmed, "path": kind, "staging": staging, "members": n_members, "schema": schema, "chain_heads": heads,
-                  "keyring_files": keyrings, "env_taken": taken, "env_differs": differ, "prepared_at": _iso(now)}
+                  "keyring_files": keyrings, "keyring_other": keyrings_other, "env_taken": taken, "env_differs": differ, "prepared_at": _iso(now)}
         rp = os.path.join(staging, "restore-prepared.json")
         fd = os.open(rp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -436,8 +438,8 @@ def report(result, out):
     for env_id in sorted(result["chain_heads"]):
         out("    %s  %s" % (env_id, result["chain_heads"][env_id]))
     out("  checks        every file's size and sha256 match the manifest; PRAGMA integrity_check says ok; modes are 0600 and 0700")
-    out("  keyring       %d keyring file(s) found with the right header; it was NOT opened with the password: check /healthz after you start the service"
-        % result["keyring_files"])
+    out("  keyring       %d keyring file(s) with the expected header%s; it was NOT opened with the password: check /healthz after you start the service"
+        % (result["keyring_files"], (", %d with another header" % result["keyring_other"]) if result["keyring_other"] else ""))
     out("  settings      merged.env keeps this server's own proxy secret, internal secret and session keys; taken from the backup: %s%s"
         % (", ".join(result["env_taken"]) or "nothing",
            ("; different from this server's: " + ", ".join(result["env_differs"])) if result["env_differs"] else ""))
