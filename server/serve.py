@@ -3486,10 +3486,11 @@ class Handler(SimpleHTTPRequestHandler):
         self._send_json(503, {"error": err.message(), "reason": "catalogue_failed_check"})
         return True
 
-    def _report_csv_target(self, path, engine_owner):
-        """(environment name, report key, meta) for /api/environments/<name>/reports/<report_key>/export.csv, or None after
-        sending the 404. Visibility only; the route checks view_archive itself afterwards (never an existence oracle)."""
-        middle = path[len("/api/environments/"):-len("/export.csv")]
+    def _report_csv_target(self, path, engine_owner, suffix="/export.csv"):
+        """(environment name, report key, meta) for /api/environments/<name>/reports/<report_key>/export.csv (or another report suffix: 5.71.0
+        export.zip and production), or None after sending the 404. Visibility only; the route checks view_archive itself afterwards (never an
+        existence oracle)."""
+        middle = path[len("/api/environments/"):-len(suffix)]
         env_part, sep, report_key = middle.rpartition("/reports/")
         if not (sep and env_part and report_key):
             self._send_json(404, {"error": "Not found."})
@@ -3552,6 +3553,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("X-Report-Rows", str(rows))
+                self.send_header("X-Report-Total", str(rows))                                   # 5.71.0: the file is never capped, so the total is the rows
+                self.send_header("X-Report-Period", f"{period.start.isoformat()}/{period.end.isoformat()}")
                 self.end_headers()
                 while True:
                     chunk = out.read(1024 * 1024)
@@ -3561,6 +3564,95 @@ class Handler(SimpleHTTPRequestHandler):
         except evidence_core.EvidenceError as exc:
             engine.log_error("http", "op.warning", "Report CSV export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
+
+    def _report_export_period(self, report_key, qs):
+        """The UTC period of a report export or sheet read, or None after answering 400/404."""
+        import audit_store
+        import evidence_core
+        if report_key not in audit_store.COMPLIANCE_REPORTS:
+            self._send_json(404, {"error": "Unknown report."})
+            return None
+        try:
+            return evidence_core.parse_period((qs.get("since") or [""])[0], (qs.get("until") or [""])[0])
+        except evidence_core.PeriodError as exc:
+            self._send_json(400, {"error": str(exc)})
+            return None
+
+    def _serve_report_zip(self, name, report_key, meta, qs):
+        """5.71.0: GET /api/environments/<name>/reports/<report_key>/export.zip?since=&until=. The report CSV (byte for byte what export.csv serves)
+        with its "How this report was produced" sheet as text and JSON, from ONE snapshot, built on disk first and sent with a Content-Length like
+        the CSV. Same permission as the CSV (view_archive). The audit entry names who, the report, the range and the row count; no event content."""
+        import audit_store
+        import evidence_core
+        import report_exports
+        import tempfile
+        if self._catalogue_refused():
+            return
+        period = self._report_export_period(report_key, qs)
+        if period is None:
+            return
+        tmp_dir = os.path.join(os.path.dirname(audit_store._audit_db_path()), "tmp")
+        try:
+            os.makedirs(tmp_dir, mode=0o700, exist_ok=True)
+            free = _free_bytes(tmp_dir)
+        except OSError as exc:
+            engine.log_error("http", "op.warning", "Report export: the temporary folder is unusable.", exc, level="WARN")
+            return self._send_json(507, {"error": "The server has no usable temporary space for this export."})
+        if free < EXPORT_MIN_FREE_BYTES:
+            return self._send_json(507, {"error": (
+                f"The server has only {free // (1024 * 1024)} MB of free disk space; an export needs at least "
+                f"{EXPORT_MIN_FREE_BYTES // (1024 * 1024)} MB. Free some space and try again.")})
+        try:
+            with tempfile.TemporaryFile(dir=tmp_dir) as csv_fp, tempfile.TemporaryFile(dir=tmp_dir) as zip_fp:
+                rows, sheet = report_exports.write_csv_and_sheet(meta["environment_id"], name, report_key, period, csv_fp, app_version=engine.SCRIPT_VERSION)
+                csv_fp.seek(0)
+                size = report_exports.build_report_zip(zip_fp, csv_fp, report_key, period, sheet)
+                _o, _e, actor_email, actor_sub = self._caller()
+                self._log_audit_event(actor_email, actor_sub, "report.zip_exported", {
+                    "name": name, "report": report_key, "since": period.start.isoformat(), "until": period.end.isoformat(), "rows": rows})
+                zip_fp.seek(0)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Content-Disposition", f'attachment; filename="{report_exports.zip_name(report_key, period)}"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Report-Rows", str(rows))
+                self.send_header("X-Report-Total", str(rows))
+                self.send_header("X-Report-Period", f"{period.start.isoformat()}/{period.end.isoformat()}")
+                self.end_headers()
+                while True:
+                    chunk = zip_fp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (evidence_core.EvidenceError, ValueError) as exc:
+            engine.log_error("http", "op.warning", "Report zip export failed.", exc, level="WARN")
+            return self._send_json(409, {"error": "The archive could not be read for this export."})
+
+    def _serve_report_production(self, name, report_key, meta, qs):
+        """5.71.0: GET /api/environments/<name>/reports/<report_key>/production?since=&until=&limit=. The "How this report was produced" sheet for the
+        range on screen (framework-neutral), read-only, from the stored archive. view_archive; audited."""
+        import evidence_core
+        import report_exports
+        if self._catalogue_refused():
+            return
+        period = self._report_export_period(report_key, qs)
+        if period is None:
+            return
+        try:
+            limit = max(1, min(int((qs.get("limit") or [1000])[0]), 5000))
+        except ValueError:
+            return self._send_json(400, {"error": "limit must be an integer"})
+        try:
+            sheet = report_exports.production(meta["environment_id"], name, report_key, period, app_version=engine.SCRIPT_VERSION, limit=limit)
+        except evidence_core.EvidenceError as exc:
+            engine.log_error("http", "op.warning", "Report sheet failed.", exc, level="WARN")
+            return self._send_json(409, {"error": "The archive could not be read for this sheet."})
+        _o, _e, actor_email, actor_sub = self._caller()
+        self._log_audit_event(actor_email, actor_sub, "report.sheet_read", {
+            "name": name, "report": report_key, "since": period.start.isoformat(), "until": period.end.isoformat()})
+        return self._send_json(200, sheet)
 
     def _serve_change_history(self, op, name, meta, qs):
         """5.65.0: the Change history routes. The client names an object (type and id) and version ids only; snapshot ids, item keys and hashes
@@ -3613,7 +3705,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if rows >= rd.EXPORT_MAX_VERSIONS:
                     note = rd.csv_cap_note(rd.feed_total(env_id, q("type"), q("change"), q("q"), q("from"), q("to")), rows)
                 if note:
-                    writer.writerow([evidence_core.neutralize_formula(note)] + [""] * (len(rd.CSV_COLUMNS) - 1))
+                    writer.writerow([evidence_core.neutralize_formula(c) for c in rd.csv_note_row(note)])
                 self._log_audit_event(actor_email, actor_sub, "change_history.export", {"name": name, "format": "csv", "rows": rows, "truncated": bool(note), "type": q("type"), "change": q("change")})
                 return self._send_download(buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8", "change-history.csv")
         except rd.BadRequest as exc:
@@ -5509,6 +5601,27 @@ class Handler(SimpleHTTPRequestHandler):
                 if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
                     return
                 return self._serve_report_csv(name, report_key, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/export.zip"):
+                # 5.71.0: one report's events for a period with its "How this report was produced" sheet:
+                # GET /api/environments/<name>/reports/<key>/export.zip?since=&until=
+                found = self._report_csv_target(path, engine_owner, "/export.zip")
+                if found is None:
+                    return
+                name, report_key, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_report_zip(name, report_key, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/production"):
+                # 5.71.0: the sheet for the range on screen: GET /api/environments/<name>/reports/<key>/production?since=&until=
+                found = self._report_csv_target(path, engine_owner, "/production")
+                if found is None:
+                    return
+                name, report_key, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_report_production(name, report_key, meta, qs)
 
             if path.startswith("/api/environments/") and path.endswith("/okta_admins"):
                 # 5.50.0: the Okta Admins report, computed from the stored snapshot (never a live Okta call).

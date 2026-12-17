@@ -707,6 +707,15 @@ def csv_cap_note(total, sent):
             "Narrow the date range or the filters and export again to get the rest.")
 
 
+def csv_note_row(note):
+    """5.71.0: the cap note as a row of the feed CSV. It sits in "What changed" with the kind of object "(note)", so a filter on the kind finds it
+    (until 5.70.0 it was in the first column)."""
+    row = [""] * len(CSV_COLUMNS)
+    row[CSV_COLUMNS.index("Kind of object")] = "(note)"
+    row[CSV_COLUMNS.index("What changed")] = note
+    return row
+
+
 CSV_COLUMNS = ("Seen after (UTC)", "Seen by (UTC)", "Window basis", "Kind of object", "Name", "Object id", "Change", "What changed", "System Log events", "Not fully read")
 
 

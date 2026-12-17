@@ -8,7 +8,7 @@ The sheet states how a listing was selected and what the archive read. It does n
 Nothing here reads Okta or OPA; every number comes from the one snapshot it is handed.
 """
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 import audit_store
 import control_catalogue
@@ -213,4 +213,4 @@ def sheet_json_bytes(sheet):
 
 
 def utc_now_text(now=None):
-    return (now or datetime.utcnow()).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
