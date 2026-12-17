@@ -130,17 +130,22 @@ describe('notice switch and health rows (5.72.0)', () => {
   it('turns the Backup made notice off only after the warning and a second click', async () => {
     vi.mocked(saveBackupChange).mockResolvedValue(view({ notice_off: ['webhook'] }))
     renderWithClient(<BackupsSection />)
-    fireEvent.click(await screen.findByRole('button', { name: /Turn off for webhook/ }))
-    expect(screen.getByText(/removes the record of each backup's sha256/)).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off the Backup made notice for Webhook' }))
+    expect(screen.getByText(/Webhook will no longer get a record of each backup's sha256/)).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn off for Webhook' }))        // focus moves to the confirmation
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText(/Webhook will no longer get/)).toBeNull()
     expect(saveBackupChange).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /Turn off the notice on the webhook/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off the Backup made notice for Webhook' }))
+    expect(saveBackupChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off for Webhook' }))
     await waitFor(() => expect(saveBackupChange).toHaveBeenCalledWith({ kind: 'notice', channel: 'webhook', on: false }))
   })
   it('shows a channel whose notice is off with a way to turn it on', async () => {
     vi.mocked(fetchBackups).mockResolvedValue(view({ notice_off: ['webhook'] }))
     vi.mocked(saveBackupChange).mockResolvedValue(view())
     renderWithClient(<BackupsSection />)
-    fireEvent.click(await screen.findByRole('button', { name: /Turn on for webhook/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on the Backup made notice for Webhook' }))
     await waitFor(() => expect(saveBackupChange).toHaveBeenCalledWith({ kind: 'notice', channel: 'webhook', on: true }))
   })
   it('says so when no channel is set up', async () => {

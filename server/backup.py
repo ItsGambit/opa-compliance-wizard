@@ -537,6 +537,10 @@ class Backups(object):
             self.state()["notice_off"] = sorted(off)
             self.save()
         self.ctx.audit("backup.settings_changed", {"notice_channel": channel, "notice": "on" if on else "off", **_sv(via_step_up)}, actor_email)
+        if not on:
+            # Same path as turning the schedule off: a Warning on every channel, the one turned off included, outside the caps (design review H2).
+            self.ctx.notify("The Backup made notice was turned off for %s by an administrator. Backups made from now on have no sha256 record on that channel."
+                            % channel.capitalize(), "Warning", "backup.notice_off", channel, False)
 
     def request_keep_raise(self, n, actor_email, send, via_step_up=False):
         """Raise only. `send(n, actor)` writes the inbox request. A value that is not higher than root's file says is refused here."""
@@ -903,7 +907,7 @@ class Backups(object):
         def add(key, state, reading, todo=None):
             head = key.split(".")[0]
             label = {"setup": "Backups", "state": "Backup settings file", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
-                     "missed": "Backup schedule", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
+                     "missed": "Backup schedule", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "no_notice": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
                      "keep_lowered": "Backups kept", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
             out.append({"key": "%s.%s" % (K, key), "label": label, "state": state, "reading": reading, "what_to_do": todo})
         if st["state_lost"]:
@@ -959,6 +963,10 @@ class Backups(object):
                 "Turn the schedule on in Settings > Backups.")
         if not self.ctx.channels():
             add("no_channel", "warning", "No alert channel is set up, so no record of each backup's sha256 leaves this server.", "Add a channel in Settings > Alerting.")
+        for ch in ("webhook", "email"):
+            if ch in st["notice_off"] and ch in self.ctx.channels():
+                add("no_notice.%s" % ch, "warning", "The Backup made notice is off for %s, so that channel gets no record of each backup's sha256." % ch.capitalize(),
+                    "Turn it on in Settings > Backups.")
         if len(checked) == 1:
             add("one_key", "warning", "Only one checked backup key. If it is lost, no one can open the backups.", "Add a second key on the server and keep it somewhere else.")
         for c in st["changes"]:

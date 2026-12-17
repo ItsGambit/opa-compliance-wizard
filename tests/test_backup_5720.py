@@ -835,3 +835,18 @@ def test_state_and_check_secret_are_in_no_backup_member(env):
     assert names and not [n for n in names if "backup-app-state" in n or "backup-check.key" in n or "backup-keys" in n]
     secret = open(os.path.join(env.data, "backup-check.key"), "rb").read()
     assert not [b for b in blobs if secret in b]
+
+
+def test_notice_off_warns_every_channel_and_shows_a_health_row(env):
+    env.check(env.add_key())
+    env.ctx.channels = lambda: ["webhook", "email"]
+    env.notices.clear()
+    env.b.set_notice("email", False, "admin@example.com", via_step_up=True)
+    warn = [n for n in env.notices if n[2] == "backup.notice_off"]
+    assert len(warn) == 1 and warn[0][1] == "Warning" and warn[0][3] is False and "Email" in warn[0][0] and "admin@example.com" not in warn[0][0]
+    rows = [i for i in env.b.health_items() if i["key"].startswith("storage.backups.no_notice")]
+    assert [(r["key"], r["state"], r["label"]) for r in rows] == [("storage.backups.no_notice.email", "warning", "Backup notice")]
+    assert "Email" in rows[0]["reading"] and "Settings > Backups" in rows[0]["what_to_do"]
+    env.notices.clear()
+    env.b.set_notice("email", True)
+    assert not env.notices and not [i for i in env.b.health_items() if "no_notice" in i["key"]]

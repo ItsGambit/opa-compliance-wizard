@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ClipboardCopy } from 'lucide-react'
@@ -307,6 +307,8 @@ export function BackupsSection() {
   const [keepTo, setKeepTo] = useState('')
   const [drill, setDrill] = useState('')
   const [noticeOff, setNoticeOff] = useState<'webhook' | 'email' | null>(null)
+  const noticeConfirmRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (noticeOff) noticeConfirmRef.current?.focus() }, [noticeOff])
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['backups'] }); void queryClient.invalidateQueries({ queryKey: ['system_health'] }) }
   useEffect(() => { if (data?.schedule.time) setTime(data.schedule.time) }, [data?.schedule.time])
   const save = useMutation({
@@ -391,29 +393,38 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup made notice</h3>
-        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Each backup sends one notice with its name, size and sha256 to every alert channel. It is the record of the backup that is kept off this server, and it does not use up the alert limits.</p>
-        {data.channels.length === 0 && <p className="mb-0 mt-3 text-[0.8125rem] text-text">No alert channel is set up, so no notice is sent. Set one up under Alerts.</p>}
+        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">After each backup, OCW sends a "Backup made" notice with the file name, size and sha256 to every alert channel. That message is your record of the backup outside this server: before a restore, compare the file's sha256 with it. These notices don't count toward the alert limits.</p>
+        {data.channels.length === 0 && <p className="mb-0 mt-3 text-[0.8125rem] text-text">No alert channel is set up, so no notice is sent. Add a channel in Settings &gt; Alerting.</p>}
         <ul className="m-0 mt-3 list-none p-0">
           {data.channels.map(ch => {
             const off = data.notice_off.includes(ch) || data.notice_off.includes('all')
             const channel = ch as 'webhook' | 'email'
+            const name = ch === 'webhook' ? 'Webhook' : 'Email'
             return (
               <li key={ch} className="flex flex-wrap items-center gap-3 border-t border-border py-2 first:border-t-0">
-                <span className="min-w-28 text-sm font-semibold text-text">{ch === 'webhook' ? 'Webhook' : 'Email'}</span>
+                <span className="min-w-28 text-sm font-semibold text-text">{name}</span>
                 <span className="text-[0.8125rem] text-text-dim">{off ? 'Off' : 'On'}</span>
                 {off
-                  ? <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel, on: true })}>Turn on for {ch}</button>
-                  : <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-expanded={noticeOff === channel} onClick={() => setNoticeOff(noticeOff === channel ? null : channel)}>Turn off for {ch}…</button>}
+                  ? <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-label={`Turn on the Backup made notice for ${name}`} onClick={() => save.mutate({ kind: 'notice', channel, on: true })}>Turn on</button>
+                  : <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-label={`Turn off the Backup made notice for ${name}`} aria-expanded={noticeOff === channel} onClick={() => setNoticeOff(noticeOff === channel ? null : channel)}>Turn off…</button>}
               </li>
             )
           })}
         </ul>
-        {noticeOff && (
-          <Note tone="warn" role="alert">
-            Turning this off removes the record of each backup's sha256 that is kept outside this server on the {noticeOff}. Without it you have no independent value to check a file against before you restore.
-            <div className="mt-2"><button type="button" className="btn-primary max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel: noticeOff, on: false })}>Turn off the notice on the {noticeOff}</button></div>
-          </Note>
-        )}
+        {noticeOff && (() => {
+          const name = noticeOff === 'webhook' ? 'Webhook' : 'Email'
+          return (
+            <div className="mt-3">
+              <Note tone="warn">
+                <strong>Turn off the notice for {name}?</strong> {name} will no longer get a record of each backup's sha256. Without it, you have no copy outside this server to compare a backup against before you restore it. Every admin is alerted.
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button ref={noticeConfirmRef} type="button" className="btn-danger max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel: noticeOff, on: false })}>Turn off for {name}</button>
+                  <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => setNoticeOff(null)}>Cancel</button>
+                </div>
+              </Note>
+            </div>
+          )
+        })()}
       </div>
 
       <div className="card p-5">
