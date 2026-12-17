@@ -4,6 +4,7 @@ import io
 import json
 import os
 import stat
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -557,22 +558,54 @@ def _fds():
     return len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else len(os.listdir("/dev/fd"))
 
 
-def test_the_job_and_the_read_paths_leave_no_files_or_threads_behind(env):
-    """G17: file descriptors and threads return to where they were after repeated runs of the job, the checks, the health rows and the view."""
+def _rss_mb():
+    with open("/proc/self/status") as fh:
+        for line in fh:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 1024.0
+    return 0.0
+
+
+def test_the_job_and_the_read_paths_leave_no_files_or_threads_behind(env, monkeypatch):
+    """G17 (R2 M6): after at least 20 runs of the job, good and failing (a writer that raises half way, a folder with no room), descriptors, threads and
+    memory return to where they were, and no partial file or work file is left."""
     import threading
     seed = env.add_key("one")
     env.check(seed)
     assert env.b.run_backup("manual")["ok"]                                     # warm up lazy imports
-    fds0, threads0 = _fds(), threading.active_count()
-    for i in range(4):
+    for _ in range(3):
         env.clock_now += 3600
-        res = env.b.run_backup("manual")
-        assert res["ok"], res
+        assert env.b.run_backup("manual")["ok"]
+    fds0, threads0, rss0 = _fds(), threading.active_count(), _rss_mb()
+    real_add = backup.Backups._add_bytes
+    real_usage = shutil.disk_usage
+    ok = failed = 0
+    for i in range(24):
+        env.clock_now += 3600
+        if i % 4 == 1:       # a writer that raises half way through the stream
+            monkeypatch.setattr(backup.Backups, "_add_bytes", lambda self, tar, members, name, data, mtime: (_ for _ in ()).throw(OSError("disk full")) if name == "settings/restore.env" else real_add(self, tar, members, name, data, mtime))
+            res = env.b.run_backup("manual")
+            monkeypatch.setattr(backup.Backups, "_add_bytes", real_add)
+            assert res["ok"] is False and res["reason"] == "error", res
+            failed += 1
+        elif i % 4 == 3:     # no room in the backup folder
+            monkeypatch.setattr(shutil, "disk_usage", lambda p: type("U", (), {"free": 1000, "total": 10 ** 9, "used": 10 ** 9})())
+            res = env.b.run_backup("manual")
+            monkeypatch.setattr(shutil, "disk_usage", real_usage)
+            assert res["ok"] is False and res["reason"] == "no_space", res
+            failed += 1
+        else:
+            res = env.b.run_backup("manual")
+            assert res["ok"], res
+            ok += 1
         env.b.view()
         env.b.health_items()
+    assert ok + failed >= 20 and failed >= 8
     env.b.make_challenge(al.fingerprint(al.recipient_from_seed(env.add_key("waiting"))))     # a checked key refuses a new check file (R1 H1)
     assert _fds() <= fds0 + 1 and threading.active_count() <= threads0
+    assert _rss_mb() - rss0 < 40, (rss0, _rss_mb())
     assert not [f for f in os.listdir(env.dest) if f.endswith(".partial")]
+    assert not os.listdir(os.path.join(env.data, backup.WORK_DIR))
 
 
 def test_the_soak_tool_requests_every_backup_route():
@@ -951,3 +984,19 @@ def test_r2_mh1_no_environment_variable_can_change_the_root_uid_or_the_typed_con
                         hits.append("%s:%d" % (os.path.join(d, f), n))
     assert not hits, hits
     assert backup.TRUSTED_ROOT_UID == 0
+
+
+def test_r2_m6_the_soak_fails_on_a_backup_5xx_and_on_a_job_that_never_ran():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_soak", os.path.join(os.path.dirname(__file__), "..", "tools", "soak.py"))
+    soak = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(soak)
+    samples = [(40, 12, 100.0)] * 12
+    lines = []
+    args = (samples, samples[6:], samples[-1], samples[6], 40, 12, 1000, 5)
+    assert soak.judge(*args, out=lines.append) == 0
+    assert soak.judge(*args, out=lines.append, backup_5xx=1, backup_runs=9) == 1 and "5xx" in lines[-1]
+    assert soak.judge(*args, out=lines.append, backup_runs=0) == 1 and "did not run" in lines[-1]
+    assert soak.judge(*args, out=lines.append, backup_runs=9) == 0
+    text = open(soak.__file__).read()
+    assert "BACKUP_SEED" in text and "backup_keys.load" in text and "TRUSTED_ROOT_UID" in text

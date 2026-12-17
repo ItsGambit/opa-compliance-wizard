@@ -61,8 +61,17 @@ def memory_growth(after_warmup, count=LAST_SAMPLES):
     return median_rss(after_warmup, count) - baseline_rss(after_warmup)
 
 
-def judge(samples, after_warmup, end, baseline, start_files, start_threads, requests, routes, out=print):
-    """The verdict of a run: 0 = within budget, 1 = over budget. A run with no reading after the warm-up cannot say anything about growth, so it fails."""
+def judge(samples, after_warmup, end, baseline, start_files, start_threads, requests, routes, out=print, backup_5xx=0, backup_runs=None):
+    """The verdict of a run: 0 = within budget, 1 = over budget. A run with no reading after the warm-up cannot say anything about growth, so it fails.
+    A 5xx answer from a backup route fails it too (R2 M6), and so does a run in which the backup job never produced a file."""
+    if backup_5xx:
+        out(f"soak: FAIL, {backup_5xx} backup route answer(s) were 5xx. Do not release.")
+        return 1
+    if backup_runs is not None:
+        out(f"soak: the backup job made {backup_runs} backup file(s) while the routes were requested")
+        if backup_runs < 3:
+            out("soak: FAIL, the backup job did not run during the soak. Do not release.")
+            return 1
     if not after_warmup:
         out("soak: FAIL, no reading was taken after the warm-up, so growth cannot be judged. Run it longer (--seconds).")
         return 1
@@ -78,6 +87,61 @@ def judge(samples, after_warmup, end, baseline, start_files, start_threads, requ
         return 1
     out("soak: PASS")
     return 0
+
+
+# 5.72.0 (R2 M6): the backup job really runs during the soak. A fictional key is made here (its private half exists only in this process and is
+# dropped when the seed ends), checked through the module's own check-file steps, and root's file is made in the soak's own folder. The server is
+# started through BOOT, which (in this tool only, never in the server) trusts the soak user as "root" for that file and runs the job every few
+# seconds on its own thread, so the job and the web routes run together under load.
+BACKUP_SEED = """
+import os, sys
+repo, tmp = os.environ["SOAK_REPO"], os.environ["SOAK_TMP"]
+sys.path.insert(0, repo); sys.path.insert(0, repo + "/server"); sys.path.insert(0, repo + "/server/updater/root")
+import ocw_backupkeys as bk
+from server import age_lite as al, backup
+try:
+    al.probe()
+except Exception as exc:
+    print("NO-ML-KEM " + type(exc).__name__); sys.exit(3)
+upd, dest = tmp + "/upd", tmp + "/dest"
+os.mkdir(upd, 0o755); os.chmod(upd, 0o755); os.mkdir(dest, 0o700)
+actor = {"actor": "cli:soak", "actor_uid": os.getuid(), "loginuid": str(os.getuid())}
+store = bk.Store(upd, owner=None)
+seed = os.urandom(32)
+store.add_key(al.recipient_from_seed(seed), "Soak key", actor)
+store.set_destination(dest, actor, os.getuid())
+store.set_keep(7, actor)
+ctx = backup.Ctx(tmp, tmp + "/audit_store.db", tmp + "/audit_log.jsonl", keyring_dir=tmp + "/keyrings", updater_dir=upd, root_uid=os.getuid(), from_dir=tmp,
+                 audit=lambda *a, **k: None, notify=lambda *a, **k: None, busy=lambda: None, version="soak", env={"KEYRING_UNLOCK_PASSWORD": "soak-" + "0" * 20})
+b = backup.Backups(ctx)
+fp = al.fingerprint(al.recipient_from_seed(seed))
+name, data = b.make_challenge(fp)
+b.confirm_key(fp, al.decrypt_bytes(data, [seed], strict=True).decode().strip())
+print("checked")
+"""
+BOOT = """
+import os, runpy, sys, threading, time
+root = sys.argv[1]
+sys.path.insert(0, root); sys.path.insert(0, root + "/server")
+from server import backup, backup_keys
+backup.TRUSTED_ROOT_UID = os.getuid()
+_load = backup_keys.load
+backup_keys.load = lambda *a, **kw: _load(*a, **dict(kw, from_dir=os.environ["SOAK_FROM_DIR"]))
+def _job():
+    time.sleep(8)
+    while True:
+        try:
+            res = sys.modules["__main__"]._backups().run_backup("manual")
+            if not res.get("ok"):
+                open(os.environ["SOAK_FROM_DIR"] + "/job.log", "a").write("refused: %r\\n" % (res,))
+        except BaseException:
+            import traceback
+            open(os.environ["SOAK_FROM_DIR"] + "/job.log", "a").write(traceback.format_exc())
+        time.sleep(float(os.environ.get("SOAK_JOB_EVERY", "6")))
+threading.Thread(target=_job, daemon=True).start()
+sys.argv = [os.path.join(root, "server", "serve.py")] + sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 
 
 def route_samples():
@@ -135,6 +199,7 @@ def _read_proc(pid):
 # 5.72.0: the encrypted-backup routes. The soak server has no root key file, so every answer is a refusal or a step-up request: that is the guards
 # and the rate limits working under load (a 4xx or 202 is a pass; the point is that no file, thread or memory is left behind).
 BACKUP_PATHS = ["/api/backups/status"]
+BACKUP_SHARE = 0.08          # the backup routes have their own share of the mix, so the earlier routes are requested as before
 BACKUP_REQUESTS = [("POST", "/api/backups/challenge", {"fingerprint": "a" * 64}),
                    ("POST", "/api/backups/confirm_key", {"fingerprint": "a" * 64, "code": "AAAAA-AAAAA"}),
                    ("POST", "/api/backups/real_check", {"name": "ocw-backup-20260101T000000Z.tar.gz.age", "fingerprint": "a" * 64, "code": "AAAAA-AAAAA", "variant": "full"}),
@@ -240,8 +305,16 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
     if seeded.returncode != 0:
         out("soak: could not seed the Access map data: " + seeded.stderr.strip()[-300:])
         return 2
-    paths = paths + MAP_PATHS + BACKUP_PATHS
-    extra = list(BACKUP_REQUESTS)
+    paths = paths + MAP_PATHS
+    backup_mix = [("GET", p, None) for p in BACKUP_PATHS] + list(BACKUP_REQUESTS)
+    extra = []
+    (Path(tmp) / "keyrings").mkdir(mode=0o700)
+    (Path(tmp) / "keyrings" / "login.keyring").write_bytes(b"GnomeKeyring\n\r\x00\n" + b"soak" * 64)
+    seeded = subprocess.run([sys.executable, "-c", BACKUP_SEED], env=dict(env, SOAK_REPO=str(REPO), SOAK_TMP=tmp), cwd=str(REPO), capture_output=True, text=True)
+    if seeded.returncode != 0:
+        out("soak: could not make the fictional backup key: " + (seeded.stdout.strip() + " " + seeded.stderr.strip())[-300:])
+        return 2
+    env.update(OCW_UPDATER_DIR=tmp + "/upd", SOAK_FROM_DIR=tmp)
     if addon_package:
         extra = extra + addon_requests(addon_package)
         problem = install_addon(root, addon_package, Path(tmp) / "addons", tmp)
@@ -250,7 +323,7 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
             return 2
         env["OCW_ADDONS_DIR"] = str(Path(tmp) / "addons")
         env["OCW_SOAK"] = "1"
-    proc = subprocess.Popen([sys.executable, str(Path(root) / "server" / "serve.py"), "--port", str(port), "--no-browser"],
+    proc = subprocess.Popen([sys.executable, "-c", BOOT, str(root), "--port", str(port), "--no-browser"],
                             env=env, cwd=str(root), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     base = f"http://127.0.0.1:{port}"
     try:
@@ -280,12 +353,22 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
         start_files, start_threads, _ = _read_proc(proc.pid)
         stop = threading.Event()
         count = [0]
+        five_xx = [0]
 
         def worker():
             rnd = random.Random()
             while not stop.is_set():
                 try:
-                    if extra and rnd.random() < 0.4:      # the add-on's routes, every method (a 4xx answer is a pass: it is the guards working)
+                    if rnd.random() < BACKUP_SHARE:           # R2 M6: the backup routes, a share of their own
+                        method, path, body = rnd.choice(backup_mix)
+                        data = json.dumps(body).encode() if body is not None else None
+                        try:
+                            urllib.request.urlopen(urllib.request.Request(base + path, data=data, method=method,
+                                                                          headers={**HEADERS, "Content-Type": "application/json"}), timeout=15).read()
+                        except urllib.error.HTTPError as exc:
+                            if exc.code >= 500:
+                                five_xx[0] += 1                # a refusal (4xx) or a step-up request (202) is a pass; a 5xx is a failure
+                    elif extra and rnd.random() < 0.4:      # the add-on's routes, every method (a 4xx answer is a pass: it is the guards working)
                         method, path, body = rnd.choice(extra)
                         data = json.dumps(body).encode() if body is not None else None
                         urllib.request.urlopen(urllib.request.Request(base + path, data=data, method=method,
@@ -322,7 +405,16 @@ def run(root, seconds=600, threads=8, out=print, addon_package=None):
         stop.set()
         time.sleep(1)
         end = _read_proc(proc.pid)
-        return judge(samples, after_warmup, end, baseline, start_files, start_threads, count[0], len(paths), out)
+        made = len([f for f in os.listdir(tmp + "/dest") if f.endswith(".tar.gz.age")]) if os.path.isdir(tmp + "/dest") else 0
+        pruned = (Path(tmp) / "dest" / "backups-index.json")
+        runs = made
+        try:
+            runs = max(made, len(json.loads(pruned.read_text()).get("backups", [])))
+        except (OSError, ValueError):
+            pass
+        if runs < 3 and (Path(tmp) / "job.log").exists():
+            out("soak: the backup job said: " + (Path(tmp) / "job.log").read_text()[-600:])
+        return judge(samples, after_warmup, end, baseline, start_files, start_threads, count[0], len(paths), out, backup_5xx=five_xx[0], backup_runs=runs)
     finally:
         proc.terminate()
         try:
