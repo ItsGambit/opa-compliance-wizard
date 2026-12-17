@@ -36,6 +36,8 @@ def _real_keyring_for_backup_pw():
         if shutil.which("gnome-keyring-daemon") and shutil.which("dbus-run-session"):
             from pathlib import Path
             d = Path(tempfile.mkdtemp(prefix="ocw-krcache-"))
+            import atexit
+            atexit.register(shutil.rmtree, str(d), True)
             _KR[0] = _make_real_keyring(d, "backup-pw", 2)
     return _KR[0]
 
