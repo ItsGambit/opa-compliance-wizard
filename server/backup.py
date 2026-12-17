@@ -283,11 +283,11 @@ class Backups(object):
             if view.tampered and not (was.get("tamper") or {}).get("reason"):
                 self.ctx.audit("backup.keys_file_refused", {"reason": view.reason, "serial": view.serial})
                 self.ctx.notify("Backups are paused: the backup key file %s." % backup_keys.refusal_words(view.reason), "Critical", "backup.keys_file_refused",
-                                "serial %s" % view.serial, True)
+                                "serial %s" % view.serial, False)
             elif not view.ok and not view.tampered and view.reason != "missing" and self._last_refusal != view.reason:
                 self.ctx.audit("backup.keys_file_refused", {"reason": view.reason})
                 self.ctx.notify("Backups are paused: the backup key file %s." % backup_keys.refusal_words(view.reason), "Critical", "backup.keys_file_refused",
-                                view.reason, True)
+                                view.reason, False)
             self._last_refusal = None if view.ok else view.reason
             if new_seen != was:
                 st["keys_seen"] = new_seen
@@ -300,7 +300,7 @@ class Backups(object):
                     st["schedule_off"] = {"by": "the server (backup-key remove --stop-backups)", "at": _iso(self.ctx.clock())}
                     self.ctx.audit("backup.settings_changed", {"schedule": "off", "via": "stop_backups"})
                     self.ctx.notify("Scheduled backups were turned off on the server. No new backups will be made. The kept backups stay.", "Warning",
-                                    "backup.schedule_off", "serial %s" % view.serial, True)
+                                    "backup.schedule_off", "serial %s" % view.serial, False)
             if new_seen != was or view.change or st["schedule_off"]:
                 self.save()
             return view
@@ -314,22 +314,23 @@ class Backups(object):
         who = ch.get("by") or "an unknown account"
         now = self.ctx.clock()
         for fp in added:
-            self.ctx.notify("Backup key added on the server by %s (serial %s): %s. Every backup from now on can be opened with it once it is checked."
-                            % (who, ch["to_serial"], fp), "Critical", "backup.keys_changed", fp, True)
+            self.ctx.notify("Backup key added on the server by an administrator (serial %s): %s. Every backup from now on can be opened with it once it is checked."
+                            % (ch["to_serial"], fp), "Critical", "backup.keys_changed", fp, False)
             st["changes"].append({"at": now, "kind": "added", "fingerprint": fp, "serial": ch["to_serial"], "by": who})
         for fp in removed:
-            self.ctx.notify("Backup key removed on the server by %s (serial %s): %s." % (who, ch["to_serial"], fp), "Warning",
-                            "backup.keys_changed", fp, True)
+            self.ctx.notify("Backup key removed on the server by an administrator (serial %s): %s." % (ch["to_serial"], fp), "Warning",
+                            "backup.keys_changed", fp, False)
             st["changes"].append({"at": now, "kind": "removed", "fingerprint": fp, "serial": ch["to_serial"], "by": who})
         if ch.get("destination_from") and ch.get("destination_to") != ch.get("destination_from"):
-            self.ctx.notify("Backup folder changed on the server by %s to %s." % (who, ch.get("destination_to")), "Warning", "backup.keys_changed", "folder", True)
+            self.ctx.notify("Backup folder changed on the server by an administrator, to a folder named %s." % os.path.basename(str(ch.get("destination_to") or "").rstrip("/")),
+                            "Warning", "backup.keys_changed", "folder", False)
             st["changes"].append({"at": now, "kind": "folder", "serial": ch["to_serial"], "by": who})
         kf, kt = ch.get("keep_from"), ch.get("keep_to")
         if isinstance(kf, int) and isinstance(kt, int) and kt != kf:
             if kt < kf:
                 self.ctx.audit("backup.keep_changed", {"from": kf, "to": kt, "via": "cli"})
-                self.ctx.notify("The number of kept backups was lowered on the server by %s from %d to %d. Older backups will be deleted at the next run."
-                                % (who, kf, kt), "Warning", "backup.keep_lowered", "serial %s" % ch["to_serial"], True)
+                self.ctx.notify("The number of kept backups was lowered on the server by an administrator from %d to %d days. Older backups will be deleted at the next run."
+                                % (kf, kt), "Warning", "backup.keep_lowered", "serial %s" % ch["to_serial"], False)
                 st["changes"].append({"at": now, "kind": "keep_lowered", "from": kf, "to": kt, "serial": ch["to_serial"], "by": who})
             else:
                 self.ctx.audit("backup.keep_changed", {"from": kf, "to": kt, "via": "raise"})
@@ -480,8 +481,8 @@ class Backups(object):
                 st["schedule"] = {"on": False, "time": st["schedule"]["time"]}
                 st["schedule_off"] = {"by": actor_email or "an administrator", "at": _iso(self.ctx.clock())}
                 self.ctx.audit("backup.settings_changed", {"schedule": "off", **_sv(via_step_up)}, actor_email)
-                self.ctx.notify("Scheduled backups were turned off by %s. No new backups will be made. The kept backups stay." % (actor_email or "an administrator"),
-                                "Warning", "backup.schedule_off", "schedule", True)
+                self.ctx.notify("Scheduled backups were turned off by an administrator. No new backups will be made. The kept backups stay.",
+                                "Warning", "backup.schedule_off", "schedule", False)
             self.save()
 
     def set_notice(self, channel, on, actor_email=None, via_step_up=False):
@@ -715,7 +716,8 @@ class Backups(object):
         off = tuple(self.state()["notice_off"])
         if "all" not in off:
             extra = {"skip": off} if off else {}
-            ctx.notify("Backup made: %s, %s, sha256 %s, encrypted to %d %s." % (name, human(size), digest, len(recipients), "key" if len(recipients) == 1 else "keys"),
+            ctx.notify("Backup made: %s, %s, sha256 %s, encrypted to %d %s: %s." % (name, human(size), digest, len(recipients), "key" if len(recipients) == 1 else "keys",
+                                                                                 ", ".join(fps)),
                        "Informational", "backup.made", name, False, **extra)
         try:
             self.prune(view)

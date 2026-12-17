@@ -1105,22 +1105,46 @@ class AlertManager(object):
         self._save_outbox()
         self._wake.set()
 
-    def notify_direct(self, text, severity, condition, reference=None, skip=()):
-        """5.72.0 (backups): one message to every configured channel now, outside the per-hour and per-day caps and quiet hours. Used by the
-        "Backup made" notice (C9: it must not use up the alert budget) and by the backup key alerts (they go to every channel). The text is
-        built by the caller from fingerprints, names and hashes (never labels or codes); it keeps its hashes, so the pattern scrub that
-        removes token-shaped runs is not applied, only control characters and the server's own redactor."""
+    _KEEP_PATTERNS = (re.compile(r"\b[0-9a-f]{64}\b"), re.compile(r"\bocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age\b"))
+
+    def notify_direct(self, text, severity, condition, reference=None, skip=(), caps=False, state="open"):
+        """5.72.0 (backups): one message to every configured channel now. `caps=False` (the "Backup made" notice and the all-channel
+        security Warnings the spec lists: key changes, a refused key file, the schedule or the notice turned off, a lowered keep) goes outside
+        the per-hour and per-day caps and quiet hours; `caps=True` (a failed backup) obeys both like any other alert.
+        The text gets the normal scrub (e-mail addresses, URLs, addresses, host names, token-shaped runs, paths, the server's redactor). Only two
+        shapes are put back after it, each checked against its exact pattern: a 64-hex digest and a backup file name (R1 M4)."""
         now = self.clock()
-        s = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in str(text or ""))
-        if _redact_hook is not None:
-            try:
-                s = _redact_hook(s)
-            except Exception:
-                return False
+        raw = str(text or "")
+        kept = {}
+        for pat in self._KEEP_PATTERNS:
+            for m in pat.findall(raw):
+                if m not in kept:
+                    kept[m] = "OCWK%s%d" % (_secrets.token_hex(4), len(kept))
+        for val, ph in kept.items():
+            raw = raw.replace(val, ph)
+        try:
+            s = scrub_text(raw, MAX_TEXT)
+        except Exception:
+            return False
+        if not s:
+            return False
+        for val, ph in kept.items():
+            s = s.replace(ph, val)
         with self._lock:
             if not self.channels_configured():
                 return False
-            self._queue(self._payload(s[:MAX_TEXT], severity, condition, "open", now, reference, now), now, skip=tuple(skip))
+            if caps:
+                if self._quiet_applies(severity, now):
+                    key = "direct:%s:%s" % (condition, reference)
+                    self.state["held"][key] = {"first": "opened", "last": "opened", "severity": severity, "cond": condition, "ref": reference,
+                                               "opened_at": now, "text": s}
+                    return True
+                if self._cap(now):
+                    self.state["held_back"] += 1
+                    self.state["held_back_day"] = _short_day(now)
+                    return False
+                self.state["sent"].append(now)
+            self._queue(self._payload(s, severity, condition, state, now, reference, now), now, skip=tuple(skip))
         return True
 
     def _flush_quiet(self, now):

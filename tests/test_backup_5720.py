@@ -158,7 +158,7 @@ def test_change_events_and_alerts(env):
     env.notices.clear()
     env.store.add_key(al.recipient_from_seed(os.urandom(32)), "k2", ACTOR)
     env.b.refresh_keys()
-    assert any(n[2] == "backup.keys_changed" and n[1] == "Critical" and n[3] for n in env.notices)
+    assert any(n[2] == "backup.keys_changed" and n[1] == "Critical" and n[3] is False for n in env.notices)
     assert "backup.keys_changed_seen" in env.actions()
     env.notices.clear()
     env.store.set_keep(30, ACTOR)
@@ -408,7 +408,7 @@ def test_schedule_off_alerts_and_needs_a_checked_key_to_turn_on(env):
     env.notices.clear()
     env.b.set_schedule(False, "03:30", "a@example.com")
     n = env.notices[0]
-    assert n[1] == "Warning" and n[2] == "backup.schedule_off" and n[3] is True and "a@example.com" in n[0]
+    assert n[1] == "Warning" and n[2] == "backup.schedule_off" and n[3] is False and "a@example.com" not in n[0] and "an administrator" in n[0]
     assert any("Scheduled backups are off" in i["reading"] for i in env.b.health_items())
 
 
@@ -715,7 +715,7 @@ def test_m3_any_change_at_an_unchanged_serial_pauses_backups_with_the_all_channe
         _put(env.store.path, changed)
         v = env.b.refresh_keys()
         assert v.tampered and v.reason == "set_changed_same_serial", field
-        assert [n for n in env.notices if n[2] == "backup.keys_file_refused" and n[1] == "Critical" and n[3] is True], field
+        assert [n for n in env.notices if n[2] == "backup.keys_file_refused" and n[1] == "Critical" and n[3] is False], field
         assert "backup.keys_file_refused" in env.actions(), field
         assert env.b.run_backup("manual")["reason"] == "keys_file_refused", field
         _put(env.store.path, good)                                              # put back; root's next real change (higher serial) clears the pause
@@ -733,3 +733,19 @@ def test_m3_a_record_made_before_the_fix_is_adopted_not_flagged(env):
     env.b._st["keys_seen"] = seen
     v = env.b.refresh_keys()
     assert v.ok and not v.tampered and env.b.state()["keys_seen"]["hash_v"] == 2
+
+
+def test_m4_alert_texts_carry_no_login_email_or_folder_path(env):
+    env.add_key()
+    env.b.refresh_keys()
+    env.notices.clear()
+    env.add_key("two")
+    other = os.path.join(env.tmp, "newfolder")
+    os.mkdir(other, 0o700)
+    env.store.set_destination(other, ACTOR, os.geteuid())
+    env.store.set_keep(3, ACTOR)
+    env.b.refresh_keys()
+    env.b.set_schedule(False, "02:00", "someone@example.com")
+    texts = " ".join(n[0] for n in env.notices)
+    assert "folder" in texts and "newfolder" in texts and "cli:admin" not in texts and "someone@example.com" not in texts and env.tmp not in texts
+    assert all(n[3] is False for n in env.notices)

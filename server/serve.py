@@ -7840,7 +7840,7 @@ def _backups():
 
             def notify(text, severity, condition, reference=None, caps=True, skip=()):
                 try:
-                    _alert_manager().notify_direct(text, severity, condition, reference, skip=skip)
+                    _alert_manager().notify_direct(text, severity, condition, reference, skip=skip, caps=caps, state="notice" if condition == "backup.made" else "open")
                 except Exception:  # noqa: BLE001  an alert that cannot be queued never stops a backup
                     pass
 
