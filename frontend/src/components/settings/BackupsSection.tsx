@@ -38,7 +38,7 @@ function CopyBlock({ label, text }: { label: string; text: string }) {
   return (
     <div className="mt-2">
       <div className="flex items-start gap-2">
-        <pre aria-label={label} tabIndex={0} className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius-sm)] border border-border-input bg-bg-subtle p-2.5 text-[0.8125rem] text-text">{text}</pre>
+        <pre role="group" aria-label={label} tabIndex={0} className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius-sm)] border border-border-input bg-bg-subtle p-2.5 text-[0.8125rem] text-text">{text}</pre>
         <button type="button" className="btn-secondary btn-sm shrink-0 max-sm:min-h-11" aria-label={`Copy: ${label}`}
           onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000) }, () => toast({ title: 'Could not copy', description: 'Select the text and copy it by hand.', variant: 'error' })) }}>
           <ClipboardCopy size={14} aria-hidden="true" /> <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
@@ -88,7 +88,7 @@ function KeyRow({ k, onChanged }: { k: BackupKey; onChanged: () => void }) {
           {KEY_STATE_WORD[k.state]}{k.state === 'checked' && k.checked_at ? ` on ${formatDateOnly(k.checked_at)}` : ''}
         </span>
       </div>
-      <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim" aria-label={`Fingerprint of ${k.label}`}>{groups4(k.fingerprint)}</p>
+      <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim"><span className="sr-only">Fingerprint of {k.label}: </span>{groups4(k.fingerprint)}</p>
       <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">
         Added on the server by {k.added_by ?? 'an unknown account'}{k.added_at ? ` on ${formatDateOnly(k.added_at)}` : ''}.
         {' '}{k.real_check ? `Last full read check: ${formatDateOnly(k.real_check.at)} (as stated by ${k.real_check.stated_by ?? 'an administrator'}).` : 'No full read check recorded for this key.'}
@@ -195,7 +195,7 @@ function BackupRow({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
       <td className="px-2 py-2.5 text-[0.8125rem] whitespace-nowrap">{sizeText(e.bytes)}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]"><span className="break-all font-mono text-xs">{e.sha256}</span></td>
       <td className="px-2 py-2.5 text-[0.8125rem]">{e.fingerprints.length} of {keys.length}<span className="block text-xs text-text-dim">{names.join(', ')}</span></td>
-      <td className="px-2 py-2.5 text-[0.8125rem]">{e.readback_ok ? 'Written and read back whole' : 'Read-back failed'}</td>
+      <td className="px-2 py-2.5 text-[0.8125rem]">{e.readback_ok ? 'Written, then read back from disk' : 'Read-back failed'}</td>
       <td className="px-2 py-2.5 text-[0.8125rem]">
         <button type="button" className="btn-secondary btn-sm max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
         <AlertDialog.Root open={deleting} onOpenChange={setDeleting}>
@@ -211,6 +211,29 @@ function BackupRow({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
         </AlertDialog.Root>
       </td>
     </tr>
+  )
+}
+
+function BackupCard({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
+  const [deleting, setDeleting] = useState(false)
+  return (
+    <li className="border-t border-border-sub py-3 first:border-t-0">
+      <p className="m-0 text-sm font-semibold text-text"><time dateTime={e.created}>{formatDateTimeZone(e.created)}</time>, {sizeText(e.bytes)}</p>
+      <p className="mb-0 mt-1 break-all font-mono text-xs text-text-dim"><span className="sr-only">sha256: </span>{e.sha256}</p>
+      <p className="mb-0 mt-1 text-[0.8125rem] text-text-dim">Encrypted to {e.fingerprints.length} of {keys.length} keys. {e.readback_ok ? 'Written, then read back from disk.' : 'Read-back failed.'}</p>
+      <button type="button" className="btn-secondary btn-sm mt-2 max-sm:min-h-11" onClick={() => setDeleting(true)} aria-label={`Delete ${e.name}…`}>Delete…</button>
+      <AlertDialog.Root open={deleting} onOpenChange={setDeleting}>
+        <AlertDialog.Portal>
+          <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-black/60" />
+          <AlertDialog.Content className="card fixed left-1/2 top-1/2 z-[61] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 p-5">
+            <AlertDialog.Title className="text-sm font-semibold text-text">Delete this backup on the server</AlertDialog.Title>
+            <AlertDialog.Description className="mt-2 text-xs leading-relaxed text-text-dim">Backups are deleted on the server, not from this page. Copies outside this server are not touched.</AlertDialog.Description>
+            <CopyBlock label="Command to delete this backup" text={`sudo ocw-updater backup delete ${e.name}`} />
+            <div className="mt-4 flex justify-end"><AlertDialog.Cancel asChild><button type="button" className="btn-secondary max-sm:min-h-11">Close</button></AlertDialog.Cancel></div>
+          </AlertDialog.Content>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
+    </li>
   )
 }
 
@@ -377,7 +400,7 @@ export function BackupsSection() {
               <label htmlFor="bk-keep" className="block text-sm font-semibold text-text">Keep the newest</label>
               <input id="bk-keep" inputMode="numeric" className="text-input w-28" value={keepTo} aria-describedby="bk-keep-hint" onChange={e => setKeepTo(e.target.value.replace(/[^0-9]/g, ''))} />
             </div>
-            <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || !!raiseProblem} onClick={e => { if (raiseProblem || save.isPending) e.preventDefault() }}>Request</button>
+            <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || !!raiseProblem} onClick={e => { if (raiseProblem || save.isPending) e.preventDefault() }}>Raise to this number</button>
             <p id="bk-keep-hint" className="m-0 basis-full text-xs text-text-faint">{raiseProblem ?? 'The server applies this within a minute.'}</p>
           </form>
         )}
@@ -394,13 +417,16 @@ export function BackupsSection() {
         {data.backups.length === 0 ? (
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
         ) : (
-          <div className="mt-2 overflow-x-auto">
+          <>
+          <ul className="m-0 mt-2 list-none p-0 sm:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} keys={data.keys} />)}</ul>
+          <div className="mt-2 hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">Backups made by OCW: time, size, sha256, keys, read-back result</caption>
               <thead><tr className="text-xs text-text-dim"><th scope="col" className="px-2 py-1.5 font-semibold">Made</th><th scope="col" className="px-2 py-1.5 font-semibold">Size</th><th scope="col" className="px-2 py-1.5 font-semibold">sha256</th><th scope="col" className="px-2 py-1.5 font-semibold">Keys</th><th scope="col" className="px-2 py-1.5 font-semibold">Result</th><th scope="col" className="px-2 py-1.5 font-semibold"><span className="sr-only">Delete</span></th></tr></thead>
               <tbody>{data.backups.map(b => <BackupRow key={b.name} e={b} keys={data.keys} />)}</tbody>
             </table>
           </div>
+          </>
         )}
         <p className="mb-0 mt-3 max-w-[78ch] text-xs text-text-faint">OCW can't tell whether copies have left this server. Copy each backup off the server with your own tools. Nothing on this page downloads a backup.</p>
       </div>

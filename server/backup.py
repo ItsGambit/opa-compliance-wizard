@@ -437,7 +437,7 @@ class Backups(object):
             return {"message": "Recorded. A quick check shows your key opens the file, not that the whole file is intact. It doesn't reset the 180-day reminder."}
         return {"message": "Checked on %s: the whole backup of %s opened with %s (as you stated)." % (now[:10], _day_of(name), key["label"])}
 
-    def record_restore_test(self, date, actor_email=None):
+    def record_restore_test(self, date, actor_email=None, via_step_up=False):
         try:
             d = datetime.strptime(str(date), "%Y-%m-%d").replace(tzinfo=timezone.utc)
         except ValueError:
@@ -446,11 +446,11 @@ class Backups(object):
             raise Refused("The date can't be in the future.", 400, "bad_date")
         with self._lock:
             self.state()["restore_test"] = {"at": d.strftime("%Y-%m-%d"), "by": actor_email or "an administrator"}
-            self.ctx.audit("backup.restore_test_recorded", {"date": d.strftime("%Y-%m-%d")}, actor_email)
+            self.ctx.audit("backup.restore_test_recorded", {"date": d.strftime("%Y-%m-%d"), **_sv(via_step_up)}, actor_email)
             self.save()
 
     # ------------------------------------------------------------------------------------------------ settings
-    def set_schedule(self, on, time_text, actor_email=None):
+    def set_schedule(self, on, time_text, actor_email=None, via_step_up=False):
         if not isinstance(on, bool):
             raise Refused("on must be true or false.", 400, "invalid")
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(time_text or "02:00")):
@@ -465,16 +465,16 @@ class Backups(object):
                     raise Refused("Scheduled backups need at least one checked backup key. Check a key first.", 409, "no_checked_key")
                 st["schedule"] = {"on": True, "time": time_text or "02:00"}
                 st["schedule_off"] = None
-                self.ctx.audit("backup.settings_changed", {"schedule": "on", "time": st["schedule"]["time"]}, actor_email)
+                self.ctx.audit("backup.settings_changed", {"schedule": "on", "time": st["schedule"]["time"], **_sv(via_step_up)}, actor_email)
             elif st["schedule"]["on"]:
                 st["schedule"] = {"on": False, "time": st["schedule"]["time"]}
                 st["schedule_off"] = {"by": actor_email or "an administrator", "at": _iso(self.ctx.clock())}
-                self.ctx.audit("backup.settings_changed", {"schedule": "off"}, actor_email)
+                self.ctx.audit("backup.settings_changed", {"schedule": "off", **_sv(via_step_up)}, actor_email)
                 self.ctx.notify("Scheduled backups were turned off by %s. No new backups will be made. The kept backups stay." % (actor_email or "an administrator"),
                                 "Warning", "backup.schedule_off", "schedule", True)
             self.save()
 
-    def request_keep_raise(self, n, actor_email, send):
+    def request_keep_raise(self, n, actor_email, send, via_step_up=False):
         """Raise only. `send(n, actor)` writes the inbox request. A value that is not higher than root's file says is refused here."""
         view = self.refresh_keys()
         if not view.ok:
@@ -487,7 +487,7 @@ class Backups(object):
                           400, "not_higher")
         if not send(n, actor_email):
             raise Refused("This server's updater can't take the request. Run `sudo ocw-updater backup keep %d` on the server." % n, 409, "no_updater")
-        self.ctx.audit("backup.settings_changed", {"keep_raise_requested": n}, actor_email)
+        self.ctx.audit("backup.settings_changed", {"keep_raise_requested": n, **_sv(via_step_up)}, actor_email)
         return {"message": "Requested. The server applies this within a minute."}
 
     # ------------------------------------------------------------------------------------------------ index and files
@@ -799,7 +799,11 @@ class Backups(object):
         out = []
 
         def add(key, state, reading, todo=None):
-            out.append({"key": "%s.%s" % (K, key), "label": "Backups", "state": state, "reading": reading, "what_to_do": todo})
+            head = key.split(".")[0]
+            label = {"setup": "Backups", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
+                     "missed": "Backup schedule", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
+                     "keep_lowered": "Backups kept", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
+            out.append({"key": "%s.%s" % (K, key), "label": label, "state": state, "reading": reading, "what_to_do": todo})
         if not v.ok:
             if v.reason == "missing":
                 if self.updater_state() == "old":
@@ -808,11 +812,11 @@ class Backups(object):
                     add("setup", "off", "Not set up. Backup keys are added on the server.", "See Settings > Backups for the command.")
             elif v.reason == "serial_rollback" or v.reason == "set_changed_same_serial":
                 add("file", "critical", "The backup key file went back to an older version. Backups are paused, and nothing is pruned.",
-                    "Check the key history, then acknowledge with `sudo ocw-updater backup-key list --ack-serial`.")
+                    "Check the key history, then acknowledge with sudo ocw-updater backup-key list --ack-serial.")
             else:
                 add("file", "critical", "The backup key file, or a folder above it, can be changed by accounts other than root. Backups are paused." if v.reason in
                     ("writable", "ancestor_writable", "ancestor_not_root", "not_root_owned", "symlink") else (v.reason_text or "The backup key file can't be read.") + " Backups are paused.",
-                    "`sudo ocw-updater backup-key list` shows what to fix.")
+                    "Run sudo ocw-updater backup-key list to see what to fix.")
             return out
         try:
             age_lite.probe()
@@ -837,7 +841,7 @@ class Backups(object):
         elif checked:
             add("last", "ok", "Backup keys are set up. No backup has been made yet.")
         for k in waiting:
-            add("waiting.%s" % k["fingerprint"][:8], "warning", "A key is waiting for its check: %s. Backups don't use it yet." % group4(k["fingerprint"]),
+            add("waiting.%s" % k["fingerprint"][:8], "warning", "A key is waiting for its check: %s... Backups don't use it yet." % group4(k["fingerprint"][:16]),
                 "Run the check in Settings > Backups.")
         if st["schedule"]["on"]:
             last_ok = _parse(ls["at"]) if ls else None
@@ -857,7 +861,7 @@ class Backups(object):
             when = _utc_text(_iso(c["at"]))
             if c["kind"] in ("added", "removed", "folder"):
                 add("changed.%s" % int(c["at"]), "warning", "Backup keys changed on the server %s by %s (serial %s)." % (when, c["by"], c["serial"]),
-                    "If you didn't expect this, check the key history: `sudo ocw-updater backup-key list`.")
+                    "If you didn't expect this, check the key history: sudo ocw-updater backup-key list")
             elif c["kind"] == "keep_lowered":
                 add("keep_lowered.%s" % int(c["at"]), "warning", "The number of kept backups was lowered on the server from %d to %d on %s." % (c["from"], c["to"], when),
                     "If you didn't expect this, check the key history on the server.")
@@ -894,6 +898,10 @@ class Backups(object):
 
 
 # ---------------------------------------------------------------------------------------------------------------- helpers
+def _sv(flag):
+    return {"step_up_verified": True} if flag else {}
+
+
 def _day_of(name):
     m = re.match(r"ocw-backup-(\d{4})(\d{2})(\d{2})T", name)
     return "%s-%s-%s" % m.groups() if m else name

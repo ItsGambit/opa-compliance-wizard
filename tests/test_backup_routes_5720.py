@@ -23,7 +23,7 @@ def test_the_step_up_executor_has_no_kind_for_keys_folder_lowering_or_deletion()
     tree = ast.parse(_src())
     fn = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_exec_backup_update"][0]
     body = ast.unparse(fn)
-    assert '("schedule", "run_now", "keep_raise", "restore_test")' in body
+    assert "('schedule', 'run_now', 'keep_raise', 'restore_test')" in body
     for word in ("delete_backups", "plan_delete", "unlink", "set_keep", "add_key", "remove_key", "set_destination", "prune"):
         assert word not in body, word
 

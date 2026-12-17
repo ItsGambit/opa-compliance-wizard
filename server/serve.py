@@ -4640,7 +4640,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return 400, {"error": "on must be true or false."}
                 if dry_run:
                     return None, None
-                b.set_schedule(body["on"], body.get("time") or b.state()["schedule"]["time"], actor_email or actor_sub)
+                b.set_schedule(body["on"], body.get("time") or b.state()["schedule"]["time"], actor_email or actor_sub, via_step_up=via_step_up)
             elif kind == "run_now":
                 if dry_run:
                     return None, None
@@ -4652,12 +4652,12 @@ class Handler(SimpleHTTPRequestHandler):
                     if type(body.get("keep")) is not int:
                         return 400, {"error": "keep must be a whole number."}
                     return None, None
-                return 200, {**b.request_keep_raise(body.get("keep"), actor_email or actor_sub, lambda n, who: upgrade_service.request_backup_keep_raise(n, who)),
+                return 200, {**b.request_keep_raise(body.get("keep"), actor_email or actor_sub, lambda n, who: upgrade_service.request_backup_keep_raise(n, who), via_step_up=via_step_up),
                              **b.view()}
             else:
                 if dry_run:
                     return None, None
-                b.record_restore_test(body.get("date"), actor_email or actor_sub)
+                b.record_restore_test(body.get("date"), actor_email or actor_sub, via_step_up=via_step_up)
         except ocw_backup.Refused as exc:
             return exc.status, {"error": str(exc), "reason": exc.reason, **exc.extra}
         return 200, b.view()
