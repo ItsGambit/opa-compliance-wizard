@@ -1044,7 +1044,7 @@ class Snapshot:
             limits.append(
                 "Pruned days not covered by a recorded run (older prunes) use " + (
                     "the retention runs the caller supplied from the application's audit log (audit_log basis)." if basis == "audit_log" else
-                    "the current retention setting (inferred; a run may never have happened)."))
+                    "the current retention setting (inferred; whether a run ever happened is not recorded)."))
         limits.append("sync_runs and prune_history are not trimmed; they stay small (one row per run).")
         return {
             "days": days,

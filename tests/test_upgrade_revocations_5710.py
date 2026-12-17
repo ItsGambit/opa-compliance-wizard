@@ -131,7 +131,7 @@ def test_the_sheet_counts_the_recovery_sealed_revocation_as_sealed_later_and_the
     assert (integ["rows"], integ["sealed_when_read"], integ["sealed_later"], integ["not_sealed"]) == (2, 1, 1, 0)   # the grant was sealed when read; the revocation, uncurated before, was sealed at the upgrade
     kept = sheet["counts"]["kept_since"]
     assert kept["user.account.privilege.revoke"] and kept["user.account.privilege.revoke"].startswith(str(today.year))
-    assert kept["policy.lifecycle.update"] is None      # no Change history date for this report's types; only policy_modifications has them
+    assert set(kept) == {"user.account.privilege.grant", "user.account.privilege.revoke"} and kept["user.account.privilege.grant"] is None
     with core.open_snapshot(ENV, period) as snap:
         pm = report_sheet.build_sheet(snap, "policy_modifications", app_version="5.71.0", environment_label="Synthetic", generated_at="now")
     assert pm["counts"]["kept_since"]["policy.lifecycle.update"] == "2026-02-01T00:00:00.000Z"
