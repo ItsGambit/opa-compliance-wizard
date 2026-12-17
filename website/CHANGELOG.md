@@ -3,6 +3,13 @@
 Changes to the project website (the `website/` folder). The application's own changes are in the repository's main `CHANGELOG.md`.
 Versions are 0.MINOR.PATCH until the site's official launch.
 
+## 0.11.0 (2026-12-17)
+
+### Changed
+
+- The Download button and the install and upgrade guides now give release 5.71.0 (the guides are read from its tag).
+- The home and features pages say reports are grouped under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC mappings (ISO and SOX were "planned"), each marked as not reviewed by an auditor. The footer's non-affiliation line now also names ISO, IEC, the AICPA, the SEC, the PCAOB and COSO. The site's banned-claim check uses the same word list as the app.
+
 ## 0.10.0 (2026-12-16)
 
 ### Changed
