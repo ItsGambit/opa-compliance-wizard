@@ -72,7 +72,7 @@ def build(snap, framework, *, changes_seen=0, catalogue=None):
         "period": snap.period.as_dict(), "has_coverage": bool(cov["has_coverage"]), "scope": report_sheet.scope_badge(snap.scope()),
         "data_as_of": cov["data_as_of"], "label": texts["label"], "disclaimer": texts["disclaimer"], "notes": list(fw["note"]),
         "repeat_note": texts["repeat_note"], "zero_rows": texts["zero_rows"], "no_report": texts["no_report"], "objective_prefix": texts["sox_objective_prefix"],
-        "areas": areas, "not_mapped": not_mapped, "not_mapped_heading": {"iso27001_2022": "Reports with no proposed ISO control", "sox_itgc": "Reports with no proposed SOX objective",
+        "archive": archive, "areas": areas, "not_mapped": not_mapped, "not_mapped_heading": {"iso27001_2022": "Reports with no proposed ISO control", "sox_itgc": "Reports with no proposed SOX objective",
                                                                           "soc2": "Reports with no proposed SOC 2 criterion"}[framework],
         "catalogue_version": cat["version"],
     }
