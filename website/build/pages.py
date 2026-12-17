@@ -1245,8 +1245,8 @@ not_found = """
 """
 
 HOME_TITLE = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access"
-HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days, with reports under proposed SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings "
-             "and an evidence package whose integrity your auditor can check. Open source.")
+HOME_DESC = ("Keep Okta and Okta Privileged Access activity past Okta's 90 days, with reports under proposed SOC 2, ISO/IEC 27001 and SOX ITGC groupings "
+             "and an evidence package your auditor can check. Open source.")
 
 # (output file, public path, title, meta description, body, extra scripts, noindex)
 PAGES = [
