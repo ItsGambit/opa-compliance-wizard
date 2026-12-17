@@ -169,10 +169,10 @@ def test_readme_covers_the_required_content_and_no_forbidden_claim(store, tmp_pa
     build_archive(ENV)
     dest, _ = build(tmp_path)
     text = read_zip(dest)[0]["README-FOR-AUDITORS.txt"].decode()
-    for needle in ("not affiliated with, endorsed by or supported by", "proposed", "Gap days", "Zero-event", "python3 -I", "RESULT: PASS",
+    for needle in ("This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO.", "proposed", "Gap days", "Zero-event", "python3 -I", "RESULT: PASS",
                    "RESULT: FAIL", "apostrophe", "not signed", "unkeyed", "build log", "sha256", "Built at", "Built by", "Application version",
                    "Period (UTC dates)", "Environment label", "Never attach or paste the package"):
-        assert needle in text, needle
+        assert needle in text or needle in " ".join(text.split()), needle
     from test_claims_wording import FORBIDDEN
     assert not FORBIDDEN.search(text)
     assert "@@" not in text and text.isascii()
