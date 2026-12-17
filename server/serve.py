@@ -3630,6 +3630,33 @@ class Handler(SimpleHTTPRequestHandler):
             engine.log_error("http", "op.warning", "Report zip export failed.", exc, level="WARN")
             return self._send_json(409, {"error": "The archive could not be read for this export."})
 
+    def _serve_groupings(self, name, meta, qs):
+        """5.71.0: GET /api/environments/<name>/groupings?framework=&since=&until=. One framework's items with the reports under them and the rows each
+        holds for a UTC period, from ONE snapshot of the stored archive (no Okta or OPA call). view_archive; the read is audited. Never carries a total
+        across items, a percentage or a status."""
+        import audit_store
+        import change_history_package
+        import evidence_core
+        import framework_groupings
+        if self._catalogue_refused():
+            return
+        framework = (qs.get("framework") or ["soc2"])[0]
+        if framework not in ("soc2", "iso27001_2022", "sox_itgc"):
+            return self._send_json(400, {"error": "framework must be soc2, iso27001_2022 or sox_itgc", "reason": "bad_framework"})
+        try:
+            period = evidence_core.parse_period((qs.get("since") or [""])[0], (qs.get("until") or [""])[0])
+        except evidence_core.PeriodError as exc:
+            return self._send_json(400, {"error": str(exc), "reason": "bad_period"})
+        try:
+            with evidence_core.open_snapshot(meta["environment_id"], period) as snap:
+                body = framework_groupings.build(snap, framework, changes_seen=change_history_package.count_changes(meta["environment_id"], period))
+        except evidence_core.EvidenceError:
+            return self._send_json(409, {"error": "This environment has no archive yet.", "reason": "no_archive"})
+        _o, _e, actor_email, actor_sub = self._caller()
+        self._log_audit_event(actor_email, actor_sub, "framework.groupings_read", {
+            "name": name, "framework": framework, "since": period.start.isoformat(), "until": period.end.isoformat()})
+        return self._send_json(200, body)
+
     def _serve_report_production(self, name, report_key, meta, qs):
         """5.71.0: GET /api/environments/<name>/reports/<report_key>/production?since=&until=&limit=. The "How this report was produced" sheet for the
         range on screen (framework-neutral), read-only, from the stored archive. view_archive; audited."""
@@ -5628,6 +5655,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
                     return
                 return self._serve_report_production(name, report_key, meta, qs)
+
+            if path.startswith("/api/environments/") and path.endswith("/groupings"):
+                # 5.71.0: the framework groupings: GET /api/environments/<name>/groupings?framework=&since=&until=
+                found = self._environment_from_tail(path, "/groupings", engine_owner)
+                if found is None:
+                    return
+                name, meta = found
+                if self._capability_refused(engine_owner, meta["environment_id"], ("view_archive",)):
+                    return
+                return self._serve_groupings(name, meta, qs)
 
             if path.startswith("/api/environments/") and path.endswith("/okta_admins"):
                 # 5.50.0: the Okta Admins report, computed from the stored snapshot (never a live Okta call).

@@ -111,6 +111,8 @@ ROUTES = {
     ("GET", "path.startswith('/api/environments/') and path.endswith('/production')"):
         Route("GET", "/api/environments/dev/reports/session_activity/production?since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
     ("GET", "path == '/api/frameworks'"): Route("GET", "/api/frameworks", "open", None, 200),
+    ("GET", "path.startswith('/api/environments/') and path.endswith('/groupings')"):
+        Route("GET", "/api/environments/dev/groupings?framework=iso27001_2022&since=2026-01-01&until=2026-01-31", "env", None, 200, caps=('view_archive',)),
     ("GET", "path.startswith('/api/environments/') and path.endswith('/okta_admins')"):
         Route("GET", "/api/environments/dev/okta_admins", "env", None, 200, caps=('view_archive', 'live_read')),
     # 5.62.0: the Access map (stored snapshots only): both view_archive and live_read, like the Okta routes above.

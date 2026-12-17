@@ -15,7 +15,10 @@ import {
   fetchEnvironments,
   fetchGroups,
   fetchProjects,
+  fetchFrameworks,
+  fetchGroupings,
   fetchReportDefs,
+  fetchReportSheet,
   fetchResourceGroupSecurityPolicies,
   fetchResourceGroups,
   fetchResourceHistory,
@@ -348,6 +351,35 @@ export function useReportDefs(environment: string | undefined, from?: string, to
     queryKey: ['report_defs', environment, from, to],
     queryFn: async () => (await fetchReportDefs(environment, from, to)).reports,
     enabled: !!environment,
+  })
+}
+
+/** 5.71.0: the three frameworks' items, notes and fixed texts. Static data of the version: read once. */
+export function useFrameworks() {
+  return useQuery({
+    queryKey: ['frameworks'],
+    queryFn: fetchFrameworks,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+/** 5.71.0: one framework's groupings for a UTC period. `enabled` false (no environment, an invalid range) runs nothing. */
+export function useGroupings(environment: string | undefined, framework: string, from: string | undefined, to: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['groupings', environment, framework, from, to],
+    queryFn: () => fetchGroupings(environment!, framework, from!, to!),
+    enabled: enabled && !!environment && !!from && !!to,
+  })
+}
+
+/** 5.71.0: the "How this report was produced" sheet for the range on screen. */
+export function useReportSheet(environment: string | undefined, reportKey: string, from: string | undefined, to: string | undefined, limit: number, enabled = true) {
+  return useQuery({
+    queryKey: ['report_sheet', environment, reportKey, from, to, limit],
+    queryFn: () => fetchReportSheet(environment!, reportKey, from!, to!, limit),
+    enabled: enabled && !!environment && !!from && !!to,
   })
 }
 
