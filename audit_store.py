@@ -76,6 +76,7 @@ COMPLIANCE_EVENT_TYPES = {
     "group.user_membership.add": "role_group_changes",
     "group.user_membership.remove": "role_group_changes",
     "user.account.privilege.grant": "admin_privilege_grants",
+    "user.account.privilege.revoke": "admin_privilege_grants",   # 5.71.0: kept (curated, sealed, never pruned) from the upgrade on
     "access.request.create": "jit_access_requests",
     "access.request.update": "jit_access_requests",
     "access.request.resolve": "jit_access_requests",
@@ -222,8 +223,8 @@ COMPLIANCE_REPORTS = {
         "description": "Group membership add/remove — RBAC drift over time.",
     },
     "admin_privilege_grants": {
-        "label": "Admin Privilege Grants",
-        "description": "Administrator privilege grants to user accounts, as Okta logs them under user.account.privilege.grant. Revocations are not included.",
+        "label": "Admin Privilege Grants and Revocations",
+        "description": "Administrator privilege changes and revocations for user accounts, as Okta logs them under user.account.privilege.grant and user.account.privilege.revoke.",
     },
     "jit_access_requests": {
         "label": "JIT Access Requests",

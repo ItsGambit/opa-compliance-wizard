@@ -128,7 +128,7 @@ def test_sibling_wording_fixes():
 
 
 def test_catalogue_version_is_bumped():
-    assert audit_store.load_control_catalogue()["version"] == "5.66.1-1"
+    assert audit_store.load_control_catalogue()["version"] == "5.71.0-1"
 
 
 def test_policy_modifications_limit_names_5_65_0_and_no_false_earlier_claim():
