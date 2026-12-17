@@ -88,3 +88,28 @@ def test_the_frontend_mirror_holds_the_same_patterns():
 def test_the_site_build_uses_the_shared_claim_words():
     with open(os.path.join(ROOT, "website/build/build.py"), encoding="utf-8") as fh:
         assert "claims_patterns" in fh.read()
+
+
+def test_the_disclaimer_the_notes_and_the_non_affiliation_line_are_verbatim_in_every_place_of_the_text_table():
+    """Spec 8.5, the places that are files in the repository (the screens and the package have their own tests): the framework docs, the README,
+    the site's footer line, and the catalogue's own texts."""
+    with open(os.path.join(ROOT, "server/control_catalogue.json"), encoding="utf-8") as fh:
+        cat = json.load(fh)
+    t = cat["texts"]
+    assert t["disclaimer"].endswith(t["non_affiliation"]) and t["non_affiliation"].startswith("This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC")
+    docs = " ".join(_text("docs/frameworks.md").split())
+    assert " ".join(t["disclaimer"].split()) in docs
+    for fw in cat["frameworks"].values():
+        for para in fw["note"]:
+            assert " ".join(para.split()) in docs, para[:50]
+    flat = lambda rel: " ".join(open(os.path.join(ROOT, rel), encoding="utf-8").read().split())
+    assert t["non_affiliation"] in flat("README.md") and t["non_affiliation"] in flat("website/build/pages.py") and t["non_affiliation"] in flat("docs/frameworks.md")
+    assert "Proposed mapping, not reviewed by an auditor" in flat("docs/frameworks.md")
+
+
+def test_every_hedge_and_claim_pattern_also_holds_in_the_frontend_fixture_texts():
+    """The fixtures the screen tests use must not carry text the guards refuse (they stand for server text)."""
+    with open(os.path.join(ROOT, "frontend/src/test/frameworksFixtures.ts"), encoding="utf-8") as fh:
+        text = fh.read()
+    for pat in (cp.CLAIM_WORDS, cp.NEW_PHRASES, cp.GUESS_WORDS):
+        assert not pat.search(text), pat.search(text).group(0)

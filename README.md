@@ -15,7 +15,7 @@ changes or deletes anything in OPA or Okta. **Folder Builder** is a separate, si
 [add-on](docs/folder-builder-addon.md) that you install only if you want it: it creates OPA vault folders, resource groups, projects and
 access policies (from a CSV file or a visual tree), with a credential of its own (environments that used it before 5.62.0 keep their reporting credential until one is entered) and, on a server, a fresh second factor at most 10 minutes old before any change.
 
-*An independent open-source tool. Not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta
+*This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta
 Privileged Access are trademarks of Okta, Inc.*
 
 ## Choose how to run it

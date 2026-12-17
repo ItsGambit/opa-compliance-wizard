@@ -12,7 +12,7 @@ SUB = "Keep your Okta and OPA activity past Okta's 90 days. Get reports grouped 
 # The honest line that travels with the headline wherever SOC 2 and checking a package are said prominently.
 HONEST = ("The SOC 2, ISO/IEC 27001:2022 and SOX ITGC groupings are proposed mappings, not reviewed by an auditor. "
           "Checking a package shows whether its files changed since it was built, not that a control is met.")
-DISCLAIMER = "An independent open-source tool. Not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta Privileged Access are trademarks of Okta, Inc."
+DISCLAIMER = "This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO. Okta and Okta Privileged Access are trademarks of Okta, Inc."
 PRIVACY = "This site sets no cookies and uses no trackers or analytics. Your theme choice is stored only in your browser. As with any website, the web host keeps standard access logs."
 OG_ALT = "OPA Compliance Wizard: audit evidence and compliance reporting for Okta Privileged Access."
 
