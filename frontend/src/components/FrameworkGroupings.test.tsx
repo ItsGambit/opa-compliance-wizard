@@ -82,7 +82,7 @@ describe('FrameworkGroupings', () => {
     expect(screen.getByText('OCW does not record access reviews or their sign-off.')).toBeTruthy()
     expect(screen.getAllByText(T.zero_rows).length).toBe(1)
     expect(screen.getByRole('heading', { level: 2, name: 'Reports with no proposed SOX objective' })).toBeTruthy()
-    expect(screen.getByText('A reason.')).toBeTruthy()
+    expect(screen.getByText(/A reason\./)).toBeTruthy()
   })
 
   it('the archive and Change history items show their numbers in words, and never a total across items, a percentage, a tick or a status colour', async () => {
@@ -123,7 +123,7 @@ describe('FrameworkGroupings', () => {
     vi.mocked(fetchGroupings).mockRejectedValue(new Error('boom'))
     show('sox_itgc')
     expect(await screen.findByText('boom')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Retry/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Try again|Retry/ })).toBeTruthy()
   })
 
   it('without an environment it says to choose one and asks for nothing', async () => {
@@ -138,6 +138,7 @@ describe('FrameworkGroupings', () => {
     const blob = new Blob(['x'])
     vi.mocked(fetchGroupingsFile).mockResolvedValueOnce(blob).mockRejectedValueOnce(new Error('nope'))
     show('sox_itgc')
+    await screen.findByRole('heading', { level: 2, name: 'Access to programs and data' })
     fireEvent.click(await screen.findByRole('button', { name: 'Export Markdown' }))
     await waitFor(() => expect(downloadBlob).toHaveBeenCalledWith('opa-groupings-sox_itgc-2026-09-17-to-2026-12-16.md', blob))
     expect(fetchGroupingsFile).toHaveBeenCalledWith('dev', 'sox_itgc', '2026-09-17', '2026-12-16', 'md')

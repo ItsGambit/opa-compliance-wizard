@@ -75,7 +75,8 @@ describe('ComplianceReportDetail', () => {
     expect(section.textContent).toContain('Days the archive read: 90 of 91 days.')
     expect(section.textContent).toContain('2 read through the API, 1 imported from a System Log CSV')
     expect(screen.getByText('Selection details')).toBeTruthy()
-    expect(screen.getByTestId('scope-badge').textContent).toContain('Archive keeps: curated events')
+    expect(screen.getAllByTestId('scope-badge').map(b => b.textContent).every(t => t?.includes('Archive keeps: curated events'))).toBe(true)
+    expect(screen.getAllByTestId('scope-badge').length).toBe(2)             // the page header and the sheet
     expect(fetchReportSheet).toHaveBeenCalledWith('dev', 'mfa', expect.any(String), expect.any(String), 1000)
   })
 

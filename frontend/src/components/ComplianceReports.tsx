@@ -223,7 +223,7 @@ export function ComplianceReports({ selectedReport, initialRange, onSelectReport
                 </tbody>
               </Table>
             ) : (
-              <div className="text-sm text-text-dim">No report maps to this group.</div>
+              <div className="text-sm text-text-dim">{framework === 'soc2' ? 'No report maps to this criterion.' : 'No report maps to this group.'}</div>
             )}
           </div>
         </>
@@ -231,7 +231,7 @@ export function ComplianceReports({ selectedReport, initialRange, onSelectReport
       {reports && reports.length === 0 && (
         <div className="text-sm text-text-faint">No reports available.</div>
       )}
-      <p className="m-0 text-xs text-text-faint">{frameworks?.texts.label ?? 'Proposed mapping, not reviewed by an auditor'}. Mappings are suggested by this project.</p>
+      <p className="m-0 text-xs text-text-faint">Mappings are suggested by this project and not reviewed by an auditor.</p>
     </div>
   )
 }

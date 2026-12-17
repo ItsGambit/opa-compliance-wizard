@@ -91,7 +91,7 @@ describe('the steps', () => {
   it('step 3 states coverage as text, lists the gap days, and Continue waits for the acknowledgement', async () => {
     renderWithClient(<EvidencePackage />)
     await toCoverage()
-    expect(checkEvidencePackage).toHaveBeenCalledWith('dev', expect.objectContaining({ start: expect.any(String) }), 'env-1')
+    expect(checkEvidencePackage).toHaveBeenCalledWith('dev', expect.objectContaining({ start: expect.any(String) }), 'env-1', 'soc2')
     expect(screen.getByText('Gap: not covered').nextSibling?.textContent).toMatch(/2 days \(2026-08-10 to 2026-08-11\)/)
     expect(screen.getByText('Pruned by retention').nextSibling?.textContent).toMatch(/not gaps/)
     expect(screen.getByText('Covered, zero events').nextSibling?.textContent).toMatch(/8 days/)
@@ -165,7 +165,7 @@ describe('local mode: build, progress, result', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))     // matrix
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))                                      // build
     fireEvent.click(await screen.findByRole('button', { name: 'Build the package' }))
-    await waitFor(() => expect(prepareEvidencePackage).toHaveBeenCalledWith('dev', expect.any(Object), false, 'env-1'))
+    await waitFor(() => expect(prepareEvidencePackage).toHaveBeenCalledWith('dev', expect.any(Object), false, 'env-1', 'soc2'))
     const live = await screen.findByText(/Writing events \(55%\)/)
     expect(live.closest('[aria-live="polite"]')).toBeTruthy()
     expect(screen.getByLabelText('Build progress')).toBeTruthy()
