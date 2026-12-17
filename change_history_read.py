@@ -167,12 +167,14 @@ def _neighbours(environment_id, object_type, object_id, cache):
     return cache[key]
 
 
-def _attribute(environment_id, rows):
+def _attribute(environment_id, rows, per_row=EVENTS_PER_ROW, variant="screen"):
     """Adds "events" (core and margin events, up to EVENTS_PER_ROW, then the ones that belong to a neighbouring change), "events_total" (events inside the
     window only), "events_margin_total", "events_elsewhere_total", "events_reason", "events_capped" and "coverage" to each row dict (needs object_type,
     object_id, version_id, window_from, seen_at). One event query per object type for the page's widest window, then matched in memory.
     Each event carries "position": in_window, margin_before or margin_after (5 minutes either side: Okta's event time and OCW's read time can differ).
-    A margin event that lies inside another change's window of the same object carries "belongs_to" and is counted for that change only."""
+    A margin event that lies inside another change's window of the same object carries "belongs_to" and is counted for that change only.
+    5.71.0: `per_row` is how many events a row lists (None: all of them, which the evidence package uses); `variant` "file" words the read-state texts
+    for a file ("when this package was built ...") instead of a screen ("Sync ... now")."""
     by_type = {}
     for r in rows:
         by_type.setdefault(r["object_type"], []).append(r)
@@ -204,14 +206,14 @@ def _attribute(environment_id, rows):
                     elsewhere.append(item)
                 else:
                     margin.append(item)
-            shown = (core + margin)[:EVENTS_PER_ROW]
+            shown = (core + margin)[:per_row]
             r["events_total"] = len(core)
             r["events_margin_total"] = len(margin)
             r["events_elsewhere_total"] = len(elsewhere)
-            r["events"] = shown + elsewhere[:EVENTS_PER_ROW]
+            r["events"] = shown + elsewhere[:per_row]
             r["events_capped"] = capped
             r["coverage"] = _coverage(reasons, r)
-            r["events_reason"] = None if core else _no_event_reason(reasons, otype, r)
+            r["events_reason"] = None if core else _no_event_reason(reasons, otype, r, variant)
     return capped_any
 
 
@@ -259,15 +261,28 @@ def _reason_context(environment_id):
             "watermark": watermark}
 
 
-def _no_event_reason(ctx, object_type, row):
+def read_state_text(state, read_until, seen_at, variant="screen"):
+    """The sentence for a window the System Log was not (fully) read for: the one source of these texts. variant "screen" tells the person to sync;
+    "file" (the evidence package, 5.71.0) says what the state was when the file was built. None for any other state."""
+    if state == "not_read":
+        if variant == "file":
+            return f"Not read yet: when this package was built, the System Log had been read up to {_utc_minute(read_until)}, before this window starts."
+        return f"Not read yet: the System Log has been read up to {_utc_minute(read_until)}, before this window starts. Sync the System Log to look for events in it."
+    if state == "partial":
+        if variant == "file":
+            return (f"Partly read: when this package was built, the System Log had been read up to {_utc_minute(read_until)}; this window ends at "
+                    f"{_utc_minute(seen_at)}.")
+        return f"Partly read: the System Log has been read up to {_utc_minute(read_until)}; this window ends at {_utc_minute(seen_at)}. Sync the System Log to look for the rest."
+    return None
+
+
+def _no_event_reason(ctx, object_type, row, variant="screen"):
     """Why no archived event matches, when OCW knows. Returns {"code", "text"}; the text is the sentence the page shows."""
     cov = row.get("coverage") or _coverage(ctx, row)
     if cov["state"] == "not_read":
-        return {"code": "not_read", "text": f"Not read yet: the System Log has been read up to {_utc_minute(cov['read_until'])}, before this window starts. "
-                                            "Sync the System Log to look for events in it."}
+        return {"code": "not_read", "text": read_state_text("not_read", cov["read_until"], row["seen_at"], variant)}
     if cov["state"] == "partial":
-        return {"code": "partly_read", "text": f"Partly read: the System Log has been read up to {_utc_minute(cov['read_until'])}; this window ends at "
-                                               f"{_utc_minute(row['seen_at'])}. Sync the System Log to look for the rest."}
+        return {"code": "partly_read", "text": read_state_text("partial", cov["read_until"], row["seen_at"], variant)}
     types = EVENT_TYPES.get(object_type, ())
     if object_type == "okta_app" and "direct_users" not in (row.get("summary") or {}):
         types = tuple(t for t in types if not t.startswith("application.user_membership."))   # only a change to directly assigned users needs those events
@@ -664,6 +679,17 @@ def _people_for_parts(environment_id, results, part_objs, seen_at):
 # ---------------------------------------------------------------------------
 # Exports
 # ---------------------------------------------------------------------------
+# The notes of the JSON export, kept as constants because the evidence package's Change history README quotes the events and coverage notes (5.71.0:
+# one source for the texts, so a package and the screen's export cannot word them differently).
+EXPORT_TIMES_NOTE = ("Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. ")
+EXPORT_NAMES_NOTE = ("Names: `names` maps an app id the diff shows to the app's name; where a diff shows an Okta user or group by id, `people` (in each diff part and in the version) gives the name and login (never the e-mail address) that OCW's own stored snapshots held. A name can be older than the version: `details_as_of` is the date of the snapshot it came from, and for a user Okta has deactivated or no longer has, `okta_status`, `missing_since` and `notation` say what the snapshots show. An id with no entry has no stored name. ")
+EXPORT_EVENTS_NOTE = ("Who made a change is not recorded here: the events are System Log events for this object. `events` lists the events inside the window (position in_window) and "
+                      "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
+                      "differ); one that lies inside another change's window has belongs_to and is counted there, not here. ")
+EXPORT_COVERAGE_NOTE = ("system_log_coverage says whether OCW had read the System Log for the window: read, partial or not_read (then an empty list says nothing about what "
+                        "happened), unknown when no read is recorded; read_until is the time up to which the log had been read. When system_log_coverage is not read, events_total is a count so far, not a total.")
+
+
 def export_object(environment_id, object_type, object_id):
     """JSON with, per version, the pointers and seals an auditor needs to re-check it offline, plus the values computed now."""
     hist = object_history(environment_id, object_type, object_id)
@@ -681,13 +707,7 @@ def export_object(environment_id, object_type, object_id):
                     "events_elsewhere_total": v["events_elsewhere_total"], "events_reason": v["events_reason"], "system_log_coverage": v["coverage"]})
     return {"format": "opa-compliance-wizard-change-history/1", "header": EXPORT_HEADER, "exported_at": datetime.now(timezone.utc).isoformat(),
             "object": hist["object"], "versions": out, "truncated": len(hist["versions"]) > len(versions), "versions_total": len(hist["versions"]), "versions_exported": len(versions),
-            "note": "Times are UTC (ISO 8601). window_basis 'read' means the lower bound comes from OCW's own log of reads (not sealed); 'snapshot' means the previous sealed snapshot. "
-                    "Names: `names` maps an app id the diff shows to the app's name; where a diff shows an Okta user or group by id, `people` (in each diff part and in the version) gives the name and login (never the e-mail address) that OCW's own stored snapshots held. A name can be older than the version: `details_as_of` is the date of the snapshot it came from, and for a user Okta has deactivated or no longer has, `okta_status`, `missing_since` and `notation` say what the snapshots show. An id with no entry has no stored name. "
-                    "Who made a change is not recorded here: the events are System Log events for this object. `events` lists the events inside the window (position in_window) and "
-                    "events_total counts them. `events_nearby` lists events up to 5 minutes outside it (margin_before or margin_after, because Okta's event time and OCW's read time can "
-                    "differ); one that lies inside another change's window has belongs_to and is counted there, not here. "
-                    "system_log_coverage says whether OCW had read the System Log for the window: read, partial or not_read (then an empty list says nothing about what "
-                    "happened), unknown when no read is recorded; read_until is the time up to which the log had been read. When system_log_coverage is not read, events_total is a count so far, not a total."
+            "note": EXPORT_TIMES_NOTE + EXPORT_NAMES_NOTE + EXPORT_EVENTS_NOTE + EXPORT_COVERAGE_NOTE
                     + (f" Only the newest {len(versions):,} of {len(hist['versions']):,} versions are in this file." if len(hist["versions"]) > len(versions) else "")}
 
 
@@ -733,6 +753,13 @@ def _csv_events_text(r):
     return f"{n} event(s){so_far}"
 
 
+def csv_row(r):
+    """The ten cells of one attributed feed row (a dict from feed() or _attribute), in CSV_COLUMNS order. The feed CSV and the evidence package's
+    changes.csv build their first ten cells here."""
+    return [r["window_from"], r["seen_at"], r["window_basis"], r["object_label"], r["name"] or "", r["object_id"], r["change"], r["what_changed"],
+            _csv_events_text(r), "yes" if r["partial"] else ""]
+
+
 def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None, to=None):
     """Up to EXPORT_MAX_VERSIONS rows of the filtered feed, a page at a time, as lists of strings."""
     cursor, sent = None, 0
@@ -741,9 +768,7 @@ def iter_feed_csv_rows(environment_id, type_=None, change=None, q=None, frm=None
         for r in page["rows"]:
             if sent >= EXPORT_MAX_VERSIONS:
                 return
-            text = _csv_events_text(r)
-            yield [r["window_from"], r["seen_at"], r["window_basis"], r["object_label"], r["name"] or "", r["object_id"], r["change"], r["what_changed"], text,
-                   "yes" if r["partial"] else ""]
+            yield csv_row(r)
             sent += 1
         cursor = page["next_cursor"]
         if not cursor:
