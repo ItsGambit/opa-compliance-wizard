@@ -4,6 +4,8 @@ Added in 5.71.0. OCW groups its 18 reports under three frameworks so that you ca
 
 ## Read this first
 
+The label every grouping carries is: Proposed mapping, not reviewed by an auditor.
+
 OCW collects and organizes records from Okta and Okta Privileged Access. It does not assess whether your organization conforms to any standard, law or framework, and it does not test whether a control is designed well or working. The groupings are proposed by this project and have not been reviewed by an auditor. The records can fall short of what an audit needs: they hold only what Okta logged and what this archive read (see the coverage statement). OCW is not a substitute for your auditor, your compliance team or legal advice. This is an independent project, not affiliated with or endorsed by Okta, ISO, IEC, the AICPA, the SEC, the PCAOB or COSO.
 
 Three things follow from that.
