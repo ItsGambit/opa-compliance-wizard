@@ -57,7 +57,9 @@ OCW lists exactly ten Annex A numbers. The labels below are this project's own d
 
 The Sarbanes-Oxley Act concerns internal control over financial reporting. Records from Okta and Okta Privileged Access matter to it only where they guard systems your company has placed in its SOX scope; your company decides that scope, and OCW does not know it. These records show activity in Okta and OPA, not inside the financial systems themselves.
 
-There is no official list of SOX IT controls. Each company defines its own. The areas shown are the four examples the SEC gives in its 2007 guidance for management; the objectives under them are this project's own wording, offered as a way to group reports. In Browse Reports the ids column for SOX is headed Objectives. Your auditor decides what evidence they accept and will test how each listing was produced.
+There is no official list of SOX IT controls. Each company defines its own. The areas shown are the four examples the SEC gives in its 2007 guidance for management; the objectives under them are this project's own wording, offered as a way to group reports. Your auditor decides what evidence they accept and will test how each listing was produced.
+
+In Browse Reports the ids column for SOX is headed Objectives.
 
 The identifiers (APD-1 and so on) are this project's own labels, not references to any standard.
 
