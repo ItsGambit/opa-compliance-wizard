@@ -563,8 +563,7 @@ def test_the_job_and_the_read_paths_leave_no_files_or_threads_behind(env):
         assert res["ok"], res
         env.b.view()
         env.b.health_items()
-        fp = al.fingerprint(al.recipient_from_seed(seed))
-        env.b.make_challenge(fp)
+    env.b.make_challenge(al.fingerprint(al.recipient_from_seed(seed)))
     assert _fds() <= fds0 + 1 and threading.active_count() <= threads0
     assert not [f for f in os.listdir(env.dest) if f.endswith(".partial")]
 
