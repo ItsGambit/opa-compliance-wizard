@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- launchd agent, nightly at 02:30 local time: run the timing-marked tests ten times on a build box (tools/flaky-nightly.sh).
-     @HOME@ and @REPO@ are replaced when it is installed (the same way build-boxes' agents are). NOT LOADED by anything in the repo; to load it:
+     @HOME@ and @REPO@ are filled in by tools/install-flaky-nightly.sh (which writes the file to ~/Library/LaunchAgents and prints the load line). NOT LOADED by anything in the repo; to load it:
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ocw.flaky-nightly.plist
      and to stop it:  launchctl bootout gui/$(id -u)/ocw.flaky-nightly -->
 <plist version="1.0">

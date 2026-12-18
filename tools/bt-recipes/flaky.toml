@@ -1,5 +1,5 @@
 description = "Run the timing-marked tests ten times in a row on four workers (a hosted runner's size) and report which of them failed in some runs but not all. For the nightly job; failures reach the manager through the build-box alerts."
-limit = 75              # ten repetitions of the timing tests (about 3 min each on an 8-thread box) plus the venv; bt-run kills the job at this
+limit = 120             # ten repetitions of the timing tests plus the venv; bt-run kills the job at this (the measured duration is in the CHANGELOG)
 weight = "light"        # four workers, not the whole box: it can share a box with other work
 needs = ["ocw-py"]
 outputs = ["flaky-summary.txt"]

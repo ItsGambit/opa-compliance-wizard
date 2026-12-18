@@ -100,7 +100,43 @@ def test_perf_tests_have_no_ceiling_and_the_sigalrm_tests_use_the_thread_method(
 
 def test_the_flaky_recipe_limit_covers_ten_repetitions():
     text = open(os.path.join(ROOT, "tools", "bt-recipes", "flaky.toml")).read()
-    assert re.search(r"^limit = 75\b", text, re.M)
+    assert re.search(r"^limit = 120\b", text, re.M)
+
+
+def test_the_timing_module_list():
+    import conftest
+    for gone in ("test_updater_state_machine", "test_deploy_sh", "test_interrupted_sync_5500"):
+        assert gone not in conftest.TIMING_MODULES
+    for kept in ("test_hardening_5520", "test_archive_lock_guard", "test_review_batch2_engine", "test_obs_health_5590", "test_integration_5590"):
+        assert kept in conftest.TIMING_MODULES
+
+
+def test_the_recipe_has_no_stale_duration_comment():
+    assert "about 3 min" not in open(os.path.join(ROOT, "tools", "bt-recipes", "flaky.toml")).read()
+
+
+def test_the_nightly_installer_fills_in_the_paths_and_loads_nothing(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    calls = tmp_path / "launchctl.log"
+    (bin_ / "launchctl").write_text('#!/bin/bash\necho "$@" >> %s\n' % calls)
+    (bin_ / "launchctl").chmod(0o755)
+    env = dict(os.environ, HOME=str(home), PATH="%s:%s" % (bin_, os.environ["PATH"]))
+    r = subprocess.run(["/bin/bash", os.path.join(ROOT, "tools", "install-flaky-nightly.sh"), ROOT], capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0, r.stderr
+    out = home / "Library" / "LaunchAgents" / "ocw.flaky-nightly.plist"
+    d = plistlib.load(open(out, "rb"))
+    text = out.read_text()
+    assert "@HOME@" not in text and "@REPO@" not in text
+    assert d["ProgramArguments"][1] == os.path.realpath(ROOT) + "/tools/flaky-nightly.sh"
+    assert d["StandardOutPath"].startswith(str(home))
+    assert (home / ".local" / "state" / "ocw-flaky").is_dir()
+    assert "launchctl bootstrap gui/" in r.stdout and "ocw.flaky-nightly.plist" in r.stdout
+    assert not calls.exists()                                        # it printed the line; it did not run it
+    again = subprocess.run(["/bin/bash", os.path.join(ROOT, "tools", "install-flaky-nightly.sh"), "/nonexistent-checkout"], capture_output=True, text=True, env=env, timeout=30)
+    assert again.returncode != 0 and out.read_text() == text         # a bad checkout path changes nothing
 
 
 def test_the_ceiling_is_180():

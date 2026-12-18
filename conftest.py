@@ -265,7 +265,7 @@ TIMING_MODULES = frozenset({
     "test_refresh_job_5510", "test_access_map_5620_review", "test_evidence_package_routes_5530", "test_review_fixes_5590",
     "test_review_batch4_engine", "test_leak_guards_5582", "test_ocwlog_5590", "test_db_handles_5582", "test_updater_inbox_hardening",
     "test_two_owner_collision", "test_round3_5590", "test_okta_routes_5500", "test_sync_watermark",
-    "test_updater_state_machine", "test_deploy_sh", "test_interrupted_sync_5500", "test_integration_5590",
+    "test_hardening_5520", "test_archive_lock_guard", "test_review_batch2_engine", "test_obs_health_5590", "test_integration_5590",
 })
 
 
