@@ -265,6 +265,7 @@ TIMING_MODULES = frozenset({
     "test_refresh_job_5510", "test_access_map_5620_review", "test_evidence_package_routes_5530", "test_review_fixes_5590",
     "test_review_batch4_engine", "test_leak_guards_5582", "test_ocwlog_5590", "test_db_handles_5582", "test_updater_inbox_hardening",
     "test_two_owner_collision", "test_round3_5590", "test_okta_routes_5500", "test_sync_watermark",
+    "test_updater_state_machine", "test_deploy_sh", "test_interrupted_sync_5500", "test_integration_5590",
 })
 
 
@@ -273,6 +274,8 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if os.path.splitext(os.path.basename(str(item.fspath)))[0] in TIMING_MODULES:
             item.add_marker(pytest.mark.timing)
+        if item.get_closest_marker("perf") and not item.get_closest_marker("timeout"):
+            item.add_marker(pytest.mark.timeout(0))                  # a perf test is slow on purpose: no ceiling
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return
     skip = pytest.mark.skip(reason="needs real root (a real chown to another account, say)")

@@ -85,3 +85,23 @@ def test_the_nightly_script_runs_bt_on_the_newest_main(tmp_path):
     sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "origin/main"], capture_output=True, text=True).stdout.strip()
     args = open(str(tmp_path / "args")).read().split()
     assert args[:3] == ["run", "flaky", sha] and "--out" in args
+
+
+def test_perf_tests_have_no_ceiling_and_the_sigalrm_tests_use_the_thread_method(request):
+    import pytest
+    items = request.session.items
+    perf = [i for i in items if i.get_closest_marker("perf")]
+    if not perf:
+        pytest.skip("this run collected no perf tests")
+    assert all(i.get_closest_marker("timeout").args == (0,) for i in perf)
+    alarm = [i for i in items if "alarm" in getattr(i, "fixturenames", ())]
+    assert all(i.get_closest_marker("timeout").kwargs.get("method") == "thread" for i in alarm)
+
+
+def test_the_flaky_recipe_limit_covers_ten_repetitions():
+    text = open(os.path.join(ROOT, "tools", "bt-recipes", "flaky.toml")).read()
+    assert re.search(r"^limit = 75\b", text, re.M)
+
+
+def test_the_ceiling_is_180():
+    assert re.search(r"^timeout = 180$", open(os.path.join(ROOT, "pyproject.toml")).read(), re.M)
