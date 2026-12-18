@@ -127,7 +127,9 @@ function NeedsAttention({ health }: { health: SystemHealth }) {
                 <span className="text-sm font-semibold text-text">{section}: {item.label}</span>
                 <span className="text-sm text-text-dim">{item.reading}</span>
               </div>
-              {item.what_to_do && <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>}
+              {item.what_to_do && (item.key.startsWith('storage.backups.')
+                ? <div className="max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span><TextWithCommands text={item.what_to_do} label={`Summary: command for ${item.label}`} /></div>
+                : <p className="m-0 max-w-[70ch] text-[0.8125rem] text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>)}
               {link && <a href={link} className="text-[0.8125rem] text-accent-text underline">View in Logs</a>}
             </li>
           )
