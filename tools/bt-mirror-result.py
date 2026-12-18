@@ -18,13 +18,13 @@ def recipe_tables(recipe):
     for line in open(recipe, encoding="utf-8").read().splitlines():
         if line.startswith("["):
             section, cur = line.strip("[]"), None
-        elif section is None and line.startswith("mirror_only = ["):
+        elif section == "mirror" and line.startswith("mirror_only = ["):
             cur = "mirror_only"
         elif cur and line.startswith("]"):
             cur = None
         elif cur == "mirror_only" and '"' in line:
             mirror_only.add(line.split('"')[1])
-        elif section == "github_only" and line.startswith('"') and '" = "' in line:
+        elif section == "mirror.github_only" and line.startswith('"') and '" = "' in line:
             k, v = line[1:].split('" = "', 1)
             github_only.append({"name": k, "reason": v.rstrip('"')})
     return mirror_only, github_only

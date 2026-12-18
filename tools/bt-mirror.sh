@@ -26,7 +26,8 @@ export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/bt-cache/pip}"   # one download cac
 # nginx lives in /usr/sbin, which a non-login shell may not have. BT_EXTRA_PATH replaces that folder (empty: add nothing; tests use it).
 if [ -n "${BT_EXTRA_PATH-/usr/sbin}" ]; then PATH="${BT_EXTRA_PATH-/usr/sbin}:$PATH"; fi
 
-# toml_list <key>: the quoted strings of a one-per-line array in the recipe. toml_table <name>: "key<TAB>value" lines.
+# toml_list <key>: the quoted strings of a one-per-line array in the recipe (they live under its [mirror] table). toml_table <name>:
+# "key<TAB>value" lines of that table (mirror.github_only).
 toml_list() { awk -v k="$1" '$0 ~ "^"k" = \\[" {on=1; next} on && /^\]/ {exit} on {if (match($0, /"[^"]*"/)) print substr($0, RSTART+1, RLENGTH-2)}' "$RECIPE"; }
 toml_table() { awk -v t="[$1]" '$0==t {on=1; next} /^\[/ {on=0} on && /^"/ {i=index($0, "\" = \""); k=substr($0, 2, i-2); v=substr($0, i+5); sub(/"$/, "", v); print k "\t" v}' "$RECIPE"; }
 
@@ -115,7 +116,7 @@ if [ "$MODE" = plan ]; then
     n=$(job_needs "$j") || { echo "bt-mirror: the recipe lists '$j' but this script has no job for it" >&2; exit 2; }
     echo "$j: $n"
   done
-  toml_table github_only | while IFS=$'\t' read -r k v; do echo "$k: GitHub only ($v)"; done
+  toml_table mirror.github_only | while IFS=$'\t' read -r k v; do echo "$k: GitHub only ($v)"; done
   exit 0
 fi
 
@@ -278,6 +279,12 @@ FP="$HOME/.config/bt/fingerprint.json"
 COMPLETE=true; [ -z "$ONLY" ] || COMPLETE=false
 JOBS_LIST=$JOBS python3 "$SRC/tools/bt-mirror-result.py" "$W" "$SHA" "$BOX" "$DUR" "$COMPLETE" "$FP" "$RESULTS" "$RECIPE"
 rc=$?
+# Under `bt run` the result is also put in the job's out/ folder ($BT_OUT), which bt brings back to ~/bt-out/<job-id>/ on the Mac.
+if [ -n "${BT_OUT:-}" ]; then
+  RES="$SHA.json"; [ "$COMPLETE" = true ] || RES="$SHA.partial.json"
+  if mkdir -p "$BT_OUT" && cp -p "$RESULTS/$RES" "$BT_OUT/$RES"; then echo "bt-mirror: result copied to the job's out folder as $RES"
+  else echo "bt-mirror: could not copy $RES to $BT_OUT" >&2; [ "$rc" -ne 0 ] || rc=2; fi
+fi
 # The work folder holds clones, venvs and the job logs. bt-run deletes it at exit; by hand, --clean deletes it here.
 echo "bt-mirror: work folder $W is $(du -sh "$W" | cut -f1)$([ "$CLEAN" = 1 ] || echo "; it holds the job logs (rerun with --clean to delete it at the end)")"
 if [ "$CLEAN" = 1 ]; then rm -rf "$W"; fi

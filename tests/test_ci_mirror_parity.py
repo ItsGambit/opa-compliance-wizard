@@ -121,7 +121,7 @@ def read_recipe():
     for line in open(RECIPE, encoding="utf-8").read().splitlines():
         if line.startswith("["):
             section, cur = line.strip("[]"), None
-        elif section is None and re.match(r"^[a-z_]+ = \[\s*$", line):
+        elif section == "mirror" and re.match(r"^[a-z_]+ = \[\s*$", line):
             cur = line.split(" = ")[0]
             lists[cur] = []
         elif cur and line.startswith("]"):
@@ -131,8 +131,8 @@ def read_recipe():
         elif section and line.startswith('"'):
             k, v = line[1:].split('" = "', 1)
             tables.setdefault(section, {})[k] = v.rstrip('"')
-    lists["ci_hash"] = tables.get("ci_hash", {})
-    return lists, tables.get("github_only", {})
+    lists["ci_hash"] = tables.get("mirror.ci_hash", {})
+    return lists, tables.get("mirror.github_only", {})
 
 
 def plan_needs():
@@ -177,15 +177,15 @@ def test_mirror_job_list_equals_ci():
 
 
 def test_every_ci_job_is_reviewed_against_the_mirror():
-    """The recipe stores a hash of each CI job's normalised text ([ci_hash]). ANY change to a job in ci.yml (a step, an env var,
+    """The recipe stores a hash of each CI job's normalised text ([mirror.ci_hash]). ANY change to a job in ci.yml (a step, an env var,
     a working directory, a setup version, a matrix leg, runs-on) fails here until someone has checked that tools/bt-mirror.sh does
-    the same and has regenerated the hashes:  python tests/test_ci_mirror_parity.py --print-hashes  (paste under [ci_hash])."""
+    the same and has regenerated the hashes:  python tests/test_ci_mirror_parity.py --print-hashes  (paste under [mirror.ci_hash])."""
     lists, _ = read_recipe()
     now = job_hashes()
     assert set(lists["ci_hash"]) == set(now), "job ids differ: %s" % sorted(set(lists["ci_hash"]) ^ set(now))
     changed = sorted(i for i in now if lists["ci_hash"][i] != now[i])
     assert not changed, ("ci.yml job(s) %s changed since the mirror was last checked. Make bt-mirror.sh do the same, then regenerate "
-                         "[ci_hash] in tools/bt-recipes/mirror.toml with --print-hashes." % changed)
+                         "[mirror.ci_hash] in tools/bt-recipes/mirror.toml with --print-hashes." % changed)
 
 
 MUTATIONS = {
@@ -252,9 +252,13 @@ def test_recipe_reader_agrees_with_a_real_toml_parser():
     tomllib = pytest.importorskip("tomllib")           # Python 3.11+
     real = tomllib.load(open(RECIPE, "rb"))
     lists, github_only = read_recipe()
-    assert lists["run_last"] == real["run_last"] and lists["jobs"] == real["jobs"] and lists["mirror_only"] == real["mirror_only"]
-    assert github_only == real["github_only"]
-    assert real["limit_min"] > 0 and real["weight"] == "heavy"
+    m = real["mirror"]
+    assert lists["run_last"] == m["run_last"] and lists["jobs"] == m["jobs"] and lists["mirror_only"] == m["mirror_only"]
+    assert github_only == m["github_only"]
+    assert lists["ci_hash"] == m["ci_hash"]
+    assert real["limit"] > 0 and real["weight"] == "heavy"
+    assert "limit_min" not in real and "name" not in real, "bt's own keys only above [mirror]"
+    assert real["outputs"], "bt fetches the job's out folder only when the recipe lists outputs"
 
 
 def test_script_plan_covers_every_job_and_names_github_only():
@@ -320,7 +324,10 @@ def test_script_has_no_stderr_hiding():
 
 # ---- a small repository the script and the hook can run in ----
 
-RECIPE_MINI = """name = "mirror"
+RECIPE_MINI = """description = "x"
+limit = 5
+command = "true"
+[mirror]
 jobs = [
   "shell",
 ]
@@ -378,7 +385,7 @@ def mini_env(tmp_path, extra_tools=()):
         shutil.rmtree(str(b))
     b.mkdir()
     for t in ("awk", "sort", "tail", "tr", "head", "grep", "wc", "sed", "cat", "date", "dirname", "du", "cut", "rm", "mkdir", "mktemp",
-              "git", "python3", "bash", "env", "id"):
+              "git", "python3", "bash", "env", "id", "cp"):
         real = shutil.which(t)
         if real:
             os.symlink(real, str(b / t))
@@ -428,6 +435,33 @@ def test_a_partial_run_never_writes_the_full_result_file(tmp_path):
     assert (res / (sha + ".partial.json")).exists() and not (res / (sha + ".json")).exists()
     assert json.loads((res / (sha + ".partial.json")).read_text())["complete"] is False
     assert not [f for f in os.listdir(str(res)) if f.startswith(".")], "no temporary file is left behind"
+
+
+def test_the_result_is_also_copied_into_the_job_out_folder_when_bt_sets_one(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    out = tmp_path / "out"
+    r = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w"), "BT_OUT": str(out)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads((out / (sha + ".partial.json")).read_text())["sha"] == sha
+    site_only = RECIPE_MINI.replace('jobs = [\n  "shell",\n]', 'jobs = [\n]')
+    repo, sha = mini_repo(tmp_path / "full", recipe=site_only)
+    out2 = tmp_path / "out2"
+    r = run_mirror(tmp_path, repo, env={"BT_WORK": str(tmp_path / "w4"), "BT_OUT": str(out2)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    d = json.loads((out2 / (sha + ".json")).read_text())
+    assert d["complete"] is True and d["sha"] == sha
+    assert d == json.loads((tmp_path / "res" / "ocw" / (sha + ".json")).read_text())
+    r = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w5")})     # no BT_OUT: nothing is copied anywhere
+    assert r.returncode == 0 and "out folder" not in r.stdout
+
+
+def test_the_real_recipe_keeps_bts_keys_on_top_and_the_mirror_keys_in_the_mirror_table():
+    text = open(RECIPE, encoding="utf-8").read()
+    top = text.split("\n[mirror]\n")[0]
+    for key in ("limit", "weight", "needs", "outputs", "command", "description"):
+        assert re.search(r"^%s = " % key, top, re.M), key
+    for key in ("jobs", "run_last", "mirror_only"):
+        assert not re.search(r"^%s = " % key, top, re.M), key + " must be under [mirror]"
 
 
 def test_the_work_folder_size_is_printed_and_clean_removes_it(tmp_path):
@@ -507,6 +541,24 @@ def test_hook_allows_a_passing_complete_result_for_the_exact_sha(tmp_path):
     assert hook(tmp_path, repo, sha, result(sha)).returncode == 0
 
 
+def test_hook_reads_the_result_bt_run_brought_back_to_bt_out(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    old = tmp_path / "bt-out" / "20260101-000000-aaaa"
+    new = tmp_path / "bt-out" / "20260102-000000-bbbb"
+    for d, doc in ((old, result(sha, passed=False)), (new, result(sha))):
+        d.mkdir(parents=True)
+        (d / (sha + ".json")).write_text(json.dumps(doc))
+    os.utime(str(old / (sha + ".json")), (1000, 1000))
+    r = hook(tmp_path, repo, sha, env_extra={"BT_OUT_ROOT": str(tmp_path / "bt-out")})
+    assert r.returncode == 0, r.stderr                            # the newest job folder wins; the older failing one is not used
+    os.utime(str(new / (sha + ".json")), (500, 500))
+    r = hook(tmp_path, repo, sha, env_extra={"BT_OUT_ROOT": str(tmp_path / "bt-out")})
+    assert r.returncode == 1                                      # now the failing one is the newest
+    other = "e" * 40
+    r = hook(tmp_path, repo, other, env_extra={"BT_OUT_ROOT": str(tmp_path / "bt-out")})
+    assert r.returncode == 1 and "missing" in r.stderr             # a result for another sha is never used
+
+
 def test_hook_refuses_when_there_is_no_result(tmp_path):
     repo, sha = mini_repo(tmp_path)
     r = hook(tmp_path, repo, sha)
@@ -571,6 +623,6 @@ def test_pip_install_is_retried_once_and_says_so(tmp_path):
 
 if __name__ == "__main__":
     if "--print-hashes" in sys.argv:
-        print("[ci_hash]")
+        print("[mirror.ci_hash]")
         for k, v in sorted(job_hashes().items()):
             print('"%s" = "%s"' % (k, v))

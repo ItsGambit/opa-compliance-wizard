@@ -1,17 +1,22 @@
 # bt recipe: the CI mirror. Runs every job of .github/workflows/ci.yml on a build box, for one exact commit, before a push,
-# and writes ~/bt-results/ocw/<sha>.json (jobs, pass/fail, seconds, box, the box's manifest fingerprint).
+# and writes ~/bt-results/ocw/<sha>.json on the box (jobs, pass/fail, seconds, box, the box's manifest fingerprint). The script also
+# copies that file into the job's out/ folder ($BT_OUT), which `bt run mirror` brings back to ~/bt-out/<job-id>/ on the Mac, where
+# tools/pre-push-mirror-check looks for it.
 # The job names are the CI job ids, plus the matrix value (backend-3.9, pip-audit-3.12, frontend-build-min-node-20.19.0).
-# tests/test_ci_mirror_parity.py fails when this list and ci.yml differ, so a job added to CI cannot be forgotten here.
+# tests/test_ci_mirror_parity.py fails when the list below and ci.yml differ, so a job added to CI cannot be forgotten here.
 # Keep the format simple (one quoted string per line): the script reads it with awk, the test with a small reader.
+# The keys above the [mirror] table are bt's own recipe keys; everything the mirror script reads is under [mirror].
 
-name = "mirror"
-command = "bash tools/bt-mirror.sh"
-limit_min = 30          # the slowest normal run plus room; bt-run kills the job at this
-weight = "heavy"        # takes the whole box's cores (16 pytest workers); never goes to a box with fewer than 16 threads
+description = "The CI mirror: every job of ci.yml, in parallel, on one build box, for one exact commit; writes the result file the pre-push check reads"
+limit = 30             # the slowest normal run plus room; bt-run kills the job at this
+weight = "heavy"       # takes the whole box's cores; never goes to a box with fewer than 16 threads
 needs = ["ocw-py"]
-# What bt run brings back to the Mac: the result file for the pushed commit (tools/pre-push-mirror-check reads it there).
-outputs = ["~/bt-results/ocw/<sha>.json"]
+# bt fetches the job's out/ folder back to the Mac when a recipe lists outputs. The result file is put straight into $BT_OUT by
+# tools/bt-mirror.sh (<sha>.json, or <sha>.partial.json for an --only run); the pattern below is what tells bt to fetch the folder.
+outputs = ["result/*.json"]
+command = "bash tools/bt-mirror.sh"
 
+[mirror]
 # The CI jobs this recipe runs, in CI's naming.
 jobs = [
   "backend-3.10",
@@ -44,12 +49,12 @@ mirror_only = [
 ]
 
 # CI jobs the mirror cannot run, each with the reason.
-[github_only]
+[mirror.github_only]
 "pip-audit-windows-3.12" = "needs a Windows machine, and none of the build boxes is one; GitHub's Windows runner is the only check of the Windows resolution of requirements.lock"
 
 # A hash of each CI job's text (see tests/test_ci_mirror_parity.py). Any change to a job in ci.yml fails the parity test until
 # bt-mirror.sh has been checked against it and these are regenerated: python tests/test_ci_mirror_parity.py --print-hashes
-[ci_hash]
+[mirror.ci_hash]
 "backend" = "6defaa7ce643e8da"
 "backend-random-order" = "efb6fc880553767e"
 "frontend" = "526789e93849336a"
