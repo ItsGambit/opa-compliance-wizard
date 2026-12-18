@@ -21,49 +21,103 @@ HOOK = os.path.join(ROOT, "tools", "pre-push-mirror-check")
 ZERO = "0" * 40
 
 
-def ci_jobs():
-    """CI job names as the mirror spells them: <job id>, or <job id>-<matrix value>; an include entry on Windows is
-    <job id>-windows-<python>. Fails loudly on a matrix shape it does not understand, rather than missing a job."""
-    names, job, in_matrix, axis_seen = [], None, False, True
-    with open(CI, encoding="utf-8") as f:
-        lines = f.read().splitlines()
+def read_ci(text=None):
+    """ci.yml -> {job name: {"id", "block", "versions"}}, where a job name is the job id, or id-<matrix value> (an include
+    entry on a non-Ubuntu OS is id-<os>-<value>). Fails loudly (it never skips) on a name that appears twice, on a matrix key it
+    does not know, and on an include entry with keys other than os and python-version."""
+    text = open(CI, encoding="utf-8").read() if text is None else text
+    jobs, order, cur = {}, [], None
     in_jobs = False
-    for line in lines:
+    for line in text.splitlines():
         if line.startswith("jobs:"):
             in_jobs = True
             continue
-        if not in_jobs or not line.strip() or line.lstrip().startswith("#"):
+        if not in_jobs:
             continue
         m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
         if m:
-            assert axis_seen, "job %s has a matrix this test cannot read" % job
-            job, in_matrix, axis_seen = m.group(1), False, True
-            ids = [job]
-            names.append(ids)
+            cur = m.group(1)
+            assert cur not in jobs, "job id %s appears twice in ci.yml" % cur
+            jobs[cur] = []
+            order.append(cur)
+        elif cur is not None:
+            jobs[cur].append(line)
+    out = {}
+    for jid in order:
+        lines = jobs[jid]
+        names, in_matrix, include = [], False, False
+        for line in lines:
+            if re.match(r"^      matrix:\s*$", line):
+                in_matrix = True
+                continue
+            if in_matrix and (not line.strip() or line.lstrip().startswith("#")):
+                continue
+            if in_matrix:
+                m = re.match(r"^        ([A-Za-z0-9_-]+):\s*(.*)$", line)
+                if m:
+                    key, rest = m.groups()
+                    include = key == "include"
+                    assert key in ("python-version", "node-version", "include"), "unknown matrix key %r in job %s" % (key, jid)
+                    if key != "include":
+                        vals = re.match(r"^\[(.*?)\]\s*(#.*)?$", rest)
+                        assert vals, "matrix %s of job %s is not an inline list" % (key, jid)
+                        names += [(jid + "-" + v.strip().strip('"'), v.strip().strip('"')) for v in vals.group(1).split(",")]
+                    continue
+                m = re.match(r"^          - \{(.*)\}\s*(#.*)?$", line)
+                if include and m:
+                    kv = dict((a.strip(), b.strip().strip('"')) for a, b in (x.split(":", 1) for x in m.group(1).split(",")))
+                    assert set(kv) <= {"os", "python-version"} and "python-version" in kv, "include entry keys %s in job %s" % (sorted(kv), jid)
+                    osn = kv.get("os", "ubuntu-latest")
+                    suffix = "" if osn.startswith("ubuntu") else "-" + osn.split("-")[0]
+                    names.append((jid + suffix + "-" + kv["python-version"], kv["python-version"]))
+                    continue
+                if re.match(r"^          \S", line) or re.match(r"^        \S", line):
+                    raise AssertionError("matrix line this test cannot read in job %s: %r" % (jid, line))
+                if re.match(r"^      \S", line):
+                    in_matrix = False
+        block = "\n".join(lines)
+        literal = set(re.findall(r"^\s+(python|node)-version: \"([0-9.]+)\"\s*(?:#.*)?$", block, re.M))
+        if not names:
+            names = [(jid, None)]
+        for name, val in names:
+            assert name not in out, "CI job name %s appears twice" % name
+            versions = set(literal)
+            if val is not None and re.search(r"(python|node)-version: \$\{\{ matrix", block):
+                kind = "node" if re.search(r"node-version: \$\{\{ matrix", block) else "python"
+                versions.add((kind, val))
+            out[name] = {"id": jid, "block": block, "versions": versions}
+    return out
+
+
+def ci_jobs():
+    return sorted(read_ci())
+
+
+def normalise(block):
+    """A job's text with what does not change what CI does taken out: blank and comment-only lines, trailing blanks, and the
+    commit and version comment after an action's @pin. Everything else (run lines, env, working-directory, setup versions,
+    runs-on, matrix, action names) counts."""
+    out = []
+    for line in block.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if job is None:
-            continue
-        if re.match(r"^      matrix:\s*$", line):
-            in_matrix, axis_seen = True, False
-            names.pop()
-            continue
-        m = re.match(r"^        (python-version|node-version): \[(.*)\]\s*(#.*)?$", line)
-        if in_matrix and m:
-            axis_seen = True
-            names.extend([[job + "-" + v.strip().strip('"')] for v in m.group(2).split(",")])
-            continue
-        m = re.match(r"^          - \{os: ([a-z0-9.-]+), python-version: \"([0-9.]+)\"\}", line)
-        if in_matrix and m:
-            axis_seen = True
-            win = "-windows" if m.group(1).startswith("windows") else ""
-            names.append([job + win + "-" + m.group(2)])
-    assert axis_seen, "job %s has a matrix this test cannot read" % job
-    return sorted(n[0] for n in names)
+        line = re.sub(r"(uses: [^@\s]+)@\S+.*$", r"\1@pin", line.rstrip())
+        out.append(line.rstrip())
+    return "\n".join(out)
+
+
+def job_hashes(text=None):
+    import hashlib
+    ci = read_ci(text)
+    ids = {}
+    for v in ci.values():
+        ids[v["id"]] = hashlib.sha256(normalise(v["block"]).encode()).hexdigest()[:16]
+    return ids
 
 
 def read_recipe():
     """The recipe's lists and tables, read the way the script reads them (one quoted string per line)."""
-    lists, github_only, section, cur = {}, {}, None, None
+    lists, tables, section, cur = {}, {}, None, None
     for line in open(RECIPE, encoding="utf-8").read().splitlines():
         if line.startswith("["):
             section, cur = line.strip("[]"), None
@@ -74,10 +128,22 @@ def read_recipe():
             cur = None
         elif cur and '"' in line:
             lists[cur].append(line.split('"')[1])
-        elif section == "github_only" and line.startswith('"'):
+        elif section and line.startswith('"'):
             k, v = line[1:].split('" = "', 1)
-            github_only[k] = v.rstrip('"')
-    return lists, github_only
+            tables.setdefault(section, {})[k] = v.rstrip('"')
+    lists["ci_hash"] = tables.get("ci_hash", {})
+    return lists, tables.get("github_only", {})
+
+
+def plan_needs():
+    out = subprocess.run(["bash", SCRIPT, "--plan"], capture_output=True, text=True, timeout=60).stdout
+    needs = {}
+    for l in out.splitlines():
+        if "GitHub only" in l:
+            continue
+        name, rest = l.split(": ", 1)
+        needs[name] = {("python" if k == "py" else k, v) for k, v in re.findall(r"\b(py|node):(\S+)", rest)}
+    return needs
 
 
 def test_the_ci_job_reader_sees_every_job_id_in_ci_yml():
@@ -108,6 +174,72 @@ def test_mirror_job_list_equals_ci():
         % (sorted(ci - mirror - set(github_only)), sorted((mirror | set(github_only)) - ci)))
     assert set(lists["run_last"]) <= mirror, "run_last names a job the recipe does not run"
     assert not (set(lists["mirror_only"]) & ci), "a mirror-only job is also a CI job: list it under jobs"
+
+
+def test_every_ci_job_is_reviewed_against_the_mirror():
+    """The recipe stores a hash of each CI job's normalised text ([ci_hash]). ANY change to a job in ci.yml (a step, an env var,
+    a working directory, a setup version, a matrix leg, runs-on) fails here until someone has checked that tools/bt-mirror.sh does
+    the same and has regenerated the hashes:  python tests/test_ci_mirror_parity.py --print-hashes  (paste under [ci_hash])."""
+    lists, _ = read_recipe()
+    now = job_hashes()
+    assert set(lists["ci_hash"]) == set(now), "job ids differ: %s" % sorted(set(lists["ci_hash"]) ^ set(now))
+    changed = sorted(i for i in now if lists["ci_hash"][i] != now[i])
+    assert not changed, ("ci.yml job(s) %s changed since the mirror was last checked. Make bt-mirror.sh do the same, then regenerate "
+                         "[ci_hash] in tools/bt-recipes/mirror.toml with --print-hashes." % changed)
+
+
+MUTATIONS = {
+    "node 25 in the frontend job": lambda t: t.replace('node-version: "24"', 'node-version: "25"', 1),
+    "an extra run step": lambda t: t.replace("      - run: npx tsc -b\n", "      - run: npx tsc -b\n      - run: npm run e2e\n", 1),
+    "an env var": lambda t: t.replace("      - run: npx tsc -b\n", "      - run: npx tsc -b\n        env:\n          NEW_FLAG: \"1\"\n", 1),
+    "a working directory": lambda t: t.replace("working-directory: frontend", "working-directory: frontend/src", 1),
+    "a mac pip-audit leg": lambda t: t.replace("          - {os: windows-latest", "          - {os: macos-latest, python-version: \"3.12\"}\n          - {os: windows-latest", 1),
+    "the verifier on 3.8": lambda t: t.replace('python-version: "3.9"', 'python-version: "3.8"', 1),
+    "a changed run line": lambda t: t.replace("run: pytest\n", "run: pytest -x\n", 1),
+}
+
+
+def test_the_hashes_notice_what_a_name_only_check_missed():
+    base = job_hashes()
+    for label, mutate in MUTATIONS.items():
+        text = mutate(open(CI, encoding="utf-8").read())
+        assert text != open(CI, encoding="utf-8").read(), "the mutation %r did not apply: update it" % label
+        assert job_hashes(text) != base, label
+
+
+def test_action_pin_bumps_and_comments_do_not_change_the_hashes():
+    text = open(CI, encoding="utf-8").read()
+    text2 = re.sub(r"(actions/checkout@)[0-9a-f]{40}( # )v[0-9.]+", r"\g<1>" + "f" * 40 + r"\g<2>v9.9.9", text) + "\n# a comment\n"
+    assert job_hashes(text2) == job_hashes(text)
+
+
+def test_setup_versions_in_ci_equal_what_the_script_needs():
+    needs = plan_needs()
+    for name, v in read_ci().items():
+        if name not in needs:
+            continue                                   # github-only (Windows)
+        assert v["versions"] == {n for n in needs[name] if n[0] in ("python", "node")}, (name, v["versions"], needs[name])
+
+
+def test_the_ci_reader_fails_on_what_it_cannot_read():
+    base = open(CI, encoding="utf-8").read()
+    for label, text in (
+        ("an unknown matrix key", base.replace('        python-version: ["3.10", "3.12", "3.14"]', '        python-version: ["3.10", "3.12", "3.14"]\n        exclude: []', 1)),
+        ("an unknown include key", base.replace("- {os: ubuntu-latest, python-version: \"3.11\"}", "- {os: ubuntu-latest, python-version: \"3.11\", arch: x}", 1)),
+        ("a duplicate job id", base + "\n  shell:\n    runs-on: ubuntu-latest\n"),
+        ("a duplicate name", base.replace('"20.19.0", "22.12.0"', '"20.19.0", "20.19.0"', 1)),
+    ):
+        assert text != base, label
+        with pytest.raises(AssertionError):
+            read_ci(text)
+
+
+def test_each_non_ubuntu_os_has_its_own_name_suffix():
+    base = open(CI, encoding="utf-8").read()
+    text = base.replace("          - {os: windows-latest", "          - {os: macos-latest, python-version: \"3.12\"}\n          - {os: windows-latest", 1)
+    assert text != base
+    names = set(read_ci(text))
+    assert any("-macos-" in n for n in names) and any("-windows-" in n for n in names)
 
 
 def test_every_windows_job_is_github_only_with_a_reason_and_nothing_else_is():
@@ -186,17 +318,178 @@ def test_script_has_no_stderr_hiding():
         assert "2>/dev/null" not in open(path).read(), path
 
 
+# ---- a small repository the script and the hook can run in ----
+
+RECIPE_MINI = """name = "mirror"
+jobs = [
+  "shell",
+]
+mirror_only = [
+  "website",
+]
+run_last = [
+]
+"""
+
+
+def git(cwd, *a):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(cwd)] + list(a),
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def mini_repo(tmp_path, recipe=RECIPE_MINI, tag=True):
+    """A git repo with the real script and result writer, a small recipe, and a stub website build that records what the job's
+    environment looked like. Returns (repo, sha)."""
+    import shutil
+    r = tmp_path / "repo"
+    (r / "tools" / "bt-recipes").mkdir(parents=True)
+    (r / "website" / "build").mkdir(parents=True)
+    (r / "website" / "tests").mkdir(parents=True)
+    for f in ("bt-mirror.sh", "bt-mirror-result.py"):
+        shutil.copy(os.path.join(ROOT, "tools", f), r / "tools" / f)
+    (r / "tools" / "bt-recipes" / "mirror.toml").write_text(recipe)
+    (r / "website" / "build" / "build.py").write_text("import os\nopen(os.environ['BT_WORK'] + '/ci-env', 'w').write(os.environ.get('CI', 'unset'))\n")
+    (r / "website" / "tests" / "run.sh").write_text("exit 0\n")
+    git(r, "init", "-q")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "x")
+    if tag:
+        git(r, "tag", "v1.0.0")
+    return r, git(r, "rev-parse", "HEAD")
+
+
+def mini_env(tmp_path, extra_tools=()):
+    """HOME with fake uv Pythons and Node installs, and a PATH folder of stubs, so --check-tools passes for the website job."""
+    home = tmp_path / "home"
+    for v in ("3.9", "3.10", "3.11", "3.12", "3.13", "3.14"):
+        d = home / ".local/share/uv/python" / ("cpython-%s.0-linux-x86_64-gnu" % v) / "bin"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / ("python" + v)).write_text("#!/bin/sh\necho Python %s.0\n" % v)
+        (d / ("python" + v)).chmod(0o755)
+    for path, v in ((".local/node", "24.1.0"), (".local/nodes/node-v20.19.0-linux-x64", "20.19.0"), (".local/nodes/node-v22.12.0-linux-x64", "22.12.0")):
+        d = home / path / "bin"
+        d.mkdir(parents=True, exist_ok=True)
+        for t in ("node", "npm"):
+            (d / t).write_text("#!/bin/sh\necho v%s\n" % v)
+            (d / t).chmod(0o755)
+    import shutil
+    b = tmp_path / "pathbin"
+    if b.exists():
+        shutil.rmtree(str(b))
+    b.mkdir()
+    for t in ("awk", "sort", "tail", "tr", "head", "grep", "wc", "sed", "cat", "date", "dirname", "du", "cut", "rm", "mkdir", "mktemp",
+              "git", "python3", "bash", "env", "id"):
+        real = shutil.which(t)
+        if real:
+            os.symlink(real, str(b / t))
+    for t in ("php", "curl") + tuple(extra_tools):
+        (b / t).write_text("#!/bin/sh\nexit 0\n")
+        (b / t).chmod(0o755)
+    return {"PATH": str(b), "HOME": str(home), "BT_EXTRA_PATH": "", "BT_BOX": "boxa", "BT_RESULTS": str(tmp_path / "res"),
+            "TMPDIR": str(tmp_path)}
+
+
+def run_mirror(tmp_path, repo, *args, env=None):
+    e = mini_env(tmp_path)
+    e.update(env or {})
+    return subprocess.run(["/bin/bash", str(repo / "tools" / "bt-mirror.sh")] + list(args), capture_output=True, text=True, env=e,
+                          timeout=120, cwd=str(repo))
+
+
+def test_mirror_runs_with_CI_true_like_github(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    r = run_mirror(tmp_path, repo, "--only", "website", "--clean", env={"BT_WORK": str(tmp_path / "w")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    # the stub build wrote the CI value it saw, into the work folder, which --clean has deleted: look in the log of the run instead
+    r2 = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w2")})
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert (tmp_path / "w2" / "ci-env").read_text() == "true"
+
+
+def test_a_checkout_without_tags_is_refused_before_any_job(tmp_path):
+    repo, sha = mini_repo(tmp_path, tag=False)
+    r = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w")})
+    assert r.returncode == 2 and "no tags" in r.stderr
+    assert not (tmp_path / "w" / "rc").exists() or not os.listdir(str(tmp_path / "w" / "rc"))
+
+
+def test_a_dirty_checkout_is_refused(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    (repo / "website" / "tests" / "run.sh").write_text("exit 1\n")
+    r = run_mirror(tmp_path, repo, "--only", "website")
+    assert r.returncode == 2 and "uncommitted" in r.stderr
+
+
+def test_a_partial_run_never_writes_the_full_result_file(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    r = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    res = tmp_path / "res" / "ocw"
+    assert (res / (sha + ".partial.json")).exists() and not (res / (sha + ".json")).exists()
+    assert json.loads((res / (sha + ".partial.json")).read_text())["complete"] is False
+    assert not [f for f in os.listdir(str(res)) if f.startswith(".")], "no temporary file is left behind"
+
+
+def test_the_work_folder_size_is_printed_and_clean_removes_it(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    kept = run_mirror(tmp_path, repo, "--only", "website", env={"BT_WORK": str(tmp_path / "w")})
+    assert "work folder" in kept.stdout and "--clean" in kept.stdout and (tmp_path / "w").exists()
+    gone = run_mirror(tmp_path, repo, "--only", "website", "--clean", env={"BT_WORK": str(tmp_path / "w3")})
+    assert gone.returncode == 0 and not (tmp_path / "w3").exists()
+
+
+def load_writer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bt_mirror_result", os.path.join(ROOT, "tools", "bt-mirror-result.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_the_random_order_seed_is_in_the_result_entry(tmp_path):
+    w = load_writer()
+    (tmp_path / "rc").mkdir()
+    (tmp_path / "rc" / "backend-random-order").write_text("0 12\n")
+    (tmp_path / "rc" / "backend-random-order.seed").write_text("3735928559\n")
+    (tmp_path / "rc" / "shell").write_text("0 1\n")
+    doc = w.build(str(tmp_path), "a" * 40, "boxa", 13, "true", "/nonexistent", RECIPE, ["backend-random-order", "shell"])
+    by = {j["name"]: j for j in doc["jobs"]}
+    assert by["backend-random-order"]["seed"] == "3735928559" and "seed" not in by["shell"]
+
+
+def test_the_script_saves_the_seed_where_the_writer_reads_it():
+    src = open(SCRIPT).read()
+    assert 'rc/backend-random-order.seed' in src
+
+
+def test_the_result_is_written_through_a_unique_temporary_file(tmp_path):
+    w = load_writer()
+    doc = {"sha": "b" * 40, "complete": True, "jobs": [], "github_only": []}
+    (tmp_path / "res").mkdir()
+    dest = w.write(doc, str(tmp_path / "res"))
+    assert os.path.basename(dest) == "b" * 40 + ".json" and json.load(open(dest))["sha"] == "b" * 40
+    assert os.listdir(str(tmp_path / "res")) == ["b" * 40 + ".json"]
+    assert "mkstemp" in open(os.path.join(ROOT, "tools", "bt-mirror-result.py")).read()
+
+
+def test_the_frontend_tests_run_on_four_cores_like_a_hosted_runner():
+    src = open(SCRIPT).read()
+    fe = src[src.index("job_frontend() {"):src.index("job_npm_audit() {")]
+    assert "taskset -c 0-3 npm test" in fe and "taskset" in subprocess.run(["bash", SCRIPT, "--plan"], capture_output=True, text=True).stdout
+    assert "#213" in open(RECIPE).read()
+
+
 # ---- tools/pre-push-mirror-check ----
 
-def result(sha, **kw):
+def result(sha, jobs=("shell", "website"), **kw):
     d = {"format": "bt-mirror/1", "project": "ocw", "sha": sha, "complete": True, "passed": True, "box": "boxa",
          "manifest_fingerprint": "f" * 64, "duration_s": 5,
-         "jobs": [{"name": "shell", "kind": "ci", "status": "pass", "rc": 0, "seconds": 1}]}
+         "jobs": [{"name": n, "kind": "ci", "status": "pass", "rc": 0, "seconds": 1} for n in jobs]}
     d.update(kw)
     return d
 
 
-def hook(tmp_path, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=None):
+def hook(tmp_path, repo, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=None):
     res = tmp_path / "bt-results" / "ocw"
     res.mkdir(parents=True, exist_ok=True)
     if doc is not None:
@@ -206,43 +499,57 @@ def hook(tmp_path, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=Non
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BT_RESULTS": str(tmp_path / "bt-results")}
     env.update(env_extra or {})
     line = "%s %s refs/heads/main %s\n" % (ref, sha, ZERO)
-    return subprocess.run([HOOK], input=line, capture_output=True, text=True, env=env, timeout=60)
-
-
-SHA = "a1b2c3d4e5f6" + "0" * 28
+    return subprocess.run([HOOK], input=line, capture_output=True, text=True, env=env, timeout=60, cwd=str(repo))
 
 
 def test_hook_allows_a_passing_complete_result_for_the_exact_sha(tmp_path):
-    assert hook(tmp_path, SHA, result(SHA)).returncode == 0
+    repo, sha = mini_repo(tmp_path)
+    assert hook(tmp_path, repo, sha, result(sha)).returncode == 0
 
 
 def test_hook_refuses_when_there_is_no_result(tmp_path):
-    r = hook(tmp_path, SHA)
-    assert r.returncode == 1 and SHA[:12] in r.stderr and "BT_SKIP_MIRROR" in r.stderr
+    repo, sha = mini_repo(tmp_path)
+    r = hook(tmp_path, repo, sha)
+    assert r.returncode == 1 and sha[:12] in r.stderr and "BT_SKIP_MIRROR" in r.stderr
 
 
 def test_hook_refuses_a_failed_job_a_partial_run_a_wrong_sha_and_garbage(tmp_path):
-    bad_job = result(SHA, passed=False, jobs=[{"name": "frontend", "status": "fail", "rc": 1, "seconds": 1}])
-    assert "frontend" in hook(tmp_path, SHA, bad_job).stderr
-    assert "partial" in hook(tmp_path, SHA, result(SHA, complete=False)).stderr
-    assert "not this commit" in hook(tmp_path, SHA, result("b" * 40)).stderr
-    assert "cannot be read" in hook(tmp_path, SHA, raw="{not json").stderr
-    assert hook(tmp_path, SHA, result(SHA, passed=False)).returncode == 1       # passed=false alone is enough
-    for d in (bad_job, result(SHA, complete=False), result("b" * 40)):
-        assert hook(tmp_path, SHA, d).returncode == 1
+    repo, sha = mini_repo(tmp_path)
+    bad_job = result(sha, passed=False)
+    bad_job["jobs"][0]["status"] = "fail"
+    assert "shell" in hook(tmp_path, repo, sha, bad_job).stderr
+    assert "partial" in hook(tmp_path, repo, sha, result(sha, complete=False)).stderr
+    assert "not this commit" in hook(tmp_path, repo, sha, result("b" * 40)).stderr
+    assert "cannot be read" in hook(tmp_path, repo, sha, raw="{not json").stderr
+    for d in (bad_job, result(sha, complete=False), result("b" * 40), result(sha, passed=False)):
+        assert hook(tmp_path, repo, sha, d).returncode == 1
 
 
-def test_hook_skip_needs_a_reason_and_logs_it(tmp_path):
-    r = hook(tmp_path, SHA, env_extra={"BT_SKIP_MIRROR": "docs only\nsecond line"})
+def test_hook_refuses_a_result_whose_jobs_are_not_the_recipes_at_that_commit(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    r = hook(tmp_path, repo, sha, result(sha, jobs=("shell",)))                  # the recipe also lists website
+    assert r.returncode == 1 and "website" in r.stderr and "recipe" in r.stderr
+    r = hook(tmp_path, repo, sha, result(sha, jobs=("shell", "website", "old-job")))
+    assert r.returncode == 1 and "old-job" in r.stderr
+
+
+def test_hook_skip_needs_a_real_reason_and_logs_it(tmp_path):
+    repo, sha = mini_repo(tmp_path)
+    r = hook(tmp_path, repo, sha, env_extra={"BT_SKIP_MIRROR": "docs only\nsecond line"})
     assert r.returncode == 0
     log = (tmp_path / "bt-results" / "ocw" / "skipped.log").read_text().splitlines()
-    assert len(log) == 1 and SHA in log[0] and "docs only second line" in log[0]
-    assert hook(tmp_path, SHA).returncode == 1                                   # without the variable it still refuses
+    assert len(log) == 1 and sha in log[0] and "docs only second line" in log[0]
+    for blank in ("", "   ", "\t\n"):
+        r = hook(tmp_path, repo, sha, env_extra={"BT_SKIP_MIRROR": blank})
+        assert r.returncode == 1 and "needs a reason" in r.stderr, repr(blank)
+    assert len((tmp_path / "bt-results" / "ocw" / "skipped.log").read_text().splitlines()) == 1
+    assert hook(tmp_path, repo, sha).returncode == 1                             # without the variable it still refuses
 
 
 def test_hook_ignores_tags_and_deletions(tmp_path):
-    assert hook(tmp_path, SHA, ref="refs/tags/v5.1.0").returncode == 0
-    assert hook(tmp_path, ZERO).returncode == 0
+    repo, sha = mini_repo(tmp_path)
+    assert hook(tmp_path, repo, sha, ref="refs/tags/v5.1.0").returncode == 0
+    assert hook(tmp_path, repo, ZERO).returncode == 0
 
 
 def test_pip_install_is_retried_once_and_says_so(tmp_path):
@@ -260,3 +567,10 @@ def test_pip_install_is_retried_once_and_says_so(tmp_path):
         assert r.returncode == rc, r.stderr
         assert "retrying once" in r.stdout
         assert (tmp_path / "n").read_text().strip() == "2"
+
+
+if __name__ == "__main__":
+    if "--print-hashes" in sys.argv:
+        print("[ci_hash]")
+        for k, v in sorted(job_hashes().items()):
+            print('"%s" = "%s"' % (k, v))

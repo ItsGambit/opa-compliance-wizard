@@ -30,9 +30,10 @@ jobs = [
   "frontend-build-min-node-22.12.0",
 ]
 
-# Jobs that run after all the others have finished. On GitHub every job has its own machine; here they share one, and the 16
-# pytest workers starve the browser-like frontend tests (a vitest case in AccessMapFold timed out only under that load, and
-# passed alone in 29 s). Waiting for the pytest jobs removes a load CI never has, without hiding a real failure.
+# TEMPORARY measure (tracker #213): jobs that run after all the others have finished. On GitHub every job has its own machine;
+# here they share one, and the 16 pytest workers starve the frontend tests (the AccessMapFold vitest case timed out only under
+# that load, and passed alone in 29 s). The frontend job also runs its tests on 4 cores, as a hosted runner has, so waiting does
+# not make it easier than CI. Remove this list when #213 fixes the test.
 run_last = [
   "frontend",
 ]
@@ -45,3 +46,15 @@ mirror_only = [
 # CI jobs the mirror cannot run, each with the reason.
 [github_only]
 "pip-audit-windows-3.12" = "needs a Windows machine, and none of the build boxes is one; GitHub's Windows runner is the only check of the Windows resolution of requirements.lock"
+
+# A hash of each CI job's text (see tests/test_ci_mirror_parity.py). Any change to a job in ci.yml fails the parity test until
+# bt-mirror.sh has been checked against it and these are regenerated: python tests/test_ci_mirror_parity.py --print-hashes
+[ci_hash]
+"backend" = "6defaa7ce643e8da"
+"backend-random-order" = "efb6fc880553767e"
+"frontend" = "526789e93849336a"
+"frontend-build-min-node" = "2f982f1877633b62"
+"npm-audit" = "ed031fce98419efc"
+"pip-audit" = "d8a5056779b0a128"
+"shell" = "b721453a5b3008ec"
+"verifier-py39" = "10b3d215e9c709b5"

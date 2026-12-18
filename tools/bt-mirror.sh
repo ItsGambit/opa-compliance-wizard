@@ -7,6 +7,7 @@
 #   tools/bt-mirror.sh --only a,b      only those jobs (the result is marked incomplete, so a push is not allowed on it)
 #   tools/bt-mirror.sh --plan          print each job and what it needs; run nothing, check nothing
 #   tools/bt-mirror.sh --check-tools   check every interpreter, Node version and tool the jobs need; run nothing
+#   tools/bt-mirror.sh --clean         delete the work folder (clones, venvs, logs) when the run is over
 #
 # Every interpreter, Node version and tool is checked up front and the run stops, naming each missing one, before any job
 # starts. Each job runs in its own clone of this checkout, with its own venv and temp folder, side by side with the others,
@@ -20,6 +21,7 @@ RECIPE="$SRC/tools/bt-recipes/mirror.toml"
 UVPY="${UV_PYTHON_INSTALL_DIR:-$HOME/.local/share/uv/python}"
 RESULTS="${BT_RESULTS:-$HOME/bt-results}/ocw"
 export OPA_REQUIRE_NGINX_TESTS=1
+export CI=true   # GitHub sets it; tests and tools behave differently (and some skip) without it
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/bt-cache/pip}"   # one download cache for every run on the box
 # nginx lives in /usr/sbin, which a non-login shell may not have. BT_EXTRA_PATH replaces that folder (empty: add nothing; tests use it).
 if [ -n "${BT_EXTRA_PATH-/usr/sbin}" ]; then PATH="${BT_EXTRA_PATH-/usr/sbin}:$PATH"; fi
@@ -34,7 +36,8 @@ job_needs() {
     backend-random-order) echo "py:3.12 tool:git tool:nginx" ;;
     backend-*) echo "py:${1#backend-} tool:git tool:nginx" ;;
     shell) echo "tool:git tool:shellcheck tool:python3" ;;
-    frontend|npm-audit) echo "node:24 tool:git tool:python3" ;;
+    frontend) echo "node:24 tool:git tool:python3 tool:taskset" ;;
+    npm-audit) echo "node:24 tool:git tool:python3" ;;
     pip-audit-*) echo "py:${1#pip-audit-} tool:git" ;;
     verifier-py39) echo "py:3.9 tool:git" ;;
     frontend-build-min-node-*) echo "node:${1#frontend-build-min-node-} tool:git" ;;
@@ -87,12 +90,13 @@ jobs_selected() {
   done
 }
 
-MODE=run; ONLY=""
+MODE=run; ONLY=""; CLEAN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) ONLY=${2:-}; shift 2 || { echo "bt-mirror: --only needs a job list" >&2; exit 2; } ;;
     --plan) MODE=plan; shift ;;
     --check-tools) MODE=check; shift ;;
+    --clean) CLEAN=1; shift ;;
     -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "bt-mirror: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -139,7 +143,10 @@ if [ -n "$(git -C "$SRC" status --porcelain --untracked-files=no)" ]; then
   echo "bt-mirror: the checkout has uncommitted changes; a result belongs to one exact commit" >&2
   exit 2
 fi
-[ -n "$(git -C "$SRC" tag --list | head -n 1)" ] || echo "bt-mirror: warning: the checkout has no tags; the release-classification test will fail" >&2
+if [ -z "$(git -C "$SRC" tag --list | head -n 1)" ]; then
+  echo "bt-mirror: the checkout has no tags (a bundle needs --all); tests that read the release tags would skip here and run on GitHub" >&2
+  exit 2
+fi
 
 W=${BT_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/bt-mirror.XXXXXX")}
 mkdir -p "$W/logs" "$W/rc" "$W/tmp" "$RESULTS" "$PIP_CACHE_DIR" || exit 2
@@ -150,6 +157,7 @@ if [ -z "$BOX" ] && [ -r "$HOME/.config/bt/box-name" ]; then BOX=$(head -c 40 "$
 # ---- the jobs: each one is the CI job's steps, in a clone of this checkout ----
 co() {   # co <job>: a clone of the commit under test, with its tags, in $W/<job>
   git clone -q "$SRC" "$W/$1" && git -C "$W/$1" -c advice.detachedHead=false checkout -q "$SHA" && cd "$W/$1" || return 1
+  git describe --tags > /dev/null || { echo "bt-mirror: the clone for $1 has no reachable release tag" >&2; return 1; }
 }
 mkvenv() {   # mkvenv <minor> <dir>
   "$(pydir "$1")/bin/python$1" -m venv "$2"
@@ -192,6 +200,7 @@ job_random() {
   local seed
   seed=$("$W/venv-random/bin/python" -c 'import random; print(random.randrange(1, 2**32))') || return 1
   echo "random-order seed: $seed"
+  echo "$seed" > "$W/rc/backend-random-order.seed"
   pytest_run "$W/venv-random" "$W/tmp/random" -p randomly --randomly-seed="$seed"
 }
 job_shell() {
@@ -203,7 +212,9 @@ job_shell() {
   python3 tools/render_bootstrap.py 0.0.0 "$out" && bash -n "$out" && shellcheck --severity=warning "$out"
 }
 job_frontend() {
-  co frontend && cd frontend && withnode 24 && npm ci --ignore-scripts && npx tsc -b && npm run lint && npm test && npx vite build
+  # CI's frontend job has the 4 cores of a hosted runner, so the test steps get 4 cores here too (npm ci and tsc are not pinned).
+  co frontend && cd frontend && withnode 24 && npm ci --ignore-scripts && npx tsc -b && npm run lint \
+    && taskset -c 0-3 npm test && taskset -c 0-3 npx vite build
 }
 job_npm_audit() {
   co npm-audit && cd frontend && withnode 24 && npm ci --ignore-scripts || return 1
@@ -265,66 +276,9 @@ DUR=$(( $(date +%s) - START ))
 # ---- the result file, one per commit, written whole and renamed into place ----
 FP="$HOME/.config/bt/fingerprint.json"
 COMPLETE=true; [ -z "$ONLY" ] || COMPLETE=false
-JOBS_LIST=$JOBS python3 - "$W" "$SHA" "$BOX" "$DUR" "$COMPLETE" "$FP" "$RESULTS" "$RECIPE" <<'PY'
-import json, os, sys, time
-w, sha, box, dur, complete, fp_path, results, recipe = sys.argv[1:]
-mirror_only = set()
-github_only = []
-section = None
-for line in open(recipe, encoding="utf-8"):
-    line = line.rstrip("\n")
-    if line.startswith("["):
-        section = line.strip("[]")
-    elif section == "github_only" and line.startswith('"') and '" = "' in line:
-        k, v = line[1:].split('" = "', 1)
-        github_only.append({"name": k, "reason": v.rstrip('"')})
-in_mo = False
-for line in open(recipe, encoding="utf-8"):
-    if line.startswith("mirror_only = ["):
-        in_mo = True
-    elif in_mo and line.startswith("]"):
-        in_mo = False
-    elif in_mo and '"' in line:
-        mirror_only.add(line.split('"')[1])
-fp = None
-try:
-    fp = json.load(open(fp_path)).get("manifest_fingerprint")
-except (OSError, ValueError, AttributeError):
-    pass                                     # no record on this box: the field stays null, and the pre-push check can see that
-jobs = []
-for name in os.environ["JOBS_LIST"].split():
-    rc, secs = 1, 0
-    try:
-        rc, secs = (int(x) for x in open(os.path.join(w, "rc", name)).read().split())
-    except (OSError, ValueError):
-        pass                                 # the job never wrote its code: counts as a failure
-    entry = {"name": name, "kind": "mirror-only" if name in mirror_only else "ci", "status": "pass" if rc == 0 else "fail",
-             "rc": rc, "seconds": secs}
-    if rc != 0:
-        try:
-            entry["log_tail"] = open(os.path.join(w, "logs", name + ".log"), errors="replace").read().splitlines()[-40:]
-        except OSError:
-            entry["log_tail"] = ["(no log)"]
-    jobs.append(entry)
-passed = all(j["status"] == "pass" for j in jobs)
-doc = {"format": "bt-mirror/1", "project": "ocw", "sha": sha, "complete": complete == "true", "passed": passed, "box": box,
-       "manifest_fingerprint": fp, "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "duration_s": int(dur),
-       "jobs": jobs, "github_only": github_only}
-dest = os.path.join(results, sha + ".json")
-tmp = dest + ".new"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(doc, f, indent=1)
-    f.write("\n")
-os.replace(tmp, dest)
-for j in jobs:
-    print("%s %-36s %4d s" % ("PASS" if j["status"] == "pass" else "FAIL", j["name"], j["seconds"]))
-    for l in j.get("log_tail", [])[-15:]:
-        print("    | " + l)
-for g in github_only:
-    print("SKIP %s (GitHub only: %s)" % (g["name"], g["reason"]))
-print("bt-mirror: %s in %d s; result %s" % ("ALL PASSED" if passed else "FAILED", int(dur), dest))
-sys.exit(0 if passed else 1)
-PY
+JOBS_LIST=$JOBS python3 "$SRC/tools/bt-mirror-result.py" "$W" "$SHA" "$BOX" "$DUR" "$COMPLETE" "$FP" "$RESULTS" "$RECIPE"
 rc=$?
-# the work folder holds clones and venvs; bt-run deletes it at exit. Left alone when run by hand: its logs are in $W/logs.
+# The work folder holds clones, venvs and the job logs. bt-run deletes it at exit; by hand, --clean deletes it here.
+echo "bt-mirror: work folder $W is $(du -sh "$W" | cut -f1)$([ "$CLEAN" = 1 ] || echo "; it holds the job logs (rerun with --clean to delete it at the end)")"
+if [ "$CLEAN" = 1 ]; then rm -rf "$W"; fi
 exit $rc
