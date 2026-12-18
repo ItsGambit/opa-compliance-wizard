@@ -918,7 +918,51 @@ class Backups(object):
                 "real_check_due": self._full_check_due(now), "updater": self.updater_state(),
                 "refresh_command": "sudo bash get-ocw.sh --refresh-updater --version %s" % (self.ctx.version or ""),
                 "version": self.ctx.version, "paused": self._paused_view(v), "last_run_info": failure_info(st["last_run"], st["schedule"]["on"]),
+                "blocked": self._blocked(v), "next_at": self._next_at(now),
+                "recent_changes": [{"kind": c["kind"], "at": _iso(c["at"]), "by": _actor(c["by"]), "serial": c.get("serial"),
+                                    "fingerprint_groups": group4(c["fingerprint"][:16]) if c.get("fingerprint") else None, "folder": c.get("folder"),
+                                    "from": c.get("from"), "to": c.get("to")}
+                                   for c in st["changes"] if now - c["at"] <= CHANGE_SHOW_S][-5:],
                 "schedule_never_on": bool(not st["schedule"]["on"] and not st["schedule_off"] and any(k["state"] == "checked" for k in keys))}
+
+    BLOCKED_HINTS = {
+        "updater_old": "Refresh this server's updater first (see Add a backup key).",
+        "no_updater": "This server has no updater, so backups can't be managed here.",
+        "key_file": "Backups are paused until the key file is fixed (see the red note above).",
+        "pq": "Backups are paused until the cryptography library is reinstalled (see the red note above).",
+    }
+
+    def _blocked(self, v):
+        """R3 design M1: ONE reason why the controls are unavailable, sent by the server, used for every disabled control and its hint (null when
+        nothing blocks)."""
+        reason = None
+        if not v.ok:
+            ust = self.updater_state()
+            if v.reason == "missing" and ust == "old":
+                reason = "updater_old"
+            elif v.reason == "missing" and ust == "none":
+                reason = "no_updater"
+            elif v.reason != "missing":
+                reason = "key_file"
+        else:
+            try:
+                age_lite.probe()
+            except age_lite.PQUnavailable:
+                reason = "pq"
+            except Exception:       # noqa: BLE001
+                reason = None
+        return {"reason": reason, "hint": self.BLOCKED_HINTS[reason]} if reason else None
+
+    def _next_at(self, now):
+        st = self.state()
+        if not st["schedule"]["on"]:
+            return None
+        hh, mm = (int(x) for x in st["schedule"]["time"].split(":"))
+        d = datetime.fromtimestamp(now, timezone.utc)
+        nxt = d.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if nxt <= d:
+            nxt += timedelta(days=1)
+        return nxt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def _paused_view(self, v):
         if not v.ok and v.reason != "missing":
@@ -928,7 +972,7 @@ class Backups(object):
                 age_lite.probe()
                 return None
             except age_lite.PQUnavailable:
-                reading, todo, command = PQ_PAUSE
+                reading, todo, command = pq_pause(self.ctx.version)
             except Exception:       # noqa: BLE001
                 return None
             if not v.ok:
@@ -954,7 +998,7 @@ class Backups(object):
             head = key.split(".")[0]
             label = {"setup": "Backups", "state": "Backup settings file", "file": "Backup key file", "pq": "Backup encryption library", "last": "Last backup", "failed": "Last backup", "waiting": "Backup key check",
                      "missed": "Backup schedule", "schedule_off": "Backup schedule", "no_channel": "Backup notice", "no_notice": "Backup notice", "one_key": "Backup keys", "changed": "Backup keys changed",
-                     "keep_lowered": "Backups kept", "schedule_never": "Backup schedule", "stale": "Backup schedule", "skipped": "Last backup", "staging": "Restore staging folder", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
+                     "keep_lowered": "Backups kept", "schedule_never": "Backup schedule", "stale": "Backup schedule", "skipped": "Last scheduled start", "staging": "Restore staging folder", "real_check": "Backup read check", "restore_test": "Restore test"}.get(head, "Backups")
             out.append({"key": "%s.%s" % (K, key), "label": label, "state": state, "reading": reading, "what_to_do": todo})
         if st["state_lost"]:
             sl = st["state_lost"]
@@ -974,7 +1018,7 @@ class Backups(object):
         try:
             age_lite.probe()
         except age_lite.PQUnavailable:
-            add("pq", "critical", PQ_PAUSE[0], PQ_PAUSE[1])
+            add("pq", "critical", pq_pause(self.ctx.version)[0], pq_pause(self.ctx.version)[1])
         usable = [k for k in v.keys if k["usable"]]
         checked = [k for k in usable if self.is_checked(k)]
         waiting = [k for k in usable if not self.is_checked(k)]
@@ -988,8 +1032,17 @@ class Backups(object):
             add("failed", "warning", fi["reading"] + prev, fi["todo"])
         elif ls:
             nxt = self._next_run_text(now)
-            add("last", "ok", "Last encrypted backup %s (%s), encrypted to %d of %d keys.%s" % (_health_time(ls["at"]), human(ls["bytes"]), ls.get("keys_used", len(checked)),
-                                                                                           ls.get("keys_listed", len(v.keys)), nxt))
+            kl = ls.get("keys_listed", len(v.keys))
+            ku = ls.get("keys_used", len(checked))
+            last_ok_t = _parse(ls["at"])
+            stale = bool(not st["schedule"]["on"] and last_ok_t and now - last_ok_t > STALE_OFF_S)
+            if stale:
+                # R3 design M7: the last-backup row itself carries the warning, so a green row is never beside the same warning
+                add("last", "warning", "Last encrypted backup %s (%s, %d days ago), encrypted to %d of %d %s. Scheduled backups are off." % (
+                    _health_time(ls["at"]), human(ls["bytes"]), int((now - last_ok_t) // 86400), ku, kl, "key" if kl == 1 else "keys"),
+                    "Choose Back up now, or turn the schedule on, in Settings > Backups.")
+            else:
+                add("last", "ok", "Last encrypted backup %s (%s), encrypted to %d of %d %s.%s" % (_health_time(ls["at"]), human(ls["bytes"]), ku, kl, "key" if kl == 1 else "keys", nxt))
         elif checked:
             add("last", "warning", "Backup keys are set up, but no backup has been made yet.", "Turn the schedule on, or choose Back up now, in Settings > Backups.")
         if fi and fi["kind"] == "skipped":
@@ -998,12 +1051,17 @@ class Backups(object):
             add("schedule_never", "warning", "Scheduled backups are not turned on. No backup is made unless someone chooses Back up now.", "Turn the schedule on in Settings > Backups.")
         if os.path.isdir(ctx_dir := self.ctx.data_dir):
             try:
-                stg = sorted(n for n in os.listdir(ctx_dir) if n.startswith("restore-staging-"))
+                stg_all = sorted(n for n in os.listdir(ctx_dir) if n.startswith("restore-staging-"))
             except OSError:
-                stg = []
+                stg_all = []
+            stg = [n for n in stg_all if backup_format.STAGING_NAME_RE.fullmatch(n)]            # R3 M2: only the name this tool makes is ever put in a command
             if stg:
-                add("staging", "warning", "A restore staging folder is still on this server (%s). It holds a plain copy of the archive, the keyring and this server's settings." % stg[0],
-                    "Finish the restore and run its last printed step, or remove the folder: sudo rm -rf %s" % os.path.join(ctx_dir, stg[0]))
+                import shlex
+                add("staging", "warning", "A restore staging folder is still on this server (%s). It holds a plain, unencrypted copy of the archive, the keyring and this server's settings." % stg[0],
+                    "If the restore is finished or abandoned, remove it on the server:\nsudo rm -rf %s" % shlex.quote(os.path.join(ctx_dir, stg[0])))
+            elif stg_all:
+                add("staging", "warning", "A folder whose name starts with restore-staging- is in the data folder. It may hold a plain copy of a backup.",
+                    "Look at the data folder on the server and remove it if the restore is finished. No command is suggested because its name is not one this tool makes.")
         for k in waiting:
             add("waiting.%s" % k["fingerprint"][:8], "warning", "A key is waiting for its check: %s... Backups don't use it yet." % group4(k["fingerprint"][:16]),
                 "Run the check in Settings > Backups.")
@@ -1014,11 +1072,8 @@ class Backups(object):
         else:
             if st["schedule_off"]:
                 so = st["schedule_off"]
-                add("schedule_off", "warning", "Scheduled backups are off (turned off by %s on %s). The kept backups stay." % (so["by"], _health_time(so["at"])),
+                add("schedule_off", "warning", "Scheduled backups are off (turned off by %s on %s). The kept backups stay." % (_actor(so["by"]), _health_time(so["at"])),
                     "Turn the schedule on in Settings > Backups.")
-            last_ok = _parse(ls["at"]) if ls else None
-            if last_ok and now - last_ok > STALE_OFF_S:
-                add("stale", "warning", "The last good backup is more than 7 days old and scheduled backups are off.", "Choose Back up now, or turn the schedule on, in Settings > Backups.")
         if not self.ctx.channels():
             add("no_channel", "warning", "No alert channel is set up, so no record of each backup's sha256 leaves this server.", "Add a channel in Settings > Alerting.")
         for ch in ("webhook", "email"):
@@ -1034,11 +1089,11 @@ class Backups(object):
             ver = "key file version %s" % c["serial"]
             check = "If you didn't expect this, check the key history on the server: sudo ocw-updater backup-key list"
             if c["kind"] == "added":
-                add("changed.added.%s" % int(c["at"]), "warning", "Backup key added on the server by %s on %s (%s): %s..." % (c["by"], when, ver, group4(c["fingerprint"][:16])), check)
+                add("changed.added.%s" % int(c["at"]), "warning", "Backup key added on the server by %s on %s (%s): %s..." % (_actor(c["by"]), when, ver, group4(c["fingerprint"][:16])), check)
             elif c["kind"] == "removed":
-                add("changed.removed.%s" % int(c["at"]), "warning", "Backup key removed on the server by %s on %s (%s): %s..." % (c["by"], when, ver, group4(c["fingerprint"][:16])), check)
+                add("changed.removed.%s" % int(c["at"]), "warning", "Backup key removed on the server by %s on %s (%s): %s..." % (_actor(c["by"]), when, ver, group4(c["fingerprint"][:16])), check)
             elif c["kind"] == "folder":
-                add("changed.folder.%s" % int(c["at"]), "warning", "Backup folder changed on the server by %s on %s (%s)%s." % (c["by"], when, ver, (" to a folder named %s" % c["folder"]) if c.get("folder") else ""), check)
+                add("changed.folder.%s" % int(c["at"]), "warning", "Backup folder changed on the server by %s on %s (%s)%s." % (_actor(c["by"]), when, ver, (" to a folder named %s" % c["folder"]) if c.get("folder") else ""), check)
             elif c["kind"] == "keep_lowered":
                 add("keep_lowered.%s" % int(c["at"]), "warning", "The number of kept backups was lowered on the server from %d to %d on %s." % (c["from"], c["to"], when), check)
         if self._full_check_due(now):
@@ -1050,15 +1105,8 @@ class Backups(object):
         return out
 
     def _next_run_text(self, now):
-        st = self.state()
-        if not st["schedule"]["on"]:
-            return ""
-        hh, mm = (int(x) for x in st["schedule"]["time"].split(":"))
-        d = datetime.fromtimestamp(now, timezone.utc)
-        nxt = d.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if nxt <= d:
-            nxt += timedelta(days=1)
-        return " Next %s." % nxt.strftime("%Y-%m-%d %H:%M UTC")
+        nxt = self._next_at(now)
+        return (" Next %s." % _health_time(nxt)) if nxt else ""        # R3 design M3: the same form as every other time on the page
 
     def cover_sheet(self):
         """The cover sheet's "Encrypted backups" row and the manifest's additive `backup` object (cached; nothing probed)."""
@@ -1083,6 +1131,13 @@ def _day_of(name):
     return "%s-%s-%s" % m.groups() if m else name
 
 
+def _actor(by):
+    """Who did it, for System health and the diagnostics file (R3 design M8): a `cli:<login>` actor is an operating-system login on the server, which the
+    diagnostics redactor does not know, so it is never shown; the page says what the person did instead."""
+    by = str(by or "")
+    return "an administrator on the server" if by.startswith("cli:") or not by else by
+
+
 def _health_time(iso):
     """A time for System health, formatted the way the page's other dates are ("Dec 17, 2026, 18:25 UTC", no seconds), with no-break spaces so it
     never wraps in the middle of a date (design M5)."""
@@ -1093,8 +1148,11 @@ def _health_time(iso):
     return "%s\u00a0%d,\u00a0%d,\u00a0%02d:%02d\u00a0UTC" % (d.strftime("%b"), d.day, d.year, d.hour, d.minute)
 
 
-PQ_PAUSE = ("This server's cryptography library can't make post-quantum backups. Backups are paused. Nothing was written.",
-            "Reinstall from the release (it installs the library from its hashed wheels); see the hosting guide.", None)
+def pq_pause(version):
+    """R3 design M9: the reinstall command, not a description of it."""
+    return ("This server's cryptography library can't make post-quantum backups. Backups are paused. Nothing was written.",
+            "Reinstall OCW from the release to put back the library it ships with. In the folder where you keep get-ocw.sh (or download it again from the release), run:\n"
+            "sudo bash get-ocw.sh --version %s --reinstall" % (version or "X.Y.Z"), None)
 FAIL_TODO = {
     "no_space": "Free space in the backup folder, or lower how many are kept on the server (sudo ocw-updater backup keep N), then choose Back up now.",
     "destination": "Check the backup folder on the server with: sudo ocw-updater backup-key list",
@@ -1109,8 +1167,13 @@ FAIL_TODO_DEFAULT = "Open the failure in Settings > Backups, then choose Back up
 def paused_info(v):
     """(reading, todo, command) for a key file the app refuses: ONE source for Settings > Backups and System health (design M1)."""
     if v.reason in ("serial_rollback", "set_changed_same_serial"):
-        return ("The backup key file went back to an older version. Backups are paused, and nothing is pruned.",
-                "Check the key history on the server, then acknowledge it:", "sudo ocw-updater backup-key list --ack-serial")
+        # R3 design H2: two steps (list, then acknowledge) and a stop condition. The commands sit on lines of their own; both screens show them as copyable code.
+        return ("The backup key file went back to an older version. Backups are paused, and nothing is pruned. This can happen when the server is restored from an old snapshot, "
+                "or when someone puts back an old copy of the file.",
+                "1. List the keys in the file now:\nsudo ocw-updater backup-key list\n"
+                "2. Check that you know every key listed, and that none of them is one you removed on purpose. Only then acknowledge the file (you type ACK at the terminal):\n"
+                "sudo ocw-updater backup-key list --ack-serial\n"
+                "If a key isn't yours, don't acknowledge. Remove it first (see An exposed key in the hosting guide).", None)
     if v.reason in ("writable", "ancestor_writable", "ancestor_not_root", "not_root_owned", "symlink"):
         reading = "The backup key file, or a folder above it, can be changed by accounts other than root. Backups are paused."
     else:
@@ -1126,9 +1189,9 @@ def failure_info(lr, schedule_on):
     when = _health_time(lr.get("at"))
     if lr.get("skipped"):
         again = "It runs at the next scheduled time, or choose Back up now." if schedule_on else "Choose Back up now to run it."
-        return {"kind": "skipped", "reading": "The backup at %s didn't start because %s. %s" % (when, lr.get("detail") or "something else was running", again), "todo": None}
-    why = REASONS.get(lr.get("reason"), lr.get("text") or "it did not finish")
-    return {"kind": "failed", "reading": "Last backup failed at %s: %s." % (when, why), "todo": FAIL_TODO.get(lr.get("reason"), FAIL_TODO_DEFAULT)}
+        return {"kind": "skipped", "reading": "The backup at %s didn't start because %s. %s" % (when, (lr.get("detail") or "something else was running").replace(" is running", " was running"), again), "todo": None, "at": lr.get("at"), "detail": (lr.get("detail") or "something else was running").replace(" is running", " was running"), "again": again}
+    why = (backup_format.printable(lr.get("text"), 200) if lr.get("reason") == "member_refused" and lr.get("text") else None) or REASONS.get(lr.get("reason"), lr.get("text") or "it did not finish")
+    return {"kind": "failed", "reading": "Last backup failed at %s: %s." % (when, why), "todo": FAIL_TODO.get(lr.get("reason"), FAIL_TODO_DEFAULT), "at": lr.get("at"), "why": why}
 
 
 def _utc_text(iso):

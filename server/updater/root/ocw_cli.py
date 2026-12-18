@@ -1256,6 +1256,18 @@ def _bk_read_text_arg(a):
     return a.recipient
 
 
+def _print_key_list(store, cur, state):
+    print("Backup key file: %s  (serial %d, changed %s by %s)" % (store.path, cur["serial"], cur.get("changed_at") or "never", cur.get("changed_by") or "-"))
+    print("Backup folder:   %s" % cur["destination"])
+    print("Backups kept:    the newest %s days (the newest backup of each UTC day)" % cur["retention"].get("keep"))
+    checked = set((state or {}).get("checked") or []) if isinstance(state, dict) else set()
+    if not cur["keys"]:
+        print("No backup keys yet. Add one with: sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'")
+    for k in cur["keys"]:
+        st = "checked in the app" if k["fingerprint"] in checked else ("not checked" if state is not None else "not checked (the app's state is not readable)")
+        print("- %s\n  fingerprint %s\n  added by %s on %s (serial %s), %s" % (k["label"], bk.fingerprint_groups(k["fingerprint"]), k["added_by"], k["added_at"], k["add_serial"], st))
+
+
 def cmd_backup_key(a, cfg, host):
     store = _bk_store(cfg)
     try:
@@ -1267,7 +1279,15 @@ def cmd_backup_key(a, cfg, host):
     if a.bk_cmd == "list" and getattr(a, "ack_serial", False):
         # 5.72.0: after the application paused backups because the file went back to an older version. Writes a new, higher serial (the
         # history keeps a line saying who acknowledged) so the application accepts the file again.
+        # R3 design H2: the keys are listed first and a person types ACK at a terminal, like ADD and REMOVE: an old file can bring back a key that
+        # was removed because it was exposed, so acknowledging is never one blind command.
         if not _need_root(cfg):
+            return EXIT_REFUSED
+        _print_key_list(store, cur, state)
+        print("\nThis is the key file as it is now. Acknowledge it only if you know every key above and none of them is one you removed on purpose.\n"
+              "If a key is not yours, do not acknowledge: remove it first (docs/hosting.md, An exposed key).")
+        if not _confirm_from_terminal("Type ACK to continue: ", "ACK"):
+            print("Nothing was changed.", file=sys.stderr)
             return EXIT_REFUSED
         actor = bk.actor_fields()
         def go_ack():
@@ -1281,15 +1301,7 @@ def cmd_backup_key(a, cfg, host):
             print(json.dumps({"serial": cur["serial"], "destination": cur["destination"], "keep": cur["retention"].get("keep"),
                               "keys": [{k: v for k, v in key.items() if k != "recipient"} for key in cur["keys"]]}, indent=1))
             return EXIT_OK
-        print("Backup key file: %s  (serial %d, changed %s by %s)" % (store.path, cur["serial"], cur.get("changed_at") or "never", cur.get("changed_by") or "-"))
-        print("Backup folder:   %s" % cur["destination"])
-        print("Backups kept:    the newest %s days (the newest backup of each UTC day)" % cur["retention"].get("keep"))
-        checked = set((state or {}).get("checked") or []) if isinstance(state, dict) else set()
-        if not cur["keys"]:
-            print("No backup keys yet. Add one with: sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'")
-        for k in cur["keys"]:
-            st = "checked in the app" if k["fingerprint"] in checked else ("not checked" if state is not None else "not checked (the app's state is not readable)")
-            print("- %s\n  fingerprint %s\n  added by %s on %s (serial %s), %s" % (k["label"], bk.fingerprint_groups(k["fingerprint"]), k["added_by"], k["added_at"], k["add_serial"], st))
+        _print_key_list(store, cur, state)
         return EXIT_OK
     if not _need_root(cfg):
         return EXIT_REFUSED
@@ -1522,11 +1534,11 @@ def cmd_restore_prepare(a, cfg, host):
             # R2 M5: what the application account's child prints reaches root's terminal only as plain text. A line that looks like the result marker is
             # held back; only the LAST line of the output can be the result, and only the named fields, as short plain strings, are used.
             if not lines[-1].startswith("RESULT "):
-                sys.stdout.write(_plain(lines[-1], 8000) + "\n")      # the printed `sudo sh -c '...'` steps are over 400 characters: a cut line is a broken command (G9-real)
+                sys.stdout.write((_plain(lines[-1], 8000) if len(lines[-1]) <= 8000 else "(a line of this output was too long to show; nothing was run)") + "\n")      # the printed `sudo sh -c '...'` steps are over 400 characters: a cut line is a broken command (G9-real)
                 sys.stdout.flush()
         err = p.stderr.read(65536).decode("utf-8", "replace")
         p.wait()
-        for eline in err.splitlines()[:40]:
+        for eline in [x for x in err.split("\n") if x][:40]:      # R3 M1: split on the line feed only, so a text from the backup cannot become several lines
             sys.stderr.write(_plain(eline, 400) + "\n")
             m = re.match(r"refused at ([a-z_]{1,20}):", eline)
             if m and "step" not in refusal:

@@ -83,10 +83,14 @@ class _Chunks(object):
 
 
 def _mkstaging(data_dir, now):
+    import shlex
     existing = sorted(n for n in os.listdir(data_dir) if n.startswith(STAGING_PREFIX))
     if existing:
-        raise Refused("staging", "A staging folder from an earlier run is still there: %s. Check it or remove it (`sudo rm -rf %s`), then run this again."
-                      % (existing[0], os.path.join(data_dir, existing[0])))
+        if bf.STAGING_NAME_RE.fullmatch(existing[0]):
+            raise Refused("staging", "A staging folder from an earlier run is still there: %s. Check it or remove it (sudo rm -rf %s), then run this again."
+                          % (existing[0], shlex.quote(os.path.join(data_dir, existing[0]))))
+        raise Refused("staging", "A folder whose name starts with %s is in the data folder and its name is not one this tool makes, so no command is suggested for it. "
+                                 "Look at the data folder yourself, then run this again." % STAGING_PREFIX)
     path = os.path.join(data_dir, STAGING_PREFIX + datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
     os.mkdir(path, 0o700)
     os.chmod(path, 0o700)
@@ -192,7 +196,8 @@ def check_manifest_fields(manifest):
 def check_members(got, manifest, check):
     """Every member's size and sha256 against the manifest, in both directions; the check file against the manifest."""
     if manifest.get("format") != FORMAT or check.get("format") != FORMAT:
-        raise Refused("manifest", "This backup has a format this version of OCW does not know (format %r)." % manifest.get("format"))
+        raise Refused("manifest", "This backup has a format this version of OCW does not know (format %s)." % printable(manifest.get("format"), 30))
+    check_manifest_fields(manifest)               # R3 M1: the fields are pattern-checked BEFORE any message uses them
     sv = manifest.get("schema_version")
     if sv is None or type(sv) is not int:
         raise Refused("schema", "This backup's manifest does not record the archive's schema version (it was made by a build before 5.72.0 was finished), so OCW can't tell "
@@ -200,7 +205,6 @@ def check_members(got, manifest, check):
     if sv > schema_max():
         need = manifest.get("ocw_version") or "the release that made it"
         raise Refused("schema", "This backup's archive is at schema %d, newer than this install's %d. Restore into OCW %s or newer." % (sv, schema_max(), need))
-    check_manifest_fields(manifest)
     listed = manifest.get("members")
     if not isinstance(listed, list):
         raise Refused("manifest", "The manifest has no list of files.")
@@ -212,11 +216,11 @@ def check_members(got, manifest, check):
     have = {n: v for n, v in got.items() if n != MANIFEST_NAME}
     for n in sorted(set(want) | set(have)):
         if n not in have:
-            raise Refused("members", "The manifest lists %s but the backup does not hold it." % n)
+            raise Refused("members", "The manifest lists a file the backup does not hold (%s)." % printable(n, 60))
         if n not in want:
-            raise Refused("members", "The backup holds %s, which the manifest does not list." % n)
+            raise Refused("members", "The backup holds a file the manifest does not list (%s)." % printable(n, 60))
         if have[n][0] != want[n].get("bytes") or have[n][1] != want[n].get("sha256"):
-            raise Refused("members", "%s does not match the manifest (size or sha256)." % n)
+            raise Refused("members", "%s does not match the manifest (size or sha256)." % printable(n, 60))
     for key in ("recipient_fingerprints", "stanzas"):
         if check.get(key) != manifest.get(key):
             raise Refused("manifest", "backup-check.json and the manifest disagree about %s." % key)
@@ -232,9 +236,9 @@ def check_database(staging, manifest):
         try:
             rows = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
         except sqlite3.DatabaseError as exc:
-            raise Refused("integrity", "The staged archive can't be read as a database (%s)." % exc)
+            raise Refused("integrity", "The staged archive can't be read as a database (%s)." % printable(exc, 80))
         if rows != ["ok"]:
-            raise Refused("integrity", "PRAGMA integrity_check on the staged archive did not say ok: %s" % "; ".join(str(r) for r in rows[:3]))
+            raise Refused("integrity", "PRAGMA integrity_check on the staged archive did not say ok: %s" % printable("; ".join(str(r) for r in rows[:3]), 200))
         kinds = {r[0]: r[1] for r in conn.execute("SELECT name, type FROM sqlite_master WHERE name IN ('schema_migrations', 'chain_heads')")}
         if kinds.get("schema_migrations") != "table":
             raise Refused("schema", "The staged archive has no schema record.")
@@ -560,8 +564,12 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
                 raise Refused("manifest", "The file has %d key stanzas but the manifest says %r." % (stanzas_seen, printable(manifest.get("stanzas"), 20)))
             schema, heads = check_database(staging, manifest)
             keyrings, keyrings_other = check_keyring(staging)
-            with open(os.path.join(staging, "settings", "restore.env"), "r", encoding="utf-8", errors="replace") as fh:
-                merged, taken, differ, env_refused = merge_env(current_env, fh.read(1 << 20))
+            try:
+                with open(os.path.join(staging, "settings", "restore.env"), "r", encoding="utf-8", errors="replace") as fh:
+                    settings_text = fh.read(1 << 20)
+            except OSError:
+                raise Refused("members", "The backup holds no settings file, so a restore could not set this server's settings from it.")      # R3 L3: a refusal, not a traceback
+            merged, taken, differ, env_refused = merge_env(current_env, settings_text)
             unlock = test_unlock_keyring(staging, dict((k, v) for k, v in parse_env(merged) if k).get("KEYRING_UNLOCK_PASSWORD"))
             fd = os.open(os.path.join(staging, "merged.env"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -607,32 +615,45 @@ def discover_services(run=None):
 
 def step_commands(result, data_dir, user, group, env_file=DEFAULT_ENV_FILE, home=None, services=None, stamp=None):
     """The restore as a list of (title, [shell command, ...]). Each command is one line that runs as printed in the operator's shell: the
-    work is a `sudo sh -c '...'` with every path quoted and set as a variable first, so no glob is expanded by a shell that can't list the
-    folder. Only the files the restore replaces are moved aside, each kept beside its place with `.before-restore-<time>`."""
+    work is a `sh -c '...'` with every path quoted and set as a variable first, so no glob is expanded by a shell that can't list the
+    folder. Only the files the restore replaces are moved aside, each kept beside its place with `.before-restore-<time>`.
+
+    R3 H1: root never acts inside a folder the application account owns (the data folder, the staging folder, the keyring folder, merged.env):
+    the account could swap a name there for a link between the check and the paste, and a root `chown`, `cp` or `install` follows it. Those steps
+    run as the account (`sudo -u <account>`), with plain `mv`, `cp` and `install -m` and no `-o`, `-g` or `--reference`. Root acts only where
+    root owns the folder: the settings file's kept copy in /etc."""
     import shlex
     stamp = stamp or result["prepared_at"].replace("-", "").replace(":", "")
     home = home or os.path.expanduser("~")
-    v = {"T": stamp, "D": data_dir, "S": result["staging"], "K": os.path.join(home, ".local", "share", "keyrings"), "U": user, "G": group, "E": env_file,
+    v = {"T": stamp, "D": data_dir, "S": result["staging"], "K": os.path.join(home, ".local", "share", "keyrings"), "E": env_file,
          "M": os.path.join(result["staging"], "merged.env")}
     assign = "; ".join("%s=%s" % (k, shlex.quote(x)) for k, x in v.items())
 
-    def root(body):
-        return "sudo sh -c " + shlex.quote("set -e; %s; %s" % (assign, body))
+    def sh(body):
+        return "sh -c " + shlex.quote("set -e; %s; %s" % (assign, body))
+
+    def as_app(body):
+        return "sudo -u %s %s" % (shlex.quote(user), sh(body))
+
+    def as_root(body):
+        return "sudo " + sh(body)
     svc = services or ["opa-compliance-wizard", "opa-auth-gate"]
-    port = result.get("backend_port") or "8766"
+    port = result.get("backend_port")
+    port = port if isinstance(port, str) and bf.env_value_ok("OPA_BACKEND_PORT", port) else "8766"      # R3 M2: only a valid port reaches the command
     aside = ('for f in "$D/audit_store.db" "$D/audit_store.db-wal" "$D/audit_store.db-shm"; do if [ -e "$f" ]; then mv "$f" "$f.before-restore-$T"; fi; done; '
              'for f in "$S"/data/*; do b=$(basename "$f"); if [ -e "$D/$b" ]; then mv "$D/$b" "$D/$b.before-restore-$T"; fi; done; '
              'for f in "$K"/*; do if [ -e "$f" ]; then mv "$f" "$f.before-restore-$T"; fi; done')
-    copyin = ('install -o "$U" -g "$G" -m 0600 "$S/archive/audit_store.db" "$D/audit_store.db"; '
-              'for f in "$S"/data/*; do install -o "$U" -g "$G" -m 0600 "$f" "$D/$(basename "$f")"; done; '
-              'if [ -d "$S/keyring" ]; then cd "$S/keyring"; find . -type d -exec install -d -o "$U" -g "$G" -m 0700 "$K/{}" \\; ; '
-              'find . -type f -exec install -o "$U" -g "$G" -m 0600 "{}" "$K/{}" \\; ; fi')
-    settings = 'chown --reference="$E" "$M"; chmod --reference="$E" "$M"; cp -p "$E" "$E.before-restore-$T"; cp -p "$M" "$E"'
+    copyin = ('install -m 0600 "$S/archive/audit_store.db" "$D/audit_store.db"; '
+              'for f in "$S"/data/*; do install -m 0600 "$f" "$D/$(basename "$f")"; done; '
+              'if [ -d "$S/keyring" ]; then cd "$S/keyring"; find . -type d -exec install -d -m 0700 "$K/{}" \\; ; '
+              'find . -type f -exec install -m 0600 "{}" "$K/{}" \\; ; fi')
+    keep_settings = 'cp -p "$E" "$E.before-restore-$T"'                 # root: /etc is root's folder, so $E cannot be swapped for a link
+    put_settings = 'cat "$M" > "$E"'                                  # the account: it owns the file already; nothing is chowned
     return [
         ("Stop the services", ["sudo systemctl stop " + " ".join(reversed(svc))]),
-        ("Move the files this restore replaces aside (kept beside their place, with the time added to the name)", [root(aside)]),
-        ("Copy in the staged archive, data files and keyring, owned by %s with modes 0600 (files) and 0700 (folders)" % user, [root(copyin)]),
-        ("Put the merged settings in place (the old settings file is kept beside it)", [root(settings)]),
+        ("Move the files this restore replaces aside (kept beside their place, with the time added to the name; run as %s, which owns them)" % user, [as_app(aside)]),
+        ("Copy in the staged archive, data files and keyring (run as %s, so they are its own with modes 0600 for files and 0700 for folders)" % user, [as_app(copyin)]),
+        ("Put the merged settings in place (the old settings file is kept beside it)", [as_root(keep_settings), as_app(put_settings)]),
         ("If this server's address is not the one in the backup, set it now, before the start (replace THIS-SERVER-ADDRESS with this server's own address)",
          ["sudo sed -i 's|^DASHBOARD_ORIGIN=.*|DASHBOARD_ORIGIN=https://THIS-SERVER-ADDRESS|' " + shlex.quote(env_file)]),
         ("Start the services and check that the application answers", ["sudo systemctl start " + " ".join(svc),
@@ -641,8 +662,9 @@ def step_commands(result, data_dir, user, group, env_file=DEFAULT_ENV_FILE, home
          "its name, then open Settings > Backups and run the check for each key",
          ["sudo ocw-updater backup-key add --file KEYFILE --label LABEL", "sudo ocw-updater backup-key list"]),
         ("When the application works and each environment's integrity check passes, remove the staging folder and the files kept aside",
-         ["sudo rm -rf " + shlex.quote(result["staging"]),
-          root('rm -rf -- "$D"/*.before-restore-"$T" "$E.before-restore-$T" "$K"/*.before-restore-"$T"')]),
+         ["sudo -u %s rm -rf -- %s" % (shlex.quote(user), shlex.quote(result["staging"])),
+          as_app('rm -rf -- "$D"/*.before-restore-"$T" "$K"/*.before-restore-"$T"'),
+          as_root('rm -f -- "$E.before-restore-$T"')]),
     ]
 
 
@@ -720,7 +742,7 @@ def main(argv=None, out=None):
         res = prepare(data_dir=data_dir, env_file=a.env_file or os.environ.get("OCW_ENV_FILE") or DEFAULT_ENV_FILE, sha256=a.sha256,
                       from_tar=a.from_tar, enc_path=a.file, identity=identity, enc=enc)
     except Refused as exc:
-        print("refused at %s: %s" % (printable(exc.step, 30), exc.message), file=sys.stderr)
+        print("refused at %s: %s" % (printable(exc.step, 30), printable(exc.message, 600)), file=sys.stderr)      # R3 M1: one line, whatever the message holds
         print(("" if exc.step in ("staging", "arguments") else "The staging folder was removed. ") + "Nothing live was changed.", file=sys.stderr)
         return 2
     report(res, out)

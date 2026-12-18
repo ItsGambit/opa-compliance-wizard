@@ -15,6 +15,8 @@ import { PageHeader } from '../ui/PageHeader'
 import { Sparkline } from '../ui/Sparkline'
 import { StatusWord } from '../ui/StatusWord'
 import { StorageDetail } from './StorageDetail'
+import { TextWithCommands } from '../ui/CopyBlock'
+import { docsUrl } from '../../types/backups'
 
 const TREND_WORD = { rising: 'Rising', steady: 'Steady', falling: 'Falling' } as const
 
@@ -52,9 +54,13 @@ function ItemRow({ item }: { item: HealthItem }) {
           <div className="mt-1 text-[0.8125rem] font-medium text-text">At this rate the limit is reached in {approxDuration(item.projection_hours)}.</div>
         )}
         {showTodo && (
-          <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
+          isBackup
+            ? <div className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span><TextWithCommands text={item.what_to_do ?? ''} label={`Command for ${item.label}`} /></div>
+            : <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
-        {isBackup && item.state !== 'ok' && <a href="#/settings/backups" className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3">Open Settings &gt; Backups</a>}
+        {isBackup && item.state !== 'ok' && (item.key.endsWith('.staging')
+          ? <a href={docsUrl(undefined) + '#restore'} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3" aria-label={`Restore guide for ${item.label}`}>Restore guide</a>
+          : <a href="#/settings/backups" className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`Open Settings > Backups for ${item.label}`}>Open Settings &gt; Backups</a>)}
         {item.key === 'storage.encryption' && <StorageDetail />}
         {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline">View in Logs</a>}
       </TD>

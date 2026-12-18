@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ClipboardCopy, Clock } from 'lucide-react'
+import { Clock } from 'lucide-react'
 import { isStepUpRequired } from '../../api/client'
 import { confirmKeyCheck, fetchBackups, recordBackupCheck, requestKeyCheck, saveBackupChange } from '../../api/backups'
 import { toast } from '../../hooks/useToast'
@@ -9,8 +9,8 @@ import { actorText, BACKUP_FIXED_LINE, checkPastedKey, docsUrl, LABEL_RE, type B
 import { formatDateOnly, formatDateTimeZone } from '../../utils/format'
 import { beginStepUp } from '../../utils/stepUp'
 import { ErrorNotice } from '../ErrorNotice'
+import { CopyBlock, TextWithCommands } from '../ui/CopyBlock'
 import { Note } from '../ui/Note'
-import { SettingsRow } from '../ui/SettingsRow'
 
 const SIZE_UNITS = ['bytes', 'KB', 'MB', 'GB', 'TB']
 export function sizeText(n: number): string {
@@ -30,23 +30,18 @@ async function sha256Hex(text: string): Promise<string | null> {
   } catch { return null }
 }
 
-function groups4(hex: string): string { return hex.replace(/(.{4})(?=.)/g, '$1 ') }
-
-/** A command or value the person copies: text in a code block with a Copy button, so nothing has to be selected by hand. */
-function CopyBlock({ label, text }: { label: string; text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="mt-2">
-      <div className="flex items-start gap-2">
-        <pre role="group" aria-label={label} tabIndex={0} className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius-sm)] border border-border-input bg-bg-subtle p-2.5 text-[0.8125rem] text-text">{text}</pre>
-        <button type="button" className="btn-secondary btn-sm shrink-0 max-sm:min-h-11" aria-label={`Copy: ${label}`}
-          onClick={() => { void navigator.clipboard.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000) }, () => toast({ title: 'Could not copy', description: 'Select the text and copy it by hand.', variant: 'error' })) }}>
-          <ClipboardCopy size={14} aria-hidden="true" /> <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
-        </button>
-      </div>
-    </div>
-  )
+/** "02:00 UTC (6:00 PM PST)": a UTC time of day with the reader's local time beside it (R3 design M3). */
+function utcWithLocal(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  const now = new Date()
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h || 0, m || 0))
+  const local = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
+  return `${hhmm} UTC (${local})`
 }
+
+function daysAgo(iso: string): number { return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)) }
+
+function groups4(hex: string): string { return hex.replace(/(.{4})(?=.)/g, '$1 ') }
 
 const KEY_STATE_WORD = { waiting: 'Waiting for its check', checked: 'Checked', not_usable: 'Not usable' } as const
 
@@ -134,6 +129,18 @@ function KeyRow({ k, onChanged, onlyChecked }: { k: BackupKey; onChanged: () => 
   )
 }
 
+/** R3 design H1: a label stacked above its control at every width. SettingsRow switches to two columns on the VIEWPORT width (760 px), but this section
+ * is only about 330 px wide at 900 px (the sidebar and the settings list take the rest), so the control got 20 px. */
+function StackedField({ title, description, htmlFor, children }: { title: string; description?: ReactNode; htmlFor: string; children: ReactNode }) {
+  return (
+    <div className="border-b border-border-sub py-4 last:border-b-0">
+      <label htmlFor={htmlFor} className="block text-sm font-semibold text-text">{title}</label>
+      {description && <p className="mb-0 mt-1 text-[0.8125rem] leading-snug text-text-dim">{description}</p>}
+      <div className="mt-2 min-w-0">{children}</div>
+    </div>
+  )
+}
+
 function CommandBuilder({ view }: { view: BackupsView }) {
   const [pub, setPub] = useState('')
   const [label, setLabel] = useState('')
@@ -149,7 +156,7 @@ function CommandBuilder({ view }: { view: BackupsView }) {
   }, [pub, ready])
   const trimmed = pub.trim()
   return (
-    <details className="card p-5" open={view.keys.length === 0 || undefined}>
+    <details className="card p-5" open={(view.keys.length === 0 && !view.blocked) || undefined}>
       <summary className="cursor-pointer text-[0.9375rem] font-semibold text-text max-sm:py-3">Add a backup key</summary>
       {view.updater !== 'ready' && (
         <div className="mt-3"><Note tone="info">
@@ -163,14 +170,14 @@ function CommandBuilder({ view }: { view: BackupsView }) {
         On your own computer, make the key with age 1.4 or newer: <code>age-keygen -o backup-key.txt</code> (with age 1.3, add <code>-pq</code>; rage 0.13 or newer also works).
         Print its public half with <code>age-keygen -y backup-key.txt</code> and paste it here. Nothing you type here is saved.
       </p>
-      <SettingsRow title="Public key (starts with age1pq1)" htmlFor="bk-pub" description="Paste the whole line. It is about 1,960 characters long.">
+      <StackedField title="Public key (starts with age1pq1)" htmlFor="bk-pub" description="Paste the whole line. It is about 1,960 characters long.">
         <textarea id="bk-pub" rows={4} className="text-input w-full max-w-xl font-mono text-xs" value={pub} spellCheck={false} autoComplete="off" aria-describedby="bk-pub-problem" onChange={e => setPub(e.target.value)} />
         <p id="bk-pub-problem" aria-live="polite" className={`mt-1 text-[0.8125rem] ${pubProblem ? 'text-loss' : 'text-text-faint'}`}>{pubProblem ?? (trimmed ? `${trimmed.length} characters.` : '')}</p>
-      </SettingsRow>
-      <SettingsRow title="Label" htmlFor="bk-label" description="For example, Security team cabinet. Labels stay on the server and this page; they never go into alerts or backups.">
+      </StackedField>
+      <StackedField title="Label" htmlFor="bk-label" description="For example, Security team cabinet. Labels stay on the server and this page; they never go into alerts or backups.">
         <input id="bk-label" className="text-input w-full max-w-xl" value={label} maxLength={80} aria-describedby="bk-label-problem" onChange={e => setLabel(e.target.value)} />
         <p id="bk-label-problem" aria-live="polite" className={`mt-1 text-[0.8125rem] ${labelProblem ? 'text-loss' : 'text-text-faint'} empty:hidden`}>{labelProblem ?? (trimmed && !pubProblem && !label.trim() ? 'Add a label to build the command.' : '')}</p>
-      </SettingsRow>
+      </StackedField>
       {ready && (
         <div className="mt-2 max-w-[78ch]">
           <p className="m-0 text-sm font-semibold text-text">Recommended: copy the public half to the server as <code>key.pub</code>, then run</p>
@@ -303,6 +310,40 @@ function RealCheck({ view, onChanged }: { view: BackupsView; onChanged: () => vo
 /** Settings > Backups (5.72.0). Keys, the backup folder, deleting backups and lowering how many are kept are shown, never changed, here: they are
  * commands on the server. The page runs the two checks, builds the commands, and holds the step-up actions (schedule, Back up now, raise how many
  * are kept, the restore-drill record). Nothing on it downloads a backup. */
+function ChangeNote({ change }: { change: BackupsView['recent_changes'][number] }) {
+  const when = formatDateTimeZone(change.at)
+  const what = change.kind === 'added' ? `Backup key added on the server by ${actorText(change.by)} on ${when}${change.fingerprint_groups ? `: ${change.fingerprint_groups}…` : ''}.`
+    : change.kind === 'removed' ? `Backup key removed on the server by ${actorText(change.by)} on ${when}${change.fingerprint_groups ? `: ${change.fingerprint_groups}…` : ''}.`
+    : change.kind === 'folder' ? `Backup folder changed on the server by ${actorText(change.by)} on ${when}${change.folder ? ` to a folder named ${change.folder}` : ''}.`
+    : `The number of kept backups was lowered on the server from ${change.from} to ${change.to} on ${when}.`
+  return (
+    <Note tone="warn">
+      {what} If you didn't expect this, check the key history on the server:
+      <CopyBlock label="Command that lists the keys" text="sudo ocw-updater backup-key list" />
+    </Note>
+  )
+}
+
+/** R3 design M4: the status line carries the state's tone. A failure, a stale last backup or a schedule that was never turned on is a warning note; a
+ * healthy line stays plain. */
+function StatusNote({ data }: { data: BackupsView }) {
+  const last = data.last_success
+  const info = data.last_run_info
+  const next = data.schedule.on ? `Next: daily at ${utcWithLocal(data.schedule.time)}.` : ''
+  if (info?.kind === 'failed') {
+    return <Note tone="warn">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'} See Backups below.</Note>
+  }
+  if (!last) {
+    return <Note tone={data.schedule.on ? 'neutral' : 'warn'}>No backup has been made yet. {data.schedule.on ? next : data.schedule_never_on ? 'Scheduled backups are not turned on. Choose Back up now, or turn the schedule on.' : 'Scheduled backups are off. Choose Back up now, or turn the schedule on.'}</Note>
+  }
+  if (!data.schedule.on) {
+    const days = daysAgo(last.at)
+    if (days > 7) return <Note tone="warn">The last backup is {days} days old, and scheduled backups are off. Choose Back up now, or turn the schedule on.</Note>
+    return <Note tone={data.schedule_never_on ? 'warn' : 'neutral'}>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>. {data.schedule_never_on ? 'Scheduled backups are not turned on. No backup is made unless someone chooses Back up now.' : 'Scheduled backups are off.'}</Note>
+  }
+  return <Note tone="neutral">Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>. {next}</Note>
+}
+
 export function BackupsSection() {
   const queryClient = useQueryClient()
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({ queryKey: ['backups'], queryFn: fetchBackups, staleTime: 0, refetchInterval: q => (q.state.data?.running ? 5000 : false) })
@@ -335,9 +376,9 @@ export function BackupsSection() {
   if (isLoading) return <div className="py-4 text-xs text-text-faint">Loading…</div>
   if (isError || !data) return <ErrorNotice title="Could not load the backup settings" error={error} onRetry={() => void refetch()} retrying={isFetching} />
 
-  const paused = !!data.paused
-  const pausedHint = 'Backups are paused until the key file is fixed (see above).'
-  const recentChange = !!data.changed_at && Date.now() - new Date(data.changed_at).getTime() < 7 * 86400 * 1000
+  const blocked = data.blocked          // R3 design M1: the one reason the server gives for every unavailable control
+  const paused = !!blocked
+  const pausedHint = blocked?.hint ?? ''
   const keep = data.keep ?? 14
   const raiseTo = Number(keepTo)
   const raiseProblem = !keepTo ? 'Enter a number.' : !Number.isInteger(raiseTo) || raiseTo <= keep || raiseTo > 365 ? `Enter a whole number above ${keep}, at most 365.` : null
@@ -352,19 +393,23 @@ export function BackupsSection() {
       </Note>
       {data.paused && (
         <Note tone="bad" role="alert">
-          {data.paused.reading} {data.paused.todo}
+          <span className="block">{data.paused.reading}</span>
+          <span className="mt-1 block"><TextWithCommands text={data.paused.todo} label="Command that fixes it" /></span>
           {data.paused.command && <CopyBlock label="Command that fixes it" text={data.paused.command} />}
         </Note>
       )}
-      {recentChange && <Note tone="warn">Backup keys changed on the server {formatDateTimeZone(data.changed_at as string)} by {actorText(data.changed_by)} (key file version {data.serial}). If you didn't expect this, check the key history on the server: <code>sudo ocw-updater backup-key list</code></Note>}
-      {data.keys.length > 0 && <p className="m-0 text-[0.8125rem] text-text-dim">{last ? <>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>. </> : 'No backup has been made yet. '}{data.schedule.on ? `Next: daily at ${data.schedule.time} UTC.` : 'Scheduled backups are not turned on.'}</p>}
+      {data.keys.length > 0 && <StatusNote data={data} />}
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup keys</h3>
-        {data.keys.length === 0 ? (
+        {data.recent_changes.length > 0 && <div className="mt-2"><ChangeNote change={data.recent_changes[data.recent_changes.length - 1]} /></div>}
+        {data.keys.length === 0 && blocked?.reason === 'key_file' ? (
+          <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">The keys can't be shown while the key file is refused. Fix the file first (see the red note above).</p>
+        ) : data.keys.length === 0 ? (
           <div className="mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">
-            <p className="m-0"><strong className="text-text">No backup key yet.</strong> A backup key lets OCW encrypt backups that only its holders can open. Make one on your own computer, never on this server, then add its public half on the server with the command that Add a backup key builds for you.</p>
-            <p className="mb-0 mt-2"><a className="inline-flex items-center text-accent-text underline max-sm:min-h-11" href={`${docsUrl(data.version)}`}>How to make a key</a>: age 1.3.0 or newer (with the -pq option on 1.3) or rage 0.13.0 or newer, from the upstream download page, because most Linux packages are older.</p>
+            <p className="m-0"><strong className="text-text">No backup key yet.</strong> A backup key lets OCW encrypt backups that only its holders can open. Make one on your own computer, never on this server, then add its public half on the server.{data.updater === 'old' ? " First refresh this server's updater (the command is under Add a backup key)." : ' Add a backup key below builds the command.'}</p>
+            <p className="mb-0 mt-2"><a className="text-accent-text underline max-sm:inline-block max-sm:py-3" href={`${docsUrl(data.version)}`}>How to make a key (hosting guide)</a></p>
+            <p className="mb-0 mt-0 text-[0.8125rem]">Use age 1.3.0 or newer (with the -pq option on 1.3) or rage 0.13.0 or newer, from the upstream download page, because most Linux packages are older.</p>
           </div>
         ) : (
           <>
@@ -387,7 +432,7 @@ export function BackupsSection() {
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Schedule</h3>
         {data.schedule_off && !data.schedule.on && <div className="mt-2"><Note tone="warn">Scheduled backups are off (turned off by {data.schedule_off.by} on {formatDateOnly(data.schedule_off.at)}). The kept backups stay.</Note></div>}
-        {data.schedule_never_on && <div className="mt-2"><Note tone="warn">Scheduled backups are not turned on. No backup is made unless someone chooses Back up now. Turn the schedule on below.</Note></div>}
+        {data.schedule_never_on && !blocked && <div className="mt-2"><Note tone="warn">Scheduled backups are not turned on. No backup is made unless someone chooses Back up now.</Note></div>}
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="bk-time" className="block text-sm font-semibold text-text">Daily at (UTC)</label>
@@ -403,7 +448,7 @@ export function BackupsSection() {
               onClick={e => { if (checked.length === 0 || save.isPending || paused) e.preventDefault(); else save.mutate({ kind: 'schedule', on: true, time }) }}>Turn on</button>
           )}
         </div>
-        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${data.schedule.time} UTC.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? 'Scheduled backups have not been turned on.' : 'Scheduled backups are off.'}</p>
+        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${utcWithLocal(data.schedule.time)}.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? '' : 'Scheduled backups are off.'}</p>
       </div>
 
       <div className="card p-5">
@@ -446,8 +491,8 @@ export function BackupsSection() {
         <h3 className="text-[0.9375rem] font-semibold text-text">Kept backups</h3>
         <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Keeps the newest {keep} days of backups. The newest backup of each UTC day is that day's restore point; other backups made the same day are removed once they are 24 hours old. Back up now can run 3 times a day from this page.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button type="button" className="btn-secondary max-sm:min-h-11" aria-disabled={save.isPending || !data.ok} aria-describedby="bk-raise-hint" onClick={() => { if (save.isPending || !data.ok) return; setRaising(r => !r) }} aria-expanded={raising}>Raise…</button>
-          <span id="bk-raise-hint" className="text-xs text-text-faint">{!data.ok ? pausedHint : ''}</span>
+          <button type="button" className="btn-secondary max-sm:min-h-11" aria-disabled={save.isPending || paused} aria-describedby="bk-raise-hint" onClick={() => { if (save.isPending || paused) return; setRaising(r => !r) }} aria-expanded={raising}>Raise…</button>
+          <span id="bk-raise-hint" className="text-xs text-text-faint">{paused ? pausedHint : ''}</span>
         </div>
         {raising && (
           <form className="mt-3 flex flex-wrap items-end gap-2" noValidate onSubmit={e => { e.preventDefault(); if (!raiseProblem) save.mutate({ kind: 'keep_raise', keep: raiseTo }) }}>
@@ -466,14 +511,18 @@ export function BackupsSection() {
       <div className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-[0.9375rem] font-semibold text-text">Backups</h3>
-          <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || data.running || checked.length === 0 || !data.ok} aria-describedby="bk-run-hint"
-            onClick={e => { if (save.isPending || data.running || checked.length === 0 || !data.ok) { e.preventDefault(); return } save.mutate({ kind: 'run_now' }) }}>{data.running ? 'Backing up…' : 'Back up now'}</button>
+          <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || data.running || checked.length === 0 || paused} aria-describedby="bk-run-hint"
+            onClick={e => { if (save.isPending || data.running || checked.length === 0 || paused) { e.preventDefault(); return } save.mutate({ kind: 'run_now' }) }}>{data.running ? 'Backing up…' : 'Back up now'}</button>
         </div>
-        <p id="bk-run-hint" className="mb-0 mt-1 text-xs text-text-faint empty:hidden">{data.running ? 'A backup is running.' : !data.ok ? pausedHint : checked.length === 0 ? 'Back up now needs a checked key.' : ''}</p>
+        <p id="bk-run-hint" className="mb-0 mt-1 text-xs text-text-faint empty:hidden">{data.running ? 'A backup is running.' : paused ? pausedHint : checked.length === 0 ? 'Back up now needs a checked key.' : ''}</p>
         {data.last_run_info && (
           <div className="mt-2">
             <Note tone={data.last_run_info.kind === 'skipped' ? 'info' : 'warn'}>
-              {data.last_run_info.reading}{data.last_run_info.kind === 'failed' && last ? ` The previous one is from ${formatDateTimeZone(last.at)}.` : ''}
+              {data.last_run_info.kind === 'failed' && data.last_run_info.at
+                ? <>Last backup failed at {formatDateTimeZone(data.last_run_info.at)}: {data.last_run_info.why}.{last ? ` The previous one is from ${formatDateTimeZone(last.at)}.` : ''}</>
+                : data.last_run_info.kind === 'skipped' && data.last_run_info.at
+                  ? <>The backup at {formatDateTimeZone(data.last_run_info.at)} didn't start because {data.last_run_info.detail}. {data.last_run_info.again}</>
+                  : data.last_run_info.reading}
               {data.last_run_info.todo && <> {data.last_run_info.todo}</>}
             </Note>
           </div>

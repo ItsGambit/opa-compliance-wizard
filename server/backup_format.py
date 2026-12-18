@@ -107,6 +107,9 @@ def env_value_ok(name, value):
     return 1 <= int(value) <= 65535 if name == "OPA_BACKEND_PORT" else True
 
 
+STAGING_NAME_RE = re.compile(r"restore-staging-[0-9]{8}T[0-9]{6}Z")      # the one name restore-prepare makes (R3 M2): only this is ever put in a command
+
+
 # --- manifest fields (M5) -------------------------------------------------------------------------------------------
 TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 VERSION_RE = re.compile(r"[0-9A-Za-z.\-+]{1,40}")

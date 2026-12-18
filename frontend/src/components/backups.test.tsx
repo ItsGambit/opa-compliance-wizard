@@ -20,7 +20,7 @@ function view(over: Partial<BackupsView> = {}): BackupsView {
       { label: 'Offsite', fingerprint: FP2, fingerprint_groups: '', added_at: '2026-12-01T10:00:00Z', added_by: 'cli:admin', add_serial: 2, state: 'waiting', checked_at: null, unusable_reason: null, real_check: null, challenge_open: false },
     ],
     max_keys: 8, schedule: { on: false, time: '02:00' }, schedule_off: null, last_run: null, last_success: null, backups: [], restore_test: null, running: false,
-    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', version: '5.72.0', paused: null, last_run_info: null, schedule_never_on: false, ...over,
+    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', version: '5.72.0', blocked: null, next_at: null, recent_changes: [], paused: null, last_run_info: null, schedule_never_on: false, ...over,
   }
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(fetchBackups).mockResolvedValue(view()) })
@@ -130,17 +130,23 @@ describe('Settings > Backups', () => {
 })
 
 describe('R2 design fixes', () => {
-  const rollback = { reading: 'The backup key file went back to an older version. Backups are paused, and nothing is pruned.', todo: 'Check the key history on the server, then acknowledge it:', command: 'sudo ocw-updater backup-key list --ack-serial' }
+  const rollback = { reading: 'The backup key file went back to an older version. Backups are paused, and nothing is pruned.', todo: "1. List the keys in the file now:\nsudo ocw-updater backup-key list\n2. Check that you know every key listed. Only then acknowledge the file:\nsudo ocw-updater backup-key list --ack-serial\nIf a key isn't yours, don't acknowledge.", command: null }
+  const keyFileBlock = { reason: 'key_file' as const, hint: 'Backups are paused until the key file is fixed (see the red note above).' }
 
   it('M1/M2: a paused page shows the reason-specific command and its buttons are aria-disabled with a reason, not removed from the tab order', async () => {
-    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'serial_rollback', paused: rollback, keep: 14 }))
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'serial_rollback', paused: rollback, blocked: keyFileBlock, keep: 14 }))
     renderWithClient(<BackupsSection />)
-    expect(await screen.findByLabelText('Command that fixes it')).toBeTruthy()
-    expect(screen.getByLabelText('Command that fixes it').textContent).toBe('sudo ocw-updater backup-key list --ack-serial')
+    expect(await screen.findByLabelText('Command that fixes it 1')).toBeTruthy()
+    // R3 design H2: two commands in order (list, then acknowledge), each with its own Copy button, and the stop condition
+    expect(screen.getByLabelText('Command that fixes it 1').textContent).toBe('sudo ocw-updater backup-key list')
+    expect(screen.getByLabelText('Command that fixes it 2').textContent).toBe('sudo ocw-updater backup-key list --ack-serial')
+    expect(screen.getByLabelText('Copy: Command that fixes it 1')).toBeTruthy()
+    expect(screen.getByLabelText('Copy: Command that fixes it 2')).toBeTruthy()
+    expect(screen.getByText(/If a key isn't yours, don't acknowledge/)).toBeTruthy()
     const turnOn = screen.getByRole('button', { name: 'Turn on' })
     expect(turnOn.getAttribute('aria-disabled')).toBe('true')
     expect(turnOn.getAttribute('aria-describedby')).toBe('bk-sched-hint')
-    expect(document.getElementById('bk-sched-hint')?.textContent).toBe('Backups are paused until the key file is fixed (see above).')
+    expect(document.getElementById('bk-sched-hint')?.textContent).toBe('Backups are paused until the key file is fixed (see the red note above).')
     const run = screen.getByRole('button', { name: 'Back up now' })
     expect(run.getAttribute('aria-disabled')).toBe('true')
     expect(document.getElementById('bk-run-hint')?.textContent).toMatch(/paused until the key file is fixed/)
@@ -181,11 +187,12 @@ describe('R2 design fixes', () => {
   })
 
   it('L5/L8/L11: the actor reads as a person, the last-key sentence shows only for the last checked key, and a recent key change has a note', async () => {
-    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule: { on: true, time: '02:00' }, changed_at: new Date().toISOString() }))
+    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule: { on: true, time: '02:00' }, changed_at: new Date().toISOString(),
+      recent_changes: [{ kind: 'added', at: new Date().toISOString(), by: 'admin (on the server)', serial: 3, fingerprint_groups: 'b41e 47aa', folder: null, from: null, to: null }] }))
     renderWithClient(<BackupsSection />)
     expect((await screen.findAllByText(/Added on the server by admin \(on the server\)/)).length).toBe(2)
     expect(screen.queryByText(/cli:admin/)).toBeNull()
-    expect(screen.getByText(/Backup keys changed on the server/)).toBeTruthy()
+    expect(screen.getByText(/Backup key added on the server by admin \(on the server\)/)).toBeTruthy()
     fireEvent.click(screen.getAllByRole('button', { name: 'Remove…' })[0])
     expect((await screen.findByRole('alertdialog')).textContent).toMatch(/This is the last checked key and backups are scheduled/)
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
@@ -226,5 +233,63 @@ describe('notice switch and health rows (5.72.0)', () => {
     renderWithClient(<BackupsSection />)
     const summary = (await screen.findAllByText(/Quick check \(reads only the start\)/))[0]
     expect(summary.className).not.toMatch(/max-sm:flex/)   // display:flex on a summary removes its triangle
+  })
+})
+
+describe('R3 design fixes', () => {
+  const keyFile = { reason: 'key_file' as const, hint: 'Backups are paused until the key file is fixed (see the red note above).' }
+
+  it('M1: an old updater and a missing cryptography library each get their own reason, not the key file one', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'missing', keys: [], updater: 'old', blocked: { reason: 'updater_old', hint: "Refresh this server's updater first (see Add a backup key)." } }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByRole('button', { name: 'Back up now' })).toBeTruthy()
+    expect(document.getElementById('bk-run-hint')?.textContent).toBe("Refresh this server's updater first (see Add a backup key).")
+    expect(screen.getByRole('button', { name: 'Back up now' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('M1: a library that cannot make post-quantum backups disables Back up now (it was left enabled)', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: true, blocked: { reason: 'pq', hint: 'Backups are paused until the cryptography library is reinstalled (see the red note above).' } }))
+    renderWithClient(<BackupsSection />)
+    const run = await screen.findByRole('button', { name: 'Back up now' })
+    expect(run.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById('bk-run-hint')?.textContent).toMatch(/cryptography library/)
+  })
+
+  it('M10: a refused key file does not show "No backup key yet" or open the key form', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'writable', keys: [], blocked: keyFile }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/The keys can't be shown while the key file is refused/)).toBeTruthy()
+    expect(screen.queryByText(/No backup key yet/)).toBeNull()
+    expect((screen.getByText('Add a backup key').closest('details') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('M5: a fresh install with no key change events shows no "keys changed" note', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ keys: [], changed_at: new Date().toISOString(), recent_changes: [] }))
+    renderWithClient(<BackupsSection />)
+    await screen.findByText('Backup keys')
+    expect(screen.queryByText(/Backup keys changed/)).toBeNull()
+    expect(screen.queryByText(/If you didn't expect this/)).toBeNull()
+  })
+
+  it('M4: a failed, stale or never-on state is a warning note; a healthy line is not', async () => {
+    const old = new Date(Date.now() - 12 * 86400000).toISOString()
+    const lastSuccess = { at: old, name: 'x', bytes: 5, sha256: 'a'.repeat(64), keys_used: 1, keys_listed: 1 }
+    vi.mocked(fetchBackups).mockResolvedValue(view({ last_success: lastSuccess }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/The last backup is 12 days old, and scheduled backups are off/)).toBeTruthy()
+  })
+
+  it('M3: the schedule shows the UTC time with the local time beside it', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule: { on: true, time: '02:00' } }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/Scheduled backups are on: every day at 02:00 UTC \(/)).toBeTruthy()
+  })
+
+  it('H1: the key form stacks its labels above the fields, so no field depends on the viewport width', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ keys: [] }))
+    renderWithClient(<BackupsSection />)
+    const pub = await screen.findByLabelText(/Public key/)
+    expect(pub.closest('[class*="grid-cols"]')).toBeNull()
+    expect(pub.className).toMatch(/w-full/)
   })
 })

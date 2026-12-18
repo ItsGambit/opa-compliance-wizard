@@ -55,8 +55,14 @@ export interface BackupsView {
   version: string
   /** one source for Settings and System health: why backups are paused and the command that fixes it (design M1) */
   paused: { reading: string; todo: string; command: string | null } | null
+  /** R3 design M1: the one reason the controls are unavailable, with its hint; null when nothing blocks */
+  blocked: { reason: 'updater_old' | 'no_updater' | 'key_file' | 'pq'; hint: string } | null
+  /** R3 design M3: the next scheduled run as an ISO time, formatted on the page */
+  next_at: string | null
   /** the last attempt that did not make a backup: a failure, or a start that was deferred because something else was running (design M3) */
-  last_run_info: { kind: 'failed' | 'skipped'; reading: string; todo: string | null } | null
+  last_run_info: { kind: 'failed' | 'skipped'; reading: string; todo: string | null; at?: string; why?: string; detail?: string; again?: string } | null
+  /** key and folder changes made on the server in the last 7 days (R3 design M5) */
+  recent_changes: { kind: 'added' | 'removed' | 'folder' | 'keep_lowered'; at: string; by: string; serial: number | null; fingerprint_groups: string | null; folder: string | null; from: number | null; to: number | null }[]
   /** a key is checked, the schedule is off and was never turned off by anyone: it was never turned on (design H1) */
   schedule_never_on: boolean
 }
