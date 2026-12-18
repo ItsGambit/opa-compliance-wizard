@@ -183,8 +183,10 @@ function CommandBuilder({ view }: { view: BackupsView }) {
         <div className="mt-2 max-w-[78ch]">
           <p className="m-0 text-sm font-semibold text-text">Recommended: copy the public half to the server as <code>key.pub</code>, then run</p>
           <CopyBlock label="Command that reads the key from a file" text={`sudo ocw-updater backup-key add --file key.pub --label ${shellQuote(label.trim())}`} />
-          <p className="mb-0 mt-3 text-sm text-text">Or paste it in the command</p>
-          <CopyBlock label="Command that takes the key in the command line" text={`sudo ocw-updater backup-key add ${shellQuote(trimmed)} --label ${shellQuote(label.trim())}`} />
+          <details className="mt-3">
+            <summary className="cursor-pointer text-sm text-text max-sm:py-3">Or paste the key in the command</summary>
+            <CopyBlock breakAll label="Command that takes the key in the command line" text={`sudo ocw-updater backup-key add ${shellQuote(trimmed)} --label ${shellQuote(label.trim())}`} />
+          </details>
           <p className="mb-0 mt-3 text-[0.8125rem] text-text-dim">
             The server shows the key's fingerprint and asks you to type ADD. Compare it with the one you work out on the computer that holds the private key:
           </p>
