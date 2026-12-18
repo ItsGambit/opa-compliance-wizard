@@ -19,7 +19,9 @@ SRC=$(cd "$(dirname "$0")/.." && pwd -P)
 RECIPE="$SRC/tools/bt-recipes/mirror.toml"
 UVPY="${UV_PYTHON_INSTALL_DIR:-$HOME/.local/share/uv/python}"
 RESULTS="${BT_RESULTS:-$HOME/bt-results}/ocw"
-export OPA_REQUIRE_NGINX_TESTS=1 PATH="/usr/sbin:$PATH"   # nginx lives in /usr/sbin, which a non-login shell may not have
+export OPA_REQUIRE_NGINX_TESTS=1
+# nginx lives in /usr/sbin, which a non-login shell may not have. BT_EXTRA_PATH replaces that folder (empty: add nothing; tests use it).
+if [ -n "${BT_EXTRA_PATH-/usr/sbin}" ]; then PATH="${BT_EXTRA_PATH-/usr/sbin}:$PATH"; fi
 
 # toml_list <key>: the quoted strings of a one-per-line array in the recipe. toml_table <name>: "key<TAB>value" lines.
 toml_list() { awk -v k="$1" '$0 ~ "^"k" = \\[" {on=1; next} on && /^\]/ {exit} on {if (match($0, /"[^"]*"/)) print substr($0, RSTART+1, RLENGTH-2)}' "$RECIPE"; }

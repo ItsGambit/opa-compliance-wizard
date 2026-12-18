@@ -124,16 +124,40 @@ def test_script_plan_covers_every_job_and_names_github_only():
     assert "pip-audit-windows-3.12: GitHub only" in r.stdout
 
 
+def fake_bin(tmp_path, present):
+    """A PATH folder holding only the basic commands the script itself uses, plus the named tools (as stubs): the host's own
+    nginx, shellcheck, php or curl can neither help nor hurt the test."""
+    import shutil
+    d = tmp_path / "bin"
+    d.mkdir()
+    for name in ("awk", "sort", "tail", "tr", "head", "grep", "wc", "sed", "cat", "date", "dirname", "pwd"):
+        real = shutil.which(name)
+        if not real:                      # pwd is a shell builtin on some systems
+            continue
+        os.symlink(real, str(d / name))
+    for name in present:
+        (d / name).write_text("#!/bin/sh\nexit 0\n")
+        (d / name).chmod(0o755)
+    return str(d)
+
+
 def test_missing_tools_are_named_up_front_and_nothing_starts(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(home)}
-    r = subprocess.run(["bash", SCRIPT, "--check-tools"], capture_output=True, text=True, env=env, timeout=60)
+    env = {"PATH": fake_bin(tmp_path, ["git", "python3", "bash", "php", "curl"]), "HOME": str(home), "BT_EXTRA_PATH": ""}
+    r = subprocess.run(["/bin/bash", SCRIPT, "--check-tools"], capture_output=True, text=True, env=env, timeout=60)
     assert r.returncode == 2
-    for name in ("python 3.9", "python 3.14", "node 24", "node 20.19.0", "node 22.12.0"):
+    for name in ("python 3.9", "python 3.14", "node 24", "node 20.19.0", "node 22.12.0", "tool nginx", "tool shellcheck"):
         assert name + ":" in r.stderr, (name, r.stderr)
-    assert "tool nginx:" in r.stderr and "tool shellcheck:" in r.stderr         # tools are named as "tool <name>:"
+    assert "tool git:" not in r.stderr and "tool curl:" not in r.stderr          # present tools are not reported
     assert not (home / "bt-results").exists(), "nothing may start (or write results) before the check passes"
+
+
+def test_a_tool_that_is_there_is_not_reported(tmp_path):
+    env = {"PATH": fake_bin(tmp_path, ["git", "python3", "bash", "php", "curl", "nginx", "shellcheck"]),
+           "HOME": str(tmp_path), "BT_EXTRA_PATH": ""}
+    r = subprocess.run(["/bin/bash", SCRIPT, "--check-tools"], capture_output=True, text=True, env=env, timeout=60)
+    assert "tool nginx:" not in r.stderr and "tool shellcheck:" not in r.stderr
 
 
 def test_an_unknown_only_job_is_refused():
