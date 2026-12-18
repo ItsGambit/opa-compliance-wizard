@@ -113,6 +113,17 @@ def wait_done(base, job_id, headers=None, seconds=20):
     raise AssertionError("the build did not finish")
 
 
+def wait_for(cond, seconds=5):
+    """True once cond() is true, polling for up to `seconds`. A build publishes its error status first and then removes its folder and writes the
+    audit line, so a test that reads the status must wait for those side effects instead of looking at once."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return bool(cond())
+
+
 def audit(path):
     p = Path(path)
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()] if p.exists() else []
@@ -326,7 +337,9 @@ def test_the_worker_checks_the_permission_again_when_the_job_starts(ev, monkeypa
     ctx["job_id"] = job_id
     serve._run_evidence_build(job_id, ctx)
     job = serve._evidence.get(job_id, OWNER_B, "", "f")
-    assert job["status"] == "error" and job["reason"] == "permission_withdrawn" and not (root / "packages" / job_id).exists()
+    assert job["status"] == "error" and job["reason"] == "permission_withdrawn"
+    assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a refused build was not removed"
+    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
     failed = [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"][-1]
     assert failed["details"]["outcome"] == "refused" and failed["details"]["reason"] == "permission_withdrawn"
 
@@ -450,7 +463,8 @@ def test_a_failed_build_says_why_leaves_no_file_and_logs_the_failure(ev, monkeyp
     job_id = prepare(base).json()["job_id"]
     status = wait_done(base, job_id)
     assert status["status"] == "error" and status["reason"] == "size_limit" and "limit" in status["error"]
-    assert not (root / "packages" / job_id).exists()
+    assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
+    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
     failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
     assert failed["details"]["outcome"] == "failed" and failed["details"]["reason"] == "size_limit"
     assert requests.get(f"{base}/api/evidence_packages/{job_id}/download", timeout=10).status_code == 409
@@ -615,7 +629,9 @@ def test_a_full_disk_while_writing_is_a_plain_disk_space_failure(ev, monkeypatch
     job_id = prepare(base).json()["job_id"]
     status = wait_done(base, job_id)
     assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"]
-    assert "No space left" not in json.dumps(status) and not (root / "packages" / job_id).exists()
+    assert "No space left" not in json.dumps(status)
+    assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
+    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
     failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
     assert failed["details"]["reason"] == "disk_space"
 

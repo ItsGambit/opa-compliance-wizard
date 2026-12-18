@@ -1,0 +1,67 @@
+# bt recipe: the CI mirror. Runs every job of .github/workflows/ci.yml on a build box, for one exact commit, before a push,
+# and writes ~/bt-results/ocw/<sha>.json on the box (jobs, pass/fail, seconds, box, the box's manifest fingerprint). The script also
+# copies that file into the job's out/ folder ($BT_OUT), which `bt run mirror` brings back to ~/bt-out/<job-id>/ on the Mac, where
+# tools/pre-push-mirror-check looks for it.
+# The job names are the CI job ids, plus the matrix value (backend-3.9, pip-audit-3.12, frontend-build-min-node-20.19.0).
+# tests/test_ci_mirror_parity.py fails when the list below and ci.yml differ, so a job added to CI cannot be forgotten here.
+# Keep the format simple (one quoted string per line): the script reads it with awk, the test with a small reader.
+# The keys above the [mirror] table are bt's own recipe keys; everything the mirror script reads is under [mirror].
+
+description = "The CI mirror: every job of ci.yml, in parallel, on one build box, for one exact commit; writes the result file the pre-push check reads"
+limit = 30             # the slowest normal run plus room; bt-run kills the job at this
+weight = "heavy"       # takes the whole box's cores; never goes to a box with fewer than 16 threads
+needs = ["ocw-py"]
+# bt fetches the job's out/ folder back to the Mac when a recipe lists outputs. The result file is put straight into $BT_OUT by
+# tools/bt-mirror.sh (<sha>.json, or <sha>.partial.json for an --only run); the pattern below is what tells bt to fetch the folder.
+outputs = ["result/*.json"]
+command = "bash tools/bt-mirror.sh"
+
+[mirror]
+# The CI jobs this recipe runs, in CI's naming.
+jobs = [
+  "backend-3.10",
+  "backend-3.12",
+  "backend-3.14",
+  "backend-random-order",
+  "shell",
+  "frontend",
+  "npm-audit",
+  "verifier-py39",
+  "pip-audit-3.10",
+  "pip-audit-3.11",
+  "pip-audit-3.12",
+  "pip-audit-3.13",
+  "frontend-build-min-node-20.19.0",
+  "frontend-build-min-node-22.12.0",
+]
+
+# TEMPORARY measure (private tracker issue 213): jobs that run after all the others have finished. On GitHub every job has its own machine;
+# here they share one, and the 16 pytest workers starve the frontend tests (the AccessMapFold vitest case timed out only under
+# that load, and passed alone in 29 s). The frontend job also runs its tests on 4 cores, as a hosted runner has, so waiting does
+# not make it easier than CI. Remove this list when private tracker issue 213 fixes the test.
+run_last = [
+  "frontend",
+]
+
+# Run by the mirror but not by CI: the project website's build and its tests that need no browser or Apache.
+mirror_only = [
+  "website",
+]
+
+# CI jobs the mirror cannot run, each with the reason.
+[mirror.github_only]
+"pip-audit-windows-3.12" = "needs a Windows machine, and none of the build boxes is one; GitHub's Windows runner is the only check of the Windows resolution of requirements.lock"
+
+# A hash of each CI job's text (see tests/test_ci_mirror_parity.py), and of the workflow-level text (`_workflow`: name, triggers, permissions,
+# concurrency, any workflow env). Any change to a job, or to the workflow level, in ci.yml fails the parity test until
+# bt-mirror.sh has been checked against it and these are regenerated: python tests/test_ci_mirror_parity.py --print-hashes
+[mirror.ci_hash]
+"_workflow" = "125fc6dea05bb539"
+"backend" = "6defaa7ce643e8da"
+"backend-random-order" = "efb6fc880553767e"
+"frontend" = "526789e93849336a"
+"frontend-build-min-node" = "2f982f1877633b62"
+"npm-audit" = "ed031fce98419efc"
+"pip-audit" = "d8a5056779b0a128"
+"shell" = "b721453a5b3008ec"
+"verifier-py39" = "10b3d215e9c709b5"

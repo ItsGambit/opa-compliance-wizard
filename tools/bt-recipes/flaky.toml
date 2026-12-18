@@ -1,0 +1,27 @@
+description = "Run the timing-marked tests ten times in a row on four workers (a hosted runner's size) and report which of them failed in some runs but not all. For the nightly job; failures reach the manager through the build-box alerts."
+limit = 120             # ten repetitions of the timing tests plus the venv; bt-run kills the job at this (the measured duration is in the CHANGELOG)
+weight = "light"        # four workers, not the whole box: it can share a box with other work
+needs = ["ocw-py"]
+outputs = ["flaky-summary.txt"]
+# The venv is cached by the content of these files (bt-recipe). Each run takes its own pytest temporary folder inside the job's work folder.
+command = """
+set -u
+bad=0
+files=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  python -m pytest -q -p no:cacheprovider -m timing -n 4 --dist loadgroup -rf --basetemp="$BT_WORK/pytest-tmp-$i" --junitxml="$BT_WORK/flaky-$i.xml" > "$BT_WORK/flaky-$i.log" 2>&1
+  r=$?
+  echo "run $i: pytest exit $r"
+  [ "$r" -le 1 ] || bad=1            # 0 passed, 1 some failed; anything else (usage error, no tests) is a broken run
+  [ -f "$BT_WORK/flaky-$i.xml" ] && files="$files $BT_WORK/flaky-$i.xml"
+done
+python tools/flaky-summary.py flaky-summary.txt $files
+s=$?
+[ "$bad" = 0 ] && exit $s
+echo "a pytest run did not finish normally (see the logs in the job's work folder)"
+exit 3
+"""
+
+[venv]
+python = "3.12"
+locks = ["requirements.txt", "requirements-dev.txt"]

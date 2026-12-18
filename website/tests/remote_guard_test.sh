@@ -10,6 +10,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/ocw-remote-test.XXXXXX") || exit 1
 trap 'rm -rf "${T:?}"' EXIT
 ok() { n=$((n+1)); echo "ok   $1"; }
 bad() { n=$((n+1)); fail=1; echo "FAIL $1"; }
+# mode <path>: the octal permissions. GNU stat first: on Linux `stat -f` is the filesystem report and succeeds with the wrong text.
+mode() { stat -c "%a" "$1" 2>/dev/null || stat -f "%Lp" "$1"; }
 # Everything under the test folder: names, kinds, modes, sizes and checksums.
 snapshot() {
   (cd "${T:?}" && find . -mindepth 1 -exec ls -ld {} + 2>/dev/null | awk '{print $1, $5, $NF}' | LC_ALL=C sort
@@ -107,7 +109,7 @@ run finish "$T/home" "$WEB" "$APP"; rc=$?
 [ "$(cat "$T/home/ocw-site/assets.previous")" = "site.0000000000.css" ] && [ "$(cat "$T/home/ocw-site/assets.current")" = "site.2222222222.css" ] && ok "the asset lists rotate" || bad "asset lists"
 grep -q "return \"$(cd "$T/home" && pwd -P)/ocw-site\";" "$T/home/$WEB/api/app-dir.php" && ok "the pointer file names the site folder" || bad "pointer file"
 [ "$before_out" = "$(outside_sum)" ] && ok "finish changed nothing outside the two folders" || bad "finish changed something outside"
-[ "$(stat -f '%Lp' "$T/home/ocw-site/config" 2>/dev/null || stat -c '%a' "$T/home/ocw-site/config")" = 700 ] && ok "config stays private (700)" || bad "config mode"
+[ "$(mode "$T/home/ocw-site/config")" = 700 ] && ok "config stays private (700)" || bad "config mode"
 
 # ── init ──
 fresh; prep_no_app; rm -rf "${T:?}/home/$WEB"; mkdir -p "$T/home/$WEB"; echo default > "$T/home/$WEB/default.php"
@@ -153,11 +155,11 @@ PREVIEW_ORIGIN='https://www.example.com'
 [ "$rc" -eq 0 ] && ok "preview-set runs for the right paths" || bad "preview-set failed ($rc): $(cat "$T/out.log")"
 tok1=$(cat "$T/home/ocw-site/config/preview-token")
 [[ "$tok1" =~ ^[0-9a-f]{64}$ ]] && ok "preview-set made a 64-hex-character token" || bad "token: $tok1"
-modes=$(for f in preview.php preview-token; do stat -f '%Lp' "$T/home/ocw-site/config/$f" 2>/dev/null || stat -c '%a' "$T/home/ocw-site/config/$f"; done | tr '\n' ' ')
+modes=$(for f in preview.php preview-token; do mode "$T/home/ocw-site/config/$f"; done | tr '\n' ' ')
 [ "$modes" = "600 600 " ] && ok "both settings files are mode 600" || bad "modes: $modes"
 php -r '$c = require $argv[1]; exit(is_array($c) && $c["hash"] === $argv[2] && $c["origin"] === "https://www.example.com" && strlen($c["salt"]) === 64 && $c["salt"] !== file_get_contents($argv[3]) ? 0 : 1);' "$T/home/ocw-site/config/preview.php" "$HASHV" "$T/home/ocw-site/config/preview-token" && ok "preview.php is valid PHP with the hash, the address and its own salt" || bad "preview.php content"
 grep -q "$tok1" "$T/home/$WEB/.htaccess" && ! grep -q 'PREVIEW_TOKEN_NONE' "$T/home/$WEB/.htaccess" && ok "preview-set (gate on) rendered the .htaccess with the token" || bad "rendered .htaccess"
-[ "$(stat -f '%Lp' "$T/home/$WEB/.htaccess" 2>/dev/null || stat -c '%a' "$T/home/$WEB/.htaccess")" = 644 ] && ok "the rendered .htaccess is readable by the web server (644)" || bad ".htaccess mode"
+[ "$(mode "$T/home/$WEB/.htaccess")" = 644 ] && ok "the rendered .htaccess is readable by the web server (644)" || bad ".htaccess mode"
 tmpleft=$(find "$T/home/ocw-site" "$T/home/ocw-site/config" -maxdepth 1 \( -name '.htaccess.*' -o -name '*.preview.*' -o -name '.preview.*' \) -print -quit); [ -n "$tmpleft" ] && bad "a temp file was left behind" || ok "no temp file is left behind"
 [ "$before_out" = "$(outside_sum)" ] && ok "preview-set changed nothing outside the site folder and the web root" || bad "preview-set changed something outside"
 runp preview-status "$T/home" "" "$WEB" "$APP"; [ "$(cat "$T/out.log")" = "token=yes" ] && ok "preview-status: password set" || bad "preview-status after"

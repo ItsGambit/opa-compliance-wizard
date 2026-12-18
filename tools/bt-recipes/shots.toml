@@ -1,0 +1,31 @@
+description = """Build the front end and take screenshots with a release's own screenshot script (and optional mock-data script).
+  bt run shots <ref> --script shots.mjs [--mock mock.py] [--out DIR]
+The screenshot script is run as: node shots.mjs <dist folder> <mock folder> <output folder>, from a folder where `import ... from 'playwright-core'` works
+(playwright-core 1.65.0, the version the boxes' browsers belong to). The mock script, when given, is run first with the venv's python as: mock.py <repo> <mock folder>."""
+limit = 30
+weight = "light"
+needs = ["ocw-frontend", "playwright", "ocw-py"]
+outputs = ["shots"]
+command = """
+set -eu
+( cd frontend && npm ci --ignore-scripts --no-audit --no-fund --silent && npx vite build )
+mkdir -p "$BT_WORK/pw" "$BT_WORK/mock" "$BT_WORK/shots"
+( cd "$BT_WORK/pw" && npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund --silent playwright-core@1.65.0 )
+cp "$BT_UPLOAD_SCRIPT" "$BT_WORK/pw/shots.mjs"
+if [ -n "${BT_UPLOAD_MOCK:-}" ]; then python "$BT_UPLOAD_MOCK" "$BT_SRC" "$BT_WORK/mock"; fi
+( cd "$BT_WORK/pw" && node shots.mjs "$BT_SRC/frontend/dist" "$BT_WORK/mock" "$BT_WORK/shots" )
+n=$(find "$BT_WORK/shots" -type f | wc -l)
+echo "screenshots: $n"
+[ "$n" -gt 0 ]
+"""
+
+[venv]
+python = "3.12"
+locks = ["requirements.txt", "requirements-dev.txt"]
+[[uploads]]
+flag = "--script"
+name = "script"
+[[uploads]]
+flag = "--mock"
+name = "mock"
+required = false

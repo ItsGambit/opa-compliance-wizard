@@ -532,6 +532,7 @@ def alarm():
     signal.signal(signal.SIGALRM, old)
 
 
+@pytest.mark.timeout(method="thread")        # these tests use SIGALRM themselves; the signal method of pytest-timeout would clash
 def test_a_pipe_among_the_revocation_files_does_not_block_the_updater(m, alarm):
     d = m.data / "upgrade" / "revocations"
     d.mkdir(parents=True)
@@ -540,6 +541,7 @@ def test_a_pipe_among_the_revocation_files_does_not_block_the_updater(m, alarm):
     act.ingest_revocations(m.updater())  # returns instead of waiting for a writer
 
 
+@pytest.mark.timeout(method="thread")        # these tests use SIGALRM themselves; the signal method of pytest-timeout would clash
 def test_a_pipe_as_the_audit_log_does_not_block_appends_or_reads(m, alarm):
     os.mkfifo(m.data / "audit_log.jsonl")
     act.audit_append(m.cfg(), "x.y", {"a": 1})

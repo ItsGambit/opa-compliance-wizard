@@ -1,0 +1,79 @@
+#!/bin/bash
+# pre-push-mirror-check: refuse a push of a commit that has no passing CI-mirror result file for that exact sha.
+# NOT installed anywhere by default. To use it in this clone:
+#     ln -s ../../tools/pre-push-mirror-check "$(git rev-parse --git-path hooks)/pre-push"
+# The mirror (tools/bt-mirror.sh, recipe tools/bt-recipes/mirror.toml) writes ~/bt-results/ocw/<sha>.json on the build box;
+# `bt run mirror` brings it back to ~/bt-out/<job-id>/<sha>.json on this machine (the newest one for the sha is used; the same
+# folder as ~/bt-results/ocw/ is read too). The tip of every pushed branch must have a result that is
+# complete (all jobs, not --only), passed, and for exactly that sha. Tags and deletions are not checked.
+# The result's job list must equal the job list of the recipe AT THAT COMMIT (jobs + mirror_only), so a result from an older
+# recipe cannot vouch for a commit that added a CI job. Run it from inside the repository (git does).
+# To push anyway:  BT_SKIP_MIRROR="why" git push ...   The reason (not blank) is appended to ~/bt-results/ocw/skipped.log.
+# Environment: BT_RESULTS (default ~/bt-results), BT_OUT_ROOT (default ~/bt-out, where `bt run` puts what a job brings back).
+set -u
+RESULTS="${BT_RESULTS:-$HOME/bt-results}/ocw"
+OUT_ROOT="${BT_OUT_ROOT:-$HOME/bt-out}"
+ZERO=0000000000000000000000000000000000000000
+bad=0
+while read -r lref lsha _rref _rsha; do
+  case "$lref" in refs/tags/*) continue ;; esac
+  [ "$lsha" = "$ZERO" ] && continue            # a deletion
+  f="$RESULTS/$lsha.json"
+  if [ ! -r "$f" ]; then       # not there: the copy `bt run mirror` brought back (newest job folder first)
+    best=""
+    for c in "$OUT_ROOT"/*/"$lsha.json"; do
+      [ -f "$c" ] && [ -r "$c" ] || continue
+      if [ -z "$best" ] || [ "$c" -nt "$best" ]; then best=$c; fi
+    done
+    [ -z "$best" ] || f=$best
+  fi
+  if [ -n "${BT_SKIP_MIRROR+set}" ]; then
+    reason=$(printf '%s' "$BT_SKIP_MIRROR" | tr '\n\r\t' '   ' | cut -c1-200)
+    if [ -z "$(printf '%s' "$reason" | tr -d ' ')" ]; then
+      echo "pre-push-mirror-check: BT_SKIP_MIRROR needs a reason; it is blank." >&2
+      bad=1; continue
+    fi
+    mkdir -p "$RESULTS" || exit 1
+    printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$lsha" "$reason" >> "$RESULTS/skipped.log" || exit 1
+    echo "pre-push-mirror-check: skipped for ${lsha:0:12} (logged): $reason" >&2
+    continue
+  fi
+  if [ ! -r "$f" ]; then
+    echo "pre-push-mirror-check: no mirror result for ${lsha:0:12} ($f is missing)." >&2
+    echo "  Run the CI mirror on this commit first, or push with BT_SKIP_MIRROR=\"reason\"." >&2
+    bad=1; continue
+  fi
+  recipe=$(mktemp) || exit 1
+  git show "$lsha:tools/bt-recipes/mirror.toml" > "$recipe" || { echo "pre-push-mirror-check: ${lsha:0:12} has no tools/bt-recipes/mirror.toml, so its result cannot be checked against it." >&2; rm -f "$recipe"; bad=1; continue; }
+  msg=$(python3 - "$f" "$lsha" "$recipe" 2>&1 <<'PY'
+import json, sys
+path, sha, recipe = sys.argv[1:]
+try:
+    d = json.load(open(path))
+except (OSError, ValueError) as e:
+    sys.exit("the result file cannot be read: %s" % e)
+if d.get("sha") != sha:
+    sys.exit("the result file is for %s, not this commit" % str(d.get("sha"))[:12])
+if not d.get("complete"):
+    sys.exit("the result is from a partial run (--only), not the full mirror")
+want, cur = set(), None
+for line in open(recipe, encoding="utf-8").read().splitlines():
+    if line.startswith("["):
+        cur = None
+    elif line.startswith("jobs = [") or line.startswith("mirror_only = ["):
+        cur = True
+    elif cur and line.startswith("]"):
+        cur = None
+    elif cur and '"' in line:
+        want.add(line.split('"')[1])
+got = {j.get("name") for j in d.get("jobs", [])}
+if got != want:
+    sys.exit("the result's jobs differ from the recipe at this commit (missing: %s; extra: %s)" % (sorted(want - got), sorted(got - want)))
+failed = [j.get("name", "?") for j in d.get("jobs", []) if j.get("status") != "pass"]
+if failed or not d.get("passed") or not d.get("jobs"):
+    sys.exit("the mirror did not pass: %s" % (", ".join(failed) or "no jobs recorded"))
+PY
+  ) || { rm -f "$recipe"; echo "pre-push-mirror-check: ${lsha:0:12}: $msg" >&2; bad=1; continue; }
+  rm -f "$recipe"
+done
+exit $bad

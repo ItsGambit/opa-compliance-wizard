@@ -1,0 +1,16 @@
+description = "The full backend test suite, in parallel (one worker per core), pytest's temporary folders on disk in the job's work folder"
+limit = 45
+exclusive = true         # one full suite per box (the default for `suite`, written out here)
+weight = "heavy"          # a full suite is one heavy job; the pick rule never sends `suite` to a box with fewer than 16 threads
+needs = ["ocw-py"]
+outputs = ["junit.xml"]
+# `pytest` takes -n auto --dist loadgroup from pyproject.toml. --basetemp is inside BT_WORK (a folder on disk made by bt-run, removed at exit),
+# never the small tmpfs under /tmp. Tests that need nginx skip when nginx is not installed; CI installs it and sets OPA_REQUIRE_NGINX_TESTS=1.
+command = """
+python -m pytest -q -p no:cacheprovider -rfsx --basetemp="$BT_WORK/pytest-tmp" --junitxml=junit.xml
+"""
+
+# The venv is cached by the content of these files (bt-recipe): the same lock files give the same venv on every box and every run.
+[venv]
+python = "3.12"
+locks = ["requirements.txt", "requirements-dev.txt"]

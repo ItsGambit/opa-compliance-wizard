@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd agent, nightly at 02:30 local time: run the timing-marked tests ten times on a build box (tools/flaky-nightly.sh).
+     @HOME@ and @REPO@ are filled in by tools/install-flaky-nightly.sh (which writes the file to ~/Library/LaunchAgents and prints the load line). NOT LOADED by anything in the repo; to load it:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ocw.flaky-nightly.plist
+     and to stop it:  launchctl bootout gui/$(id -u)/ocw.flaky-nightly -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ocw.flaky-nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@REPO@/tools/flaky-nightly.sh</string>
+    <string>@REPO@</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>2</integer><key>Minute</key><integer>30</integer></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>@HOME@/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StandardErrorPath</key><string>@HOME@/.local/state/ocw-flaky/nightly.log</string>
+  <key>StandardOutPath</key><string>@HOME@/.local/state/ocw-flaky/nightly.log</string>
+</dict>
+</plist>
