@@ -558,7 +558,7 @@ def result(sha, jobs=("shell", "website"), **kw):
     return d
 
 
-def hook(tmp_path, repo, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=None):
+def hook(tmp_path, repo, sha, doc=None, env_extra=None, ref="refs/heads/main", raw=None, args=()):
     res = tmp_path / "bt-results" / "ocw"
     res.mkdir(parents=True, exist_ok=True)
     if doc is not None:
@@ -568,7 +568,7 @@ def hook(tmp_path, repo, sha, doc=None, env_extra=None, ref="refs/heads/main", r
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "BT_RESULTS": str(tmp_path / "bt-results")}
     env.update(env_extra or {})
     line = "%s %s refs/heads/main %s\n" % (ref, sha, ZERO)
-    return subprocess.run([HOOK], input=line, capture_output=True, text=True, env=env, timeout=60, cwd=str(repo))
+    return subprocess.run([HOOK] + list(args), input=line, capture_output=True, text=True, env=env, timeout=60, cwd=str(repo))
 
 
 def test_hook_allows_a_passing_complete_result_for_the_exact_sha(tmp_path):
@@ -592,6 +592,17 @@ def test_hook_reads_the_result_bt_run_brought_back_to_bt_out(tmp_path):
     other = "e" * 40
     r = hook(tmp_path, repo, other, env_extra={"BT_OUT_ROOT": str(tmp_path / "bt-out")})
     assert r.returncode == 1 and "missing" in r.stderr             # a result for another sha is never used
+
+
+def test_hook_lets_bt_ship_reach_the_build_box_but_still_checks_github(tmp_path):
+    # bt ship pushes to the box's bare repository so the mirror can run; that push must not need a mirror result
+    repo, sha = mini_repo(tmp_path)
+    for url in ("buildbox:bt-repos/opa-compliance-wizard.git", "/home/u/bt-repos/opa-compliance-wizard.git"):
+        assert hook(tmp_path, repo, sha, args=("bt-box", url)).returncode == 0, url
+    for url in ("https://github.com/example/opa-compliance-wizard.git", "git@github.com:example/opa-compliance-wizard.git",
+                "buildbox:other/bt-repos-lookalike.git", "buildbox:bt-repos/x.git.evil/y"):
+        r = hook(tmp_path, repo, sha, args=("origin", url))
+        assert r.returncode == 1 and "no mirror result" in r.stderr, url
 
 
 def test_hook_refuses_when_there_is_no_result(tmp_path):

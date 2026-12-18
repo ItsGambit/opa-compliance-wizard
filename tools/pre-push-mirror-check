@@ -11,6 +11,12 @@
 # To push anyway:  BT_SKIP_MIRROR="why" git push ...   The reason (not blank) is appended to ~/bt-results/ocw/skipped.log.
 # Environment: BT_RESULTS (default ~/bt-results), BT_OUT_ROOT (default ~/bt-out, where `bt run` puts what a job brings back).
 set -u
+# Only pushes to a real remote are checked. `bt ship` / `bt run` send the commit to the build box's own bare repository
+# (<box>:bt-repos/<project>.git, or a local path ending in bt-repos/<project>.git) so the mirror can run on it: that push is
+# how a result comes to exist, so checking it would make every mirror impossible. Git passes the remote name and URL as $1 $2.
+case "${2:-}" in
+  *:bt-repos/*.git|*/bt-repos/*.git|bt-repos/*.git) exit 0 ;;
+esac
 RESULTS="${BT_RESULTS:-$HOME/bt-results}/ocw"
 OUT_ROOT="${BT_OUT_ROOT:-$HOME/bt-out}"
 ZERO=0000000000000000000000000000000000000000
