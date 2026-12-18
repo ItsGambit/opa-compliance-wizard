@@ -157,7 +157,7 @@ function CommandBuilder({ view }: { view: BackupsView }) {
   }, [pub, ready])
   const trimmed = pub.trim()
   return (
-    <details className="card p-5" open={(view.keys.length === 0 && !view.blocked) || undefined}>
+    <details className="card p-5" open={(view.keys.length === 0 && view.blocked?.reason !== 'key_file') || undefined}>
       <summary className="cursor-pointer text-[0.9375rem] font-semibold text-text max-sm:py-3">Add a backup key</summary>
       {view.updater !== 'ready' && (
         <div className="mt-3"><Note tone="info">

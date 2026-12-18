@@ -255,6 +255,13 @@ describe('R3 design fixes', () => {
     expect(document.getElementById('bk-run-hint')?.textContent).toMatch(/cryptography library/)
   })
 
+  it('M1/M10: with an old updater the Add a backup key panel stays open, so the refresh command can be copied', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'missing', keys: [], updater: 'old', blocked: { reason: 'updater_old', hint: "Refresh this server's updater first (see Add a backup key)." } }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByLabelText('Command that refreshes the updater')).toBeTruthy()
+    expect((screen.getByText('Add a backup key').closest('details') as HTMLDetailsElement).open).toBe(true)
+  })
+
   it('M10: a refused key file does not show "No backup key yet" or open the key form', async () => {
     vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'writable', keys: [], blocked: keyFile }))
     renderWithClient(<BackupsSection />)
