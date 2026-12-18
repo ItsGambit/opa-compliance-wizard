@@ -1,4 +1,3 @@
-import { screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { renderWithClient } from '../../test/renderWithClient'
 import { HealthPage } from './HealthPage'
