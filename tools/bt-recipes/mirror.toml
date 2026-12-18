@@ -14,14 +14,14 @@ outputs = ["~/bt-results/ocw/<sha>.json"]
 
 # The CI jobs this recipe runs, in CI's naming.
 jobs = [
-  "backend-3.9",
+  "backend-3.10",
   "backend-3.12",
   "backend-3.14",
   "backend-random-order",
   "shell",
   "frontend",
   "npm-audit",
-  "pip-audit-3.9",
+  "verifier-py39",
   "pip-audit-3.10",
   "pip-audit-3.11",
   "pip-audit-3.12",

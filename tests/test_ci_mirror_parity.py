@@ -80,12 +80,21 @@ def read_recipe():
     return lists, github_only
 
 
-def test_the_ci_job_reader_sees_the_known_jobs():
-    # the reader itself: if this fails the parity test below proves nothing
+def test_the_ci_job_reader_sees_every_job_id_in_ci_yml():
+    # the reader itself, checked against a plain scan of the job ids (no job names are written into this test): if this fails,
+    # the parity test below proves nothing
+    ids, in_jobs = [], False
+    for line in open(CI, encoding="utf-8").read().splitlines():
+        if line.startswith("jobs:"):
+            in_jobs = True
+        elif in_jobs:
+            m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+            if m:
+                ids.append(m.group(1))
     names = ci_jobs()
-    for must in ("backend-3.9", "backend-random-order", "shell", "frontend", "npm-audit", "pip-audit-3.9",
-                 "pip-audit-windows-3.12", "frontend-build-min-node-20.19.0"):
-        assert must in names, (must, names)
+    assert ids and len(names) >= len(ids)
+    for i in ids:
+        assert any(n == i or n.startswith(i + "-") for n in names), i
 
 
 def test_mirror_job_list_equals_ci():
@@ -100,10 +109,10 @@ def test_mirror_job_list_equals_ci():
     assert not (set(lists["mirror_only"]) & ci), "a mirror-only job is also a CI job: list it under jobs"
 
 
-def test_windows_pip_audit_is_github_only_with_a_reason():
+def test_every_windows_job_is_github_only_with_a_reason_and_nothing_else_is():
     _, github_only = read_recipe()
-    assert set(github_only) == {"pip-audit-windows-3.12"}
-    assert len(github_only["pip-audit-windows-3.12"]) > 20
+    assert set(github_only) == {n for n in ci_jobs() if "windows" in n}
+    assert all(len(r) > 20 for r in github_only.values())
 
 
 def test_recipe_reader_agrees_with_a_real_toml_parser():
@@ -147,9 +156,15 @@ def test_missing_tools_are_named_up_front_and_nothing_starts(tmp_path):
     env = {"PATH": fake_bin(tmp_path, ["git", "python3", "bash", "php", "curl"]), "HOME": str(home), "BT_EXTRA_PATH": ""}
     r = subprocess.run(["/bin/bash", SCRIPT, "--check-tools"], capture_output=True, text=True, env=env, timeout=60)
     assert r.returncode == 2
-    for name in ("python 3.9", "python 3.14", "node 24", "node 20.19.0", "node 22.12.0", "tool nginx", "tool shellcheck"):
-        assert name + ":" in r.stderr, (name, r.stderr)
-    assert "tool git:" not in r.stderr and "tool curl:" not in r.stderr          # present tools are not reported
+    plan = subprocess.run(["bash", SCRIPT, "--plan"], capture_output=True, text=True, timeout=60).stdout
+    wanted = set(re.findall(r"\b(py|node|tool):(\S+)", plan))              # whatever the current recipe's jobs need
+    assert wanted
+    for kind, v in wanted:
+        name = {"py": "python "}.get(kind, kind + " ") + v
+        if kind == "tool" and v in ("git", "python3", "bash", "php", "curl"):
+            assert name + ":" not in r.stderr, name                          # these were put on the PATH
+        else:
+            assert name + ":" in r.stderr, (name, r.stderr)
     assert not (home / "bt-results").exists(), "nothing may start (or write results) before the check passes"
 
 

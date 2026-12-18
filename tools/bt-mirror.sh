@@ -35,6 +35,7 @@ job_needs() {
     shell) echo "tool:git tool:shellcheck tool:python3" ;;
     frontend|npm-audit) echo "node:24 tool:git tool:python3" ;;
     pip-audit-*) echo "py:${1#pip-audit-} tool:git" ;;
+    verifier-py39) echo "py:3.9 tool:git" ;;
     frontend-build-min-node-*) echo "node:${1#frontend-build-min-node-} tool:git" ;;
     website) echo "tool:git tool:python3 tool:php tool:curl tool:bash" ;;
     *) return 1 ;;
@@ -210,6 +211,10 @@ job_pip_audit() {   # pip-audit-<minor>
     || echo "pip-audit exited $? (the gate below judges the report)"
   "$venv/bin/python" tools/audit_gate.py pip --prod "$W/tmp/pip-$v.json" --allowlist tools/audit-allowlist.json --lock requirements.lock
 }
+job_verifier_py39() {   # the auditors' checking program runs on an auditor's Python 3.9: its tests on 3.9 (see ci.yml)
+  co verifier-py39 && mkvenv 3.9 "$W/venv-verifier" && "$W/venv-verifier/bin/pip" install -q keyring "pyjwt[crypto]" pytest pytest-xdist requests \
+    && "$W/venv-verifier/bin/python" -m pytest tests/test_verify_evidence_package.py -q -n 4 -p no:cacheprovider
+}
 job_min_node() {   # frontend-build-min-node-<version>
   co "frontend-build-min-node-$1" && cd frontend && withnode "$1" && npm ci --ignore-scripts && npx vite build
 }
@@ -226,6 +231,7 @@ dispatch() {   # dispatch <job>
     frontend) job_frontend ;;
     npm-audit) job_npm_audit ;;
     pip-audit-*) job_pip_audit "${1#pip-audit-}" ;;
+    verifier-py39) job_verifier_py39 ;;
     frontend-build-min-node-*) job_min_node "${1#frontend-build-min-node-}" ;;
     website) job_website ;;
     *) echo "bt-mirror: no job '$1'" >&2; return 2 ;;
