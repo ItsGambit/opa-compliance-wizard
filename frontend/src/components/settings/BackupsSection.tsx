@@ -267,7 +267,7 @@ function RealCheck({ view, onChanged }: { view: BackupsView; onChanged: () => vo
       <CopyBlock label="Command for Linux" text={`age -d -i backup-key.txt <file> | tar -xzOf - backup-check.json`} />
       <CopyBlock label="Command for macOS" text={`age -d -i backup-key.txt <file> | bsdtar -xOf - backup-check.json`} />
       <details className="mt-3 max-w-[78ch]">
-        <summary className="cursor-pointer text-sm font-semibold text-text max-sm:flex max-sm:min-h-11 max-sm:items-center">Quick check (reads only the start)</summary>
+        <summary className="cursor-pointer text-sm font-semibold text-text max-sm:py-3">Quick check (reads only the start)</summary>
         <CopyBlock label="Quick check command" text="age -d -i backup-key.txt <file> | tar -xzO --occurrence=1 backup-check.json" />
         <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">This shows your key opens the file, not that the whole file is intact. It doesn't reset the 180-day reminder.</p>
       </details>

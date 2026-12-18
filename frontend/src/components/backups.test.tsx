@@ -221,4 +221,10 @@ describe('notice switch and health rows (5.72.0)', () => {
     renderWithClient(<BackupsSection />)
     expect(await screen.findByText(/No alert channel is set up, so no notice is sent/)).toBeTruthy()
   })
+  it('keeps the disclosure triangle on the Quick check summary on phones (R2 design L2)', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ backups: [{ name: 'ocw-backup-20261216T020000Z.tar.gz.age', bytes: 2500000, sha256: 'c'.repeat(64), created: '2026-12-16T02:00:00Z', fingerprints: [FP1], readback_ok: true } as never] }))
+    renderWithClient(<BackupsSection />)
+    const summary = (await screen.findAllByText(/Quick check \(reads only the start\)/))[0]
+    expect(summary.className).not.toMatch(/max-sm:flex/)   // display:flex on a summary removes its triangle
+  })
 })

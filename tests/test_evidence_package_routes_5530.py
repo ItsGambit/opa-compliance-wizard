@@ -626,12 +626,34 @@ def test_a_full_disk_while_writing_is_a_plain_disk_space_failure(ev, monkeypatch
     def full(*a, **k):
         raise OSError(errno.ENOSPC, "No space left on device")
     monkeypatch.setattr(evidence_package, "build_package", full)
+    trace = []                                                   # #215: the order in which the failure's three effects happen, kept for the failure message
+    t0 = time.monotonic()
+
+    def note(what):
+        trace.append((round(time.monotonic() - t0, 4), what, threading.current_thread().name))
+    for name in ("fail", "_remove_dir"):
+        orig = getattr(serve._evidence, name)
+
+        def wrapped(*a, _orig=orig, _name=name, **k):
+            note(_name + " start")
+            try:
+                return _orig(*a, **k)
+            finally:
+                note(_name + " end")
+        monkeypatch.setattr(serve._evidence, name, wrapped)
+    orig_audit = serve.engine.log_audit_event
+
+    def audit_traced(*a, **k):
+        note("audit " + str(a[2] if len(a) > 2 else ""))
+        return orig_audit(*a, **k)
+    monkeypatch.setattr(serve.engine, "log_audit_event", audit_traced)
     job_id = prepare(base).json()["job_id"]
     status = wait_done(base, job_id)
-    assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"]
+    note("test saw the terminal status")
+    assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"], trace
     assert "No space left" not in json.dumps(status)
-    assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
+    assert wait_for(lambda: not (root / "packages" / job_id).exists()), ("the folder of a failed build was not removed", trace)
+    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), ("no build_failed audit line", trace)
     failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
     assert failed["details"]["reason"] == "disk_space"
 
