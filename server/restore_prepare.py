@@ -216,9 +216,9 @@ def check_members(got, manifest, check):
     have = {n: v for n, v in got.items() if n != MANIFEST_NAME}
     for n in sorted(set(want) | set(have)):
         if n not in have:
-            raise Refused("members", "The manifest lists a file the backup does not hold (%s)." % printable(n, 60))
+            raise Refused("members", "The manifest lists a file the backup does not hold.")      # R3 M1: no name from the manifest in a message
         if n not in want:
-            raise Refused("members", "The backup holds a file the manifest does not list (%s)." % printable(n, 60))
+            raise Refused("members", "The backup holds a file the manifest does not list: %s." % printable(n, 60))      # a name the tar reader already accepted
         if have[n][0] != want[n].get("bytes") or have[n][1] != want[n].get("sha256"):
             raise Refused("members", "%s does not match the manifest (size or sha256)." % printable(n, 60))
     for key in ("recipient_fingerprints", "stanzas"):
@@ -627,10 +627,9 @@ def step_commands(result, data_dir, user, group, env_file=DEFAULT_ENV_FILE, home
     home = home or os.path.expanduser("~")
     v = {"T": stamp, "D": data_dir, "S": result["staging"], "K": os.path.join(home, ".local", "share", "keyrings"), "E": env_file,
          "M": os.path.join(result["staging"], "merged.env")}
-    assign = "; ".join("%s=%s" % (k, shlex.quote(x)) for k, x in v.items())
-
     def sh(body):
-        return "sh -c " + shlex.quote("set -e; %s; %s" % (assign, body))
+        used = [k for k in v if k == "T" or re.search(r"\$%s\b|\$\{%s\}" % (k, k), body)]      # only the paths a command uses: root's commands never even name the account's folders
+        return "sh -c " + shlex.quote("set -e; %s; %s" % ("; ".join("%s=%s" % (k, shlex.quote(v[k])) for k in used), body))
 
     def as_app(body):
         return "sudo -u %s %s" % (shlex.quote(user), sh(body))

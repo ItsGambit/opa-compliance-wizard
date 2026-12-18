@@ -34,12 +34,13 @@ def test_h1_with_the_schedule_off_a_backup_older_than_7_days_is_a_warning(env):
     env.check(env.add_key("one"))
     assert env.b.run_backup("manual")["ok"]
     env.clock_now += 6 * 86400
-    assert "stale" not in rows(env)
+    assert rows(env)["last"]["state"] == "ok"
     env.clock_now += 2 * 86400
     r = rows(env)
-    assert r["stale"]["state"] == "warning" and "more than 7 days old" in r["stale"]["reading"] and "Back up now" in r["stale"]["what_to_do"]
+    # R3 design M7: the last-backup row itself is the warning (no green row beside it, no second "Backup schedule" row)
+    assert "stale" not in r and r["last"]["state"] == "warning" and "8 days ago" in r["last"]["reading"] and "Back up now" in r["last"]["what_to_do"]
     env.b.set_schedule(True, "02:00")
-    assert "stale" not in rows(env) and "missed" in rows(env)                              # with the schedule on, the missed-runs rule speaks
+    assert rows(env)["last"]["state"] == "ok" and "missed" in rows(env)                              # with the schedule on, the missed-runs rule speaks
 
 
 def test_m1_the_pause_text_and_command_come_from_one_place_for_settings_and_health(env):
@@ -52,8 +53,8 @@ def test_m1_the_pause_text_and_command_come_from_one_place_for_settings_and_heal
     env.b.refresh_keys()
     view = env.b.view()
     health = env.b.health_items()[0]
-    assert view["paused"]["command"] == "sudo ocw-updater backup-key list --ack-serial" and view["paused"]["todo"].startswith("Check the key history")
-    assert health["reading"] == view["paused"]["reading"] and health["what_to_do"] == view["paused"]["todo"] + " " + view["paused"]["command"]
+    assert view["paused"]["command"] is None and "sudo ocw-updater backup-key list --ack-serial" in view["paused"]["todo"].split("\n")          # R3 H2: two steps in the todo
+    assert health["reading"] == view["paused"]["reading"] and health["what_to_do"] == view["paused"]["todo"]
 
 
 def test_m1_a_library_that_cannot_make_pq_backups_gets_its_own_text_not_the_key_list_command(env, monkeypatch):
@@ -72,7 +73,7 @@ def test_m3_a_deferred_start_is_a_skip_not_a_failure_and_a_real_failure_has_reas
     assert res["skipped"] is True and not [n for n in env.notices if "failed" in n[0]]
     assert "backup.skipped" in env.actions() and "backup.failed" not in env.actions()
     view = env.b.view()
-    assert view["last_run_info"]["kind"] == "skipped" and "because a sync is running" in view["last_run_info"]["reading"] and "next scheduled time" in view["last_run_info"]["reading"]
+    assert view["last_run_info"]["kind"] == "skipped" and "because a sync was running" in view["last_run_info"]["reading"] and "next scheduled time" in view["last_run_info"]["reading"]
     r = rows(env)
     assert r["skipped"]["state"] == "ok" and r["skipped"]["reading"] == view["last_run_info"]["reading"]            # the same words on both screens
     assert "failed" not in r
@@ -103,7 +104,7 @@ def test_m4_each_kind_of_change_has_its_own_row_with_the_key_file_version_and_no
     assert kinds == ["added", "folder"]
     added = next(v for k, v in r.items() if k.startswith("changed.added"))
     folder = next(v for k, v in r.items() if k.startswith("changed.folder"))
-    assert added["reading"].startswith("Backup key added on the server by cli:admin on ") and "key file version" in added["reading"] and "..." in added["reading"]
+    assert added["reading"].startswith("Backup key added on the server by an administrator on the server on ") and "key file version" in added["reading"] and "..." in added["reading"]
     assert folder["reading"].startswith("Backup folder changed on the server by ") and "named elsewhere" in folder["reading"]
     assert all(":" in v["reading"] and "UTC" in v["reading"] and not any(c.isdigit() and False for c in v["reading"]) for v in (added, folder))
     import re
@@ -125,7 +126,7 @@ def test_l2_a_restore_staging_folder_left_on_the_server_is_a_health_warning(env)
     env.check(env.add_key())
     os.mkdir(os.path.join(env.data, "restore-staging-20261217T000000Z"), 0o700)
     r = rows(env)
-    assert r["staging"]["state"] == "warning" and "plain copy" in r["staging"]["reading"] and "rm -rf" in r["staging"]["what_to_do"]
+    assert r["staging"]["state"] == "warning" and "plain, unencrypted copy" in r["staging"]["reading"] and "rm -rf" in r["staging"]["what_to_do"]
 
 
 def test_l9_all_means_every_channel_when_one_is_toggled(env):

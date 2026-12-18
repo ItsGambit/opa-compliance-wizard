@@ -78,7 +78,7 @@ def test_m1_a_tampered_manifest_puts_one_refusal_line_on_the_terminal_and_no_for
     rc = rp.main(["--from-tar", p, "--sha256", renv.sha, "--data-dir", renv.new, "--env-file", renv.envfile], out=lambda s: None)
     err = capsys.readouterr().err
     lines = [l for l in err.split("\n") if l]
-    assert rc == 2 and len(lines) == 2 and lines[0].startswith("refused at ") and "sudo" not in err and "Next steps" not in err and "FORGED" not in err.replace("?", "") or "FORGED" in lines[0]
+    assert rc == 2 and len(lines) == 2 and lines[0].startswith("refused at ") and "sudo" not in err and "Next steps" not in err and "FORGED" not in err
     assert not any(l.startswith(("Next steps", "  1.", "       sudo")) for l in lines)
 
 
@@ -118,11 +118,11 @@ def test_l1_a_printed_line_over_the_cap_is_replaced_by_a_notice_not_cut_silently
 
 # -- Fable M2 --------------------------------------------------------------------------------------------------------------------------
 def test_m2_only_the_exact_staging_name_reaches_a_command_and_it_is_quoted(renv, tmp_path):
-    os.mkdir(os.path.join(renv.new, "restore-staging-0 /etc"))
+    os.mkdir(os.path.join(renv.new, "restore-staging-0 ;x"))
     with pytest.raises(rp.Refused) as e:
         renv.run(from_tar=renv.tarfile, sha256=renv.sha)
-    assert e.value.step == "staging" and "rm -rf" not in e.value.message and "/etc" not in e.value.message
-    os.rmdir(os.path.join(renv.new, "restore-staging-0 /etc"))
+    assert e.value.step == "staging" and "rm -rf" not in e.value.message and ";x" not in e.value.message
+    os.rmdir(os.path.join(renv.new, "restore-staging-0 ;x"))
     good = os.path.join(renv.new, "restore-staging-20261217T000000Z")
     os.mkdir(good)
     with pytest.raises(rp.Refused) as e2:
@@ -144,11 +144,11 @@ def test_m2_a_port_that_is_not_a_port_never_reaches_the_curl_command(renv, tmp_p
 def test_m2_the_health_row_for_a_staging_folder_quotes_the_path_and_ignores_odd_names(env):
     env.check(env.add_key("one"))
     d = env.data
-    os.mkdir(os.path.join(d, "restore-staging-0 /etc"), 0o700)
+    os.mkdir(os.path.join(d, "restore-staging-0 ;x"), 0o700)
     row = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}["staging"]
-    assert "rm -rf" not in row["what_to_do"] and "/etc" not in row["what_to_do"]
+    assert "rm -rf" not in row["what_to_do"] and ";x" not in row["what_to_do"]
     os.mkdir(os.path.join(d, "restore-staging-20261217T000000Z"), 0o700)
-    os.rmdir(os.path.join(d, "restore-staging-0 /etc"))
+    os.rmdir(os.path.join(d, "restore-staging-0 ;x"))
     row = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}["staging"]
     lines = row["what_to_do"].split("\n")
     assert lines[-1] == "sudo rm -rf " + shlex.quote(os.path.join(d, "restore-staging-20261217T000000Z")) and "plain, unencrypted copy" in row["reading"]

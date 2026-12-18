@@ -1013,7 +1013,7 @@ class Backups(object):
                     add("setup", "off", "Not set up. Backup keys are added on the server.", "Open Settings > Backups: it shows the command to run on the server.")
             else:
                 reading, todo, command = paused_info(v)
-                add("file", "critical", reading, todo + " " + command)
+                add("file", "critical", reading, todo + (("\n" + command) if command else ""))
             return out
         try:
             age_lite.probe()

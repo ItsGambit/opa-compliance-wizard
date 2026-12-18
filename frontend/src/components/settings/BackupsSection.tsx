@@ -88,7 +88,7 @@ function KeyRow({ k, onChanged, onlyChecked }: { k: BackupKey; onChanged: () => 
         Added on the server by {actorText(k.added_by)}{k.added_at ? ` on ${formatDateOnly(k.added_at)}` : ''}.
         {' '}{k.real_check ? `Last full read check: ${formatDateOnly(k.real_check.at)} (as stated by ${k.real_check.stated_by ?? 'an administrator'}).` : 'No full read check recorded for this key.'}
       </p>
-      {k.state === 'not_usable' && <p className="mb-0 mt-1 text-[0.8125rem] text-text">Not usable: {k.unusable_reason ?? 'not a valid post-quantum key'}. Backups never use it.</p>}
+      {k.state === 'not_usable' && <p className="mb-0 mt-1 text-[0.8125rem] text-text">{k.unusable_reason ?? 'Not a valid post-quantum key.'} Remove it on the server; backups never use it.</p>}
       {k.state === 'waiting' && (
         <div className="mt-3 max-w-[70ch] rounded-[var(--radius-sm)] border border-border-input p-3">
           <p className="m-0 text-[0.8125rem] text-text">Download the check file, open it on your own computer with the private key for {k.label}, and type the code it shows.</p>
@@ -101,9 +101,10 @@ function KeyRow({ k, onChanged, onlyChecked }: { k: BackupKey; onChanged: () => 
             <div>
               <label htmlFor={`${idBase}-code`} className="block text-sm font-semibold text-text">Code</label>
               <input id={`${idBase}-code`} className="text-input w-40 font-mono" value={code} placeholder="XXXXX-XXXXX" autoComplete="off" spellCheck={false}
-                aria-describedby={problem ? `${idBase}-problem` : undefined} onChange={e => setCode(e.target.value)} />
+                aria-invalid={!!problem} aria-describedby={problem ? `${idBase}-problem` : undefined} onChange={e => setCode(e.target.value)} />
             </div>
-            <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={confirm.isPending || !code.trim()} onClick={e => { if (confirm.isPending || !code.trim()) e.preventDefault() }}>Confirm key</button>
+            <button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={confirm.isPending || !code.trim()} aria-describedby={code.trim() ? undefined : `${idBase}-why`} onClick={e => { if (confirm.isPending || !code.trim()) e.preventDefault() }}>Confirm key</button>
+            {!code.trim() && <span id={`${idBase}-why`} className="sr-only">Type the code first.</span>}
           </form>
           <p id={`${idBase}-problem`} aria-live="polite" className="mb-0 mt-2 text-[0.8125rem] text-loss empty:hidden">{problem}</p>
         </div>
@@ -298,10 +299,11 @@ function RealCheck({ view, onChanged }: { view: BackupsView; onChanged: () => vo
         </fieldset>
         <div>
           <label htmlFor="rc-code" className="block text-sm font-semibold text-text">Code</label>
-          <input id="rc-code" className="text-input w-40 font-mono" value={code} placeholder="XXXXX-XXXXX" autoComplete="off" spellCheck={false} aria-describedby={problem ? 'rc-problem' : undefined} onChange={e => setCode(e.target.value)} />
+          <input id="rc-code" className="text-input w-40 font-mono" value={code} placeholder="XXXXX-XXXXX" autoComplete="off" spellCheck={false} aria-invalid={!!problem} aria-describedby={problem ? 'rc-problem' : undefined} onChange={e => setCode(e.target.value)} />
         </div>
-        <div><button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={rec.isPending || !code.trim()} onClick={e => { if (rec.isPending || !code.trim()) e.preventDefault() }}>Record check</button></div>
-        {problem && <p id="rc-problem" role="alert" className="m-0 text-[0.8125rem] text-loss">{problem}</p>}
+        <div><button type="submit" className="btn-primary max-sm:min-h-11" aria-disabled={rec.isPending || !code.trim()} aria-describedby={code.trim() ? undefined : 'rc-why'} onClick={e => { if (rec.isPending || !code.trim()) e.preventDefault() }}>Record check</button>
+          {!code.trim() && <span id="rc-why" className="sr-only">Type the code first.</span>}</div>
+        <p id="rc-problem" aria-live="polite" className="m-0 text-[0.8125rem] text-loss empty:hidden">{problem}</p>
       </form>
     </div>
   )
@@ -454,7 +456,7 @@ export function BackupsSection() {
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup made notice</h3>
         <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">After each backup, OCW sends a "Backup made" notice with the file name, size and sha256 to every alert channel. That message is your record of the backup outside this server: before a restore, compare the file's sha256 with it. These notices don't count toward the alert limits.</p>
-        {data.channels.length === 0 && <p className="mb-0 mt-3 text-[0.8125rem] text-text">No alert channel is set up, so no notice is sent. Add a channel in Settings &gt; Alerting.</p>}
+        {data.channels.length === 0 && <div className="mt-3"><Note tone="warn">No alert channel is set up, so no notice is sent. Add a channel in <a className="underline" href="#/settings/alerting">Settings &gt; Alerting</a>.</Note></div>}
         <ul className="m-0 mt-3 list-none p-0">
           {data.channels.map(ch => {
             const off = data.notice_off.includes(ch) || data.notice_off.includes('all')
@@ -463,7 +465,7 @@ export function BackupsSection() {
             return (
               <li key={ch} className="flex flex-wrap items-center gap-3 border-t border-border py-2 first:border-t-0">
                 <span className="min-w-28 text-sm font-semibold text-text">{name}</span>
-                <span className="text-[0.8125rem] text-text-dim">{off ? 'Off' : 'On'}</span>
+                <span className={`text-[0.8125rem] ${off ? 'font-semibold text-warn' : 'text-text-dim'}`}>{off ? `Off: ${name} gets no sha256 record.` : 'On'}</span>
                 {off
                   ? <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-label={`Turn on the Backup made notice for ${name}`} onClick={() => save.mutate({ kind: 'notice', channel, on: true })}>Turn on</button>
                   : <button type="button" className="btn-secondary max-sm:min-h-11" disabled={save.isPending} aria-label={`Turn off the Backup made notice for ${name}`} aria-expanded={noticeOff === channel} onClick={() => setNoticeOff(noticeOff === channel ? null : channel)}>Turn off…</button>}
@@ -554,7 +556,8 @@ export function BackupsSection() {
             <label htmlFor="bk-drill" className="block text-sm font-semibold text-text">Date of the drill</label>
             <input id="bk-drill" type="date" className="text-input w-44" value={drill} max={new Date().toISOString().slice(0, 10)} onChange={e => setDrill(e.target.value)} />
           </div>
-          <button type="submit" className="btn-secondary max-sm:min-h-11" aria-disabled={save.isPending || !drill} onClick={e => { if (!drill || save.isPending) e.preventDefault() }}>Record a restore drill</button>
+          <button type="submit" className="btn-secondary max-sm:min-h-11" aria-disabled={save.isPending || !drill} aria-describedby={drill ? undefined : 'bk-drill-why'} onClick={e => { if (!drill || save.isPending) e.preventDefault() }}>Record a restore drill</button>
+          {!drill && <span id="bk-drill-why" className="sr-only">Choose a date first.</span>}
         </form>
       </div>
 
