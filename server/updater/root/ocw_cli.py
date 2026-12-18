@@ -1522,7 +1522,7 @@ def cmd_restore_prepare(a, cfg, host):
             # R2 M5: what the application account's child prints reaches root's terminal only as plain text. A line that looks like the result marker is
             # held back; only the LAST line of the output can be the result, and only the named fields, as short plain strings, are used.
             if not lines[-1].startswith("RESULT "):
-                sys.stdout.write(_plain(lines[-1], 400) + "\n")
+                sys.stdout.write(_plain(lines[-1], 8000) + "\n")      # the printed `sudo sh -c '...'` steps are over 400 characters: a cut line is a broken command (G9-real)
                 sys.stdout.flush()
         err = p.stderr.read(65536).decode("utf-8", "replace")
         p.wait()
