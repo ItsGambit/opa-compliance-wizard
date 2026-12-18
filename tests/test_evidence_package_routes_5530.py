@@ -114,8 +114,8 @@ def wait_done(base, job_id, headers=None, seconds=20):
 
 
 def wait_for(cond, seconds=5):
-    """True once cond() is true, polling for up to `seconds`. A build publishes its error status first and then removes its folder and writes the
-    audit line, so a test that reads the status must wait for those side effects instead of looking at once."""
+    """True once cond() is true, polling for up to `seconds`. Since #215 a failed build removes its folder and writes its audit line BEFORE it
+    publishes the error status; a successful build still logs "finished" after the done status, so tests that read that line wait for it."""
     end = time.time() + seconds
     while time.time() < end:
         if cond():
@@ -339,8 +339,9 @@ def test_the_worker_checks_the_permission_again_when_the_job_starts(ev, monkeypa
     job = serve._evidence.get(job_id, OWNER_B, "", "f")
     assert job["status"] == "error" and job["reason"] == "permission_withdrawn"
     assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a refused build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
-    failed = [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"][-1]
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]       # this job's line only (#215)
+    assert wait_for(mine), "no build_failed audit line"
+    failed = mine()[-1]
     assert failed["details"]["outcome"] == "refused" and failed["details"]["reason"] == "permission_withdrawn"
 
 
@@ -464,8 +465,9 @@ def test_a_failed_build_says_why_leaves_no_file_and_logs_the_failure(ev, monkeyp
     status = wait_done(base, job_id)
     assert status["status"] == "error" and status["reason"] == "size_limit" and "limit" in status["error"]
     assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
-    failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]       # this job's line only (#215)
+    assert wait_for(mine), "no build_failed audit line"
+    failed = mine()[0]
     assert failed["details"]["outcome"] == "failed" and failed["details"]["reason"] == "size_limit"
     assert requests.get(f"{base}/api/evidence_packages/{job_id}/download", timeout=10).status_code == 409
 
@@ -689,7 +691,7 @@ def test_a_failed_build_removes_its_folder_and_writes_its_audit_line_before_the_
     assert seen["status_at_remove"] == "running", seen
     assert seen["status_at_audit"] == ["running"], seen
     assert not (root / "packages" / job_id).exists()                                   # no waiting: it is already true
-    assert [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]
+    assert [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]
 
 
 def test_the_preflight_counts_a_finished_package_still_in_its_window_but_the_tick_does_not(ev, monkeypatch):

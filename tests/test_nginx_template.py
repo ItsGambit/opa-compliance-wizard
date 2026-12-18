@@ -15,7 +15,9 @@ Two layers:
 Skipped when no nginx binary is available (OPA_TEST_NGINX, or `nginx` on
 PATH / in /usr/sbin). CI installs nginx so these always run there.
 """
+import contextlib
 import datetime
+import fcntl
 import http.client
 import json
 import os
@@ -23,6 +25,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,18 +54,40 @@ pytestmark = pytest.mark.skipif(NGINX is None, reason="nginx binary not availabl
 
 
 _ISSUED_PORTS = set()
-# Tracker #206: the old picker asked the kernel for an ephemeral port, released it, and only then let nginx bind it. Two xdist workers could
-# be handed the same number, so one worker's TLS client could end up talking to ANOTHER worker's plain-HTTP listener ("record layer failure").
-# Each worker now draws from its own band below the ephemeral range, so no two workers can ever issue the same number.
+# Tracker #206, #196 and #218. The old picker asked the kernel for an ephemeral port and released it; two workers could be handed the same number
+# (#206: each worker now has its own band). The bands depend only on the worker's number, so four pytest RUNS side by side on one box (the CI
+# mirror does that) draw from the same bands, and a nginx that cannot bind stays alive retrying while the readiness probe connects to ANOTHER
+# run's nginx (#218: a 301 with Location https://replace_with_server_name/..., a 501 from a stub). A port is now unique across processes: each
+# candidate is claimed with an exclusive non-blocking flock on a file in a fixed folder (it does not depend on TMPDIR), held for the life of
+# this pytest process, and the readiness check waits until the pid file holds THIS nginx's own pid.
 _WORKER = os.environ.get("PYTEST_XDIST_WORKER", "gw0")
 _BAND = 400
 _FIRST = 20000 + _BAND * (int(_WORKER[2:]) if _WORKER.startswith("gw") and _WORKER[2:].isdigit() else 0)
+_LOCK_DIR = os.path.join("/tmp", "ocw-test-ports-%d" % os.getuid())
+_LOCK_FDS = []
+
+
+def _claim(port):
+    """True when this process now holds the cross-process lease for the port."""
+    os.makedirs(_LOCK_DIR, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(_LOCK_DIR, str(port)), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    _LOCK_FDS.append(fd)
+    return True
 
 
 def _free_port():
-    """A loopback port nobody is listening on, from this worker's own band. Never handed out twice in one run."""
-    for port in range(_FIRST, _FIRST + _BAND):
+    """A loopback port nobody is listening on and nobody else leased: from this worker's band first, then the rest of 20000-29999. Never handed
+    out twice, and never to another process of any test run on this machine while this process lives."""
+    candidates = list(range(_FIRST, _FIRST + _BAND)) + [p for p in range(20000, 30000) if not _FIRST <= p < _FIRST + _BAND]
+    for port in candidates:
         if port in _ISSUED_PORTS:
+            continue
+        if not _claim(port):
             continue
         with socket.socket() as s:
             try:
@@ -71,33 +96,66 @@ def _free_port():
                 continue
         _ISSUED_PORTS.add(port)
         return port
-    raise RuntimeError("could not find an unused loopback port in this worker's band")
+    raise RuntimeError("could not find an unused loopback port")
+
+
+class _Status(int):
+    """An HTTP status that shows where it came from when an assertion on it fails (#218): the Location and Server headers, the port and the tail
+    of this nginx's error log."""
+    def __new__(cls, status, detail=""):
+        obj = super().__new__(cls, status)
+        obj.detail = detail
+        return obj
+
+    def __repr__(self):
+        return "%d (%s)" % (int(self), self.detail) if self.detail else str(int(self))
+
+
+def _error_log_tail(prefix, n=15):
+    out = []
+    for name in ("e.log", "error.log"):
+        f = prefix / "logs" / name
+        if f.exists():
+            out.append("%s: %s" % (name, " | ".join(f.read_text(errors="replace").splitlines()[-n:])))
+    return " ".join(out)
 
 
 def _start_nginx(prefix, conf, ports, timeout=30):
-    """Starts nginx and waits until every given port accepts a connection. Fails loudly, with nginx's own error
-    output, if it exits early or never listens -- a test that goes on against a server that is not up gives a
-    refused connection that looks like a product bug (the old wait gave up silently after 10 s)."""
+    """Starts nginx and waits until every given port accepts a connection AND the pid file holds this nginx's own pid. Fails loudly, with nginx's
+    own error output, if it exits early or never listens. A listener on the port that is not this nginx (another test run's) is never accepted:
+    nginx writes its pid file only after it has bound its sockets (checked by test_start_nginx_waits_for_its_own_pid)."""
+    pidfile = prefix / "nginx.pid"
+    with contextlib.suppress(OSError):
+        pidfile.unlink()          # `nginx -t` leaves an empty one
     proc = subprocess.Popen([NGINX, "-p", str(prefix), "-c", str(conf), "-e", str(prefix / "logs" / "e.log")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     deadline = time.time() + timeout
-    pending = list(ports)
-    while pending:
+    while True:
         if proc.poll() is not None:
             err = proc.stderr.read().decode(errors="replace")
-            log = prefix / "logs" / "e.log"
-            raise AssertionError(f"nginx exited with {proc.returncode} before listening: {err} "
-                                 f"{log.read_text() if log.exists() else ''}")
+            raise AssertionError(f"nginx exited with {proc.returncode} before listening: {err} {_error_log_tail(prefix)}")
         try:
-            socket.create_connection(("127.0.0.1", pending[0]), timeout=0.5).close()
-            pending.pop(0)
+            if pidfile.read_text().strip() == str(proc.pid):
+                break
         except OSError:
-            if time.time() > deadline:
-                proc.terminate()
-                proc.wait(timeout=10)
-                raise AssertionError(f"nginx did not listen on port {pending[0]} within {timeout} s")
-            time.sleep(0.05)
-    if proc.poll() is not None:   # something else answered on the port while this nginx had already exited: never test against it
+            pass
+        if time.time() > deadline:
+            proc.terminate()
+            proc.wait(timeout=10)
+            raise AssertionError(f"nginx did not write its own pid within {timeout} s (ports {ports}): {_error_log_tail(prefix)}")
+        time.sleep(0.02)
+    for port in ports:
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                break
+            except OSError:
+                if time.time() > deadline:
+                    proc.terminate()
+                    proc.wait(timeout=10)
+                    raise AssertionError(f"nginx did not listen on port {port} within {timeout} s: {_error_log_tail(prefix)}")
+                time.sleep(0.05)
+    if proc.poll() is not None:
         raise AssertionError(f"nginx exited with {proc.returncode} after another process answered on its port")
     return proc
 
@@ -168,6 +226,56 @@ def _template_with(tmp, crt, key, *, http_port=None, https_port=None, backend=87
 def _nginx_t(conf, prefix):
     return subprocess.run([NGINX, "-t", "-p", str(prefix), "-c", str(conf), "-e", str(prefix / "logs" / "t.log")],
                           capture_output=True, text=True, timeout=30)
+
+
+def _tiny_conf(tmp, port):
+    for d in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi", "logs"):
+        (tmp / d).mkdir(exist_ok=True)
+    conf = tmp / "tiny.conf"
+    conf.write_text("pid %s;\ndaemon off;\nerror_log %s warn;\nevents { worker_connections 16; }\nhttp {\n access_log off;\n client_body_temp_path %s;\n"
+                    " proxy_temp_path %s;\n fastcgi_temp_path %s;\n uwsgi_temp_path %s;\n scgi_temp_path %s;\n"
+                    " server { listen 127.0.0.1:%d; return 204; }\n}\n" % (tmp / "nginx.pid", tmp / "logs" / "error.log", tmp / "client_body", tmp / "proxy",
+                                                                           tmp / "fastcgi", tmp / "uwsgi", tmp / "scgi", port))
+    return conf
+
+
+def test_start_nginx_does_not_accept_a_listener_that_is_not_its_own(tmp_path):
+    """#218: with another process already on the port, the readiness check used to connect to THAT listener and call this nginx up. It now needs the
+    pid file to hold this nginx's own pid."""
+    port = _free_port()
+    other = socket.socket()
+    other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    other.bind(("127.0.0.1", port))
+    other.listen(5)
+    try:
+        conf = _tiny_conf(tmp_path, port)
+        assert _nginx_t(conf, tmp_path).returncode == 0                   # nginx -t passes on a taken port and leaves an empty pid file
+        with pytest.raises(AssertionError):
+            _start_nginx(tmp_path, conf, [port], timeout=6)
+    finally:
+        other.close()
+    port2 = _free_port()
+    conf2 = _tiny_conf(tmp_path, port2)
+    proc = _start_nginx(tmp_path, conf2, [port2])
+    try:
+        assert (tmp_path / "nginx.pid").read_text().strip() == str(proc.pid)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_free_ports_are_leased_across_processes(tmp_path):
+    """#218: a port leased by one process is never issued to another, whatever their bands."""
+    port = _free_port()
+    code = ("import fcntl, os, sys\nfd = os.open(os.path.join(%r, str(%d)), os.O_RDWR)\n"
+            "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    print('HELD')\nelse:\n    print('FREE')\n" % (_LOCK_DIR, port))
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "HELD"
+    assert port in _ISSUED_PORTS and _free_port() != port
+
+
+def test_a_failed_status_assertion_shows_where_the_answer_came_from():
+    st = _Status(301, "Location='https://replace_with_server_name/x' Server='nginx' port=20001")
+    assert "301" in repr(st) and "replace_with_server_name" in repr(st) and st == 301
 
 
 def test_template_and_generated_second_site_pass_nginx_t(tmp_path):
@@ -492,7 +600,7 @@ def served_second(tmp_path):
         resp = conn.getresponse()
         resp.read()
         conn.close()
-        return resp.status
+        return _Status(resp.status, "Location=%r Server=%r port=%d %s" % (resp.getheader("Location"), resp.getheader("Server"), second_port, _error_log_tail(tmp_path)))
 
     try:
         yield request, seen

@@ -534,15 +534,14 @@ folder, checks it and prints the remaining steps.
    It also opens the staged keyring, read-only, with the password from the backup's settings, in a throwaway session of the keyring daemon on a copy of the files,
    and prints how many entries it holds (no names, no values). A wrong password or a damaged keyring stops it and removes the staging folder. If the keyring
    daemon is not installed on the machine it says the keyring was not opened; step 6 checks it then.
-5. **Finish the restore** with the commands it printed, in order. Each is one line you can paste (it runs as root through `sudo`): stop the services; move only the files the restore replaces
+5. **Finish the restore** with the commands it printed, in order. Each is one line you can paste (the ones that touch the application account's own files run as that account with `sudo -u`, and root only keeps a copy of the settings file in `/etc`; the account's files are never changed by root, because that account could have put a link in its own folder): stop the services; move only the files the restore replaces
    (the archive with its `-wal` and `-shm` files, the data files the backup holds, the keyring files) aside, each kept beside its place with the time added to its name; copy the staged files in
-   with the application account as owner (files 0600, folders 0700); put `merged.env` in place (the old settings file is kept beside it; it keeps this server's own proxy secret, internal secret,
-   session keys and sign-in mode, and takes the keyring password and the non-secret settings from the backup, each checked against the pattern for its name); start the services and ask `/healthz`.
+   as the application account (so it owns them; files 0600, folders 0700); put `merged.env` in place (the old settings file is kept beside it; it keeps this server's own proxy secret, internal secret,
+   session keys and sign-in mode, and takes the keyring password and the non-secret settings from the backup, each checked against the pattern for its name); start the services and ask `/healthz`. If this server has a different name, run the printed address command (the `DASHBOARD_ORIGIN` line) BEFORE the start command.
    The application account's home folder is not moved.
 6. **Check it.** `curl -s https://<your-host>/healthz` answers `"status": "ok"` (a keyring that does not open shows here). In the app run **Sync now** on an environment and an integrity check, and compare each `head_hash` with the chain heads `restore-prepare` printed.
-7. **If this server has a different name, set `DASHBOARD_ORIGIN`** in the settings file to this server's address before you start the service (the printed steps have the command; run it before the start step). The merged settings carry the value from the backup, and `restore-prepare` lists it under "different from this server's".
-8. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
-9. Record the drill in Settings > Backups. When you are satisfied, run the last printed step: it removes the staging folder and the files kept aside (`*.before-restore-<time>`).
+7. **Add and check the backup keys on this server.** They are not part of a backup, so a planted backup cannot add its own reader. Run `sudo ocw-updater backup-key add --file key.pub --label TEXT` for each key and check each one in Settings > Backups: a key counts as checked only for the add it was checked against.
+8. Record the drill in Settings > Backups. When you are satisfied, run the last printed step: it removes the staging folder and the files kept aside (`*.before-restore-<time>`).
 
 **What a restore does not bring back.** The schedule (on or off, and its time), the checked state of every backup key and the check codes stay on the server that made them, in a file that is in no backup. After a restore the schedule is off and every key waits for its check again, so re-check each key before you rely on backups. Where retention is concerned, "keep N" means the newest N UTC days: the newest backup of each day is that day's restore point, and other backups made the same day are removed once they are 24 hours old. **Back up now** from the web runs 3 times per UTC day.
 
@@ -571,7 +570,7 @@ release than the backup came from is a different matter: see "Rolling back past 
 2. Stop the services: `sudo systemctl stop opa-compliance-wizard opa-auth-gate` (and every
    `opa-auth-gate-<name>` you run).
 3. Put the current files aside rather than deleting them:
-   `sudo mkdir /root/ocw-before-restore && sudo mv /var/lib/opa-compliance-wizard/audit_store.db* /var/lib/opa-compliance-wizard/home /root/ocw-before-restore/`.
+   `sudo mkdir /root/ocw-before-restore && sudo sh -c 'mv /var/lib/opa-compliance-wizard/audit_store.db* /var/lib/opa-compliance-wizard/home /root/ocw-before-restore/'` (the `sh -c` is needed: the data folder is not listable by your own shell, so the `*` must be expanded by root's).
    The `*` takes `audit_store.db-wal` and `audit_store.db-shm` along. They belong to the file you are moving away: check with
    `sudo ls /var/lib/opa-compliance-wizard` that neither is left before you go on, because SQLite would apply a write-ahead log
    left there to the restored file and damage it.
@@ -582,7 +581,7 @@ release than the backup came from is a different matter: see "Rolling back past 
    sudo tar -C /var/lib/opa-compliance-wizard -xzpf "$B/data-files.tar.gz"
    sudo install -o ocw -g ocw -m 0600 "$B/audit_store.db" /var/lib/opa-compliance-wizard/audit_store.db
    sudo chown -R ocw:ocw /var/lib/opa-compliance-wizard/home
-   sudo chown ocw:ocw /var/lib/opa-compliance-wizard/*.json*
+   sudo sh -c 'chown ocw:ocw /var/lib/opa-compliance-wizard/*.json*'
    sudo chmod 0700 /var/lib/opa-compliance-wizard/home
    ```
 5. Restore the settings, the session key, the nginx site and the certificate together, so the proxy

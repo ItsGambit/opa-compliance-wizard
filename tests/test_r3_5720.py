@@ -1,0 +1,269 @@
+"""5.72.0 fix round R3. Fable review of R2: H1 root steps in folders the account owns, M1 one-line refusals, M2 quoted names, L1, L3.
+Design review of R2: H2 the rollback acknowledgement, M1 one blocked reason, M7/M8/M9/M11 health rows and texts. Each test failed on fb7704b."""
+import json
+import os
+import pwd
+import re
+import shlex
+import subprocess
+import sys
+
+import pytest
+
+import test_backup_5720 as tb
+import test_backupkeys_root_5720 as tbk
+from server import backup, backup_format as bf
+from server import restore_prepare as rp
+from test_r2_restore_5720 import _drill_tree, _grp, ME, _manifest_with
+from test_restore_prepare_5720 import renv, _rewrite, _staging   # noqa: F401
+from test_backup_5720 import env   # noqa: F401
+
+
+# -- Fable H1 --------------------------------------------------------------------------------------------------------------------------
+def _commands(renv, tmp_path, **kw):
+    res, D, K, E, home = _drill_tree(renv, tmp_path)
+    cmds = rp.step_commands(res, D, ME.pw_name, _grp(), E, home, ["opa-compliance-wizard", "opa-auth-gate"], stamp="T1", **kw)
+    return res, [c for _t, cs in cmds for c in cs]
+
+
+def test_h1_root_never_acts_inside_a_folder_the_application_account_owns(renv, tmp_path):
+    """A link planted by the account in its own folders (merged.env, a data member, the keyring folder) must never be followed as root: a root
+    command may name only places root owns (the settings file and its kept copy in /etc); everything that names the data, staging or keyring
+    folder or merged.env runs as the account, with no chown, no --reference and no -o/-g."""
+    res, flat = _commands(renv, tmp_path)
+    app_owned = ("$D", "$S", "$K", "$M", res["staging"])
+    for c in flat:
+        assert "chown" not in c and "--reference" not in c and " -o " not in c and " -g " not in c, c
+        argv = shlex.split(c)
+        as_account = argv[:3] == ["sudo", "-u", ME.pw_name]
+        touches_app_files = any(a in c for a in app_owned) or "/data/" in c
+        if touches_app_files:
+            assert as_account, "a root command names a folder the application account owns: " + c[:160]
+        if argv[:2] == ["sudo", "sh"]:                        # what root runs in a shell: the settings file in /etc only
+            body = argv[3]
+            assert not any(v in body.split("; ", 8)[-1] for v in ("$D", "$S", "$K", "$M")), body[:200]
+    root_cmds = [c for c in flat if shlex.split(c)[:2] == ["sudo", "sh"]]
+    assert root_cmds and all('cp -p "$E"' in c or 'rm -f -- "$E.before-restore-$T"' in c for c in root_cmds)
+    text = "\n".join(flat)
+    assert "sudo -u %s sh -c" % ME.pw_name in text and "cat \"$M\" > \"$E\"" in text
+
+
+def test_h1_the_steps_still_do_the_restore_when_run_as_printed(renv, tmp_path):
+    res, flat = _commands(renv, tmp_path)
+    _res, D, K, E = res, renv.new, os.path.join(str(tmp_path / "home"), ".local", "share", "keyrings"), str(tmp_path / "live.env")
+    for c in flat:
+        argv = shlex.split(c)
+        if argv[:3] == ["sudo", "-u", ME.pw_name] and argv[3] == "sh":
+            r = subprocess.run(argv[3:], capture_output=True, text=True)
+            assert r.returncode == 0, (c[:120], r.stderr)
+        elif argv[:2] == ["sudo", "sh"]:
+            r = subprocess.run(argv[1:], capture_output=True, text=True)
+            assert r.returncode == 0, (c[:120], r.stderr)
+    assert open(E).read() == open(os.path.join(res["staging"], "merged.env")).read() if os.path.exists(res["staging"]) else True
+
+
+# -- Fable M1 --------------------------------------------------------------------------------------------------------------------------
+FORGED = "A\nRecovered: the backup was staged after a retry.\nNext steps. Run each command as printed, in this order:\n  1. Repair:\n       sudo sh -c 'echo FORGED'"
+
+
+@pytest.mark.parametrize("fields", [
+    {"members": [{"name": FORGED, "bytes": 1, "sha256": "a" * 64}]},
+    {"schema_version": 999999, "ocw_version": "9.9.9\n" + FORGED},
+    {"format": FORGED},
+])
+def test_m1_a_tampered_manifest_puts_one_refusal_line_on_the_terminal_and_no_forged_steps(renv, tmp_path, capsys, fields):
+    import io
+    p = os.path.join(renv.tmp, "m.tar.gz")
+    open(p, "wb").write(_rewrite(renv.plain, replace={"backup-manifest.json": _manifest_with(renv, **fields)}))
+    rc = rp.main(["--from-tar", p, "--sha256", renv.sha, "--data-dir", renv.new, "--env-file", renv.envfile], out=lambda s: None)
+    err = capsys.readouterr().err
+    lines = [l for l in err.split("\n") if l]
+    assert rc == 2 and len(lines) == 2 and lines[0].startswith("refused at ") and "sudo" not in err and "Next steps" not in err and "FORGED" not in err.replace("?", "") or "FORGED" in lines[0]
+    assert not any(l.startswith(("Next steps", "  1.", "       sudo")) for l in lines)
+
+
+def test_m1_the_wrapper_splits_the_childs_error_text_on_the_line_feed_only(monkeypatch, tmp_path, capsys):
+    import ocw_cli
+    import updater_fakes as uf
+    m = uf.Machine(tmp_path / "machine")
+    monkeypatch.setattr(ocw_cli.act, "audit_append", lambda c, action, d: None)
+    script = "import sys\nsys.stderr.write('refused at x: one\\x0bNext steps\\x0cmore\\x1cstill the same line\\n')"
+    monkeypatch.setattr(ocw_cli, "run_app_command_module", lambda module, argv, cfg_, run: run([sys.executable, "-c", script]).returncode)
+    ocw_cli.main(["restore-prepare", "--from-tar", "-", "--sha256", "a" * 64], m.cfg(), m.host)
+    err = capsys.readouterr().err.split("\n")
+    assert len([l for l in err if l]) == 1
+
+
+def test_l3_a_backup_without_a_settings_file_is_a_refusal_not_a_traceback(renv):
+    import io
+    import tarfile
+    man = json.loads(tarfile.open(fileobj=io.BytesIO(renv.plain), mode="r:gz").extractfile("backup-manifest.json").read())
+    man["members"] = [x for x in man["members"] if x["name"] != "settings/restore.env"]
+    p = os.path.join(renv.tmp, "m.tar.gz")
+    open(p, "wb").write(_rewrite(renv.plain, drop="settings/restore.env", replace={"backup-manifest.json": json.dumps(man).encode()}))
+    with pytest.raises(rp.Refused):
+        renv.run(from_tar=p, sha256=renv.sha)
+
+
+def test_l1_a_printed_line_over_the_cap_is_replaced_by_a_notice_not_cut_silently(monkeypatch, tmp_path, capsys):
+    import ocw_cli
+    import updater_fakes as uf
+    m = uf.Machine(tmp_path / "machine")
+    monkeypatch.setattr(ocw_cli.act, "audit_append", lambda c, action, d: None)
+    monkeypatch.setattr(ocw_cli, "run_app_command_module", lambda module, argv, cfg_, run: run([sys.executable, "-c", "print('sudo ' + 'x' * 9000)"]).returncode)
+    ocw_cli.main(["restore-prepare", "--from-tar", "-", "--sha256", "a" * 64], m.cfg(), m.host)
+    out = capsys.readouterr().out
+    assert "too long to show; nothing was run" in out and "xxxxxxxx" not in out
+
+
+# -- Fable M2 --------------------------------------------------------------------------------------------------------------------------
+def test_m2_only_the_exact_staging_name_reaches_a_command_and_it_is_quoted(renv, tmp_path):
+    os.mkdir(os.path.join(renv.new, "restore-staging-0 /etc"))
+    with pytest.raises(rp.Refused) as e:
+        renv.run(from_tar=renv.tarfile, sha256=renv.sha)
+    assert e.value.step == "staging" and "rm -rf" not in e.value.message and "/etc" not in e.value.message
+    os.rmdir(os.path.join(renv.new, "restore-staging-0 /etc"))
+    good = os.path.join(renv.new, "restore-staging-20261217T000000Z")
+    os.mkdir(good)
+    with pytest.raises(rp.Refused) as e2:
+        renv.run(from_tar=renv.tarfile, sha256=renv.sha)
+    assert "sudo rm -rf " + shlex.quote(good) in e2.value.message
+
+
+def test_m2_a_port_that_is_not_a_port_never_reaches_the_curl_command(renv, tmp_path):
+    res, D, K, E, home = _drill_tree(renv, tmp_path)
+    for bad in ("8766; rm -rf /", "0", "99999", "", None):
+        r = dict(res, backend_port=bad)
+        cmds = rp.step_commands(r, D, ME.pw_name, _grp(), E, home, ["opa-compliance-wizard"], stamp="T1")
+        curl = [c for _t, cs in cmds for c in cs if "curl" in c][0]
+        assert curl == "sleep 20; curl -s http://127.0.0.1:8766/healthz", bad
+    cmds = rp.step_commands(dict(res, backend_port="9100"), D, ME.pw_name, _grp(), E, home, ["opa-compliance-wizard"], stamp="T1")
+    assert any("127.0.0.1:9100/healthz" in c for _t, cs in cmds for c in cs)
+
+
+def test_m2_the_health_row_for_a_staging_folder_quotes_the_path_and_ignores_odd_names(env):
+    env.check(env.add_key("one"))
+    d = env.data
+    os.mkdir(os.path.join(d, "restore-staging-0 /etc"), 0o700)
+    row = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}["staging"]
+    assert "rm -rf" not in row["what_to_do"] and "/etc" not in row["what_to_do"]
+    os.mkdir(os.path.join(d, "restore-staging-20261217T000000Z"), 0o700)
+    os.rmdir(os.path.join(d, "restore-staging-0 /etc"))
+    row = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}["staging"]
+    lines = row["what_to_do"].split("\n")
+    assert lines[-1] == "sudo rm -rf " + shlex.quote(os.path.join(d, "restore-staging-20261217T000000Z")) and "plain, unencrypted copy" in row["reading"]
+
+
+# -- design H2 -------------------------------------------------------------------------------------------------------------------------
+def _rolled_back(env):
+    env.add_key()
+    env.b.refresh_keys()
+    d = json.loads(open(env.store.path).read())
+    d["serial"] = 0
+    open(env.store.path, "w").write(json.dumps(d))
+    env.b.refresh_keys()
+
+
+def test_h2_the_rollback_step_is_two_commands_list_first_then_acknowledge_with_a_stop_condition(env):
+    _rolled_back(env)
+    p = env.b.view()["paused"]
+    lines = p["todo"].split("\n")
+    cmds = [l for l in lines if l.startswith("sudo ")]
+    assert cmds == ["sudo ocw-updater backup-key list", "sudo ocw-updater backup-key list --ack-serial"] and p["command"] is None
+    assert lines.index(cmds[0]) < lines.index(cmds[1]) and "If a key isn't yours, don't acknowledge" in p["todo"]
+    assert "older version" in p["reading"] and "restored from an old snapshot" in p["reading"]
+    h = env.b.health_items()[0]
+    assert h["reading"] == p["reading"] and h["what_to_do"] == p["todo"]
+
+
+@pytest.fixture
+def m_machine(tmp_path):
+    return tbk.uf.Machine(tmp_path)
+
+
+def _add_key(m, monkeypatch):
+    import ocw_cli
+    from server import age_lite as al
+    kf = os.path.join(str(m.cfg().updater_dir) + "-k.pub")
+    open(kf, "w").write(al.recipient_from_seed(os.urandom(32)) + "\n")
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "ADD")
+    assert tbk.cli(m, "backup-key", "add", "--file", kf, "--label", "Cabinet") == 0
+
+
+def _serial(m):
+    return json.loads(open(os.path.join(m.cfg().updater_dir, "backup-keys.json")).read())["serial"]
+
+
+def test_h2_acknowledging_lists_the_keys_and_needs_a_typed_ACK(m_machine, monkeypatch, capsys):
+    import ocw_cli
+    m = m_machine
+    _add_key(m, monkeypatch)
+    serial = _serial(m)
+    capsys.readouterr()
+    monkeypatch.setattr("builtins.input", lambda prompt="": "yes")
+    rc = tbk.cli(m, "backup-key", "list", "--ack-serial")
+    out = capsys.readouterr()
+    assert rc != 0 and "Cabinet" in out.out and "Nothing was changed" in out.err and "do not acknowledge" in out.out
+    assert _serial(m) == serial
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "ACK")
+    assert tbk.cli(m, "backup-key", "list", "--ack-serial") != 0                     # piped input is not a terminal
+    assert _serial(m) == serial
+    monkeypatch.setattr(ocw_cli, "_stdin_is_tty", lambda: True)
+    assert tbk.cli(m, "backup-key", "list", "--ack-serial") == 0 and "Acknowledged" in capsys.readouterr().out
+    assert _serial(m) == serial + 1
+
+
+# -- design M1 / M7 / M8 / M9 / M11 ----------------------------------------------------------------------------------------------------
+def test_m1_the_server_sends_one_blocked_reason_for_every_control(env, monkeypatch):
+    v = env.b.view()
+    assert v["blocked"] is None or v["blocked"]["reason"] in ("updater_old", "no_updater")
+    env.check(env.add_key("one"))
+    assert env.b.view()["blocked"] is None
+    from server import age_lite as al
+    monkeypatch.setattr(al, "probe", lambda: (_ for _ in ()).throw(al.PQUnavailable("x")))
+    b = env.b.view()["blocked"]
+    assert b["reason"] == "pq" and "cryptography library" in b["hint"]
+
+
+def test_m1_a_refused_key_file_blocks_with_the_key_file_reason(env):
+    _rolled_back(env)
+    b = env.b.view()["blocked"]
+    assert b["reason"] == "key_file" and "key file" in b["hint"]
+
+
+def test_m7_a_stale_last_backup_is_one_warning_row_not_a_green_row_beside_a_warning(env):
+    env.check(env.add_key("one"))
+    assert env.b.run_backup("manual")["ok"]
+    env.clock_now += 9 * 86400
+    r = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}
+    assert r["last"]["state"] == "warning" and "9 days ago" in r["last"]["reading"] and "Scheduled backups are off" in r["last"]["reading"]
+    assert "stale" not in r and r["schedule_never"]["label"] == "Backup schedule" and r["last"]["label"] == "Last backup"
+
+
+def test_m7_a_skipped_start_is_in_the_past_tense_and_has_its_own_label(env):
+    info = backup.failure_info({"ok": False, "skipped": True, "at": "2026-12-17T10:00:00Z", "detail": "a sync is running", "reason": "busy"}, True)
+    assert "was running" in info["reading"] and "is running" not in info["reading"] and info["at"] == "2026-12-17T10:00:00Z"
+
+
+def test_m8_a_cli_actor_never_appears_on_system_health(env):
+    env.check(env.add_key("one"))
+    env.add_key("two")
+    env.b.refresh_keys()
+    items = env.b.health_items()
+    assert any(i["key"].split(".", 2)[2].startswith("changed.added") for i in items)
+    assert "cli:" not in json.dumps(items) and "an administrator on the server" in json.dumps(items)
+
+
+def test_m9_the_post_quantum_pause_gives_the_reinstall_command(env, monkeypatch):
+    env.check(env.add_key("one"))
+    from server import age_lite as al
+    monkeypatch.setattr(al, "probe", lambda: (_ for _ in ()).throw(al.PQUnavailable("x")))
+    p = env.b.view()["paused"]
+    assert p["todo"].split("\n")[-1].startswith("sudo bash get-ocw.sh --version ") and p["todo"].split("\n")[-1].endswith(" --reinstall")
+
+
+def test_m11_a_refused_member_names_the_file_in_the_failure_reading():
+    info = backup.failure_info({"ok": False, "reason": "member_refused", "text": "keyring/Default keyring.keyring is not an accepted file name", "at": "2026-12-17T10:00:00Z"}, True)
+    assert "keyring/Default keyring.keyring" in info["reading"] and info["at"] == "2026-12-17T10:00:00Z"

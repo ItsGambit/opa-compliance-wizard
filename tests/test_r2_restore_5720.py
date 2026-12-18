@@ -126,7 +126,10 @@ def _drill_tree(renv, tmp_path):
 
 def _as_shell(cmd):
     assert cmd.startswith("sudo ")
-    return cmd[len("sudo "):]
+    cmd = cmd[len("sudo "):]
+    if cmd.startswith("-u "):                      # R3: `sudo -u <account> sh -c ...` runs here as the current user
+        cmd = cmd.split(" ", 2)[2]
+    return cmd
 
 
 def test_h2_every_printed_command_parses_runs_as_printed_and_does_the_restore(renv, tmp_path):
@@ -136,7 +139,7 @@ def test_h2_every_printed_command_parses_runs_as_printed_and_does_the_restore(re
     for c in flat:
         if c.startswith("sudo "):
             assert subprocess.run(["sh", "-n", "-c", _as_shell(c)], capture_output=True).returncode == 0, c       # parses
-            if c.startswith(("sudo mv", "sudo cp", "sudo rm", "sudo install")):
+            if c.startswith(("sudo mv", "sudo cp", "sudo rm", "sudo install", "sudo -u %s rm" % ME.pw_name)):
                 assert not any(ch in c for ch in "*?"), c       # a glob outside `sh -c` would be expanded by a shell that can't list the folder
         assert "/root/ocw-before-restore" not in c and " home " not in c
     text = "\n".join(flat)
@@ -146,7 +149,7 @@ def test_h2_every_printed_command_parses_runs_as_printed_and_does_the_restore(re
         if title.startswith("When the application works"):
             continue
         for c in cs:
-            if c.startswith("sudo sh -c "):
+            if c.startswith(("sudo sh -c ", "sudo -u ")):
                 p = subprocess.run(["sh", "-c", _as_shell(c)], capture_output=True, text=True)
                 assert p.returncode == 0, (c, p.stderr)
     staged_db = open(os.path.join(res["staging"], "archive", "audit_store.db"), "rb").read()
