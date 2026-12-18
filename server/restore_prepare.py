@@ -381,9 +381,11 @@ def test_unlock_keyring(staging, password, timeout=60):
         before = digest()
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": scratch, "XDG_DATA_HOME": os.path.join(scratch, "xdg"),
                "XDG_RUNTIME_DIR": os.path.join(scratch, "rt"), "PYTHONDONTWRITEBYTECODE": "1"}
+        # the password goes in exactly as start-headless.sh gives it to the daemon (printf '%s', no newline): a trailing newline became part of the password
+        # and a current keyring daemon (48.0) then refused a good keyring (found by the real restore drill, G9-real)
         script = 'gnome-keyring-daemon --unlock --login --components=secrets >/dev/null 2>&1; exec "$1" -I -c "$2"'
         try:
-            p = subprocess.run([runner, "--", "sh", "-c", script, "sh", sys.executable, _KEYRING_PROBE], input=(password + "\n").encode("utf-8"),
+            p = subprocess.run([runner, "--", "sh", "-c", script, "sh", sys.executable, _KEYRING_PROBE], input=password.encode("utf-8"),
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=scratch, timeout=timeout)
             out = p.stdout.decode("utf-8", "replace")
         except subprocess.TimeoutExpired:
