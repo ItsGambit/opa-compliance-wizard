@@ -39,6 +39,8 @@ function utcWithLocal(hhmm: string): string {
   return `${hhmm} UTC (${local})`
 }
 
+function endSentence(t: string): string { return /[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.` }
+
 function daysAgo(iso: string): number { return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)) }
 
 function groups4(hex: string): string { return hex.replace(/(.{4})(?=.)/g, '$1 ') }
@@ -88,7 +90,7 @@ function KeyRow({ k, onChanged, onlyChecked }: { k: BackupKey; onChanged: () => 
         Added on the server by {actorText(k.added_by)}{k.added_at ? ` on ${formatDateOnly(k.added_at)}` : ''}.
         {' '}{k.real_check ? `Last full read check: ${formatDateOnly(k.real_check.at)} (as stated by ${k.real_check.stated_by ?? 'an administrator'}).` : 'No full read check recorded for this key.'}
       </p>
-      {k.state === 'not_usable' && <p className="mb-0 mt-1 text-[0.8125rem] text-text">{k.unusable_reason ?? 'Not a valid post-quantum key.'} Remove it on the server; backups never use it.</p>}
+      {k.state === 'not_usable' && <p className="mb-0 mt-1 text-[0.8125rem] text-text">{endSentence(k.unusable_reason ?? 'Not a valid post-quantum key')} Remove it on the server; backups never use it.</p>}
       {k.state === 'waiting' && (
         <div className="mt-3 max-w-[70ch] rounded-[var(--radius-sm)] border border-border-input p-3">
           <p className="m-0 text-[0.8125rem] text-text">Download the check file, open it on your own computer with the private key for {k.label}, and type the code it shows.</p>
@@ -314,15 +316,22 @@ function RealCheck({ view, onChanged }: { view: BackupsView; onChanged: () => vo
 /** Settings > Backups (5.72.0). Keys, the backup folder, deleting backups and lowering how many are kept are shown, never changed, here: they are
  * commands on the server. The page runs the two checks, builds the commands, and holds the step-up actions (schedule, Back up now, raise how many
  * are kept, the restore-drill record). Nothing on it downloads a backup. */
-function ChangeNote({ change }: { change: BackupsView['recent_changes'][number] }) {
+function changeSentence(change: BackupsView['recent_changes'][number]): string {
   const when = formatDateTimeZone(change.at)
-  const what = change.kind === 'added' ? `Backup key added on the server by ${actorText(change.by)} on ${when}${change.fingerprint_groups ? `: ${change.fingerprint_groups}…` : ''}.`
-    : change.kind === 'removed' ? `Backup key removed on the server by ${actorText(change.by)} on ${when}${change.fingerprint_groups ? `: ${change.fingerprint_groups}…` : ''}.`
+  const fp = change.fingerprint_groups ? `: ${change.fingerprint_groups}…` : '.'
+  return change.kind === 'added' ? `Backup key added on the server by ${actorText(change.by)} on ${when}${fp}`
+    : change.kind === 'removed' ? `Backup key removed on the server by ${actorText(change.by)} on ${when}${fp}`
     : change.kind === 'folder' ? `Backup folder changed on the server by ${actorText(change.by)} on ${when}${change.folder ? ` to a folder named ${change.folder}` : ''}.`
     : `The number of kept backups was lowered on the server from ${change.from} to ${change.to} on ${when}.`
+}
+
+/** The key and folder changes of the last 7 days (up to three, newest first) with one command to check them (R4 R3-L4). */
+function ChangeNotes({ changes }: { changes: BackupsView['recent_changes'] }) {
+  const shown = changes.slice(-3).reverse()
   return (
     <Note tone="warn">
-      {what} If you didn't expect this, check the key history on the server:
+      {shown.map(c => <span key={`${c.kind}-${c.at}`} className="block">{changeSentence(c)}</span>)}
+      <span className="block">If you didn't expect this, check the key history on the server:</span>
       <CopyBlock label="Command that lists the keys" text="sudo ocw-updater backup-key list" />
     </Note>
   )
@@ -334,11 +343,16 @@ function StatusNote({ data }: { data: BackupsView }) {
   const last = data.last_success
   const info = data.last_run_info
   const next = data.schedule.on ? `Next: daily at ${utcWithLocal(data.schedule.time)}.` : ''
+  if (data.blocked) {
+    // R4 R3-M1: while backups are blocked the red note says what to do; this note states the fact only, in a neutral tone (no action that is switched off)
+    if (info?.kind === 'failed') return <Note tone="neutral">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'}</Note>
+    return <Note tone="neutral">{last ? <>Last backup <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'}</Note>
+  }
   if (info?.kind === 'failed') {
     return <Note tone="warn">The last backup failed ({info.why ?? 'it did not finish'}). {last ? <>The last good backup is from <time dateTime={last.at}>{formatDateTimeZone(last.at)}</time>.</> : 'No backup has been made yet.'} See Backups below.</Note>
   }
   if (!last) {
-    return <Note tone={data.schedule.on ? 'neutral' : 'warn'}>No backup has been made yet. {data.schedule.on ? next : data.schedule_never_on ? 'Scheduled backups are not turned on. Choose Back up now, or turn the schedule on.' : 'Scheduled backups are off. Choose Back up now, or turn the schedule on.'}</Note>
+    return <Note tone={data.schedule.on ? 'neutral' : 'warn'}>No backup has been made yet. {data.schedule.on ? next : data.schedule_never_on ? 'Scheduled backups are not turned on. No backup is made unless someone chooses Back up now.' : 'Scheduled backups are off. Choose Back up now, or turn the schedule on.'}</Note>
   }
   if (!data.schedule.on) {
     const days = daysAgo(last.at)
@@ -358,7 +372,15 @@ export function BackupsSection() {
   const [drill, setDrill] = useState('')
   const [noticeOff, setNoticeOff] = useState<'webhook' | 'email' | null>(null)
   const noticeConfirmRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { if (noticeOff) noticeConfirmRef.current?.focus() }, [noticeOff])
+  const lastNoticeOff = useRef<string | null>(null)
+  useEffect(() => {
+    if (noticeOff) { lastNoticeOff.current = noticeOff; noticeConfirmRef.current?.focus() }
+    else if (lastNoticeOff.current) {      // R4 R3-L5: after Cancel, Escape or the change, focus goes back to the row's "Turn off…" (or "Turn on") button
+      const name = lastNoticeOff.current === 'webhook' ? 'Webhook' : 'Email'
+      lastNoticeOff.current = null
+      ;(document.querySelector(`[aria-label$="the Backup made notice for ${name}"]`) as HTMLElement | null)?.focus()
+    }
+  }, [noticeOff])
   const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['backups'] }); void queryClient.invalidateQueries({ queryKey: ['system_health'] }) }
   useEffect(() => { if (data?.schedule.time) setTime(data.schedule.time) }, [data?.schedule.time])
   const save = useMutation({
@@ -406,7 +428,7 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup keys</h3>
-        {data.recent_changes.length > 0 && <div className="mt-2"><ChangeNote change={data.recent_changes[data.recent_changes.length - 1]} /></div>}
+        {data.recent_changes.length > 0 && <div className="mt-2"><ChangeNotes changes={data.recent_changes} /></div>}
         {data.keys.length === 0 && blocked?.reason === 'key_file' ? (
           <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">The keys can't be shown while the key file is refused. Fix the file first (see the red note above).</p>
         ) : data.keys.length === 0 ? (
@@ -436,7 +458,6 @@ export function BackupsSection() {
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Schedule</h3>
         {data.schedule_off && !data.schedule.on && <div className="mt-2"><Note tone="warn">Scheduled backups are off (turned off by {data.schedule_off.by} on {formatDateOnly(data.schedule_off.at)}). The kept backups stay.</Note></div>}
-        {data.schedule_never_on && !blocked && <div className="mt-2"><Note tone="warn">Scheduled backups are not turned on. No backup is made unless someone chooses Back up now.</Note></div>}
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <div>
             <label htmlFor="bk-time" className="block text-sm font-semibold text-text">Daily at (UTC)</label>
@@ -452,7 +473,7 @@ export function BackupsSection() {
               onClick={e => { if (checked.length === 0 || save.isPending || paused) e.preventDefault(); else save.mutate({ kind: 'schedule', on: true, time }) }}>Turn on</button>
           )}
         </div>
-        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${utcWithLocal(data.schedule.time)}.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? '' : 'Scheduled backups are off.'}</p>
+        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${utcWithLocal(data.schedule.time)}.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? 'Turning it on makes a backup every day at the time above.' : 'Scheduled backups are off.'}</p>
       </div>
 
       <div className="card p-5">
@@ -478,12 +499,12 @@ export function BackupsSection() {
         {noticeOff && (() => {
           const name = noticeOff === 'webhook' ? 'Webhook' : 'Email'
           return (
-            <div className="mt-3">
+            <div className="mt-3" onKeyDown={e => { if (e.key === 'Escape') setNoticeOff(null) }}>
               <Note tone="warn">
                 <strong>Turn off the notice for {name}?</strong> {name} will no longer get a record of each backup's sha256. Without it, you have no copy outside this server to compare a backup against before you restore it. Every admin is alerted.
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <button ref={noticeConfirmRef} type="button" className="btn-danger max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel: noticeOff, on: false })}>Turn off for {name}</button>
-                  <button type="button" className="btn-secondary max-sm:min-h-11" onClick={() => setNoticeOff(null)}>Cancel</button>
+                  <button type="button" className="btn-danger max-sm:min-h-11" disabled={save.isPending} onClick={() => save.mutate({ kind: 'notice', channel: noticeOff, on: false })}>Turn off for {name}</button>
+                  <button ref={noticeConfirmRef} type="button" className="btn-secondary max-sm:min-h-11" onClick={() => setNoticeOff(null)}>Cancel</button>
                 </div>
               </Note>
             </div>
@@ -512,7 +533,7 @@ export function BackupsSection() {
         <CopyBlock label="Command to keep fewer backups" text="sudo ocw-updater backup keep <N>" />
       </div>
 
-      <div className="card p-5">
+      <div className="card @container p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-[0.9375rem] font-semibold text-text">Backups</h3>
           <button type="button" className="btn-primary max-sm:min-h-11" aria-disabled={save.isPending || data.running || checked.length === 0 || paused} aria-describedby="bk-run-hint"
@@ -527,7 +548,7 @@ export function BackupsSection() {
                 : data.last_run_info.kind === 'skipped' && data.last_run_info.at
                   ? <>The backup at {formatDateTimeZone(data.last_run_info.at)} didn't start because {data.last_run_info.detail}. {data.last_run_info.again}</>
                   : data.last_run_info.reading}
-              {data.last_run_info.todo && <> {data.last_run_info.todo}</>}
+              {data.last_run_info.todo && <> <TextWithCommands text={data.last_run_info.todo} label="Command that fixes the failure" /></>}
             </Note>
           </div>
         )}
@@ -535,8 +556,8 @@ export function BackupsSection() {
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
         ) : (
           <>
-          <ul className="m-0 mt-2 list-none p-0 lg:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} />)}</ul>
-          <div className="mt-2 hidden overflow-x-auto lg:block">
+          <ul className="m-0 mt-2 list-none p-0 @min-[760px]:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} />)}</ul>
+          <div className="mt-2 hidden overflow-x-auto @min-[760px]:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">Backups made by OCW: time, size, sha256, keys, read-back result</caption>
               <thead><tr className="text-xs text-text-dim"><th scope="col" className="px-2 py-1.5 font-semibold">Made</th><th scope="col" className="px-2 py-1.5 font-semibold">Size</th><th scope="col" className="px-2 py-1.5 font-semibold">sha256</th><th scope="col" className="px-2 py-1.5 font-semibold">Keys used</th><th scope="col" className="px-2 py-1.5 font-semibold">Result</th><th scope="col" className="px-2 py-1.5 font-semibold"><span className="sr-only">Delete</span></th></tr></thead>

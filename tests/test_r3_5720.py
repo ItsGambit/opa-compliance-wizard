@@ -49,17 +49,23 @@ def test_h1_root_never_acts_inside_a_folder_the_application_account_owns(renv, t
 
 
 def test_h1_the_steps_still_do_the_restore_when_run_as_printed(renv, tmp_path):
-    res, flat = _commands(renv, tmp_path)
-    _res, D, K, E = res, renv.new, os.path.join(str(tmp_path / "home"), ".local", "share", "keyrings"), str(tmp_path / "live.env")
-    for c in flat:
-        argv = shlex.split(c)
-        if argv[:3] == ["sudo", "-u", ME.pw_name] and argv[3] == "sh":
-            r = subprocess.run(argv[3:], capture_output=True, text=True)
+    """Steps 1 to 6 (not the last, which removes the staging folder): the live settings file ends up holding the merged settings, with the old one kept."""
+    res, D, K, E, home = _drill_tree(renv, tmp_path)
+    groups = rp.step_commands(res, D, ME.pw_name, _grp(), E, home, ["opa-compliance-wizard", "opa-auth-gate"], stamp="T1")
+    merged = open(os.path.join(res["staging"], "merged.env")).read()
+    old = open(E).read()
+    assert merged != old
+    for _title, cmds in groups[:-1]:
+        for c in cmds:
+            argv = shlex.split(c)
+            if argv[:3] == ["sudo", "-u", ME.pw_name] and argv[3] == "sh":
+                r = subprocess.run(argv[3:], capture_output=True, text=True)
+            elif argv[:2] == ["sudo", "sh"]:
+                r = subprocess.run(argv[1:], capture_output=True, text=True)
+            else:
+                continue                                                # systemctl, sed on the live address, curl, backup-key: not run here
             assert r.returncode == 0, (c[:120], r.stderr)
-        elif argv[:2] == ["sudo", "sh"]:
-            r = subprocess.run(argv[1:], capture_output=True, text=True)
-            assert r.returncode == 0, (c[:120], r.stderr)
-    assert open(E).read() == open(os.path.join(res["staging"], "merged.env")).read() if os.path.exists(res["staging"]) else True
+    assert open(E).read() == merged and open(E + ".before-restore-T1").read() == old        # the assertion that used to be always true
 
 
 # -- Fable M1 --------------------------------------------------------------------------------------------------------------------------
@@ -267,3 +273,37 @@ def test_m9_the_post_quantum_pause_gives_the_reinstall_command(env, monkeypatch)
 def test_m11_a_refused_member_names_the_file_in_the_failure_reading():
     info = backup.failure_info({"ok": False, "reason": "member_refused", "text": "keyring/Default keyring.keyring is not an accepted file name", "at": "2026-12-17T10:00:00Z"}, True)
     assert "keyring/Default keyring.keyring" in info["reading"] and info["at"] == "2026-12-17T10:00:00Z"
+
+
+# -- R4 R3-M2: no name or address on System health, in Copy summary or in diagnostics ------------------------------------------------------
+def test_r4_no_health_reading_row_or_summary_holds_an_at_sign_in_any_backup_state(env, tmp_path):
+    env.check(env.add_key("one"))
+    env.add_key("two")
+    assert env.b.run_backup("manual")["ok"]
+    env.b.set_schedule(True, "02:00", "admin@example.com")
+    env.b.set_schedule(False, "02:00", "admin@example.com")             # turned off by an e-mail address
+    seen = []
+
+    def check():
+        items = env.b.health_items()
+        seen.append(items)
+        text = json.dumps(items)
+        assert "@" not in text, [i["reading"] for i in items if "@" in json.dumps(i)]
+    check()                                                                 # schedule off by a person, a key change by a cli actor
+    env.clock_now += 9 * 86400
+    check()                                                                 # stale
+    os.mkdir(os.path.join(env.data, "restore-staging-20261217T000000Z"), 0o700)
+    check()                                                                 # staging folder
+    env.b.set_schedule(True, "02:00", "admin@example.com")
+    check()
+    rows = [i for items in seen for i in items]
+    assert any("an administrator" in i["reading"] for i in rows)
+
+
+def test_r4_the_schedule_off_row_names_an_administrator_not_the_person(env):
+    env.check(env.add_key("one"))
+    env.b.set_schedule(True, "02:00", "admin@example.com")
+    env.b.set_schedule(False, "02:00", "admin@example.com")
+    row = {i["key"].split(".", 2)[2]: i for i in env.b.health_items()}["schedule_off"]
+    assert "turned off by an administrator on " in row["reading"] and "admin@example.com" not in row["reading"]
+    assert "admin@example.com" in json.dumps(env.b.view()["schedule_off"])          # Settings keeps the name

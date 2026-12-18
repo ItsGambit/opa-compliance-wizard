@@ -207,9 +207,10 @@ describe('notice switch and health rows (5.72.0)', () => {
     renderWithClient(<BackupsSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Turn off the Backup made notice for Webhook' }))
     expect(screen.getByText(/Webhook will no longer get a record of each backup's sha256/)).toBeTruthy()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn off for Webhook' }))        // focus moves to the confirmation
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))        // R4: focus moves to the confirmation's safe button, not the destructive one
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByText(/Webhook will no longer get/)).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn off the Backup made notice for Webhook' })))      // and returns to the row's button
     expect(saveBackupChange).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Turn off the Backup made notice for Webhook' }))
     expect(saveBackupChange).not.toHaveBeenCalled()
@@ -298,5 +299,53 @@ describe('R3 design fixes', () => {
     const pub = await screen.findByLabelText(/Public key/)
     expect(pub.closest('[class*="grid-cols"]')).toBeNull()
     expect(pub.className).toMatch(/w-full/)
+  })
+})
+
+describe('R4 design fixes', () => {
+  const blocked = { reason: 'key_file' as const, hint: 'Backups are paused until the key file is fixed (see the red note above).' }
+
+  it('R3-M1: while backups are blocked the status note states the fact only, in a neutral tone, with no action that is switched off', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'serial_rollback', blocked, schedule_never_on: true }))
+    renderWithClient(<BackupsSection />)
+    await screen.findAllByText(/No backup has been made yet\./)
+    const note = screen.getAllByRole('status').find(n => /No backup has been made yet\./.test(n.textContent ?? '') && !/Backup keys, the backup folder/.test(n.textContent ?? '')) as HTMLElement
+    expect(note).toBeTruthy()
+    expect(screen.queryByText(/Choose Back up now, or turn the schedule on/)).toBeNull()
+    expect(screen.queryByText(/No backup is made unless someone chooses Back up now/)).toBeNull()
+    expect(note.className).not.toMatch(/warn/)
+  })
+
+  it('R3-M3: the backups list switches between cards and table on the card width (a container query), not the window', async () => {
+    const entry = { name: 'ocw-backup-20261216T020000Z.tar.gz.age', bytes: 2500000, sha256: 'c'.repeat(64), created: '2026-12-16T02:00:00Z', fingerprints: [FP1], readback_ok: true }
+    vi.mocked(fetchBackups).mockResolvedValue(view({ backups: [entry as never] }))
+    renderWithClient(<BackupsSection />)
+    const caption = await screen.findByText(/Backups made by OCW: time, size, sha256/)
+    expect(caption.closest('div')?.className).toMatch(/@min-\[760px\]:block/)
+    expect(caption.closest('div')?.className).not.toMatch(/\blg:/)
+    expect(document.querySelector('.\\@container')).toBeTruthy()
+  })
+
+  it('R3-L2/L4: a key that is not usable ends its sentence, and up to three recent changes show newest first with one command', async () => {
+    const at = new Date().toISOString()
+    const changes = [
+      { kind: 'added' as const, at, by: 'an administrator on the server', serial: 2, fingerprint_groups: 'aaaa bbbb', folder: null, from: null, to: null },
+      { kind: 'keep_lowered' as const, at, by: 'x', serial: 3, fingerprint_groups: null, folder: null, from: 14, to: 3 },
+    ]
+    vi.mocked(fetchBackups).mockResolvedValue(view({ recent_changes: changes, keys: [{ ...view().keys[0], state: 'not_usable', unusable_reason: 'Not a valid post-quantum key' }] }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/Not a valid post-quantum key\. Remove it on the server/)).toBeTruthy()
+    expect(screen.getByText(/The number of kept backups was lowered on the server from 14 to 3/)).toBeTruthy()
+    expect(screen.getByText(/Backup key added on the server by .*: aaaa bbbb…/)).toBeTruthy()
+    expect(screen.queryByText(/…\./)).toBeNull()
+    expect(screen.getAllByLabelText('Command that lists the keys')).toHaveLength(1)
+  })
+
+  it('R3-L5: Escape closes the notice confirmation and puts focus back on the row button', async () => {
+    renderWithClient(<BackupsSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off the Backup made notice for Webhook' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' })
+    expect(screen.queryByText(/Webhook will no longer get/)).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn off the Backup made notice for Webhook' })))
   })
 })
