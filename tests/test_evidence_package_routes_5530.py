@@ -658,6 +658,38 @@ def test_a_full_disk_while_writing_is_a_plain_disk_space_failure(ev, monkeypatch
     assert failed["details"]["reason"] == "disk_space"
 
 
+def test_a_failed_build_removes_its_folder_and_writes_its_audit_line_before_the_error_status_is_published(ev, monkeypatch, tmp_audit_log):
+    """Tracker #215: whoever sees the terminal "error" status must find the folder gone and the audit line written, with no waiting."""
+    import errno
+    import evidence_package
+    base, serve, env_id, root = ev
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(evidence_package, "build_package", full)
+    seen = {}
+    orig_remove = serve._evidence._remove_dir
+    orig_audit = serve.engine.log_audit_event
+
+    def remove(job_id):
+        seen["status_at_remove"] = serve._evidence._jobs[job_id]["status"]
+        return orig_remove(job_id)
+
+    def audit_event(*a, **k):
+        if len(a) > 2 and a[2] == "evidence_package.build_failed":
+            seen["status_at_audit"] = [j["status"] for j in serve._evidence._jobs.values()]
+        return orig_audit(*a, **k)
+    monkeypatch.setattr(serve._evidence, "_remove_dir", remove)
+    monkeypatch.setattr(serve.engine, "log_audit_event", audit_event)
+    job_id = prepare(base).json()["job_id"]
+    status = wait_done(base, job_id)
+    assert status["status"] == "error" and status["reason"] == "disk_space"
+    assert seen["status_at_remove"] == "running", seen
+    assert seen["status_at_audit"] == ["running"], seen
+    assert not (root / "packages" / job_id).exists()                                   # no waiting: it is already true
+    assert [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]
+
+
 def test_the_preflight_counts_a_finished_package_still_in_its_window_but_the_tick_does_not(ev, monkeypatch):
     base, serve, env_id, root = ev
     from datetime import datetime, timezone
