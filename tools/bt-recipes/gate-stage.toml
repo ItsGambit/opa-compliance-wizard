@@ -1,40 +1,101 @@
-description = """Upload a signed release candidate and verify its signatures on the box before anything else touches it.
-  bt run gate-stage <ref> --rc DIR [--manifest SHA256SUMS]
-DIR holds what `release.py build` and `release.py sign` wrote: ocw-X.tar.gz and its .minisig, the add-on package and its .minisig,
-get-ocw.sh and its .minisig. Every file is sha256-checked after the upload. Then, with the key list of THIS commit (server/release_keys.json),
-tools/release.py verify checks the release signature, the add-on (same version, listed by the release) and the bootstrap script with its signature.
-Only when all of it passes is the RC copied to ~/bt-stage/gate/X/ on the box (the folder the gate reads from) and its path printed."""
+description = """Upload a signed release candidate and verify it on the box before anything else touches it.
+  bt run gate-stage <ref> --rc DIR
+DIR holds what `release.py build` and `release.py sign` wrote: ocw-X.tar.gz and its .minisig, the add-on package and its .minisig, get-ocw.sh
+and its .minisig, manifest.json. Every file is sha256-checked after the upload. Then, on the box:
+  1. the release public key is read from server/release_keys.json of THIS commit and its sha256 must equal the fingerprint pinned in this recipe
+     (OCW_RELEASE_KEY_SHA256 below; it changes only with a key rotation, which is reviewed on its own);
+  2. the official minisign program verifies every signature with that key (minisign -V -P <key>), and tools/release.py verify checks the release,
+     the add-on (same version, listed by the release) and the bootstrap script the way the updater does;
+  3. the tarball's version must equal this commit's version (the first CHANGELOG.md heading), and its embedded manifest must be manifest.json;
+  4. only the verified files are copied to ~/bt-stage/gate/<version>/ (the folder the gate reads), which is then made read-only."""
 limit = 15
 weight = "light"
 needs = ["ocw-py"]
 command = """
 set -eu
 rc="$BT_UPLOAD_RC"
+command -v minisign >/dev/null || { echo "gate-stage: the official minisign program is not installed on this box"; exit 2; }
 shopt -s nullglob
 tars=( "$rc"/ocw-[0-9]*.tar.gz ); addons=( "$rc"/ocw-addon-*.tar.gz )
 [ "${#tars[@]}" = 1 ] || { echo "gate-stage: expected exactly one ocw-X.tar.gz in the RC folder, found ${#tars[@]}"; exit 2; }
 tar="${tars[0]}"; ver=$(basename "$tar" .tar.gz); ver=${ver#ocw-}
-[ -f "$tar.minisig" ] || { echo "gate-stage: $(basename "$tar").minisig is missing"; exit 2; }
-args=( "$tar" "$tar.minisig" --keys server/release_keys.json )
+# 1 + 3: the pinned key, and the commit's version
+pub=$(python - <<'PY'
+import base64, hashlib, json, os, re, sys
+keys = json.load(open("server/release_keys.json"))["keys"]
+k = [x for x in keys if x.get("alg") == "ed25519-minisign" and x.get("role") == "release" and x.get("status") == "active"]
+if len(k) != 1:
+    sys.exit("gate-stage: expected exactly one active ed25519-minisign release key in server/release_keys.json, found %d" % len(k))
+k = k[0]
+want = os.environ["OCW_RELEASE_KEY_SHA256"]
+got = hashlib.sha256(k["public_key"].encode()).hexdigest()
+if got != want:
+    sys.exit("gate-stage: the release key in this commit (sha256 %s) is not the key pinned in the recipe (%s)" % (got, want))
+if k["key_id"] != os.environ["OCW_RELEASE_KEY_ID"]:
+    sys.exit("gate-stage: key id %s is not the pinned %s" % (k["key_id"], os.environ["OCW_RELEASE_KEY_ID"]))
+print(base64.b64encode(b"Ed" + bytes.fromhex(k["key_id"])[::-1] + base64.b64decode(k["public_key"])).decode())
+PY
+)
+cver=$(python - <<'PY'
+import re
+dash = chr(0x2014)
+for ln in open("CHANGELOG.md", encoding="utf-8"):
+    m = re.match("^([0-9]+[.][0-9]+[.][0-9]+) " + dash + " ", ln)
+    if m:
+        print(m.group(1))
+        break
+PY
+)
+[ -n "$cver" ] || { echo "gate-stage: this commit's CHANGELOG.md has no version heading"; exit 2; }
+[ "$cver" = "$ver" ] || { echo "gate-stage: the tarball is version $ver but this commit is version $cver"; exit 2; }
+# the files to verify and, if all pass, to keep
+files=( "$tar" )
+verify() { # file
+  [ -f "$1.minisig" ] || { echo "gate-stage: $(basename "$1").minisig is missing"; exit 2; }
+  minisign -V -P "$pub" -m "$1" -x "$1.minisig" >/dev/null || { echo "gate-stage: minisign REJECTS $(basename "$1")"; exit 1; }
+  echo "minisign OK  $(basename "$1")"
+  files+=( "$1.minisig" )
+}
+verify "$tar"
+args=( "$tar" "$tar.minisig" --keys server/release_keys.json --installed-version none )
 if [ "${#addons[@]}" -ge 1 ]; then
   [ "${#addons[@]}" = 1 ] || { echo "gate-stage: more than one add-on package in the RC folder"; exit 2; }
-  [ -f "${addons[0]}.minisig" ] || { echo "gate-stage: the add-on's .minisig is missing"; exit 2; }
+  files+=( "${addons[0]}" ); verify "${addons[0]}"
   args+=( --addon "${addons[0]}" --addon-sig "${addons[0]}.minisig" )
 fi
 if [ -f "$rc/get-ocw.sh" ]; then
-  [ -f "$rc/get-ocw.sh.minisig" ] || { echo "gate-stage: get-ocw.sh.minisig is missing"; exit 2; }
+  files+=( "$rc/get-ocw.sh" ); verify "$rc/get-ocw.sh"
   args+=( --bootstrap "$rc/get-ocw.sh" --bootstrap-sig "$rc/get-ocw.sh.minisig" )
 fi
 python tools/release.py verify "${args[@]}"
+if [ -f "$rc/manifest.json" ]; then
+  python - "$tar" "$rc/manifest.json" <<'PY'
+import json, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as t:
+    inner = json.loads(t.extractfile("manifest.json").read())
+if inner != json.load(open(sys.argv[2])):
+    sys.exit("gate-stage: manifest.json is not the manifest inside the tarball")
+print("manifest.json matches the tarball")
+PY
+  files+=( "$rc/manifest.json" )
+fi
 dest="$HOME/bt-stage/gate/$ver"
-rm -rf "$dest"; mkdir -p "$dest"; cp -a "$rc"/. "$dest"/
-echo "gate-stage: RC $ver verified and staged at $dest"
-( cd "$dest" && sha256sum $(find . -type f | sort) )
+[ -e "$dest" ] && chmod -R u+w "$dest" && rm -rf "$dest"
+mkdir -p "$dest"
+for f in "${files[@]}"; do cp -p "$f" "$dest"/; done
+chmod -R a-w "$dest"
+echo "gate-stage: RC $ver verified and staged read-only at $dest"
+( cd "$dest" && sha256sum * )
 """
+
+[env]
+OCW_RELEASE_KEY_ID = "88DFB54FC6C0E819"
+OCW_RELEASE_KEY_SHA256 = "b31373b83ac940e7044e9f3ecbb1cf126f26bcab7ca3b57f27dbb063a01589b5"
 
 [venv]
 python = "3.12"
 locks = ["requirements.txt", "requirements-dev.txt"]
+
 [[uploads]]
 flag = "--rc"
 name = "rc"

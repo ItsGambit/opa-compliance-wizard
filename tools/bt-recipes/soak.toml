@@ -1,8 +1,11 @@
 description = """The release soak (tools/release.py soak) on Python 3.14 and 3.12 at the same time, core alone and then with the add-on on.
-  bt run soak <ref> --tarball ocw-X.tar.gz --addon ocw-addon-NAME-X.tar.gz [--manifest SHA256SUMS] [--out DIR]
-Both files are uploaded, their sha256 is checked on the Mac against --manifest (sha256sum format) and again on the box after the upload.
+  bt run soak <ref> --tarball ocw-X.tar.gz --addon ocw-addon-NAME-X.tar.gz --manifest manifest.json [--out DIR]
+--manifest is REQUIRED and is the release's own manifest.json (the one release.py build wrote next to the tarball). Before anything starts the
+Mac checks that the tarball's embedded manifest is that file and carries its version, and that the add-on's sha256 equals its entry in it;
+both files are uploaded and their sha256 is checked again on the box after the upload.
 The run is refused before anything starts when --addon is missing (use --no-addon on purpose), or when the manifest lists an add-on that
 is not given. On the box, a tarball whose own manifest lists an add-on that is not next to it fails the soak."""
+manifest_required = true
 limit = 50
 weight = "heavy"
 needs = ["ocw-py", "py3.12", "py3.14"]
