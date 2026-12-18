@@ -219,7 +219,7 @@ function BackupRow({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
   )
 }
 
-function BackupCard({ e, keys }: { e: BackupEntry; keys: BackupKey[] }) {
+function BackupCard({ e }: { e: BackupEntry }) {
   const [deleting, setDeleting] = useState(false)
   return (
     <li className="border-t border-border-sub py-3 first:border-t-0">
@@ -482,7 +482,7 @@ export function BackupsSection() {
           <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
         ) : (
           <>
-          <ul className="m-0 mt-2 list-none p-0 lg:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} keys={data.keys} />)}</ul>
+          <ul className="m-0 mt-2 list-none p-0 lg:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} />)}</ul>
           <div className="mt-2 hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[720px] border-collapse text-left">
               <caption className="sr-only">Backups made by OCW: time, size, sha256, keys, read-back result</caption>
