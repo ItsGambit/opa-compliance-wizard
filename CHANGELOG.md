@@ -2,7 +2,7 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-5.72.0 — 2026-12-17 — **Encrypted backups: OCW makes its own post-quantum encrypted backups on a schedule, and a restore stages and checks a backup before anything live is touched.**
+5.72.0 — 2026-12-18 — **Encrypted backups: OCW makes its own post-quantum encrypted backups on a schedule, and a restore stages and checks a backup before anything live is touched.**
 No database change. Backups are off until an administrator adds a backup key on the server's command line and turns the schedule on in Settings > Backups. A rollback to 5.71.x keeps working: root's key file and the backups stay in place, unused. Backups are tested on x86_64 Linux servers only.
 - **Added (post-quantum age module).** `server/age_lite.py` writes and reads age v1 files encrypted only to hybrid post-quantum recipients (`age1pq1...`), refuses older X25519 and SSH keys with a plain message, and stops with no fallback when the server's cryptography library has no ML-KEM.
 - **Added (backup key commands, root only).** `sudo ocw-updater backup-key list | add | remove`, `backup-destination set`, `backup keep N` and `backup delete` keep the public halves of the backup keys, the backup folder and the number kept in a root-owned file with a history file, typed confirmation and an audit line for every change.
