@@ -20,6 +20,7 @@ RECIPE="$SRC/tools/bt-recipes/mirror.toml"
 UVPY="${UV_PYTHON_INSTALL_DIR:-$HOME/.local/share/uv/python}"
 RESULTS="${BT_RESULTS:-$HOME/bt-results}/ocw"
 export OPA_REQUIRE_NGINX_TESTS=1
+export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$HOME/bt-cache/pip}"   # one download cache for every run on the box
 # nginx lives in /usr/sbin, which a non-login shell may not have. BT_EXTRA_PATH replaces that folder (empty: add nothing; tests use it).
 if [ -n "${BT_EXTRA_PATH-/usr/sbin}" ]; then PATH="${BT_EXTRA_PATH-/usr/sbin}:$PATH"; fi
 
@@ -141,7 +142,7 @@ fi
 [ -n "$(git -C "$SRC" tag --list | head -n 1)" ] || echo "bt-mirror: warning: the checkout has no tags; the release-classification test will fail" >&2
 
 W=${BT_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/bt-mirror.XXXXXX")}
-mkdir -p "$W/logs" "$W/rc" "$W/tmp" "$RESULTS" || exit 2
+mkdir -p "$W/logs" "$W/rc" "$W/tmp" "$RESULTS" "$PIP_CACHE_DIR" || exit 2
 BOX=${BT_BOX:-}
 if [ -z "$BOX" ] && [ -r "$HOME/.config/bt/box-name" ]; then BOX=$(head -c 40 "$HOME/.config/bt/box-name"); fi
 [ -n "$BOX" ] || BOX=unknown
@@ -152,6 +153,12 @@ co() {   # co <job>: a clone of the commit under test, with its tags, in $W/<job
 }
 mkvenv() {   # mkvenv <minor> <dir>
   "$(pydir "$1")/bin/python$1" -m venv "$2"
+}
+pipi() {   # pipi <python> <pip install args>: downloads are flaky by nature, so retry inside pip and then once more, saying so
+  local py=$1; shift
+  "$py" -m pip install -q --retries 5 --timeout 60 "$@" && return 0
+  echo "bt-mirror: pip install failed (network?); retrying once: $*"
+  "$py" -m pip install -q --retries 5 --timeout 60 "$@"
 }
 withnode() {   # withnode <version>: PATH for that Node
   PATH="$(nodedir "$1")/bin:$PATH"; export PATH
@@ -164,7 +171,7 @@ pytest_run() {   # pytest_run <venv> <tmp> [extra pytest args]: 4 workers, the w
 
 job_backend() {   # backend-<minor>
   local v=$1 t="$W/tmp/backend-$1"
-  co "backend-$v" && mkvenv "$v" "$W/venv-backend-$v" && "$W/venv-backend-$v/bin/pip" install -q -r requirements-dev.txt \
+  co "backend-$v" && mkvenv "$v" "$W/venv-backend-$v" && pipi "$W/venv-backend-$v/bin/python" -r requirements-dev.txt \
     && pytest_run "$W/venv-backend-$v" "$t" \
     && "$W/venv-backend-$v/bin/python" -c "
 import ast, glob
@@ -181,7 +188,7 @@ if failures:
 "
 }
 job_random() {
-  co backend-random-order && mkvenv 3.12 "$W/venv-random" && "$W/venv-random/bin/pip" install -q -r requirements-random.txt || return 1
+  co backend-random-order && mkvenv 3.12 "$W/venv-random" && pipi "$W/venv-random/bin/python" -r requirements-random.txt || return 1
   local seed
   seed=$("$W/venv-random/bin/python" -c 'import random; print(random.randrange(1, 2**32))') || return 1
   echo "random-order seed: $seed"
@@ -206,13 +213,13 @@ job_npm_audit() {
 }
 job_pip_audit() {   # pip-audit-<minor>
   local v=$1 venv="$W/venv-pip-audit-$1"
-  co "pip-audit-$v" && mkvenv "$v" "$venv" && "$venv/bin/python" -m pip install -q --require-hashes -r tools/requirements-pip-audit.txt || return 1
+  co "pip-audit-$v" && mkvenv "$v" "$venv" && pipi "$venv/bin/python" --require-hashes -r tools/requirements-pip-audit.txt || return 1
   "$venv/bin/pip-audit" -r requirements.lock --require-hashes --disable-pip --no-deps -f json -o "$W/tmp/pip-$v.json" \
     || echo "pip-audit exited $? (the gate below judges the report)"
   "$venv/bin/python" tools/audit_gate.py pip --prod "$W/tmp/pip-$v.json" --allowlist tools/audit-allowlist.json --lock requirements.lock
 }
 job_verifier_py39() {   # the auditors' checking program runs on an auditor's Python 3.9: its tests on 3.9 (see ci.yml)
-  co verifier-py39 && mkvenv 3.9 "$W/venv-verifier" && "$W/venv-verifier/bin/pip" install -q keyring "pyjwt[crypto]" pytest pytest-xdist requests \
+  co verifier-py39 && mkvenv 3.9 "$W/venv-verifier" && pipi "$W/venv-verifier/bin/python" keyring "pyjwt[crypto]" pytest pytest-xdist requests \
     && "$W/venv-verifier/bin/python" -m pytest tests/test_verify_evidence_package.py -q -n 4 -p no:cacheprovider
 }
 job_min_node() {   # frontend-build-min-node-<version>

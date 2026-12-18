@@ -243,3 +243,20 @@ def test_hook_skip_needs_a_reason_and_logs_it(tmp_path):
 def test_hook_ignores_tags_and_deletions(tmp_path):
     assert hook(tmp_path, SHA, ref="refs/tags/v5.1.0").returncode == 0
     assert hook(tmp_path, ZERO).returncode == 0
+
+
+def test_pip_install_is_retried_once_and_says_so(tmp_path):
+    """pipi (the script's install helper) with a stand-in python that fails the first time: one retry, logged; two failures fail."""
+    fake = tmp_path / "py"
+    fake.write_text('#!/bin/sh\nn=$(cat "%s/n" 2>/dev/null || echo 0); echo $((n+1)) > "%s/n"\n'
+                    '[ "$n" -ge "$FAILS" ] && exit 0; exit 1\n' % (tmp_path, tmp_path))
+    fake.chmod(0o755)
+    src = open(SCRIPT).read()
+    fn = src[src.index("pipi() {"):src.index("withnode() {")]
+    for fails, rc in ((1, 0), (2, 1)):
+        (tmp_path / "n").unlink() if (tmp_path / "n").exists() else None
+        r = subprocess.run(["bash", "-c", fn + '\npipi "%s" -r x.txt' % fake], capture_output=True, text=True,
+                           env={"PATH": os.environ["PATH"], "FAILS": str(fails)}, timeout=30)
+        assert r.returncode == rc, r.stderr
+        assert "retrying once" in r.stdout
+        assert (tmp_path / "n").read_text().strip() == "2"
