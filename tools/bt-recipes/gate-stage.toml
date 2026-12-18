@@ -1,0 +1,41 @@
+description = """Upload a signed release candidate and verify its signatures on the box before anything else touches it.
+  bt run gate-stage <ref> --rc DIR [--manifest SHA256SUMS]
+DIR holds what `release.py build` and `release.py sign` wrote: ocw-X.tar.gz and its .minisig, the add-on package and its .minisig,
+get-ocw.sh and its .minisig. Every file is sha256-checked after the upload. Then, with the key list of THIS commit (server/release_keys.json),
+tools/release.py verify checks the release signature, the add-on (same version, listed by the release) and the bootstrap script with its signature.
+Only when all of it passes is the RC copied to ~/bt-stage/gate/X/ on the box (the folder the gate reads from) and its path printed."""
+limit = 15
+weight = "light"
+needs = ["ocw-py"]
+command = """
+set -eu
+rc="$BT_UPLOAD_RC"
+shopt -s nullglob
+tars=( "$rc"/ocw-[0-9]*.tar.gz ); addons=( "$rc"/ocw-addon-*.tar.gz )
+[ "${#tars[@]}" = 1 ] || { echo "gate-stage: expected exactly one ocw-X.tar.gz in the RC folder, found ${#tars[@]}"; exit 2; }
+tar="${tars[0]}"; ver=$(basename "$tar" .tar.gz); ver=${ver#ocw-}
+[ -f "$tar.minisig" ] || { echo "gate-stage: $(basename "$tar").minisig is missing"; exit 2; }
+args=( "$tar" "$tar.minisig" --keys server/release_keys.json )
+if [ "${#addons[@]}" -ge 1 ]; then
+  [ "${#addons[@]}" = 1 ] || { echo "gate-stage: more than one add-on package in the RC folder"; exit 2; }
+  [ -f "${addons[0]}.minisig" ] || { echo "gate-stage: the add-on's .minisig is missing"; exit 2; }
+  args+=( --addon "${addons[0]}" --addon-sig "${addons[0]}.minisig" )
+fi
+if [ -f "$rc/get-ocw.sh" ]; then
+  [ -f "$rc/get-ocw.sh.minisig" ] || { echo "gate-stage: get-ocw.sh.minisig is missing"; exit 2; }
+  args+=( --bootstrap "$rc/get-ocw.sh" --bootstrap-sig "$rc/get-ocw.sh.minisig" )
+fi
+python tools/release.py verify "${args[@]}"
+dest="$HOME/bt-stage/gate/$ver"
+rm -rf "$dest"; mkdir -p "$dest"; cp -a "$rc"/. "$dest"/
+echo "gate-stage: RC $ver verified and staged at $dest"
+( cd "$dest" && sha256sum $(find . -type f | sort) )
+"""
+
+[venv]
+python = "3.12"
+locks = ["requirements.txt", "requirements-dev.txt"]
+[[uploads]]
+flag = "--rc"
+name = "rc"
+kind = "dir"

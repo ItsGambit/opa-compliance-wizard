@@ -1,0 +1,53 @@
+description = """The release soak (tools/release.py soak) on Python 3.14 and 3.12 at the same time, core alone and then with the add-on on.
+  bt run soak <ref> --tarball ocw-X.tar.gz --addon ocw-addon-NAME-X.tar.gz [--manifest SHA256SUMS] [--out DIR]
+Both files are uploaded, their sha256 is checked on the Mac against --manifest (sha256sum format) and again on the box after the upload.
+The run is refused before anything starts when --addon is missing (use --no-addon on purpose), or when the manifest lists an add-on that
+is not given. On the box, a tarball whose own manifest lists an add-on that is not next to it fails the soak."""
+limit = 50
+weight = "heavy"
+needs = ["ocw-py", "py3.12", "py3.14"]
+outputs = ["soak-*.log"]
+command = """
+set -u
+python - <<'PY'
+import json, os, sys, tarfile
+tar = os.environ["BT_UPLOAD_TARBALL"]
+with tarfile.open(tar, "r:gz") as t:
+    listed = (json.loads(t.extractfile("manifest.json").read()).get("addons") or {})
+here = os.path.dirname(tar)
+missing = [info["file"] for info in listed.values() if not os.path.isfile(os.path.join(here, info["file"]))]
+if missing:
+    sys.exit("bt soak: the release lists add-on package(s) that were not uploaded: " + ", ".join(missing))
+print("bt soak: add-ons listed by the release:", ", ".join(sorted(listed)) or "none", "- all present")
+PY
+[ $? = 0 ] || exit 2
+one() {
+  v=$1; vd=$2
+  ( cd "$BT_SRC" && "$vd/bin/python" tools/release.py soak "$BT_UPLOAD_TARBALL" ) > "$BT_WORK/soak-$v.log" 2>&1
+  echo "SOAK $v exit $?"
+}
+one 3.14 "$BT_VENV_PY314" > "$BT_WORK/r314" & p1=$!
+one 3.12 "$BT_VENV_PY312" > "$BT_WORK/r312" & p2=$!
+wait $p1; wait $p2
+cat "$BT_WORK/r314" "$BT_WORK/r312"
+for v in 3.14 3.12; do echo "== $v"; grep -E "growth|peak|PASS|FAIL|ERROR|could not|==> soak" "$BT_WORK/soak-$v.log"; done
+grep -q "exit 0" "$BT_WORK/r314" && grep -q "exit 0" "$BT_WORK/r312"
+"""
+
+[[venv]]
+name = "py314"
+python = "3.14"
+locks = ["requirements.txt", "requirements-dev.txt"]
+[[venv]]
+name = "py312"
+python = "3.12"
+locks = ["requirements.txt", "requirements-dev.txt"]
+[[uploads]]
+flag = "--tarball"
+name = "tarball"
+manifest_match = "ocw-[0-9]*.tar.gz"
+[[uploads]]
+flag = "--addon"
+name = "addon"
+opt_out = "--no-addon"
+manifest_match = "ocw-addon-*.tar.gz"
