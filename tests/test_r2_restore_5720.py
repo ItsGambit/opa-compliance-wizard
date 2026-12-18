@@ -333,6 +333,28 @@ def test_m5_the_wrapper_shows_plain_text_only_and_takes_the_result_from_the_last
     assert audits[0]["name"] == "real.age" and audits[0]["sha256"] == "a" * 64
 
 
+def test_g9_real_the_wrapper_prints_every_step_line_whole_so_it_runs_as_printed(renv, monkeypatch, tmp_path, capsys):
+    """Found by the real two-server drill: the root wrapper cut every output line at 400 characters, and the printed `sudo sh -c '...'` steps are
+    longer, so a step copied from root's terminal was an unterminated quote. Every printed step must come through whole."""
+    import ocw_cli
+    import updater_fakes as uf
+    res, D, K, E, home = _drill_tree(renv, tmp_path)
+    cmds = rp.step_commands(res, D, ME.pw_name, _grp(), E, home, ["opa-compliance-wizard", "opa-auth-gate"], stamp="T1")
+    lines = ["       " + c for _t, cs in cmds for c in cs]
+    assert max(len(x) for x in lines) > 400, "the longest printed step is no longer than the old cap: the test would prove nothing"
+    m = uf.Machine(tmp_path / "machine")
+    monkeypatch.setattr(ocw_cli.act, "audit_append", lambda c, action, d: None)
+    script = "import sys\nfor l in sys.argv[1:]:\n    print(l)\n"
+    monkeypatch.setattr(ocw_cli, "run_app_command_module", lambda module, argv, cfg_, run: run([sys.executable, "-c", script] + lines).returncode)
+    ocw_cli.main(["restore-prepare", "--from-tar", "-", "--sha256", "a" * 64], m.cfg(), m.host)
+    out = capsys.readouterr().out.splitlines()
+    for x in lines:
+        assert x in out, x[:120]
+    monkeypatch.setattr(ocw_cli, "run_app_command_module", lambda module, argv, cfg_, run: run([sys.executable, "-c", "print('x' * 100000)"]).returncode)
+    ocw_cli.main(["restore-prepare", "--from-tar", "-", "--sha256", "a" * 64], m.cfg(), m.host)
+    assert max(len(x) for x in capsys.readouterr().out.splitlines()) <= 8000          # still a cap
+
+
 # -- Lows ----------------------------------------------------------------------------------------------------------------------------------
 def test_l8_the_wrapper_runs_the_child_through_runuser_with_a_fixed_environment_and_the_release_folder(renv, monkeypatch, tmp_path):
     import ocw_cli
