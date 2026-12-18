@@ -653,9 +653,11 @@ def test_a_full_disk_while_writing_is_a_plain_disk_space_failure(ev, monkeypatch
     assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"], trace
     assert "No space left" not in json.dumps(status)
     assert wait_for(lambda: not (root / "packages" / job_id).exists()), ("the folder of a failed build was not removed", trace)
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), ("no build_failed audit line", trace)
-    failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
-    assert failed["details"]["reason"] == "disk_space"
+    # #215: this test's own job only. A build thread left over from an earlier test (database_unavailable, reason "internal") can write its audit line
+    # into this test's log late; taking "the first build_failed line" read that one and failed 1 run in 10 on a busy box.
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]
+    assert wait_for(mine), ("no build_failed audit line for this job", trace)
+    assert mine()[0]["details"]["reason"] == "disk_space"
 
 
 def test_a_failed_build_removes_its_folder_and_writes_its_audit_line_before_the_error_status_is_published(ev, monkeypatch, tmp_audit_log):
@@ -676,8 +678,8 @@ def test_a_failed_build_removes_its_folder_and_writes_its_audit_line_before_the_
         return orig_remove(job_id)
 
     def audit_event(*a, **k):
-        if len(a) > 2 and a[2] == "evidence_package.build_failed":
-            seen["status_at_audit"] = [j["status"] for j in serve._evidence._jobs.values()]
+        if len(a) > 3 and a[2] == "evidence_package.build_failed" and isinstance(a[3], dict) and a[3].get("job_id") in serve._evidence._jobs:
+            seen["status_at_audit"] = [serve._evidence._jobs[a[3]["job_id"]]["status"]]
         return orig_audit(*a, **k)
     monkeypatch.setattr(serve._evidence, "_remove_dir", remove)
     monkeypatch.setattr(serve.engine, "log_audit_event", audit_event)
