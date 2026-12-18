@@ -106,6 +106,7 @@ def test_mirror_job_list_equals_ci():
     assert mirror | set(github_only) == ci, (
         "ci.yml and tools/bt-recipes/mirror.toml disagree. Only in CI: %s. Only in the recipe: %s."
         % (sorted(ci - mirror - set(github_only)), sorted((mirror | set(github_only)) - ci)))
+    assert set(lists["run_last"]) <= mirror, "run_last names a job the recipe does not run"
     assert not (set(lists["mirror_only"]) & ci), "a mirror-only job is also a CI job: list it under jobs"
 
 
@@ -119,7 +120,7 @@ def test_recipe_reader_agrees_with_a_real_toml_parser():
     tomllib = pytest.importorskip("tomllib")           # Python 3.11+
     real = tomllib.load(open(RECIPE, "rb"))
     lists, github_only = read_recipe()
-    assert lists["jobs"] == real["jobs"] and lists["mirror_only"] == real["mirror_only"]
+    assert lists["run_last"] == real["run_last"] and lists["jobs"] == real["jobs"] and lists["mirror_only"] == real["mirror_only"]
     assert github_only == real["github_only"]
     assert real["limit_min"] > 0 and real["weight"] == "heavy"
 

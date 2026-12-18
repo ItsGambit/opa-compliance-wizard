@@ -248,7 +248,10 @@ run_job() {   # run_job <job>: log, exit code and seconds in $W
 
 START=$(date +%s)
 echo "bt-mirror: $(echo "$JOBS" | wc -l | tr -d ' ') jobs for $SHA on $BOX, work folder $W"
-for j in $JOBS; do run_job "$j" & done
+LAST=$(toml_list run_last)
+for j in $JOBS; do printf '%s\n' "$LAST" | grep -qx -- "$j" || run_job "$j" & done
+wait
+for j in $JOBS; do printf '%s\n' "$LAST" | grep -qx -- "$j" && run_job "$j" & done
 wait
 DUR=$(( $(date +%s) - START ))
 
