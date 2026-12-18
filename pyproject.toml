@@ -11,8 +11,13 @@ testpaths = ["tests"]
 # @pytest.mark.xdist_group name on one worker (only for a genuinely shared resource; say what in a comment).
 # Debugging, or a serial run:  pytest -n 0   (or  pytest -p no:xdist). See CONTRIBUTING.md.
 addopts = "-n auto --dist loadgroup"
+# A hung test fails after this many seconds instead of holding a worker (and a build box) for ever. The slowest test in the whole suite takes
+# about 38 s on a loaded 8-thread box (a full run of 5471 tests, 2026-12-17); the ceiling is three times that, rounded. A test that really
+# needs longer says so: @pytest.mark.timeout(300). Run without it: pytest -p no:timeout.
+timeout = 120
 markers = [
     "needs_root: the test needs real root (a real chown to another account, say); skipped with a reason when not root, run in CI as root",
     "real_audit_db_path: the test exercises audit_store._audit_db_path itself (conftest's guard is off)",
+    "timing: the result depends on elapsed time (sleeps, deadlines, clocks, worker races); the nightly flaky recipe runs these ten times in a row",
     "perf: slow performance test, skipped unless OPA_PERF=1 (CI may also deselect it with -m \"not perf\")",
 ]

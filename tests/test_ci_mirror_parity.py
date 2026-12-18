@@ -34,6 +34,9 @@ def read_ci(text=None):
             continue
         if not in_jobs:
             continue
+        if line.strip() and not line.startswith((" ", "#")):          # a top-level key after the jobs map ends it (see workflow_text)
+            in_jobs, cur = False, None
+            continue
         m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
         if m:
             cur = m.group(1)

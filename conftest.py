@@ -259,8 +259,20 @@ def isolate_update_check(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+# Test files whose result depends on elapsed time (sleeps, deadlines, clocks, worker races). They carry the `timing` marker, which the
+# nightly `flaky` recipe (tools/bt-recipes/flaky.toml) runs ten times in a row. A single test can also take @pytest.mark.timing itself.
+TIMING_MODULES = frozenset({
+    "test_refresh_job_5510", "test_access_map_5620_review", "test_evidence_package_routes_5530", "test_review_fixes_5590",
+    "test_review_batch4_engine", "test_leak_guards_5582", "test_ocwlog_5590", "test_db_handles_5582", "test_updater_inbox_hardening",
+    "test_two_owner_collision", "test_round3_5590", "test_okta_routes_5500", "test_sync_watermark",
+})
+
+
 def pytest_collection_modifyitems(config, items):
-    """@pytest.mark.needs_root: skipped with a reason when the run is not root."""
+    """@pytest.mark.timing is added to the tests of TIMING_MODULES. @pytest.mark.needs_root: skipped with a reason when the run is not root."""
+    for item in items:
+        if os.path.splitext(os.path.basename(str(item.fspath)))[0] in TIMING_MODULES:
+            item.add_marker(pytest.mark.timing)
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return
     skip = pytest.mark.skip(reason="needs real root (a real chown to another account, say)")
