@@ -8,6 +8,7 @@ import socket
 import subprocess
 import threading
 import time
+import traceback
 
 import pytest
 
@@ -33,13 +34,67 @@ def _handle_targets(db_path):
             if target.startswith(db_path):
                 suffix = target[len(db_path):]
                 out.append(f"fd{name}={'db' if suffix == '' else suffix.lstrip('-') if suffix in ('-wal', '-shm') else 'other:' + suffix}")
-    return ", ".join(out) or "(none listed)"
+    return ", ".join(out[:24]) + (f", ... {len(out) - 24} more" if len(out) > 24 else "") if out else "(none listed)"
 
 
-def _leak_report(db_path, handles, statuses):
-    return (f"{handles} open handles on the archive database after 300 requests (leak). Descriptors: {_handle_targets(db_path)}. "
-            f"Last request statuses: {statuses[-12:]}. Live state: {leakdump.state(os.path.dirname(db_path))}. "
-            f"Connections counted by the store: {audit_store.open_connection_count() if hasattr(audit_store, 'open_connection_count') else 'n/a'}.")
+class _ConnectionTrace:
+    """Test-only evidence (never in the product): every archive connection opened while the test runs, with the thread and the code path
+    that opened it, and whether it was closed. Installed by patching the test's own view of sqlite3.connect and the connection class's close."""
+
+    def __init__(self):
+        self.records = []        # (connection, thread name, code path)
+        self.closed = set()      # id() of every connection whose close() was called
+        self._lock = threading.Lock()
+
+    def install(self, monkeypatch):
+        import sqlite3
+        real_connect, real_close = sqlite3.connect, audit_store._TrackedConnection.close
+
+        def traced_connect(*args, **kwargs):
+            conn = real_connect(*args, **kwargs)
+            frames = traceback.extract_stack()[:-1][-6:]
+            where = " < ".join(f"{os.path.basename(f.filename)}:{f.lineno}:{f.name}" for f in reversed(frames))
+            with self._lock:
+                self.records.append((conn, threading.current_thread().name, where))
+            return conn
+
+        def traced_close(conn):
+            with self._lock:
+                self.closed.add(id(conn))
+            return real_close(conn)
+
+        monkeypatch.setattr(sqlite3, "connect", traced_connect)
+        monkeypatch.setattr(audit_store._TrackedConnection, "close", traced_close)
+
+    def report(self):
+        with self._lock:
+            records, closed = list(self.records), set(self.closed)
+        never_closed = [(thread, where) for conn, thread, where in records if id(conn) not in closed]
+        return (f"{len(records)} archive connections opened during the test, {len(never_closed)} never closed"
+                + "".join(f"; [{thread}] {where}" for thread, where in never_closed[:8]))
+
+
+def _leak_report(db_path, handles, statuses, trace=None):
+    out = (f"{handles} open handles on the archive database after 300 requests (leak). Descriptors: {_handle_targets(db_path)}. "
+           f"Last request statuses: {statuses[-12:]}. Live state: {leakdump.state(os.path.dirname(db_path))}. "
+           f"Connections counted by the store: {audit_store.open_connection_count() if hasattr(audit_store, 'open_connection_count') else 'n/a'}.")
+    if trace is not None:
+        out += f" Trace: {trace.report()}."
+    return out
+
+
+def _held_handles_on(db_path):
+    """Handles on the archive that something still holds, after this thread has closed its own connection.
+
+    SQLite parks the descriptor of a connection that closes while another connection of this process holds a lock on the same file (closing
+    any descriptor of a file drops every POSIX lock the process holds on it), and closes it when the last lock is released or the last
+    connection closes. The test thread's own connection (opened by the fixture) is that other connection, so after a burst of requests a few
+    parked descriptors are there: 1 or 2 on a build box, 3 on a hosted runner (tracker 195: db, wal, shm of the test's own connection plus three
+    parked db descriptors made 6 against a limit of 5). They are owned by no Python object and are not a leak. Closing this thread's own
+    connection first drops them, so what is left is a descriptor held by a connection that was never closed: a leaked connection leaves its db
+    and -wal descriptors here, which is more than any parked descriptor can account for."""
+    audit_store.close_thread_connection()
+    return _handles_on(db_path)
 
 
 def _handles_on(db_path):
@@ -82,8 +137,10 @@ def hosted_server(tmp_audit_store, tmp_environments_file, fake_keyring, tmp_audi
     server_instance.server_close()
 
 
-def test_request_threads_leave_no_open_database_handles(hosted_server):
+def test_request_threads_leave_no_open_database_handles(hosted_server, monkeypatch):
     base, db_path = hosted_server
+    trace = _ConnectionTrace()
+    trace.install(monkeypatch)
     gc.collect()
     base_conns = audit_store.open_connection_count() if hasattr(audit_store, "open_connection_count") else 0
     gc.disable()  # the leak is "only the collector frees them"; prove the fix without leaning on it
@@ -92,15 +149,18 @@ def test_request_threads_leave_no_open_database_handles(hosted_server):
         for i in range(300):
             r = requests.get(base + PATHS[i % len(PATHS)], headers=HEADERS, timeout=10)
             statuses.append((PATHS[i % len(PATHS)].rsplit("/", 1)[-1], r.status_code))
-        # a request thread closes its connection just after its response is sent; on a starved machine that takes longer than a fixed 0.3 s
-        # (CI, 6 > 5 on Python 3.12). Wait for the handles to settle, at most 5 s: a real leak never settles, and the bound is unchanged.
+        # a request thread closes its connection just after its response is sent; on a starved machine that takes longer than a fixed 0.3 s.
+        # Wait for the handles to settle, at most 5 s: a real leak never settles. The count is taken after this thread closes its own
+        # connection (see _held_handles_on): nothing may be left, so one leaked connection fails it.
         end = time.monotonic() + 5
         time.sleep(0.3)
-        handles = _handles_on(db_path)
-        while handles > 5 and time.monotonic() < end:
+        descriptors = _handle_targets(db_path)
+        handles = _held_handles_on(db_path)
+        while handles > 0 and time.monotonic() < end:
             time.sleep(0.1)
-            handles = _handles_on(db_path)
-        assert handles <= 5, _leak_report(db_path, handles, statuses)
+            descriptors = _handle_targets(db_path)
+            handles = _held_handles_on(db_path)
+        assert handles == 0, _leak_report(db_path, handles, statuses, trace) + f" Descriptors before this thread closed its own connection: {descriptors}."
         if hasattr(audit_store, "open_connection_count"):
             assert audit_store.open_connection_count() <= base_conns + 3   # relative: other tests in this process may hold connections
     finally:
@@ -134,3 +194,43 @@ def test_job_threads_close_their_connection(tmp_audit_store):
         assert audit_store.open_connection_count() == before
     finally:
         gc.enable()
+
+
+def test_held_handles_ignore_parked_descriptors_but_still_show_a_leaked_connection(tmp_audit_store):
+    """Tracker 195, the two halves of the guard. (1) A connection closed while this thread's own connection is open can leave its
+    descriptor parked by SQLite, and the raw count then includes it; the held count does not. (2) A connection a thread never closes is
+    still seen after this thread closes its own."""
+    audit_store.run_migrations()
+    db_path = audit_store._audit_db_path()
+    own = audit_store._get_connection()
+    own.execute("BEGIN")
+    own.execute("SELECT COUNT(*) FROM schema_migrations").fetchall()      # this thread holds a read lock while the others close
+
+    def open_and_close():
+        audit_store._get_connection().execute("SELECT COUNT(*) FROM schema_migrations").fetchall()
+        audit_store.close_thread_connection()
+
+    for _ in range(3):
+        t = threading.Thread(target=open_and_close)
+        t.start()
+        t.join()
+    raw = _handles_on(db_path)
+    assert raw >= 1, "this machine did not park a descriptor: nothing to tell apart"
+    assert _held_handles_on(db_path) == 0, _handle_targets(db_path)
+
+    opened, release = threading.Event(), threading.Event()
+
+    def forgetful():
+        audit_store._get_connection().execute("SELECT 1").fetchall()
+        opened.set()               # holds its connection and does not call close_thread_connection
+        release.wait(30)
+        audit_store.close_thread_connection()    # test cleanup, so the store's gauge goes back to where this test found it
+
+    leaked = threading.Thread(target=forgetful)
+    leaked.start()
+    try:
+        assert opened.wait(10)
+        assert _held_handles_on(db_path) >= 2, _handle_targets(db_path)
+    finally:
+        release.set()
+        leaked.join()
