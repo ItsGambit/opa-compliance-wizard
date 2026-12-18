@@ -405,7 +405,7 @@ def _make_real_keyring(tmp_path, password, entries):
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": scratch, "XDG_DATA_HOME": os.path.join(scratch, "xdg"), "XDG_RUNTIME_DIR": os.path.join(scratch, "rt")}
         code = "import keyring\n" + "".join("keyring.set_password('svc','u%d','v%d')\n" % (i, i) for i in range(entries))
         script = 'gnome-keyring-daemon --unlock --login --components=secrets >/dev/null 2>&1; exec "$1" -I -c "$2"'
-        _subprocess.run(["dbus-run-session", "--", "sh", "-c", script, "sh", sys.executable, code], input=(password + "\n").encode(), env=env, cwd=scratch,
+        _subprocess.run(["dbus-run-session", "--", "sh", "-c", script, "sh", sys.executable, code], input=password.encode(), env=env, cwd=scratch,
                         stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL, timeout=60, check=True)
         rp._kill_keyring_daemons(scratch)
         out = str(tmp_path / "krfiles")
