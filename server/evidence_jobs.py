@@ -193,7 +193,20 @@ class Registry:
             self._timers.add(timer)
         timer.start()
 
-    def fail(self, job_id, reason, message):
+    def fail(self, job_id, reason, message, record=None):
+        """Ends a job as failed. The side effects come first and the terminal status last (tracker #215): the partial folder is removed and `record`
+        (the audit write) is called BEFORE the status turns to "error", so anyone who sees the error status also finds the folder gone and the audit
+        line written. `record` is best effort: a failure in it never keeps the job from ending."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return
+        self._remove_dir(job_id)
+        if record is not None:
+            try:
+                record()
+            except Exception:  # noqa: BLE001 - the audit write is reported by its own logger; the job must still end
+                pass
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
@@ -202,7 +215,6 @@ class Registry:
                 "status": "error", "stage": "Failed", "reason": reason, "error": str(message)[:ERROR_MAX_CHARS],
                 "finished_at": _iso(self._wall()), "finished_mono": self._clock(),
             })
-        self._remove_dir(job_id)
 
     def _expire_locked(self):
         """Marks done jobs whose window ended as expired and forgets old tombstones. Returns the ids whose folder to delete."""

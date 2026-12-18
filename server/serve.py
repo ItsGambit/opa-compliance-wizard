@@ -1000,8 +1000,8 @@ def _run_evidence_build(job_id, ctx):
         refusal = _evidence_caller_refusal(ctx["environment_id"], ctx["engine_owner"], ctx.get("issuer"))
         if refusal:
             ocwlog.job_outcome("skipped")
-            _evidence.fail(job_id, "permission_withdrawn", refusal[1]["error"])
-            _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused", "reason": "permission_withdrawn"}, "WARN")
+            _evidence.fail(job_id, "permission_withdrawn", refusal[1]["error"],
+                           record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused", "reason": "permission_withdrawn"}, "WARN"))
             return
         period = evidence_core.parse_period(ctx["period"]["start"], ctx["period"]["end"])
         result = evidence_package.build_package(
@@ -1019,27 +1019,26 @@ def _run_evidence_build(job_id, ctx):
             "coverage_pct": result["coverage_pct"], "files": result["files"]})
     except evidence_package.PackageError as exc:
         ocwlog.job_outcome("skipped" if exc.reason in ("no_coverage", "gaps_unacknowledged") else "failed", exc)
-        _evidence.fail(job_id, exc.reason, str(exc))
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused" if exc.reason in (
-            "no_coverage", "gaps_unacknowledged") else "failed", "reason": exc.reason, "seconds": round(time.monotonic() - started, 1)}, "WARN")
+        _evidence.fail(job_id, exc.reason, str(exc), record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused" if exc.reason in (
+            "no_coverage", "gaps_unacknowledged") else "failed", "reason": exc.reason, "seconds": round(time.monotonic() - started, 1)}, "WARN"))
     except OSError as exc:
         ocwlog.job_outcome("failed", exc)
         if exc.errno not in _DISK_FULL_ERRNOS:
             engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
-            _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
-            _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
-                                                                  "seconds": round(time.monotonic() - started, 1)}, "ERROR")
+            _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.",
+                           record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
+                                                                                                "seconds": round(time.monotonic() - started, 1)}, "ERROR"))
             return
         # the disk, the quota or the file size limit was hit while writing (a sync running at the same time can use the space the check saw): the partial file is removed
-        _evidence.fail(job_id, "disk_space", "The disk ran out of space (or a quota was reached) while the package was being written. Free some space (or choose a shorter period) and try again.")
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "disk_space",
-                                                              "seconds": round(time.monotonic() - started, 1)}, "WARN")
+        _evidence.fail(job_id, "disk_space", "The disk ran out of space (or a quota was reached) while the package was being written. Free some space (or choose a shorter period) and try again.",
+                       record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "disk_space",
+                                                                                            "seconds": round(time.monotonic() - started, 1)}, "WARN"))
     except Exception as exc:  # the person sees a generic sentence; the detail stays in the server log
         ocwlog.job_outcome("failed", exc)
         engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
-        _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
-                                                              "seconds": round(time.monotonic() - started, 1)}, "ERROR")
+        _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.",
+                       record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
+                                                                                            "seconds": round(time.monotonic() - started, 1)}, "ERROR"))
 
 
 _deep_verify_lock = threading.Lock()
