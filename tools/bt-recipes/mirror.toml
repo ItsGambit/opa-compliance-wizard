@@ -35,10 +35,10 @@ jobs = [
   "frontend-build-min-node-22.12.0",
 ]
 
-# TEMPORARY measure (tracker #213): jobs that run after all the others have finished. On GitHub every job has its own machine;
+# TEMPORARY measure (private tracker issue 213): jobs that run after all the others have finished. On GitHub every job has its own machine;
 # here they share one, and the 16 pytest workers starve the frontend tests (the AccessMapFold vitest case timed out only under
 # that load, and passed alone in 29 s). The frontend job also runs its tests on 4 cores, as a hosted runner has, so waiting does
-# not make it easier than CI. Remove this list when #213 fixes the test.
+# not make it easier than CI. Remove this list when private tracker issue 213 fixes the test.
 run_last = [
   "frontend",
 ]
@@ -52,9 +52,11 @@ mirror_only = [
 [mirror.github_only]
 "pip-audit-windows-3.12" = "needs a Windows machine, and none of the build boxes is one; GitHub's Windows runner is the only check of the Windows resolution of requirements.lock"
 
-# A hash of each CI job's text (see tests/test_ci_mirror_parity.py). Any change to a job in ci.yml fails the parity test until
+# A hash of each CI job's text (see tests/test_ci_mirror_parity.py), and of the workflow-level text (`_workflow`: name, triggers, permissions,
+# concurrency, any workflow env). Any change to a job, or to the workflow level, in ci.yml fails the parity test until
 # bt-mirror.sh has been checked against it and these are regenerated: python tests/test_ci_mirror_parity.py --print-hashes
 [mirror.ci_hash]
+"_workflow" = "125fc6dea05bb539"
 "backend" = "6defaa7ce643e8da"
 "backend-random-order" = "efb6fc880553767e"
 "frontend" = "526789e93849336a"

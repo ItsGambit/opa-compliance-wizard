@@ -106,12 +106,29 @@ def normalise(block):
     return "\n".join(out)
 
 
+def workflow_text(text=None):
+    """Everything in ci.yml outside the jobs map: the workflow name, the triggers, the token permissions, the concurrency rule, any
+    workflow-level env or defaults. A change here changes what every job runs with, so it is reviewed like a job (key `_workflow`)."""
+    text = open(CI, encoding="utf-8").read() if text is None else text
+    out, in_jobs = [], False
+    for line in text.splitlines():
+        if line.startswith("jobs:"):
+            in_jobs = True
+            continue
+        if in_jobs and line.strip() and not line.startswith((" ", "#")):
+            in_jobs = False                                    # a top-level key after the jobs map
+        if not in_jobs:
+            out.append(line)
+    return "\n".join(out)
+
+
 def job_hashes(text=None):
     import hashlib
     ci = read_ci(text)
     ids = {}
     for v in ci.values():
         ids[v["id"]] = hashlib.sha256(normalise(v["block"]).encode()).hexdigest()[:16]
+    ids["_workflow"] = hashlib.sha256(normalise(workflow_text(text)).encode()).hexdigest()[:16]
     return ids
 
 
@@ -196,6 +213,9 @@ MUTATIONS = {
     "a mac pip-audit leg": lambda t: t.replace("          - {os: windows-latest", "          - {os: macos-latest, python-version: \"3.12\"}\n          - {os: windows-latest", 1),
     "the verifier on 3.8": lambda t: t.replace('python-version: "3.9"', 'python-version: "3.8"', 1),
     "a changed run line": lambda t: t.replace("run: pytest\n", "run: pytest -x\n", 1),
+    "a workflow permission": lambda t: t.replace("contents: read", "contents: write", 1),
+    "a workflow trigger": lambda t: t.replace("on: [push, pull_request]", "on: [push]", 1),
+    "the concurrency rule": lambda t: t.replace("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", "cancel-in-progress: true", 1),
 }
 
 
@@ -205,6 +225,18 @@ def test_the_hashes_notice_what_a_name_only_check_missed():
         text = mutate(open(CI, encoding="utf-8").read())
         assert text != open(CI, encoding="utf-8").read(), "the mutation %r did not apply: update it" % label
         assert job_hashes(text) != base, label
+
+
+def test_the_workflow_level_text_has_its_own_hash_and_excludes_the_jobs():
+    now = job_hashes()
+    assert "_workflow" in now and "_workflow" not in {v["id"] for v in read_ci().values()}
+    wf = workflow_text()
+    assert "permissions:" in wf and "concurrency:" in wf and "on: [push, pull_request]" in wf
+    assert "runs-on" not in wf and "steps:" not in wf
+    # a top-level key after the jobs map belongs to the workflow, not to the last job
+    text = open(CI, encoding="utf-8").read() + "\nenv:\n  LATE: \"1\"\n"
+    assert "LATE" in workflow_text(text) and job_hashes(text)["_workflow"] != now["_workflow"]
+    assert {k: v for k, v in job_hashes(text).items() if k != "_workflow"} == {k: v for k, v in now.items() if k != "_workflow"}
 
 
 def test_action_pin_bumps_and_comments_do_not_change_the_hashes():
@@ -510,7 +542,7 @@ def test_the_frontend_tests_run_on_four_cores_like_a_hosted_runner():
     src = open(SCRIPT).read()
     fe = src[src.index("job_frontend() {"):src.index("job_npm_audit() {")]
     assert "taskset -c 0-3 npm test" in fe and "taskset" in subprocess.run(["bash", SCRIPT, "--plan"], capture_output=True, text=True).stdout
-    assert "#213" in open(RECIPE).read()
+    assert "private tracker issue 213" in open(RECIPE).read()
 
 
 # ---- tools/pre-push-mirror-check ----
