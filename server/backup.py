@@ -1087,7 +1087,7 @@ class Backups(object):
                 continue
             when = _health_time(_iso(c["at"]))
             ver = "key file version %s" % c["serial"]
-            check = "If you didn't expect this, check the key history on the server: sudo ocw-updater backup-key list"
+            check = "If you didn't expect this, check the key history on the server:\nsudo ocw-updater backup-key list"
             if c["kind"] == "added":
                 add("changed.added.%s" % int(c["at"]), "warning", "Backup key added on the server by %s on %s (%s): %s..." % (_actor(c["by"]), when, ver, group4(c["fingerprint"][:16])), check)
             elif c["kind"] == "removed":
@@ -1135,7 +1135,7 @@ def _actor(by):
     """Who did it, for System health and the diagnostics file (R3 design M8): a `cli:<login>` actor is an operating-system login on the server, which the
     diagnostics redactor does not know, so it is never shown; the page says what the person did instead."""
     by = str(by or "")
-    return "an administrator on the server" if by.startswith("cli:") or not by else by
+    return "an administrator on the server" if by.startswith("cli:") or not by else "an administrator"        # R4 R3-M2: never a name or an address on Health, in Copy summary or in diagnostics
 
 
 def _health_time(iso):
@@ -1155,7 +1155,7 @@ def pq_pause(version):
             "sudo bash get-ocw.sh --version %s --reinstall" % (version or "X.Y.Z"), None)
 FAIL_TODO = {
     "no_space": "Free space in the backup folder, or lower how many are kept on the server (sudo ocw-updater backup keep N), then choose Back up now.",
-    "destination": "Check the backup folder on the server with: sudo ocw-updater backup-key list",
+    "destination": "Check the backup folder on the server with:\nsudo ocw-updater backup-key list",
     "readback_failed": "Check the disk under the backup folder, then choose Back up now.",
     "member_refused": "Rename or move the file named in Settings > Backups, then choose Back up now.",
     "password_unwritable": "Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now.",

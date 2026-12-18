@@ -53,7 +53,7 @@ def test_root_and_app_decoders_agree_on_random_and_hostile_keys():
         assert bk.fingerprint(r) == al.fingerprint(r)
     good = rec()
     classic = al.bech32_encode("age", os.urandom(32))
-    hostile = [classic, "ssh-ed25519 AAAA example", good.upper(), good + " ", good[:-1], good[:-1] + "q", "", "hello", "age1plugin1xyz",
+    hostile = [classic, "ssh-ed25519 AAAA example", good.upper(), good + " ", good[:-1], good[:-1] + ("p" if good[-1] == "q" else "q"), "", "hello", "age1plugin1xyz",
                good.replace("age1pq1", "age1xx1", 1), "age1" + "q" * 58]
     raw = bytearray(al.parse_recipient(good))
     raw[1184:] = bytes(32)
