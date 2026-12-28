@@ -1727,7 +1727,7 @@ def _normalize_live_event(event):
     out into one event_targets row per real target, for
     resource_history's "was this resource ANY target on this event, not
     just the ONE primary one" query. Real bug found 2026-09-30: a genuine
-    Server target (e.g. usp-srv1) can coexist on an event alongside a
+    Server target (e.g. server-01) can coexist on an event alongside a
     Server Account target that _primary_target prefers as "the" resource
     -- resource_id alone silently drops the Server's own id, so clicking
     it in the Resources tab found zero history even though real activity
@@ -4825,7 +4825,7 @@ def resource_history(environment_id, resource_id=None, resource_name=None, since
     resource for the event's four-field-standard row, which is correct
     for an ordinary report row but wrong here: a real bug found
     2026-09-30 live against a real tenant is that a genuine Server target
-    (e.g. a server named srv1) can coexist on an event alongside a Server Account target
+    (e.g. server-01) can coexist on an event alongside a Server Account target
     _primary_target prefers, so resource_id alone silently drops the
     Server's own id and a click on it found zero history despite real
     activity existing. This instead JOINs event_targets (one row per REAL

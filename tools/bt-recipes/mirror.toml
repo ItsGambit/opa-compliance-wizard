@@ -63,5 +63,5 @@ mirror_only = [
 "frontend-build-min-node" = "2f982f1877633b62"
 "npm-audit" = "ed031fce98419efc"
 "pip-audit" = "d8a5056779b0a128"
-"shell" = "b721453a5b3008ec"
+"shell" = "f939584a4c277b7c"
 "verifier-py39" = "10b3d215e9c709b5"

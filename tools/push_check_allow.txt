@@ -1,0 +1,18 @@
+# Allowed matches of the shape rules of tools/push_check.py. One entry per line:
+#     rule | path (a glob; COMMIT_MESSAGE for commit and tag messages, NAME for file, branch and tag names) | regular expression for the WHOLE matched value | reason
+# A reason is required. Only public or made-up values belong here: this file is public. Never add a value taken from a real tenant, server or person;
+# replace it with an example one instead. The private word list cannot be allowed from here.
+url-host | * | claude\.ai | session links in commit trailers
+url-host | * | (?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|gitlab\.com) | public code hosting
+url-host | * | registry\.npmjs\.org | the public package registry, in lock files
+url-host | * | (?:www\.|devguide\.|docs\.)?python\.org | public Python documentation
+url-host | * | (?:www\.|wiki\.)?(?:ubuntu\.com|debian\.org) | public distribution documentation
+url-host | * | (?:www\.|support\.)apple\.com | public Apple addresses
+url-host | * | learn\.microsoft\.com | public Microsoft documentation
+url-host | * | (?:assets\.pcaobus\.org|www\.govinfo\.gov) | public standards texts cited in docs/frameworks.md
+url-host | * | (?:[\w-]+\.)*(?:okta\.com|oktapreview\.com|anthropic\.com|w3\.org|iso\.org|nodejs\.org|mozilla\.org|pypi\.org) | public vendor and standards sites (Okta org addresses have their own rule)
+url-host | * | ocw\.ruchir\.pw | the project's public website
+host-name | * | ocw\.ruchir\.pw | the project's public website
+object-id | tests/fixtures/naming/expander_cases.json | [0-9a-f-]{36} | made by the seeded generator in tests/test_expander_fixture_5680.py
+okta-id | frontend/src/components/changeHistory/PersonRef.test.tsx | 00uUNKNOWNUNKNOWN00[5] | made-up id in a test
+ip-address | tools/push_check.py | (?:2000|fc00):: | the public IPv6 ranges the rule itself tests against

@@ -5,7 +5,7 @@ Runs on the MAINTAINER's computer (macOS, Linux or Windows with Python 3.10+, gi
 and Node 20.19+/22.12+). It is never run on a server and nothing in the app
 calls it.
 
-    release.py build <version> --deny-list FILE [--out DIR] [--repo DIR]      (FILE: names kept out of the repository, outside it; `sign` refuses a build without the check)
+    release.py build <version> [--deny-list FILE] [--out DIR] [--repo DIR]    (needs ~/.config/private-words/terms.txt; `sign` refuses a build without the check)
     release.py sign <ocw-version.tar.gz> --signer kms --kms-key K [--aws-profile P]   (also signs get-ocw.sh and the add-on package next to it)
     release.py build-offline <ocw-version.tar.gz> [--out DIR] [--python 3.12 ...] [--platform linux-x86_64 ...]
     release.py verify <ocw-version.tar.gz> <ocw-version.tar.gz.minisig> [--bootstrap get-ocw.sh [--bootstrap-sig get-ocw.sh.minisig]]
@@ -813,17 +813,25 @@ def sign_hint(tar_path):
 
 
 def check_deny_list(a):
-    """5.68.0: the build always checks the tracked files of the tag against the owner's deny-list (a file kept outside the repository)."""
-    path = getattr(a, "deny_list", None) or os.environ.get("OCW_DENY_LIST")
+    """5.68.0: the build checks the tracked files of the tag against names kept out of the repository. The owner's private list
+    (tools/push_check.py: ~/.config/private-words/terms.txt) is required: missing, empty or unreadable stops the build. --deny-list adds a second file."""
     if getattr(a, "no_deny_list", False):
         print("NOTE: the deny-list check was SKIPPED (--no-deny-list). `sign` will refuse this build.")
         return False
-    if not path:
-        raise ReleaseError("the build checks the tracked files against the deny-list: pass --deny-list FILE (or set OCW_DENY_LIST). "
-                           "The file is kept outside the repository. --no-deny-list skips the check and says so.")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import deny_list
-    hits = deny_list.scan_repo(a.repo, path, rev=f"v{a.version}")
+    import push_check
+    try:
+        push_check.load_words()
+    except push_check.CheckError as exc:
+        raise ReleaseError(f"{exc}. The build checks the tag against it (--no-deny-list skips the check, says so, and cannot be signed).")
+    lists = [push_check.words_path()]
+    extra = getattr(a, "deny_list", None) or os.environ.get("OCW_DENY_LIST")
+    if extra:
+        if not Path(extra).is_file() or not deny_list.load_terms(extra):
+            raise ReleaseError("the --deny-list file is missing or empty")
+        lists.append(extra)
+    hits = sorted({hit for path in lists for hit in deny_list.scan_repo(a.repo, path, rev=f"v{a.version}")})
     if hits:
         shown = ", ".join((f"{p}:{n}" if n else p) for p, n in hits[:20])
         raise ReleaseError(f"{len(hits)} line(s) in the tracked files of v{a.version} hold a name on the deny-list (places only, never the text): {shown}")
@@ -1348,7 +1356,7 @@ def build_parser():
     s.add_argument("--downtime-seconds", type=int, default=DEFAULT_DOWNTIME_SECONDS)
     s.add_argument("--start-allowance-seconds", type=int, default=DEFAULT_START_ALLOWANCE_SECONDS,
                    help="seconds the new version may take to start and answer, beyond the updater's own 60 (manifest: migration_time_estimate_seconds)")
-    s.add_argument("--deny-list", help="a file outside the repository, one name per line; the build stops if a tracked file of the tag holds one (default: OCW_DENY_LIST)")
+    s.add_argument("--deny-list", help="a second list of names outside the repository, besides the required private list (default: OCW_DENY_LIST)")
     s.add_argument("--no-deny-list", action="store_true", help="skip the deny-list check (it is said so in the output; do not sign such a build)")
     s.add_argument("--first-release", action="store_true",
                    help="there is no earlier release tag on purpose (the installer files cannot be classified against one); without it a build with no visible tag stops")

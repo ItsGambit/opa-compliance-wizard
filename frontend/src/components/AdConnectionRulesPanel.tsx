@@ -15,7 +15,7 @@ const MATCHING_CRITERIA_LABEL: Record<string, string> = {
 
 /** Plain-English summary of rule_settings.matching_criteria +
  * partial_matching_criteria -- e.g. "Matches by username, partial match:
- * starts with 'a1', 'adm2'". Real values confirmed live 2026-09-30. */
+ * starts with 'adm', 'svc'". Response shape confirmed live 2026-09-30. */
 function describeRuleSettings(settings: { matching_criteria: Record<string, boolean>; partial_matching_criteria: { operator: string; match_value: string }[]; allow_partial_matches: boolean }): string {
   const activeFields = Object.entries(settings.matching_criteria)
     .filter(([, on]) => on)

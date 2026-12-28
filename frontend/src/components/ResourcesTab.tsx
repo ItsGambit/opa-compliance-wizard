@@ -32,8 +32,8 @@ import { ExportButtons } from './ExportButtons'
 import { ResourceHistoryPanel } from './ResourceHistoryPanel'
 import { Select } from './Select'
 
-// Every kind here is live-verified (2026-09-30) against a real tenant --
-// see the "splendid-floating-moth" plan for the exact API paths. Windows/
+// Every kind here is live-verified (2026-09-30) against a real tenant.
+// Windows/
 // Linux/Gateway-as-server are three VIEWS over the same servers[] list
 // (split client-side below), not three separate API calls -- a gateway
 // server is identified by hostname matching a real Gateway resource's

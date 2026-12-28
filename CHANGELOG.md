@@ -2,7 +2,11 @@
 
 Full version history for the OPA Compliance Wizard. Each entry below pairs a one-paragraph summary with the detailed per-item breakdown.
 
-Unreleased — **Tests only: the database-handle guard no longer fails on descriptors SQLite parks (tracker #195).**
+Unreleased — **Real names removed from the repository, and a check that stops new ones; the database-handle guard no longer fails on descriptors SQLite parks (tracker #195).**
+- **Security and privacy.** Examples in this changelog, in code comments and in test copies of earlier releases held real names, a real host name and real account names. They now use example ones. No behaviour changes. Earlier releases, tags and the Git history still hold the old text.
+- **Added (push check).** `tools/push_check.py` checks everything about to be pushed (every commit, its message, added lines, file names, branch and tag names) against a private word list kept outside the repository, and against the shapes real data has (email and IP addresses, Okta org addresses, object ids, host and account names, quoted examples that name a person). It reports the place only, never the text. The shape rules also run in CI. `tools/push_check_allow.txt` lists the public and made-up values they accept, each with a reason.
+- **Changed (release tooling).** `release.py build` stops when the private word list is missing or empty. `--no-deny-list` still makes an unsigned lab build, which `sign` refuses.
+- **Known limitations.** The check reads text: a name inside a picture, a PDF or an archive is not found. A name that is not on the list and has no recognisable shape is not found. A push can skip the local check with `git push --no-verify`.
 - **Tests only.** The guard that counts open handles on the archive after 300 requests failed on hosted runners (6 against a limit of 5, Python 3.12 and 3.14) and never on the build boxes. The handles were not a leak: SQLite keeps the descriptor of a connection that closed while another connection of the same process held a lock, until that lock ends, and the test's own connection is that other connection. The guard now closes its own connection before it counts and asks for none left, so one forgotten connection fails it (with 304 handles when request threads stopped closing theirs) and the parked descriptors do not. A failure names every archive connection that was never closed, with the thread and code path that opened it. A new test covers both halves. The product is unchanged.
 
 5.71.0 — 2026-12-17 — **Reports are grouped under ISO/IEC 27001:2022 Annex A and SOX IT general controls as well as SOC 2, every listing says how it was produced, and administrator revocations are kept.**
@@ -2681,8 +2685,8 @@ Okta API call — no schema/migration changes.
 - **UsersTab's "last accessed" now shows outcome**, not just timestamp —
   the field was already fetched and typed, just never rendered.
 - **JIT Access Requests report now shows the actual request subject**
-  (e.g. "Shir Aroesty is requesting Connecting to usp-srv1 as
-  dc_admin_shared") across its full create→update→resolve lifecycle,
+  (e.g. "A user is requesting Connecting to server-01 as
+  a shared account") across its full create→update→resolve lifecycle,
   instead of degrading to a non-descriptive "Task with id X was
   resolved" string on later rows in that lifecycle — confirmed live
   against this tenant's own real JIT request history.
@@ -3969,7 +3973,7 @@ pass that exposed this).
     Directory Connection in the Resources tab to see exactly which
     discovery rules and matching criteria caused a given AD account to be
     found and matched to an Okta identity in the first place (e.g. "matches
-    by username, partial match: starts with 'a1'") — previously no way to
+    by username, partial match: starts with 'adm'") — previously no way to
     answer "why does this AD account exist as a managed resource at all."
   - **New: fuzzy, typo-tolerant search everywhere.** Every dropdown picker
     and every report/resource filter now does typo-tolerant matching with
@@ -4277,7 +4281,7 @@ pass that exposed this).
     override** (`(appuser != null) ? appuser.userName : app.clientId`,
     which reads like it should return the login/email) — live capture via
     a temporary debug log showed the real token's `sub` was actually the
-    internal Okta user ID (e.g. `00uyqm6...`), not the login string. Cost
+    internal Okta user ID (an id starting `00u`), not the login string. Cost
     real back-and-forth (private per-user environments were briefly
     created under the wrong, guessed owner key before this was caught and
     fixed) — the concrete lesson: verify a claim's real runtime value
@@ -4307,7 +4311,7 @@ pass that exposed this).
     link to `/logout` (already routed to `auth_gate.py`'s real
     Okta-session-ending logic above), not a new mutation.
   - Live-verified end-to-end against the real hosted deployment and a
-    real `patlabusp` Okta login throughout, not just locally: TLS
+    real Okta test login throughout, not just locally: TLS
     handshake (including a real self-signed-cert SAN gap that broke Edge
     outright with a scrambled-credentials error, fixed by regenerating
     the cert with a proper `IP:` SAN), the full OIDC redirect/callback
@@ -4557,7 +4561,7 @@ pass that exposed this).
     Validated against a second, busier tenant with a richer resource
     mix. `pam.server.ssh_login` looked like the obvious mapping (its
     `target[]` does include the server's own ID) but its `actor.id` is
-    the OS-level SSH username (e.g. `rootadmin`, or a per-user
+    the OS-level SSH username (e.g. `local-admin`, or a per-user
     provisioned name), never the Okta identity ID this feature filters
     by — wiring it up as-is would have silently matched nothing for
     any real user. `pam.gateway_creds.issue` is the real fix: its

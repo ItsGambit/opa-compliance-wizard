@@ -28,8 +28,7 @@ import { setMapHandoff } from '../utils/mapHandoff'
 
 // Exported so App.tsx / SideNav can render these as sidebar sub-nav items
 // (this used to be an internal tab bar rendered inside this component --
-// moved to the sidebar per the Okta-console-style redesign, see the
-// "splendid-floating-moth" plan).
+// moved to the sidebar per the Okta-console-style redesign).
 export const ACCESS_SUB_TABS = [
   { value: 'map', label: 'Access map' },   // 5.62.0: the default tab; the other tabs' whole-model load waits until one of them is opened
   { value: 'resource_groups', label: 'Resource Groups' },

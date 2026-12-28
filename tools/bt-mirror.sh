@@ -206,6 +206,7 @@ job_random() {
 }
 job_shell() {
   co shell || return 1
+  python3 tools/push_check.py ci || return 1
   git ls-files -z '*.sh' | xargs -0 -n1 bash -n || return 1
   git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning || return 1
   bash -n server/get-ocw.sh.in && shellcheck --severity=warning server/get-ocw.sh.in || return 1

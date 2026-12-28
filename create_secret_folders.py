@@ -145,7 +145,7 @@ RELATIONSHIPS_PATH = "/v1/teams/{team}/relationships"
 # an AD connection's discovery `rules` (OU-scoped SHARED/INDIVIDUAL scans)
 # plus its `rule_settings` (matching_criteria -- which real Okta user
 # fields it matches by, e.g. username -- and partial_matching_criteria,
-# e.g. "STARTS WITH a1") together are the real config that produced the
+# e.g. "STARTS WITH adm") together are the real config that produced the
 # match. No database-connection equivalent exists (confirmed live via a
 # real 404 on the analogous path) -- this is AD-only.
 AD_CONNECTION_RULES_PATH = "/v1/teams/{team}/resource_assignment/active_directory/{ad_connection_id}/rules"
@@ -207,8 +207,8 @@ def _gateway_creds_server_ids(event):
 # server/SaaS-app/Okta-account grants actually configured:
 # - individual_server_account: pam.server.ssh_login's target[] DOES match
 #   the server's own id directly, but its actor.id is the OS-level SSH
-#   username (e.g. "rootadmin", or a per-user-provisioned name like
-#   "a1jane.doe@example.com") -- NEVER the Okta identity id that
+#   username (e.g. "local-admin", or a per-user-provisioned name like
+#   "adm-user@example.com") -- NEVER the Okta identity id that
 #   find_last_access_for_user filters by, so an actor-based query against
 #   that eventType would silently match nothing for a real human user,
 #   shared or individual account alike. pam.gateway_creds.issue is the

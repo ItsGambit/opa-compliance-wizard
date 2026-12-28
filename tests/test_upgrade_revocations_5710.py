@@ -3,10 +3,9 @@
 Revocations become curated in 5.71.0, so the first start seals the ones the archive already holds (one "sync_recovery" manifest per environment). That
 moves the environment's chain head without a sync. The updater must call it "not lost" on the way up and on the way back, the report's sheet must count
 those rows as sealed later, and the "kept since" record must be made at that first start (the revocation type with the upgrade's time, the 5.65.0 policy
-and rule types from Change history's own date). Real archive code on both sides: the audit_store.py of v5.70.0 (tests/fixtures/release_5700/, byte for
-byte the file v5.69.0 shipped, so one fixture stands for both) builds the archive, this release's audit_store.py seals it. A server on 5.69.0 goes
+and rule types from Change history's own date). Real archive code on both sides: the audit_store.py of v5.70.0 (tests/fixtures/release_5700/, the
+file v5.69.0 shipped too, so one fixture stands for both; tests/test_release_fixtures_unchanged.py holds it to that) builds the archive, this release's audit_store.py seals it. A server on 5.69.0 goes
 straight to 5.71.0 and meets exactly what a server on 5.70.0 meets: there is no schema change between the two. Only systemd and the network are faked."""
-import hashlib
 import importlib.util
 import os
 import shutil
@@ -25,7 +24,6 @@ import updater_fakes as uf
 
 ENV = "99999999-9999-9999-9999-999999999999"
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "release_5700" / "audit_store.py"
-V5690_SHA256 = "fd09d622209671fce73ba85af7a92aa9360afd8e9c0ef7d49b61f9c79e6e354c"        # sha256 of audit_store.py at tag v5.69.0
 START_VERSIONS = ["5.69.0", "5.70.0"]
 
 
@@ -45,10 +43,6 @@ def _event(uuid, event_type, minutes):
     return {"uuid": uuid, "eventType": event_type, "published": published,
             "actor": {"id": "00uEXAMPLE", "displayName": "Alex Example", "alternateId": "alex@example.com"},
             "outcome": {"result": "SUCCESS"}, "target": [{"id": "00uTARGET", "type": "User", "displayName": "Sam Example"}]}
-
-
-def test_the_5700_fixture_is_the_file_5690_shipped():
-    assert hashlib.sha256(FIXTURE.read_bytes()).hexdigest() == V5690_SHA256
 
 
 @pytest.fixture(params=START_VERSIONS)

@@ -145,6 +145,17 @@ trusted: `server/updater/root/` (the root-run updater), `server/install.sh`,
 that decides which release is accepted, so they are reviewed as such
 (see [docs/releasing.md](docs/releasing.md)).
 
+## No real names or data
+
+The repository is public. Code, comments, tests, fixtures, documents and commit messages use example names only: `Alex Example`,
+`server-01`, `user@example.com`, `example.okta.com`, addresses from the documentation ranges (192.0.2.0/24), patterned ids.
+Never copy a value from a real tenant, server or person, even to say that something was confirmed live.
+
+CI runs `tools/push_check.py ci` over the new commits and names the commit, place and rule. Fix the commit (amend or squash: a later commit
+that removes the value leaves it in the history). A false alarm gets a line with its reason in `tools/push_check_allow.txt`. The owner's
+computer also checks a private word list before every push (`python3 tools/install_push_check.py`; the list is
+`~/.config/private-words/terms.txt`, mode 0600, never in a repository).
+
 ## Code style
 
 - **Charts draw at their real size; text never scales with the card.** Do not

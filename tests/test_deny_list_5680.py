@@ -53,6 +53,13 @@ def test_no_tracked_file_holds_a_name_on_the_deny_list():
     assert deny_list.scan_repo(REPO, path) == []
 
 
+def _private_list(tmp_path, body="nothing-in-the-repo\n"):
+    path = tmp_path / "private-terms.txt"
+    path.write_text(body)
+    path.chmod(0o600)
+    return path
+
+
 def _tagged(tmp_path, body):
     repo = tmp_path / "t"
     repo.mkdir()
@@ -70,6 +77,7 @@ def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_pa
     import release
     deny = tmp_path / "deny.txt"
     deny.write_text("secret-name\n")
+    monkeypatch.setenv("PRIVATE_WORDS_FILE", str(_private_list(tmp_path)))
     clean = _tagged(tmp_path, "x = 1\n")
     assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=str(deny), no_deny_list=False)) is True
     (tmp_path / "d").mkdir()
@@ -77,8 +85,20 @@ def test_the_build_check_stops_on_a_hit_in_the_tag_and_passes_a_clean_one(tmp_pa
     with pytest.raises(release.ReleaseError) as err:
         release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(dirty), deny_list=str(deny), no_deny_list=False))
     assert "Secret-Name" not in str(err.value) and "create_secret_folders.py:1" in str(err.value)       # places only, never the text
+    # the private list alone is enough; without it nothing is built, whatever --deny-list says
+    assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=False)) is True
+    monkeypatch.setenv("PRIVATE_WORDS_FILE", str(tmp_path / "no-such-list"))
+    for extra in (None, str(deny)):
+        with pytest.raises(release.ReleaseError):
+            release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=extra, no_deny_list=False))
+    empty = _private_list(tmp_path, "# nothing\n")
+    monkeypatch.setenv("PRIVATE_WORDS_FILE", str(empty))
     with pytest.raises(release.ReleaseError):
         release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=False))
+    # a name only the private list holds stops the build
+    monkeypatch.setenv("PRIVATE_WORDS_FILE", str(_private_list(tmp_path, "secret-name\n")))
+    with pytest.raises(release.ReleaseError):
+        release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(dirty), deny_list=None, no_deny_list=False))
     assert release.check_deny_list(argparse.Namespace(version="5.99.0", repo=str(clean), deny_list=None, no_deny_list=True)) is False
 
 

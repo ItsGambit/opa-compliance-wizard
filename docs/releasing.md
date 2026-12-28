@@ -103,7 +103,7 @@ the same way from PowerShell.
 #    placeholder in the two issue forms under .github/ISSUE_TEMPLATE/,
 #    write the CHANGELOG entry, run the full test suite (pytest, and in frontend/: npx tsc -b, npm run lint, npm test).
 git commit … && git tag v5.47.0              # releases are built from the TAG only
-python tools/release.py build 5.47.0 --deny-list ~/path/outside/the/repo/deny.txt   # -> release-out/ocw-5.47.0.tar.gz + manifest.json; stops if a tracked file of the tag holds a listed name (5.68.0)
+python tools/release.py build 5.47.0      # -> release-out/ocw-5.47.0.tar.gz + manifest.json; needs the private word list; stops if a tracked file of the tag holds a listed name
 python tools/release.py soak release-out/ocw-5.47.0.tar.gz   # 10 minutes of load on every GET route; MUST pass before signing
 python tools/release.py sign release-out/ocw-5.47.0.tar.gz --signer kms --kms-key <key id or alias> \
        --aws-profile <profile> --require-minisign

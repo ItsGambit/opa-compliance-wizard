@@ -11,7 +11,7 @@ vi.mock('../utils/export', async orig => ({ ...(await orig<typeof import('../uti
 
 const brief = (over: Partial<AdAccountBrief> = {}): AdAccountBrief => ({
   id: 'aaaaaaaa-0001', upn: 'a1jane.doe@corp.example.com', sam_account_name: 'a1jane.doe', sid: 'S-1-5-21-1-2-3-1138',
-  distinguished_name: 'CN=A1Jane Doe,OU=Indiv,DC=usp', match_status: 'MANUAL MATCH', account_status_detail: 'ROTATED',
+  distinguished_name: 'CN=A1Jane Doe,OU=Indiv,DC=example', match_status: 'MANUAL MATCH', account_status_detail: 'ROTATED',
   brought_under_management_at: '2026-08-05T23:54:44Z', matched_user: { id: 'u1', name: 'jane.smith', type: 'user' },
   project: { id: 'p', name: 'Lab-WindowsServers' }, domain: { id: 'd', name: 'corp.example.com' }, ...over,
 })

@@ -94,6 +94,13 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0   # the shape check below reads the pushed commits
+      # The shapes real data has (email and IP addresses, org addresses, ids, host and account names) in what this push adds.
+      # The list of real names is private and never in CI; the pre-push hook on the owner's computer checks it (tools/push_check.py).
+      - name: Check the new commits for real-looking data
+        env:
+          PUSH_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tools/push_check.py ci
       # Deploy and server setup scripts run with sudo on the server: a syntax
       # error or any ShellCheck warning (e.g. SC2086, an unquoted expansion
       # that splits) fails CI. Behaviour is tested in tests/test_deploy_sh.py
