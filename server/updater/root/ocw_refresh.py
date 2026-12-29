@@ -485,16 +485,31 @@ def validate_journal(doc):
     return out
 
 
+def _denied(path):
+    """True when a person who is not root cannot look at `path` (the folder or the file is closed to them). Never true for root."""
+    if _is_root():
+        return False
+    for p in (os.path.dirname(path), path):
+        try:
+            os.stat(p)
+        except PermissionError:
+            return True
+        except OSError:
+            return False
+    return not os.access(path, os.R_OK)
+
+
 def journal_state(cfg):
     """"none", "applying", "committed" or "corrupt" (unreadable, a layout this updater does not know, or anything a valid journal never has).
-    Never writes anything: `status` uses it."""
+    Never writes anything: `status` uses it. "unreadable" (5.72.0, H10): the caller is not root and the record is closed to it, which says nothing
+    about the record itself."""
     try:
         doc = read_json_file(journal_path(cfg))
         if doc is None:
             return "none"
         validate_journal(doc)
     except (RefreshError, OSError):
-        return "corrupt"
+        return "unreadable" if _denied(journal_path(cfg)) else "corrupt"
     return doc["stage"]
 
 
@@ -936,3 +951,207 @@ def installer_hint(method, version):
     if method == "release-folder":
         return folder + "."
     return f"{oneline} (installed with get-ocw.sh) or {folder} (installed from a release folder)."
+
+
+# ---- the readiness record for the application (5.72.0, H9) -----------------------------------------------------------------------------
+# `upgrade/updater-ready.json`: root writes it at the end of every apply, refresh and due-timer run; the application reads it for the "updater
+# ready" row of System health. Fixed words and a version number only: nothing that a person or the application account could have written
+# into it (no paths, no names, no file content). Absent means "not reported yet", never an alarm.
+READY_NAME = "updater-ready.json"
+READY_STALE_S = 8 * 86400            # the application raises a Warning when the file is older than this while the due timer is on
+READY_SCHEMA = 1
+GRANT_WORDS = ("none", "written", "remade", "unchanged", "removed", "refused", "not_reconciled", "reload_failed")
+_PLAIN_VERSION = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")
+
+
+def ready_path(cfg):
+    return os.path.join(cfg.upgrade, READY_NAME)
+
+
+def _chown_fd(fd, uid, gid):
+    os.fchown(fd, uid, gid)
+
+
+def _inbox_dirs(cfg):
+    return (os.path.dirname(cfg.requests), cfg.requests)
+
+
+def _put_dir_right(path, uid, gid):
+    """Owner and mode 0700 for a folder, through an open handle: a link swapped in by the application account (it can write inside the inbox)
+    is refused (O_NOFOLLOW), and what is changed is the folder that was opened and checked, never whatever the name points to a moment later.
+    Returns "ok" or "unsafe"; raises OSError when the change itself fails."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            return "unsafe"
+        _chown_fd(fd, uid, gid)
+        os.fchmod(fd, 0o700)
+        return "ok"
+    finally:
+        os.close(fd)
+
+
+def ensure_inbox(cfg):
+    """The inbox folders, as the installer makes them (the application account's, mode 0700). Missing ones are made; a wrong owner or mode is put
+    back (`_put_dir_right`). Returns ("ok" | "missing" | "wrong_owner" | "wrong_mode" | "unsafe" | "unknown", repaired) where repaired is True when
+    something was changed. Only root repairs; anyone else only looks."""
+    uid, gid = cfg.ids()
+    can_fix = _is_root() and uid is not None
+    repaired = False
+    word = "ok"
+
+    def note(w):
+        nonlocal word
+        if word == "ok":
+            word = w
+    for path in _inbox_dirs(cfg):
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            if not can_fix:
+                note("missing")
+                continue
+            try:
+                os.mkdir(path, 0o700)
+                if _put_dir_right(path, uid, gid) == "unsafe":
+                    return "unsafe", repaired
+                repaired = True
+            except OSError:
+                note("missing")
+            continue
+        except OSError:
+            return "unknown", repaired
+        if not stat.S_ISDIR(st.st_mode):
+            return "unsafe", repaired
+        wrong_owner = uid is not None and st.st_uid != uid
+        wrong_mode = stat.S_IMODE(st.st_mode) != 0o700
+        if not (wrong_owner or wrong_mode):
+            continue
+        if not can_fix:
+            note("wrong_owner" if wrong_owner else "wrong_mode")
+            continue
+        try:
+            if _put_dir_right(path, uid, gid) == "unsafe":
+                return "unsafe", repaired
+            repaired = True
+        except OSError:
+            note("wrong_owner" if wrong_owner else "wrong_mode")
+    return word, repaired
+
+
+def _unit_word(host, unit):
+    try:
+        if not host.unit_enabled(unit):
+            return "off"
+        return "active" if host.unit_active(unit) else "stopped"
+    except Exception:      # noqa: BLE001  a check that cannot run is "unknown", never a clean answer
+        return "unknown"
+
+
+def repair_units(cfg, host, log=None):
+    """The updater's own watcher units, put back when they gave up (5.72.0): `ocw-upgrade.path` and the daily timer that are switched on but not running
+    (typically after systemd's start limit, when something retriggered the service too fast) are reset and started. A unit that is switched off is
+    left off: that is a choice. Returns the list of what was started. Never raises."""
+    emit = log or (lambda level, msg, **kw: print(json.dumps({"level": level, "msg": msg, **kw}), flush=True))
+    fixed = []
+    for unit, word in (("ocw-upgrade.path", "path_unit"), ("ocw-upgrade-due.timer", "due_timer")):
+        try:
+            if not (host.unit_enabled(unit) and not host.unit_active(unit)):
+                continue
+            host.systemctl("reset-failed", unit)
+            host.systemctl("reset-failed", "ocw-upgrade.service")
+            host.start(unit)
+            if host.unit_active(unit):
+                fixed.append(word)
+                emit("INFO", "updater.repaired", what=word)
+            else:
+                emit("WARN", "updater.repair_failed", what=word)
+        except Exception as exc:      # noqa: BLE001
+            try:
+                emit("WARN", "updater.repair_failed", what=word, err=type(exc).__name__)
+            except Exception:         # noqa: BLE001
+                pass
+    return fixed
+
+
+def _service_word(host):
+    try:
+        state = host.unit_prop("ocw-upgrade.service", "ActiveState")
+    except Exception:      # noqa: BLE001
+        return "unknown"
+    if not state:
+        return "unknown"
+    return "failed" if state == "failed" else "ok"
+
+
+def _previous_grant(cfg):
+    try:
+        with open(ready_path(cfg), encoding="utf-8") as fh:
+            word = json.load(fh).get("backup_grant")
+        return word if word in GRANT_WORDS else "none"
+    except (OSError, ValueError, AttributeError):
+        return "none"
+
+
+def _files_version_now(cfg):
+    """The files version as config.json holds it NOW (the run's own Cfg was read at its start, before this run recorded the new version)."""
+    try:
+        with open(os.path.join(cfg.updater_dir, "config.json"), encoding="utf-8") as fh:
+            v = json.load(fh).get("updater_files_version")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return v if isinstance(v, str) and _PLAIN_VERSION.match(v) else ""
+
+
+def ready_doc(cfg, host, backup_grant=None):
+    inbox, repaired = ensure_inbox(cfg)
+    try:
+        check_private_dir(refresh_dir(cfg))       # a missing folder is as it should be before the first refresh: only a wrong one is "bad"
+        refresh_dir_ok = "ok"
+    except (RefreshError, OSError):
+        refresh_dir_ok = "bad"
+    jstate = journal_state(cfg)
+    if jstate not in ("none", "applying", "committed", "corrupt"):
+        jstate = "unknown"
+    files = _files_version_now(cfg)
+    grant = backup_grant if backup_grant in GRANT_WORDS else _previous_grant(cfg)
+    doc = {"schema": READY_SCHEMA, "inbox_ok": inbox, "journal_state": jstate, "refresh_dir_ok": refresh_dir_ok,
+           "path_unit_active": _unit_word(host, "ocw-upgrade.path"), "due_timer": _unit_word(host, "ocw-upgrade-due.timer"),
+           "upgrade_service": _service_word(host),
+           "backup_grant": grant, "files_version": files, "written_at": int(time.time()), "stale_after_s": READY_STALE_S}
+    return doc, repaired
+
+
+def write_ready_file(cfg, doc):
+    path = ready_path(cfg)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)    # never through a link someone left at this name
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, sort_keys=True)
+        fh.flush()
+        os.fchmod(fh.fileno(), 0o644)
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def write_ready(cfg, host, backup_grant=None, log=None):
+    """Looks at the updater's own parts and writes the readiness record. Never raises: a record that cannot be written is logged as
+    `updater.ready_not_written` and the run goes on (the application then shows the record as old). Returns the record, or None."""
+    emit = log or (lambda level, msg, **kw: print(json.dumps({"level": level, "msg": msg, **kw}), flush=True))
+    try:
+        doc, repaired = ready_doc(cfg, host, backup_grant)
+        if repaired:
+            emit("INFO", "updater.repaired", what="inbox")
+        write_ready_file(cfg, doc)
+        return doc
+    except Exception as exc:      # noqa: BLE001
+        try:
+            emit("WARN", "updater.ready_not_written", err=type(exc).__name__, errno=getattr(exc, "errno", None))
+        except Exception:         # noqa: BLE001
+            pass
+        return None

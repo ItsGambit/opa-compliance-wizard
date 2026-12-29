@@ -239,7 +239,7 @@ def _scrub_log_line(line):
     return line
 
 
-def build(engine, app_version, deployment_mode, job_state, error_summary, now=None, extra_parts=None, journal_fn=None):
+def build(engine, app_version, deployment_mode, job_state, error_summary, now=None, extra_parts=None, journal_fn=None, extra_roots=()):
     """Returns {"name", "data", "manifest"}. `job_state` is a callable giving the background-job summary (counts only).
     `extra_parts` (5.59.0) is {file name: callable} for parts the server adds: run history, the System health items, vendor state."""
     bundle = _load_bundle_module()
@@ -250,6 +250,7 @@ def build(engine, app_version, deployment_mode, job_state, error_summary, now=No
         roots.append((str(Path(engine._data_dir()).resolve()), "<data>"))
     except Exception:
         pass
+    roots.extend(extra_roots or ())               # 5.72.0: the backup folder and the updater folder (design F-H2)
     red = bundle.Redactor(secret_values=_secret_values(), env_names=env_names, path_roots=roots)
     raw, manifest = {}, []
 

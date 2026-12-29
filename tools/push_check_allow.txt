@@ -16,3 +16,27 @@ host-name | * | ocw\.ruchir\.pw | the project's public website
 object-id | tests/fixtures/naming/expander_cases.json | [0-9a-f-]{36} | made by the seeded generator in tests/test_expander_fixture_5680.py
 okta-id | frontend/src/components/changeHistory/PersonRef.test.tsx | 00uUNKNOWNUNKNOWN00[5] | made-up id in a test
 ip-address | tools/push_check.py | (?:2000|fc00):: | the public IPv6 ranges the rule itself tests against
+ip-address | docs/hosting.md | 192\.168\.1\.10 | made-up example address in the hosting guide
+ip-address | server/serve.py | 192\.168\.1\.10 | made-up example origin in a comment
+okta-id | docs/hosting.md | 0oa1b2c3d4e5f6g7h8i9 | made-up client id in the hosting guide
+hex-token | server/install.sh | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad | pinned public check value for the installer's no-operator switch
+home-path | server/install.sh | /home/\?\* | shell pattern that refuses system folders, not a path
+home-path | tests/test_r5_5720.py | /home/x | made-up folder in a test
+ip-address | tests/test_obs_alerts_5590.py | 10\.1\.2\.3 | made-up address in a redaction test
+host-name | tests/test_obs_alerts_5590.py | host1\.internal | made-up host in a redaction test
+ip-address | tests/test_review_fixes_5590.py | 10\.(?:9\.8\.7|0\.0\.5|0\.0\.9) | made-up addresses in redaction and mail tests
+okta-org | tests/test_review_fixes_5590.py | [a-z0-9-]+\.okta\.example\.com | made-up org in a redaction test
+hex-token | tests/test_updater_root.py | (?:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a|e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b) | test key and signature values
+hex-token | tools/fetch_ref_tools.py | [0-9a-f]{64} | pinned public release checksums of the age and rage tools
+hex-token | tests/test_release_fixtures_unchanged.py | [0-9a-f]{64} | fixture hashes of earlier public releases
+okta-org | create_secret_folders.py | real-tenant\.okta\.com | made-up example in a comment
+okta-org | CHANGELOG.md | real-tenant\.okta\.com | made-up example in a changelog line
+home-path | CHANGELOG.md | C:\\Users\\Public`, | public Windows folder named in a changelog line
+base64-token | COMMIT_MESSAGE | ai/code/session_[A-Za-z0-9]{24} | the session link in a commit trailer
+okta-org | tests/test_review_fixes_5590.py | tenant1\.okta\.com | made-up org in a redaction test
+okta-id | tools/push_check_allow.txt | 0oa1b2c3d4e5f6g7h8i9 | the made-up id this file allows elsewhere
+hex-token | tools/push_check_allow.txt | [0-9a-f]{64,128} | the public values this file allows elsewhere
+home-path | tools/push_check_allow.txt | /home/x | the made-up folder this file allows elsewhere
+jwt | tests/test_refresh_job_5510.py | eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2lnbmF0dXJl | made-up token in a redaction test
+base64-token | tests/test_refresh_job_5510.py | Prod-DB-Admins-ReadOnly-Policy-2026-Q4-Rev3 | made-up policy name in a test
+base64-token | tools/push_check_allow.txt | Prod-DB-Admins-ReadOnly-Policy-2026-Q4-Rev3 | the made-up name this file allows elsewhere

@@ -25,6 +25,7 @@ import contextlib
 import errno
 import csv as _csv
 import hashlib
+import logging
 import hmac
 import json
 import re
@@ -57,6 +58,7 @@ from server import resource_monitor as _resource_monitor  # noqa: E402
 from server import obs_dbcause, obs_errors, obs_gauges, obs_health, obs_resilience, obs_vendor as _obs_vendor  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
 from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
+from server import backup as ocw_backup  # noqa: E402  (5.72.0: encrypted backups)
 from server import storage_status  # noqa: E402  (5.69.0: storage encryption status, declaration and requirement)
 from server import ocwlog  # noqa: E402
 from server import logs_routes  # noqa: E402  (5.59.0: the Logs page's routes)
@@ -226,6 +228,8 @@ ENV_CHANGE_ACTION_TYPES = (
     "okta_oidc.key_create", "okta_oidc.key_promote",
     # 5.69.0: storage encryption: the declaration, its review and removal, and the "Require encrypted storage" switch (body.kind says which).
     "storage.update",
+    # 5.72.0: encrypted backups: the schedule, Back up now, raising how many are kept, the restore-test record (body.kind says which).
+    "backup.update",
 )
 
 # 5.53.0: how long a Settings/Updates unlock lasts after the MFA that opened it. An application constant that matches the
@@ -997,8 +1001,8 @@ def _run_evidence_build(job_id, ctx):
         refusal = _evidence_caller_refusal(ctx["environment_id"], ctx["engine_owner"], ctx.get("issuer"))
         if refusal:
             ocwlog.job_outcome("skipped")
-            _evidence.fail(job_id, "permission_withdrawn", refusal[1]["error"])
-            _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused", "reason": "permission_withdrawn"}, "WARN")
+            _evidence.fail(job_id, "permission_withdrawn", refusal[1]["error"],
+                           record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused", "reason": "permission_withdrawn"}, "WARN"))
             return
         period = evidence_core.parse_period(ctx["period"]["start"], ctx["period"]["end"])
         result = evidence_package.build_package(
@@ -1006,7 +1010,7 @@ def _run_evidence_build(job_id, ctx):
             builder=ctx.get("builder") or "unknown", app_version=engine.SCRIPT_VERSION, gaps_acknowledged=ctx["gaps_acknowledged"],
             framework=ctx.get("framework") or "soc2", progress=lambda stage, fraction: _evidence.progress(job_id, stage, fraction),
             prune_records=evidence_core.prune_records_from_audit_log(ctx["environment_name"]),
-            storage=_storage_cover_sheet())
+            storage=_storage_cover_sheet(), backup=_backup_cover_sheet())
         filename = evidence_package.download_filename(ctx["environment_name"], period, result["built_at"])
         _evidence.finish(job_id, result, filename)
         _evidence_log(ctx, "evidence_package.build_finished", {
@@ -1016,27 +1020,26 @@ def _run_evidence_build(job_id, ctx):
             "coverage_pct": result["coverage_pct"], "files": result["files"]})
     except evidence_package.PackageError as exc:
         ocwlog.job_outcome("skipped" if exc.reason in ("no_coverage", "gaps_unacknowledged") else "failed", exc)
-        _evidence.fail(job_id, exc.reason, str(exc))
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused" if exc.reason in (
-            "no_coverage", "gaps_unacknowledged") else "failed", "reason": exc.reason, "seconds": round(time.monotonic() - started, 1)}, "WARN")
+        _evidence.fail(job_id, exc.reason, str(exc), record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "refused" if exc.reason in (
+            "no_coverage", "gaps_unacknowledged") else "failed", "reason": exc.reason, "seconds": round(time.monotonic() - started, 1)}, "WARN"))
     except OSError as exc:
         ocwlog.job_outcome("failed", exc)
         if exc.errno not in _DISK_FULL_ERRNOS:
             engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
-            _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
-            _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
-                                                                  "seconds": round(time.monotonic() - started, 1)}, "ERROR")
+            _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.",
+                           record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
+                                                                                                "seconds": round(time.monotonic() - started, 1)}, "ERROR"))
             return
         # the disk, the quota or the file size limit was hit while writing (a sync running at the same time can use the space the check saw): the partial file is removed
-        _evidence.fail(job_id, "disk_space", "The disk ran out of space (or a quota was reached) while the package was being written. Free some space (or choose a shorter period) and try again.")
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "disk_space",
-                                                              "seconds": round(time.monotonic() - started, 1)}, "WARN")
+        _evidence.fail(job_id, "disk_space", "The disk ran out of space (or a quota was reached) while the package was being written. Free some space (or choose a shorter period) and try again.",
+                       record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "disk_space",
+                                                                                            "seconds": round(time.monotonic() - started, 1)}, "WARN"))
     except Exception as exc:  # the person sees a generic sentence; the detail stays in the server log
         ocwlog.job_outcome("failed", exc)
         engine.log_error("evidence", "op.error", "The evidence package could not be built.", exc)
-        _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.")
-        _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
-                                                              "seconds": round(time.monotonic() - started, 1)}, "ERROR")
+        _evidence.fail(job_id, "internal", "The package could not be built because of an internal error. The details are in the server log.",
+                       record=lambda: _evidence_log(ctx, "evidence_package.build_failed", {**base, "outcome": "failed", "reason": "internal",
+                                                                                            "seconds": round(time.monotonic() - started, 1)}, "ERROR"))
 
 
 _deep_verify_lock = threading.Lock()
@@ -1294,6 +1297,11 @@ def _start_sync_job(env_id, env_name, ingestion_scope, owner=engine.LOCAL_OWNER_
     trigger, same as any other CLI/background-triggered audit entry in
     this project's existing convention."""
     storage_name = env_id
+    if ocw_backup.is_running():
+        # 5.72.0: a backup is being written: no sync starts until it finishes (it is a few minutes; the scheduler tries again).
+        if trigger == "scheduled":
+            engine.log_audit_event(actor_email, actor_sub, "sync.scheduled_skipped", {"name": env_name, "reason": "a backup is running"}, client_ip=client_ip, user_agent=user_agent)
+        return False
     if upgrade_service.quiesced():
         # 5.48.0: an upgrade was just handed to the updater; no new sync starts while it runs (a running one finishes first).
         if trigger == "scheduled":
@@ -1673,6 +1681,12 @@ def _start_refresh_job(env_id, env_name, parts=None, trigger="manual", owner=eng
     {"started", "already_running", "upgrade_starting", "job_id"}. `parts` is validated by the caller (rj.normalize_parts)."""
     parts = rj.normalize_parts(parts)
     audit = {"name": env_name, "trigger": trigger, "actor_email": actor_email, "actor_sub": actor_sub, "client_ip": client_ip, "user_agent": user_agent}
+    if ocw_backup.is_running():
+        if trigger == "scheduled":
+            engine.log_audit_event(actor_email, actor_sub, "sync.scheduled_skipped", {"name": env_name, "reason": "a backup is running"},
+                                   client_ip=client_ip, user_agent=user_agent)
+        return {"started": False, "already_running": False, "upgrade_starting": False, "job_id": None, "backup_running": True,
+                "message": "A backup is running. Try again in a few minutes."}
     if upgrade_service.quiesced():
         # An upgrade was just handed to the updater: no new refresh starts while it runs (a running one finishes first).
         if trigger == "scheduled":
@@ -2324,6 +2338,7 @@ def _upgrade_context():
         running = any(j.get("status") == "running" for j in _sync_jobs.values())
     with _refresh_jobs_lock:
         running = running or any(j.status == "running" for j in _refresh_jobs.values())  # 5.51.0: the OPA scan is included
+    running = running or ocw_backup.is_running()      # 5.72.0: an upgrade waits for a backup the way it waits for a sync
     try:
         db_bytes = os.path.getsize(audit_store._audit_db_path())
     except OSError:
@@ -2335,7 +2350,15 @@ def _upgrade_context():
     backups = upgrade_service.backups_view() or {}
     return {"sync_running": running, "evidence_build_running": _evidence.running(),
             "evidence_package_waiting_until": _evidence.waiting_until(), "db_bytes": db_bytes, "audit_log_bytes": log_bytes, "backups_total": backups.get("total_bytes") or 0,
-            "sync_hint": Handler._upgrade_sync_hint(), "run": update_service.upgrade_run()}
+            "sync_hint": Handler._upgrade_sync_hint(), "run": update_service.upgrade_run(), "backup_running": _backup_running_text()}
+
+
+def _backup_running_text():
+    """5.72.0: the sentence an upgrade or evidence build shows while it waits for a running backup (names the backup and when it started), or None."""
+    try:
+        return _backups().running_text() if ocw_backup.is_running() else None
+    except Exception:  # noqa: BLE001  a hint never breaks the status
+        return None
 
 
 _DIAG_LOCK = threading.Lock()
@@ -2371,7 +2394,8 @@ def _job_state():
 
 def _build_diagnostics():
     from server import diagnostics
-    return diagnostics.build(engine, engine.SCRIPT_VERSION, DEPLOYMENT_MODE, _job_state, _error_tracker.summary, extra_parts=_diagnostics_extra_parts())
+    return diagnostics.build(engine, engine.SCRIPT_VERSION, DEPLOYMENT_MODE, _job_state, _error_tracker.summary, extra_parts=_diagnostics_extra_parts(),
+                             extra_roots=_backup_path_roots())
 
 
 def _diagnostics_extra_parts():
@@ -2445,6 +2469,10 @@ def _server_health():
     for vendor, state in _obs_vendor.TRACKER.failing().items():
         messages.append(f"{_obs_vendor.VENDOR_NAME.get(vendor, vendor)} has been failing to answer since {time.strftime('%H:%M', time.gmtime(state['since']))} UTC "
                         f"({state['calls']} calls affected). Nothing is wrong on this server; check its status page.")
+        warning = True
+    backup_msg = _backups_obj[0].bell_message() if _backups_obj[0] is not None else None
+    if backup_msg:                                          # 5.72.0 (B5): a failed backup is in the bell until the next good run
+        messages.append(backup_msg)
         warning = True
     trend = _resource_monitor.alerts()
     for alert in trend.values():
@@ -2563,6 +2591,10 @@ def _scheduler_loop():
             _history_tick()
         except Exception as exc:  # nor the change history catch-up
             engine.log_error("scheduler", "op.error", "The change history catch-up check failed.", exc, level="ERROR")
+        try:
+            _backup_tick()      # 5.72.0: reads root's key file, starts the day's backup when it is due
+        except Exception as exc:  # never lets backups stop the scheduler
+            engine.log_error("scheduler", "op.error", "The backup check failed.", exc, level="ERROR")
         # 5.46.0: the opt-in update check (own thread; a failure here never
         # affects syncs, and update_service.maybe_start never raises).
         update_service.maybe_start(engine.SCRIPT_VERSION)
@@ -3046,6 +3078,7 @@ _ENV_CHANGE_EXECUTORS = {
     "okta_oidc.key_create": "_exec_okta_oidc_key_create",
     "okta_oidc.key_promote": "_exec_okta_oidc_key_promote",
     "storage.update": "_exec_storage_update",
+    "backup.update": "_exec_backup_update",
 }
 assert set(_ENV_CHANGE_EXECUTORS) == set(ENV_CHANGE_ACTION_TYPES)
 
@@ -4585,6 +4618,69 @@ class Handler(SimpleHTTPRequestHandler):
             return exc.status, {"error": str(exc), "reason": exc.reason}
         return 200, _storage_payload(state, actor_sub)
 
+    def _backup_check_route(self, which, payload, actor_email):
+        """5.72.0: the two checks (a waiting key's check file and code, a real backup's code). Administrators, behind the Settings unlock
+        (a fresh MFA in hosted mode); rate-limited in the module. Nothing here writes keys or reads a backup."""
+        if not isinstance(payload, dict):
+            return self._send_json(400, {"error": "The request must be a JSON object."})
+        _b = _backups()
+        try:
+            if which == "challenge":
+                fname, data = _b.make_challenge(str(payload.get("fingerprint") or ""), actor_email)
+                import base64 as _b64
+                return self._send_json(200, {"file_name": fname, "data_base64": _b64.b64encode(data).decode("ascii")})
+            if which == "confirm_key":
+                return self._send_json(200, _b.confirm_key(str(payload.get("fingerprint") or ""), payload.get("code"), actor_email))
+            return self._send_json(200, _b.record_real_check(str(payload.get("name") or ""), str(payload.get("fingerprint") or ""), payload.get("code"),
+                                                               payload.get("variant"), actor_email))
+        except ocw_backup.Refused as exc:
+            return self._send_json(exc.status, {"error": str(exc), "reason": exc.reason, **exc.extra})
+
+    def _exec_backup_update(self, params, dry_run, via_step_up):
+        """5.72.0: Settings > Backups. body.kind: schedule (on, time) | run_now | keep_raise (keep) | restore_test (date). Administrators only; in
+        hosted mode a fresh MFA approval first. There is no kind that adds a key, sets the folder, lowers how many are kept or deletes a backup."""
+        owner_key, _e, actor_email, actor_sub = self._caller()
+        if not _can_admin(owner_key, self.headers):
+            return 403, {"error": "Admin access required to change backups."}
+        body = params.get("body") or {}
+        kind = body.get("kind")
+        if kind not in ("schedule", "run_now", "keep_raise", "restore_test", "notice"):
+            return 400, {"error": "kind must be schedule, run_now, keep_raise, restore_test or notice."}
+        b = _backups()
+        try:
+            if kind == "schedule":
+                if not isinstance(body.get("on"), bool):
+                    return 400, {"error": "on must be true or false."}
+                if dry_run:
+                    return None, None
+                b.set_schedule(body["on"], body.get("time") or b.state()["schedule"]["time"], actor_email or actor_sub, via_step_up=via_step_up)
+            elif kind == "run_now":
+                if dry_run:
+                    return None, None
+                started, msg = b.start("manual", actor_email or actor_sub)
+                if not started:
+                    return 409, {"error": msg, "reason": "running"}
+            elif kind == "keep_raise":
+                if dry_run:
+                    if type(body.get("keep")) is not int:
+                        return 400, {"error": "keep must be a whole number."}
+                    return None, None
+                return 200, {**b.request_keep_raise(body.get("keep"), actor_email or actor_sub, lambda n, who: upgrade_service.request_backup_keep_raise(n, who), via_step_up=via_step_up),
+                             **b.view()}
+            elif kind == "notice":
+                if dry_run:
+                    if body.get("channel") not in ocw_backup.NOTICE_CHANNELS or not isinstance(body.get("on"), bool):
+                        return 400, {"error": "Give a channel (webhook or email) and on as true or false."}      # fails before the step-up prompt (R2 M4)
+                    return None, None
+                b.set_notice(body.get("channel"), body.get("on"), actor_email or actor_sub, via_step_up=via_step_up)
+            else:
+                if dry_run:
+                    return None, None
+                b.record_restore_test(body.get("date"), actor_email or actor_sub, via_step_up=via_step_up)
+        except ocw_backup.Refused as exc:
+            return exc.status, {"error": str(exc), "reason": exc.reason, **exc.extra}
+        return 200, b.view()
+
     def _exec_evidence_package_build(self, params, dry_run, via_step_up):
         """5.53.0: builds an evidence package of one environment's archive for a period. Needs View archived reports AND
         Build evidence packages on the environment (owners always pass). Hosted mode: POST /api/evidence_packages/prepare
@@ -5450,6 +5546,19 @@ class Handler(SimpleHTTPRequestHandler):
                     # 5.59.0: the overall self-check state (ok / warning / critical; unknown counts as ok), shown to the callers that see `checks`
                     # (any caller in local mode; in hosted mode one carrying the proxy secret). The public answer is {status} only.
                     checks["self_checks"] = _monitor.overall_state()
+                # 5.72.0 (design SW-M10): ?strict=1 answers 503 when the server is degraded: a failed local check, a Critical row, a stopped
+                # self-check or alert thread, or an open backup result alert. Warnings never turn it red. Plain /healthz is unchanged.
+                strict_reasons = []
+                if (qs.get("strict") or [""])[0] == "1":
+                    if status != "ok":
+                        strict_reasons.append("local_check")
+                    if _monitor is not None:
+                        strict_reasons.extend(_monitor.strict_problems())
+                    if strict_reasons:
+                        status = "degraded"
+                        if DEPLOYMENT_MODE == "hosted" and not _request_is_from_nginx(self.headers):
+                            return self._send_json(503, {"status": "degraded"})
+                        return self._send_json(503, {"status": "degraded", "version": engine.SCRIPT_VERSION, "checks": checks, "strict": strict_reasons})
                 if DEPLOYMENT_MODE == "hosted" and not _request_is_from_nginx(self.headers):
                     # GATE-06 (external review, 2026-10-05): in hosted mode this
                     # is reachable by anyone who can reach the HTTPS port (nginx
@@ -5484,6 +5593,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if _monitor is None:
                     return self._send_json(503, obs_resilience.error_payload("internal", correlation_id))
                 return self._send_json(200, _monitor.system_health())
+
+            if path == "/api/backups/status":
+                # 5.72.0: administrators only. Root's key file is read for the keys, the folder and how many are kept; the page shows them read-only.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to view backups."})
+                _b = _backups()
+                _b.refresh_keys()
+                return self._send_json(200, _b.view())
 
             if path == "/api/storage/status":
                 # 5.69.0: administrators only (the Storage section, the first-sign-in dialog and Settings > Storage read it). Cached state
@@ -6784,6 +6901,38 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._send_json(400, {"error": "The request must be a JSON object."})
                 return self._environment_change("storage.update", {"body": payload})
 
+            if path == "/api/backups/challenge":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                if not self._require_settings_unlock():
+                    return
+                return self._backup_check_route("challenge", payload, actor_email)
+
+            if path == "/api/backups/confirm_key":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                if not self._require_settings_unlock():
+                    return
+                return self._backup_check_route("confirm_key", payload, actor_email)
+
+            if path == "/api/backups/real_check":
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required."})
+                if not self._require_settings_unlock():
+                    return
+                return self._backup_check_route("real_check", payload, actor_email)
+
+            if path == "/api/backups/settings":
+                # 5.72.0: the schedule, Back up now, raising how many backups are kept, the restore-test record. Settings unlock, then a fresh
+                # MFA step-up in hosted mode. Nothing here changes keys or the folder, lowers how many are kept or deletes a backup.
+                if not _can_admin(owner_key, self.headers):
+                    return self._send_json(403, {"error": "Admin access required to change backups."})
+                if not self._require_settings_unlock():
+                    return
+                if not isinstance(payload, dict):
+                    return self._send_json(400, {"error": "The request must be a JSON object."})
+                return self._environment_change("backup.update", {"body": payload})
+
             if path == "/api/alerts/test":
                 # 5.59.0: "Send a test" for one channel. Administrators, behind the Settings unlock; one test per channel per 30 s.
                 if not _can_admin(owner_key, self.headers):
@@ -7677,12 +7826,20 @@ def _make_storage_state():
         engine.log_event("WARN", "storage", "op.warning", text)
 
     state = storage_status.install(storage_status.StorageState(
-        engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir()),
+        engine._data_dir(), lambda: storage_status.default_paths(engine._data_dir(), audit_store._audit_db_path(), _storage_logs_dir(), backups_dir=_storage_backups_dir()),
         audit_fn=audit, alert_fn=alert, root_check_fn=lambda: upgrade_service.request_storage_check()))
     monitor = obs_health.get()
     if monitor is not None:
         state.on_change = lambda: monitor._eval_storage(monitor.clock())
-        monitor.register_provider("storage", lambda: storage_status.health_items(state))
+        def _storage_and_backup_items():
+            items = storage_status.health_items(state)
+            try:
+                items = items + _backups().health_items()      # 5.72.0: the Backups rows sit in the Storage section
+            except Exception as exc:  # noqa: BLE001  never a missing section: a failure row and a hold row, with the cause in the log
+                engine.log_event("ERROR", "scheduler", "backup.rows_failed", "The backup health rows could not be built.", step="provider", err=type(exc).__name__, kind="bug")
+                items = items + ocw_backup.failure_rows()
+            return items
+        monitor.register_provider("storage", _storage_and_backup_items)
     return state
 
 
@@ -7695,6 +7852,96 @@ def _storage_state():
         except Exception:  # noqa: BLE001
             return None
     return state
+
+
+_backups_obj = [None]
+_backups_lock = threading.Lock()
+
+
+def _backups():
+    """5.72.0: the process's encrypted-backups object (made on first use; the scheduler loop and the routes share it)."""
+    with _backups_lock:
+        if _backups_obj[0] is None or _backups_obj[0].ctx.data_dir != engine._data_dir():
+            import audit_store
+
+            def audit(action, details, actor_email=None, actor_sub=None):
+                engine.log_audit_event(actor_email, actor_sub, action, details)
+
+            def notify(text, severity, condition, reference=None, caps=True, skip=()):
+                try:
+                    _alert_manager().notify_direct(text, severity, condition, reference, skip=skip, caps=caps, state="notice" if condition == "backup.made" else "open")
+                except Exception as exc:  # noqa: BLE001  an alert that cannot be queued never stops a backup; the cause is logged
+                    engine.log_event("ERROR", "scheduler", "backup.alert_queue_failed", "A backup alert could not be queued.", condition=str(condition)[:40],
+                                     err=type(exc).__name__, kind="bug")
+
+            def busy():
+                with _sync_jobs_lock:
+                    if any(j.get("status") == "running" for j in _sync_jobs.values()):
+                        return "a sync is running"
+                with _refresh_jobs_lock:
+                    if any(j.status == "running" for j in _refresh_jobs.values()):
+                        return "a refresh is running"
+                if _evidence.running():
+                    return "an evidence package is being built"
+                if upgrade_service.quiesced():
+                    return "an upgrade is starting"
+                return None
+
+            def heads():
+                import sqlite3
+                conn = sqlite3.connect("file:%s?mode=ro" % audit_store._audit_db_path(), uri=True, timeout=30)    # the newest link per environment, for the manifest
+                try:
+                    return {r[0]: r[1] for r in conn.execute("SELECT environment_id, head_hash FROM chain_heads")}
+                finally:
+                    conn.close()
+            home = os.path.expanduser("~")
+            _backups_obj[0] = ocw_backup.Backups(ocw_backup.Ctx(
+                engine._data_dir(), audit_store._audit_db_path(), engine._audit_log_path(),
+                keyring_dir=os.path.join(home, ".local", "share", "keyrings"), audit=audit, notify=notify, busy=busy, chain_heads=heads,
+                version=engine.SCRIPT_VERSION, server_name=os.environ.get("DASHBOARD_ORIGIN", ""),
+                channels=lambda: _alert_manager().channels_configured(),
+                undelivered=lambda: _alert_manager().undelivered_records(),
+                alert_open=lambda key: key in _alert_manager().open_keys(),
+                rows_changed=_refresh_backup_rows,
+                job_note=lambda outcome, ms, reason=None: obs_health.note_job("backup", outcome, ms=ms, reason=reason)))
+        return _backups_obj[0]
+
+
+def _refresh_backup_rows():
+    """5.72.0: System health rebuilds the Backups rows now (a job ended, a refusal was seen, a setting changed), not at its next 15-minute pass."""
+    monitor = obs_health.get()
+    if monitor is not None:
+        monitor._eval_storage(monitor.clock())
+
+
+def _backup_tick():
+    if os.environ.get("DEPLOYMENT_MODE") != "hosted" and not os.path.isdir(ocw_backup.DEFAULT_UPDATER_DIR) and not os.environ.get("OCW_UPDATER_DIR"):
+        return
+    b = _backups()
+    if b.state()["schedule"]["on"]:
+        # System health shows the job from the first start, late or not (declared in obs_schema.JOB_INTERVALS); a job that never ran counts from
+        # the later of the start and the time the schedule was turned on (design SW-M1)
+        obs_health.expect_job("backup", 86400, since=ocw_backup._parse(b.state()["schedule"].get("on_at")))
+    b.tick()
+
+
+def _backup_cover_sheet():
+    """5.72.0: the cover sheet's "Encrypted backups" row from cached state (None when unavailable)."""
+    try:
+        return _backups().cover_sheet()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _storage_backups_dir():
+    """5.72.0: the folder root named for encrypted backups, read without side effects (None when none is set or the file can't be read)."""
+    try:
+        updater = os.environ.get("OCW_UPDATER_DIR") or ocw_backup.DEFAULT_UPDATER_DIR
+        view, _seen = ocw_backup.backup_keys.load(os.path.join(updater, ocw_backup.backup_keys.FILE_NAME), None,
+                                                  ocw_backup.TRUSTED_ROOT_UID, validate=False)
+        return view.destination if view.ok else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _storage_logs_dir():
@@ -7739,11 +7986,17 @@ def _alerts_audit(action, details):
 
 
 def _alert_redact(text):
-    """Alert text leaves the server: it goes through the same redactor module as the log (this server's secrets, tenant details and
-    environment names) before the alert manager's own URL, address and path removal."""
+    """Alert text leaves the server: it goes through the same redactor module as the log (this server's secrets and environment names) before
+    the alert manager's own URL, address and path removal. Tenant values match whole words only here (5.72.0): an ordinary word that a tenant's
+    short name happens to be inside ("backup" in "backups") stays readable, and a tenant name standing alone is still removed whatever its length.
+    The log scrub keeps matching inside words."""
     secrets, tenants = ocwlog.APP.scrub_values()
     known = set(getattr(engine, "KNOWN_ENVIRONMENT_VALUES", ()) or ())
-    red = ocwlog.ocw_scrub.Redactor(secret_values=secrets, tenant_values=list(tenants) + list(known), env_names=known)
+    if not isinstance(text, str):
+        text = str(text)
+    for value in sorted({v for v in list(tenants) + list(known) if isinstance(v, str) and len(v) >= 3}, key=len, reverse=True):
+        text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])", "[REDACTED:tenant]", text)
+    red = ocwlog.ocw_scrub.Redactor(secret_values=secrets, tenant_values=(), env_names=known)
     return red.redact(text)
 
 
@@ -7774,6 +8027,9 @@ def _alert_manager():
             env_site=os.environ.get("DASHBOARD_ORIGIN")))
         if monitor is not None:
             monitor.register_provider("alerting", manager.alerting_items)
+            monitor.register_provider("alerts_loop_age", manager.loop_age)               # 5.72.0: the thread stamps (design H5)
+            monitor.register_provider("alerts_last_resort", manager.last_resort_send)    # A24
+            monitor.register_provider("alert_open_keys", manager.open_keys)              # for /healthz?strict=1
     return manager
 
 
@@ -7834,7 +8090,24 @@ def _log_scrub_sources():
     secrets = list(engine.known_secret_values())
     if NGINX_PROXY_SECRET:
         secrets.append(NGINX_PROXY_SECRET)
-    return secrets, []
+    return secrets, [], _backup_path_roots()
+
+
+def _backup_path_roots():
+    """5.72.0 (design F-H2): the folders no log line, diagnostics file or alert may print: the backup folder (root's choice, often named for a
+    customer or a box) and the updater's folder, shown as <backup-folder> and <updater>. Memory only: the log writer thread calls this once a
+    second and must never open a file, so it reads the key file view the backup object already holds."""
+    roots = []
+    try:
+        b = _backups_obj[0]
+        view = b.keys_view_cached if b is not None else None
+        dest = getattr(view, "destination", None) if view is not None else None
+        if isinstance(dest, str) and os.path.isabs(dest) and len(dest) > 1:
+            roots.append((dest, "<backup-folder>"))
+        roots.append((os.environ.get("OCW_UPDATER_DIR") or ocw_backup.DEFAULT_UPDATER_DIR, "<updater>"))
+    except Exception as exc:  # noqa: BLE001  a failing lookup never stops a log line; the class goes to the process log only (never to the app log it feeds)
+        logging.getLogger("ocw.serve").warning("backup path roots could not be read: %s", type(exc).__name__)
+    return roots
 
 
 def _preload_alert_secrets():

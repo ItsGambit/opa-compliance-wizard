@@ -1,0 +1,30 @@
+description = """Tracker #218/#196: the nginx template tests, FOUR pytest runs side by side (each `-n 4`, as the CI mirror runs its backend jobs), repeated 6 times; the failing runs' error text is printed. One run at a time cannot show the cross-run port clash, so this is the only form of this recipe."""
+limit = 60
+weight = "light"
+needs = ["ocw-py"]
+outputs = ["flaky-summary.txt"]
+command = """
+set -u
+bad=0
+files=""
+for round in 1 2 3 4 5 6; do
+  pids=""
+  for j in 1 2 3 4; do
+    python -m pytest -q -p no:cacheprovider -n 4 --dist loadgroup tests/test_nginx_template.py -rf --basetemp="$BT_WORK/pytest-tmp-$round-$j" --junitxml="$BT_WORK/flaky-$round-$j.xml" > "$BT_WORK/flaky-$round-$j.log" 2>&1 &
+    pids="$pids $!"
+  done
+  for p in $pids; do wait $p; r=$?; [ "$r" -le 1 ] || bad=1; done
+  echo "round $round done"
+  for j in 1 2 3 4; do [ -f "$BT_WORK/flaky-$round-$j.xml" ] && files="$files $BT_WORK/flaky-$round-$j.xml"; done
+done
+python tools/flaky-summary.py flaky-summary.txt $files
+s=$?
+grep -h -B3 -A30 "^E  " "$BT_WORK"/flaky-*.log 2>/dev/null | head -200
+[ "$bad" = 0 ] && exit $s
+echo "a pytest run did not finish normally (see the logs in the job's work folder)"
+exit 3
+"""
+
+[venv]
+python = "3.14"
+locks = ["requirements.txt", "requirements-dev.txt"]

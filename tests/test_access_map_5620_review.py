@@ -411,7 +411,7 @@ def test_n1_there_is_no_map_cache_on_disk_and_no_pickle_in_the_map_code(backgrou
         assert not hasattr(am, name)
 
 
-def test_n1_a_restart_builds_again_in_the_background_and_an_old_dev_cache_folder_is_removed(background):
+def test_n1_a_restart_builds_again_in_the_background_and_an_old_dev_cache_folder_is_removed(background, monkeypatch):
     import os
     seal()
     _wait_built()
@@ -419,10 +419,17 @@ def test_n1_a_restart_builds_again_in_the_background_and_an_old_dev_cache_folder
     os.makedirs(legacy)
     open(os.path.join(legacy, "x.idx"), "wb").write(b"old")
     am._CACHE.clear()                                   # a restart
+    # #219: the background build waits on an event THIS test controls, so "still building" is true when it is asserted, on any runner speed
+    release = threading.Event()
+    real_build = am._build
+    monkeypatch.setattr(am, "_build", lambda *a, **k: (release.wait(30), real_build(*a, **k))[1])
     am.set_background(True)                             # what the server does at start
-    assert not os.path.exists(legacy)
-    with pytest.raises(am.Building):
-        am.get_index(ENV)
+    try:
+        assert not os.path.exists(legacy)
+        with pytest.raises(am.Building):
+            am.get_index(ENV)
+    finally:
+        release.set()
     assert _wait_built().has_opa
 
 

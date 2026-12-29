@@ -752,13 +752,15 @@ def _normalise_policy(data):
             "installer_ack_at": data.get("installer_ack_at") if isinstance(data.get("installer_ack_at"), str) else None}
 
 
-def default_paths(data_dir, db_path, logs_dir=None, env_file="/etc/opa-compliance-wizard.env"):
+def default_paths(data_dir, db_path, logs_dir=None, env_file="/etc/opa-compliance-wizard.env", backups_dir=None):
     """The paths the status covers (archive, data folder, settings file: required; logs: shown)."""
     paths = {"archive": db_path, "data": data_dir}
     if env_file and os.path.exists(env_file):
         paths["settings"] = env_file
     if logs_dir:
         paths["logs"] = logs_dir
+    if backups_dir:
+        paths["backups"] = backups_dir      # 5.72.0: shown, not required (the backups are encrypted files)
     return paths
 
 
@@ -790,7 +792,7 @@ def blocked(operation, trigger="manual", actor_email=None, actor_sub=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------- wording
-_KIND_WORDS = {"archive": "the archive", "data": "the data folder", "settings": "the settings file", "logs": "the logs folder"}
+_KIND_WORDS = {"archive": "the archive", "data": "the data folder", "settings": "the settings file", "logs": "the logs folder", "backups": "the backup folder"}
 
 
 def _words(kinds):

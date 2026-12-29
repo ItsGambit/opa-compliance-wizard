@@ -11,6 +11,8 @@
     ocw-updater clear-failure
     ocw-updater addon status | install <name> [--from-file F] | uninstall <name>     (5.62.0: add-ons, root only)
     ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest)
+    ocw-updater backup-key list | add | remove | backup-destination set | backup keep N | backup delete   (5.72.0: encrypted backups, root only)
+    ocw-updater restore-prepare --from-tar - --sha256 HEX | FILE --identity-from-tty   stage an encrypted backup and check it (changes nothing live)
 
 The read-only commands of the update check (check, verify, enable-check,
 audit, keys list) are `python -m server.updater ...`, run as the application
@@ -26,9 +28,12 @@ needed. `--json` where it makes sense.
 
 import argparse
 import getpass
+import hashlib
 import json
 import os
 import re
+import secrets as _secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -37,6 +42,7 @@ import uuid
 
 import ocw_activate as act
 import ocw_addon
+import ocw_backupkeys as bk
 import ocw_refresh
 import ocw_report
 import ocw_surface
@@ -98,7 +104,42 @@ def _audit(cfg, host, action, details):
 # --- status ------------------------------------------------------------------------------------
 
 
+def _denied(path):
+    """True when this process may not look at `path` (a person who is not root, looking into a folder only root can open)."""
+    try:
+        os.stat(path)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def encrypted_backups_summary(cfg):
+    """What `status` says about encrypted backups, read only: the key file (world-readable) and the refusal marker root leaves when the folder
+    failed its rules. {"state": "not_set_up" | "ok" | "unreadable", ...}. Never raises."""
+    try:
+        store = bk.Store(cfg.updater_dir, owner=None)
+        if not os.path.lexists(store.path):
+            return {"state": "not_set_up"}
+        cur = store.read()
+    except (bk.BackupKeyError, OSError):
+        return {"state": "unreadable"}
+    out = {"state": "ok", "keys": len(cur["keys"]), "folder": cur["destination"], "keep": cur["retention"].get("keep"), "version": cur["serial"],
+           "refused": None}
+    try:
+        with open(os.path.join(cfg.updater_dir, bk.REFUSED_MARKER), encoding="utf-8") as fh:
+            code = json.load(fh).get("reason_code")
+        out["refused"] = code if code in bk.REFUSAL_CODES else "unknown"
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, AttributeError):
+        out["refused"] = "unknown"
+    return out
+
+
 def collect_status(cfg):
+    needs_root = []
     st = act.read_json(cfg.state_path)
     hist = []
     try:
@@ -135,22 +176,34 @@ def collect_status(cfg):
         trust = ocw_trust.load_trust(cfg.trust_path)
     except ocw_trust.TrustError as exc:
         trust = {"keys": [], "revoked": [], "error": str(exc)}
+        if _denied(cfg.trust_path) or _denied(os.path.dirname(cfg.trust_path)):
+            trust = {"keys": [], "revoked": [], "error": None}
+            needs_root.append("release keys")
     backups = []
     try:
         backups = [f for f in os.listdir(cfg.backups) if f.endswith(".db")]
         bsize = sum(os.path.getsize(os.path.join(cfg.backups, f)) for f in backups)
     except OSError:
         bsize = None
+        if _denied(cfg.backups):
+            needs_root.append("backups")
+    inbox = True if os.path.isdir(cfg.requests) else (None if _denied(os.path.dirname(cfg.requests)) or _denied(cfg.requests) else False)
+    if inbox is None:
+        needs_root.append("inbox")
+    journal = ocw_refresh.journal_state(cfg)
+    if journal == "unreadable":
+        needs_root.append("refresh record")
     return {"installed": cur, "installed_since": since, "installed_signed_by": cur_staged.get("key_id"), "previous": prev,
             "latest": uc.get("latest_version"), "latest_checked": uc.get("last_check_at"), "staged": staged, "schedule": sched,
             "updater": {"activator": act.ACTIVATOR_VERSION, "release": act.updater_release(cfg), "installer": cfg.install_sh_version or None,
-                        "install_method": cfg.install_method or None, "inbox_exists": os.path.isdir(cfg.requests),
+                        "install_method": cfg.install_method or None, "inbox_exists": inbox,
                         "files_version": cfg.updater_files_version or None, "self_refresh": cfg.self_refresh,
-                        "refresh": {"journal": ocw_refresh.journal_state(cfg), "state": ocw_refresh.read_state(cfg)},
+                        "refresh": {"journal": journal, "state": ocw_refresh.read_state(cfg)},
                         "stage_unit": os.path.exists("/etc/systemd/system/ocw-stage@.service")},
             "keys": [{"key_id": k["key_id"], "role": k["role"], "status": k["status"], "since": k["since"]} for k in trust["keys"]],
             "keys_error": trust.get("error"), "backups": {"count": len(backups), "bytes": bsize},
-            "state": st, "last_run": hist[-1] if hist else None, "failures": act.read_json(cfg.failures_path, {})}
+            "state": st, "last_run": hist[-1] if hist else None, "failures": act.read_json(cfg.failures_path, {}),
+            "encrypted_backups": encrypted_backups_summary(cfg), "needs_root": needs_root}
 
 
 def _older_than_installed_note(latest, installed):
@@ -182,7 +235,7 @@ def cmd_log(a, cfg, host):
         return EXIT_REFUSED
     try:
         secrets = [v for k, v in cfg.env_values().items() if act.ocw_bundle.SENSITIVE_NAME.search(k)]
-        scrub = act.ocw_bundle.Redactor(secret_values=secrets, include_hosts=True).redact
+        scrub = act.ocw_bundle.Redactor(secret_values=secrets, include_hosts=True, path_roots=cfg.path_roots(backup_only=True)).redact
     except Exception:  # noqa: BLE001 - never print unscrubbed text if the redactor could not be built
         scrub = None
     events = ocw_surface.events_for(cfg, run, scrub) if run and scrub else []
@@ -259,14 +312,22 @@ def cmd_status(a, cfg, host):
     u = s["updater"]
     installer = (f"installer {u['installer']}" + (f" ({u['install_method']})" if u.get("install_method") else "")) if u.get("installer") \
         else f"installer version not recorded (install marker {u['activator']})"
-    print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    {installer}, "
-          + (f"code release {u['release']}, " if u.get("release") else "") +
-          f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] else 'MISSING'}")
+    if u["inbox_exists"] is None:
+        print(f"updater        not readable (run as root)    {installer}, " + (f"code release {u['release']}, " if u.get("release") else "") +
+              f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}")
+    else:
+        print(f"updater        {'ready' if u['inbox_exists'] and u['stage_unit'] else 'NOT READY'}    {installer}, "
+              + (f"code release {u['release']}, " if u.get("release") else "") +
+              f"ocw-stage@ template {'installed' if u['stage_unit'] else 'MISSING'}, inbox {'present' if u['inbox_exists'] else 'MISSING'}")
     rf = u.get("refresh") or {}
     rs = rf.get("state") or {}
     refresh_line = (f"installer {u.get('installer') or 'not recorded'}, updater files {u.get('files_version') or 'not recorded'}, "
                     f"self-refresh {u.get('self_refresh')}")
-    if rf.get("journal") == "corrupt":
+    if u.get("files_version") and u.get("release") and u["files_version"] != u["release"]:
+        refresh_line += f" (the code is release {u['release']}; the units and the command were last changed in {u['files_version']})"
+    if rf.get("journal") == "unreadable":
+        refresh_line += "; refresh record not readable (run as root)"
+    elif rf.get("journal") == "corrupt":
         # --recover cannot use an unreadable record or a refresh folder that is not as it should be (it changes nothing and says to run the installer), so the status names the same step as the refusal
         refresh_line += ("; REFRESH RECORD UNUSABLE (the refresh folder or its record is damaged), so upgrades are paused: "
                          + ocw_refresh.INSTALLER_MESSAGE)
@@ -277,7 +338,17 @@ def cmd_status(a, cfg, host):
                          f"ask for the installer. Fix: `sudo ocw-updater refresh-updater`; if that is refused: "
                          + ocw_refresh.installer_hint(getattr(cfg, "install_method", ""), rs.get("version") or "X.Y.Z"))
     print(f"updater files  {refresh_line}")
-    if s["keys_error"]:
+    eb = s["encrypted_backups"]
+    if eb["state"] == "not_set_up":
+        print("encrypted backups  not set up (no backup key file yet)")
+    elif eb["state"] == "unreadable":
+        print("encrypted backups  the backup key file cannot be read: run `sudo ocw-updater backup-key list` for the reason")
+    else:
+        print(f"encrypted backups  {eb['keys']} keys, the newest {eb['keep']} daily backups kept, key file version {eb['version']}, folder {eb['folder']}"
+              + (f"; BACKUPS PAUSED, the folder was refused ({eb['refused']}): run `sudo ocw-updater backup-key list`" if eb["refused"] else ""))
+    if "release keys" in s["needs_root"]:
+        print("keys           not readable (run as root)")
+    elif s["keys_error"]:
         print(f"keys           PROBLEM: {s['keys_error']}")
     else:
         rel = [f"{k['key_id']} {k['status']} (since {k['since']})" for k in s["keys"] if k["role"] == "release"]
@@ -312,6 +383,8 @@ def cmd_status(a, cfg, host):
                   "Run `sudo ocw-updater clear-failure` to remove it.")
     else:
         print("Maintenance page: off")
+    if s["needs_root"]:
+        print("Some parts need root: run sudo ocw-updater status    (not readable here: " + ", ".join(s["needs_root"]) + ")")
     return EXIT_OK
 
 
@@ -611,6 +684,23 @@ def _confirm(a, prompt, expected):
     return typed.strip() == expected
 
 
+def _stdin_is_tty():
+    return sys.stdin.isatty()
+
+
+def _confirm_from_terminal(prompt, expected):
+    """C6 (R1 L5): adding or removing a backup key is typed by a person at a terminal. `--confirm-text` and piped input are not accepted
+    (R2 MH1: no environment variable relaxes this; tests replace `_stdin_is_tty`)."""
+    if not _stdin_is_tty():
+        print("refused: this needs you to type %s at a terminal. Run the command in an interactive session." % expected, file=sys.stderr)
+        return False
+    try:
+        typed = input(prompt)
+    except EOFError:
+        return False
+    return typed.strip() == expected
+
+
 def cmd_refresh_apply(a, cfg, host):
     """What ocw-refresh.service runs (no arguments): recover an interrupted refresh, or apply the plan the upgrade run left. Writes its outcome to
     result.json for the caller, whatever happens. It writes only inside the refresh folder, the unit directory and the bin directory."""
@@ -658,6 +748,14 @@ def cmd_refresh_apply(a, cfg, host):
 
 
 def cmd_refresh_updater(a, cfg, host):
+    """The command, then the readiness record for the application (5.72.0, H9); a record that cannot be written never changes the command's result."""
+    rc = _refresh_updater(a, cfg, host)
+    if os.geteuid() == 0 or cfg.fast:
+        ocw_refresh.write_ready(cfg, host, log=act.log)
+    return rc
+
+
+def _refresh_updater(a, cfg, host):
     """The one-command repair: --recover puts everything back after an interrupted refresh; without it, refresh the updater's own units and command
     from the INSTALLED release (its signed file is verified again, every file checked against its signed list, then the same checks and the same
     apply as at the end of an upgrade). Runs outside the upgrade sandbox, so it applies directly; needs no helper unit."""
@@ -805,7 +903,7 @@ def cmd_apply(a, cfg, host):
     except (OSError, act.StepFailed) as exc:
         print(f"refused: cannot write the request into the inbox: {getattr(exc, 'strerror', None) or exc} (run server/install.sh)", file=sys.stderr)
         return EXIT_REFUSED
-    host.systemctl("start", "--no-block", "ocw-upgrade.service")
+    _wake_updater(cfg, host)
     return follow(a, cfg, host, cid)
 
 
@@ -883,6 +981,18 @@ def finish_from_history(a, cfg, rec):
     return {"completed": EXIT_OK, "rolled_back": EXIT_ROLLED_BACK, "failed": EXIT_REFUSED}.get(res, EXIT_OPERATOR)
 
 
+def _wake_updater(cfg, host):
+    """Start the service that takes the request. A service or path unit that systemd stopped for starting too often is reset first: without that
+    the start is refused and nothing ever takes the request (found by a real rollback, 5.72.0)."""
+    host.systemctl("reset-failed", "ocw-upgrade.service")
+    ocw_refresh.repair_units(cfg, host, log=act.log)
+    host.systemctl("start", "--no-block", "ocw-upgrade.service")
+
+
+UNCLAIMED_REPAIR_S = 15      # a request nobody has taken for this long, with the service idle: try the repair once
+UNCLAIMED_GIVE_UP_S = 120    # and after this long: say what is wrong and stop waiting
+
+
 def follow(a, cfg, host, cid):
     """Print state.json steps until this correlation id reaches a result. If the updater stops without one (killed, power
     loss) say so instead of waiting for hours: it resumes by itself at boot, or by starting ocw-upgrade.service. If the live state
@@ -890,6 +1000,7 @@ def follow(a, cfg, host, cid):
     nowhere and the updater is idle, say the request was superseded."""
     printed = set()
     other = waited = idle = 0
+    unclaimed, repaired = 0, False
     limit = 3 * 3600
     last_seen = None
     while waited < limit:
@@ -930,6 +1041,20 @@ def follow(a, cfg, host, cid):
                     return EXIT_OPERATOR
             else:
                 other = 0
+            # Nothing has taken this request and the service is idle: the updater's watcher may have stopped (systemd's start limit). Try the repair
+            # once, then say what is wrong instead of waiting for hours. While the service is busy with an earlier request this does not count.
+            if not _request_consumed(cfg, cid) and host.unit_prop("ocw-upgrade.service", "ActiveState") not in ("active", "activating", "reloading"):
+                unclaimed += 1
+                if unclaimed >= UNCLAIMED_REPAIR_S and not repaired:
+                    repaired = True
+                    _wake_updater(cfg, host)
+                if unclaimed >= UNCLAIMED_GIVE_UP_S:
+                    print("The updater has not picked up this request in %d seconds. Its watcher unit may have stopped after starting too often. "
+                          "Run:\n  sudo systemctl reset-failed ocw-upgrade.path ocw-upgrade.service && sudo systemctl start ocw-upgrade.path\n"
+                          "then `sudo ocw-updater status`. The request stays in the inbox and is taken once the updater runs." % unclaimed, file=sys.stderr)
+                    return EXIT_OPERATOR
+            else:
+                unclaimed = 0
         host.sleep(1)
         waited += 1
         if cfg.fast:
@@ -1031,7 +1156,12 @@ def cmd_rollback(a, cfg, host):
             return EXIT_REFUSED
         print(f"✓ switched  ✓ restarted  → {res.replace('_', ' ')} to {prev}" if res == "rolled_back" else f"FAILED: {res}")
         return EXIT_OK if res == "rolled_back" else EXIT_OPERATOR
-    return _locked(cfg, go)
+    rc = _locked(cfg, go)
+    # The app restarted inside the lock and asked for a storage check while the command held it: the watcher units may have hit systemd's start
+    # limit meanwhile. Put them back now that the lock is free (5.72.0, found by a real rollback).
+    host.systemctl("reset-failed", "ocw-upgrade.service")
+    ocw_refresh.repair_units(cfg, host, log=act.log)
+    return rc
 
 
 def cmd_restore(a, cfg, host):
@@ -1190,6 +1320,660 @@ def cmd_prune_backups(a, cfg, host):
         print("done: " + ", ".join(f"{n} {s / 1e6:.1f} MB" for n, s, _m in up.backup_files()) + " remain")
         return EXIT_OK
     return _locked(cfg, go)
+
+
+
+HISTORY_NAMES_MAX = 200      # names kept in one history line; the count stays exact
+
+
+# --- encrypted backups (5.72.0): keys, destination, how many are kept, deleting named backups -----------------------------------------
+# Everything here is root's. The web application only reads the file these commands write (server/backup_keys.py) and can ask root to RAISE
+# the number kept; it cannot add a reader, change the folder, lower the number or delete a backup.
+
+def _bk_store(cfg):
+    store = bk.Store(cfg.updater_dir, owner=(0, 0) if os.geteuid() == 0 else None)
+    seen = (bk.read_app_state(cfg.data) or {}).get("serial_seen")
+    store.app_seen_serial = seen if isinstance(seen, int) and not isinstance(seen, bool) else 0
+    return store
+
+
+def _bk_audit(cfg, action, store_file, actor, extra):
+    d = {"via": "cli", "serial": store_file.get("serial")}
+    d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+    d.update(extra)
+    try:
+        act.audit_append(cfg, action, d)
+    except Exception as exc:  # noqa: BLE001  the history file already holds the change; say so rather than lose the command
+        print("note: the change is recorded in the key history, but the audit log could not be written: %s" % type(exc).__name__, file=sys.stderr)
+
+
+def _bk_app_uid(cfg):
+    uid, _gid = cfg.ids()
+    return uid
+
+
+def _bk_read_text_arg(a):
+    if a.file:
+        try:
+            with open(a.file, "r", encoding="utf-8") as fh:
+                raw = fh.read(4096)
+        except (OSError, UnicodeDecodeError) as exc:
+            print("refused: cannot read %s: %s" % (a.file, type(exc).__name__), file=sys.stderr)
+            return None
+        lines = [l for l in raw.split("\n") if l.strip()]
+        if len(lines) != 1:
+            print("refused: the key file must hold the one public key line that age-keygen -y prints.", file=sys.stderr)
+            return None
+        return lines[0].rstrip("\r")
+    return a.recipient
+
+
+_RESTART_NOTE = [None]     # set by cmd_backup_key before the list is printed (R5)
+
+
+def _print_key_list(store, cur, state):
+    print("Backup key file: %s  (key file version %d, changed %s by %s)" % (store.path, cur["serial"], cur.get("changed_at") or "never", cur.get("changed_by") or "-"))
+    print("Backup folder:   %s" % cur["destination"])
+    print("Backups kept:    the newest %s daily backups (the newest backup of each UTC day)" % cur["retention"].get("keep"))
+    if _RESTART_NOTE[0]:
+        print(_RESTART_NOTE[0])
+    checked = set((state or {}).get("checked") or []) if isinstance(state, dict) else set()
+    if not cur["keys"]:
+        print("No backup keys yet. Add one with: sudo ocw-updater backup-key add --file key.pub --label 'Security team cabinet'")
+    for k in cur["keys"]:
+        st = "checked in the app" if k["fingerprint"] in checked else ("not checked" if state is not None else "not checked (the app's state is not readable)")
+        print("- %s\n  fingerprint %s\n  added by %s on %s (key file version %s), %s" % (k["label"], bk.fingerprint_groups(k["fingerprint"]), k["added_by"], k["added_at"], k["add_serial"], st))
+
+
+def cmd_backup_key(a, cfg, host):
+    store = _bk_store(cfg)
+    try:
+        cur = store.read()
+    except bk.BackupKeyError as exc:
+        print("refused: " + exc.message, file=sys.stderr)
+        return EXIT_REFUSED
+    state = bk.read_app_state(cfg.data)
+    _RESTART_NOTE[0] = None
+    if a.bk_cmd == "list":
+        try:
+            if _restart_pending(cfg, host):
+                _RESTART_NOTE[0] = ("Restart pending: the service started before the backup folder's write grant changed, so it cannot write there yet. "
+                                    "Restart it: sudo systemctl restart %s" % cfg.backend_service)
+        except Exception:    # noqa: BLE001
+            pass
+    if a.bk_cmd == "list" and getattr(a, "ack_serial", False):
+        # 5.72.0: after the application paused backups because the file went back to an older version. Writes a new, higher serial (the
+        # history keeps a line saying who acknowledged) so the application accepts the file again.
+        # R3 design H2: the keys are listed first and a person types ACK at a terminal, like ADD and REMOVE: an old file can bring back a key that
+        # was removed because it was exposed, so acknowledging is never one blind command.
+        if not _need_root(cfg):
+            return EXIT_REFUSED
+        _print_key_list(store, cur, state)
+        print("\nThis is the key file as it is now. Acknowledge it only if you know every key above and none of them is one you removed on purpose.\n"
+              "If a key is not yours, do not acknowledge: remove it first (docs/hosting.md, An exposed key).")
+        if not _confirm_from_terminal("Type ACK to continue: ", "ACK"):
+            print("Nothing was changed.", file=sys.stderr)
+            return EXIT_REFUSED
+        actor = bk.actor_fields()
+        def go_ack():
+            new = store.acknowledge_serial(actor)
+            _bk_audit(cfg, "backup.serial_acknowledged", new, actor, {})
+            print("Acknowledged (key file version %d). The application accepts the key file again the next time it reads it." % new["serial"])
+            return EXIT_OK
+        return _locked(cfg, go_ack)
+    if a.bk_cmd == "list":
+        if getattr(a, "json", False):
+            print(json.dumps({"serial": cur["serial"], "destination": cur["destination"], "keep": cur["retention"].get("keep"),
+                              "keys": [{k: v for k, v in key.items() if k != "recipient"} for key in cur["keys"]]}, indent=1))
+            return EXIT_OK
+        _print_key_list(store, cur, state)
+        return EXIT_OK
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    if a.bk_cmd == "add":
+        text = _bk_read_text_arg(a)
+        if text is None:
+            return EXIT_REFUSED
+        try:
+            bk.parse_recipient(text)
+            bk.check_label(a.label)
+            if len(cur["keys"]) >= bk.MAX_KEYS:
+                raise bk.BackupKeyError(bk.MSG_TOO_MANY, "too_many")
+        except bk.BackupKeyError as exc:
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        fp = bk.fingerprint(text)
+        print("Key:         %s ... %s" % (text[:24], text[-12:]))
+        print("Fingerprint: %s" % bk.fingerprint_groups(fp))
+        print("Label:       %s" % a.label)
+        print("Compare this fingerprint with the one you computed yourself on the computer that holds the private key "
+              "(run: age-keygen -y backup-key.txt | tr -d '\\n' | sha256sum). Type ADD only if they match.")
+        if not _confirm_from_terminal("Type ADD to continue: ", "ADD"):
+            print("not added", file=sys.stderr)
+            return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.add_key(text, a.label, actor)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            _bk_audit(cfg, "backup.key_added", new, actor, {"fingerprint": fp})
+            print("Added (key file version %d). OCW checks that this is a usable post-quantum key when it reads the file. The key is Waiting for its check: "
+                  "backups don't use it until its holder opens a check file in the app (Settings > Backups)." % new["serial"])
+            return EXIT_OK
+        return _locked(cfg, go)
+    if a.bk_cmd == "remove":
+        if not bk.FINGERPRINT_RE.match(a.fingerprint or "") or not any(k.get("fingerprint") == a.fingerprint for k in cur["keys"]):
+            print("refused: no backup key has that fingerprint. Give the full 64-character fingerprint that `backup-key list` shows.", file=sys.stderr)
+            return EXIT_REFUSED
+        print("Remove backup key %s" % bk.fingerprint_groups(a.fingerprint))
+        print("Backups made from then on won't open with this key. Older backups still do. Don't destroy the private key while you keep backups that need it.")
+        if not _confirm_from_terminal("Type REMOVE to continue: ", "REMOVE"):
+            print("not removed", file=sys.stderr)
+            return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.remove_key(a.fingerprint, actor, state, stop_backups=a.stop_backups)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            extra = {"fingerprint": a.fingerprint}
+            if a.stop_backups:
+                extra["stopped_backups"] = True
+            _bk_audit(cfg, "backup.key_removed", new, actor, extra)
+            print("Removed (key file version %d)." % new["serial"] + (" Scheduled backups will be turned off the next time the app reads the file." if a.stop_backups else ""))
+            return EXIT_OK
+        return _locked(cfg, go)
+    return EXIT_REFUSED
+
+
+_DESTINATION_STRICT = True        # the R5 rules; a test replaces this constant (no environment variable relaxes it)
+
+
+def _ocw_folders(cfg):
+    """OCW's own places: never a backup folder, never an ancestor of one."""
+    import pwd
+    out = [cfg.opt, cfg.data, cfg.updater_dir, cfg.systemd_dir, cfg.bin_dir]
+    try:
+        out.append(pwd.getpwnam(cfg.app_user).pw_dir)
+    except (KeyError, TypeError):
+        pass
+    return [x for x in out if isinstance(x, str) and x]
+
+
+def _active_since(host, unit):
+    """The unit's start as a Unix time, or None."""
+    v = host.unit_prop(unit, "ActiveEnterTimestampMonotonic")
+    try:
+        micro = int(v)
+    except (TypeError, ValueError):
+        return None
+    return (time.time() - time.monotonic()) + micro / 1e6 if micro > 0 else None
+
+
+def _restart_pending(cfg, host):
+    since = _active_since(host, cfg.backend_service)
+    return bool(since) and bk.restart_pending(bk.grant_path(cfg.systemd_dir, cfg.backend_service), since)
+
+
+def cmd_backup_destination(a, cfg, host):
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    uid = _bk_app_uid(cfg)
+    if uid is None:
+        print("refused: the application account is not known (config.json has no valid app_user).", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        path = bk.validate_destination(a.path, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
+    except bk.BackupKeyError as exc:
+        print("refused: " + exc.message, file=sys.stderr)
+        return EXIT_REFUSED
+    print("New backup folder: %s" % path)
+    print("Every backup from now on is written there. Backups already made stay where they are. Every admin is alerted.")
+    print("The OCW service is read-only outside its own folders. This command also lets the service write to this one folder and nothing else "
+          "(a systemd setting, %s)." % bk.grant_path(cfg.systemd_dir, cfg.backend_service))
+    if not _confirm(a, "Type SET to continue: ", "SET"):
+        print("not changed", file=sys.stderr)
+        return EXIT_REFUSED
+
+    def go():
+        unit = cfg.backend_service
+        gpath = bk.grant_path(cfg.systemd_dir, unit)
+        try:
+            had, prev = bk.read_grant(gpath)
+        except OSError:
+            had, prev = False, None
+        try:
+            grant = bk.write_grant(cfg.systemd_dir, unit, path)      # the grant first: a crash after it leaves a grant nobody uses, which the next reconcile corrects
+        except (OSError, bk.BackupKeyError) as exc:
+            print("refused: the service's write grant could not be written (%s). Nothing was changed." % (getattr(exc, "strerror", None) or getattr(exc, "message", None) or type(exc).__name__),
+                  file=sys.stderr)
+            return EXIT_REFUSED
+        try:
+            new = _bk_store(cfg).set_destination(path, actor, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
+        except bk.BackupKeyError as exc:
+            if exc.kind == "unchanged":
+                # the same folder again: this is how a missing or edited grant is repaired. The key file is untouched; the grant was (re)written above.
+                bk.clear_refusal_marker(cfg.updater_dir)
+                reloaded = host.daemon_reload()
+                _bk_audit(cfg, "backup.destination_grant", _bk_store(cfg).read(), actor, {"path": path, "grant": grant})
+                print("The backup folder is already %s. The service's write grant for it is in place (%s)%s." % (path, grant, "" if reloaded else "; systemd could not be reloaded: run `sudo systemctl daemon-reload` first"))
+                print("If the service was started before the grant changed, restart it:  sudo systemctl restart %s" % unit)
+                return EXIT_OK
+            _put_back_grant(cfg, had, prev)
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        bk.clear_refusal_marker(cfg.updater_dir)
+        reloaded = host.daemon_reload()
+        _bk_audit(cfg, "backup.destination_changed", new, actor, {"path": path, "grant": grant})
+        print("Backup folder set (key file version %d)." % new["serial"])
+        print("The service can write to %s after it is restarted (the grant was %s%s)." % (path, grant, "" if reloaded else "; systemd could not be reloaded: run `sudo systemctl daemon-reload` first"))
+        print("Restart it when you are ready:  sudo systemctl restart %s" % unit)
+        print("On a large archive the service takes about a minute to answer again. Until it is restarted, backups to this folder fail with "
+              "\"The backup folder isn't writable by the OCW service\". The grant for the previous folder ends at the same restart.")
+        return EXIT_OK
+    return _locked(cfg, go)
+
+
+def _put_back_grant(cfg, had, prev):
+    """Undo a grant written for a change that was then refused."""
+    unit = cfg.backend_service
+    try:
+        if had and prev is not None:
+            folder = bk.folder_of_grant(prev)
+            if folder:
+                bk.write_grant(cfg.systemd_dir, unit, folder)
+                return
+        bk.remove_grant(cfg.systemd_dir, unit)
+    except (OSError, bk.BackupKeyError):
+        pass
+
+
+def cmd_backup(a, cfg, host):
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    actor = bk.actor_fields()
+    store = _bk_store(cfg)
+    if a.backup_cmd == "keep":
+        try:
+            cur = store.read()
+        except bk.BackupKeyError as exc:
+            print("refused: " + exc.message, file=sys.stderr)
+            return EXIT_REFUSED
+        old = cur["retention"].get("keep", bk.KEEP_DEFAULT)
+        if not bk.KEEP_MIN <= a.n <= bk.KEEP_MAX:
+            print("refused: the number of backups to keep is from %d to %d." % (bk.KEEP_MIN, bk.KEEP_MAX), file=sys.stderr)
+            return EXIT_REFUSED
+        if a.n < old:
+            print("This keeps the newest %d daily backups (the newest backup of each day). At the next run, older backups will be deleted from %s. Copies outside this server are not touched. "
+                  "Every admin is alerted." % (a.n, cur["destination"]))
+            if not _confirm(a, "Type LOWER to continue: ", "LOWER"):
+                print("not changed", file=sys.stderr)
+                return EXIT_REFUSED
+
+        def go():
+            try:
+                new = store.set_keep(a.n, actor)
+            except bk.BackupKeyError as exc:
+                print("refused: " + exc.message, file=sys.stderr)
+                return EXIT_REFUSED
+            _bk_audit(cfg, "backup.keep_changed", new, actor, {"from": old, "to": a.n})
+            print("Backups kept: the newest %d daily backups (key file version %d)." % (a.n, new["serial"]))
+            return EXIT_OK
+        return _locked(cfg, go)
+    if a.backup_cmd == "delete":
+        if bool(a.names) == bool(a.key):
+            print("refused: give backup names, or --key FINGERPRINT, not both and not neither.", file=sys.stderr)
+            return EXIT_REFUSED
+        for n in a.names:
+            if not bk.BACKUP_NAME_RE.match(n):
+                print("refused: %r is not the name of a backup made by OCW (ocw-backup-YYYYMMDDTHHMMSSZ.tar.gz.age)." % n, file=sys.stderr)
+                return EXIT_REFUSED
+        if a.key and not bk.FINGERPRINT_RE.match(a.key):
+            print("refused: give the full 64-character fingerprint.", file=sys.stderr)
+            return EXIT_REFUSED
+        # The application account does the deleting (root never unlinks the files itself, as with db_tool); `plan` only counts.
+        plan = _bk_child(cfg, ["delete-plan"] + (["--key", a.key] if a.key else list(a.names)))
+        if plan is None:
+            return EXIT_REFUSED
+        print("Delete %d backups (%s) from %s? Copies outside this server are not touched." % (plan["count"], _human(plan["bytes"]), plan["folder"]))
+        if a.key and type(plan.get("not_in_index")) is int and plan["not_in_index"] > 0:
+            print("Note: %d backup file(s) in that folder are not in OCW's list, so OCW can't tell whether this key can open them. They are NOT deleted by --key; "
+                  "name them yourself to delete them." % plan["not_in_index"])
+        if not _confirm(a, "Type DELETE to continue: ", "DELETE"):
+            print("not deleted", file=sys.stderr)
+            return EXIT_REFUSED
+        if plan.get("includes_newest_good") and plan.get("schedule_on"):
+            print("This includes the newest good backup, and scheduled backups are on. Type DELETE again to confirm.")
+            if not _confirm(a, "Type DELETE again: ", "DELETE"):
+                print("not deleted", file=sys.stderr)
+                return EXIT_REFUSED
+        # The evidence goes first, in the file the service cannot write (5.72.0): the request line is on disk before the child deletes anything, and a
+        # request line with no result line means the deletion was refused or interrupted. Without the line, nothing is deleted.
+        req_id = _secrets.token_hex(8)
+        plan_names = plan.get("names") or []
+        hist = {"req": req_id, "count": plan["count"], "names": plan_names[:HISTORY_NAMES_MAX], "names_truncated": len(plan_names) > HISTORY_NAMES_MAX,
+                "key": a.key or None}
+        try:
+            store.append_history("backup.delete_requested", actor, hist)
+        except OSError as exc:
+            print("refused: the history line that records this deletion could not be written (%s). Nothing was deleted." % (exc.strerror or type(exc).__name__), file=sys.stderr)
+            return EXIT_REFUSED
+        res = _bk_child(cfg, ["delete"] + ["--via", "cli", "--actor", actor["actor"], "--actor-uid", str(actor["actor_uid"]),
+                                                      "--loginuid", str(actor["loginuid"])] + (["--key", a.key] if a.key else list(a.names)))
+        if res is None:
+            return EXIT_REFUSED
+        done_names = [n for n in (res.get("names") or []) if isinstance(n, str)]
+        freed = res.get("bytes_freed")
+        try:
+            store.append_history("backup.deleted", actor, {"req": req_id, "count": len(done_names), "names": done_names[:HISTORY_NAMES_MAX],
+                                                           "names_truncated": len(done_names) > HISTORY_NAMES_MAX, "key": a.key or None,
+                                                           "bytes_freed": freed if type(freed) is int and 0 <= freed < 1 << 50 else None})
+        except OSError as exc:
+            print("note: the deletion happened, but its result line could not be written to the history: %s" % (exc.strerror or type(exc).__name__), file=sys.stderr)
+        _bk_audit(cfg, "backup.deleted", {"serial": None}, actor, {"names": res.get("names"), "bytes_freed": res.get("bytes_freed"), "key": a.key, "req": req_id})
+        print("Deleted %d backups." % len(res.get("names") or []))
+        return EXIT_OK
+    return EXIT_REFUSED
+
+
+def _human(n):
+    for unit in ("bytes", "KB", "MB", "GB", "TB"):
+        if n < 1000 or unit == "TB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1000.0
+
+
+def _sha256_of_file(path):
+    """sha256 of a regular file opened without following a link, or None when it can't be read as one."""
+    try:
+        fd = os.open(os.path.abspath(path), os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        h = hashlib.sha256()
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _read_identity_tty():
+    """The key typed at this process's own terminal with echo off, or None after printing why."""
+    import getpass
+    try:
+        fd = os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0))
+    except OSError:
+        print("refused at identity: There is no terminal to type the key into. Use the primary path (decrypt on your own computer).", file=sys.stderr)
+        return None
+    os.close(fd)
+    # R5 G7(a), the real cause: open("/dev/tty", "r+") raises io.UnsupportedOperation ("not seekable", an OSError) on a terminal, which the old code
+    # reported as "no terminal". getpass opens the terminal the right way itself (and reads with echo off).
+    line = getpass.getpass("Backup key (AGE-SECRET-KEY-PQ-1...): ").strip()
+    if not line or len(line) > 4000 or "\n" in line or "\x00" in line:
+        print("refused at identity: No usable key was entered. Nothing was changed.", file=sys.stderr)
+        return None
+    return line
+
+
+def _audit_restore_refused(cfg, a, step):
+    try:
+        actor = bk.actor_fields()
+        d = {"via": "cli", "step": step, "sha256": a.sha256 if isinstance(a.sha256, str) and re.fullmatch(r"[0-9a-f]{64}", a.sha256) else None}
+        d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+        act.audit_append(cfg, "backup.restore_refused", d)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def cmd_restore_prepare(a, cfg, host):
+    """5.72.0: stages an encrypted backup into a private folder (the application account does the work: `python -m server.restore_prepare`).
+    Standard input goes straight to it (the primary path pipes the plain tar in); nothing live is touched. Root records the event."""
+    argv = ["--env-file", cfg.env_file]           # R2 M3: the child merges against THIS server's configured settings file, never a default
+    if a.from_tar and not a.from_pipe:
+        argv += ["--from-tar", a.from_tar]
+    if a.sha256:
+        argv += ["--sha256", a.sha256]
+    identity_text = None
+    if a.identity_from_tty:
+        # R5 G7(a): the application account's child runs under `runuser`, which starts it in a NEW session, so it has no controlling terminal and
+        # its /dev/tty fails ("There is no terminal") even in a real ssh -tt session. This process (root, in the operator's terminal) asks for the
+        # key itself, AFTER it has hashed the file (the key is asked for only once the file matches the value you gave), and hands it to the child
+        # on its standard input (--identity-stdin): never argv, never the environment, never a file. The child hashes the file again itself.
+        if not (a.file and a.sha256 and re.fullmatch(r"[0-9a-f]{64}", a.sha256)):
+            argv.append("--identity-from-tty")           # the child refuses the arguments, as before
+        else:
+            got = _sha256_of_file(a.file)
+            if got is None or got != a.sha256:
+                print("refused at file: %s. Nothing was changed." % ("The backup file can't be opened here (give the full path to a regular file the application account can read)"
+                                                                      if got is None else "The file's sha256 is not the value you gave"), file=sys.stderr)
+                _audit_restore_refused(cfg, a, "file")
+                return EXIT_OPERATOR
+            identity_text = _read_identity_tty()
+            if identity_text is None:
+                _audit_restore_refused(cfg, a, "identity")
+                return EXIT_OPERATOR
+            argv.append("--identity-stdin")
+    if a.file:
+        # R2 M2: the child runs in the release folder, so a relative name is made absolute against the operator's own folder here
+        argv += ["--", os.path.abspath(a.file)]
+    result = {}
+    pipe = {"fh": None, "dir": None}
+    lock_fd = None
+    if os.geteuid() == 0:
+        lock_fd = act.take_lock(cfg)                 # R2 L7: not while an upgrade or another updater job holds the updater's lock
+        if lock_fd is None:
+            print("refused: the updater is busy (an upgrade or another updater job is running). Try again when it has finished.", file=sys.stderr)
+            return EXIT_REFUSED
+    refusal = {}
+    if identity_text is not None:
+        r_fd, w_fd = os.pipe()
+        os.write(w_fd, (identity_text + "\n").encode("utf-8"))
+        os.close(w_fd)
+        pipe["fh"] = os.fdopen(r_fd, "rb")
+    if a.from_pipe:
+        # The two-session form: no sudoers entry, no `sudo -S`, no stored password. This session (where sudo could ask) makes a named pipe the
+        # operator's own account can write to; root opens the read end and hands it to the application account's child as standard input.
+        if not a.sha256:
+            print("refused: --sha256 is required with --from-pipe: it is the value the one-liner checks the file against.", file=sys.stderr)
+            return EXIT_REFUSED
+        try:
+            uid = _pipe_operator(os.environ)
+        except ValueError as exc:
+            print("refused: %s" % exc, file=sys.stderr)
+            return EXIT_REFUSED
+        import tempfile
+        d = tempfile.mkdtemp(prefix="ocw-restore-", dir=a.pipe_dir or "/var/tmp")
+        pipe["dir"] = d
+        fifo = os.path.join(d, "tar.pipe")
+        try:
+            os.chmod(d, 0o711)                       # root's folder: the operator can pass through it but can not add, remove or replace anything in it
+            os.mkfifo(fifo, 0o600)
+            if os.geteuid() == 0:
+                os.chown(fifo, uid, -1)              # only the pipe is the operator's, so the second session's `cat >` works
+            print("Waiting for the backup on the pipe %s" % fifo)
+            print("In a second session on your own computer, run the one-liner with its last part ending:  ... | ssh <server> 'cat > %s'" % fifo, flush=True)
+            print("(If the one-liner stops before it opens the pipe, for example on a sha256 that does not match, press Ctrl-C here.)", flush=True)
+            argv += ["--from-tar", "-"]
+            with _pipe_signals():
+                pipe["fh"] = _open_pipe_for_read(fifo)
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+
+    def run(cmd, env=None, cwd=None):
+        p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=pipe["fh"])
+        lines = []
+        for raw in p.stdout:
+            lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
+            if len(lines) > 2000:
+                lines = lines[-2000:]
+            # R2 M5: what the application account's child prints reaches root's terminal only as plain text. A line that looks like the result marker is
+            # held back; only the LAST line of the output can be the result, and only the named fields, as short plain strings, are used.
+            if not lines[-1].startswith("RESULT "):
+                sys.stdout.write((_plain(lines[-1], 8000) if len(lines[-1]) <= 8000 else "(a line of this output was too long to show; nothing was run)") + "\n")      # the printed `sudo sh -c '...'` steps are over 400 characters: a cut line is a broken command (G9-real)
+                sys.stdout.flush()
+        err = p.stderr.read(65536).decode("utf-8", "replace")
+        p.wait()
+        for eline in [x for x in err.split("\n") if x][:40]:      # R3 M1: split on the line feed only, so a text from the backup cannot become several lines
+            sys.stderr.write(_plain(eline, 400) + "\n")
+            m = re.match(r"refused at ([a-z_]{1,20}):", eline)
+            if m and "step" not in refusal:
+                refusal["step"] = m.group(1)
+        if lines and lines[-1].startswith("RESULT "):
+            try:
+                doc = json.loads(lines[-1][7:])
+            except ValueError:
+                doc = None
+            if isinstance(doc, dict):
+                for k in ("name", "created_at", "source_server", "sha256", "sha256_confirmed", "path"):
+                    v = doc.get(k)
+                    if v is None or (isinstance(v, str) and len(v) <= 300):
+                        result[k] = None if v is None else _plain(v, 300)
+                st = doc.get("staging")
+                result["path"] = result.get("path") if result.get("path") in ("from_tar", "identity") else None
+                if isinstance(st, str) and len(st) <= 300:
+                    result["staging"] = _plain(st, 300)
+        return p
+    try:
+        rc = run_app_command_module("server.restore_prepare", argv, cfg, run)
+    finally:
+        if pipe["fh"]:
+            pipe["fh"].close()
+        if pipe["dir"]:
+            shutil.rmtree(pipe["dir"], ignore_errors=True)
+        if lock_fd is not None:
+            os.close(lock_fd)
+    if rc != 0:
+        # R2 L7: a refused run is audited too, with the step that stopped it (never the content of what was refused)
+        try:
+            actor = bk.actor_fields()
+            d = {"via": "cli", "step": refusal.get("step", "unknown"), "sha256": a.sha256 if isinstance(a.sha256, str) and re.fullmatch(r"[0-9a-f]{64}", a.sha256) else None}
+            d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+            act.audit_append(cfg, "backup.restore_refused", d)
+        except Exception:  # noqa: BLE001
+            pass
+    if rc == 0 and result:
+        actor = bk.actor_fields()
+        d = {"via": "cli"}
+        d.update({k: actor[k] for k in ("actor", "actor_uid", "loginuid")})
+        d.update({k: result.get(k) for k in ("name", "created_at", "source_server", "sha256", "sha256_confirmed", "path")})
+        try:
+            act.audit_append(cfg, "backup.restore_prepared", d)
+        except Exception as exc:  # noqa: BLE001
+            print("note: the audit log could not be written: %s" % type(exc).__name__, file=sys.stderr)
+    return EXIT_OK if rc == 0 else EXIT_OPERATOR
+
+
+def _bk_child(cfg, argv):
+    """Runs `python -m server.backup <argv>` as the application account and returns its one JSON line (or None, after printing why)."""
+    captured = {}
+
+    def run(cmd, env=None, cwd=None):
+        p = subprocess.run(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3600)
+        captured["out"], captured["err"] = p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+        return p
+    rc = run_app_command_module("server.backup", argv, cfg, run)
+    if rc != 0:
+        print("refused: " + _plain((captured.get("err", "").strip().splitlines() or ["the backup tool failed"])[-1]), file=sys.stderr)
+        return None
+    try:
+        out = json.loads(captured["out"].strip().splitlines()[-1])
+    except (ValueError, IndexError, KeyError):
+        print("refused: the backup tool gave no answer.", file=sys.stderr)
+        return None
+    if not isinstance(out, dict):
+        print("refused: the backup tool gave no answer.", file=sys.stderr)
+        return None
+    # The child is the application account's code: what it says is checked before it reaches root's terminal (R1 L4).
+    out["folder"] = _plain(out.get("folder"))
+    out["count"] = out["count"] if type(out.get("count")) is int else 0
+    out["bytes"] = out["bytes"] if type(out.get("bytes")) is int else 0
+    out["includes_newest_good"] = out.get("includes_newest_good") is not False        # a missing flag is read as true
+    out["schedule_on"] = out.get("schedule_on") is not False
+    names = out.get("names")
+    out["names"] = [n for n in names if isinstance(n, str) and bk.BACKUP_NAME_RE.match(n)] if isinstance(names, list) else []
+    return out
+
+
+def _plain(text, limit=300):
+    """Printable ASCII and ordinary letters only: control characters and escapes from the application account's output are dropped."""
+    return "".join(ch if (ch >= " " and ch != "\x7f" and ch.isprintable()) else "?" for ch in str(text or ""))[:limit]
+
+
+def _pipe_operator(environ):
+    """R2 H1: the person who ran sudo, from SUDO_USER (the one name the installed trampoline passes on after `env -i`), resolved with pwd.
+    Refuses a missing, unknown or root name. Without root (the test suite, a direct run) the pipe stays the caller's own."""
+    import pwd
+    if os.geteuid() != 0:
+        return os.getuid()
+    name = environ.get("SUDO_USER", "")
+    if not name or name == "root":
+        raise ValueError("the two-session form needs to know who ran sudo (SUDO_USER is missing or root). Log in as your own account and run `sudo ocw-updater restore-prepare --from-pipe ...`.")
+    try:
+        pw = pwd.getpwnam(name)
+    except KeyError:
+        raise ValueError("the account named by SUDO_USER is not known on this server.")
+    if pw.pw_uid == 0:
+        raise ValueError("the two-session form can not hand the pipe to root.")
+    return pw.pw_uid
+
+
+def _open_pipe_for_read(fifo):
+    """R2 H1: opens the pipe for reading without following a link, waits for the writer, then checks that what was opened is a FIFO."""
+    fd = os.open(fifo, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+            raise ValueError("the pipe was replaced by something that is not a pipe")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+class _pipe_signals(object):
+    """R2 L6: a dropped ssh session (SIGHUP) or a termination while waiting removes the pipe's folder like any other failure."""
+
+    def __enter__(self):
+        import signal
+        self.old = {}
+        try:
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                self.old[sig] = signal.signal(sig, lambda n, f: (_ for _ in ()).throw(SystemExit(128 + n)))
+        except ValueError:
+            self.old = {}
+
+    def __exit__(self, *exc):
+        import signal
+        for sig, h in self.old.items():
+            signal.signal(sig, h)
+        return False
+
+
+def run_app_command_module(module, argv, cfg, run):
+    py = os.path.join(cfg.opt, "current", ".venv", "bin", "python")
+    name = _caller_name()
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "OPA_DATA_DIR": cfg.data, "PYTHONDONTWRITEBYTECODE": "1", "LOGNAME": name, "USER": name}
+    env.update(read_app_settings(cfg.env_file))
+    cmd = [py, "-m", module] + list(argv)
+    if os.geteuid() == 0:
+        if not cfg.app_user:
+            print("The updater's config.json has no application account: re-run server/install.sh --refresh-updater.", file=sys.stderr)
+            return EXIT_REFUSED
+        cmd = ["runuser", "-u", cfg.app_user, "--"] + cmd
+    try:
+        return run(cmd, env=env, cwd=os.path.join(cfg.opt, "current")).returncode
+    except OSError as exc:
+        print("ocw-updater: could not run the backup tool: %s" % (exc.strerror or type(exc).__name__), file=sys.stderr)
+        return EXIT_REFUSED
 
 
 # --- trust -------------------------------------------------------------------------------------------------------
@@ -1429,6 +2213,46 @@ def build_parser():
     s.add_argument("--name", action="append")
     s.add_argument("--confirm")
     s.set_defaults(fn=cmd_prune_backups)
+    s = sub.add_parser("backup-key")
+    s.add_argument("--json", action="store_true")
+    bs = s.add_subparsers(dest="bk_cmd", required=True)
+    bl = bs.add_parser("list")
+    bl.add_argument("--json", action="store_true")
+    bl.add_argument("--ack-serial", "--ack-version", action="store_true", dest="ack_serial")
+    ba = bs.add_parser("add")
+    ba.add_argument("recipient", nargs="?")
+    ba.add_argument("--file")
+    ba.add_argument("--label", required=True)
+    ba.add_argument("--confirm-text", dest="confirm_text")
+    br = bs.add_parser("remove")
+    br.add_argument("fingerprint")
+    br.add_argument("--stop-backups", action="store_true", dest="stop_backups")
+    br.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup_key)
+    s = sub.add_parser("backup-destination")
+    ds = s.add_subparsers(dest="bd_cmd", required=True)
+    dset = ds.add_parser("set")
+    dset.add_argument("path")
+    dset.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup_destination)
+    s = sub.add_parser("backup")
+    bb = s.add_subparsers(dest="backup_cmd", required=True)
+    bkeep = bb.add_parser("keep")
+    bkeep.add_argument("n", type=int)
+    bkeep.add_argument("--confirm-text", dest="confirm_text")
+    bdel = bb.add_parser("delete")
+    bdel.add_argument("names", nargs="*")
+    bdel.add_argument("--key")
+    bdel.add_argument("--confirm-text", dest="confirm_text")
+    s.set_defaults(fn=cmd_backup)
+    s = sub.add_parser("restore-prepare")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--from-tar", dest="from_tar")
+    s.add_argument("--sha256")
+    s.add_argument("--identity-from-tty", action="store_true", dest="identity_from_tty")
+    s.add_argument("--from-pipe", action="store_true", dest="from_pipe")
+    s.add_argument("--pipe-dir", dest="pipe_dir")
+    s.set_defaults(fn=cmd_restore_prepare)
     s = sub.add_parser("storage-check")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_storage_check)
@@ -1463,8 +2287,12 @@ ocw-updater restore --confirm RESTORE               put the pre-upgrade ARCHIVE 
 ocw-updater bundle [--correlation ID] [--include-hosts]   build a redacted support bundle                    [root]
 ocw-updater clear-failure                           allow a version that failed to be tried again            [root]
 ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest) [root]
+ocw-updater restore-prepare --from-tar - --sha256 HEX | --from-pipe --sha256 HEX | FILE --identity-from-tty   stage and check an encrypted backup; changes nothing live
 ocw-updater trust list | seed | add FILE | apply FILE   the signing keys root trusts                          [root to change]
 ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-ons such as Folder Builder (signed, root only)  [root to change]
+ocw-updater backup-key list | add --file F --label T | remove FINGERPRINT [--stop-backups]   backup keys (public halves), root only
+ocw-updater backup-destination set FOLDER           where backups are written [root]
+ocw-updater backup keep N | backup delete NAME... | --key FINGERPRINT   how many backups are kept; delete named backups [root]
 ocw-updater storage-check                           look at the storage as root and record it (what System health shows)         [root]
 ocw-updater storage status | check | require on|off   the storage status, a re-check, and the break-glass switch of "Require encrypted storage" (run as the application account)
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]
@@ -1555,7 +2383,7 @@ def run_app_command(argv, cfg, run=None):
     return 128 - rc if rc < 0 else rc    # a child killed by a signal exits like a shell would (128 + n)
 
 
-JSON_SELF = ("status", "log", "addon")
+JSON_SELF = ("status", "log", "addon", "backup-key")
 
 
 def main(argv, cfg, host):

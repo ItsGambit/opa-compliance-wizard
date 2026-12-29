@@ -62,4 +62,4 @@ export type StorageChange =
   | { kind: 'require'; on?: boolean; accept_declared?: boolean; confirm_stop?: boolean }
 
 /** What disk encryption covers: shown under the status wherever it is shown (spec 6.3). */
-export const STORAGE_COVERS = 'Disk encryption protects data on a disk that is switched off, removed or copied. It does not protect data while the server is running: anyone who can sign in to the server, or to OCW, can read it. Pre-upgrade copies of the archive are kept on this server unencrypted, in a folder only root can read; the newest 3 are kept. The disk they are on is their only protection.'
+export const STORAGE_COVERS = 'Disk encryption protects data on a disk that is switched off, removed or copied. It does not protect data while the server is running: anyone who can sign in to the server, or to OCW, can read it. Pre-upgrade copies of the archive are kept on this server unencrypted, in a folder only root can read; the newest 3 are kept. The disk they are on is their only protection. Backups made by OCW are encrypted to the backup keys and readable only with one of them. The storage they are on can still delete or replace them.'

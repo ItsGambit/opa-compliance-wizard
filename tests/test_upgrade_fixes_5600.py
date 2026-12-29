@@ -572,10 +572,10 @@ def test_status_shows_the_page_and_calls_it_a_problem_when_the_application_is_he
     assert j["maintenance_page"]["on"] and j["maintenance_page"]["problem"]
 
 
-def test_system_health_has_an_item_for_a_page_left_up():
+def test_system_health_has_an_item_for_a_page_left_up(tmp_path):
     from server import obs_health
     state = {"flag": "2026-12-03T22:00:00Z", "run": None}
-    h = obs_health.HealthMonitor("/tmp", "5.60.0", lambda: "/tmp/db", updater_run_fn=lambda: state["run"],
+    h = obs_health.HealthMonitor(str(tmp_path), "5.60.0", lambda: str(tmp_path / "db"), updater_run_fn=lambda: state["run"],
                                  maintenance_fn=lambda: state["flag"])
     h._eval_maintenance_flag(state["run"], 1000.0)
     it = h._items["updater.maintenance_page"]

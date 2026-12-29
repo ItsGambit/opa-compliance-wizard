@@ -1,0 +1,22 @@
+description = """Run a VM-gate scenario script on a box that has the VM lab, against THIS commit's build.
+  bt run vm-gate <ref> --script PROGRAM [--out DIR]
+PROGRAM is one bash program made by the gate's mk.sh (the helper files, lib.sh, alerts.sh and one scenario). Inside it:
+  - $BT_SRC is the checkout of <ref>; the scenario installs its build into a lab VM (vm-install-release NAME --folder, from `git archive`);
+  - VM names are per job (gate-<name>-<job tag>), so two gate jobs never meet; stale gate-* VMs from dead jobs are removed by name prefix and age;
+  - the job heartbeat is touched every 20 s, so a job that only waits for a VM is not reported as stuck;
+  - the scenario ends with gate_finish: exit 1 when any `expect` failed. Evidence is left in ~/gate5720/evidence/<job tag> and in $BT_OUT.
+The VM lab takes at most 2 VMs a box; a third waits for a slot (up to an hour) and says so."""
+limit = 90
+weight = "heavy"
+needs = ["vmlab"]
+outputs = ["gate-out"]
+command = """
+set -u
+mkdir -p "$BT_WORK/gate-out"
+export GATE_SRC="$BT_SRC" GATE_OUT="$BT_WORK/gate-out"
+bash "$BT_UPLOAD_SCRIPT"
+"""
+
+[[uploads]]
+flag = "--script"
+name = "script"

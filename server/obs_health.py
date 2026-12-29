@@ -13,6 +13,7 @@ Standard library only. Python 3.9 compatible.
 """
 import collections
 import json
+import logging
 import os
 import sqlite3
 import sys
@@ -33,6 +34,9 @@ STARTUP_BUDGET_S = 5.0
 MINUTE_S = 60
 QUARTER_S = 15 * 60
 LOOP_WAIT_S = 5.0
+SELFCHECK_STALE_S = 180                     # the self-check thread's loop is older than this: Critical, and /healthz?strict=1 answers 503 (design H5)
+ALERTS_STALE_S = 300                        # the alert thread's loop is older than this: Critical, and the last-resort send (A24)
+STRICT_BACKUP_PREFIX = "backup_result|"     # an open alert whose key starts so turns /healthz?strict=1 red (design SW-M10)
 SCHEDULER_POLL_S = 300                      # serve.SCHEDULER_POLL_INTERVAL_SECS (passed in by serve.py)
 MIN_PYTHON = (3, 10, 0)  # 5.69.0: Python 3.9 stopped getting security fixes on 31 October 2025
 TESTED_PYTHON_MAX = (3, 14)
@@ -65,7 +69,7 @@ JOB_LABELS = {
     "scheduled_refresh": "Scheduled refresh", "syslog_sync": "System Log sync", "system_log_sync": "System Log sync", "opa_scan": "OPA scan",
     "okta_scan": "Okta scan", "heatmap_rollup": "Heat-map roll-up", "prune": "Pruning", "pruning": "Pruning", "csv_import": "CSV import",
     "evidence_package": "Evidence package build", "update_check": "Update check",
-    "scheduled_upgrade": "Scheduled upgrade", "integrity_check": "Integrity check", "self_checks": "Self-checks",
+    "scheduled_upgrade": "Scheduled upgrade", "integrity_check": "Integrity check", "self_checks": "Self-checks", "backup": "Backup",
 }
 
 # "What to do" sentences (spec 7.1 table) live in the copy table (obs_copy.HEALTH_TODO). Not OK items only.
@@ -193,6 +197,7 @@ class HealthMonitor(object):
         self.scheduler_poll_s = scheduler_poll_s
         self.boot_fn = boot_fn
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
+        self.ready_fn = None                                # tests inject the updater's ready file (default: the root updater's file)
         self.refresh_state_fn = None                        # tests inject the refresh state (default: the root updater's file)
         self.systemd_dir = "/etc/systemd/system"         # where the updater's managed drop-in for the service lives (tests move it)
         self._upgraded_from = None                       # set at start when the updater's own record says this start is an upgrade
@@ -223,6 +228,10 @@ class HealthMonitor(object):
         self._errors = collections.deque(maxlen=2000)       # (t, kind, resource, route)
         self._sched_tick = None
         self._jobs = {}                                      # job -> dict
+        self._mono = time.monotonic                          # thread stamps use the monotonic clock (tests replace it)
+        self._stamps = {}                                    # thread name -> monotonic time of its last loop
+        self._a24_sent = False                               # the last-resort message went out for the current outage of the alert thread
+        self._job_since = {}                                 # job -> when its schedule was declared on (wall clock), for the late rule
         self._expected_jobs = {}                             # job -> expected interval in seconds (registered by the scheduler)
         self._vendors = {}                                   # vendor -> dict
         self._skew = None                                    # (seconds, at)
@@ -253,8 +262,8 @@ class HealthMonitor(object):
             return
         try:
             fn(level, event, msg, **fields)
-        except Exception:
-            pass
+        except Exception as exc:     # a log line never stops a check; the loss is noted on the process log (the journal)
+            logging.getLogger("ocw.health").warning("health log line lost: %s %s", event, type(exc).__name__)
 
     def _breaker_changed(self, state):
         if state == "open":
@@ -363,13 +372,15 @@ class HealthMonitor(object):
         except Exception:
             pass
 
-    def expect_job(self, job, interval_s):
+    def expect_job(self, job, interval_s, since=None):
         """The scheduler says a job is scheduled and how often it should run, so a job that never runs shows on System health (late) instead
         of not showing at all. Called on every scheduler tick for each scheduled job; the shortest interval wins."""
         if job in obs_schema.JOBS and isinstance(interval_s, (int, float)) and interval_s > 0:
             with self._lock:
                 cur = self._expected_jobs.get(job)
                 self._expected_jobs[job] = min(cur, interval_s) if cur else interval_s
+                if isinstance(since, (int, float)) and not isinstance(since, bool):
+                    self._job_since[job] = float(since)       # when its schedule was turned on: the clock of a job that has never run
 
     def forget_expected_jobs(self):
         with self._lock:
@@ -384,6 +395,8 @@ class HealthMonitor(object):
                 j["interval_s"] = interval_s
             j["fails"] = j["fails"] + 1 if outcome == "failed" else (0 if outcome in ("ok", "partial") else j["fails"])
             j["results"].append(outcome)
+        if job in obs_schema.JOBS:
+            self._remember_job(job, now)
         if self._settle_started is not None and outcome == "failed":
             self._settle_job_failed = True
 
@@ -450,8 +463,23 @@ class HealthMonitor(object):
         try:
             os.makedirs(self.logs_dir, mode=0o700, exist_ok=True)
             runmark._atomic_write(self._state_path, json.dumps(self._persist, sort_keys=True))
-        except OSError:
-            pass
+        except OSError as exc:
+            self.emit("WARN", "selfcheck.persist_failed", "The self-check state file could not be written.", err=type(exc).__name__,
+                      errno=exc.errno if isinstance(exc.errno, int) else None)
+
+    def _persisted_last(self, job):
+        """When `job` last ran, from the state file (a wall-clock time written by an earlier process), or None."""
+        v = (self._persist.get("job_last") or {}).get(job)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+    def _remember_job(self, job, at):
+        """Keeps a job's last run in the state file, so a restart neither makes a late job look new nor a fresh one late (design SW-M1)."""
+        with self._lock:
+            jl = self._persist.setdefault("job_last", {})
+            if not isinstance(jl, dict):
+                jl = self._persist["job_last"] = {}
+            jl[job] = at
+        self._save_persist()
 
     # ---------------------------------------------------------------------------------- start-up tier
     def start_up(self, boot=None):
@@ -534,18 +562,29 @@ class HealthMonitor(object):
     def start_thread(self):
         if self._thread is not None:
             return
+        self.stamp("selfcheck")                    # stamped at thread start, so a fresh start is never stale
         self._thread = threading.Thread(target=self._run, name="ocw-selfcheck", daemon=True)
         self._thread.start()
+
+    def stamp(self, name):
+        """A thread says it is still looping (monotonic clock)."""
+        self._stamps[name] = self._mono()
+
+    def stamp_age(self, name):
+        t = self._stamps.get(name)
+        return None if t is None else max(0.0, self._mono() - t)
 
     def stop(self):
         self._stop.set()
 
     def _run(self):
         while not self._stop.wait(LOOP_WAIT_S):
+            self.stamp("selfcheck")
             try:
                 self.tick()
             except Exception as exc:   # the checker must never die
-                self.emit("ERROR", "selfcheck.changed", "A self-check failed to run.", err=type(exc).__name__)
+                self.emit("ERROR", "selfcheck.changed", "A self-check failed to run.", err=type(exc).__name__,
+                          errno=exc.errno if isinstance(getattr(exc, "errno", None), int) else None)
 
     def tick(self, now=None):
         """Run whatever is due. Called every few seconds by the thread; tests call it with a fake clock."""
@@ -598,6 +637,7 @@ class HealthMonitor(object):
         self._eval_disk_free(now)
         self._eval_scheduler(now)
         self._eval_jobs(now)
+        self._eval_threads(now)
         self._eval_vendors(now)
         self._eval_time(now)
         self._eval_archive_file(now)
@@ -858,6 +898,47 @@ class HealthMonitor(object):
         self._set("jobs.scheduler", "Scheduler", "jobs", state, "Last ran %s ago" % _duration(age),
                   TODO["scheduler"] if state != "ok" else None, now)
 
+    def _eval_threads(self, now):
+        """The two background loops (design H5): each stamps every pass. A loop older than its limit is Critical here and turns
+        /healthz?strict=1 red. When the alert thread is the one that stopped, this thread sends the last-resort message (A24), once per outage."""
+        age = self.stamp_age("selfcheck")
+        if age is not None:
+            stale = age > SELFCHECK_STALE_S
+            self._set("jobs.selfcheck_thread", "Self-check thread", "jobs", "critical" if stale else "ok",
+                      "Its loop last ran %s ago." % _duration(age) if stale else "Its loop is running.",
+                      "Restart the service, then open Logs and search for selfcheck." if stale else None, now, logs_filter="component=selfcheck")
+        a_age = self._provider("alerts_loop_age")
+        if isinstance(a_age, (int, float)):
+            stale = a_age > ALERTS_STALE_S
+            self._set("jobs.alert_thread", "Alert sender", "jobs", "critical" if stale else "ok",
+                      "Its loop last ran %s ago, so alerts are not being sent." % _duration(a_age) if stale else "Its loop is running.",
+                      "Restart the service, then open Logs and search for alerts." if stale else None, now, logs_filter="component=alerts")
+            if stale and not self._a24_sent:
+                self._a24_sent = True
+                self.emit("ERROR", "selfcheck.alert_thread_stopped", "The alert thread has stopped; sending the last-resort message.", minutes=int(a_age // 60))
+                self._provider("alerts_last_resort")
+            elif not stale:
+                self._a24_sent = False
+
+    def strict_problems(self, now=None):
+        """The reasons /healthz?strict=1 answers 503 (design SW-M10): a Critical row, a loop that stopped, an open backup result alert.
+        Warnings, Unknown and Off never turn it red. An empty list means the strict answer is 200."""
+        out = []
+        with self._lock:
+            crit = [k for k, i in self._items.items() if i["state"] == "critical"]
+        if crit:
+            out.append("critical")
+        a = self.stamp_age("selfcheck")
+        if a is not None and a > SELFCHECK_STALE_S:
+            out.append("selfcheck_thread")
+        la = self._provider("alerts_loop_age")
+        if isinstance(la, (int, float)) and la > ALERTS_STALE_S:
+            out.append("alert_thread")
+        keys = self._provider("alert_open_keys") or []
+        if any(str(k).startswith(STRICT_BACKUP_PREFIX) for k in keys):
+            out.append("backup_result")
+        return out
+
     def _eval_jobs(self, now):
         with self._lock:
             jobs = {k: dict(v) for k, v in self._jobs.items()}
@@ -868,7 +949,17 @@ class HealthMonitor(object):
                     jobs[job]["interval_s"] = interval
                 continue
             label = JOB_LABELS.get(job, job.replace("_", " ").capitalize())
-            late = now - (self._started or now) > 2 * interval
+            last = self._persisted_last(job)
+            if last is not None and last <= now:
+                # it ran before the last restart: the clock is its last run, not this process's start (design SW-M1)
+                late = now - last > 2 * interval
+                self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
+                          "Last run %s ago (before the server last started). It is scheduled about every %s%s" % (
+                              _duration(now - last), _duration(interval), "; a scheduled run is late." if late else "."),
+                          TODO["job"] if late else None, now, logs_filter="component=scheduler")
+                continue
+            base = max(self._started or now, self._job_since.get(job) or 0)       # never run: from the later of the start and the schedule turned on
+            late = now - base > 2 * interval
             self._set("jobs." + job, label, "jobs", "warning" if late else "ok",
                       "Not run since the server started. It is scheduled about every %s%s" % (_duration(interval), "; a scheduled run is late." if late else "."),
                       TODO["job"] if late else None, now, logs_filter="component=scheduler")
@@ -1303,6 +1394,7 @@ class HealthMonitor(object):
         self._eval_maintenance_flag(run, now)
         self._eval_service_settings(run, now)
         self._eval_updater_files(now)
+        self._eval_updater_watcher(now)
         try:
             from server.updater import service
             data = service.load()
@@ -1370,6 +1462,32 @@ class HealthMonitor(object):
             self._set(key, label, "updater", "warning", "Service settings: not applied yet (open-file limit %d)." % limit,
                       TODO["service_settings"], now)
 
+    def _eval_updater_watcher(self, now):
+        """The updater's own watcher (5.72.0): root's `updater-ready.json` says whether the unit that starts an upgrade is running and whether the
+        last upgrade service run failed. Critical while either is dead (upgrades and storage checks stop until it runs). The file is written at the
+        daily run, after a rollback and before an apply, so the row can trail the real state by up to a day. No file, a unit switched off or a
+        value that is not one of the known words: no claim."""
+        try:
+            doc = (self.ready_fn or read_updater_ready)()
+        except Exception as exc:      # noqa: BLE001
+            logging.getLogger("ocw.health").warning("updater ready file not readable: %s", type(exc).__name__)
+            return
+        if not doc:
+            return
+        key, label = "updater.watcher", "Updater watcher"
+        path, svc = doc.get("path_unit_active"), doc.get("upgrade_service")
+        if path == "stopped" or svc == "failed":
+            what = "the unit that starts upgrades is stopped" if path == "stopped" else "the last upgrade service run failed"
+            self._set(key, label, "updater", "critical", "The updater's watcher is not running (%s). Upgrades and storage checks stop until it runs." % what,
+                      "On the server, run: sudo ocw-updater status", now, logs_filter="component=updater")
+        elif path == "active" and svc == "ok":
+            self._set(key, label, "updater", "ok", "The updater's watcher is running.", now=now)
+        else:
+            with self._lock:                                  # off, unknown or a value that is not a known word: no claim, and no stale one
+                self._items.pop(key, None)
+                if key in self._order:
+                    self._order.remove(key)
+
     def _eval_updater_files(self, now):
         """The updater's own units and command (updater self-refresh): Warning, with the one command, while a refresh failed or was skipped; absent on a
         server where no refresh was ever recorded."""
@@ -1425,6 +1543,9 @@ class HealthMonitor(object):
         if not items:
             return
         keep = set()
+        from server import backup_alerts
+        items, meta = backup_alerts.split_rows(items)         # alert fields, holds and clear texts go to the alert manager, never to the page's rows
+        self._alert_meta = meta
         for it in items:
             keep.add(it["key"])
             self._set(it["key"], it["label"], "storage", it["state"], it["reading"], it.get("what_to_do"), now)
@@ -1631,6 +1752,12 @@ class HealthMonitor(object):
             w = worst([i["state"] for i in self._items.values()])
         return "ok" if w == "unknown" else w
 
+    _alert_meta = None
+
+    def alert_meta(self):
+        """5.72.0: what the alert manager needs beyond the page's rows (see backup_alerts.split_rows). Memory only."""
+        return dict(self._alert_meta or {})
+
     def system_health(self, now=None):
         now = self.clock() if now is None else now
         with self._lock:
@@ -1753,13 +1880,13 @@ def note_scheduler_tick():
         m.note_scheduler_tick()
 
 
-def expect_job(job, interval_s):
+def expect_job(job, interval_s, since=None):
     m = MONITOR
     if m is not None:
         try:
-            m.expect_job(job, interval_s)
-        except Exception:
-            pass
+            m.expect_job(job, interval_s, since)
+        except Exception as exc:
+            m.emit("WARN", "selfcheck.job_declare_failed", "A job's schedule could not be declared.", job=str(job)[:40], err=type(exc).__name__)
 
 
 def note_job(job, outcome, **kw):
@@ -1767,8 +1894,8 @@ def note_job(job, outcome, **kw):
     if m is not None:
         try:
             m.note_job(job, outcome, **kw)
-        except Exception:
-            pass
+        except Exception as exc:
+            m.emit("WARN", "selfcheck.job_note_failed", "A job's result could not be recorded.", job=str(job)[:40], err=type(exc).__name__)
 
 
 def note_vendor(vendor, status, date_header=None):
@@ -1792,3 +1919,31 @@ def classify_failure(exc):
     if m is not None:
         return m.resource_error(exc)
     return resilience.classify_exception(exc)
+
+
+READY_MAX_BYTES = 16 << 10
+READY_WORDS = {"path_unit_active": ("active", "stopped", "off", "unknown"), "upgrade_service": ("ok", "failed", "unknown")}
+
+
+def read_updater_ready():
+    """{path_unit_active, upgrade_service} from root's `updater-ready.json` (a plain file, no link, 16 KB at most), or None. Values that are not
+    one of the fixed words are dropped, so no text from the file reaches a row."""
+    import stat as _stat
+    from server.updater import service as _svc
+    path = os.path.join(str(_svc.upgrade_dir()), "updater-ready.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > READY_MAX_BYTES:
+            return None
+        doc = json.loads(os.read(fd, READY_MAX_BYTES).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    if not isinstance(doc, dict):
+        return None
+    return {k: doc[k] for k, words in READY_WORDS.items() if isinstance(doc.get(k), str) and doc[k] in words}

@@ -58,6 +58,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed or **incomplete** (the reading gives the reason, for example "Okta calls failed (3)"), or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
 | Okta and OPA connections | One item per vendor | The last call failed | **The same rule for both**: the last answer was a refused credential (401 or 403). The reading says "Credentials rejected: rotate the token" (Okta) or "key" (OPA) | Check the credential in Settings, and the vendor's status page. |
 | Updater | State | The last upgrade rolled back | An upgrade stuck over 30 minutes, or a failed rollback | See [Upgrading](upgrading.md). |
+| | Updater watcher | | The unit that starts upgrades is stopped, or the last upgrade service run failed: upgrades and storage checks stop until it runs. The row follows the updater's readiness file, which the updater writes at its daily run, after a rollback and before an apply, so it can trail the real state by up to a day. | On the server, run: `sudo ocw-updater status`. |
 | | Update check | Failing for 3 days | | Check outbound access to the release host. |
 | Time | Clock | Over 60 seconds from the vendor's clock | Over 300 seconds | Turn on time sync on the server. Sign-in fails with a wrong clock. |
 | | Time zone | | | Information only. Schedules run in UTC. |
@@ -161,6 +162,174 @@ one. A message is at most 28 KB.
 **A dead process cannot send an alert.** Point a second, independent check at `GET /healthz` (for example your monitoring tool, or a
 free uptime service) and have it page you when it fails. `/healthz` answers without signing in. From a caller that did not come through the proxy it says only `ok` or `degraded`; on the
 loopback address it also reports the version, each check and the self-check word. A "still alive" ping and a hook that fires when the service fails are planned (5.61.0).
+
+**A stricter check.** `GET /healthz?strict=1` answers 503 (body `degraded`) while the server is degraded: a Critical System health item, a self-check or alert loop that has stopped, or an open backup alert. It answers 200 otherwise. The plain `/healthz` is unchanged, so a load balancer that uses it is not affected.
+
+## Backups
+
+Encrypted backups (Settings > Backups) report through System health and the alert channels, and everything they send is fixed text: it
+never holds a folder name, a file name, a label or a login. The kept number is always "the newest N daily backups": the count of daily
+backups, not a number of days. This part lists every backup message and row, one for one, and a test compares it with the alert
+catalogue in the code, so this page and the server cannot disagree. A value in angle brackets is filled in at the time; see
+"Values in the texts".
+
+### Backup alerts
+
+The page clears a row at once. A channel's "Resolved" message follows after the condition has stayed clear for 10 minutes, so a folder that flaps does not send a message each time.
+
+Each alert opens when its row is in the state described, and one message says when it clears. "Next step" is the line the alert ends with.
+
+| Alert | Message | What to do | Clears with |
+|---|---|---|---|
+| Backup failed | Backup failed at <time>: <reason>. Last good backup: <last>. Next try: <next>. | <todo> | Backups are working again: the backup at <time> finished. |
+| No backup for 2 days | No backup has finished for 2 days. Last good backup: <last>. Last try: <reason>. | Fix the cause shown in System health > Storage, then choose Back up now. | Backups are working again: the backup at <time> finished. |
+| Missed-backup alert closed | Scheduled backups were turned off, so the missed-backup alert is closed. No backups are being made. | (none) | (none) |
+| Schedule on, no backup yet | Scheduled backups have been on since <time>, but no backup has finished yet. | See the last try in Settings > Backups, fix it, then choose Back up now. | Backups are working again: the backup at <time> finished. |
+| Backup running too long | A backup has been running since <time>, much longer than usual (<minutes> min). Upgrades and evidence builds wait for it. | Check the disk under the backup folder, then restart the service. | Backups are working again: the backup at <time> finished. |
+| Scheduled backups turned off | An administrator turned scheduled backups off. No new backups are made; kept backups stay. | If you didn't expect this, check the Audit Log and turn the schedule on in Settings > Backups. | Scheduled backups are on again. |
+| Backup made notice off | The Backup made notice is off for <channel>, so new backups get no sha256 record there. | If you didn't expect this, turn it on in Settings > Backups. | The Backup made notice is on again for <channel>. |
+| Key file refused | Backups are paused: the backup key file <words>. | On the server, run sudo ocw-updater backup-key list and follow System health > Storage. | Backups are no longer paused: the key file is accepted again (key file version <version>). |
+| Key file went back | Backups are paused: the backup key file went back to an older version. Don't acknowledge it until you know every key in it. | On the server, run sudo ocw-updater backup-key list, then follow System health > Storage. | Backups are no longer paused: the key file is accepted again (key file version <version>). |
+| Backup settings file lost | Backups are paused: the backup settings file <words>. It was kept beside the old one. | Check the kept file and your keys, then turn the schedule on in Settings > Backups. | Backups are no longer paused: the schedule is on again. |
+| Encryption library | Backups are paused: this server can't make post-quantum backups. Nothing was written. | On the server, run the check shown in System health > Storage. | Backups are no longer paused: the encryption check passes. |
+| Folder not writable | The OCW service can't write to the backup folder, so backups fail. | On the server, run backup-destination set again with the folder that backup-key list shows, then restart the service. | The OCW service can write to the backup folder again. |
+| Folder refused at upgrade | Backups are paused: the last upgrade refused the backup folder (<words>). | Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <new folder> | Backups are no longer paused: the backup folder is accepted. |
+| Folder permission not checked | The last upgrade could not check the service's permission to write to the backup folder. | On the server, run backup-destination set again with the same folder, then restart the service. | The backup folder permission is checked. |
+| Pruning failing | Older backups could not be removed at the last run, so the backup folder keeps growing. | Search Logs for this alert's reference, then check the folder's permissions on the server. | Older backups are being removed again. |
+| Schedule check failing | The backup schedule check has failed 3 times in a row. | Search Logs for this alert's reference and send it with a support bundle. | The backup schedule check runs again. |
+| Sha256 records not delivered | <count> backups have no sha256 record on <channel>: the messages expired before delivery. | Check the channel in Settings > Alerting, then compare the list in Settings > Backups. | Every backup has its sha256 record on <channel>. |
+| Restore staging folder left | A restore staging folder is still on this server. It holds a plain copy of the archive, the keyring and the settings. | If no restore is running, open System health > Storage on the server; it shows the command. | The restore staging folder is gone. |
+| Backup status unreadable | Backup status could not be read, so the backup rows are hidden. | Search Logs for this alert's reference and send it with a support bundle. | Backup status can be read again. |
+| Pause state unreadable | Backup pause state could not be read. | Search Logs for this alert's reference and send it with a support bundle. | Backup pause state can be read again. |
+| Upgrade record untrusted | Backups are paused: the upgrade's record about the backup folder can be changed by accounts other than root. | On the server, run sudo ocw-updater status; the next upgrade rewrites the record. | The upgrade's record about the backup folder is trusted again. |
+| Folder not checkable | The backup folder could not be checked (<errno_word>). | On the server, check the folder exists and is mounted, then choose Check now. | The backup folder can be checked again. |
+
+### Backup notices
+
+Notices are one message each, with no clear message. They tell you that something happened.
+
+| Notice | Message |
+|---|---|
+| Backup made | Backup made: <name> (<size>), encrypted to <n> (<fps>). sha256 <sha>.<removed> |
+| Back up now used twice | Back up now was used twice today. Extra backups in one day can push an older day's backup out of the kept set. If you didn't expect this, check the Audit Log. |
+| Key added | Backup key added on the server: <fp> (key file version <version>). New backups use it after it passes its check in Settings > Backups. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
+| Key removed | Backup key removed on the server: <fp> (key file version <version>). New backups can't be opened with it; older backups still can. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
+| Key check locked | The check of backup key <fp> is locked after 5 wrong codes. Start a new check in Settings > Backups. If no administrator entered them, check the Audit Log. |
+| Folder changed | Backup folder changed on the server (key file version <version>). New backups go there after the service restarts. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
+| Restored server | This server was restored from a backup made on <date> (OCW <ocw_version>). Alert channels are not part of a backup: check them in Settings > Alerting. Backup keys are not part of a backup either: add and check them on the server. |
+| Kept number lowered | Kept backups lowered on the server from the newest <a> to the newest <b> daily backups. The rest are deleted at the next run. If you didn't expect this, run on the server: sudo ocw-updater backup-key list |
+| Backups deleted on the server | <k> backups were deleted on the server with the delete command (<size>)<newest>. Copies kept elsewhere are not touched. If you didn't expect this, check the Audit Log. |
+| Backup files gone | <k> backup files are gone from the backup folder and OCW did not remove them (<size>). Check the folder, the storage under it and your off-server copies. |
+| Alert sender stopped | Alerts have stopped on this server: the alert sender is not running. Restart the service and check System health. |
+| More changes in the hour | <n> more changes of this kind in the last hour: see the Audit Log. |
+
+### Values in the texts
+
+| Value | What it holds |
+|---|---|
+| `<time>` | A date and time in UTC, for example "Dec 29, 02:00 UTC". |
+| `<last>` | The time of the last good backup, or "none yet". |
+| `<next>` | The time of the next try, or "when you choose Back up now". |
+| `<reason>` | The cause of a failure, in the words of the table "Why a backup fails". |
+| `<todo>` | The next step for that cause, from the same table. |
+| `<minutes>` | How long a running backup has taken, in minutes. |
+| `<channel>` | The alert channel: Webhook or Email. |
+| `<words>` | Fixed words from the table "Fixed words in the pause alerts". |
+| `<version>` | The key file version. |
+| `<count>` | How many backups have no sha256 record on the channel. |
+| `<errno_word>` | The system's own words for why the folder could not be checked, for example "no such file or directory". |
+| `<name>` | The backup's file name, in the form the backup job writes. |
+| `<size>` | A size, for example "4.8 GB". |
+| `<n>` | A count, or in "Backup made" a count with its unit, for example "2 keys". |
+| `<fps>` | The fingerprints of the keys the backup was encrypted to, in groups of four characters ending in "...". |
+| `<fp>` | The fingerprint of one backup key: the full 64 characters in "Key added" and "Key removed", the first 16 elsewhere. |
+| `<sha>` | The sha256 of the backup file, in full. |
+| `<removed>` | When older backups were removed: " Removed N older backups; keeping the newest N daily backups." Empty when none were. |
+| `<date>` | A date. |
+| `<ocw_version>` | The OCW version the backup was made with. |
+| `<a>` | The number of daily backups kept before the change. |
+| `<b>` | The number of daily backups kept after the change. |
+| `<k>` | How many backups. |
+| `<newest>` | When the newest good backup was among them: ", including the newest good one: choose Back up now". Empty otherwise. |
+
+### Why a backup fails
+
+The cause in "Backup failed" and "No backup for 2 days", with the next step that goes with it.
+
+| Cause | Next step |
+|---|---|
+| this server's cryptography library can't make post-quantum backups | On the server, run the check shown in System health > Storage. |
+| the backup key file can't be trusted | On the server, run sudo ocw-updater backup-key list and follow System health > Storage. |
+| no backup key has passed its check | Check a backup key in Settings > Backups, then choose Back up now. |
+| there is not enough free space | Free space in the backup folder or lower the number kept, then choose Back up now in Settings > Backups. |
+| the file written did not read back whole | Check the disk under the backup folder, then choose Back up now. |
+| a sync, an evidence build or an upgrade was running | Open the failure in Settings > Backups, then choose Back up now. |
+| the backup folder can't be used | On the server, run sudo ocw-updater backup-key list and check the folder, then choose Back up now. |
+| backups are paused | Open the failure in Settings > Backups, then choose Back up now. |
+| an unexpected error stopped it | Open the failure in Settings > Backups, then choose Back up now. |
+| the backup settings file on the server could not be read | Check the kept file and your keys, then turn the schedule on in Settings > Backups. |
+| the backup check secret could not be read | Check the data folder's permissions on the server, then choose Back up now. |
+| a backup was already running | Open the failure in Settings > Backups, then choose Back up now. |
+| a file in the backup set is one a restore would refuse | Open Settings > Backups to see the file to rename or move, then choose Back up now. |
+| the backup folder isn't writable by the OCW service | On the server, run backup-destination set again with the same folder, then restart the service. |
+| the backup folder was refused at the last upgrade | On the server, choose a folder that passes: sudo ocw-updater backup-destination set <new folder> |
+| the keyring password in this server's settings can't be written into a backup exactly | Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now. |
+
+### Fixed words in the pause alerts
+
+The words that fill `<words>` when a backup folder is refused at an upgrade, or the backup settings file is lost.
+
+| Words |
+|---|
+| the folder is not owned by an account the service can use |
+| the folder is a link |
+| a folder above it can be changed by the application account |
+| the folder is in a place the service is not allowed to write to |
+| the folder does not exist |
+| the path is not a folder |
+| the path is not an absolute path |
+| the path is not written in its plain form |
+| the folder can be written by its group or by others |
+| the application account cannot write to the folder |
+| the path has characters a service setting can't carry |
+| could not be read |
+| is damaged or not in the form this version writes |
+
+### Backup rows in System health
+
+The Backups rows in System health (Storage), the alert condition each one belongs to, when it opens and whether it keeps to quiet hours
+and the caps. `backup_paused`, `backup_folder` and `backup_setting` are always on; the others can be turned off in Settings > Alerting.
+A row that is page only shows on the page and sends nothing. The rows marked `health_warning` use the general System health rule: a
+Warning that stays for 15 minutes.
+
+| Row | Alert condition | Opens | Quiet hours and caps |
+|---|---|---|---|
+| `result` | `backup_result` | at once | kept within the hourly and daily caps |
+| `file` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `state` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `pq` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `destination.grant` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `marker_untrusted` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `pause_unknown` | `backup_paused` | at once | always sent, outside quiet hours and caps |
+| `destination.readonly` | `backup_folder` | at once | kept within the hourly and daily caps |
+| `destination.unknown` | `backup_folder` | at once | kept within the hourly and daily caps |
+| `grant_unchecked` | `backup_folder` | at once | kept within the hourly and daily caps |
+| `schedule_off` | `backup_setting` | at once | always sent, outside quiet hours and caps |
+| `no_notice.<channel>` | `backup_setting` | at once | always sent, outside quiet hours and caps |
+| `prune_failed` | `backup_prune` | after 15 minutes | kept within the hourly and daily caps |
+| `staging` | `backup_staging` | after 15 minutes | kept within the hourly and daily caps |
+| `tick_failing` | `backup_ops` | at once | kept within the hourly and daily caps |
+| `records_undelivered.<channel>` | `backup_ops` | at once | kept within the hourly and daily caps |
+| `health_failed` | `backup_ops` | after 15 minutes | kept within the hourly and daily caps |
+| `changed.<kind>.<time>` | none (page only) | | |
+| `keep_lowered.<time>` | none (page only) | | |
+| `restored_no_channel` | none (page only) | | |
+| `waiting.<key>` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
+| `one_key` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
+| `no_channel` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
+| `real_check` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
+| `restore_test` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
+| `schedule_never` | `health_warning` | after 15 minutes | kept within the hourly and daily caps |
 
 ## The log
 

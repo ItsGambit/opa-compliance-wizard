@@ -31,11 +31,18 @@ Since OCW 5.69.0, OCW warns in the app about 3 months before a cutoff (the Platf
 - **Existing servers keep running.** Nothing is switched off and no data is touched.
 - **Security fixes go only to supported platforms.** A server on an unsupported release stays on the version it has until it is moved.
 
+## Encrypted backups: x86_64 only
+
+Encrypted backups (5.72.0) are tested on x86_64 Linux servers only. They use the `cryptography` library's post-quantum support, which is installed from the same
+hashed wheels as the rest of the app, and the tests and checks that make a file and open it with the age and rage programs were run on x86_64. aarch64 (ARM) is not
+tested; it is added when someone asks for it. On a server where the library cannot make post-quantum keys, backups stop and System health says so, and nothing is written.
+To open a backup you need age 1.3.0 or newer, or rage 0.13.0 or newer, on your own computer.
+
 ## Move a server to a supported release
 
 Move to a new server. Keep the old one until the new one works.
 
-1. Take the full backup set, as [Backups and restore](hosting.md#backups-and-restore) describes. It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file `/etc/opa-compliance-wizard.env`, which holds the password that opens them, plus the session key, the nginx site, the certificate and any additional login gates.
+1. Take the full backup set, as [Backups and restore](hosting.md#backups-and-restore) describes (an encrypted OCW backup, or the hand-made set). It is more than the data folder: the archive, the audit log, the stored credentials, and the settings file `/etc/opa-compliance-wizard.env`, which holds the password that opens them, plus the session key, the nginx site, the certificate and any additional login gates.
 2. Prepare a new server on a supported release, for example Ubuntu 24.04 or Debian 12 or 13.
 3. Install OCW on it with the [server guide](install-server.md), using the same `--server-name`.
 4. Restore the backup onto it with the restore drill in [Backups and restore](hosting.md#backups-and-restore).

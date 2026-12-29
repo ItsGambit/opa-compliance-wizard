@@ -62,6 +62,7 @@ if __name__ == "__main__":  # ocw_cli imports this module by name: it must be th
     sys.modules.setdefault("ocw_activate", sys.modules["__main__"])
 
 import ocw_addon  # noqa: E402
+import ocw_backupkeys  # noqa: E402
 import ocw_bundle  # noqa: E402
 import ocw_guard  # noqa: E402
 import ocw_host  # noqa: E402
@@ -292,10 +293,11 @@ def describe_reason(code, result=None, detail=None, installed=None, switched=Fal
 
 # What the web application may ask for through the request inbox (5.48.0). Each is advisory: the application has checked the
 # administrator's step-up approval, root re-validates everything here. Scheduling stays in the application (it never sends a time).
-APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle", "storage_check")
+APP_ACTIONS = ("apply", "rollback", "restore", "clear_failure", "bundle", "storage_check", "backup_keep_raise")
 _COMMON_FIELDS = {"schema", "action", "correlation_id", "requested_at", "action_id", "origin", "actor", "trigger_kind", "_file"}
 _ACTION_FIELDS = {"apply": {"version", "sha256", "not_before", "entered"}, "rollback": {"confirm"}, "restore": {"confirm", "backup"},
-                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}, "storage_check": set()}
+                  "clear_failure": set(), "bundle": {"include_hosts", "for_correlation_id"}, "storage_check": set(),
+                  "backup_keep_raise": {"keep"}}
 _STR_LIMITS = {"actor": 120, "trigger_kind": 80, "entered": 80, "origin": 8, "confirm": 16, "not_before": 24, "requested_at": 24}
 ROLLBACK_WINDOW = 24 * 3600
 QUIESCE_SECONDS = 600
@@ -430,6 +432,21 @@ class Cfg:
         self.lock_path = os.path.join(self.upgrade, "lock")
         self.trust_path = os.path.join(self.updater_dir, "trust.json")
         self.audit_log = os.path.join(self.data, "audit_log.jsonl")
+
+    def path_roots(self, backup_only=False):
+        """(absolute folder, label) pairs for the redactors of everything root writes down for other eyes (the support bundle, the upgrade report, the
+        printed report): the install and data folders, the updater's own folder and the backup folder from the key file. Nothing else is a root, and
+        a path under none of them is for the redactor's generic rules (home folders). Never raises."""
+        roots = [] if backup_only else [(self.opt, "<install>"), (self.data, "<data>"), (self.updater_dir, "<updater>")]
+        try:
+            store = ocw_backupkeys.Store(self.updater_dir, owner=None)
+            if os.path.lexists(store.path):
+                dest = store.read().get("destination")
+                if isinstance(dest, str) and dest.startswith("/") and len(dest) > 1:
+                    roots.append((dest, "<backup-folder>"))
+        except Exception:  # noqa: BLE001  an unreadable key file leaves the folder out; the other roots still apply
+            pass
+        return roots
 
     def env_values(self):
         out = {}
@@ -1011,7 +1028,9 @@ class Updater:
         d = dict(details or {})
         d.setdefault("correlation_id", self.st.get("correlation_id") if self.st else None)
         d.setdefault("trigger", "ocw-updater")
-        log("INFO", action, **{k: v for k, v in d.items() if k not in ("correlation_id",)})
+        # the Audit Log keeps the whole entry; the journal copy of a backup-folder entry leaves the folder out (5.72.0, F-H2)
+        skip = ("correlation_id", "path") if action.startswith("backup.destination") else ("correlation_id",)
+        log("INFO", action, **{k: v for k, v in d.items() if k not in skip})
         return audit_append(self.cfg, action, d, actor_email, (self.uid, self.gid))
 
     def begin(self, step):
@@ -1044,7 +1063,7 @@ class Updater:
             return
         try:
             red = ocw_bundle.Redactor(secret_values=[v for k, v in self.cfg.env_values().items() if ocw_bundle.SENSITIVE_NAME.search(k)],
-                                      include_hosts=False)
+                                      include_hosts=False, path_roots=self.cfg.path_roots(backup_only=True))
             w = ocw_report.ReportWriter(os.path.join(self.cfg.reports, cid), cid, scrub=red.redact, now=self.host.now, gid=self.gid)
         except (OSError, ValueError) as exc:
             log("WARN", f"could not open the upgrade report: {exc}")
@@ -1384,6 +1403,8 @@ class Updater:
             raise StepFailed("request_invalid", "bad correlation id")
         if action == "apply" and (not _VER.match(str(req.get("version", ""))) or not _SHA.match(str(req.get("sha256", "")))):
             raise StepFailed("request_invalid", "bad version or sha256")
+        if action == "backup_keep_raise" and (type(req.get("keep")) is not int or not 3 <= req["keep"] <= 365):
+            raise StepFailed("request_invalid", "keep must be a whole number from 3 to 365")
         aid = req.get("action_id")
         if aid is not None and not _ACTION_ID.match(str(aid)):
             raise StepFailed("request_invalid", "bad action id")
@@ -1832,6 +1853,10 @@ class Updater:
         decision, why = install_sh_decision(manifest, ver, self.cfg.install_sh_version, self.cfg.updater_files_version,
                                             self.cfg.self_refresh, self.refresh_capable())
         if decision == "proceed":
+            # The manifest names the newest release that changed these files and this server has reached it, so the installed files are the ones
+            # this release carries: complete() records that (5.72.0, D7). A manifest that says nothing about the files proves nothing.
+            if manifest.get("install_sh_min_version") is not None and _version_or_none(manifest.get("install_sh_min_version")) is not None:
+                self.st["files_current"] = True
             return
         if decision == "refresh":
             self.st["refresh_pending"] = True    # planned after the tree is checked (plan_refresh), applied at completion
@@ -2531,6 +2556,62 @@ class Updater:
             else:
                 self._settings_failed(f"{getattr(exc, 'strerror', None) or type(exc).__name__}")
 
+    def reconcile_backup_grant(self):
+        """R5: the service can write to the backup folder only through a drop-in made from the key file's folder (ocw_backupkeys.GRANT_FILE).
+        Every apply makes the drop-in match the key file again, with TODAY's rules (a folder set under weaker rules, or one whose owner or parents
+        changed, loses the grant: backups pause with a named reason and System health says so). It never fails the upgrade, and where the upgrade
+        unit cannot write the drop-in folder it skips and says so, as the settings drop-in does. A hand edit of the file is overwritten."""
+        bk = ocw_backupkeys
+        unit = self.cfg.backend_service
+        if not isinstance(unit, str) or not UNIT_NAME_OK.match(unit):
+            return
+        try:
+            try:
+                store = bk.Store(self.cfg.updater_dir, owner=(0, 0) if os.geteuid() == 0 else None)
+                # no key file: nobody ever set a backup folder, so there is nothing to grant (the default folder in an unwritten file is not a choice)
+                dest = store.read().get("destination") if os.path.lexists(store.path) else None
+            except bk.BackupKeyError:
+                log("WARN", "the backup key file could not be read: the backup folder's write grant is left as it is")
+                return
+            uid, _gid = self.cfg.ids()
+            folders = [self.cfg.opt, self.cfg.data, self.cfg.updater_dir, self.cfg.systemd_dir, self.cfg.bin_dir]
+            action, detail = bk.reconcile_grant(self.cfg.systemd_dir, unit, dest, uid if uid is not None else -1, folders)
+            if action == "refused":
+                try:
+                    bk.write_refusal_marker(self.cfg.updater_dir, detail, int(time.time()))
+                except OSError:
+                    pass
+            else:
+                try:
+                    bk.clear_refusal_marker(self.cfg.updater_dir)
+                except OSError:
+                    pass
+            reload_failed = False
+            if action in ("written", "remade", "removed", "refused"):
+                self.audit("backup.destination_grant", {"action": action, "path": dest if action != "refused" else None, "reason_code": (getattr(detail, "kind", None) or "unknown") if action == "refused" else None})
+                if not self.host.daemon_reload():
+                    reload_failed = True
+                    log("WARN", "systemctl daemon-reload failed: the backup folder's write grant applies after the next reload")
+            self.grant_word = action if action in ocw_refresh.GRANT_WORDS else "none"
+            if reload_failed:
+                self.grant_word = "reload_failed"
+            if self.st is not None:
+                self.st["backup_grant"] = action
+                self.persist()
+        except (OSError, ocw_host.HostError) as exc:
+            self.grant_word = "not_reconciled"
+            if isinstance(exc, OSError) and exc.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+                log("INFO", "the backup folder's write grant was not reconciled: the upgrade unit cannot write the service drop-in folder; run `sudo ocw-updater backup-destination set <folder>` again")
+                if self.st is not None:
+                    self.st["backup_grant"] = "not reconciled: run `sudo ocw-updater backup-destination set <folder>` again"
+            else:
+                log("WARN", "the backup folder's write grant was not reconciled: %s" % (getattr(exc, "strerror", None) or type(exc).__name__))
+            try:
+                if self.st is not None:
+                    self.persist()
+            except OSError:
+                pass
+
     def _settings_failed(self, reason, expected=False):
         log("INFO" if expected else "WARN", f"service settings not applied: {reason}")
         self.audit("upgrade.step", {"step": "service_settings_skipped", "detail": reason})
@@ -2987,10 +3068,16 @@ class Updater:
 
     # --- the whole apply ------------------------------------------------------------------------------
     def apply(self, req):
+        self.grant_word = None                     # one Updater object serves many requests: a word from an earlier run is not this run's
         result = self._apply(req)
         if result != "completed":
             ocw_refresh.remove_plan(self.cfg)      # a plan never outlives a run that did not complete (failed, rejected, rolled back)
+        self.write_ready()                         # 5.72.0 (H9): whatever the outcome, the application is told what the updater looks like now
         return result
+
+    def write_ready(self):
+        """upgrade/updater-ready.json. Never raises (a record that cannot be written is logged as updater.ready_not_written)."""
+        return ocw_refresh.write_ready(self.cfg, self.host, backup_grant=getattr(self, "grant_word", None), log=log)
 
     def _apply(self, req):
         c = self.cfg
@@ -3047,6 +3134,7 @@ class Updater:
         self.page("upgrading", "restarting")
         before = self.st.get("schema_before")
         self.apply_service_settings(ver)
+        self.reconcile_backup_grant()
         self.restart_all("upgrade")
         if self.fault("during_migration"):
             raise StepFailed("migration_failed", "injected fault: a migration failed during start-up", "restarting")
@@ -3104,6 +3192,11 @@ class Updater:
             except Exception as exc:  # noqa: BLE001 - a finished upgrade is not undone by housekeeping
                 log("WARN", f"the refresh of the updater's own files was skipped: {type(exc).__name__}: {exc}")
                 notes["updater_refresh"] = "not applied (error)"
+        if self.st.get("files_current") and not self.st.get("refresh_pending"):
+            try:
+                ocw_refresh.set_files_version(c, ver)    # D7: `status` and the readiness record name this release, not the one the files were last changed in
+            except (ocw_refresh.RefreshError, OSError, ValueError) as exc:
+                log("WARN", f"the updater files' version could not be recorded: {type(exc).__name__}")
         if str(self.st.get("service_settings") or "").startswith("not applied"):
             notes["service_settings"] = self.st["service_settings"]
         try:
@@ -3296,7 +3389,7 @@ class Updater:
                 env_names.update(self.host.db_tool(["snapshot", c.db_path()]).get("env_names") or [])
             except (OSError, ocw_host.HostError):
                 pass
-            red = ocw_bundle.Redactor(secret_values=secrets, include_hosts=include_hosts, env_names=env_names)
+            red = ocw_bundle.Redactor(secret_values=secrets, include_hosts=include_hosts, env_names=env_names, path_roots=c.path_roots())
             since = self.st.get("started_at")
             texts = {}
             names = list(dict.fromkeys(self.units() + ["ocw-upgrade"]))
@@ -3693,6 +3786,23 @@ class Updater:
                                                      "actor_is": "the application's claim, not verified by the updater"}, actor_email=actor)
                 self.st = None
                 return "failure_cleared"
+            if action == "backup_keep_raise":  # 5.72.0: the web can only RAISE how many backups are kept; lowering is `ocw-updater backup keep N`
+                import ocw_backupkeys as bkeys
+                store = bkeys.Store(c.updater_dir, now=self.host.now, owner=(0, 0) if os.geteuid() == 0 else None)
+                who = {"actor": "web:" + (actor or "an administrator"), "actor_uid": None, "loginuid": None}
+                self.st = {"correlation_id": cid}
+                try:
+                    old_keep = store.read()["retention"].get("keep")
+                    new = store.raise_keep_from_request(req["keep"], actor, who)
+                except bkeys.BackupKeyError as exc:
+                    self.audit("backup.keep_raise_refused", {"requested": req.get("keep"), "current": (store.read()["retention"].get("keep")
+                               if exc.kind != "bad_file" else None), "reason": exc.kind, "via": "web_request", "requested_by": actor}, actor_email=actor)
+                    self.st = None
+                    return "keep_raise_refused"
+                self.audit("backup.keep_changed", {"from": old_keep, "to": new["retention"]["keep"],
+                           "serial": new["serial"], "via": "web_request", "requested_by": actor}, actor_email=actor)
+                self.st = None
+                return "keep_raised"
             if action == "storage_check":      # 5.69.0: "Check now" in the application asks root to look again
                 self.run_storage_check()
                 return "storage_checked"
@@ -4111,13 +4221,28 @@ def ingest_revocations(up):
         up.st = None
 
 
+BUSY_PAUSE_S = 5          # how long a run that finds the lock taken (with a request waiting) pauses before it exits
+
+
 def run(cfg, host):
     """What `ocw-upgrade.service` runs: resume, then requests, then due schedules. Silent when idle."""
     fd = take_lock(cfg)
     if fd is None:
+        # A command-line job (a rollback, a refresh) holds the lock. A request that waits in the inbox keeps ocw-upgrade.path firing, so returning at
+        # once made it start this service in a tight loop until systemd's start limit stopped both units (found by a real rollback, 5.72.0). Pause
+        # first: a few starts a minute, far below the limits, and the request is taken as soon as the job lets go.
+        try:
+            if any(os.listdir(d) for d in (cfg.requests, cfg.schedule) if os.path.isdir(d)):
+                host.sleep(BUSY_PAUSE_S)
+        except OSError:
+            pass
         return 0
     try:
         up = Updater(cfg, host)
+        try:   # 5.72.0: the inbox belongs to the application account; a copy made here would be root's and the page could not post requests
+            ocw_refresh.ensure_inbox(cfg)
+        except Exception as exc:  # noqa: BLE001 - never fails a run
+            log("WARN", f"the inbox could not be checked: {type(exc).__name__}")
         for d in (cfg.requests, cfg.schedule):
             os.makedirs(d, exist_ok=True)
         ingest_revocations(up)
@@ -4161,6 +4286,11 @@ def run(cfg, host):
             up.run_deep_check()
         except Exception as exc:  # noqa: BLE001 - the full check never fails a run
             log("WARN", f"the full archive check did not run: {type(exc).__name__}")
+        try:   # 5.72.0: a watcher unit that gave up is started again (logged as updater.repaired); the readiness record then tells the truth
+            ocw_refresh.repair_units(cfg, host, log=log)
+        except Exception as exc:  # noqa: BLE001 - never fails a run
+            log("WARN", f"the updater's units could not be checked: {type(exc).__name__}")
+        up.write_ready()          # 5.72.0 (H9): the daily timer's run says what the updater looks like now
         return 0
     finally:
         os.close(fd)

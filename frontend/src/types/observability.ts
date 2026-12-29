@@ -45,6 +45,20 @@ export interface LogRecord {
   cause?: string
   repeat?: number
   repeat_window_s?: number
+  trigger?: string
+  attempt?: number
+  step?: string
+  errno?: number
+  bytes?: number
+  keys_used?: number
+  keys_listed?: number
+  started_at?: string
+  minutes?: number
+  condition?: string
+  fingerprint_prefix?: string
+  backup_created_at?: string
+  source_ocw_version?: string
+  staging_removed?: number
   pid?: number
   ver?: string
 }
@@ -334,7 +348,8 @@ export const LOG_JOBS = [
   "update_check",
   "scheduled_upgrade",
   "integrity_check",
-  "self_checks"
+  "self_checks",
+  "backup"
 ] as const
 
 export const LOG_OUTCOMES = [
@@ -356,11 +371,16 @@ export const LOG_ERROR_KINDS = [
 ] as const
 
 export const LOG_EVENTS = [
+  "alerts.critical_dropped",
   "alerts.delivery_failed",
+  "alerts.expired",
   "alerts.held_back",
+  "alerts.last_resort",
+  "alerts.last_resort_failed",
   "alerts.opened",
   "alerts.resolved",
   "alerts.sent",
+  "alerts.thread_error",
   "archive.available",
   "archive.breaker_closed",
   "archive.breaker_opened",
@@ -370,6 +390,15 @@ export const LOG_EVENTS = [
   "audit.lock_unavailable",
   "audit.write_failed",
   "auth.denied",
+  "backup.alert_queue_failed",
+  "backup.cleaned",
+  "backup.folder_writable_again",
+  "backup.interrupted",
+  "backup.job_crashed",
+  "backup.key_check_locked",
+  "backup.prune_failed",
+  "backup.rows_failed",
+  "backup.stalled",
   "cli.command",
   "config.changed",
   "evidence.built",
@@ -400,11 +429,16 @@ export const LOG_EVENTS = [
   "request.completed",
   "request.failed",
   "request.summary",
+  "restore.first_start",
   "scan.finished",
   "scheduler.stalled",
+  "selfcheck.alert_thread_stopped",
   "selfcheck.changed",
   "selfcheck.heartbeat",
+  "selfcheck.job_declare_failed",
+  "selfcheck.job_note_failed",
   "selfcheck.limit_changed",
+  "selfcheck.persist_failed",
   "selfcheck.reserve_released",
   "selfcheck.settle",
   "selfcheck.startup",
@@ -419,15 +453,28 @@ export const LOG_EVENTS = [
 ] as const
 
 export const ACTIVITY_EVENTS = [
+  "alerts.critical_dropped",
   "alerts.delivery_failed",
+  "alerts.expired",
   "alerts.held_back",
+  "alerts.last_resort",
+  "alerts.last_resort_failed",
   "alerts.opened",
   "alerts.resolved",
   "alerts.sent",
+  "alerts.thread_error",
   "archive.available",
   "archive.integrity_checked",
   "archive.pruned",
   "archive.unavailable",
+  "backup.alert_queue_failed",
+  "backup.folder_writable_again",
+  "backup.interrupted",
+  "backup.job_crashed",
+  "backup.key_check_locked",
+  "backup.prune_failed",
+  "backup.rows_failed",
+  "backup.stalled",
   "config.changed",
   "evidence.built",
   "heatmap.rollup_finished",
@@ -444,8 +491,10 @@ export const ACTIVITY_EVENTS = [
   "logs.access_unrecorded",
   "logs.debug_changed",
   "refresh.finished",
+  "restore.first_start",
   "scan.finished",
   "scheduler.stalled",
+  "selfcheck.alert_thread_stopped",
   "selfcheck.changed",
   "selfcheck.settle",
   "sync.finished",
@@ -488,6 +537,20 @@ export const LOG_FIELD_NAMES = [
   "cause",
   "repeat",
   "repeat_window_s",
+  "trigger",
+  "attempt",
+  "step",
+  "errno",
+  "bytes",
+  "keys_used",
+  "keys_listed",
+  "started_at",
+  "minutes",
+  "condition",
+  "fingerprint_prefix",
+  "backup_created_at",
+  "source_ocw_version",
+  "staging_removed",
   "pid",
   "ver"
 ] as const
@@ -514,6 +577,11 @@ export const ROUTE_TEMPLATES = [
   "/api/archives/orphaned",
   "/api/audit_log",
   "/api/audit_log/backfill_mfa",
+  "/api/backups/challenge",
+  "/api/backups/confirm_key",
+  "/api/backups/real_check",
+  "/api/backups/settings",
+  "/api/backups/status",
   "/api/banner",
   "/api/csv",
   "/api/csv_files",

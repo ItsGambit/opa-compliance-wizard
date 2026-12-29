@@ -114,8 +114,8 @@ def wait_done(base, job_id, headers=None, seconds=20):
 
 
 def wait_for(cond, seconds=5):
-    """True once cond() is true, polling for up to `seconds`. A build publishes its error status first and then removes its folder and writes the
-    audit line, so a test that reads the status must wait for those side effects instead of looking at once."""
+    """True once cond() is true, polling for up to `seconds`. Since #215 a failed build removes its folder and writes its audit line BEFORE it
+    publishes the error status; a successful build still logs "finished" after the done status, so tests that read that line wait for it."""
     end = time.time() + seconds
     while time.time() < end:
         if cond():
@@ -339,8 +339,9 @@ def test_the_worker_checks_the_permission_again_when_the_job_starts(ev, monkeypa
     job = serve._evidence.get(job_id, OWNER_B, "", "f")
     assert job["status"] == "error" and job["reason"] == "permission_withdrawn"
     assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a refused build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
-    failed = [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"][-1]
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]       # this job's line only (#215)
+    assert wait_for(mine), "no build_failed audit line"
+    failed = mine()[-1]
     assert failed["details"]["outcome"] == "refused" and failed["details"]["reason"] == "permission_withdrawn"
 
 
@@ -464,8 +465,9 @@ def test_a_failed_build_says_why_leaves_no_file_and_logs_the_failure(ev, monkeyp
     status = wait_done(base, job_id)
     assert status["status"] == "error" and status["reason"] == "size_limit" and "limit" in status["error"]
     assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
-    failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]       # this job's line only (#215)
+    assert wait_for(mine), "no build_failed audit line"
+    failed = mine()[0]
     assert failed["details"]["outcome"] == "failed" and failed["details"]["reason"] == "size_limit"
     assert requests.get(f"{base}/api/evidence_packages/{job_id}/download", timeout=10).status_code == 409
 
@@ -626,14 +628,70 @@ def test_a_full_disk_while_writing_is_a_plain_disk_space_failure(ev, monkeypatch
     def full(*a, **k):
         raise OSError(errno.ENOSPC, "No space left on device")
     monkeypatch.setattr(evidence_package, "build_package", full)
+    trace = []                                                   # #215: the order in which the failure's three effects happen, kept for the failure message
+    t0 = time.monotonic()
+
+    def note(what):
+        trace.append((round(time.monotonic() - t0, 4), what, threading.current_thread().name))
+    for name in ("fail", "_remove_dir"):
+        orig = getattr(serve._evidence, name)
+
+        def wrapped(*a, _orig=orig, _name=name, **k):
+            note(_name + " start")
+            try:
+                return _orig(*a, **k)
+            finally:
+                note(_name + " end")
+        monkeypatch.setattr(serve._evidence, name, wrapped)
+    orig_audit = serve.engine.log_audit_event
+
+    def audit_traced(*a, **k):
+        note("audit " + str(a[2] if len(a) > 2 else ""))
+        return orig_audit(*a, **k)
+    monkeypatch.setattr(serve.engine, "log_audit_event", audit_traced)
     job_id = prepare(base).json()["job_id"]
     status = wait_done(base, job_id)
-    assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"]
+    note("test saw the terminal status")
+    assert status["status"] == "error" and status["reason"] == "disk_space" and "ran out of space" in status["error"], trace
     assert "No space left" not in json.dumps(status)
-    assert wait_for(lambda: not (root / "packages" / job_id).exists()), "the folder of a failed build was not removed"
-    assert wait_for(lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed"]), "no build_failed audit line"
-    failed = next(e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed")
-    assert failed["details"]["reason"] == "disk_space"
+    assert wait_for(lambda: not (root / "packages" / job_id).exists()), ("the folder of a failed build was not removed", trace)
+    # #215: this test's own job only. A build thread left over from an earlier test (database_unavailable, reason "internal") can write its audit line
+    # into this test's log late; taking "the first build_failed line" read that one and failed 1 run in 10 on a busy box.
+    mine = lambda: [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]
+    assert wait_for(mine), ("no build_failed audit line for this job", trace)
+    assert mine()[0]["details"]["reason"] == "disk_space"
+
+
+def test_a_failed_build_removes_its_folder_and_writes_its_audit_line_before_the_error_status_is_published(ev, monkeypatch, tmp_audit_log):
+    """Tracker #215: whoever sees the terminal "error" status must find the folder gone and the audit line written, with no waiting."""
+    import errno
+    import evidence_package
+    base, serve, env_id, root = ev
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(evidence_package, "build_package", full)
+    seen = {}
+    orig_remove = serve._evidence._remove_dir
+    orig_audit = serve.engine.log_audit_event
+
+    def remove(job_id):
+        seen["status_at_remove"] = serve._evidence._jobs[job_id]["status"]
+        return orig_remove(job_id)
+
+    def audit_event(*a, **k):
+        if len(a) > 3 and a[2] == "evidence_package.build_failed" and isinstance(a[3], dict) and a[3].get("job_id") in serve._evidence._jobs:
+            seen["status_at_audit"] = [serve._evidence._jobs[a[3]["job_id"]]["status"]]
+        return orig_audit(*a, **k)
+    monkeypatch.setattr(serve._evidence, "_remove_dir", remove)
+    monkeypatch.setattr(serve.engine, "log_audit_event", audit_event)
+    job_id = prepare(base).json()["job_id"]
+    status = wait_done(base, job_id)
+    assert status["status"] == "error" and status["reason"] == "disk_space"
+    assert seen["status_at_remove"] == "running", seen
+    assert seen["status_at_audit"] == ["running"], seen
+    assert not (root / "packages" / job_id).exists()                                   # no waiting: it is already true
+    assert [e for e in audit(tmp_audit_log) if e["action"] == "evidence_package.build_failed" and e["details"].get("job_id") == job_id]
 
 
 def test_the_preflight_counts_a_finished_package_still_in_its_window_but_the_tick_does_not(ev, monkeypatch):

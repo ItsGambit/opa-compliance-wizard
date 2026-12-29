@@ -964,21 +964,49 @@ def test_a_part_deadline_is_recorded_as_timed_out_and_the_scheduler_backs_off(ri
     assert len(started) == 1
 
 
-def test_the_banner_says_the_sync_is_timing_out_only_after_two_runs_in_a_row(rig, monkeypatch):  # noqa: F811
+class _LoadedSyncOkta(SyncOkta):
+    """SyncOkta that answers after a pause: a finishing run on a box that is busy with other test workers (tracker #199/#221)."""
+    def __init__(self, pause):
+        self.pause = pause
+
+    def get_system_log(self, **k):
+        time.sleep(self.pause)
+        return super().get_system_log(**k)
+
+    def get_system_log_page(self, path):
+        time.sleep(self.pause)
+        return super().get_system_log_page(path)
+
+
+# tracker #199/#221: this test failed once on Python 3.10 in the R5 mirror. The run that is meant to FINISH kept the 0.3 s test deadline; on a busy
+# box that run took 0.94 s (its job log: system_log_sync ms=940, outcome cancelled), hit the deadline, counted as a third timeout and the banner
+# stayed. The deadline is now put back to its shipped value before the finishing run; the 0.4 s pause reproduces the busy box on any machine.
+@pytest.mark.parametrize("pause", [0.0, 0.4])
+def test_the_banner_says_the_sync_is_timing_out_only_after_two_runs_in_a_row(rig, monkeypatch, pause):  # noqa: F811
     _slow_log(rig, monkeypatch)
+    shipped_deadline = rj.PART_DEADLINES_SECS["log"]
     monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", 0.3)
     monkeypatch.setattr(rj, "KILL_GRACE_SECS", 3)
-    rig.run(["log"], trigger="scheduled")
     texts = lambda: [a["text"] for a in oa.build_overview(rig.env)["attention"]]  # noqa: E731
     state = lambda: audit_store.get_sync_state(rig.env)  # noqa: E731
-    # tracker #208: this test failed once on Python 3.14 under the CI mirror's load; say what the state was, so the next failure explains itself
-    assert not [t for t in texts() if "timed out" in t], ("after one run", texts(), state())  # once is not yet a pattern
-    rig.run(["log"], trigger="scheduled")
+    steps = []
+
+    def run(label):
+        began = time.monotonic()
+        job = rig.run(["log"], trigger="scheduled")
+        steps.append((label, round(time.monotonic() - began, 3), job.part_state("log"), (state() or {}).get("last_sync_status")))
+        return job
+
+    # the step list (run, seconds, log part state, archive status) is in every failure message, so the next failure explains itself
+    run("first")
+    assert not [t for t in texts() if "timed out" in t], ("after one run", steps, texts(), state())  # once is not yet a pattern
+    run("second")
     banner = [t for t in texts() if "The System Log sync timed out 2 runs in a row" in t]
-    assert banner and "open an issue on the project's GitHub page" in banner[0] and "support" not in banner[0], ("after two runs", texts(), state())
-    rig.okta = SyncOkta()
-    rig.run(["log"], trigger="scheduled")  # a run that finishes ends the streak
-    assert not [t for t in texts() if "timed out" in t], ("after a finished run", texts(), state())
+    assert banner and "open an issue on the project's GitHub page" in banner[0] and "support" not in banner[0], ("after two runs", steps, texts(), state())
+    rig.okta = _LoadedSyncOkta(pause)
+    monkeypatch.setitem(rj.PART_DEADLINES_SECS, "log", shipped_deadline)  # a run that is meant to finish gets the shipped deadline, not the test's
+    run("finishing")  # a run that finishes ends the streak
+    assert not [t for t in texts() if "timed out" in t], ("after a finished run", steps, texts(), state())
 
 
 def test_a_manual_refresh_straight_after_a_stop_is_allowed_the_back_off_is_the_schedulers(rig, monkeypatch):  # noqa: F811

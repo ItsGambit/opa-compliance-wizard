@@ -73,8 +73,17 @@ DB_CAUSES = (
 JOBS = (
     "scheduled_refresh", "system_log_sync", "opa_scan", "okta_scan",
     "heatmap_rollup", "pruning", "evidence_package", "csv_import",
-    "update_check", "scheduled_upgrade", "integrity_check", "self_checks",
+    "update_check", "scheduled_upgrade", "integrity_check", "self_checks", "backup",
 )
+# Every job declares how often it runs (owner rule 2026-12-28; a test fails when one has no entry). An integer is the expected seconds between
+# runs; "setting" means the interval comes from a setting and the scheduler declares it at run time (obs_health.expect_job); "on_demand" means
+# a person or another job starts it. The backup job is 86,400 s while its schedule is on and on demand while it is off (5.72.0).
+JOB_INTERVALS = {
+    "scheduled_refresh": "setting", "system_log_sync": "on_demand", "opa_scan": "on_demand", "okta_scan": "on_demand",
+    "heatmap_rollup": "setting", "pruning": "setting", "evidence_package": "on_demand", "csv_import": "on_demand",
+    "update_check": "setting", "scheduled_upgrade": "on_demand", "integrity_check": "setting", "self_checks": "setting",
+    "backup": 86400,
+}
 
 # --- writer, storms, rotation (6.1, 6.2) -----------------------------------
 QUEUE_MAX = 10_000                     # bounded queue; full means drop and count
@@ -144,6 +153,20 @@ FIELDS = (
     FieldSpec("cause", "enum:cause", False, "error", "For an archive failure: why (missing, permission_denied, folder_not_writable, read_only_volume, out_of_files, disk_full, corrupt, locked, unknown)."),
     FieldSpec("repeat", "int", False, "storm", "Lines collapsed into this one."),
     FieldSpec("repeat_window_s", "int", False, "storm", "Window in seconds the repeat count covers."),
+    FieldSpec("trigger", "str", False, "job", "backup job lines: schedule or manual."),
+    FieldSpec("attempt", "int", False, "job", "backup job lines: 1 is the scheduled run, 2 to 4 are its retries."),
+    FieldSpec("step", "str", False, "job", "backup job lines: the step the job was at (a fixed word)."),
+    FieldSpec("errno", "int", False, "error", "The operating-system error number of an OSError, never its text."),
+    FieldSpec("bytes", "int", False, "job", "backup job lines: size of the file written."),
+    FieldSpec("keys_used", "int", False, "job", "backup job lines: keys the backup was encrypted to."),
+    FieldSpec("keys_listed", "int", False, "job", "backup job lines: keys in the key file."),
+    FieldSpec("started_at", "str", False, "job", "backup job lines: when the interrupted or stalled run started (UTC)."),
+    FieldSpec("minutes", "int", False, "job", "backup job lines: how long a stalled run has been going."),
+    FieldSpec("condition", "str", False, "alerts", "alert queue lines: the alert condition key."),
+    FieldSpec("fingerprint_prefix", "str", False, "job", "backup key lines: the first 16 characters of a key fingerprint."),
+    FieldSpec("backup_created_at", "str", False, "job", "restore.first_start: when the restored backup was made (UTC, shape-checked)."),
+    FieldSpec("source_ocw_version", "str", False, "job", "restore.first_start: the OCW version that made the restored backup (shape-checked)."),
+    FieldSpec("staging_removed", "int", False, "job", "restore.first_start: 1 when the staging folder was removed, else 0."),
     FieldSpec("pid", "int", False, "start", "Process id (start lines only)."),
     FieldSpec("ver", "str", False, "start", "App version (start lines only)."),
 )
@@ -197,6 +220,16 @@ EVENTS = {e.code: e for e in (
     # jobs
     _ev("job.started", "scheduler", ("INFO",), ("job",), False, "Job started."),
     _ev("job.finished", "scheduler", ("INFO", "WARN", "ERROR"), ("job", "outcome", "ms"), True, "Job finished."),
+    _ev("backup.job_crashed", "scheduler", ("ERROR",), ("step", "err"), True, "The backup job stopped on an unexpected error."),
+    _ev("backup.interrupted", "scheduler", ("WARN",), ("attempt",), True, "A backup was running when the service stopped."),
+    _ev("backup.stalled", "scheduler", ("WARN",), ("started_at", "minutes"), True, "A backup has been running far longer than usual."),
+    _ev("backup.rows_failed", "scheduler", ("ERROR",), ("step", "err"), True, "The backup health rows could not be built."),
+    _ev("backup.alert_queue_failed", "scheduler", ("ERROR",), ("condition", "err"), True, "A backup notice could not be queued."),
+    _ev("backup.cleaned", "scheduler", ("INFO",), ("count",), False, "Leftover backup work files were removed."),
+    _ev("backup.prune_failed", "scheduler", ("ERROR",), ("step", "err"), True, "Older backups could not be removed."),
+    _ev("backup.key_check_locked", "scheduler", ("WARN",), ("fingerprint_prefix", "attempts"), True, "A backup key check is locked."),
+    _ev("backup.folder_writable_again", "scheduler", ("INFO",), (), True, "The backup folder can be written again."),
+    _ev("restore.first_start", "lifecycle", ("INFO",), (), True, "This server started for the first time after a restore."),
     _ev("job.late", "scheduler", ("WARN",), ("job",), False, "A scheduled run is late."),
     _ev("scheduler.stalled", "scheduler", ("ERROR",), (), True, "The scheduler has stopped ticking."),
     _ev("sync.finished", "sync", ("INFO", "WARN", "ERROR"), ("job", "outcome", "ms", "rows"), True, "System Log sync finished."),
@@ -228,6 +261,15 @@ EVENTS = {e.code: e for e in (
     _ev("alerts.sent", "alerts", ("INFO",), ("outcome",), True, "Alert sent."),
     _ev("alerts.delivery_failed", "alerts", ("WARN", "ERROR"), ("outcome", "kind"), True, "Alert could not be delivered."),
     _ev("alerts.held_back", "alerts", ("WARN",), (), True, "Alerts held back by a limit."),
+    _ev("alerts.critical_dropped", "alerts", ("ERROR",), (), True, "A Critical alert message was dropped: the outbox is full."),
+    _ev("alerts.expired", "alerts", ("WARN",), (), True, "An alert message expired before delivery."),
+    _ev("alerts.thread_error", "alerts", ("ERROR",), ("outcome", "kind"), True, "The alert thread's pass failed."),
+    _ev("alerts.last_resort", "alerts", ("WARN", "ERROR"), ("outcome",), True, "The alert thread had stopped; a last-resort message was sent."),
+    _ev("alerts.last_resort_failed", "alerts", ("ERROR",), ("outcome",), True, "The last-resort message was not delivered."),
+    _ev("selfcheck.alert_thread_stopped", "selfcheck", ("ERROR",), (), True, "The alert thread has stopped."),
+    _ev("selfcheck.persist_failed", "selfcheck", ("WARN",), ("err",), False, "The self-check state file could not be written."),
+    _ev("selfcheck.job_declare_failed", "selfcheck", ("WARN",), ("err",), False, "A job's schedule could not be declared."),
+    _ev("selfcheck.job_note_failed", "selfcheck", ("WARN",), ("err",), False, "A job's result could not be recorded."),
     # config and log access
     _ev("config.changed", "config", ("INFO",), (), True, "Settings changed."),
     _ev("logs.viewed", "http", ("INFO",), ("actor_ref",), False, "An administrator viewed the logs."),

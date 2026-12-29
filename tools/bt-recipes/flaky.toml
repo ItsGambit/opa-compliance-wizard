@@ -17,6 +17,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do
 done
 python tools/flaky-summary.py flaky-summary.txt $files
 s=$?
+grep -h -B3 -A30 "^E  " "$BT_WORK"/flaky-*.log 2>/dev/null | head -300      # what the failing runs said, in the followed log (the logs stay in the work folder)
 [ "$bad" = 0 ] && exit $s
 echo "a pytest run did not finish normally (see the logs in the job's work folder)"
 exit 3

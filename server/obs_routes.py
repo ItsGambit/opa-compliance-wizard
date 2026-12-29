@@ -144,6 +144,12 @@ ROUTE_TABLE = (
     R("POST", "/api/storage/check", "admin", "5.69.0"),
     R("POST", "/api/storage/acknowledge", "admin", "5.69.0"),
     R("POST", "/api/storage/settings", "admin", "5.69.0"),
+    # --- 5.72.0: encrypted backups
+    R("GET", "/api/backups/status", "admin", "5.72.0"),
+    R("POST", "/api/backups/challenge", "admin", "5.72.0"),
+    R("POST", "/api/backups/confirm_key", "admin", "5.72.0"),
+    R("POST", "/api/backups/real_check", "admin", "5.72.0"),
+    R("POST", "/api/backups/settings", "admin", "5.72.0"),
     # --- 5.71.0: the report sheet, the zip, the framework groupings and the framework list
     R("GET", "/api/environments/:name/reports/:report/export.zip", "env", "5.71.0"),
     R("GET", "/api/environments/:name/reports/:report/production", "env", "5.71.0"),

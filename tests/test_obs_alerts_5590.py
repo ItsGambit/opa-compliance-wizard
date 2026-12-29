@@ -786,3 +786,40 @@ def test_the_monitors_own_items_feed_the_conditions(tmp_path, monkeypatch):
     mon.register_provider("alerting", rig.manager.alerting_items)
     mon._eval_alerting(clock())
     assert mon.system_health()["sections"][0]["key"] in ("process", "alerting")
+
+
+# ---------------------------------------------------------------------------------------------- 5.72.0 R1 M4: notify_direct
+DIGEST = "ab12" * 16
+BNAME = "ocw-backup-20260101T020000Z.tar.gz.age"
+
+
+def test_notify_direct_scrubs_but_keeps_exact_digests_and_backup_names(tmp_path):
+    r = Rig(tmp_path)
+    r.manager.notify_direct("Backup made: %s sha256 %s by admin@example.com in /srv/ocw/backups/secret token %s see https://x.example.com/p"
+                            % (BNAME, DIGEST, "Q" * 40), "Informational", "backup.made")
+    r.tick()
+    t = r.texts()[-1]
+    assert BNAME in t and DIGEST in t
+    assert "admin@example.com" not in t and "/srv/ocw" not in t and "Q" * 40 not in t and "https://" not in t
+    r.manager.notify_direct("digest %s and a near miss %s" % (DIGEST, DIGEST[:-1] + "gg" + "a" * 5), "Warning", "backup.keys_changed")
+    r.tick()
+    t = r.texts()[-1]
+    assert DIGEST in t and "gg" not in t                 # only an exact 64-hex digest comes back; the 70-character run is scrubbed as a token
+
+
+def test_notify_direct_respects_quiet_hours_and_caps_unless_exempt(tmp_path):
+    r = Rig(tmp_path)
+    r.clock.t = datetime(2026, 12, 1, 23, 0, tzinfo=timezone.utc).timestamp()
+    _quiet(r)
+    r.manager.notify_direct("Backup failed at 23:00 UTC: no space.", "Warning", "backup.failed", "no_space", caps=True)
+    assert r.posts == []                                  # held for quiet hours like any Warning
+    r.manager.notify_direct("Backup key added on the server by an administrator: " + DIGEST, "Critical", "backup.keys_changed", DIGEST, caps=False)
+    r.manager.notify_direct("Scheduled backups were turned off.", "Warning", "backup.schedule_off", "schedule", caps=False)
+    r.tick()
+    assert len(r.posts) == 2                              # exempt: sent in quiet hours
+    r2 = Rig(tmp_path / "b", settings={"max_per_hour": 1, "max_per_day": 5})
+    assert r2.manager.notify_direct("Backup failed once.", "Warning", "backup.failed", "a", caps=True)
+    assert r2.manager.notify_direct("Backup failed twice.", "Warning", "backup.failed", "b", caps=True) is False      # capped
+    assert r2.manager.notify_direct("Backup made", "Informational", "backup.made", "n", caps=False)                    # exempt from the cap
+    r2.tick()
+    assert len(r2.posts) == 2

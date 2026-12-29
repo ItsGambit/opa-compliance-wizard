@@ -378,23 +378,24 @@ class Logger:
 
     def _rebuild_scrub(self, now):
         self._scrub_refreshed = now
-        secrets, tenants = [], []
+        secrets, tenants, roots = [], [], []
         if self._scrub_sources is not None:
             try:
-                secrets, tenants = self._scrub_sources()
-                secrets, tenants = list(secrets), list(tenants)
+                got = self._scrub_sources()
+                secrets, tenants = list(got[0]), list(got[1])
+                roots = [(p, l) for p, l in (got[2] if len(got) > 2 else ())]       # 5.72.0: (absolute folder, label) pairs
             except Exception:
-                secrets, tenants = [], []
+                secrets, tenants, roots = [], [], []
         tenants = tenants + _tenant_snapshot()
         for k, v in os.environ.items():
             if ocw_scrub_sensitive(k) and len(v) >= 6:
                 secrets.append(v)
-        fingerprint = (frozenset(secrets), frozenset(tenants))
+        fingerprint = (frozenset(secrets), frozenset(tenants), frozenset(roots))
         if self.redactor is not None and fingerprint == self._scrub_fingerprint:
             return
         self._scrub_fingerprint = fingerprint
         salt = self.redactor.salt if self.redactor is not None else None
-        self.redactor = ocw_scrub.Redactor(salt=salt, secret_values=secrets, include_hosts=False, tenant_values=tenants)
+        self.redactor = ocw_scrub.Redactor(salt=salt, secret_values=secrets, include_hosts=False, tenant_values=tenants, path_roots=roots)
 
     def _record(self, now, level, component, event, msg, fields, correlation_id, scrub=True):
         if level == "SUCCESS":

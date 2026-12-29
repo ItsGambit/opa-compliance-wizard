@@ -129,7 +129,7 @@ def test_the_server_hands_the_log_every_secret_it_has_read_or_written(monkeypatc
     for field in ("key_secret", "okta_api_token", "webhook_url", "email_password"):
         engine.keyring_get("env-id", field)
     monkeypatch.setattr(serve, "NGINX_PROXY_SECRET", "proxy-secret-value-xyz")
-    secrets, _ = serve._log_scrub_sources()
+    secrets, _tenants, _roots = serve._log_scrub_sources()
     for s in REAL_SECRETS + ["proxy-secret-value-xyz"]:
         assert s in secrets
     engine.KNOWN_SECRET_VALUES.clear()

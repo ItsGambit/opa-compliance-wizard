@@ -114,7 +114,7 @@ OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 # file) matter only to a fresh install or migration; an existing server gets the root storage check through the updater's own refresh. No operator is needed.
 # (read by tools/release.py, not by this script)
 # shellcheck disable=SC2034
-OCW_INSTALL_SH_NO_OPERATOR_ACTION="c5cebccf71dd2e7b19c64578624dd1ebbacc07509fa624afa550614d952f1781"
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -369,7 +369,7 @@ uninstall_keep_data() {
   done
   # the managed service drop-in (5.59.0): our file goes, and the folder only when nothing else is in it (never an operator's own drop-in)
   for _u in $_ours; do
-    rm -f -- "$UNIT_DIR/$_u.service.d/50-ocw-managed.conf"
+    rm -f -- "$UNIT_DIR/$_u.service.d/50-ocw-managed.conf" "$UNIT_DIR/$_u.service.d/60-ocw-backup-destination.conf"
     rmdir -- "$UNIT_DIR/$_u.service.d" 2>/dev/null || true
     rm -f -- "$UNIT_DIR/$_u.service"
   done
