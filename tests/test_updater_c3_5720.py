@@ -325,6 +325,9 @@ def test_status_as_root_with_a_missing_inbox_still_says_so(m, capsys):
     ocw_cli.main(["status"], m.cfg(), m.host)
     out = capsys.readouterr().out
     assert "NOT READY" in out and "inbox MISSING" in out and "Some parts need root" not in out
+    ocw_cli.main(["status", "--json"], m.cfg(), m.host)
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["needs_root"] == [] and doc["updater"]["inbox_exists"] is False     # missing for root is False; None means "could not look"
 
 
 def test_status_files_version_is_current_after_an_apply_that_needed_no_refresh(m, capsys):
@@ -353,8 +356,12 @@ def test_status_says_when_the_files_are_older_than_the_code(m, capsys):
     cfgdoc = json.loads(path.read_text())
     cfgdoc["updater_files_version"] = "5.40.0"
     path.write_text(json.dumps(cfgdoc))
+    os.makedirs(m.opt / "updater" / "lib" / "v5.46.0", exist_ok=True)
+    os.symlink("lib/v5.46.0", m.opt / "updater" / "current")             # the installed updater code is release 5.46.0
     ocw_cli.main(["status"], m.cfg(), m.host)
-    assert "updater files 5.40.0" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "updater files 5.40.0" in out
+    assert "the units and the command were last changed in 5.40.0" in out and "(the code is release 5.46.0; " in out
 
 
 # ---- journal and bundle: no backup folder (F-H2) ---------------------------------------------------------------------------------------------

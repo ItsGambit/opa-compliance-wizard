@@ -270,7 +270,7 @@ def test_secret_shapes_are_found(rule, line):
     assert push_check.secrets_in(line) == [rule]
 
 
-@pytest.mark.parametrize("line", ["AGE-SECRET-KEY-PQ-1 is the start of the key line", "-----BEGIN PUBLIC KEY-----", "age1pq1" + "q" * 60])
+@pytest.mark.parametrize("line", ["AGE-SECRET-KEY-" + "PQ-1 is the start of the key line", "-----BEGIN PUBLIC KEY-----", "age1pq1" + "q" * 60])
 def test_public_and_partial_key_text_is_not_a_secret(line):
     assert push_check.secrets_in(line) == []
 

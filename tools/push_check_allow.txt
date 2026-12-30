@@ -2,7 +2,7 @@
 #     rule | path (a glob; COMMIT_MESSAGE for commit and tag messages, NAME for file, branch and tag names) | regular expression for the WHOLE matched value | reason
 # A reason is required. Only public or made-up values belong here: this file is public. Never add a value taken from a real tenant, server or person;
 # replace it with an example one instead. The private word list cannot be allowed from here.
-url-host | * | claude\.ai | session links in commit trailers
+url-host | COMMIT_MESSAGE | claude\.ai | session links in commit trailers
 url-host | * | (?:[\w-]+\.)*(?:github\.com|githubusercontent\.com|gitlab\.com) | public code hosting
 url-host | * | registry\.npmjs\.org | the public package registry, in lock files
 url-host | * | (?:www\.|devguide\.|docs\.)?python\.org | public Python documentation
@@ -19,8 +19,6 @@ ip-address | tools/push_check.py | (?:2000|fc00):: | the public IPv6 ranges the 
 ip-address | docs/hosting.md | 192\.168\.1\.10 | made-up example address in the hosting guide
 ip-address | server/serve.py | 192\.168\.1\.10 | made-up example origin in a comment
 okta-id | docs/hosting.md | 0oa1b2c3d4e5f6g7h8i9 | made-up client id in the hosting guide
-hex-token | server/install.sh | d507d458e598ab2468865e7399e4b0c24581fc5e40eefcb2ed6d165f3a90c3ad | pinned public check value for the installer's no-operator switch (as of 0db7277)
-hex-token | server/install.sh | b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6 | pinned public check value for the installer's no-operator switch (restated in the P4 round)
 hex-token | server/install.sh | 8c2ccd85727c32f95929f6b8d584f482a7d2ddbfab61d9955c7ecd7511ac4f99 | pinned public check value for the installer's no-operator switch (restated in the P4b round)
 home-path | server/install.sh | /home/\?\* | shell pattern that refuses system folders, not a path
 home-path | tests/test_r5_5720.py | /home/x | made-up folder in a test
@@ -37,8 +35,216 @@ home-path | CHANGELOG.md | C:\\Users\\Public`, | public Windows folder named in 
 base64-token | COMMIT_MESSAGE | ai/code/session_[A-Za-z0-9]{24} | the session link in a commit trailer
 okta-org | tests/test_review_fixes_5590.py | tenant1\.okta\.com | made-up org in a redaction test
 okta-id | tools/push_check_allow.txt | 0oa1b2c3d4e5f6g7h8i9 | the made-up id this file allows elsewhere
-hex-token | tools/push_check_allow.txt | [0-9a-f]{64,128} | the public values this file allows elsewhere
 home-path | tools/push_check_allow.txt | /home/x | the made-up folder this file allows elsewhere
 jwt | tests/test_refresh_job_5510.py | eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2lnbmF0dXJl | made-up token in a redaction test
 base64-token | tests/test_refresh_job_5510.py | Prod-DB-Admins-ReadOnly-Policy-2026-Q4-Rev3 | made-up policy name in a test
 base64-token | tools/push_check_allow.txt | Prod-DB-Admins-ReadOnly-Policy-2026-Q4-Rev3 | the made-up name this file allows elsewhere
+hex-token | SECURITY.md | 19e8c0c64fb5df88b977a6c2e9c90fcf7840803b96fcf5b3ee8c20e5a483d4c9 | the published release and standby key fingerprints, the release public key and the public key-check page (by design since 5.46.0)
+hex-token | SECURITY.md | 76a2d96a6b0faaad21196a08e926817fe08070b7ba717fbcd99eaffa624aeccf | the published release and standby key fingerprints, the release public key and the public key-check page (by design since 5.46.0)
+base64-token | SECURITY.md | RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr\+f7So4QAvmFg77qt3/Fcr2Ka | the published release and standby key fingerprints, the release public key and the public key-check page (by design since 5.46.0)
+host-name | SECURITY.md | apps\.ruchir\.pw | the published release and standby key fingerprints, the release public key and the public key-check page (by design since 5.46.0)
+owner-domain config #1 | SECURITY.md | apps\.ruchir\.pw | the published release and standby key fingerprints, the release public key and the public key-check page (by design since 5.46.0)
+hex-token | docs/evidence-package-format.md | a37dfdb0ca8b86f92b3322a15a37d1c777dbd798d31e9701257cc95a0641d650 | worked example digests of made-up events in the package format guide
+hex-token | docs/evidence-package-format.md | cabc4b097a719c13fd5cf69695cc4fa5f198830dd6c7e8cf95205e5172352a8b | worked example digests of made-up events in the package format guide
+home-path | docs/features.md | C:\\Users\\Public`, | public Windows folder named in the features guide
+okta-id | docs/install-server.md | 0oa1b2c3d4e5f6g7h8i9 | made-up client id in the install guide
+base64-token | docs/verifying-releases.md | RWQZ6MDGT7XfiNw30FMcGZ/sL1IZFaHr\+f7So4QAvmFg77qt3/Fcr2Ka | the published release public key and the public key-check page (by design)
+host-name | docs/verifying-releases.md | apps\.ruchir\.pw | the published release public key and the public key-check page (by design)
+owner-domain config #1 | docs/verifying-releases.md | apps\.ruchir\.pw | the published release public key and the public key-check page (by design)
+base64-token | frontend/dist/assets/index-BERWfEmx.js | assets/addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | content-hashed bundle file names of this build (change with every build)
+base64-token | frontend/dist/assets/index-BERWfEmx.js | assets/addon\-folder\-builder\-FolderBuilderPage\-DhHyMII3 | content-hashed bundle file names of this build (change with every build)
+base64-token | frontend/dist/assets/index-BERWfEmx.js | assets/addon\-folder\-builder\-UnlockBar\-Dar46YxK | content-hashed bundle file names of this build (change with every build)
+base64-token | frontend/dist/assets/index-BERWfEmx.js | /addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | content-hashed bundle file names of this build (change with every build)
+object-id | frontend/src/App.usersRoute.test.tsx | 7c1b2e90\-33aa\-4f5d\-8a61\-0d2f9b7c4e11 | made-up ids or addresses in a frontend test
+ip-address | frontend/src/components/ResourcesTab.test.tsx | 10\.0\.0\.1 | made-up ids or addresses in a frontend test
+object-id | frontend/src/components/explorer/explorer.test.tsx | 2b7e1c40\-5a9d\-4f3e\-8b21\-7c0d9e6f1a23 | made-up ids or addresses in a frontend test
+object-id | frontend/src/components/explorer/explorer.test.tsx | 6f1a9c3d\-2e8b\-4d57\-a0c4\-3b9e7d2f5e61 | made-up ids or addresses in a frontend test
+object-id | frontend/src/components/explorer/page/ResourcePage.test.tsx | 7c1b2e90\-33aa\-4f5d\-8a61\-0d2f9b7c4e11 | made-up ids or addresses in a frontend test
+object-id | frontend/src/components/explorer/page/ResourcePage.test.tsx | 2d9f60aa\-1b34\-4c5e\-9e77\-8a0c3b5d6f22 | made-up ids or addresses in a frontend test
+object-id | frontend/src/utils/resourcePageState.test.ts | 7c1b2e90\-33aa\-4f5d\-8a61\-0d2f9b7c4e11 | made-up ids or addresses in a frontend test
+object-id | frontend/src/utils/resourcePageState.test.ts | 2d9f60aa\-1b34\-4c5e\-9e77\-8a0c3b5d6f22 | made-up ids or addresses in a frontend test
+object-id | frontend/src/utils/route.users.test.ts | 0f6d3c1e\-5a7b\-4c88\-9d21\-3b6a8e4f1c02 | made-up ids or addresses in a frontend test
+object-id | frontend/src/utils/route.users.test.ts | 7c1b2e90\-33aa\-4f5d\-8a61\-0d2f9b7c4e11 | made-up ids or addresses in a frontend test
+ip-address | server/auth_gate.py | 192\.168\.1\.10 | made-up example address in a comment
+ip-address | server/obs_outbound.py | 2002:7f00:1:: | special-purpose IPv6 ranges and the public cloud metadata address the outbound guard refuses
+ip-address | server/obs_outbound.py | fd00:ec2::254 | special-purpose IPv6 ranges and the public cloud metadata address the outbound guard refuses
+ip-address | server/obs_outbound.py | 2002:: | special-purpose IPv6 ranges and the public cloud metadata address the outbound guard refuses
+ip-address | server/obs_outbound.py | 2001:0:: | special-purpose IPv6 ranges and the public cloud metadata address the outbound guard refuses
+base64-token | server/release_keys.json | 3DfQUxwZn\+wvUhkVoev5/tKjhAC\+YWDvuq3f8VyvYpo= | the public release keys
+base64-token | server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc8fFWXZ4ODNSbGdkCY\+r91pKjsmzupU5m8KMYBGfABma0HXh947QH76YuBYaPfS8Vx6LqOVrkbfgXhWK4k2zsA== | the public release keys
+hex-token | server/updater/root/ocw_crypto.py | 3059301306072a8648ce3d020106082a8648ce3d030107034200 | the public key-encoding prefix for P-256 keys (a constant of the standard)
+hex-token | tests/data/iso_title_hashes.txt | 0a149844a7c9f4cff948bf39833fcc5429ce2325e43d6b3873a22a76e956e470 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 132115fd42f558dc7c06cd6fcd06d30816fa845b075a1cf5f8fae4fb1527f9ac | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 1996849612333b13e139a7f5b48e00fedcd30d70a9d8b4774438793c3c0da717 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 53c7a87059a352e34603df00e3e5b79210e06d6f40d19a0575c03539f6fd7919 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 64bb17443f5a9dfb43e9ee1b16379ddf06abfbc1b2fc6d9992382dbf56e69bd6 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 7be96c1162c0c7bc643053b3c7b9fe0e49092717ec73e1ddcb842c6b3b95a932 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | ad4b0d58e0291133984f48769909df85a69334719898dcc8b500115c07df2d71 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | ae9c4ce6834096fd54a13dec364ce34c293c82eedd12ec4cbe09c74e43c307e3 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | aff2e8583531c54b17af610ffccac059872a5ae1cb8e12d7445c59275c19d173 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | bce56360af562bf49ee3fb696770ecb7ff5b987a61802e67060ca68c80020ca8 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 12ea12eace7d655f471ce55e34f89b1b77a3d9d05a445ca82877dd2235beaa51 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 14a2326b6bb54f4045dad6bee6f667f64f143e354a6aa77f4bdb5f6ed19ca167 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 5b56570fc818acea65eb7a740b4c95bbf7ebc5fb83f2f016924d10cacfae5dff | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 689f6a627384c7dcb2dcc1487e540223e77bdf9dcd0d8be8a326eda65b0ce9a4 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | 6a934b45144e3758911efa29ed68fb2d420fa7bd568739cdcda9251fa9609b1e | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | a0561fd649cdb6baa784055f051bad796ea0afef17fca38219549deeba4e8c1a | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | b7d64a9221007dfd5390f7df6cd5b8f3ea4f82faa1237141e35ebf161f5511a1 | digests of the public ISO 27001 control titles (test data)
+hex-token | tests/data/iso_title_hashes.txt | b9d90628453938c578c7f826de5e5bd2bcac29e10c5526888384ba74fcea563e | digests of the public ISO 27001 control titles (test data)
+base64-token | tests/fixtures/minisign_real/legacy.txt.minisig | RWQNXvFK1g8VjMY8V9F4vH8FLZiXOlXExmp028R1JyYcnsydsupY/1HCWrP4vzhpLcjqWSnM6fo9SoZxclKUlB3TK0w//eA3vwY= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/legacy.txt.minisig | FFMDlKc\+6SmyuzHot9D4GB8tPuRjeQyPxjpohM5T7LmIVl4fo6T4TvO14WKbo\+\+1TOQfZ\+XxYhCLHy3\+j3DPDw== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz.minisig | RURAiWiRLrgzu4b9nwEmF/sAG1Jurom3XCM/g4KSr2r3Ww0vZgi81KGnsDfWtGGXXS0xajzXFq6Hsw33iG3Tu7FZUCa6QBBMlwA= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz.minisig | AGa6R57\+1I4eT5mjCSzr0YsyBr9oPjAw\+I/aiB7qhEwS1flOMBPx5Ke6Zx3I4/OiFrAeDRCwYqrvYR0dNfb0BQ== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz.minisig | RUQNXvFK1g8VjBPjnhpIGpWe6KN/mTDHlPbmIIlKmtdXnqp88D8zNOx4y9ljCqwjcALbCKsm2ARQikXWLJyzuR0I\+FWpjgsxewY= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz.minisig | 1kZcasLVPuhG0F0gDuxcYAi9dMs9C0A1ihRSBFoXuh4mM4BYJnGxgRnzRQPICxvfI8C7eKt\+P0do2foeEeM5AQ== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz.minisig | RUQNXvFK1g8VjAA2bVZ7wTLR/09xfeb/qhhC7LKW7PWJ0gkcYfnmlrnTxl1O7oUTMc1VqePnb3CfdRY3GRYP2ItPNMjxV0kGPwM= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz.minisig | 6hCayMtALH4mUgNnxYeAAmMbGJ8qObw\+8k6/jxgcwBJjT5UkOBwjjS1dJ/0SQp6UnIhbWFv7JVzIGc9PcWJLAw== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/primary.pub | RWQNXvFK1g8VjPaObonNa2Y59zCS82XmlIoxfYLofjG8NiIYaqWKE3lK | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.next.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVABswqbDGZtatNmVnlJWUjT0eSemispb1zguTN/r5qGNLRkAnXI5Ukr4Eogf/7xGKNMJ7FV7kpDHNB16xxrq6g== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.next.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.next.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/release_keys.next.json | A89U/Eq0SkI4X2yaShV5uiGaarFhqj8KQPYt6W3iQNI= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/revocation.json | eyJhZGRfa2V5cyI6W3siYWxnIjoiZWQyNTUxOS1taW5pc2lnbiIsImtleV9pZCI6IkJCMzNCODJFOTE2ODg5NDAiLCJwdWJsaWNfa2V5IjoiQTg5VS9FcTBTa0k0WDJ5YVNoVjV1aUdhYXJGaHFqOEtRUFl0NlczaVFOST0iLCJyb2xlIjoicmVsZWFzZSIsInNpbmNlIjoiNS40Ni4wIiwic3RhdHVzIjoiYWN0aXZlIn0seyJhbGciOiJlczI1NiIsImtleV9pZCI6IjJFQzAxQkFBMzlGMDhFNzIiLCJwdWJsaWNfa2V5IjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFVkFCc3dxYkRHWnRhdE5tVm5sSldValQwZVNlbWlzcGIxemd1VE4vcjVxR05MUmtBblhJNVVrcjRFb2dmLzd4R0tOTUo3RlY3a3BESE5CMTZ4eHJxNmc9PSIsInJvbGUiOiJzdGFuZGJ5Iiwic2luY2UiOiI1LjQ2LjAiLCJzdGF0dXMiOiJhY3RpdmUifV0sImFkdmlzb3J5X3VybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vYWR2aXNvcnkvdGVzdCIsImlzc3VlZF9hdCI6IjIwMjYtMDMtMDFUMDA6MDA6MDBaIiwicmVhc29uIjoidGVzdDogcmVsZWFzZSBrZXkgZXhwb3NlZCIsInJldm9rZSI6W3sia2V5X2lkIjoiOEMxNTBGRDY0QUYxNUUwRCIsImxhc3RfZ29vZF92ZXJzaW9uIjoiOS45LjkifSwiNjEwOTc5MDY2MTA0OURFNyJdLCJzZXJpYWwiOjF9 | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/revocation.json | UMQJTOhHd6kADgYP\-JLn6TRQ6k\-BYShSmm_4Gmx6ep51eky8Ljbhv17seBAI4n1XP06zxQv7rmib4QkCU68acw | throwaway test keys and signatures made for the release-verify tests
+hex-token | tests/fixtures/naming/expander_cases.json | e07f25720ef91e975549a548bd4d4512 | made by the seeded generator in tests/test_expander_fixture_5680.py
+home-path | tests/integration/updater-vm.sh | /home/ocwvm | the throwaway account of the VM integration test
+email | tests/test_auth_gate.py | a@b\.com | made-up address in a test
+email | tests/test_auth_gate.py | example\.oktapreview\.com@evil\.com | made-up address in a test
+home-path | tests/test_ci_mirror_parity.py | /home/u | made-up home folder in a test
+ip-address | tests/test_drill_gaps_5590.py | 10\.1\.2\.3 | documentation, private-range or well-known public addresses used as test input
+hex-token | tests/test_frozen_files_5_53.py | 3d6ded683d969f64034b8eb9a68c42bf7584b59e22abd5bb32cf6f03f850ac58 | digests of files of earlier public releases
+hex-token | tests/test_frozen_files_5_53.py | 22b2868abe12e61947ec71420d74bee390815f320c4d47a0991c2ca7f61d604f | digests of files of earlier public releases
+hex-token | tests/test_frozen_files_5_53.py | 73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198 | digests of files of earlier public releases
+hex-token | tests/test_frozen_files_5_53.py | d9d689668900fc18742cd5ce3be571445f22d4a8e6fb601ffbfa233a60b893d9 | digests of files of earlier public releases
+hex-token | tests/test_frozen_files_5_53.py | e4cc2741a10f66539bf9033b4a38b2d32d26952d5141caf110108d1d5251ceca | digests of files of earlier public releases
+hex-token | tests/test_frozen_files_5_53.py | 62f2e4deaaeb6a59a4b9e11ebd822302ffb04a5958d99e80110facb650c3fad3 | digests of files of earlier public releases
+home-path | tests/test_gate_config.py | /home/app | made-up home folder in a test
+home-path | tests/test_host_status.py | /home/app | made-up home folder in a test
+home-path | tests/test_install_fresh.py | /home/someone | made-up home folder in a test
+home-path | tests/test_install_sh.py | /home/app | made-up home folder in a test
+ip-address | tests/test_install_sh.py | 10\.0\.0\.5 | documentation, private-range or well-known public addresses used as test input
+home-path | tests/test_integration_5590.py | /home/someone | made-up home folder in a test
+home-path | tests/test_integration_5590.py | /Users/someone | made-up home folder in a test
+home-path | tests/test_log_flush_and_paths_5582.py | /home/seededaccount | made-up home folder in a test
+home-path | tests/test_log_flush_and_paths_5582.py | /Users/seededaccount | made-up home folder in a test
+ip-address | tests/test_nginx_second_site.py | 192\.168\.1\.5 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_nginx_second_site.py | 10\.0\.0\.1 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | fd00:ec2::254 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 2002:7f00:1:: | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 2001:0:4136:e378:8000:63bf:80ff:fffe | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 10\.1\.2\.3 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 172\.16\.0\.9 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 192\.168\.1\.20 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 8\.8\.8\.8 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 2606:4700::1111 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | fd12:3456::1 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 10\.0\.0\.5 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 10\.1\.1\.1 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_obs_outbound_5590.py | 10\.0\.0\.9 | documentation, private-range or well-known public addresses used as test input
+home-path | tests/test_observability_contracts.py | /home/x | made-up home folder in a test
+jwt | tests/test_ocwlog_5590.py | eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJtYXJrZXIifQ\.c2lnbmF0dXJlbWFya2Vy | made-up token in a redaction test
+hex-token | tests/test_ocwlog_5590.py | a1b2c3d4e5f60718293a4b5c6d7e8f9001122334 | made-up value in a redaction test
+ip-address | tests/test_okta_oidc_5640.py | 10\.0\.0\.5 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_okta_oidc_5640.py | 93\.184\.216\.34 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_okta_oidc_5640.py | 192\.168\.1\.9 | documentation, private-range or well-known public addresses used as test input
+ip-address | tests/test_okta_oidc_5640.py | 10\.0\.0\.1 | documentation, private-range or well-known public addresses used as test input
+okta-org | tests/test_okta_oidc_5640.py | other\.okta\.com | made-up org in a test
+jwt | tests/test_opa_model_cache_5510.py | eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2lnbmF0dXJl | made-up token in a redaction test
+base64-token | tests/test_opa_model_cache_5510.py | Zq8vK2mXp9LrT4wYb7NcD1fHj6GsA3eUi5OoV0xRn2Qk8MtB | made-up names and token in a test (the account number is the documentation example)
+slack-token | tests/test_opa_model_cache_5510.py | xoxb\-1234567890abcdef | made-up token in a redaction test
+base64-token | tests/test_opa_model_cache_5510.py | Prod\-DB\-Admins\-ReadOnly\-Policy\-2026\-Q4\-Rev3 | made-up names and token in a test (the account number is the documentation example)
+base64-token | tests/test_opa_model_cache_5510.py | ProdDbAdminsReadOnlyPolicy2026Q4Rev3Backup01 | made-up names and token in a test (the account number is the documentation example)
+base64-token | tests/test_opa_model_cache_5510.py | arn\-aws\-iam\-123456789012\-role\-ProdAdminRole\-Q4 | made-up names and token in a test (the account number is the documentation example)
+base64-token | tests/test_opa_model_cache_5510.py | Marketing\-Team\-Shared\-Database\-Readers\-Group\-2026 | made-up names and token in a test (the account number is the documentation example)
+base64-token | tests/test_opa_model_cache_5510.py | Platform\-Engineering\-Break\-Glass\-Access\-Production\-2026 | made-up names and token in a test (the account number is the documentation example)
+base64-token | tests/test_release_verify.py | RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 | a throwaway test public key
+email | tests/test_report_truncation.py | actor@x\.com | made-up address in a test
+base64-token | tests/test_root_addon_5620.py | ui/assets/addon\-folder\-builder\-FolderBuilderPage\-abc123 | made-up bundle file name in a test
+jwt | tests/test_selector_naming_r1.py | eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ1c2VyIn0\.abcdefghijklmnop | made-up token in a redaction test
+jwt | tests/test_updater_bundle_redaction.py | eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiIwMHUxYWJjIn0\.c2lnbmF0dXJlLXZhbHVlLWhlcmU | made-up token in a redaction test
+hex-token | tests/test_updater_files_pinned_5600.py | 22b2868abe12e61947ec71420d74bee390815f320c4d47a0991c2ca7f61d604f | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | 6d1b02729edbe6f621f1d932d216fee3a1fed9b9b317e21ff0b8adec8469c04b | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | 73e2494ed968d451c9650e021ed456b5e29b063ca4dfdb1de62838fb26c5c198 | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | 48403a8e03b106725354a229ec923e0d8e6fe7ed1994c3f911f0ef930760f168 | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | efc7c6c83ea8be112a7925bc5de5ce677ae1dcd0a48ce27448b8989213567f42 | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | d9d689668900fc18742cd5ce3be571445f22d4a8e6fb601ffbfa233a60b893d9 | digests of files of earlier public releases
+hex-token | tests/test_updater_files_pinned_5600.py | c5028235f4f52d98fd27181585f08b3582b2cee78c20e89b7060b6acce407e24 | digests of files of earlier public releases
+ip-address | tests/test_updater_refresh_step3.py | 10\.0\.0\.0 | documentation, private-range or well-known public addresses used as test input
+okta-org | tests/test_url_redirect_safety.py | real\-tenant\.okta\.com | made-up org in a test
+hex-token | tests/test_verify_evidence_package.py | a37dfdb0ca8b86f92b3322a15a37d1c777dbd798d31e9701257cc95a0641d650 | digests of made-up test data (one is the digest of empty input)
+hex-token | tests/test_verify_evidence_package.py | cabc4b097a719c13fd5cf69695cc4fa5f198830dd6c7e8cf95205e5172352a8b | digests of made-up test data (one is the digest of empty input)
+hex-token | tests/test_verify_evidence_package.py | 89a18423836d2fb441ae349b0595e19653eccf647cff22640e8dc02a62a20364 | digests of made-up test data (one is the digest of empty input)
+hex-token | tests/test_verify_evidence_package.py | 8d3f182a04c6d2bcb51a2e6f0201039af53aa777c6aa18236b3c6eae53083b44 | digests of made-up test data (one is the digest of empty input)
+hex-token | tests/test_verify_evidence_package.py | f1b33e75efc68df57cd57fa928cd151ceb87d6f76b016bf64b73f87478040c98 | digests of made-up test data (one is the digest of empty input)
+hex-token | tests/test_verify_evidence_package.py | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 | digests of made-up test data (one is the digest of empty input)
+base64-token | manifest.json | ui/assets/addon\-folder\-builder\-FolderBuilderPage\-DhHyMII3 | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | manifest.json | ui/assets/addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | manifest.json | ui/assets/addon\-folder\-builder\-UnlockBar\-Dar46YxK | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | ui/assets/addon-folder-builder-FolderBuilderPage-DhHyMII3.js | ui/assets/addon\-folder\-builder\-FolderBuilderPage\-DhHyMII3 | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | ui/assets/addon-folder-builder-FolderBuilderPage-DhHyMII3.js | /addon\-folder\-builder\-UnlockBar\-Dar46YxK | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | ui/assets/addon-folder-builder-FolderBuilderSettings-CsyrxKUb.js | /addon\-folder\-builder\-UnlockBar\-Dar46YxK | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | ui/assets/addon-folder-builder-GroupRemove-KS_qtZ2g.js | ui/assets/addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | content-hashed add-on bundle file names of this build (change with every build)
+base64-token | ui/assets/addon-folder-builder-UnlockBar-Dar46YxK.js | ui/assets/addon\-folder\-builder\-UnlockBar\-Dar46YxK | content-hashed add-on bundle file names of this build (change with every build)
+hex-token | get-ocw.sh | 3059301306072a8648ce3d020106082a8648ce3d030107034200 | the pinned public release keys and the public key-encoding prefix in the one-line installer
+base64-token | get-ocw.sh | 3DfQUxwZn\+wvUhkVoev5/tKjhAC\+YWDvuq3f8VyvYpo= | the pinned public release keys and the public key-encoding prefix in the one-line installer
+base64-token | get-ocw.sh | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc8fFWXZ4ODNSbGdkCY\+r91pKjsmzupU5m8KMYBGfABma0HXh947QH76YuBYaPfS8Vx6LqOVrkbfgXhWK4k2zsA== | the pinned public release keys and the public key-encoding prefix in the one-line installer
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz!server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVABswqbDGZtatNmVnlJWUjT0eSemispb1zguTN/r5qGNLRkAnXI5Ukr4Eogf/7xGKNMJ7FV7kpDHNB16xxrq6g== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz!server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz!server/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.10.tar.gz!server/release_keys.json | A89U/Eq0SkI4X2yaShV5uiGaarFhqj8KQPYt6W3iQNI= | throwaway test keys and signatures made for the release-verify tests
+hex-token | tests/fixtures/package_5700/package.zip!README-FOR-AUDITORS.txt | c551db3ae256ce6b3767528d747a74b15dcff09e4009e7facc3060481904a04a | digests inside a made-up evidence package fixture
+hex-token | tests/fixtures/package_5700/package.zip!cover-sheet.html | c551db3ae256ce6b3767528d747a74b15dcff09e4009e7facc3060481904a04a | digests inside a made-up evidence package fixture
+hex-token | tests/fixtures/package_5700/package.zip!chain/seals.ndjson | 11714d217f258ead4b595b38b0edf56da9f87371d9713e2d25a73aadc5cfe7b3 | digests inside a made-up evidence package fixture
+hex-token | tests/fixtures/package_5700/package.zip!chain/seals.ndjson | b9e2b6aeaf24bb8cfabcd3d843b7918bfaa1a54b568a0aed24d1fce3a1783931 | digests inside a made-up evidence package fixture
+hex-token | tests/fixtures/package_5700/package.zip!completeness.json | c551db3ae256ce6b3767528d747a74b15dcff09e4009e7facc3060481904a04a | digests inside a made-up evidence package fixture
+hex-token | tests/fixtures/package_5700/package.zip!package-manifest.json | c551db3ae256ce6b3767528d747a74b15dcff09e4009e7facc3060481904a04a | digests inside a made-up evidence package fixture
+hex-token | tools/push_check_allow.txt | 8c2ccd85727c32f95929f6b8d584f482a7d2ddbfab61d9955c7ecd7511ac4f99 | a value this file allows on its line 22 (for server/install.sh)
+hex-token | tools/push_check_allow.txt | d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a | a value this file allows on its line 29 (for tests/test_updater_root.py)
+hex-token | tools/push_check_allow.txt | e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b | a value this file allows on its line 29 (for tests/test_updater_root.py)
+hex-token | tools/push_check_allow.txt | 19e8c0c64fb5df88b977a6c2e9c90fcf7840803b96fcf5b3ee8c20e5a483d4c9 | a value this file allows on its line 42 (for SECURITY.md)
+hex-token | tools/push_check_allow.txt | 76a2d96a6b0faaad21196a08e926817fe08070b7ba717fbcd99eaffa624aeccf | a value this file allows on its line 43 (for SECURITY.md)
+ip-address | tools/push_check_allow.txt | 2002:7f00:1:: | a value this file allows on its line 69 (for server/obs_outbound.py)
+ip-address | tools/push_check_allow.txt | fd00:ec2::254 | a value this file allows on its line 70 (for server/obs_outbound.py)
+ip-address | tools/push_check_allow.txt | 2002:: | a value this file allows on its line 71 (for server/obs_outbound.py)
+ip-address | tools/push_check_allow.txt | 2001:0:: | a value this file allows on its line 72 (for server/obs_outbound.py)
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc8fFWXZ4ODNSbGdkCY | a value this file allows on its line 74 (for server/release_keys.json)
+base64-token | tools/push_check_allow.txt | \+r91pKjsmzupU5m8KMYBGfABma0HXh947QH76YuBYaPfS8Vx6LqOVrkbfgXhWK4k2zsA== | a value this file allows on its line 74 (for server/release_keys.json)
+hex-token | tools/push_check_allow.txt | 3059301306072a8648ce3d020106082a8648ce3d030107034200 | a value this file allows on its line 75 (for server/updater/root/ocw_crypto.py)
+base64-token | tools/push_check_allow.txt | RWQNXvFK1g8VjMY8V9F4vH8FLZiXOlXExmp028R1JyYcnsydsupY/1HCWrP4vzhpLcjqWSnM6fo9SoZxclKUlB3TK0w//eA3vwY= | a value this file allows on its line 94 (for tests/fixtures/minisign_real/legacy.txt.minisig)
+base64-token | tools/push_check_allow.txt | \+6SmyuzHot9D4GB8tPuRjeQyPxjpohM5T7LmIVl4fo6T4TvO14WKbo | a value this file allows on its line 95 (for tests/fixtures/minisign_real/legacy.txt.minisig)
+base64-token | tools/push_check_allow.txt | RURAiWiRLrgzu4b9nwEmF/sAG1Jurom3XCM/g4KSr2r3Ww0vZgi81KGnsDfWtGGXXS0xajzXFq6Hsw33iG3Tu7FZUCa6QBBMlwA= | a value this file allows on its line 96 (for tests/fixtures/minisign_real/ocw-9.9.10.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | \+I/aiB7qhEwS1flOMBPx5Ke6Zx3I4/OiFrAeDRCwYqrvYR0dNfb0BQ== | a value this file allows on its line 97 (for tests/fixtures/minisign_real/ocw-9.9.10.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | RUQNXvFK1g8VjBPjnhpIGpWe6KN/mTDHlPbmIIlKmtdXnqp88D8zNOx4y9ljCqwjcALbCKsm2ARQikXWLJyzuR0I | a value this file allows on its line 98 (for tests/fixtures/minisign_real/ocw-9.9.11.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | 1kZcasLVPuhG0F0gDuxcYAi9dMs9C0A1ihRSBFoXuh4mM4BYJnGxgRnzRQPICxvfI8C7eKt | a value this file allows on its line 99 (for tests/fixtures/minisign_real/ocw-9.9.11.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | RUQNXvFK1g8VjAA2bVZ7wTLR/09xfeb/qhhC7LKW7PWJ0gkcYfnmlrnTxl1O7oUTMc1VqePnb3CfdRY3GRYP2ItPNMjxV0kGPwM= | a value this file allows on its line 100 (for tests/fixtures/minisign_real/ocw-9.9.9.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | \+8k6/jxgcwBJjT5UkOBwjjS1dJ/0SQp6UnIhbWFv7JVzIGc9PcWJLAw== | a value this file allows on its line 101 (for tests/fixtures/minisign_real/ocw-9.9.9.tar.gz.minisig)
+base64-token | tools/push_check_allow.txt | RWQNXvFK1g8VjPaObonNa2Y59zCS82XmlIoxfYLofjG8NiIYaqWKE3lK | a value this file allows on its line 102 (for tests/fixtures/minisign_real/primary.pub)
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | a value this file allows on its line 103 (for tests/fixtures/minisign_real/release_keys.json)
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVABswqbDGZtatNmVnlJWUjT0eSemispb1zguTN/r5qGNLRkAnXI5Ukr4Eogf/7xGKNMJ7FV7kpDHNB16xxrq6g== | a value this file allows on its line 105 (for tests/fixtures/minisign_real/release_keys.next.json)
+base64-token | tools/push_check_allow.txt | A89U/Eq0SkI4X2yaShV5uiGaarFhqj8KQPYt6W3iQNI= | a value this file allows on its line 108 (for tests/fixtures/minisign_real/release_keys.next.json)
+base64-token | tools/push_check_allow.txt | eyJhZGRfa2V5cyI6W3siYWxnIjoiZWQyNTUxOS1taW5pc2lnbiIsImtleV9pZCI6IkJCMzNCODJFOTE2ODg5NDAiLCJwdWJsaWNfa2V5IjoiQTg5VS9FcTBTa0k0WDJ5YVNoVjV1aUdhYXJGaHFqOEtRUFl0NlczaVFOST0iLCJyb2xlIjoicmVsZWFzZSIsInNpbmNlIjoiNS40Ni4wIiwic3RhdHVzIjoiYWN0aXZlIn0seyJhbGciOiJlczI1NiIsImtleV9pZCI6IjJFQzAxQkFBMzlGMDhFNzIiLCJwdWJsaWNfa2V5IjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFVkFCc3dxYkRHWnRhdE5tVm5sSldValQwZVNlbWlzcGIxemd1VE4vcjVxR05MUmtBblhJNVVrcjRFb2dmLzd4R0tOTUo3RlY3a3BESE5CMTZ4eHJxNmc9PSIsInJvbGUiOiJzdGFuZGJ5Iiwic2luY2UiOiI1LjQ2LjAiLCJzdGF0dXMiOiJhY3RpdmUifV0sImFkdmlzb3J5X3VybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vYWR2aXNvcnkvdGVzdCIsImlzc3VlZF9hdCI6IjIwMjYtMDMtMDFUMDA6MDA6MDBaIiwicmVhc29uIjoidGVzdDogcmVsZWFzZSBrZXkgZXhwb3NlZCIsInJldm9rZSI6W3sia2V5X2lkIjoiOEMxNTBGRDY0QUYxNUUwRCIsImxhc3RfZ29vZF92ZXJzaW9uIjoiOS45LjkifSwiNjEwOTc5MDY2MTA0OURFNyJdLCJzZXJpYWwiOjF9 | a value this file allows on its line 109 (for tests/fixtures/minisign_real/revocation.json)
+base64-token | tools/push_check_allow.txt | \-BYShSmm_4Gmx6ep51eky8Ljbhv17seBAI4n1XP06zxQv7rmib4QkCU68acw | a value this file allows on its line 110 (for tests/fixtures/minisign_real/revocation.json)
+hex-token | tools/push_check_allow.txt | e07f25720ef91e975549a548bd4d4512 | a value this file allows on its line 111 (for tests/fixtures/naming/expander_cases.json)
+home-path | tools/push_check_allow.txt | /home/ocwvm | a value this file allows on its line 112 (for tests/integration/updater-vm.sh)
+home-path | tools/push_check_allow.txt | /home/u | a value this file allows on its line 115 (for tests/test_ci_mirror_parity.py)
+home-path | tools/push_check_allow.txt | /home/app | a value this file allows on its line 123 (for tests/test_gate_config.py)
+home-path | tools/push_check_allow.txt | /home/someone | a value this file allows on its line 125 (for tests/test_install_fresh.py)
+home-path | tools/push_check_allow.txt | /Users/someone | a value this file allows on its line 129 (for tests/test_integration_5590.py)
+home-path | tools/push_check_allow.txt | /home/seededaccount | a value this file allows on its line 130 (for tests/test_log_flush_and_paths_5582.py)
+home-path | tools/push_check_allow.txt | /Users/seededaccount | a value this file allows on its line 131 (for tests/test_log_flush_and_paths_5582.py)
+ip-address | tools/push_check_allow.txt | 2001:0:4136:e378:8000:63bf:80ff:fffe | a value this file allows on its line 136 (for tests/test_obs_outbound_5590.py)
+ip-address | tools/push_check_allow.txt | 2606:4700::1111 | a value this file allows on its line 141 (for tests/test_obs_outbound_5590.py)
+ip-address | tools/push_check_allow.txt | fd12:3456::1 | a value this file allows on its line 142 (for tests/test_obs_outbound_5590.py)
+hex-token | tools/push_check_allow.txt | a1b2c3d4e5f60718293a4b5c6d7e8f9001122334 | a value this file allows on its line 148 (for tests/test_ocwlog_5590.py)
+base64-token | tools/push_check_allow.txt | Zq8vK2mXp9LrT4wYb7NcD1fHj6GsA3eUi5OoV0xRn2Qk8MtB | a value this file allows on its line 155 (for tests/test_opa_model_cache_5510.py)
+base64-token | tools/push_check_allow.txt | ProdDbAdminsReadOnlyPolicy2026Q4Rev3Backup01 | a value this file allows on its line 158 (for tests/test_opa_model_cache_5510.py)
+base64-token | tools/push_check_allow.txt | RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 | a value this file allows on its line 162 (for tests/test_release_verify.py)
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-FolderBuilderPage\-DhHyMII3 | a value this file allows on its line 182 (for ui/assets/addon-folder-builder-FolderBuilderPage-DhHyMII3.js)
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | a value this file allows on its line 183 (for ui/assets/addon-folder-builder-GroupRemove-KS_qtZ2g.js)
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-UnlockBar\-Dar46YxK | a value this file allows on its line 184 (for ui/assets/addon-folder-builder-UnlockBar-Dar46YxK.js)
+base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz!server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz!server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz!server/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
+base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz!server/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
