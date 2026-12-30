@@ -120,6 +120,25 @@ def test_a_restored_run_reads_the_same_everywhere_and_activity_flags_it(m, monke
         assert phrase not in entry["text"]
 
 
+def test_the_damaged_copy_path_reads_the_same_on_every_surface_whatever_the_data_folder(monkeypatch, capsys):
+    """5.72.0 (CI): a data folder outside any home folder (a real install: /var/lib/..., CI: /tmp/pytest-of-runner/...) must not make the printed
+    report and report.txt show the raw path while the support bundle and the view show <data>. Built under /tmp on purpose: a build box's
+    work folder is under a home folder, which the shared redactor masks everywhere, so only this layout shows the difference."""
+    import shutil
+    import tempfile
+    base = tempfile.mkdtemp(prefix="ocw-xs-", dir="/tmp")
+    try:
+        mm = uf.Machine(base)
+        cid = "upg-00001206"
+        assert _run(mm, cid, with_evidence=True) == "rolled_back"
+        s = _surfaces(mm, cid, monkeypatch, capsys)
+        assert base not in s["cli"] and base not in s["report"] and base not in s["bundle"] and base not in s["view_text"]
+        assert "<data>/upgrade/damaged/" in s["report"]
+        assert s["cli"].strip() == s["report"].strip() == s["bundle"].strip() == s["view_text"].strip()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def test_the_full_check_alert_and_health_item_appear_and_clear_with_the_file(tmp_path, monkeypatch):
     from server import obs_health
     alert = {"run": "upg-00001205", "at": "2026-12-03T10:00:00Z", "verdict": "damaged", "detail": "page 9 /secret/path", "backup_name": "b", "backup_at": "x", "tier": 2}

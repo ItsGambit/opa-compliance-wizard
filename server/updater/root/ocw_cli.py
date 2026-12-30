@@ -246,7 +246,7 @@ def cmd_log(a, cfg, host):
         return EXIT_REFUSED
     try:
         secrets = [v for k, v in cfg.env_values().items() if act.ocw_bundle.SENSITIVE_NAME.search(k)]
-        scrub = act.ocw_bundle.Redactor(secret_values=secrets, include_hosts=True, path_roots=cfg.path_roots(backup_only=True)).redact
+        scrub = act.ocw_bundle.Redactor(secret_values=secrets, include_hosts=True, path_roots=cfg.path_roots()).redact
     except Exception:  # noqa: BLE001 - never print unscrubbed text if the redactor could not be built
         scrub = None
     events = ocw_surface.events_for(cfg, run, scrub) if run and scrub else []

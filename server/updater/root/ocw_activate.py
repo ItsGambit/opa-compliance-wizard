@@ -1063,7 +1063,7 @@ class Updater:
             return
         try:
             red = ocw_bundle.Redactor(secret_values=[v for k, v in self.cfg.env_values().items() if ocw_bundle.SENSITIVE_NAME.search(k)],
-                                      include_hosts=False, path_roots=self.cfg.path_roots(backup_only=True))
+                                      include_hosts=False, path_roots=self.cfg.path_roots())    # all the folders, as the bundle and the view use: one text on every surface
             w = ocw_report.ReportWriter(os.path.join(self.cfg.reports, cid), cid, scrub=red.redact, now=self.host.now, gid=self.gid)
         except (OSError, ValueError) as exc:
             log("WARN", f"could not open the upgrade report: {exc}")
