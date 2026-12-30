@@ -163,8 +163,9 @@ def never_write_state_into_the_checkout(tmp_path_factory, monkeypatch):
     wrote backup-app-state.json and backup-state.json into the repository root, and they were committed. Every test now gets its own data
     folder unless it sets one (tests/test_no_runtime_state_in_checkout_5720.py runs a scratch test-run to hold this)."""
     if not os.environ.get("OPA_DATA_DIR"):
-        folder = tmp_path_factory.mktemp("data")
-        monkeypatch.setenv("OPA_DATA_DIR", str(folder))
+        folder = str(tmp_path_factory.mktemp("data"))
+        real = engine._data_dir
+        monkeypatch.setattr(engine, "_data_dir", lambda: real() if os.environ.get("OPA_DATA_DIR") else folder)     # a test that sets the env gets it; the env stays unset: serve._csv_dir() still means PROJECT_ROOT here
 
 
 @pytest.fixture(autouse=True)
