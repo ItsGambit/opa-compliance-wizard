@@ -543,6 +543,10 @@ def prepare(*, data_dir, env_file, sha256=None, from_tar=None, enc_path=None, id
                 stanzas_seen = age_lite.inspect(closer)["stanzas"]
                 closer.seek(0)
                 try:
+                    age_lite.parse_identity(identity)
+                except age_lite.AgeError:
+                    raise Refused("identity", "That is not a valid backup key (it must be the whole AGE-SECRET-KEY-PQ-1... line). Check it was copied completely.")
+                try:
                     reader = age_lite.Reader(closer, [identity], strict=True)
                 except age_lite.AgeError as exc:
                     raise Refused("decrypt", "The key does not open this file (%s)." % type(exc).__name__)

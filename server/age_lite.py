@@ -217,12 +217,15 @@ def encode_identity(seed):
 
 
 def parse_identity(text):
+    """The 32-byte seed of an `AGE-SECRET-KEY-PQ-1...` key. Raises RecipientError("malformed") for anything else, with a message that never
+    holds the key's characters (a mistyped key is one refusal, not a crash)."""
+    refused = RecipientError("malformed", "not an age post-quantum identity")
     try:
         seed = bech32_decode(text, IDENTITY_HRP)
     except ValueError:
-        raise ValueError("not an age post-quantum identity")
+        raise refused from None
     if len(seed) != 32 or text != text.upper():
-        raise ValueError("not an age post-quantum identity")
+        raise refused
     return seed
 
 

@@ -476,3 +476,61 @@ def test_keyring_test_unlock_says_so_when_it_cannot_run(tmp_path, monkeypatch):
     res = rp.test_unlock_keyring(str(st), "pw")
     assert res["tested"] is False and "not installed" in res["why"]
     assert rp.test_unlock_keyring(str(tmp_path), "pw")["tested"] is False                  # no keyring file at all
+
+
+# --- M-1 (final review of 3bffc94): a mistyped backup key is one refusal line, never a traceback --------------------------------------------
+
+def _bad_keys(seed):
+    good = al.encode_identity(seed)
+    flip = good[:-3] + ("Q" if good[-3] != "Q" else "P") + good[-2:]            # one wrong character: the checksum fails
+    return {"one wrong character": flip, "truncated": good[:40], "wrong prefix": "AGE-SECRET-" + "KEY-1" + good.split("1", 1)[1][:60]}
+
+
+def test_age_lite_refuses_every_malformed_identity_as_an_age_error():
+    for text in list(_bad_keys(os.urandom(32)).values()) + ["", "x", "age1pq1abc", "AGE-SECRET-" + "KEY-PQ-1" + "Q" * 20]:
+        with pytest.raises(al.AgeError) as e:
+            al.parse_identity(text)
+        assert text[:12] not in str(e.value) or not text.strip() or text[:12] in ("AGE-SECRET-" + "KEY")
+        with pytest.raises(al.AgeError):
+            al.Reader(io.BytesIO(b""), [text])
+
+
+def test_cli_a_mistyped_key_is_one_refusal_line_with_no_key_text(renv):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(rp.__file__)))
+    for label, bad in _bad_keys(renv.seed).items():
+        cmd = [sys.executable, "-m", "server.restore_prepare", renv.path, "--identity-stdin", "--sha256", renv.sha, "--data-dir", renv.new, "--env-file", renv.envfile]
+        p = subprocess.run(cmd, input=(bad + "\n").encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root, timeout=120)
+        err = p.stderr.decode()
+        assert p.returncode == 2, (label, err)
+        assert "Traceback" not in err and err.splitlines()[0].startswith("refused at identity: "), (label, err)
+        assert len(err.splitlines()) == 2, (label, err)
+        body = bad.split("1", 1)[1]
+        assert body[:16] not in err + p.stdout.decode(), label
+        assert not _staging(renv)
+
+
+def test_wrapper_a_mistyped_key_audits_the_identity_step_and_leaks_nothing(renv, monkeypatch, tmp_path, capsys):
+    import updater_fakes as uf
+    import ocw_cli as cli
+
+    def runner(module, argv, cfg_, run):               # the shared helper appends its options after "--"; the key case has a file after it
+        e = dict(os.environ, PYTHONPATH=os.getcwd())
+        return run([sys.executable, "-m", module, "--data-dir", renv.new] + list(argv), env=e, cwd=os.getcwd()).returncode
+    monkeypatch.setattr(cli, "run_app_command_module", runner)
+    m = uf.Machine(tmp_path / "machine")
+    cfg = m.cfg()
+    for label, bad in _bad_keys(renv.seed).items():
+        audits = []
+        monkeypatch.setattr(cli.act, "audit_append", lambda c, action, d, audits=audits: audits.append((action, d)))
+        monkeypatch.setattr(cli, "_read_identity_tty", lambda bad=bad: bad)
+        rc = cli.main(["restore-prepare", renv.path, "--identity-from-tty", "--sha256", renv.sha], cfg, m.host)
+        cap = capsys.readouterr()
+        assert rc != 0, label
+        assert "Traceback" not in cap.err and "refused at identity" in cap.err, (label, cap.err)
+        assert audits and audits[0][0] == "backup.restore_refused" and audits[0][1]["step"] == "identity", (label, audits)
+        body = bad.split("1", 1)[1][:16]
+        blob = cap.out + cap.err + json.dumps(audits)
+        assert body not in blob, label
+        for dp, _d, fs in os.walk(str(tmp_path / "machine")):
+            for f in fs:
+                assert body.encode() not in open(os.path.join(dp, f), "rb").read(), (label, f)
