@@ -154,6 +154,38 @@ def test_p4b_a_channel_that_refuses_for_good_is_not_tried_again_until_its_settin
     assert len([t for t in r.texts() if "Unexpected errors" in t]) == 1
 
 
+# -- M-1: a channel that delivers again is no longer held as refused ---------------------------------------------------------------------------
+def _refused_for_good(tmp_path):
+    r = Rig(tmp_path, post_error=ob.OutboundError(ob.R_REFUSED))
+    step = _stepper(r, r.clock())
+    r.source.set("process.errors", "critical", "60 in the last hour", label="Unexpected errors")
+    for dt in (0, 1, 7, 38, 160):
+        step(dt)
+    assert r.manager.state["permanent"].get("webhook")
+    return r, step
+
+
+def test_p4b_a_channel_that_delivers_again_is_no_longer_held_as_refused(tmp_path):
+    r, step = _refused_for_good(tmp_path)
+    r.post_error = None
+    r.source.set("a.two", "critical", "bad two", label="Second thing")     # a new alert is not held: it goes out and works
+    for dt in (400, 401, 410):
+        step(dt)
+    assert [t for t in r.texts() if "Second thing" in t], r.texts()
+    assert not r.manager.state["permanent"].get("webhook"), "delivering clears the refused mark"
+    row = [i for i in r.manager.alerting_items() if i["key"] == "webhook"][0]
+    assert "will not be tried again" not in row["reading"], row
+
+
+def test_p4b_a_test_send_that_works_clears_the_refused_mark(tmp_path):
+    r, step = _refused_for_good(tmp_path)
+    r.post_error = None
+    assert r.manager.send_test("webhook")["ok"]
+    assert not r.manager.state["permanent"].get("webhook")
+    row = [i for i in r.manager.alerting_items() if i["key"] == "webhook"][0]
+    assert "will not be tried again" not in row["reading"], row
+
+
 # -- M5: the clock, three cases --------------------------------------------------------------------------------------------------------------
 def test_p4b_a_message_waiting_for_its_retry_is_not_held_by_a_clock_put_back_while_the_service_was_stopped(tmp_path):
     r = Rig(tmp_path, post_error=ob.OutboundError(ob.R_TIMEOUT))

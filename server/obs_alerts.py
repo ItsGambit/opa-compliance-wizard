@@ -926,6 +926,8 @@ class AlertManager(object):
             ok, msg = False, TEXT["failed"]
         with self._lock:
             self._note_result(channel, ok, now, msg)
+            if ok:
+                self.state["permanent"].pop(channel, None)               # a test that works: the channel is no longer held as refused
             self._save_state()
         self._fire_outcome()
         self._audit("alerts.test", {"channel": channel, "outcome": "delivered" if ok else "failed"})
@@ -1480,6 +1482,7 @@ class AlertManager(object):
                     resend = [a for a in self._missed_open(r["channel"], now) if a.get("ref") != (r["payload"] or {}).get("reference")]
                     was_out = self.state["outage"].pop(r["channel"], None)
                     self.state["missed_n"].pop(r["channel"], None)
+                    self.state["permanent"].pop(r["channel"], None)       # it delivered: it is no longer held as refused
                     self._log("INFO", "alerts.sent", "Alert sent.", outcome="ok", **_alert_fields(r))
                     self._audit("alert.sent", {"channel": r["channel"], "severity": r["payload"].get("severity"),
                                                "condition": r["payload"].get("condition"), "state": r["payload"].get("state"),
