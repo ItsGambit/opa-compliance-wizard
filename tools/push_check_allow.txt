@@ -248,3 +248,135 @@ base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz!server/release_key
 base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz!server/release_keys.json | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | throwaway test keys and signatures made for the release-verify tests
 base64-token | tests/fixtures/minisign_real/ocw-9.9.11.tar.gz!server/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
 base64-token | tests/fixtures/minisign_real/ocw-9.9.9.tar.gz!server/release_keys.json | 9o5uic1rZjn3MJLzZeaUijF9guh\+Mbw2IhhqpYoTeUo= | throwaway test keys and signatures made for the release-verify tests
+
+# 5.72.0 release checklist: product names the product documents or integrates with by design
+vendor-name | frontend/src/** | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | frontend/index.html | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | website/** | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | docs/** | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | README.md | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | SECURITY.md | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | server/evidence_templates/** | (?i)okta | the product reads Okta and Okta Privileged Access; named by design in product text
+vendor-name | frontend/src/** | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | frontend/index.html | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | website/** | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | docs/** | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | README.md | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | SECURITY.md | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | server/evidence_templates/** | (?i)active directory | the product reads Active Directory accounts held in Okta Privileged Access; named by design in product text
+vendor-name | README.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | SECURITY.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/hosting.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/install-computer.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/install-server-manual.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/install-server.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/releasing.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/troubleshooting.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/upgrading.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | docs/verifying-releases.md | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/components/UpdatesPage.tsx | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/components/UpgradeFlow.test.tsx | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/components/settings/AboutSection.tsx | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/components/upgrade/ResultCards.tsx | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/test/upgradeFixtures.ts | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/types/backups.ts | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | frontend/src/utils/links.ts | (?i)github | releases and the source are published on GitHub; named in install, upgrade and verify docs and the Updates and About screens
+vendor-name | README.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | SECURITY.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/glossary.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/hosting.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/install-server-manual.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/install-server.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/releasing.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/supported-platforms.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/upgrading.md | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/App.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/api/client.ts | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/SettingsGate.test.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/SettingsGate.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/UpdatesPage.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/UpgradeFlow.test.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/UpgradeRestart.test.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/UserMenu.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/upgrade/ProgressCard.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/components/upgrade/ResultCards.tsx | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/utils/sharedPermissions.ts | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/utils/upgradeFlow.ts | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/utils/upgradeOutage.test.ts | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | frontend/src/utils/upgradeOutage.ts | (?i)nginx | nginx is the documented reverse proxy in the install and hosting docs and the screens that mention its configuration
+vendor-name | docs/features.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/hosting.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/install-computer.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/install-server.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/monitoring.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/supported-platforms.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/troubleshooting.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/upgrading.md | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | frontend/src/components/upgrade/ConfirmUpgrade.tsx | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | frontend/src/components/upgrade/ResultCards.tsx | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | frontend/src/test/upgradeFixtures.ts | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | frontend/src/utils/upgradeFlow.ts | (?i)sqlite | SQLite is the documented archive storage; named in docs and the upgrade screens that describe the online backup
+vendor-name | docs/hosting.md | (?i)postgres | a documented hosting option in docs/hosting.md; a fixture hostname in a test
+vendor-name | frontend/src/utils/accessMapLanes.test.ts | (?i)postgres | a documented hosting option in docs/hosting.md; a fixture hostname in a test
+vendor-name | docs/hosting.md | (?i)cloudflare | customer hosting option documented in docs/hosting.md
+vendor-name | docs/hosting.md | (?i)cloudflared | customer hosting option documented in docs/hosting.md
+vendor-name | docs/hosting.md | (?i)gitlab | customer hosting example documented in docs/hosting.md
+vendor-name | frontend/src/components/Overview.tsx | (?i)kubernetes | one Overview definition of a hosting term
+vendor-name | docs/releasing.md | (?i)aws | the published release-signing key design in docs/releasing.md (public since 5.46.0)
+vendor-name | docs/releasing.md | (?i)azure | the published release-signing key design in docs/releasing.md (public since 5.46.0)
+vendor-name | frontend/src/api/queryClient.test.ts | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/api/queryClient.ts | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/components/ComplianceReportDetail.test.tsx | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/components/EvidencePackage.test.tsx | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/components/backups.test.tsx | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/components/explorer/page/ResourcePage.test.tsx | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/components/explorer/usersView.review1.test.tsx | (?i)r2 | review round name, not a vendor
+vendor-name | frontend/src/hooks/useReportDateRange.test.ts | (?i)r2 | review round name, not a vendor
+base64-token | tools/push_check_allow.txt | \-BYShSmm_4Gmx6ep51eky8Ljbhv17seBAI4n1XP06zxQv7rmib4QkCU68acw | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | \+6SmyuzHot9D4GB8tPuRjeQyPxjpohM5T7LmIVl4fo6T4TvO14WKbo | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | \+8k6/jxgcwBJjT5UkOBwjjS1dJ/0SQp6UnIhbWFv7JVzIGc9PcWJLAw== | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | \+I/aiB7qhEwS1flOMBPx5Ke6Zx3I4/OiFrAeDRCwYqrvYR0dNfb0BQ== | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | \+r91pKjsmzupU5m8KMYBGfABma0HXh947QH76YuBYaPfS8Vx6LqOVrkbfgXhWK4k2zsA== | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | 1kZcasLVPuhG0F0gDuxcYAi9dMs9C0A1ihRSBFoXuh4mM4BYJnGxgRnzRQPICxvfI8C7eKt | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | A89U/Eq0SkI4X2yaShV5uiGaarFhqj8KQPYt6W3iQNI= | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | eyJhZGRfa2V5cyI6W3siYWxnIjoiZWQyNTUxOS1taW5pc2lnbiIsImtleV9pZCI6IkJCMzNCODJFOTE2ODg5NDAiLCJwdWJsaWNfa2V5IjoiQTg5VS9FcTBTa0k0WDJ5YVNoVjV1aUdhYXJGaHFqOEtRUFl0NlczaVFOST0iLCJyb2xlIjoicmVsZWFzZSIsInNpbmNlIjoiNS40Ni4wIiwic3RhdHVzIjoiYWN0aXZlIn0seyJhbGciOiJlczI1NiIsImtleV9pZCI6IjJFQzAxQkFBMzlGMDhFNzIiLCJwdWJsaWNfa2V5IjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFVkFCc3dxYkRHWnRhdE5tVm5sSldValQwZVNlbWlzcGIxemd1VE4vcjVxR05MUmtBblhJNVVrcjRFb2dmLzd4R0tOTUo3RlY3a3BESE5CMTZ4eHJxNmc9PSIsInJvbGUiOiJzdGFuZGJ5Iiwic2luY2UiOiI1LjQ2LjAiLCJzdGF0dXMiOiJhY3RpdmUifV0sImFkdmlzb3J5X3VybCI6Imh0dHBzOi8vZXhhbXBsZS5jb20vYWR2aXNvcnkvdGVzdCIsImlzc3VlZF9hdCI6IjIwMjYtMDMtMDFUMDA6MDA6MDBaIiwicmVhc29uIjoidGVzdDogcmVsZWFzZSBrZXkgZXhwb3NlZCIsInJldm9rZSI6W3sia2V5X2lkIjoiOEMxNTBGRDY0QUYxNUUwRCIsImxhc3RfZ29vZF92ZXJzaW9uIjoiOS45LjkifSwiNjEwOTc5MDY2MTA0OURFNyJdLCJzZXJpYWwiOjF9 | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEc8fFWXZ4ODNSbGdkCY | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEV3BF/Tz88y1B1lQOe9NGiaVmzt8bEDY7HlcllO8qXpleRt2c1fHc5GYbXcHhsKRQpIH7/ztkscqrMsc5Zvuj1A== | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVABswqbDGZtatNmVnlJWUjT0eSemispb1zguTN/r5qGNLRkAnXI5Ukr4Eogf/7xGKNMJ7FV7kpDHNB16xxrq6g== | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | Prod\-DB\-Admins\-ReadOnly\-Policy\-2026\-Q4\-Rev3 | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | ProdDbAdminsReadOnlyPolicy2026Q4Rev3Backup01 | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RUQNXvFK1g8VjAA2bVZ7wTLR/09xfeb/qhhC7LKW7PWJ0gkcYfnmlrnTxl1O7oUTMc1VqePnb3CfdRY3GRYP2ItPNMjxV0kGPwM= | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RUQNXvFK1g8VjBPjnhpIGpWe6KN/mTDHlPbmIIlKmtdXnqp88D8zNOx4y9ljCqwjcALbCKsm2ARQikXWLJyzuR0I | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RURAiWiRLrgzu4b9nwEmF/sAG1Jurom3XCM/g4KSr2r3Ww0vZgi81KGnsDfWtGGXXS0xajzXFq6Hsw33iG3Tu7FZUCa6QBBMlwA= | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RWQNXvFK1g8VjMY8V9F4vH8FLZiXOlXExmp028R1JyYcnsydsupY/1HCWrP4vzhpLcjqWSnM6fo9SoZxclKUlB3TK0w//eA3vwY= | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | RWQNXvFK1g8VjPaObonNa2Y59zCS82XmlIoxfYLofjG8NiIYaqWKE3lK | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-FolderBuilderPage\-DhHyMII3 | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-GroupRemove\-KS_qtZ2g | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | ui/assets/addon\-folder\-builder\-UnlockBar\-Dar46YxK | the allow file lists the made-up values it allows
+base64-token | tools/push_check_allow.txt | Zq8vK2mXp9LrT4wYb7NcD1fHj6GsA3eUi5OoV0xRn2Qk8MtB | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | 19e8c0c64fb5df88b977a6c2e9c90fcf7840803b96fcf5b3ee8c20e5a483d4c9 | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | 3059301306072a8648ce3d020106082a8648ce3d030107034200 | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | 76a2d96a6b0faaad21196a08e926817fe08070b7ba717fbcd99eaffa624aeccf | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | 8c2ccd85727c32f95929f6b8d584f482a7d2ddbfab61d9955c7ecd7511ac4f99 | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | a1b2c3d4e5f60718293a4b5c6d7e8f9001122334 | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | e07f25720ef91e975549a548bd4d4512 | the allow file lists the made-up values it allows
+hex-token | tools/push_check_allow.txt | e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b | the allow file lists the made-up values it allows
+home-path | docs/features.md | C:\\Users\\Public`, | a generic Windows folder named in the encryption advice
+home-path | tools/push_check_allow.txt | /home/app | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /home/ocwvm | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /home/seededaccount | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /home/someone | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /home/u | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /home/x | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /Users/seededaccount | the allow file lists the made-up values it allows
+home-path | tools/push_check_allow.txt | /Users/someone | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | 2001:0:: | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | 2001:0:4136:e378:8000:63bf:80ff:fffe | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | 2002:: | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | 2002:7f00:1:: | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | 2606:4700::1111 | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | fd00:ec2::254 | the allow file lists the made-up values it allows
+ip-address | tools/push_check_allow.txt | fd12:3456::1 | the allow file lists the made-up values it allows
+okta-id | tools/push_check_allow.txt | 0oa1b2c3d4e5f6g7h8i9 | the allow file lists the made-up values it allows
