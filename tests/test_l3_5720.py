@@ -226,9 +226,9 @@ def _entry():
 
 
 def test_the_5720_entry_is_grouped_and_has_no_stale_limitations():
-    """C-M1, C-M2, C-M3, A-M9: the entry answers 'what changed for me' from its headings, keeps the removals visible and has no date yet."""
+    """C-M1, C-M2, C-M3, A-M9: the entry answers 'what changed for me' from its headings, keeps the removals visible and carries "unreleased" or the release date."""
     entry = _entry()
-    assert entry.startswith("5.72.0 — unreleased — **")
+    assert re.match(r"5\.72\.0 — (unreleased|\d{4}-\d{2}-\d{2}) — \*\*", entry), entry[:40]
     labels = set(re.findall(r"^- \*\*([A-Za-z]+)[ .(]", entry, re.M))
     assert {"Added", "Changed", "Fixed", "Removed", "Security", "Known"} <= labels, labels
     assert not re.search(r"review fixes, round|Round \d", entry)
