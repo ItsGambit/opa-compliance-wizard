@@ -8,6 +8,7 @@ import threading
 import pytest
 
 import test_backup_5720 as tb
+from test_obs_health_5590 import mon      # noqa: F401  (the real health monitor fixture)
 from test_p2_observability_5720 import (env, rig_for, sink_texts, _three_backups, tick_at, utc, _events, _history, _clean_alert_redactor, prep)  # noqa: F401
 from server import age_lite, backup, backup_alerts
 
@@ -318,3 +319,125 @@ def test_p4b_a_failed_prune_asks_system_health_for_a_fresh_read_of_the_rows_at_o
     env.b._prune_failed(OSError(errno.EPERM, "refused"))
     assert calls, "the pruning row waited for the next 15-minute pass"
     assert any(i["key"] == "storage.backups.prune_failed" for i in env.b.health_items())
+
+
+# -- 5.72.0 P4c item 1: a prune whose FIRST removal is refused (nothing removed) raises A18 like the part-way case ---------------------------------
+def _refuse_prune(env, monkeypatch, first_only):
+    _three_backups(env)
+    for _ in range(2):
+        env.clock_now += 86400
+        assert env.b.run_backup("manual")["ok"]
+    names = env.names()
+    env.store.set_keep(3, tb.ACTOR)
+    env.clock_now = utc(2026, 3, 9, 0, 0).timestamp()
+    real = os.unlink
+    doomed = os.path.join(env.dest, names[1] if first_only else names[0])   # newest-first: names[1] is the first doomed file
+
+    def refuse(path, *a, **k):
+        if os.fspath(path) == doomed:
+            raise PermissionError(1, "immutable")
+        return real(path, *a, **k)
+    monkeypatch.setattr(os, "unlink", refuse)
+    return names
+
+
+@pytest.mark.parametrize("first_only", [True, False])
+def test_p4c_a_failed_prune_raises_a18_after_the_sustain_whether_or_not_anything_was_removed(env, tmp_path, monkeypatch, first_only):
+    env.check(env.add_key())
+    rig = rig_for(tmp_path, env)
+    rig.tick()
+    _refuse_prune(env, monkeypatch, first_only)
+    assert env.b.run_backup("manual")["ok"]                  # the backup job's own end runs the prune; the refusal never fails the backup
+    rows = {i["key"]: i for i in env.b.health_items()}
+    assert "storage.backups.prune_failed" in rows
+    rig.tick()
+    assert not [t for t in sink_texts(rig) if "removed" in t], sink_texts(rig)
+    for _ in range(17):
+        rig.tick(60)
+    assert [t for t in sink_texts(rig) if "could not be removed" in t], sink_texts(rig)
+
+
+@pytest.mark.parametrize("first_only", [True, False])
+def test_p4c_the_pruning_row_is_in_the_rows_built_at_the_moment_the_failure_asks_for_a_refresh(env, monkeypatch, first_only):
+    env.check(env.add_key())
+    seen = []
+
+    def build():
+        try:
+            seen.append([i["key"] for i in env.b.health_items()])
+        except Exception as exc:                                 # noqa: BLE001
+            seen.append(repr(exc))
+    _refuse_prune(env, monkeypatch, first_only)
+    env.ctx.rows_changed = build
+    assert env.b.run_backup("manual")["ok"]
+    assert seen and "storage.backups.prune_failed" in seen[-1], seen
+
+
+# -- the real path: backup job end -> prune refused -> the real health monitor's rows -> the real alert manager -> the outbox ---------------------
+def _real_path(env, tmp_path, monkeypatch, mon):
+    rig = rig_for(tmp_path, env)
+    from server import obs_alerts
+    rig.source = obs_alerts.MonitorSource(mon)
+    rig.manager.source = rig.source
+    mon.clock = rig.clock
+    mon.clock_obj = rig.clock
+    mon.register_provider("storage", lambda: env.b.health_items())
+    env.ctx.rows_changed = lambda: mon.refresh("storage")
+    mon.start_up()
+    return rig
+
+
+def _pass(rig, mon, seconds):
+    """`seconds` of wall time in 30 s steps, one monitor tick and one alert pass at each (the alert thread's own cadence)."""
+    for _ in range(int(seconds // 30)):
+        now = rig.clock.advance(30)
+        mon.tick(now)
+        rig.manager._last_eval = 0.0
+        rig.manager.tick()
+
+
+@pytest.mark.parametrize("first_only", [True, False])
+@pytest.mark.parametrize("step_at_once", [True, False])
+def test_p4c_real_path_a_failed_prune_reaches_the_channel_within_the_sustain_and_one_pass(env, mon, tmp_path, monkeypatch, first_only, step_at_once):
+    env.check(env.add_key())
+    rig = _real_path(env, tmp_path, monkeypatch, mon)
+    _pass(rig, mon, 120)
+    _refuse_prune(env, monkeypatch, first_only)
+    assert env.b.run_backup("manual")["ok"]
+    if step_at_once:
+        _pass(rig, mon, 60)                                  # the alert thread sees the row once...
+        rig.clock.advance(16 * 60)                           # ...then the lab's clock step: the 15-minute sustain is over at the next pass
+        _pass(rig, mon, 120)
+    else:
+        _pass(rig, mon, 960 + 120)
+    texts = sink_texts(rig)
+    assert [t for t in texts if "could not be removed" in t], texts
+
+
+# -- 5.72.0 P4c item 2: the operator's way out of a touched key file, end to end through the alert manager ------------------------------------------
+def test_p4c_a_touched_key_file_alert_names_the_command_and_clears_with_its_own_words_after_the_operator_acknowledges(env, tmp_path):
+    import time
+    env.check(env.add_key())
+    rig = rig_for(tmp_path, env)
+    env.ctx.alert_open = lambda key: key in rig.manager.open_keys()      # as serve wires it
+    rig.tick()
+    assert env.b.refresh_keys().ok
+    os.chmod(env.store.path, 0o666)
+    time.sleep(0.05)
+    os.chmod(env.store.path, 0o644)
+    assert env.b.refresh_keys().reason == "set_changed_same_serial"
+    rows = {i["key"]: i for i in env.b.health_items()}
+    todo_lines = rows["storage.backups.file"]["what_to_do"].split("\n")
+    assert "sudo ocw-updater backup-key list" in todo_lines and "sudo ocw-updater backup-key list --ack-serial" in todo_lines   # both steps, each on a line of its own
+    rig.tick(60)
+    opened = [t for t in sink_texts(rig) if "changed without a new version number" in t]
+    assert opened and "sudo ocw-updater backup-key list" in opened[0], sink_texts(rig)
+    for _ in range(4):                                       # it stays open however many passes go by: only the operator's acknowledgement clears it
+        rig.tick(60)
+    assert not [t for t in sink_texts(rig) if "no longer paused" in t]
+    acked = env.store.acknowledge_serial(tb.ACTOR)           # what `sudo ocw-updater backup-key list --ack-serial` writes after the typed ACK
+    assert acked["serial"] > 1
+    assert env.b.refresh_keys().ok
+    rig.tick(60)
+    closed = [t for t in sink_texts(rig) if "no longer paused" in t]
+    assert closed and "key file is accepted again (key file version %d)" % acked["serial"] in closed[0], sink_texts(rig)
