@@ -295,7 +295,7 @@ def test_m9_the_post_quantum_pause_gives_a_check_and_the_supported_repair(env, m
     monkeypatch.setattr(al, "probe", lambda: (_ for _ in ()).throw(al.PQUnavailable("x")))
     p = env.b.view()["paused"]
     cmds = [l for l in p["todo"].split("\n") if l.startswith("sudo ")]
-    assert len(cmds) == 2 and "age_lite.probe()" in cmds[0] and cmds[1] == "sudo ocw-updater check" and "--reinstall" not in p["todo"] and "get-ocw" not in p["todo"]
+    assert cmds == ["sudo ocw-updater check-backup-library"] and "--reinstall" not in p["todo"] and "get-ocw" not in p["todo"]      # P4b MP4: one command
 
 
 def test_m11_a_refused_member_names_the_file_in_the_failure_reading():

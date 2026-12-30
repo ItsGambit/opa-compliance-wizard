@@ -181,11 +181,29 @@ def test_e9_the_probe_is_not_run_again_for_every_row_read(one, monkeypatch):
 def test_m2_every_refusal_kind_the_root_validator_raises_has_a_word():
     src = open(os.path.join(ROOT, "server/updater/root/ocw_backupkeys.py")).read()
     kinds = set(re.findall(r'BackupKeyError\([^)]*?"(dest_[a-z_]+)"\)', src, re.S)) | set(re.findall(r'"(dest_[a-z_]+)"', src))
+    kinds -= {"dest_parent"}
     assert kinds
-    assert "dest_parent_writable" in bk.REFUSAL_CODES or "dest_parent_writable" in src
-    for k in kinds - {"dest_parent"}:
-        assert k in bk.REFUSAL_CODES or k.startswith("dest_"), k
-    assert "dest_broad" in bk.REFUSAL_CODES and "dest_long" in bk.REFUSAL_CODES
+    assert kinds <= set(bk.REFUSAL_CODES), sorted(kinds - set(bk.REFUSAL_CODES))                 # P4b L1a: every kind the validator raises is a code
+    assert set(bk.REFUSAL_CODES) <= set(backup_alerts_words()), sorted(set(bk.REFUSAL_CODES) - set(backup_alerts_words()))      # ...and the application has words for it
+    assert "dest_broad" in bk.REFUSAL_CODES and "dest_long" in bk.REFUSAL_CODES and "dest_parent_writable" in bk.REFUSAL_CODES
+
+
+def backup_alerts_words():
+    from server import backup_alerts
+    return backup_alerts.GRANT_REASON_WORDS
+
+
+def test_m2_the_marker_code_list_has_the_parent_folder_code_and_the_application_has_its_words(tmp_path):
+    upd = str(tmp_path)
+    code_src = open(os.path.join(ROOT, "server/updater/root/ocw_backupkeys.py")).read()
+    assert '"reason_code": code if code in REFUSAL_CODES else "unknown"' in code_src
+    assert "dest_parent_writable" in bk.REFUSAL_CODES and "dest_parent_writable" in backup_alerts_words()
+
+
+def test_l1c_root_storage_reading_goes_stale_well_before_the_watcher_row_warns():
+    import ocw_storage
+    from server import obs_health
+    assert ocw_storage.ROOT_MAX_AGE_S + 12 * 3600 <= obs_health.READY_STALE_WARN_S, "a server with no scheduled upgrade would warn after one asked-for storage check"
 
 
 # -- M3 / M4: the folder and the key-file name never reach a health row -------------------------------------------------------------
@@ -195,6 +213,12 @@ def test_m3_m4_health_rows_carry_no_folder_or_keyring_file_name(one):
     assert not one.b.run_backup("manual")["ok"]
     text = json.dumps(one.b.health_items())
     assert one.dest not in text and "login.keyring" not in text and one.data not in text
+    parent = os.path.dirname(one.dest)
+    marker = os.path.join(one.upd, backup.GRANT_REFUSED_FILE)                     # P4b L1b: a parent-folder refusal sentence names no folder either
+    open(marker, "w").write(json.dumps({"reason": "%s is changeable, keyring %s/login.keyring" % (parent, one.data), "reason_code": "dest_parent_writable", "at": 1}))
+    os.chmod(marker, 0o644)
+    text = json.dumps(one.b.health_items())
+    assert parent not in text and "login.keyring" not in text and one.data not in text
 
 
 # -- M7 ---------------------------------------------------------------------------------------------------------------------------------

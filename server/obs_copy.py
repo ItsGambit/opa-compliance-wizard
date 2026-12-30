@@ -273,7 +273,7 @@ HEALTH_ITEM_LABELS = {
     "runtime.python": "Python", "runtime.sqlite": "SQLite", "time.clock": "Clock", "time.zone": "Time zone", "updater.state": "Updater",
     "updater.update_check": "Update check", "integrations.okta": "Okta", "integrations.opa": "OPA",
 }
-CHANNEL_WORDS = {"webhook": "the chat webhook", "email": "e-mail"}
+CHANNEL_WORDS = {"webhook": "the webhook", "email": "email"}
 
 # Fixed vocabulary (the guide and the UI both use these).
 TERMS = ("Reference", "archive", "archive database", "open files", "System health",

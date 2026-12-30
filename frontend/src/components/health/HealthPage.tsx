@@ -18,6 +18,9 @@ import { StorageDetail } from './StorageDetail'
 import { TextWithCommands } from '../ui/CopyBlock'
 import { docsUrl } from '../../types/backups'
 
+/** Backup rows whose fix is a channel, not a backup setting (design L-g): they link to Settings > Alerting. */
+const NO_CHANNEL_TAILS = ['restored_no_channel', 'no_channel']
+
 const TREND_WORD = { rising: 'Rising', steady: 'Steady', falling: 'Falling' } as const
 
 /** `logs_filter` from the server is a hash-query string such as "component=scheduler"; it is read through the same validation as a link. */
@@ -59,11 +62,17 @@ function ItemRow({ item }: { item: HealthItem }) {
             ? <div className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span><TextWithCommands text={item.what_to_do ?? ''} label={`Command for ${item.label}`} /></div>
             : <p className="mt-1.5 max-w-[70ch] text-[0.8125rem] leading-snug text-text-dim"><span className="font-semibold text-text">What to do: </span>{item.what_to_do}</p>
         )}
-        {isBackup && item.state !== 'ok' && (item.key.endsWith('.staging')
-          ? <a href={docsUrl(undefined) + '#restore'} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3" aria-label={`Restore guide for ${item.label}`}>Restore guide</a>
-          : <a href="#/settings/backups" className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`Open Settings > Backups for ${item.label}`}>Open Settings &gt; Backups</a>)}
+        {((isBackup && item.state !== 'ok') || (link && item.state !== 'ok' && item.state !== 'off')) && (
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0">
+            {isBackup && (item.key.endsWith('.staging')
+              ? <a href={docsUrl(undefined) + '#restore'} className="inline-block text-[0.8125rem] text-accent-text underline max-sm:py-3" aria-label={`Restore guide for ${item.label}`}>Restore guide</a>
+              : NO_CHANNEL_TAILS.some(t => item.key.endsWith('.' + t))
+                ? <a href="#/settings/alerting" className="inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`Open Settings > Alerting for ${item.label}`}>Open Settings &gt; Alerting</a>
+                : <a href="#/settings/backups" className="inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`Open Settings > Backups for ${item.label}`}>Open Settings &gt; Backups</a>)}
+            {link && item.state !== 'off' && <a href={link} className="inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`View ${item.label} in Logs`}>View in Logs</a>}
+          </div>
+        )}
         {item.key === 'storage.encryption' && <StorageDetail />}
-        {link && item.state !== 'ok' && item.state !== 'off' && <a href={link} className="mt-1 inline-block text-[0.8125rem] text-accent-text underline max-sm:min-h-11 max-sm:py-3" aria-label={`View ${item.label} in Logs`}>View in Logs</a>}
       </TD>
       <TD>
         {item.checked_at

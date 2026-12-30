@@ -42,6 +42,8 @@ CHECKS_IN_A_ROW = 2
 WARNING_SUSTAIN_S = 15 * 60
 CLEAN_S = 10 * 60
 MISSED_RETRY_S = 5 * 60            # an open alert a channel could not take is sent again this long after the last failure, if nothing else has shown the channel works
+PROBE_BACKOFF_S = (5 * 60, 30 * 60, 2 * 3600, 6 * 3600)      # waits before the 1st..4th probe of a channel that stays down; after the 4th the rest are released
+LAST_PASS_SAVE_S = 60              # the time of the last pass is saved this often, so a restart after the clock was put back is noticed
 CLOCK_STEP_S = 5.0                 # a pass that sees a time this much earlier than the last pass saw a clock step, not jitter
 BACKOFF_S = (5, 30, 120)                 # waits before the 2nd, 3rd and 4th attempt
 MAX_ATTEMPTS = len(BACKOFF_S) + 1
@@ -623,6 +625,7 @@ class AlertManager(object):
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread = None
+        self.on_outcome = None             # called (outside this manager's lock) after each delivery outcome, so System health shows the channel row at once
         self._last_eval = 0.0
         self._last_now = None              # the wall time of the previous pass: a pass that sees an earlier time knows the clock was stepped back
         self._cand = {}                    # alert key -> {"first", "checks", "last_check"}
@@ -644,13 +647,24 @@ class AlertManager(object):
             "fails": st.get("fails") if isinstance(st.get("fails"), dict) else {},
             "missed_at": {c: float(v) for c, v in (st.get("missed_at") or {}).items() if isinstance(v, (int, float))} if isinstance(st.get("missed_at"), dict) else {},
             "missed": {c: [x for x in v if isinstance(x, str)][-50:] for c, v in (st.get("missed") or {}).items() if isinstance(v, list)} if isinstance(st.get("missed"), dict) else {},
+            "missed_n": {c: int(v) for c, v in (st.get("missed_n") or {}).items() if isinstance(v, int)} if isinstance(st.get("missed_n"), dict) else {},
+            "permanent": {c: True for c, v in (st.get("permanent") or {}).items() if v} if isinstance(st.get("permanent"), dict) else {},
+            "outage": {c: True for c, v in (st.get("outage") or {}).items() if v} if isinstance(st.get("outage"), dict) else {},
+            "last_pass": float(st.get("last_pass") or 0) if isinstance(st.get("last_pass"), (int, float)) else 0.0,
             "seen_oneshot": st.get("seen_oneshot") if isinstance(st.get("seen_oneshot"), list) else [],
             "undelivered": [u for u in (st.get("undelivered") or []) if isinstance(u, dict) and isinstance(u.get("ref"), str)][-UNDELIVERED_MAX:],
         }
         self._loop_at = time.monotonic()                   # the alert thread stamps this every pass (design H5)
         self._last_resort_at = None
         self.outbox = self._load_outbox()
-        self._expire_outbox(self.clock())
+        now0 = self.clock()
+        if self.state["last_pass"] > now0 + CLOCK_STEP_S:
+            self._last_now = self.state["last_pass"]       # the clock is earlier than at the last pass before the restart: the first pass rebases (M5)
+        for r in self.outbox:
+            if r["state"] == "pending" and isinstance(r.get("next_at"), (int, float)) and float(r["next_at"]) > now0 + RECORD_RETRY_S:
+                r["next_at"] = now0 + RECORD_RETRY_S          # no wait is longer than the longest retry gap, whatever time the file was written at
+        self._last_pass_saved = now0
+        self._expire_outbox(now0)
 
     # ------------------------------------------------------------------ plumbing
     def _log(self, level, event, msg, **fields):
@@ -745,9 +759,14 @@ class AlertManager(object):
                 changed = True
                 self._log("WARN", "alerts.expired", "An alert message expired before it was delivered.", outcome="failed", channel=r.get("channel"),
                           condition=(r.get("payload") or {}).get("condition"), minutes=int(limit // 60))
+                self._remember_missed(r, now)
                 if is_record:
                     self._remember_undelivered(r, "expired", now)
         if changed:
+            waiting = {r["channel"] for r in self.outbox if r["state"] == "pending"}
+            for ch in list(self.state.get("retry", {})):
+                if ch not in waiting:
+                    self.state["retry"].pop(ch, None)           # nothing is waiting to be tried again, so the "next try" note goes (M8)
             self._save_outbox()
             self._save_state()
 
@@ -873,6 +892,12 @@ class AlertManager(object):
                                  status=503, reason="secret_store")
             self.settings = new
             self._save_settings()
+            if self.state["permanent"]:
+                self.state["permanent"] = {}                     # settings were saved: a channel that refused for good is tried again
+                for ch in self.state.get("missed", {}):
+                    self.state["missed_at"][ch] = 0.0
+                    self.state["missed_n"].pop(ch, None)
+                self._save_state()
             self._wake.set()
         return self.view(), changes
 
@@ -902,6 +927,7 @@ class AlertManager(object):
         with self._lock:
             self._note_result(channel, ok, now, msg)
             self._save_state()
+        self._fire_outcome()
         self._audit("alerts.test", {"channel": channel, "outcome": "delivered" if ok else "failed"})
         return {"ok": ok, "message": msg}
 
@@ -932,10 +958,11 @@ class AlertManager(object):
     def _note_retry(self, rec, err, now):
         """A failed attempt that will be tried again is visible now: one log line (no address) and a note on the channel's row, not only after the last try."""
         ch = rec["channel"]
-        at = datetime.fromtimestamp(float(rec["next_at"]), timezone.utc).strftime("%H:%M:%S UTC")
-        why = self.describe(ch, err)
-        self.state.setdefault("retry", {})[ch] = "Last attempt failed: %s Retrying at %s." % (why.rstrip("."). rstrip() + ".", at)
-        self._log("WARN", "alerts.attempt_failed", "Alert delivery failed (try %d of %d); next try at %s." % (rec["attempts"], MAX_ATTEMPTS, at),
+        why = self.describe(ch, err).split(". ")[0].rstrip(".").strip()
+        why = why[:1].lower() + why[1:]
+        at = datetime.fromtimestamp(float(rec["next_at"]), timezone.utc).strftime("%H:%M UTC")
+        self.state.setdefault("retry", {})[ch] = "The last try failed (%s). Next try at %s." % (why, at)
+        self._log("WARN", "alerts.attempt_failed", "Alert delivery failed (try %d of %d); next try at %s." % (min(rec["attempts"], MAX_ATTEMPTS), MAX_ATTEMPTS, at),
                   outcome="failed", attempt=int(rec["attempts"]), reason=str(err.reason)[:40], kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(rec))
 
     def _note_result(self, channel, ok, now, msg):
@@ -999,6 +1026,11 @@ class AlertManager(object):
         """One pass: evaluate the conditions, flush quiet hours, deliver what is due. Safe to call from tests."""
         now = self.clock() if now is None else now
         self._clock_step_check(now)
+        if now - getattr(self, "_last_pass_saved", 0.0) >= LAST_PASS_SAVE_S or now < getattr(self, "_last_pass_saved", 0.0):
+            with self._lock:
+                self.state["last_pass"] = now
+                self._last_pass_saved = now
+                self._save_state()
         try:
             if now - self._last_eval >= TICK_S or self._last_eval == 0.0:
                 self._last_eval = now
@@ -1036,6 +1068,17 @@ class AlertManager(object):
                 if r["state"] == "pending" and float(r["next_at"]) > now:
                     r["next_at"] = now
             self.state["sent"] = [min(t, now) for t in self.state["sent"]]
+            for ch, v in list(self.state.get("missed_at", {}).items()):
+                if v > now:
+                    self.state["missed_at"][ch] = now
+            if self.state["cap_notified_at"] > now:
+                self.state["cap_notified_at"] = now
+            for b in self._outside.values():
+                b["sent"] = [min(x, now) for x in b.get("sent", [])]
+                if b.get("first_extra", 0) > now:
+                    b["first_extra"] = now
+            self.state["last_pass"] = now
+            self._last_pass_saved = now
             self._save_outbox()
             self._save_state()
         self._log("WARN", "clock.stepped_back", "The server's clock went back; alert checks carry on from the new time.", minutes=int((last - now) // 60))
@@ -1310,26 +1353,37 @@ class AlertManager(object):
             text = self._resolved_text(alert, now) if kind == "resolved" else self._opened_text(alert, now, kind == "reminder")
         p = self._payload(text, "Info" if kind == "resolved" and self._plain_close(alert) else alert["severity"], alert["cond"], {"opened": "open", "reminder": "reminder", "resolved": "resolved"}.get(kind, kind),
                           alert["opened_at"], alert["ref"], now)
-        self._queue(p, now, check=_check_of(alert.get("key")))
+        if self._queue(p, now, check=_check_of(alert.get("key"))) == 0 and now in self.state["sent"]:
+            self.state["sent"].remove(now)                   # nothing went out (the channel is down and a probe covers it): it does not count against the cap
         return True
 
-    def _queue(self, payload, now, check=None, skip=()):
+    def _queue(self, payload, now, check=None, skip=(), probe=False):
+        """Returns how many channels the message was queued for."""
+        queued = 0
         for ch in self.channels_configured():
             if ch in skip:
+                continue
+            if not probe and (payload or {}).get("state") == "reminder" and (self.state["permanent"].get(ch) or self.state["outage"].get(ch)):
+                self._remember_ref(ch, payload or {}, now)   # a channel that refuses for good, or is down, gets the probe only: not every reminder too
                 continue
             pending = sum(1 for r in self.outbox if r["state"] == "pending")
             rec = {"id": _secrets.token_hex(8), "channel": ch, "payload": payload, "attempts": 0, "next_at": now,
                    "state": "pending", "created": now}
+            if probe:
+                rec["probe"] = True
             if check:
                 rec["check"] = check   # the System health item this message is about (for the log and the timeline; never sent)
             critical = (payload or {}).get("severity") == "Critical"
             if pending >= OUTBOX_PENDING_MAX or (not critical and pending >= OUTBOX_PENDING_MAX - OUTBOX_CRITICAL_RESERVE):
                 rec["state"], rec["reason"] = "failed", "outbox_full"
+                self._remember_ref(ch, payload, now)
                 if critical:
                     self._log("ERROR", "alerts.critical_dropped", "A Critical alert message was dropped: the outbox is full.", outcome="failed", kind="bug")
             self.outbox.append(rec)
+            queued += 1
         self._save_outbox()
         self._wake.set()
+        return queued
 
     _KEEP_PATTERNS = (re.compile(r"\b[0-9a-f]{64}\b"), re.compile(r"\bocw-backup-\d{8}T\d{6}Z\.tar\.gz\.age\b"))
 
@@ -1423,7 +1477,9 @@ class AlertManager(object):
                 if err is None:
                     r["state"] = "sent"
                     self._note_result(r["channel"], True, now, "")
-                    resend = self._missed_open(r["channel"], now)
+                    resend = [a for a in self._missed_open(r["channel"], now) if a.get("ref") != (r["payload"] or {}).get("reference")]
+                    was_out = self.state["outage"].pop(r["channel"], None)
+                    self.state["missed_n"].pop(r["channel"], None)
                     self._log("INFO", "alerts.sent", "Alert sent.", outcome="ok", **_alert_fields(r))
                     self._audit("alert.sent", {"channel": r["channel"], "severity": r["payload"].get("severity"),
                                                "condition": r["payload"].get("condition"), "state": r["payload"].get("state"),
@@ -1433,14 +1489,19 @@ class AlertManager(object):
                     is_record = (r["payload"] or {}).get("condition") == RECORD_COND
                     if is_record and not permanent and r["attempts"] >= MAX_ATTEMPTS:
                         r["next_at"] = now + RECORD_RETRY_S          # the record waits for the channel to come back, up to 14 days (SW-M11)
+                        self._note_retry(r, err, now)
                     elif permanent or r["attempts"] >= MAX_ATTEMPTS:
                         r["state"], r["reason"] = "failed", err.reason
+                        if permanent:
+                            self.state["permanent"][r["channel"]] = True
                         self._remember_missed(r, now)
                         self._note_result(r["channel"], False, now, self.describe(r["channel"], err))
                         self._log("WARN", "alerts.delivery_failed", "Alert could not be delivered.", outcome="failed",
                                   reason=str(err.reason)[:40], kind="timeout" if err.reason == outbound.R_TIMEOUT else "vendor_api", **_alert_fields(r))
-                        self._audit("alert.delivery_failed", {"channel": r["channel"], "condition": r["payload"].get("condition"),
-                                                             "reason": err.reason, "status": err.status})
+                        if not self.state["outage"].get(r["channel"]):       # one audit row for an outage, not one for every try of every probe (M2)
+                            self.state["outage"][r["channel"]] = True
+                            self._audit("alert.delivery_failed", {"channel": r["channel"], "condition": r["payload"].get("condition"),
+                                                                 "reason": err.reason, "status": err.status})
                         if is_record:
                             self._remember_undelivered(r, err.reason, now)
                     else:
@@ -1448,16 +1509,32 @@ class AlertManager(object):
                         self._note_retry(r, err, now)
                 if err is None and resend:
                     self._resend_missed(r["channel"], resend, now)
+                if err is None and was_out:
+                    self._audit("alert.resent", {"channel": r["channel"], "count": len(resend) + (1 if r.get("probe") else 0)})   # one row per recovery
                 self._save_outbox()
                 self._save_state()
+            self._fire_outcome()
+
+    def _fire_outcome(self):
+        fn = self.on_outcome
+        if fn is None:
+            return
+        try:
+            fn()
+        except Exception:      # noqa: BLE001  a page refresh must never stop a delivery pass
+            pass
 
     def _remember_missed(self, rec, now):
-        """A message about an alert that is still open ran out of tries: remember it for that channel, so it is sent again when the channel works."""
-        pl = rec.get("payload") or {}
+        """A message about an alert that is still open ran out of tries (or expired): remember it for that channel, so it is sent again when the channel works."""
+        self._remember_ref(rec["channel"], rec.get("payload") or {}, now, touch=True)
+
+    def _remember_ref(self, channel, pl, now, touch=False):
+        """`touch`: a real failed try just happened, so the probe clock restarts. A message that was only held back does not move it."""
         if pl.get("state") not in ("open", "reminder") or not pl.get("reference"):
             return
-        self.state.setdefault("missed_at", {})[rec["channel"]] = now
-        refs = self.state.setdefault("missed", {}).setdefault(rec["channel"], [])
+        if touch or channel not in self.state.get("missed_at", {}):
+            self.state.setdefault("missed_at", {})[channel] = now
+        refs = self.state.setdefault("missed", {}).setdefault(channel, [])
         if pl["reference"] not in refs:
             refs.append(pl["reference"])
             del refs[:-50]
@@ -1469,31 +1546,52 @@ class AlertManager(object):
         return None
 
     def _probe_missed(self, now):
-        """A channel that took no delivery since its last failure has nothing to show it works again: once every MISSED_RETRY_S, with no message of
-        its own waiting, the still-open alerts it missed are sent again. That send is the probe: if the channel is still down it runs out of tries
-        and is remembered again, if it works the row clears."""
+        """A channel that took no delivery since its last failure has nothing to show it works again. The first still-open alert it missed is sent
+        again as a probe, after 5 minutes, then 30 minutes, 2 hours and 6 hours; a probe that fails costs one message, not all of them. A delivery
+        that works sends the rest (once). After the last probe fails the rest are released, and the channel row keeps saying it failed.
+        A channel that refuses for good is not probed: its settings have to be saved first."""
         for ch in list(self.state.get("missed", {})):
-            if ch not in self.channels_configured() or any(r["state"] == "pending" and r["channel"] == ch for r in self.outbox):
+            if ch not in self.channels_configured() or self.state["permanent"].get(ch):
                 continue
-            if now - float(self.state.get("missed_at", {}).get(ch) or 0) < MISSED_RETRY_S:
+            if any(r["state"] == "pending" and r["channel"] == ch for r in self.outbox):
                 continue
-            alerts = self._missed_open(ch, now)
-            self.state.get("missed_at", {})[ch] = now
-            if alerts:
-                self._resend_missed(ch, alerts, now)
+            n = int(self.state["missed_n"].get(ch, 0))
+            if n >= len(PROBE_BACKOFF_S):
+                self.state["missed"].pop(ch, None)
+                self.state["missed_n"].pop(ch, None)
+                self.state["outage"].pop(ch, None)           # normal sending resumes: the next message is tried like any other
+                self._log("WARN", "alerts.delivery_failed", "Alerts this channel could not take were released after the last try.", outcome="failed", channel=ch, kind="vendor_api")
+                continue
+            if now - float(self.state.get("missed_at", {}).get(ch) or 0) < PROBE_BACKOFF_S[n]:
+                continue
+            alerts = [a for a in (self._open_by_ref(x) for x in self.state["missed"].get(ch, [])) if a is not None and a.get("clean_since") is None]
+            if not alerts:
+                self.state["missed"].pop(ch, None)
+                continue
+            if self._resend_missed(ch, alerts[:1], now, probe=True):
+                self.state["missed_n"][ch] = n + 1
 
     def _missed_open(self, channel, now):
         """The alerts still open whose message to `channel` ran out of tries; the list is cleared (once per recovery)."""
         refs = self.state.get("missed", {}).pop(channel, [])
         return [a for a in (self._open_by_ref(x) for x in refs) if a is not None and a.get("clean_since") is None]      # one that is clean now is about to close
 
-    def _resend_missed(self, channel, alerts, now):
+    def _resend_missed(self, channel, alerts, now, probe=False):
+        """Send open alerts again to one channel. A re-send is a send: quiet hours and the caps apply as for any message (an alert that skips them
+        skips them here), and one that has to wait stays remembered. Returns how many were queued. One audit row per recovery, none per probe."""
         skip = tuple(c for c in self.channels_configured() if c != channel)
+        queued = 0
         for a in alerts:
+            if a.get("caps") is not False and (self._quiet_applies(a["severity"], now) or self._cap(now)):
+                self._remember_ref(channel, {"state": "open", "reference": a["ref"]}, now)
+                continue
+            if a.get("caps") is not False:
+                self.state["sent"].append(now)
             text = self._opened_text(a, now, False).rstrip() + " (First raised %s; sent again because this channel could not take it then.)" % self._since(a["opened_at"], now)
             p = self._payload(text, a["severity"], a["cond"], "open", a["opened_at"], a["ref"], now)
-            self._queue(p, now, check=_check_of(a.get("key")), skip=skip)
-        self._log("INFO", "alerts.sent", "Open alerts sent again after the channel worked.", outcome="ok", channel=channel)
+            self._queue(p, now, check=_check_of(a.get("key")), skip=skip, probe=probe)
+            queued += 1
+        return queued
 
     def _missed_count(self, channel):
         return sum(1 for x in self.state.get("missed", {}).get(channel, []) if self._open_by_ref(x) is not None)
@@ -1550,14 +1648,16 @@ class AlertManager(object):
         """For `HealthMonitor.register_provider("alerting", ...)`: one item per set-up channel."""
         out = []
         with self._lock:
-            names = {"webhook": "Webhook", "email": "E-mail"}
+            names = {"webhook": "Webhook", "email": "Email"}
             pending = collections.Counter(r["channel"] for r in self.outbox if r["state"] == "pending")
             for ch in self.channels_configured():
                 last = self.state["last"].get(ch)
                 fails = int(self.state["fails"].get(ch, 0))
                 missed = self._missed_count(ch)
-                note = (" %d open alert%s not delivered to %s; %s re-sent when it works again." % (
-                    missed, " was" if missed == 1 else "s were", names[ch], "it is" if missed == 1 else "they are")) if missed else ""
+                again = "it will be sent again once %s works" % names[ch] if missed == 1 else "they will be sent again once %s works" % names[ch]
+                if self.state["permanent"].get(ch):
+                    again = "%s will not be tried again until you save its settings" % names[ch]
+                note = (" %d open alert%s not reach %s; %s." % (missed, " did" if missed == 1 else "s did", names[ch], again)) if missed else ""
                 retry = self.state.get("retry", {}).get(ch)
                 if retry and not fails:
                     out.append({"key": ch, "label": names[ch], "state": "warning", "reading": retry + note, "what_to_do": "No action yet: it is trying again. Check the settings if it keeps failing."})

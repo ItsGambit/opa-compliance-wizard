@@ -70,3 +70,16 @@ def test_the_installer_clears_an_unfinished_refresh_record_so_the_page_is_not_bl
     assert service.refresh_state()["unfinished"] is True
     assert world.run("--refresh-updater").returncode == 0
     assert not (up / "refresh-state.json").exists() and service.refresh_state() is None and upgrade.updater_files_view() is None
+
+
+def test_the_install_marker_for_the_application_is_written_with_the_files_version_and_keeps_its_time(world):
+    """5.72.0 (P4b): the application shows the updater watcher row only where this marker (or the readiness record) exists."""
+    Backend.version = "5.47.0"
+    assert world.run().returncode == 0
+    marker = world.w / "var-lib" / "upgrade" / "updater-installed.json"
+    doc = json.loads(marker.read_text())
+    assert doc["files_version"] == "5.47.0" and isinstance(doc["at"], int) and (marker.stat().st_mode & 0o777) == 0o644
+    doc["at"] -= 5000
+    marker.write_text(json.dumps(doc))
+    assert world.run().returncode == 0
+    assert json.loads(marker.read_text())["at"] == doc["at"]

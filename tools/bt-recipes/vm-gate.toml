@@ -15,6 +15,7 @@ set -u
 mkdir -p "$BT_WORK/gate-out"
 export GATE_SRC="$BT_SRC" GATE_OUT="$BT_WORK/gate-out"
 bash "$BT_UPLOAD_SCRIPT"
+exit $?
 """
 
 [[uploads]]

@@ -101,22 +101,32 @@ def test_g7a_the_child_alone_has_no_terminal_in_a_new_session(renv):
 
 
 # -- G7(c): the repair text names only commands that exist ----------------------------------------------------------------------------------
-def test_g7c_every_command_in_the_post_quantum_text_is_accepted_by_the_real_parser_and_the_check_runs():
+def test_g7c_the_post_quantum_text_prints_one_command_and_the_real_parser_and_command_accept_it(monkeypatch, tmp_path):
+    """P4b (MP4): one command the operator can type (no `sh -c`, no inline Python); it is a real `ocw-updater` subcommand and it runs the very check."""
     import shlex
     import ocw_cli
+    import updater_fakes as uf
     from server import backup
-    root = os.path.dirname(os.path.dirname(os.path.abspath(rp.__file__)))
-    reading, todo, command = backup.pq_pause("5.72.0", app_dir=root, account="someone")
+    reading, todo, command = backup.pq_pause("5.72.0")
     cmds = [l for l in todo.split("\n") if l.startswith("sudo ")]
-    assert command is None and len(cmds) == 2
-    parser = ocw_cli.build_parser()
-    argv = shlex.split(cmds[1])
-    assert argv[:2] == ["sudo", "ocw-updater"]
-    assert argv[2] in ocw_cli.APP_COMMANDS or parser.parse_args(argv[2:]).cmd == argv[2]      # the real command line knows it ("check" is routed to the update checker)
-    inner = shlex.split(cmds[0])
-    assert inner[:4] == ["sudo", "-u", "someone", "sh"]
-    r = subprocess.run(["sh", "-c", inner[5].replace(".venv/bin/python", sys.executable)], capture_output=True, text=True)
-    assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr                   # the check really runs and prints ok where the library works
+    assert command is None and cmds == ["sudo ocw-updater check-backup-library"]
+    assert "sh -c" not in todo and "python -c" not in todo and "'" not in todo
+    argv = shlex.split(cmds[0])
+    assert argv[:2] == ["sudo", "ocw-updater"] and ocw_cli.build_parser().parse_args(argv[2:]).cmd == "check-backup-library"
+    assert "check-backup-library" in ocw_cli.USAGE
+    # the command runs the application's check as the application account and says the result in one line
+    m = uf.Machine(tmp_path)
+    monkeypatch.setattr(ocw_cli, "_need_root", lambda c: True)
+    monkeypatch.setattr(ocw_cli, "_bk_child", lambda cfg, argv: {"library": "ok"})
+    assert ocw_cli.main(["check-backup-library"], m.cfg(), m.host) == 0
+    monkeypatch.setattr(ocw_cli, "_bk_child", lambda cfg, argv: {"library": "no_post_quantum"})
+    assert ocw_cli.main(["check-backup-library"], m.cfg(), m.host) == ocw_cli.EXIT_REFUSED
+
+
+def test_g7c_the_library_check_the_command_runs_prints_ok_where_the_library_works(capsys):
+    from server import backup
+    assert backup._cli(["library-check"]) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {"library": "ok"}
 
 
 # -- the printed health wait ----------------------------------------------------------------------------------------------------------------

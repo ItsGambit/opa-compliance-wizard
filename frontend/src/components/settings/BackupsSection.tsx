@@ -427,13 +427,14 @@ export function BackupsSection() {
           {data.paused.command && <CopyBlock label="Command that fixes it" text={data.paused.command} />}
         </Note>
       )}
+      {data.folder_health_warning && <Note tone="neutral">System health has a warning about the backup folder.</Note>}
       {data.keys.length > 0 && <StatusNote data={data} />}
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup keys</h3>
         {data.recent_changes.length > 0 && <div className="mt-2"><ChangeNotes changes={data.recent_changes} /></div>}
         {data.keys.length === 0 && blocked?.reason === 'key_file' ? (
-          <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">The keys can't be shown while the key file is refused. Fix the file first (see the red note above).</p>
+          <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">The keys can't be shown while the key file is missing or refused. Fix the file first (see the red note above).</p>
         ) : data.keys.length === 0 ? (
           <div className="mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">
             <p className="m-0"><strong className="text-text">No backup key yet.</strong> A backup key lets OCW encrypt backups that only its holders can open. Make one on your own computer, never on this server, then add its public half on the server.{data.updater === 'old' ? " First refresh this server's updater (the command is under Add a backup key)." : ' Add a backup key below builds the command.'}</p>
@@ -452,7 +453,7 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Backup folder</h3>
-        <p className="mb-0 mt-1 break-all font-mono text-[0.8125rem] text-text">{data.destination ?? 'Not set on the server yet.'}</p>
+        <p className="mb-0 mt-1 break-all font-mono text-[0.8125rem] text-text">{data.destination ?? (blocked?.reason === 'key_file' ? "Can't be read while the key file is missing or refused." : 'Not set on the server yet.')}</p>
         <p className="mb-0 mt-2 max-w-[78ch] text-[0.8125rem] text-text-dim">To change it, run on the server:</p>
         <CopyBlock label="Command to change the backup folder" text="sudo ocw-updater backup-destination set <folder>" />
         <p className="mb-0 mt-3 max-w-[78ch] text-[0.8125rem] text-text-dim">Backups here are readable only with a backup key. The storage can still delete or replace them, so keep copies somewhere that keeps old versions.</p>
@@ -476,7 +477,7 @@ export function BackupsSection() {
               onClick={e => { if (checked.length === 0 || save.isPending || paused) e.preventDefault(); else save.mutate({ kind: 'schedule', on: true, time }) }}>Turn on</button>
           )}
         </div>
-        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? `Scheduled backups are on: every day at ${utcWithLocal(data.schedule.time)}.` : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? 'Turning it on makes a backup every day at the time above.' : 'Scheduled backups are off.'}</p>
+        <p id="bk-sched-hint" className="mb-0 mt-2 text-xs text-text-faint">{data.schedule.on ? (paused ? `Scheduled backups are on, but no backup runs now. ${pausedHint}` : `Scheduled backups are on: every day at ${utcWithLocal(data.schedule.time)}.`) : paused ? pausedHint : checked.length === 0 ? 'Turning it on needs a checked key.' : data.schedule_never_on ? 'Turning it on makes a backup every day at the time above.' : 'Scheduled backups are off.'}</p>
       </div>
 
       <div className="card p-5">
@@ -551,12 +552,13 @@ export function BackupsSection() {
                 : data.last_run_info.kind === 'skipped' && data.last_run_info.at
                   ? <>The backup at {formatDateTimeZone(data.last_run_info.at)} didn't start because {data.last_run_info.detail}. {data.last_run_info.again}</>
                   : data.last_run_info.reading}
-              {data.last_run_info.todo && <> <TextWithCommands text={data.last_run_info.todo} label="Command that fixes the failure" /></>}
+              {data.last_run_info.todo && blocked?.reason === 'grant' && <> The fix is in the red note above.</>}
+              {data.last_run_info.todo && blocked?.reason !== 'grant' && <> <TextWithCommands text={data.last_run_info.todo} label="Command that fixes the failure" /></>}
             </Note>
           </div>
         )}
         {data.backups.length === 0 ? (
-          <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">No backup has been made yet.</p>
+          <p className="mb-0 mt-2 text-[0.8125rem] text-text-dim">{blocked?.reason === 'key_file' ? "The backups can't be listed while the key file is missing or refused (see the red note above)." : 'No backup has been made yet.'}</p>
         ) : (
           <>
           <ul className="m-0 mt-2 list-none p-0 @min-[760px]:hidden">{data.backups.map(b => <BackupCard key={b.name} e={b} />)}</ul>
@@ -576,7 +578,7 @@ export function BackupsSection() {
 
       <div className="card p-5">
         <h3 className="text-[0.9375rem] font-semibold text-text">Restore test record</h3>
-        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">{data.restore_test ? `Last restore drill recorded: ${formatCalendarDay(data.restore_test.at)}, by ${data.restore_test.by}.` : 'No restore drill recorded yet.'} Run the restore drill on a spare server, then record it in Settings &gt; Backups.</p>
+        <p className="mb-0 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">{data.restore_test ? `Last restore drill recorded: ${formatCalendarDay(data.restore_test.at)}, by ${data.restore_test.by}.` : 'No restore drill recorded yet.'} Run the restore drill on a spare server, then record it below.</p>
         <form className="mt-3 flex flex-wrap items-end gap-2" noValidate onSubmit={e => { e.preventDefault(); if (drill) save.mutate({ kind: 'restore_test', date: drill }) }}>
           <div>
             <label htmlFor="bk-drill" className="block text-sm font-semibold text-text">Date of the drill</label>

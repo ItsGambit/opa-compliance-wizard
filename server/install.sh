@@ -116,7 +116,7 @@ OCW_INSTALL_SH_OPERATOR_SINCE="5.67.0"
 # server, and no operator is needed.
 # (read by tools/release.py, not by this script)
 # shellcheck disable=SC2034
-OCW_INSTALL_SH_NO_OPERATOR_ACTION="b88706e22ec3b4398ec6c22f4bd75a92eea1731cde42c73234d2c1073d35c2f6"
+OCW_INSTALL_SH_NO_OPERATOR_ACTION="8c2ccd85727c32f95929f6b8d584f482a7d2ddbfab61d9955c7ecd7511ac4f99"
 
 OPT_DIR="${OCW_OPT_DIR:-/opt/opa-compliance-wizard}"
 DATA_DIR="${OCW_DATA_DIR:-/var/lib/opa-compliance-wizard}"
@@ -1406,9 +1406,9 @@ if [ -n "$REMOVE_SUDOERS" ]; then
 fi
 
 # the units and the command above are now this release's: record that, so the updater stops asking for this run
-"$PY3" -I - "$OPT_DIR/updater/config.json" "$VERSION" <<'PY' || die "could not record install_sh_version in $OPT_DIR/updater/config.json"
-import json, os, sys
-path, version = sys.argv[1], sys.argv[2]
+"$PY3" -I - "$OPT_DIR/updater/config.json" "$VERSION" "$DATA_DIR/upgrade" <<'PY' || die "could not record install_sh_version in $OPT_DIR/updater/config.json"
+import json, os, sys, time
+path, version, upgrade_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path, encoding="utf-8") as fh:
     cfg = json.load(fh)
 cfg["install_sh_version"] = version
@@ -1420,6 +1420,28 @@ with open(tmp, "w", encoding="utf-8") as fh:
     os.fsync(fh.fileno())
 os.chmod(tmp, 0o644)
 os.replace(tmp, path)
+# 5.72.0: the install's own marker for the application (which has no way to read the file above): the updater's files version and when it was put in
+# place. The application shows the "Updater watcher" row only where this marker (or the updater's readiness record) exists, and counts its first
+# 26 hours from this time. The time stays when a re-run installs the same version.
+marker = os.path.join(upgrade_dir, "updater-installed.json")
+try:
+    at = int(time.time())
+    try:
+        with open(marker, encoding="utf-8") as fh:
+            old = json.load(fh)
+        if old.get("files_version") == version and isinstance(old.get("at"), int) and 0 < old["at"] <= at:
+            at = old["at"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    mtmp = marker + ".tmp"
+    with open(mtmp, "w", encoding="utf-8") as fh:
+        json.dump({"schema": 1, "files_version": version, "at": at}, fh, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(mtmp, 0o644)
+    os.replace(mtmp, marker)
+except OSError as exc:
+    print("WARNING: could not write %s (%s): the page can't tell that the updater is installed" % (marker, exc.strerror or type(exc).__name__), file=sys.stderr)
 PY
 note "    recorded install_sh_version=$VERSION in $OPT_DIR/updater/config.json"
 # 5.59.0: the service settings the installed unit needs (open-file limit, unbuffered logs). This creates the unit's drop-in folder (the

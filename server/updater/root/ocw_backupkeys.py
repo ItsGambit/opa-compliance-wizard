@@ -414,9 +414,11 @@ def _strict_checks(path, ocw_folders):
 _LSTAT = os.lstat       # a test replaces this to give the folders above a test folder an owner of root
 
 
-def validate_destination(path, app_uid, data_dir=None, ocw_folders=(), strict=True, _lstat=None):
+def validate_destination(path, app_uid, data_dir=None, ocw_folders=(), strict=True, _lstat=None, parents_only=False):
     """Absolute, normalised, an existing directory reached without a symlink at any step, owned by the application account, writable by it and
-    by nobody else, and not under the data folder, /etc, /opt/opa-compliance-wizard, /proc, /sys, /dev, /boot or /run."""
+    by nobody else, and not under the data folder, /etc, /opt/opa-compliance-wizard, /proc, /sys, /dev, /boot or /run.
+    `parents_only` (P4b): checks the rules for everything above the last folder and not the folder itself (it need not be there yet), so a folder is not
+    made under a parent that fails them."""
     if not isinstance(path, str) or not path.startswith("/") or "\x00" in path or "\n" in path:
         raise BackupKeyError("The backup folder must be an absolute path.", "dest_relative")
     norm = os.path.normpath(path)
@@ -433,6 +435,8 @@ def validate_destination(path, app_uid, data_dir=None, ocw_folders=(), strict=Tr
     cur = "/"
     parts = [p for p in path.split("/") if p]
     for i, part in enumerate(parts):
+        if parents_only and i == len(parts) - 1:
+            return path
         cur = os.path.join(cur, part)
         try:
             st = _lstat(cur)

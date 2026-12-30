@@ -55,6 +55,8 @@ export interface BackupsView {
   version: string
   /** one source for Settings and System health: why backups are paused and the command that fixes it (design M1) */
   paused: { reading: string; todo: string; command: string | null } | null
+  /** true while System health shows the grant-unchecked or folder-unknown warning about the backup folder (P4b L-h) */
+  folder_health_warning: boolean
   /** R3 design M1: the one reason the controls are unavailable, with its hint; null when nothing blocks */
   blocked: { reason: 'updater_old' | 'no_updater' | 'key_file' | 'pq' | 'grant' | 'marker' | 'state'; hint: string } | null
   /** R3 design M3: the next scheduled run as an ISO time, formatted on the page */

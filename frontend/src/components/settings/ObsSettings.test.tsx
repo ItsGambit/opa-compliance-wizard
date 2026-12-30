@@ -59,7 +59,7 @@ describe('Alerting', () => {
   it('parses at most five e-mail recipients', () => {
     expect(parseRecipients('a@example.com\nb@example.com, a@example.com').list).toEqual(['a@example.com', 'b@example.com'])
     expect(parseRecipients('nope').error).toMatch(/e-mail address/)
-    expect(parseRecipients('1@e.com 2@e.com 3@e.com 4@e.com 5@e.com 6@e.com').error).toMatch(/Up to 5/)
+    expect(parseRecipients('a1@example.com a2@example.com a3@example.com a4@example.com a5@example.com a6@example.com').error).toMatch(/Up to 5/)
   })
   it('never shows the webhook address, only its host, and offers Replace', async () => {
     renderWithClient(<AlertingSection />)
@@ -104,6 +104,14 @@ describe('Alerting', () => {
     const input = await screen.findByLabelText('Instance label') as HTMLInputElement
     expect(input.maxLength).toBe(40)
     expect(within(input.closest('div')!.parentElement!).getByText(/sent to the alert destination/)).toBeTruthy()
+  })
+})
+
+describe('Alerting: channel heading', () => {
+  it('U2: the email channel heading reads Email, not E-mail', async () => {
+    renderWithClient(<AlertingSection />)
+    expect(await screen.findByRole('heading', { name: 'Email' })).toBeTruthy()
+    expect(screen.queryByText('E-mail')).toBeNull()
   })
 })
 

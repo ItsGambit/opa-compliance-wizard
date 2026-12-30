@@ -664,6 +664,51 @@ def set_files_version(cfg, version, force=False):
         os.fsync(fh.fileno())
     os.replace(tmp, path)
     _fsync_dir(os.path.dirname(path))
+    if version:
+        write_installed_marker(cfg, version)
+
+
+INSTALLED_NAME = "updater-installed.json"
+
+
+def installed_path(cfg):
+    return os.path.join(cfg.upgrade, INSTALLED_NAME)
+
+
+def write_installed_marker(cfg, version, force=False):
+    """5.72.0: <upgrade>/updater-installed.json {files_version, at}, world-readable: how the application knows a root updater is installed and since when
+    (the watcher row's 26 hours count from `at`, and survive the application's restarts). `at` stays when the same version is recorded again; a new files
+    version starts it again. Never raises: a marker that cannot be written is logged by the caller's next run (`ensure_installed_marker`)."""
+    if not (isinstance(version, str) and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", version)):
+        return False
+    at = int(time.time())
+    try:
+        old = json.loads((read_plain(installed_path(cfg), 4096) or b"{}").decode("utf-8"))
+        if not force and old.get("files_version") == version and isinstance(old.get("at"), int) and 0 < old["at"] <= at:
+            return True
+    except (OSError, ValueError, AttributeError, RefreshError):
+        pass
+    try:
+        path = installed_path(cfg)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.tmp-{os.getpid()}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"schema": 1, "files_version": version, "at": at}, fh, sort_keys=True)
+            fh.flush()
+            os.fchmod(fh.fileno(), 0o644)
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
+
+
+def ensure_installed_marker(cfg):
+    """The marker for the files version config.json records now: written when it is missing or names another version (a server whose updater was
+    put in place before the marker existed). Called with every readiness record."""
+    version = _files_version_now(cfg)
+    return bool(version) and write_installed_marker(cfg, version)
 
 
 def _vt(v):
@@ -1144,6 +1189,7 @@ def write_ready(cfg, host, backup_grant=None, log=None):
     `updater.ready_not_written` and the run goes on (the application then shows the record as old). Returns the record, or None."""
     emit = log or (lambda level, msg, **kw: print(json.dumps({"level": level, "msg": msg, **kw}), flush=True))
     try:
+        ensure_installed_marker(cfg)
         doc, repaired = ready_doc(cfg, host, backup_grant)
         if repaired:
             emit("INFO", "updater.repaired", what="inbox")

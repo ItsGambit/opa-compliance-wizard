@@ -61,7 +61,7 @@ def test_m1_a_library_that_cannot_make_pq_backups_gets_its_own_text_not_the_key_
     env.check(env.add_key())
     monkeypatch.setattr(al, "probe", lambda: (_ for _ in ()).throw(al.PQUnavailable("no")))
     v = env.b.view()
-    assert v["paused"]["command"] is None and "age_lite.probe()" in v["paused"]["todo"] and "post-quantum" in v["paused"]["reading"]
+    assert v["paused"]["command"] is None and "sudo ocw-updater check-backup-library" in v["paused"]["todo"] and "post-quantum" in v["paused"]["reading"]
 
 
 def test_m3_a_deferred_start_is_a_skip_not_a_failure_and_a_real_failure_has_reason_specific_text(env):
@@ -88,7 +88,7 @@ def test_m3_a_deferred_start_is_a_skip_not_a_failure_and_a_real_failure_has_reas
         shutil.disk_usage = real
     assert res["reason"] == "no_space"
     r = rows(env)
-    assert r["result"]["state"] == "warning" and "backup keep <N>" in r["result"]["what_to_do"] and r["result"]["what_to_do"] == env.b.view()["last_run_info"]["todo"]      # 5.72.0: the failed row is the result row
+    assert r["result"]["state"] == "warning" and "backup keep <N>" in r["result"]["what_to_do"] and env.b.view()["last_run_info"]["todo"].endswith("\nsudo ocw-updater backup keep <N>") and "Settings > Backups" in r["result"]["what_to_do"]      # 5.72.0: the failed row is the result row
 
 
 def test_m4_each_kind_of_change_has_its_own_row_with_the_key_file_version_and_no_seconds(env):

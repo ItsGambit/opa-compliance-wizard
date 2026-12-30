@@ -90,6 +90,8 @@ def _watch(mon, ready, inbox=None):
 
 def test_absent_record_is_info_then_critical_after_the_first_daily_run(mon):
     _watch(mon, lambda: None)
+    installed_at = int(mon.clock_obj.t)
+    mon.installed_fn = lambda: {"files_version": "5.72.0", "at": installed_at}      # P4b: only where the updater's install marker is there
     mon.start_up()
     _run_minutes(mon, 16)
     it = _item(mon, "updater.watcher")
@@ -98,7 +100,7 @@ def test_absent_record_is_info_then_critical_after_the_first_daily_run(mon):
     mon.tick(mon.clock_obj.advance(60))
     mon.tick(mon.clock_obj.advance(60))
     it = _item(mon, "updater.watcher")
-    assert it["state"] == "critical" and "has not reported since this server started" in it["reading"]
+    assert it["state"] == "critical" and "has not reported since it was installed" in it["reading"]
 
 
 def test_a_malformed_record_replaces_an_ok_row_with_a_warning_and_a_fresh_one_clears_it(mon):
@@ -354,7 +356,7 @@ def test_a_failed_attempt_that_will_be_retried_logs_one_line_and_shows_on_the_ch
     assert "http" not in (msg + str(fields)).lower()
     assert "next try" in msg and "1 of 4" in msg
     item = [i for i in r.manager.alerting_items() if i["key"] == "webhook"][0]
-    assert item["state"] == "warning" and "last attempt failed" in item["reading"].lower() and "retrying at" in item["reading"].lower(), item
+    assert item["state"] == "warning" and item["reading"].startswith("The last try failed (") and "Next try at 12:00 UTC" in item["reading"], item
     assert r.manager.state["fails"].get("webhook", 0) == 0          # the channel is not counted as failed until the final attempt
     r.post_error = None
     r.clock.advance(6)
@@ -411,7 +413,7 @@ def test_an_open_alert_whose_delivery_ran_out_of_tries_is_sent_again_once_when_t
     assert r.texts() == [] and [x["state"] for x in r.manager.outbox] == ["failed"]
     assert r.manager.state["open"]
     row = [i for i in r.manager.alerting_items() if i["key"] == "webhook"][0]
-    assert "1 open alert was not delivered to Webhook" in row["reading"] and "re-sent when it works again" in row["reading"], row
+    assert "1 open alert did not reach Webhook; it will be sent again once Webhook works." in row["reading"], row
     r.post_error = None                                       # the channel comes back
     step(500)
     sent = r.texts()

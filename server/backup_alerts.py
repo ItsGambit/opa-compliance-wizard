@@ -10,6 +10,11 @@ Rules this module keeps:
 """
 from datetime import datetime, timezone
 
+# The unit's name is the one the installer gives it. A server whose unit has another name reads "opa-compliance-wizard" in these next steps (a known limitation,
+# recorded in the changelog: P4b U3). It is written once, here, so the day the name is known it changes in one place.
+SERVICE_UNIT = "opa-compliance-wizard"
+_RESTART = "sudo systemctl restart " + SERVICE_UNIT
+
 # ---------------------------------------------------------------------------------------------------------------- identity
 # The alert condition (a setting) and the shape of the alert key for each kind of row. `caps` False means the alert skips quiet hours and the
 # per-hour and per-day caps (the security pauses and settings), within the bound in obs_alerts.
@@ -92,7 +97,7 @@ STATE_LOST_WORDS = {
 FAIL_TODO_SHORT = {
     "no_space": "Free space in the backup folder or lower the number kept, then choose Back up now in Settings > Backups.",
     "destination": "On the server, run sudo ocw-updater backup-key list and check the folder, then choose Back up now.",
-    "destination_not_writable": "On the server, run sudo ocw-updater backup-destination set <folder> again, then sudo systemctl restart opa-compliance-wizard",
+    "destination_not_writable": "On the server, run sudo ocw-updater backup-destination set <folder> again, then " + _RESTART,
     "destination_grant_refused": "On the server, choose a folder that passes: sudo ocw-updater backup-destination set <folder>",
     "readback_failed": "Check the disk under the backup folder, then choose Back up now.",
     "member_refused": "Open Settings > Backups to see the file to rename or move, then choose Back up now.",
@@ -122,7 +127,7 @@ STATES = {
            "See the last try in Settings > Backups, fix it, then choose Back up now.",
            "Backups are working again: the backup at {time} finished."),
     "A21": ("A backup has been running since {time}, much longer than usual ({minutes} min). Upgrades and evidence builds wait for it.",
-            "Check the disk under the backup folder, then run sudo systemctl restart opa-compliance-wizard",
+            "Check the disk under the backup folder, then run " + _RESTART,
             "Backups are working again: the backup at {time} finished."),
     "A5": ("An administrator turned scheduled backups off. No new backups are made; kept backups stay.",
            "If you didn't expect this, check the Audit Log and turn the schedule on in Settings > Backups.",
@@ -146,13 +151,13 @@ STATES = {
             "On the server, run the check shown in System health > Storage.",
             "Backups are no longer paused: the encryption check passes."),
     "A12": ("The OCW service can't write to the backup folder, so backups fail.",
-            "On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard",
+            "On the server, run sudo ocw-updater backup-destination set <folder>, then " + _RESTART,
             "The OCW service can write to the backup folder again."),
     "A13": ("Backups are paused: the last upgrade refused the backup folder ({words}).",
             "Choose a folder that passes, on the server: sudo ocw-updater backup-destination set <folder>",
             "Backups are no longer paused: the backup folder is accepted."),
     "A14": ("The last upgrade could not check the service's permission to write to the backup folder.",
-            "On the server, run sudo ocw-updater backup-destination set <folder>, then sudo systemctl restart opa-compliance-wizard",
+            "On the server, run sudo ocw-updater backup-destination set <folder>, then " + _RESTART,
             "The backup folder permission is checked."),
     "A18": ("Older backups could not be removed at the last run, so the backup folder keeps growing.",
             "Search Logs for this alert's reference, then check the folder's permissions on the server.",
@@ -201,7 +206,7 @@ EVENTS = {
            "If you didn't expect this, run on the server: sudo ocw-updater backup-key list",
     "A17a": "{k} backups were deleted on the server with the delete command ({size}){newest}. Copies kept elsewhere are not touched. If you didn't expect this, check the Audit Log.",
     "A17b": "{k} backup files are gone from the backup folder and OCW did not remove them ({size}). Check the folder, the storage under it and your off-server copies.",
-    "A24": "Alerts have stopped on this server: the alert sender is not running. Run sudo systemctl restart opa-compliance-wizard, then check System health.",
+    "A24": "Alerts have stopped on this server: the alert sender is not running. Run " + _RESTART + ", then check System health.",
     "bound": "{n} more changes of this kind in the last hour: see the Audit Log.",
 }
 # Exempt from the 250-character event budget: the full fingerprints and the sha256 are what the off-server record is for.

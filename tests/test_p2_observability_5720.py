@@ -1365,6 +1365,7 @@ def test_dead_updater_watcher_is_a_critical_row_and_one_alert_that_clears(mon):
     mon.updater_run_fn = lambda: {"result": "completed", "version_to": "5.72.0"}
     mon.refresh_state_fn = lambda: None
     mon.ready_fn = lambda: None
+    mon.installed_fn = lambda: {"files_version": "5.72.0", "at": int(mon.clock_obj.t)}      # the updater is installed (its marker is there); no record yet
     mon.start_up()
     _run_minutes(mon, 1)
     assert _item(mon, "updater.watcher")["state"] == "off"      # no file yet: an Info row, not silence (5.72.0 P4)

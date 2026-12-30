@@ -199,6 +199,7 @@ class HealthMonitor(object):
         self.upgrade_history_fn = upgrade_history_fn     # callable -> the updater's history, newest first (None: not available)
         self.inbox_age_fn = None                            # tests inject (age, name) of the oldest waiting request
         self.ready_fn = None                                # tests inject the updater's ready file (default: the root updater's file)
+        self.installed_fn = None                            # tests inject the updater's install marker (default: the root updater's file)
         self.refresh_state_fn = None                        # tests inject the refresh state (default: the root updater's file)
         self.systemd_dir = "/etc/systemd/system"         # where the updater's managed drop-in for the service lives (tests move it)
         self._upgraded_from = None                       # set at start when the updater's own record says this start is an upgrade
@@ -296,6 +297,11 @@ class HealthMonitor(object):
                 self._eval_alerting(self.clock())
             except Exception:
                 pass
+
+    def refresh_alerting(self):
+        """The alert manager calls this after every delivery outcome, so the channel rows on System health agree with Settings within the same second
+        (they used to wait for the next 15-minute pass and read "Delivered" while every try was failing)."""
+        self._eval_alerting(self.clock())
 
     def add_listener(self, fn):
         """fn(key, old_state, new_state, item_dict) on every state change (the alert manager listens here)."""
@@ -914,13 +920,13 @@ class HealthMonitor(object):
             stale = age > SELFCHECK_STALE_S
             self._set("jobs.selfcheck_thread", "Health checks", "jobs", "critical" if stale else "ok",
                       "Stopped %s ago, so this page is not being updated." % _duration(age) if stale else "Running.",
-                      "Restart the service, then open Logs and search for selfcheck." if stale else None, now, logs_filter="component=selfcheck")
+                      ("Restart the service:\n%s\nThen open Logs and search for selfcheck." % _restart_command()) if stale else None, now, logs_filter="component=selfcheck")
         a_age = self._provider("alerts_loop_age")
         if isinstance(a_age, (int, float)):
             stale = a_age > ALERTS_STALE_S
             self._set("jobs.alert_thread", "Alert sender", "jobs", "critical" if stale else "ok",
                       "Stopped %s ago, so alerts are not being sent." % _duration(a_age) if stale else "Running.",
-                      "Restart the service, then open Logs and search for alerts." if stale else None, now, logs_filter="component=alerts")
+                      ("Restart the service:\n%s\nThen open Logs and search for alerts." % _restart_command()) if stale else None, now, logs_filter="component=alerts")
             return a_age
         return None
 
@@ -1485,9 +1491,10 @@ class HealthMonitor(object):
         """The updater's own watcher (5.72.0): root's `updater-ready.json` says whether the unit that starts an upgrade is running and whether the
         last upgrade service run failed, and when it wrote that (`written_at`). Rows, worst first:
           - a request this application left in the inbox that nothing picked up for 10 minutes: Critical (design H4);
-          - the file older than 8 days, or absent more than 26 hours after this start (the first daily run has had its chance): Critical;
+          - the file older than 8 days, or absent more than 26 hours after the updater was installed (the time is kept on disk, so a restart does not reset it): Critical;
           - older than 49 hours (two missed daily runs): Warning; present but unreadable, oversized, a link or not JSON: Warning;
-          - absent: Info (shown as off) until its first run; a unit that is stopped or a service run that failed: Critical;
+          - absent: Info (shown as off) until its first run; a unit that is stopped, a service run that failed or an inbox the updater cannot use: Critical;
+          - no updater at all (no install marker and no record): no row;
           - everything as it should be: OK.
         A stale or unreadable record never leaves an old OK row behind."""
         try:
@@ -1500,25 +1507,54 @@ class HealthMonitor(object):
             doc = {"state": "absent"}
         state = doc.get("state", "ok")
         todo = "On the server, run:\nsudo ocw-updater status"
+        # P4b (MP1): the row and its alerts exist only where the root updater is installed. The install's own marker (written by the installer and by the
+        # updater's refresh, with the time) says so; a readiness record that is there says so too. A hand-run or desktop server has neither: no row, no alert.
+        try:
+            marker = (self.installed_fn or read_updater_installed)()
+        except Exception:      # noqa: BLE001
+            marker = None
+        if marker is None and state == "absent":
+            self._drop_watcher_row(key)
+            return
         waiting = None
         try:
             waiting = (self.inbox_age_fn or oldest_inbox_request)(now)
         except Exception:      # noqa: BLE001
             waiting = None
-        if waiting is not None and waiting[0] > REQUEST_WAIT_S:
-            self._set(key, label, "updater", "critical",
-                      "The updater has not picked up the request from %s." % datetime.fromtimestamp(now - waiting[0], timezone.utc).strftime("%b %-d, %H:%M UTC"), todo, now, logs_filter="component=updater")
-            return
+        if waiting is not None:
+            # a request waits its turn behind a run in progress, and the 10 minutes start when that run ends
+            age = waiting[0]
+            try:
+                run = self.updater_run_fn()
+            except Exception:      # noqa: BLE001
+                run = None
+            if run and run.get("step") is not None and run.get("result") is None:
+                age = 0
+            elif run and run.get("result") is not None:
+                ended = runmark._parse_iso(run.get("updated_at"))
+                if ended is not None and 0 <= now - ended < age:
+                    age = now - ended
+            if age > REQUEST_WAIT_S:
+                self._set(key, label, "updater", "critical",
+                          "The updater has not picked up the request from %s." % datetime.fromtimestamp(now - waiting[0], timezone.utc).strftime("%b %-d, %H:%M UTC"), todo, now, logs_filter="component=updater")
+                return
         if state == "unreadable":
-            self._set(key, label, "updater", "warning", "The updater's readiness record can't be read.", todo, now, logs_filter="component=updater")
+            if doc.get("ahead"):
+                self._set(key, label, "updater", "warning", "The updater's readiness record is dated ahead of this server's clock, so it can't be used yet.", todo, now,
+                          logs_filter="component=updater")
+            else:
+                self._set(key, label, "updater", "warning", "The updater's readiness record can't be read.", todo, now, logs_filter="component=updater")
             return
         if state == "absent":
-            up = now - (self._started or now)
-            if up > READY_FIRST_RUN_S:
-                self._set(key, label, "updater", "critical", "The updater has not reported since this server started, more than a day ago.",
+            since = marker["at"] if marker["at"] <= now + READY_FUTURE_S else now          # a marker dated ahead of the clock counts from now
+            if now - since > READY_FIRST_RUN_S:
+                self._set(key, label, "updater", "critical", "The updater has not reported since it was installed, more than a day ago.",
                           todo, now, logs_filter="component=updater")
             else:
                 self._set(key, label, "updater", "off", "The updater reports its readiness after its next run.", now=now)
+            return
+        if doc.get("inbox_ok") == "bad":
+            self._set(key, label, "updater", "critical", "The updater's inbox for requests from this page can't be used.", todo, now, logs_filter="component=updater")
             return
         written = doc.get("written_at")
         if isinstance(written, int) and not isinstance(written, bool):
@@ -1543,6 +1579,12 @@ class HealthMonitor(object):
                 self._items.pop(key, None)
                 if key in self._order:
                     self._order.remove(key)
+
+    def _drop_watcher_row(self, key):
+        with self._lock:                                  # no updater here: no claim, and no stale one
+            self._items.pop(key, None)
+            if key in self._order:
+                self._order.remove(key)
 
     def _eval_updater_files(self, now):
         """The updater's own units and command (updater self-refresh): Warning, with the one command, while a refresh failed or was skipped; absent on a
@@ -2011,6 +2053,11 @@ READY_FIRST_RUN_S = 26 * 3600        # no record this long after this start: the
 REQUEST_WAIT_S = 600                 # a request left in the inbox this long was not picked up (design H4)
 
 
+def _restart_command():
+    from server import backup_alerts
+    return "sudo systemctl restart " + backup_alerts.SERVICE_UNIT
+
+
 def read_updater_ready_full():
     """root's `updater-ready.json` as {state: ok|absent|unreadable, <fixed-word fields>, written_at (a whole number)}. A plain file, no link, 16 KB
     at most. Values that are not one of the fixed words are dropped, so no text from the file reaches a row. A file that is there but cannot be read
@@ -2040,9 +2087,42 @@ def read_updater_ready_full():
     if isinstance(w, int) and not isinstance(w, bool) and 0 < w <= time.time() + READY_FUTURE_S:
         out["written_at"] = w
     elif "written_at" in doc:
-        return {"state": "unreadable"}
+        ahead = isinstance(w, int) and not isinstance(w, bool) and w > time.time() + READY_FUTURE_S
+        return {"state": "unreadable", "ahead": True} if ahead else {"state": "unreadable"}
     out["state"] = "ok"
     return out
+
+
+INSTALLED_MAX_BYTES = 4 << 10
+
+
+def read_updater_installed():
+    """root's `updater-installed.json` ({files_version, at}: written by the installer and by the updater's own refresh when the updater's files change
+    version; world-readable), or None when it is not there or is not a plain, small, well-formed file. It is how this application knows a root updater
+    is installed, and since when. No link is followed; nothing but a version and a whole-number time is used."""
+    import re as _re
+    import stat as _stat
+    from server.updater import service as _svc
+    path = os.path.join(str(_svc.upgrade_dir()), "updater-installed.json")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not _stat.S_ISREG(st.st_mode) or st.st_size > INSTALLED_MAX_BYTES:
+            return None
+        doc = json.loads(os.read(fd, INSTALLED_MAX_BYTES).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+    if not isinstance(doc, dict):
+        return None
+    ver, at = doc.get("files_version"), doc.get("at")
+    if not (isinstance(ver, str) and _re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", ver)) or not (isinstance(at, int) and not isinstance(at, bool) and at > 0):
+        return None
+    return {"files_version": ver, "at": at}
 
 
 def read_updater_ready():

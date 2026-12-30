@@ -58,7 +58,7 @@ trend line and, when one is rising toward its limit, "at this rate the limit is 
 | | Each job (scheduled refresh, System Log sync, scans, heat-map roll-up, pruning, evidence package builds, update check, scheduled upgrade, integrity check, self-checks) | Last run failed or **incomplete** (the reading gives the reason, for example "Okta calls failed (3)"), or a scheduled run is more than 2 intervals late | 3 failures in a row | Open the matching lines in Logs. |
 | Okta and OPA connections | One item per vendor | The last call failed | **The same rule for both**: the last answer was a refused credential (401 or 403). The reading says "Credentials rejected: rotate the token" (Okta) or "key" (OPA) | Check the credential in Settings, and the vendor's status page. |
 | Updater | State | The last upgrade rolled back | An upgrade stuck over 30 minutes, or a failed rollback | See [Upgrading](upgrading.md). |
-| | Updater watcher | "The updater has not reported for <n> hours." (the readiness file is older than 49 hours, two daily runs missed); "The updater's readiness record can't be read." (unreadable, oversized or a link); Info "The updater reports its readiness after its next run." before the first run | "The updater has not reported for <n> days." (older than 8 days); "The updater has not reported since this server started, more than a day ago." (no file after 26 hours); "The updater has not picked up the request from <time>." (a request in the inbox waited more than 10 minutes); "The updater's watcher is not running (<what>). Upgrades and storage checks stop until it runs." (the unit that starts upgrades is stopped or its last run failed). The same file tells the app whether the inbox works and whether the backup folder's service setting is in place; a failure of either raises its own alert. | On the server, run: `sudo ocw-updater status`. |
+| | Updater watcher | "The updater has not reported for <n> hours." (the readiness file is older than 49 hours, two daily runs missed); "The updater's readiness record can't be read." (unreadable, oversized or a link); Info "The updater reports its readiness after its next run." before the first run | "The updater has not reported for <n> days." (older than 8 days); "The updater has not reported since it was installed, more than a day ago." (no readiness file 26 hours after the install marker `updater-installed.json` was written; a server with no updater has neither file and no row); "The updater's readiness record is dated ahead of this server's clock, so it can't be used yet."; "The updater has not picked up the request from <time>." (a request in the inbox waited more than 10 minutes, counted from the end of an upgrade that was running); "The updater's inbox for requests from this page can't be used." (Critical); "The updater's watcher is not running (<what>). Upgrades and storage checks stop until it runs." (the unit that starts upgrades is stopped or its last run failed). The same file tells the app whether the inbox works and whether the backup folder's service setting is in place; a failure of either raises its own alert. | On the server, run: `sudo ocw-updater status`. |
 | | Update check | Failing for 3 days | | Check outbound access to the release host. |
 | Time | Clock | Over 60 seconds from the vendor's clock | Over 300 seconds | Turn on time sync on the server. Sign-in fails with a wrong clock. |
 | | Time zone | | | Information only. Schedules run in UTC. |
@@ -118,7 +118,7 @@ the Audit Log). **Off until you save a destination.**
 | Channel | How it is sent |
 |---|---|
 | **Webhook** | An HTTPS POST of JSON, in one of three formats: **Generic** (`text`, `severity`, `condition`, `state`, `instance`, `opened_at`, `reference`, `url`), **Slack-compatible** (`text`) or **Teams workflow**. The address is a secret: it is kept in the credential store, never shown again (the page shows only its host and "Replace"). The Teams message is plain text in this version. |
-| **E-mail** | SMTP with STARTTLS or implicit TLS, an optional sign-in, plain text, up to 5 recipients. The password is kept in the credential store and never shown again. |
+| **Email** | SMTP with STARTTLS or implicit TLS, an optional sign-in, plain text, up to 5 recipients. The password is kept in the credential store and never shown again. |
 
 Syslog is planned for 5.60.0.
 
@@ -285,8 +285,10 @@ The cause in "Backup failed" and "No backup for 2 days", with the next step that
 | the backup folder isn't writable by the OCW service | On the server, run sudo ocw-updater backup-destination set <folder> again, then sudo systemctl restart opa-compliance-wizard |
 | the backup folder was refused at the last upgrade | On the server, choose a folder that passes: sudo ocw-updater backup-destination set <folder> |
 | the keyring password in this server's settings can't be written into a backup exactly | Use a keyring password of printable characters without quotes, backslashes or #, then choose Back up now. |
-| the archive's chain heads could not be read from its copy | Choose Back up now again. If it fails again, send a support bundle: the archive could not be read in full. |
+| part of the archive's change record could not be read from its copy | Choose Back up now again. If it fails again, send a support bundle: the archive could not be read in full. |
 | the backup settings were written by a newer version of the application | Run the newer version again; it reads the backup settings file. |
+
+The **Backup folder** space row (System health > Storage) warns when the folder's free space holds fewer than 3 more backups of the size of the last good one. It is a row on the page only and sends no alert: the failure it warns about does send one (a failed backup). The restore-drill reminder and the "Updater watcher" rows named above follow their own rules in the tables above.
 
 ### Fixed words in the pause alerts
 

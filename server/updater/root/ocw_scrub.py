@@ -93,11 +93,12 @@ class Redactor:
     def redact(self, text):
         if not isinstance(text, str):
             text = str(text)
-        for value in self.secret_values:
+        text = text.replace("\x00", "")        # P4b: the placeholders below use NUL, so input must not hold any (a forged "\x007\x00" raised IndexError or borrowed a label)
+        markers = []
+        for value in self.secret_values:         # held as a placeholder too: a tenant word equal to a marker word ("secret") must not cut "[REDACTED:secret]"
             if value in text:
                 self._count("secrets", text.count(value))
-                text = text.replace(value, "[REDACTED:secret]")
-        markers = []
+                text = text.replace(value, "\x00%d\x00" % (markers.append("[REDACTED:secret]") or len(markers) - 1))
         for root, label in self.path_roots:     # a configured folder goes whole, before tenant words: a tenant word inside its name must not leave the rest of the name behind
             pat = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(root) + r"(?![A-Za-z0-9_-])")
             text = self._sub(pat, lambda m, label=label: "\x00%d\x00" % (markers.append(label) or len(markers) - 1), text, "paths")

@@ -13,6 +13,7 @@
     ocw-updater prune-backups --keep N | --name FILE ... --confirm PRUNE   delete old pre-upgrade copies (never the newest)
     ocw-updater backup-key list | add | remove | backup-destination set | backup keep N | backup delete   (5.72.0: encrypted backups, root only)
     ocw-updater restore-prepare --from-tar - --sha256 HEX | FILE --identity-from-tty   stage an encrypted backup and check it (changes nothing live)
+    ocw-updater check-backup-library                      the encryption check the Backups page runs, as the application account (changes nothing)
 
 The read-only commands of the update check (check, verify, enable-check,
 audit, keys list) are `python -m server.updater ...`, run as the application
@@ -141,7 +142,7 @@ def encrypted_backups_summary(cfg):
     out["backup_running"] = bool(app.get("running")) if app else None
     out["schedule"] = ({"on": bool(app.get("schedule_on")), "time": app.get("schedule_time") if re.fullmatch(r"[0-2]\d:[0-5]\d", str(app.get("schedule_time"))) else None}
                        if app else None)
-    out["last_ok"] = app.get("last_ok_at") if app and re.fullmatch(r"[0-9T:\-]{20}", str(app.get("last_ok_at"))) else None
+    out["last_ok"] = app.get("last_ok_at") if app and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", str(app.get("last_ok_at"))) else None
     out["last_try"] = app.get("last_try") if app and app.get("last_try") in ("ok", "failed", "skipped", "interrupted") else None
     out["last_reason"] = app.get("last_reason") if app and re.fullmatch(r"[a-z_]{1,40}", str(app.get("last_reason"))) else None
     return out
@@ -1069,11 +1070,16 @@ def follow(a, cfg, host, cid):
                     _wake_updater(cfg, host)
                 if unclaimed >= UNCLAIMED_GIVE_UP_S:
                     # P4 S-M8: a request the command gave up on is withdrawn, so it cannot start an upgrade hours later with nobody watching
+                    took = "The updater took the request while this command was giving up: check `sudo ocw-updater status`."
                     try:
                         os.unlink(os.path.join(cfg.requests, f"{cid}.json"))
                         withdrawn = "The request was withdrawn: nothing will start by itself. Run the command again after the watcher is started."
+                        # P4b (L3): the updater can read the file an instant before it is removed; look once more before saying nothing will start
+                        host.sleep(1)
+                        if _request_consumed(cfg, cid) or host.unit_prop("ocw-upgrade.service", "ActiveState") in ("active", "activating", "reloading"):
+                            withdrawn = took
                     except FileNotFoundError:
-                        withdrawn = "The updater took the request while this command was giving up: check `sudo ocw-updater status`."
+                        withdrawn = took
                     except OSError:
                         withdrawn = "The request could not be withdrawn and stays in the inbox: it is taken once the updater runs, within 24 hours."
                     print("The updater has not picked up this request in %d seconds. Its watcher unit is not taking requests (systemd stops a unit that starts too often). "
@@ -1619,13 +1625,23 @@ def _set_destination_core(cfg, host, actor, uid, path):
             bk.clear_refusal_marker(cfg.updater_dir)
             reloaded = host.daemon_reload()
             _bk_audit(cfg, "backup.destination_grant", _bk_store(cfg).read(), actor, {"path": path, "grant": grant})
+            _ready_after_grant(cfg, host, grant, reloaded)
             return {"status": "unchanged", "grant": grant, "reloaded": reloaded}
         _put_back_grant(cfg, had, prev)
         return {"status": "refused", "why": exc.message}
     bk.clear_refusal_marker(cfg.updater_dir)
     reloaded = host.daemon_reload()
     _bk_audit(cfg, "backup.destination_changed", new, actor, {"path": path, "grant": grant})
+    _ready_after_grant(cfg, host, grant, reloaded)
     return {"status": "set", "new": new, "grant": grant, "reloaded": reloaded}
+
+
+def _ready_after_grant(cfg, host, grant, reloaded):
+    """P4b (MP3): the grant was just written and checked by this very command, so the readiness record says so. The application's "could not check the
+    service's permission" warning (A14) tells the operator to run this command; without this line it stayed open until the next upgrade's own check.
+    A reload that failed is recorded as such (the warning stays, and says so). Never raises."""
+    word = grant if grant in ("written", "remade", "unchanged") else "written"
+    ocw_refresh.write_ready(cfg, host, backup_grant=word if reloaded else "reload_failed", log=act.log)
 
 
 def _make_default_folder(path, uid, gid):
@@ -1650,8 +1666,13 @@ def _make_default_folder(path, uid, gid):
         except OSError as exc:
             raise bk.BackupKeyError("The default backup folder could not be made (%s)." % (exc.strerror or type(exc).__name__), "dest_missing")
         try:
-            os.chown(base, uid, gid if gid is not None else -1, dir_fd=pfd, follow_symlinks=False)
-            os.chmod(base, 0o700, dir_fd=pfd)
+            # P4b (M7): through a handle on the new folder itself (opened relative to the parent, no link followed), never by name
+            nfd = os.open(base, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0), dir_fd=pfd)
+            try:
+                os.fchown(nfd, uid, gid if gid is not None else -1)
+                os.fchmod(nfd, 0o700)
+            finally:
+                os.close(nfd)
         except OSError as exc:
             raise bk.BackupKeyError("The default backup folder was made but its owner could not be set (%s)." % (exc.strerror or type(exc).__name__), "dest_owner")
     finally:
@@ -1679,6 +1700,8 @@ def _first_run_folder(cfg, host, actor, cur):
     if uid is None:
         return False, "the application account is not known (config.json has no valid app_user), so the default backup folder cannot be set up. " + hint
     try:
+        # P4b (M7): the rules for the folders above come first, so nothing is made (and no mode is set) under a parent the application account can change
+        bk.validate_destination(path, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT, parents_only=True)
         made = _make_default_folder(path, uid, gid)
         bk.validate_destination(path, uid, cfg.data, _ocw_folders(cfg), _DESTINATION_STRICT)
     except bk.BackupKeyError as exc:
@@ -1704,6 +1727,24 @@ def _put_back_grant(cfg, had, prev):
         bk.remove_grant(cfg.systemd_dir, unit)
     except (OSError, bk.BackupKeyError):
         pass
+
+
+def cmd_check_backup_library(a, cfg, host):
+    """P4b (MP4): runs the application's own encryption check as the application account (the check the Backups page ran) and says the result in one
+    line. Changes nothing. Exit 0 when the library works, 2 when it does not."""
+    if not _need_root(cfg):
+        return EXIT_REFUSED
+    res = _bk_child(cfg, ["library-check"])
+    if res is None:
+        return EXIT_REFUSED
+    word = res.get("library")
+    if word == "ok":
+        print("ok: the encryption library can make post-quantum backups.")
+        return EXIT_OK
+    print("The encryption library can't make post-quantum backups here (%s). Install the next release from the Updates page: it rebuilds the libraries from its "
+          "signed list. If there is no newer release, restore the application folder from your own backup." % ("it has no post-quantum support" if word == "no_post_quantum" else "the check itself failed"),
+          file=sys.stderr)
+    return EXIT_REFUSED
 
 
 def cmd_backup(a, cfg, host):
@@ -1761,6 +1802,9 @@ def cmd_backup(a, cfg, host):
         if plan["count"] != len(plan["names"]):
             print("refused: the backup tool's count does not match its list. Nothing was deleted.", file=sys.stderr)
             return EXIT_REFUSED
+        if plan["count"] == 0:
+            print("There are no backups to delete.")
+            return EXIT_OK
         print("Delete %d backups (%s) from %s? Copies outside this server are not touched." % (plan["count"], _human(plan["bytes"]), plan["folder"]))
         if a.key and type(plan.get("not_in_index")) is int and plan["not_in_index"] > 0:
             print("Note: %d backup file(s) in that folder are not in OCW's list, so OCW can't tell whether this key can open them. They are NOT deleted by --key; "
@@ -1785,7 +1829,7 @@ def cmd_backup(a, cfg, host):
             print("refused: the history line that records this deletion could not be written (%s). Nothing was deleted." % (exc.strerror or type(exc).__name__), file=sys.stderr)
             return EXIT_REFUSED
         res = _bk_child(cfg, ["delete"] + ["--via", "cli", "--actor", actor["actor"], "--actor-uid", str(actor["actor_uid"]),
-                                                      "--loginuid", str(actor["loginuid"])] + (["--key", a.key] if a.key else list(a.names)))
+                                                      "--loginuid", str(actor["loginuid"])] + list(plan_names))
         if res is None:
             return EXIT_REFUSED
         planned = set(plan_names)
@@ -2367,6 +2411,8 @@ def build_parser():
     bdel.add_argument("--key")
     bdel.add_argument("--confirm-text", dest="confirm_text")
     s.set_defaults(fn=cmd_backup)
+    s = sub.add_parser("check-backup-library")
+    s.set_defaults(fn=cmd_check_backup_library)
     s = sub.add_parser("restore-prepare")
     s.add_argument("file", nargs="?")
     s.add_argument("--from-tar", dest="from_tar")
@@ -2415,6 +2461,7 @@ ocw-updater addon status | install NAME [--from-file F] | uninstall NAME   add-o
 ocw-updater backup-key list | add --file F --label T | remove FINGERPRINT [--stop-backups]   backup keys (public halves), root only
 ocw-updater backup-destination set FOLDER           where backups are written [root]
 ocw-updater backup keep N | backup delete NAME... | --key FINGERPRINT   how many encrypted backups are kept (N is 3 to 365); delete named ones [root]
+ocw-updater check-backup-library                    run the encryption check the Backups page runs, as the application account; changes nothing [root]
 ocw-updater storage-check                           look at the storage as root and record it (what System health shows)         [root]
 ocw-updater storage status | check | require on|off   the storage status, a re-check, and the break-glass switch of "Require encrypted storage" (run as the application account)
 ocw-updater nginx-sync                              apply the current release's nginx template (maintenance page) [root]

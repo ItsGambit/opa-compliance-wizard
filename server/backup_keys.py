@@ -106,6 +106,7 @@ def read_file(path, root_uid=0, from_dir="/"):
             if not stat.S_ISREG(fst.st_mode) or fst.st_uid != root_uid or fst.st_mode & 0o022:
                 raise FileRefused("not_root_owned" if fst.st_uid != root_uid else "writable" if fst.st_mode & 0o022 else "not_regular")
             raw = os.read(fd, MAX_BYTES + 1)
+            sig = [fst.st_ino, fst.st_ctime_ns, fst.st_mtime_ns, fst.st_mode & 0o7777]
         finally:
             os.close(fd)
         data = json.loads(raw.decode("utf-8")) if len(raw) <= MAX_BYTES else None
@@ -117,6 +118,7 @@ def read_file(path, root_uid=0, from_dir="/"):
     for k in data["keys"]:
         if not isinstance(k, dict) or not isinstance(k.get("recipient"), str) or not isinstance(k.get("fingerprint"), str):
             raise FileRefused("bad_file")
+    data["_sig"] = sig          # inode, change time, modify time, mode of the opened file: the updater's every write is a new file with a new serial
     return data
 
 
@@ -153,6 +155,7 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
     except FileRefused as exc:
         v.reason = exc.reason
         v.reason_text = "The backup key file %s." % refusal_words(exc.reason)
+        seen.pop("sig", None)            # a read that saw the refusal raises the alert itself; the file put right afterwards is accepted again and its new signature adopted
         if exc.reason == "missing" and not isinstance(seen.get("serial"), int):
             seen.update({"serial": 0, "set_hash": None, "keep": None, "destination": None, "fingerprints": []})      # L1: the first key ever added alerts too
         return v, seen
@@ -190,6 +193,10 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
             v.tampered, v.reason = True, "serial_rollback"
         elif data["serial"] == last and seen.get("set_hash") not in (None, set_hash):
             v.tampered, v.reason = True, "set_changed_same_serial"
+        elif data["serial"] == last and isinstance(seen.get("sig"), list) and seen["sig"] != data["_sig"]:
+            # P4b lab L1: the file was touched and put back between two reads (made writable for seconds, then not). The updater only ever writes a new
+            # file with a higher version number, so the same version in a file whose inode or change time moved was changed outside the updater.
+            v.tampered, v.reason = True, "set_changed_same_serial"
         elif isinstance(seen.get("tamper"), dict) and data["serial"] <= last:
             v.tampered, v.reason = True, seen["tamper"].get("reason") or "serial_rollback"     # clears only at a higher serial
     if v.tampered:
@@ -198,6 +205,8 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
         new["tamper"] = {"reason": v.reason, "serial": data["serial"]}
         return v, new
     new = dict(seen)
+    if isinstance(last, int) and data["serial"] == last and not isinstance(seen.get("sig"), list):
+        new["sig"] = data["_sig"]            # a record from before this check: adopt what is there now
     if not isinstance(last, int) or data["serial"] > last:
         if isinstance(last, int):
             before = {k.get("fingerprint") for k in (seen.get("fingerprints") or [])}
@@ -210,6 +219,6 @@ def load(path, seen, root_uid=0, validate=True, from_dir="/"):
                         "destination_to": v.destination, "by": v.changed_by, "at": v.changed_at}
         new.pop("tamper", None)
         new.update({"serial": data["serial"], "set_hash": set_hash, "hash_v": 2, "keep": v.keep, "destination": v.destination,
-                    "fingerprints": [{"fingerprint": k["fingerprint"], "computed": comp.get(k["fingerprint"])} for k in keys]})
+                    "fingerprints": [{"fingerprint": k["fingerprint"], "computed": comp.get(k["fingerprint"])} for k in keys], "sig": data["_sig"]})
     v.ok = True
     return v, new

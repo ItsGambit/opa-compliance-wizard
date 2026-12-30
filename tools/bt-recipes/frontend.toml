@@ -3,6 +3,7 @@ limit = 20
 weight = "light"
 needs = ["ocw-frontend"]
 command = """
+set -eu
 cd frontend
 npm ci --ignore-scripts --no-audit --no-fund
 npx tsc -b

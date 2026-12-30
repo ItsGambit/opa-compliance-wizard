@@ -57,6 +57,7 @@ from server import error_tracker as _error_tracker  # noqa: E402
 from server import resource_monitor as _resource_monitor  # noqa: E402
 from server import obs_dbcause, obs_errors, obs_gauges, obs_health, obs_resilience, obs_vendor as _obs_vendor  # noqa: E402  (5.59.0: system health, error shape, branded pages)
 from server import obs_alerts  # noqa: E402  (5.59.0: outward alerting: manager, outbox, webhook and e-mail senders)
+from server import obs_schema  # noqa: E402  (the component each log event belongs to)
 from server import obs_activity  # noqa: E402  (5.59.0: the Activity timeline)
 from server import backup as ocw_backup  # noqa: E402  (5.72.0: encrypted backups)
 from server import storage_status  # noqa: E402  (5.69.0: storage encryption status, declaration and requirement)
@@ -7901,6 +7902,7 @@ def _backups():
                 return None
 
             def heads():
+                # still read: the restore check (backup.py _detect_restore) compares the archive's chain heads with the manifest's, so this stays (P4b L1: not dead code)
                 import sqlite3
                 conn = sqlite3.connect("file:%s?mode=ro" % audit_store._audit_db_path(), uri=True, timeout=30)    # the newest link per environment, for the manifest
                 try:
@@ -7991,7 +7993,14 @@ _APP_PORTS = set()          # the ports this application listens on: alerts are 
 
 def _alerts_log(level, event, msg, **fields):
     """The alert manager's log writer (the structured log)."""
-    return engine.log_event(level, "alerts", event, msg, **fields)
+    return engine.log_event(level, _alert_component(event), event, msg, **fields)
+
+
+def _alert_component(event):
+    """The component a log line of the alert manager is written under: the one the schema gives the event ("clock.stepped_back" belongs to the scheduler,
+    so a line written under "alerts" was refused by the schema check and only the health monitor's later line showed: the lab's 155 s)."""
+    ev = obs_schema.EVENTS.get(event)
+    return ev.component if ev is not None and ev.component != "*" else "alerts"
 
 
 def _alerts_audit(action, details):
@@ -8038,6 +8047,7 @@ def _alert_manager():
             env_site=os.environ.get("DASHBOARD_ORIGIN")))
         if monitor is not None:
             monitor.register_provider("alerting", manager.alerting_items)
+            manager.on_outcome = monitor.refresh_alerting
             monitor.register_provider("alerts_loop_age", manager.loop_age)               # 5.72.0: the thread stamps (design H5)
             monitor.register_provider("alerts_last_resort", manager.last_resort_send)    # A24
             monitor.register_provider("alert_open_keys", manager.open_keys)              # for /healthz?strict=1

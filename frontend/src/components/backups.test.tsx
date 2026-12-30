@@ -20,7 +20,7 @@ function view(over: Partial<BackupsView> = {}): BackupsView {
       { label: 'Offsite', fingerprint: FP2, fingerprint_groups: '', added_at: '2026-12-01T10:00:00Z', added_by: 'cli:admin', add_serial: 2, state: 'waiting', checked_at: null, unusable_reason: null, real_check: null, challenge_open: false },
     ],
     max_keys: 8, schedule: { on: false, time: '02:00' }, schedule_off: null, last_run: null, last_success: null, backups: [], restore_test: null, running: false,
-    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', version: '5.72.0', blocked: null, next_at: null, recent_changes: [], paused: null, last_run_info: null, schedule_never_on: false, ...over,
+    channels: ['webhook'], notice_off: [], tampered: false, real_check_due: false, updater: 'ready', refresh_command: 'sudo bash get-ocw.sh --refresh-updater --version 5.72.0', version: '5.72.0', blocked: null, next_at: null, recent_changes: [], paused: null, folder_health_warning: false, last_run_info: null, schedule_never_on: false, ...over,
   }
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(fetchBackups).mockResolvedValue(view()) })
@@ -266,7 +266,7 @@ describe('R3 design fixes', () => {
   it('M10: a refused key file does not show "No backup key yet" or open the key form', async () => {
     vi.mocked(fetchBackups).mockResolvedValue(view({ ok: false, reason: 'writable', keys: [], blocked: keyFile }))
     renderWithClient(<BackupsSection />)
-    expect(await screen.findByText(/The keys can't be shown while the key file is refused/)).toBeTruthy()
+    expect(await screen.findByText(/The keys can't be shown while the key file is missing or refused/)).toBeTruthy()
     expect(screen.queryByText(/No backup key yet/)).toBeNull()
     expect((screen.getByText('Add a backup key').closest('details') as HTMLDetailsElement).open).toBe(false)
   })
@@ -372,5 +372,60 @@ describe('P4 (A2): pauses that came from a lost file never read as a first visit
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getAllByRole('status').some(n => /No backup has been made yet/.test(n.textContent ?? ''))).toBe(false)
     expect(screen.getAllByRole('status').some(n => n.textContent === 'Backups are paused.')).toBe(true)
+  })
+})
+
+describe('P4b (lane B): pause states do not contradict the red note', () => {
+  const keyFileGone = {
+    keys: [], ok: false, reason: 'missing' as const, backups: [], destination: null,
+    blocked: { reason: 'key_file' as const, hint: 'Backups are paused: the backup key file that was there is gone.' },
+    paused: { reading: 'The backup key file that was there is gone. Backups are paused.', todo: 'On the server, run:\nsudo ocw-updater backup-key list', command: null },
+  }
+  it('D-N4: while the key file is gone the cards do not say no backup was made or that the folder is not set', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view(keyFileGone))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.queryByText('No backup has been made yet.')).toBeNull()
+    expect(screen.queryByText('Not set on the server yet.')).toBeNull()
+    expect(screen.getByText(/The backups can't be listed while the key file is missing or refused/)).toBeTruthy()
+    expect(screen.getByText(/can't be read while the key file is missing or refused/i)).toBeTruthy()
+    expect(screen.getByText(/The keys can't be shown while the key file is missing or refused/)).toBeTruthy()
+  })
+  it('D-N5: a schedule that is on during a pause says it is paused, and Turn off stays available', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ schedule: { on: true, time: '02:00' }, blocked: { reason: 'grant', hint: 'Backups are paused until the backup folder is fixed (see the red note above).' } }))
+    renderWithClient(<BackupsSection />)
+    expect(await screen.findByText(/Scheduled backups are on, but no backup runs now. Backups are paused until the backup folder is fixed/)).toBeTruthy()
+    expect(screen.queryByText(/Scheduled backups are on: every day/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Turn off…' })).toBeTruthy()
+  })
+  it('D-N7: in the grant pause the fix is shown once (red note), not again in the failure box', async () => {
+    const todo = 'Set the backup folder again on the server:\nsudo ocw-updater backup-destination set <folder>'
+    vi.mocked(fetchBackups).mockResolvedValue(view({
+      blocked: { reason: 'grant', hint: 'Backups are paused until the backup folder is fixed (see the red note above).' },
+      paused: { reading: 'The upgrade refused the backup folder.', todo, command: null },
+      last_run_info: { kind: 'failed', reading: 'The backup folder was refused. Backups are paused.', todo, at: '2026-12-29T10:00:00Z', why: 'the folder was refused' },
+    }))
+    renderWithClient(<BackupsSection />)
+    await screen.findByRole('alert')
+    const failureBox = screen.getByText(/Last backup failed at/).closest('div') as HTMLElement
+    expect(failureBox.textContent).not.toContain('backup-destination set')           // the red note and the Folder card's own change command show it; the failure box does not repeat it
+    expect(screen.getByRole('alert').textContent).toContain('backup-destination set')
+    expect(screen.getByText(/The fix is in the red note above/)).toBeTruthy()
+  })
+  it('L-h: a neutral line points at System health while the folder warning is on, and is absent otherwise', async () => {
+    vi.mocked(fetchBackups).mockResolvedValue(view({ folder_health_warning: true }))
+    const { unmount } = renderWithClient(<BackupsSection />)
+    expect(await screen.findByText('System health has a warning about the backup folder.')).toBeTruthy()
+    unmount()
+    vi.mocked(fetchBackups).mockResolvedValue(view({ folder_health_warning: false }))
+    renderWithClient(<BackupsSection />)
+    await screen.findByText(/Restore test record/)
+    expect(screen.queryByText(/System health has a warning about the backup folder/)).toBeNull()
+  })
+  it('L-b: the restore drill line does not point at its own page', async () => {
+    renderWithClient(<BackupsSection />)
+    await screen.findByText(/Restore test record/)
+    expect(document.body.textContent).toContain('then record it below.')
+    expect(document.body.textContent).not.toContain('record it in Settings > Backups')
   })
 })

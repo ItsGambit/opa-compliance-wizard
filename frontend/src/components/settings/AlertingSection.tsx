@@ -145,7 +145,7 @@ export function AlertingSection() {
       </div>
 
       <div className="card p-5">
-        <h3 className="text-[0.9375rem] font-semibold text-text">E-mail</h3>
+        <h3 className="text-[0.9375rem] font-semibold text-text">Email</h3>
         <p className="mb-1 mt-1 max-w-[78ch] text-[0.8125rem] text-text-dim">Plain-text messages through your mail server (SMTP) with STARTTLS or TLS.</p>
         <SettingsRow title="Mail server" htmlFor="em-host"><input id="em-host" className="text-input w-full max-w-sm" value={email.host} onChange={e => setEmail(v => ({ ...v, host: e.target.value }))} /></SettingsRow>
         <SettingsRow title="Port" htmlFor="em-port"><input id="em-port" inputMode="numeric" className="text-input w-28" value={email.port} onChange={e => setEmail(v => ({ ...v, port: e.target.value }))} /></SettingsRow>
@@ -159,7 +159,7 @@ export function AlertingSection() {
           {data.email?.password_set && !replacingPassword ? (
             <div className="flex items-center gap-3"><span className="text-sm text-text-dim">Set</span><button type="button" className="btn-secondary btn-sm" onClick={() => setReplacingPassword(true)}>Replace</button></div>
           ) : (
-            <input type="password" autoComplete="new-password" aria-label="E-mail password" aria-describedby="em-pass-desc" className="text-input w-full max-w-sm" value={emailPassword} onChange={e => { setReplacingPassword(true); setEmailPassword(e.target.value) }} />
+            <input type="password" autoComplete="new-password" aria-label="Email password" aria-describedby="em-pass-desc" className="text-input w-full max-w-sm" value={emailPassword} onChange={e => { setReplacingPassword(true); setEmailPassword(e.target.value) }} />
           )}
         </SettingsRow>
         <SettingsRow title="From address" htmlFor="em-from"><input id="em-from" className="text-input w-full max-w-sm" value={email.from_address} onChange={e => setEmail(v => ({ ...v, from_address: e.target.value }))} /></SettingsRow>
