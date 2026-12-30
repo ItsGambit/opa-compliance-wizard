@@ -87,3 +87,8 @@ minisign.key
 /installed-addons/
 addons_state.json
 addon_folder_builder.json
+
+# Encrypted-backup state (server/backup.py): written next to the code only when no data folder is set; deployment-specific, never shipped
+backup-app-state.json
+backup-app-state.json.bad-*
+backup-state.json

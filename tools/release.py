@@ -660,6 +660,20 @@ def check_control_catalogue(files):
         raise ReleaseError(f"the control catalogue is not valid JSON ({type(exc).__name__})")
 
 
+# Files a running application writes next to its code when no data folder is set (CR2 review, CRA-1: two of them were committed and shipped).
+RUNTIME_STATE_NAMES = frozenset({"backup-app-state.json", "backup-state.json", "addons_state.json", "audit_log.jsonl", ".audit_log.jsonl.lock",
+                                 "banner_config.json", "access_control.json", "environments.json", "audit_store.db", "audit_store.db-wal",
+                                 "audit_store.db-shm"})
+
+
+def check_no_runtime_state(files):
+    """Refuses a tree that holds runtime state at its root: a name on the list, or any root file named *-state.json or *_state.json."""
+    bad = sorted(n for n in files if "/" not in n and (n in RUNTIME_STATE_NAMES or n.endswith(("-state.json", "_state.json"))))
+    if bad:
+        raise ReleaseError("the tag holds runtime state files that a test run or a running server wrote, and they would ship: " + ", ".join(bad)
+                           + ". Remove them from git (git rm) and add them to .gitignore.")
+
+
 def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgrade_from=DEFAULT_MIN_UPGRADE_FROM,
                   downtime_seconds=DEFAULT_DOWNTIME_SECONDS, built_at=None, start_allowance_seconds=None, first_release=False, deny_list_checked=None):
     if not VERSION_RE.match(version):
@@ -670,6 +684,7 @@ def build_release(version, repo=REPO, out_dir=None, frontend_dist=None, min_upgr
     except ReleaseError:
         raise ReleaseError(f"tag {tag} does not exist. Commit, then `git tag {tag}`; releases are built from the tag only.")
     files = _collect_tag_files(repo, tag)
+    check_no_runtime_state(files)
     engine = files.get("create_secret_folders.py")
     m = re.search(rb'^SCRIPT_VERSION = "([^"]+)"', engine[1], re.M) if engine else None
     if not m or m.group(1).decode() != version:

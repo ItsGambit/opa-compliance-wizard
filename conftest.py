@@ -158,6 +158,16 @@ def never_open_the_real_audit_store(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def never_write_state_into_the_checkout(tmp_path_factory, monkeypatch):
+    """CR2 review (CRA-1): with no OPA_DATA_DIR the engine keeps its data files next to the code, so a test that reached the backup state
+    wrote backup-app-state.json and backup-state.json into the repository root, and they were committed. Every test now gets its own data
+    folder unless it sets one (tests/test_no_runtime_state_in_checkout_5720.py runs a scratch test-run to hold this)."""
+    if not os.environ.get("OPA_DATA_DIR"):
+        folder = tmp_path_factory.mktemp("data")
+        monkeypatch.setenv("OPA_DATA_DIR", str(folder))
+
+
+@pytest.fixture(autouse=True)
 def never_write_the_real_audit_log(tmp_path, monkeypatch):
     """Every test writes audit_log.jsonl to its own temp dir unless it asks
     for tmp_audit_log (which points at the same place). Found by the 5.40.3

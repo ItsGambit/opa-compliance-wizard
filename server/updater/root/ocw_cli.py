@@ -197,7 +197,7 @@ def collect_status(cfg):
         bsize = None
         if _denied(cfg.backups):
             needs_root.append("backups")
-    inbox = True if os.path.isdir(cfg.requests) else (None if _denied(os.path.dirname(cfg.requests)) or _denied(cfg.requests) else False)
+    inbox = True if os.path.lexists(cfg.requests) else (None if _denied(os.path.dirname(cfg.requests)) or _denied(cfg.requests) else False)
     if inbox is None:
         needs_root.append("inbox")
     journal = ocw_refresh.journal_state(cfg)

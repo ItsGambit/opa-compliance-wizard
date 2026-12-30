@@ -454,3 +454,19 @@ def test_every_inbox_problem_word_has_words_and_a_fix_and_the_page_uses_the_same
     problems = set(ocw_refresh.READY_WORDS["inbox_ok"]) - {"ok", "unknown"}
     assert set(ocw_refresh.INBOX_PROBLEM_TEXT) == set(ocw_refresh.INBOX_FIX_TEXT) == set(obs_health.READY_INBOX_PROBLEMS) == problems
     assert dict(ocw_refresh.INBOX_PROBLEM_TEXT) == dict(obs_health.READY_INBOX_PROBLEMS)
+
+
+@pytest.mark.parametrize("kind", ["file", "dangling_link"])
+def test_status_with_a_file_or_dangling_link_at_the_inbox_path_gives_one_diagnosis_not_two(m, monkeypatch, capsys, kind):
+    """CRA-2: isdir() is False for these, so status said MISSING and, on the next line, 'not a plain folder'. The page says only the second."""
+    _break_inbox(m, monkeypatch, "missing")
+    requests = m.data / "upgrade" / "inbox" / "requests"
+    if kind == "file":
+        requests.write_text("x")
+    else:
+        os.symlink(m.root / "does-not-exist", requests)
+    assert cli(m, "status") == 0
+    out = capsys.readouterr().out
+    line = next(ln for ln in out.splitlines() if ln.startswith("updater "))
+    assert "inbox MISSING" not in line and "inbox NOT USABLE" in line and "inbox: the folder is not a plain folder" in out
+    assert "the folder is missing" not in out
