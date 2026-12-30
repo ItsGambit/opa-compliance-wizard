@@ -109,7 +109,7 @@ actor = {"actor": "cli:soak", "actor_uid": os.getuid(), "loginuid": str(os.getui
 store = bk.Store(upd, owner=None)
 seed = os.urandom(32)
 store.add_key(al.recipient_from_seed(seed), "Soak key", actor)
-store.set_destination(dest, actor, os.getuid())
+store.set_destination(dest, actor, os.getuid(), strict=False)  # the soak folder sits under a temp dir (/tmp or a build box home): the grant rules are tested elsewhere
 store.set_keep(7, actor)
 ctx = backup.Ctx(tmp, tmp + "/audit_store.db", tmp + "/audit_log.jsonl", keyring_dir=tmp + "/keyrings", updater_dir=upd, root_uid=os.getuid(), from_dir=tmp,
                  audit=lambda *a, **k: None, notify=lambda *a, **k: None, busy=lambda: None, version="soak", env={"KEYRING_UNLOCK_PASSWORD": "soak-" + "0" * 20})
